@@ -829,44 +829,6 @@ func (a *app) applyRemoteTerminalSessionIndex(serverID string, list []kongproto.
 	}
 	a.gw.mu.Unlock()
 
-	var liveCwds []struct {
-		blockID string
-		cwd     string
-	}
-	a.term.mu.Lock()
-	if a.term.sessions == nil {
-		a.term.sessions = make(map[string]kongproto.SessionInfo)
-	}
-	prefix := "@" + sid + "/"
-	for k := range a.term.sessions {
-		if strings.HasPrefix(k, prefix) {
-			delete(a.term.sessions, k)
-		}
-	}
-	for _, info := range qualified {
-		a.term.sessions[info.ID] = info
-	}
-	for blockID, v := range a.term.views {
-		if v == nil || !strings.HasPrefix(v.terminalID, prefix) {
-			continue
-		}
-		if info, ok := a.term.sessions[v.terminalID]; ok {
-			v.info = info
-			v.hasInfo = true
-			if strings.TrimSpace(info.Cwd) != "" {
-				liveCwds = append(liveCwds, struct {
-					blockID string
-					cwd     string
-				}{blockID: blockID, cwd: info.Cwd})
-			}
-		}
-	}
-	a.term.mu.Unlock()
-
-	for _, item := range liveCwds {
-		if blk, _, _ := a.findTerminalBlock(item.blockID); blk != nil {
-			a.setTerminalBlockCwd(blk, item.cwd)
-		}
-	}
+	a.term.ApplyRemoteSessionIndex(sid, qualified)
 	return qualified
 }

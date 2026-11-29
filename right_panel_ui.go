@@ -577,7 +577,7 @@ func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBloc
 				a.savePersistedPaneDraft(sub, pv, "")
 			}
 		case blockKindTerminal:
-			a.detachTerminalBlockView(sub.ID)
+			a.term.DetachView(sub.ID)
 		case blockKindFilePreview:
 			a.explorer().DetachPreviewMedia(sub.ID)
 		case blockKindWireInspector:

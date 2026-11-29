@@ -1132,7 +1132,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	rec, remoteStatus := peerTestKongdNodes(t, localClient, remoteClient, remoteSID, "remote-mac")
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
@@ -1221,17 +1221,15 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 		}
 	drained:
 		tt.Frame()
-		a.term.mu.Lock()
-		v := a.term.views[termBlkID]
-		attached = v != nil && v.term != nil && !v.attaching
-		a.term.mu.Unlock()
+		v := a.term.View(termBlkID)
+		attached = v != nil && v.Term != nil && !v.Attaching
 		if attached {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	if !attached {
-		t.Fatalf("timed out waiting for remote terminal block %s to attach (errMsg=%q)", termBlkID, a.term.views[termBlkID].errMsg)
+		t.Fatalf("timed out waiting for remote terminal block %s to attach (errMsg=%q)", termBlkID, a.term.View(termBlkID).ErrMsg)
 	}
 
 	// Drain any trailing events after attach and verify still only 1 terminal block exists.

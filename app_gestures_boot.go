@@ -351,7 +351,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	a := newApp()
 	defer a.flushComposerDraftsNow()
 	defer a.closeDiagnostics()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	defer a.stopMobileLiveActivityRuntime()
 	defer a.stopMobileKeepAliveRuntime()
 	defer a.stopAppleCloudRuntime()

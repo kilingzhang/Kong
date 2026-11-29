@@ -112,7 +112,7 @@ func TestTerminalPaneHeaderActionIconsOpticalSize(t *testing.T) {
 		t.Run(cfg.name, func(t *testing.T) {
 			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 			a := newApp()
-			defer a.shutdownTerminals()
+			defer a.term.Shutdown()
 			a.prefs.Interface.Language = "en"
 			a.prefs.Interface.Scheme = cfg.scheme
 			a.prefs.Interface.Material = cfg.material

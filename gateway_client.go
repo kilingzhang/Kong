@@ -247,7 +247,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOut
 	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
 	a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
-	a.onTerminalServerConnected(boot.Terminals)
+	a.term.OnServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
 		a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {
@@ -287,7 +287,7 @@ func (a *app) applyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Bootstra
 	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
 	a.reconcileAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
-	a.onTerminalServerConnected(boot.Terminals)
+	a.term.OnServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
 		a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {

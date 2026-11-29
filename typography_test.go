@@ -432,7 +432,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
 	repoDir := t.TempDir()

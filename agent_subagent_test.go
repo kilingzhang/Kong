@@ -546,7 +546,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	tt.Frame()
 
 	key := sessionPaneOwnerKey(parentA.ID, "", "")
-	parked := a.term.sessionLayouts[key]
+	parked := a.paneMaps.sessionLayouts[key]
 	if parentBlock.SessionID != parentB.ID || wl.Blocks[compBlockID] != nil || parked == nil || parked.Blocks[compBlockID] == nil {
 		t.Fatalf("switching away from %q did not park subagent companion pane: live=%v parked=%+v", parentA.ID, leafBlockIDsInWindow(win), parked)
 	}
@@ -560,8 +560,8 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	// Switching to a draft (New chat) must keep Session Beta clean and keep parentA's split parked.
 	a.switchChatBlockToDraft(parentBlock, proj.ID)
 	tt.Frame()
-	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.term.sessionLayouts[key] == nil {
-		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.term.sessionLayouts[key] != nil)
+	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.paneMaps.sessionLayouts[key] == nil {
+		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.paneMaps.sessionLayouts[key] != nil)
 	}
 
 	// Switching back to parentA restores the exact 62:38 right companion split and SideChatTabs.
@@ -585,8 +585,8 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 		Sessions: []agentproto.Session{parentA, parentB, peer, subBeta, subGamma},
 	})
 	a.pruneStaleBlockSessions()
-	if a.term.sessionLayouts[key] != nil {
-		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.term.sessionLayouts[key])
+	if a.paneMaps.sessionLayouts[key] != nil {
+		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.paneMaps.sessionLayouts[key])
 	}
 	a.bindActivePaneToSession(parentA.ID)
 	tt.Frame()

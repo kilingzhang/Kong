@@ -644,7 +644,7 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 		return tx.FilePreviewPaneTitle()
 	}
 	if blk != nil && blk.Kind == blockKindTerminal {
-		return a.terminalBlockTitle(tx, blk)
+		return a.term.BlockTitle(tx, a.terminalBlockMeta(blk))
 	}
 	if blk != nil && blk.Kind == blockKindSwarmBoard {
 		return tx.SwarmBoardTitle()

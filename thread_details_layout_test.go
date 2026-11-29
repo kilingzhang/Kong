@@ -140,7 +140,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	snap.Sessions = sessions
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
@@ -290,7 +290,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	snap.Sessions = sessions
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	desktopFalse := false
 	a.compactNavB.platformDesktopOverride = &desktopFalse
 	a.prefs.Interface.Language = "en"

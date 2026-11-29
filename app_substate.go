@@ -6,6 +6,7 @@ import (
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
+	"sync"
 	"time"
 )
 
@@ -90,6 +91,8 @@ type appWorkspacePaneMaps struct {
 	hiddenRightPanels        map[string]*hiddenRightPanel
 	closedRightPanelTabs     map[string][]closedRightPanelTab
 	rpSubBlockParents        map[string]string
+	sessionLayouts           map[string]*sessionPaneLayout
+	terminalCwdMu            sync.Mutex
 	localServersCache        localServersCacheState
 	openInAppHook            func(appID, dirPath string) error
 }

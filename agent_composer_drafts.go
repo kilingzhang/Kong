@@ -408,8 +408,8 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 		if wl != nil {
 			blk = wl.Blocks[blockID]
 		}
-		if blk == nil && a.term.sessionLayouts != nil {
-			for _, stash := range a.term.sessionLayouts {
+		if blk == nil && a.paneMaps.sessionLayouts != nil {
+			for _, stash := range a.paneMaps.sessionLayouts {
 				if stash != nil && stash.Blocks[blockID] != nil {
 					blk = stash.Blocks[blockID]
 					break

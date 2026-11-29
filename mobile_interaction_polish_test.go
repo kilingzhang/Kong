@@ -486,14 +486,14 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 
 	// Verify Terminal touch accessory bar sizing (50pt height, 42x42 keys).
 	attachTestTerminalKongd(t, a)
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.popToPrimaryPane()
 	a.toggleWorkspaceTerminalSplit(blk.ID)
 	termBlkID := a.ensureLayout().activeWindow().FocusedBlockID
 	termDeadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(termDeadline) {
 		tt.Frame()
-		if v := a.term.views[termBlkID]; v != nil && v.term != nil {
+		if v := a.term.View(termBlkID); v != nil && v.Term != nil {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

@@ -244,9 +244,7 @@ func (a *app) executePaneShortcut(id string) (bool, bool) {
 			a.initFloatedBlockCopy(newID, copiedSrc)
 		} else if blk := wl.Blocks[newID]; blk != nil && blk.Kind == blockKindTerminal {
 			a.initTerminalBlockDefaults(blk, anchor)
-			v := a.ensureTerminalViewStruct(blk.ID)
-			v.unreadBell = false
-			v.pendingFocus = true
+			a.term.MarkPendingFocus(blk.ID, true)
 		}
 		a.recordWorkspaceNav()
 	case "pane.new_floating":
@@ -372,9 +370,7 @@ func (a *app) cycleWorkspaceTab(delta int) bool {
 	next := (idx + delta + len(wl.Windows)) % len(wl.Windows)
 	wl.ActiveWindowID = wl.Windows[next].ID
 	if blk := wl.Blocks[wl.Windows[next].FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
-		v := a.ensureTerminalViewStruct(blk.ID)
-		v.unreadBell = false
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(blk.ID, true)
 	}
 	a.recordWorkspaceNav()
 	return true
@@ -404,8 +400,7 @@ func (a *app) executeSplitShortcut(side string) bool {
 	}
 	if kind == blockKindTerminal {
 		a.initTerminalBlockDefaults(wl.Blocks[newID], anchor)
-		v := a.ensureTerminalViewStruct(newID)
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(newID, false)
 	}
 	a.recordWorkspaceNav()
 	return true
@@ -418,9 +413,7 @@ func (a *app) executeFocusShortcut(dir string) bool {
 		return false
 	}
 	if blk := wl.Blocks[nextID]; blk != nil && blk.Kind == blockKindTerminal {
-		v := a.ensureTerminalViewStruct(blk.ID)
-		v.unreadBell = false
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(blk.ID, true)
 	}
 	a.invalidateAllWindows()
 	return true
@@ -438,20 +431,7 @@ func (a *app) executeFindShortcut(op string) bool {
 	}
 	switch blk.Kind {
 	case blockKindTerminal:
-		switch op {
-		case "open":
-			return a.openTerminalFind(blk.ID)
-		case "next":
-			if v := a.term.views[blk.ID]; v != nil && v.term != nil && v.staging.findOpen {
-				v.term.SearchNext()
-				return true
-			}
-		case "prev":
-			if v := a.term.views[blk.ID]; v != nil && v.term != nil && v.staging.findOpen {
-				v.term.SearchPrevious()
-				return true
-			}
-		}
+		return a.term.HandleFindShortcut(blk.ID, op)
 	case blockKindFilePreview:
 		if a.explorer().HandlePreviewFindShortcut(blk.ID, op) {
 			return true
@@ -552,9 +532,9 @@ func (a *app) shortcutCacheForContext(s *shortcutState, svcs ui.Services) *short
 				}
 			case "pane.paste":
 				entry.fn = func() {
-					if _, v := a.activeTerminalBlock(); v != nil && v.term != nil {
+					if _, v := a.activeTerminalBlock(); v != nil && v.Term != nil {
 						if text := ctxCache.svcs.ReadClipboard(); text != "" {
-							v.term.Paste(text)
+							v.Term.Paste(text)
 						}
 					}
 				}

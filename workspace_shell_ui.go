@@ -323,7 +323,7 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMe
 				if a.prefs.Interface.TabColor != "Never" && (a.prefs.Interface.TabColor == "Always" || active && c.WindowActive()) {
 					color = p.Accent
 				}
-				kit.TabBadge(c, a.resolvedShellDark(t.Dark), icon, color)
+				kit.TabBadge(c, a.term.ResolvedShellDark(t.Dark), icon, color)
 			}
 			textColor := kit.TabLabelColor(t.Dark, p)
 			if active {

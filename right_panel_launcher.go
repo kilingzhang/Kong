@@ -49,7 +49,7 @@ func (a *app) closeEmptyRightPanel(rpID string) {
 			}
 		}
 	}
-	for stashKey, stash := range a.term.sessionLayouts {
+	for stashKey, stash := range a.paneMaps.sessionLayouts {
 		if stash != nil && stash.Blocks[rpID] != nil {
 			a.removeStashedPane(stashKey, stash, rpID)
 			return

@@ -475,7 +475,7 @@ func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 
 func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.HeaderBehavior = "Always show"
 	tt := newTester(t, a)

@@ -491,8 +491,7 @@ func (a *app) activateOrOpenTerminalByID(terminalID string) {
 	if termBlk := wl.Blocks[newID]; termBlk != nil {
 		termBlk.TerminalID = terminalID
 		win.FocusedBlockID = termBlk.ID
-		v := a.ensureTerminalViewStruct(termBlk.ID)
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(termBlk.ID, false)
 		a.invalidateAllWindows()
 	}
 }

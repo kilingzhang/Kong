@@ -1,0 +1,734 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
+	terminalui "kong/internal/ui/terminal"
+	"kong/locales"
+)
+
+type terminalHost struct {
+	a *app
+}
+
+func (h *terminalHost) MainWindow() *mygo.Window                { return h.a.win }
+func (h *terminalHost) DesktopPlatform() bool                   { return h.a.isDesktopPlatform() }
+func (h *terminalHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
+func (h *terminalHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
+func (h *terminalHost) TouchHapticLight(c *ui.Context)          { h.a.touchHapticLight(c) }
+func (h *terminalHost) TouchHapticSelection(c *ui.Context)      { h.a.touchHapticSelection(c) }
+func (h *terminalHost) BlurFocusedInputs(c *ui.Context)         { h.a.blurFocusedInputs(c) }
+func (h *terminalHost) Tx(c *ui.Context) locales.Messages       { return h.a.tx(c) }
+func (h *terminalHost) Msg() locales.Messages                 { return h.a.msg() }
+func (h *terminalHost) Material() int                           { return h.a.material }
+func (h *terminalHost) InterfacePrefs() prefs.InterfacePreferences { return h.a.prefs.Interface }
+func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences   { return h.a.prefs.Terminal }
+func (h *terminalHost) NotificationPrefs() prefs.NotificationPreferences {
+	return h.a.prefs.Notifications
+}
+
+func (h *terminalHost) ApplyFontZoom(reset bool, steps int) {
+	if reset {
+		h.a.prefs.Terminal.FontSize = 13
+	} else {
+		h.a.prefs.Terminal.FontSize += float64(steps)
+	}
+	h.a.prefs.Terminal.Normalize()
+	h.a.preferencesChanged()
+}
+
+func (h *terminalHost) ActiveAppTheme(dark bool) (prefs.AppTheme, bool) {
+	return h.a.activeAppTheme(dark)
+}
+
+func (h *terminalHost) ShortcutBinding(actionID string) (ui.Modifiers, ui.Key, bool) {
+	bound := shortcutKey(h.a.prefs.Shortcuts, actionID)
+	if bound == "" {
+		return 0, ui.KeyUnknown, false
+	}
+	return parseShortcut(bound)
+}
+
+func (h *terminalHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }
+func (h *terminalHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *terminalHost) RecordWorkspaceNav()   { h.a.recordWorkspaceNav() }
+func (h *terminalHost) HandleActivity(ev terminalui.ActivityEvent) {
+	h.a.HandleActivity(ActivityEvent{
+		ID:          ev.ID,
+		Title:       ev.Title,
+		Body:        ev.Body,
+		Status:      ev.Status,
+		ActionLabel: ev.ActionLabel,
+		OnAction:    ev.OnAction,
+	})
+}
+
+func (h *terminalHost) CanOpenInLocalHostShell(serverID string) bool {
+	return h.a.canOpenInLocalHostShell(serverID)
+}
+func (h *terminalHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *terminalHost) ServerGenFor(serverID string) uint64 { return h.a.serverGenFor(serverID) }
+func (h *terminalHost) ServerLabel(serverID string) string  { return h.a.serverLabel(serverID) }
+func (h *terminalHost) TargetNodeID(serverID string) string { return h.a.targetNodeID(serverID) }
+func (h *terminalHost) ActiveKongdClient() *kongrpc.Client  { return h.a.activeKongdClient() }
+func (h *terminalHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	return h.a.callServerNode(ctx, serverID, method, params, out)
+}
+func (h *terminalHost) QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
+	return qualifySingleTerminalInfo(serverID, info)
+}
+func (h *terminalHost) HostNotConnectedError(serverID string) error {
+	return hostNotConnectedError{serverID: serverID}
+}
+
+func (a *app) terminalBlockMeta(blk *UIBlock) terminalui.BlockMeta {
+	if blk == nil {
+		return terminalui.BlockMeta{}
+	}
+	return terminalui.BlockMeta{
+		BlockID:        blk.ID,
+		TerminalID:     blk.TerminalID,
+		ServerID:       blk.ServerID,
+		ProjectID:      blk.ProjectID,
+		AgentSessionID: blk.AgentSessionID,
+		Cwd:            a.terminalBlockCwd(blk),
+		Command:        blk.TerminalCommand,
+	}
+}
+
+func (h *terminalHost) FindTerminalBlock(blockID string) (terminalui.BlockMeta, bool, bool) {
+	blk, _, stash := h.a.findTerminalBlock(blockID)
+	if blk == nil {
+		return terminalui.BlockMeta{}, false, false
+	}
+	return h.a.terminalBlockMeta(blk), stash != nil, true
+}
+
+func (h *terminalHost) MatchingTerminalBlockIDs(terminalID string) []string {
+	return h.a.matchingTerminalBlockIDs(terminalID)
+}
+
+func (h *terminalHost) HasOtherTerminalBlock(terminalID, exceptBlockID string) bool {
+	return h.a.hasOtherTerminalBlock(terminalID, exceptBlockID)
+}
+
+func (h *terminalHost) SetBlockTerminalID(blockID, terminalID string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		blk.TerminalID = terminalID
+	}
+}
+func (h *terminalHost) SetBlockServerID(blockID, serverID string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		blk.ServerID = serverID
+	}
+}
+func (h *terminalHost) SetBlockCwd(blockID, cwd string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		h.a.setTerminalBlockCwd(blk, cwd)
+	}
+}
+func (h *terminalHost) SetBlockProjectID(blockID, projectID string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		blk.ProjectID = projectID
+	}
+}
+func (h *terminalHost) SetBlockAgentSessionID(blockID, sessionID string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		blk.AgentSessionID = sessionID
+	}
+}
+func (h *terminalHost) InitBlockDefaultsIfEmpty(blockID string) {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		h.a.initTerminalBlockDefaults(blk, nil)
+	}
+}
+func (h *terminalHost) ResolveRestartCwd(blockID string) string {
+	blk, _, _ := h.a.findTerminalBlock(blockID)
+	if blk == nil {
+		return ""
+	}
+	cwd, _ := h.a.activeTerminalContext(blk)
+	return cwd
+}
+func (h *terminalHost) IsBlockFocusedAndActive(blockID string) bool {
+	return h.a.isTerminalBlockFocusedAndActive(blockID)
+}
+func (h *terminalHost) FocusBlockOnHover(blockID string) {
+	if h.a.layout == nil {
+		return
+	}
+	if win := h.a.layout.activeWindow(); win != nil && win.FocusedBlockID != blockID {
+		win.FocusedBlockID = blockID
+	}
+}
+func (h *terminalHost) FocusTerminalBySessionID(terminalID string) {
+	h.a.focusTerminalBySessionID(terminalID)
+}
+func (h *terminalHost) CloseBlock(blockID string) bool {
+	if h.a.layout == nil {
+		return false
+	}
+	return h.a.layout.closeBlock(blockID)
+}
+func (h *terminalHost) CanCloseAnyBlock() bool {
+	wl := h.a.ensureLayout()
+	return len(wl.Blocks) > 1 || len(wl.Windows) > 1
+}
+func (h *terminalHost) RemoveStashedPane(blockID string) {
+	_, stashKey, stash := h.a.findTerminalBlock(blockID)
+	if stash != nil {
+		h.a.removeStashedPane(stashKey, stash, blockID)
+	}
+}
+func (h *terminalHost) ReconcileServerSessionTerminals(list []kongproto.SessionInfo) {
+	h.a.reconcileServerSessionTerminals(list)
+}
+func (h *terminalHost) OpenFilePreviewFromBlock(blockID, baseDir string, target kit.FilePreviewTarget) {
+	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, target)
+}
+func (h *terminalHost) IsRemoteBlock(blockID string) bool {
+	if blk, _, _ := h.a.findTerminalBlock(blockID); blk != nil {
+		return serverIDForBlock(blk) != localServerID
+	}
+	return false
+}
+
+func (a *app) terminalBlockCwd(blk *UIBlock) string {
+	if blk == nil {
+		return ""
+	}
+	a.paneMaps.terminalCwdMu.Lock()
+	cwd := blk.TerminalCwd
+	a.paneMaps.terminalCwdMu.Unlock()
+	return cwd
+}
+
+func (a *app) setTerminalBlockCwd(blk *UIBlock, cwd string) {
+	if blk == nil {
+		return
+	}
+	a.paneMaps.terminalCwdMu.Lock()
+	blk.TerminalCwd = cwd
+	a.paneMaps.terminalCwdMu.Unlock()
+}
+
+func (a *app) findTerminalBlock(blockID string) (blk *UIBlock, stashKey string, stash *sessionPaneLayout) {
+	if blockID == "" {
+		return nil, "", nil
+	}
+	if a.layout != nil {
+		if blk = a.layout.Blocks[blockID]; blk != nil {
+			return blk, "", nil
+		}
+	}
+	for k, st := range a.paneMaps.sessionLayouts {
+		if st == nil {
+			continue
+		}
+		if blk = st.Blocks[blockID]; blk != nil {
+			return blk, k, st
+		}
+	}
+	for _, hidden := range a.paneMaps.hiddenRightPanels {
+		if hidden == nil {
+			continue
+		}
+		if blk = hidden.SubBlocks[blockID]; blk != nil {
+			return blk, "", nil
+		}
+	}
+	return nil, "", nil
+}
+
+func (a *app) matchingTerminalBlockIDs(terminalID string) []string {
+	if terminalID == "" {
+		return nil
+	}
+	var ids []string
+	appendUnique := func(blocks map[string]*UIBlock) {
+		for id, blk := range blocks {
+			if blk != nil && blk.Kind == blockKindTerminal && blk.TerminalID == terminalID {
+				seen := false
+				for _, cur := range ids {
+					if cur == id {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	if a.layout != nil {
+		appendUnique(a.layout.Blocks)
+	}
+	for _, st := range a.paneMaps.sessionLayouts {
+		if st != nil {
+			appendUnique(st.Blocks)
+		}
+	}
+	for _, hidden := range a.paneMaps.hiddenRightPanels {
+		if hidden != nil {
+			appendUnique(hidden.SubBlocks)
+		}
+	}
+	return ids
+}
+
+func (a *app) hasOtherTerminalBlock(terminalID, exceptBlockID string) bool {
+	if terminalID == "" {
+		return false
+	}
+	for _, id := range a.matchingTerminalBlockIDs(terminalID) {
+		if id != exceptBlockID {
+			return true
+		}
+	}
+	return false
+}
+
+func isExistingDir(dir string) bool {
+	clean := strings.TrimSpace(dir)
+	if clean == "" {
+		return false
+	}
+	info, err := os.Stat(clean)
+	return err == nil && info.IsDir()
+}
+
+func (a *app) isValidDirForServer(serverID, dir string) bool {
+	clean := strings.TrimSpace(dir)
+	if clean == "" {
+		return false
+	}
+	if !a.canOpenInLocalHostShell(serverID) {
+		return true
+	}
+	return isExistingDir(clean)
+}
+
+func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) {
+	targetSID := localServerID
+	if anchorBlk != nil {
+		targetSID = serverIDForBlock(anchorBlk)
+	} else if a.agent.sidebarSearch.selectedProjectID != "" {
+		targetSID, _ = splitServerEntityID(a.agent.sidebarSearch.selectedProjectID)
+	}
+	validDir := func(sid, dir string) bool {
+		return a.isValidDirForServer(sid, dir)
+	}
+
+	if anchorBlk != nil {
+		switch anchorBlk.Kind {
+		case blockKindTerminal:
+			if dir := strings.TrimSpace(a.term.LiveCwd(anchorBlk.ID, a.terminalBlockCwd(anchorBlk))); validDir(targetSID, dir) {
+				return dir, anchorBlk.ProjectID
+			}
+			if anchorBlk.ProjectID != "" {
+				if proj, ok := a.agentFindProject(anchorBlk.ProjectID); ok && validDir(targetSID, proj.RootPath) {
+					return proj.RootPath, proj.ID
+				}
+			}
+		case blockKindAgentChat:
+			if proj, ok := a.agentPaneProject(anchorBlk); ok {
+				pSID, _ := splitServerEntityID(proj.ID)
+				if validDir(pSID, proj.RootPath) {
+					return proj.RootPath, proj.ID
+				}
+			}
+		case blockKindFilePreview, blockKindExplorer:
+			pid := anchorBlk.ProjectID
+			if pid == "" && a.layout != nil {
+				if win := a.layout.windowContainingBlock(anchorBlk.ID); win != nil {
+					if chatBlk := a.primaryChatBlockInWindow(win); chatBlk != nil {
+						if proj, ok := a.agentPaneProject(chatBlk); ok {
+							pid = proj.ID
+						}
+					}
+				}
+			}
+			if anchorBlk.Kind == blockKindExplorer {
+				if root := strings.TrimSpace(anchorBlk.ExplorerRoot); validDir(targetSID, root) {
+					return root, pid
+				}
+			}
+			if p := strings.TrimSpace(anchorBlk.FilePath); p != "" {
+				if dir := filepath.Dir(p); validDir(targetSID, dir) {
+					return dir, pid
+				}
+			}
+			if pid != "" {
+				pSID, _ := splitServerEntityID(pid)
+				if proj, ok := a.agentFindProject(pid); ok && validDir(pSID, proj.RootPath) {
+					return proj.RootPath, proj.ID
+				}
+			}
+		}
+		if !a.canOpenInLocalHostShell(targetSID) {
+			return "", anchorBlk.ProjectID
+		}
+	}
+	if a.agent.sidebarSearch.selectedProjectID != "" {
+		pSID, _ := splitServerEntityID(a.agent.sidebarSearch.selectedProjectID)
+		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok && validDir(pSID, proj.RootPath) {
+			return proj.RootPath, proj.ID
+		}
+	}
+	if !a.canOpenInLocalHostShell(targetSID) {
+		return "", ""
+	}
+	for _, proj := range a.agentUserProjects() {
+		pSID, _ := splitServerEntityID(proj.ID)
+		if pSID == localServerID && isExistingDir(proj.RootPath) {
+			return proj.RootPath, proj.ID
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return home, ""
+}
+
+func (a *app) bindTerminalBlockOwnerFromAnchor(blk *UIBlock, anchorBlk *UIBlock) {
+	a.bindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk)
+}
+
+func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock) {
+	if blk == nil {
+		return
+	}
+	cwd, pid := a.activeTerminalContext(anchorBlk)
+	if strings.TrimSpace(a.terminalBlockCwd(blk)) == "" {
+		a.setTerminalBlockCwd(blk, cwd)
+	}
+	if blk.ProjectID == "" {
+		blk.ProjectID = pid
+	}
+	if sid, _ := splitServerEntityID(blk.ProjectID); sid != localServerID {
+		blk.ServerID = sid
+	} else if anchorBlk != nil {
+		blk.ServerID = serverIDForBlock(anchorBlk)
+	}
+}
+
+func (a *app) initStandaloneTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
+	if blk == nil {
+		return
+	}
+	a.clearAuxiliaryBlockOwner(blk)
+	a.initTerminalBlockContextDefaults(blk, anchorBlk)
+}
+
+func (a *app) initTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
+	if blk == nil {
+		return
+	}
+	a.bindTerminalBlockOwnerFromAnchor(blk, anchorBlk)
+	if anchorBlk == nil && blk.AgentSessionID != "" {
+		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
+			for _, id := range leafBlockIDsInWindow(win) {
+				if chatBlk := a.ensureLayout().Blocks[id]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat && chatBlk.SessionID == blk.AgentSessionID {
+					anchorBlk = chatBlk
+					break
+				}
+			}
+		}
+	}
+	a.initTerminalBlockContextDefaults(blk, anchorBlk)
+}
+
+func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	var anchor *UIBlock
+	if win != nil {
+		anchor = wl.Blocks[win.FocusedBlockID]
+	}
+	var newID string
+	standaloneTab := mode == "tab"
+	switch mode {
+	case "tab":
+		w := wl.addWindow(blockKindTerminal)
+		if w != nil {
+			newID = w.FocusedBlockID
+		}
+	case "float":
+		newID = wl.addFloatingLayer(blockKindTerminal)
+	default:
+		if anchor == nil {
+			w := wl.addWindow(blockKindTerminal)
+			if w != nil {
+				newID = w.FocusedBlockID
+			}
+			standaloneTab = true
+		} else {
+			if direction == "" {
+				direction = "horizontal"
+			}
+			newID = wl.splitBlock(anchor.ID, direction, blockKindTerminal)
+			if a.prefs.Interface.AutoBalance && win != nil {
+				for _, l := range win.Layers {
+					balanceSplitTree(l.Layout)
+				}
+			}
+		}
+	}
+	if newID != "" {
+		if blk := wl.Blocks[newID]; blk != nil {
+			if standaloneTab {
+				a.initStandaloneTerminalBlockDefaults(blk, anchor)
+			} else {
+				a.initTerminalBlockDefaults(blk, anchor)
+			}
+			a.term.MarkPendingFocus(blk.ID, false)
+		}
+		a.recordWorkspaceNav()
+		a.invalidateAllWindows()
+	}
+	return newID
+}
+
+func (a *app) activeTerminalBlock() (*UIBlock, *terminalui.BlockView) {
+	if a.layout == nil {
+		return nil, nil
+	}
+	win := a.layout.activeWindow()
+	if win == nil {
+		return nil, nil
+	}
+	blk := a.layout.Blocks[win.FocusedBlockID]
+	if blk == nil || blk.Kind != blockKindTerminal {
+		return nil, nil
+	}
+	return blk, a.term.View(blk.ID)
+}
+
+func (a *app) isTerminalBlockFocusedAndActive(blockID string) bool {
+	if a.layout == nil {
+		return false
+	}
+	win := a.layout.activeWindow()
+	if win == nil || win.FocusedBlockID != blockID || a.layout.Blocks[blockID] == nil {
+		return false
+	}
+	if a.win == nil {
+		return true
+	}
+	return mygo.FocusedWindow() == a.win && !a.winLifecycle.windowMinimized
+}
+
+func (a *app) focusTerminalBySessionID(terminalID string) {
+	if terminalID == "" || a.layout == nil {
+		return
+	}
+	focusInWindows := func() bool {
+		for _, w := range a.layout.Windows {
+			for _, l := range w.Layers {
+				var ids []string
+				collectLeafBlockIDs(l.Layout, &ids)
+				for _, id := range ids {
+					if blk := a.layout.Blocks[id]; blk != nil && blk.Kind == blockKindTerminal && blk.TerminalID == terminalID {
+						a.layout.ActiveWindowID = w.ID
+						l.Minimized = false
+						w.FocusedBlockID = id
+						a.term.MarkPendingFocus(id, true)
+						a.invalidateAllWindows()
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	if focusInWindows() {
+		return
+	}
+	var agentSessionID string
+	var draftChatID, draftProjID string
+	for key, st := range a.paneMaps.sessionLayouts {
+		if st == nil {
+			continue
+		}
+		for _, blk := range st.Blocks {
+			if blk != nil && blk.Kind == blockKindTerminal && blk.TerminalID == terminalID {
+				if blk.AgentSessionID != "" {
+					agentSessionID = blk.AgentSessionID
+				} else if rest, ok := strings.CutPrefix(key, "draft:"); ok {
+					if parts := strings.SplitN(rest, ":", 2); len(parts) == 2 {
+						draftChatID = parts[0]
+						draftProjID = parts[1]
+					}
+				}
+				break
+			}
+		}
+		if agentSessionID != "" || draftChatID != "" {
+			break
+		}
+	}
+	if agentSessionID == "" {
+		agentSessionID = a.term.SessionAgentID(terminalID)
+	}
+	if agentSessionID != "" {
+		a.bindActivePaneToSession(agentSessionID)
+		_ = focusInWindows()
+		return
+	}
+	if draftChatID != "" {
+		if chatBlk := a.layout.Blocks[draftChatID]; chatBlk != nil && chatBlk.Kind == blockKindAgentChat {
+			if win := a.layout.windowContainingBlock(draftChatID); win != nil {
+				a.layout.ActiveWindowID = win.ID
+			}
+			a.switchChatBlockToDraft(chatBlk, draftProjID)
+			_ = focusInWindows()
+		}
+	}
+}
+
+func (a *app) closeTerminalsForSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	if a.layout != nil {
+		for _, w := range a.layout.Windows {
+			var toClose []string
+			for _, id := range leafBlockIDsInWindow(w) {
+				if b := a.layout.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.AgentSessionID == sessionID {
+					toClose = append(toClose, id)
+				}
+			}
+			for _, bid := range toClose {
+				a.closeBlockInWindow(w, bid)
+			}
+		}
+	}
+	stashKey := sessionPaneOwnerKey(sessionID, "", "")
+	if st := a.paneMaps.sessionLayouts[stashKey]; st != nil {
+		delete(a.paneMaps.sessionLayouts, stashKey)
+		for bid := range st.Blocks {
+			a.deletePaneBlock(bid)
+		}
+	}
+	a.destroyHiddenRightPanel(stashKey)
+	a.term.CloseUnboundForSession(sessionID)
+}
+
+func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
+	if len(list) == 0 || a.layout == nil {
+		return
+	}
+	wl := a.layout
+	for _, info := range list {
+		if info.ID == "" || info.AgentSessionID == "" {
+			continue
+		}
+		if len(a.matchingTerminalBlockIDs(info.ID)) > 0 {
+			continue
+		}
+		if _, ok := a.agentFindSession(info.AgentSessionID); !ok {
+			continue
+		}
+		var liveWin *WorkspaceWindow
+		var liveChat *UIBlock
+		for _, w := range wl.Windows {
+			for _, id := range leafBlockIDsInWindow(w) {
+				if b := wl.Blocks[id]; b != nil && b.Kind == blockKindAgentChat && b.SessionID == info.AgentSessionID {
+					liveWin = w
+					liveChat = b
+					break
+				}
+			}
+			if liveChat != nil {
+				break
+			}
+		}
+		if liveWin != nil && liveChat != nil {
+			prevWinID := wl.ActiveWindowID
+			prevFocus := liveWin.FocusedBlockID
+			wl.ActiveWindowID = liveWin.ID
+			anchorID := liveChat.ID
+			direction := "horizontal"
+			for _, id := range leafBlockIDsInWindow(liveWin) {
+				if b := wl.Blocks[id]; b != nil && b.Kind == blockKindTerminal && b.AgentSessionID == info.AgentSessionID {
+					anchorID = id
+					direction = "vertical"
+				}
+			}
+			newID := wl.splitBlock(anchorID, direction, blockKindTerminal)
+			if newID != "" {
+				if blk := wl.Blocks[newID]; blk != nil {
+					sid, _ := splitServerEntityID(info.ID)
+					blk.ServerID = sid
+					blk.TerminalID = info.ID
+					blk.ProjectID = info.ProjectID
+					a.setTerminalBlockCwd(blk, info.Cwd)
+					a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
+				}
+			}
+			liveWin.FocusedBlockID = prevFocus
+			wl.ActiveWindowID = prevWinID
+			continue
+		}
+
+		stashKey := sessionPaneOwnerKey(info.AgentSessionID, "", "")
+		if a.paneMaps.sessionLayouts == nil {
+			a.paneMaps.sessionLayouts = make(map[string]*sessionPaneLayout)
+		}
+		st := a.paneMaps.sessionLayouts[stashKey]
+		if st == nil {
+			st = &sessionPaneLayout{Blocks: make(map[string]*UIBlock)}
+			a.paneMaps.sessionLayouts[stashKey] = st
+		} else if st.Blocks == nil {
+			st.Blocks = make(map[string]*UIBlock)
+		}
+		blk := wl.createBlock(blockKindTerminal)
+		delete(wl.Blocks, blk.ID)
+		sid, _ := splitServerEntityID(info.ID)
+		blk.ServerID = sid
+		blk.TerminalID = info.ID
+		blk.ProjectID = info.ProjectID
+		a.setTerminalBlockCwd(blk, info.Cwd)
+		a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
+		st.Blocks[blk.ID] = blk
+		if st.TiledTree == nil {
+			st.TiledTree = &SplitNode{
+				ID:        wl.allocID("split"),
+				Direction: "horizontal",
+				Percent:   50,
+				First:     &SplitNode{ID: wl.allocID("leaf"), BlockID: chatSlotPlaceholder},
+				Second:    &SplitNode{ID: wl.allocID("leaf"), BlockID: blk.ID},
+			}
+		} else {
+			var ids []string
+			collectLeafBlockIDs(st.TiledTree, &ids)
+			target := chatSlotPlaceholder
+			if len(ids) > 0 {
+				target = ids[len(ids)-1]
+			}
+			next, ok := splitTreeLeaf(st.TiledTree, target, blk.ID, "vertical", wl.allocID("split"), wl.allocID("leaf"), wl.allocID("leaf"))
+			if ok {
+				st.TiledTree = next
+			}
+		}
+	}
+}
+
+func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
+	if a.themeEditorOpen() && a.settings.ThemeEditor.Preview && (a.settings.ThemeEditor.Draft.Appearance == "dark") == dark {
+		return a.settings.ThemeEditor.Draft, true
+	}
+	return a.findTheme(settingsui.SelectedThemeID(a.prefs.Themes, dark))
+}

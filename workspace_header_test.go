@@ -134,7 +134,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
@@ -286,7 +286,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if termBlk == nil {
 		t.Fatal("expected bottom terminal split to open after running project script")
 	}
-	waitTerminalContains(t, tt, a.term.views[termBlk.ID], "KONG_SCRIPT_RAN_OK")
+	waitTerminalContains(t, tt, a.term.View(termBlk.ID), "KONG_SCRIPT_RAN_OK")
 	// Close bottom terminal drawer.
 	click(t, tt, tx.WorkspaceToggleTerminalTooltip())
 	tt.Frame()
@@ -809,7 +809,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	snap = h.svc.Index()
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
@@ -1135,7 +1135,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 func TestRightPanelUXPolishInteractions(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)

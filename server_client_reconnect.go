@@ -73,7 +73,7 @@ func (a *app) reconnectLoop(gen uint64) {
 				a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 				a.applyServerState(boot.State)
 				a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
-				a.onTerminalServerConnected(boot.Terminals)
+				a.term.OnServerConnected(boot.Terminals)
 				if len(boot.Hosts) > 0 {
 					a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 				} else if len(boot.MeshNodes) == 0 {
@@ -113,7 +113,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 	a.server.connLife.lost = false
 	a.server.connLife.networkObserved = false
 	a.onAgentServerDisconnected()
-	a.onTerminalServerDisconnected()
+	a.term.OnServerDisconnected()
 	cfg := a.server.cfg
 	old := a.activeKongdClient()
 	a.server.client = nil
@@ -389,7 +389,7 @@ func (a *app) recoverUnreachableServer(gen uint64) {
 	a.server.status.Running = false
 	a.server.status.ClientCount = 0
 	a.onAgentServerDisconnected()
-	a.onTerminalServerDisconnected()
+	a.term.OnServerDisconnected()
 	a.superviseLocalServer()
 	a.connectServerAsync()
 }

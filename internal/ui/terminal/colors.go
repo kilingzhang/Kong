@@ -1,23 +1,16 @@
-package main
+package terminal
 
 import (
-	"kong/internal/client/prefs"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
-	settingsui "kong/internal/ui/settings"
 )
 
-func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
-	if a.themeEditorOpen() && a.settings.ThemeEditor.Preview && (a.settings.ThemeEditor.Draft.Appearance == "dark") == dark {
-		return a.settings.ThemeEditor.Draft, true
-	}
-	return a.findTheme(settingsui.SelectedThemeID(a.prefs.Themes, dark))
-}
-
-func parseTerminalHexOr(raw string, fallback ui.Color) ui.Color {
+func parseHexOr(raw string, fallback ui.Color) ui.Color {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return fallback
@@ -60,8 +53,12 @@ func contrastTextColor(bg ui.Color) ui.Color {
 	return ui.Hex("#ffffff")
 }
 
-func (a *app) resolvedShellDark(windowDark bool) bool {
-	switch a.prefs.Interface.ShellTheme {
+// ResolvedShellDark resolves effective dark-mode appearance for terminal surfaces.
+func (c *Controller) ResolvedShellDark(windowDark bool) bool {
+	if c == nil || c.host == nil {
+		return windowDark
+	}
+	switch c.host.InterfacePrefs().ShellTheme {
 	case "Light":
 		return false
 	case "Dark":
@@ -71,15 +68,15 @@ func (a *app) resolvedShellDark(windowDark bool) bool {
 	}
 }
 
-func (a *app) appTerminalTheme(dark bool) *paneTerminalTheme {
-	base := platformTerminalTheme(dark)
-	out := &paneTerminalTheme{
+func (c *Controller) appTheme(dark bool) *Theme {
+	base := platformTheme(dark)
+	out := &Theme{
 		Foreground: base.Foreground,
 		Background: base.Background,
 		Palette:    base.Palette,
 	}
 
-	rt, ok := a.activeAppTheme(dark)
+	rt, ok := c.host.ActiveAppTheme(dark)
 	if !ok {
 		p := kit.Colors(dark)
 		out.Foreground = p.Text
@@ -95,21 +92,21 @@ func (a *app) appTerminalTheme(dark bool) *paneTerminalTheme {
 		return out
 	}
 
-	out.Background = parseTerminalHexOr(rt.Source.Background, out.Background)
-	out.Foreground = parseTerminalHexOr(rt.Source.Foreground, out.Foreground)
-	out.Cursor = parseTerminalHexOr(rt.Source.Cursor, out.Foreground)
-	out.CursorText = parseTerminalHexOr(rt.Source.CursorText, out.Background)
-	out.Selection = parseTerminalHexOr(rt.Source.SelectionBackground, out.Foreground.Alpha(0.28))
-	out.SelectionText = parseTerminalHexOr(rt.Source.SelectionForeground, out.Foreground)
+	out.Background = parseHexOr(rt.Source.Background, out.Background)
+	out.Foreground = parseHexOr(rt.Source.Foreground, out.Foreground)
+	out.Cursor = parseHexOr(rt.Source.Cursor, out.Foreground)
+	out.CursorText = parseHexOr(rt.Source.CursorText, out.Background)
+	out.Selection = parseHexOr(rt.Source.SelectionBackground, out.Foreground.Alpha(0.28))
+	out.SelectionText = parseHexOr(rt.Source.SelectionForeground, out.Foreground)
 
 	for i := 0; i < 16; i++ {
-		c := base.Palette[i]
+		clr := base.Palette[i]
 		if i < len(rt.Source.ANSI) && strings.TrimSpace(rt.Source.ANSI[i]) != "" {
-			c = parseTerminalHexOr(rt.Source.ANSI[i], c)
+			clr = parseHexOr(rt.Source.ANSI[i], clr)
 		} else if i < len(rt.Palette) {
-			c = themeColorToUI(rt.Palette[i], c)
+			clr = themeColorToUI(rt.Palette[i], clr)
 		}
-		out.Palette[i] = c
+		out.Palette[i] = clr
 	}
 
 	accent := out.Cursor
@@ -126,10 +123,11 @@ func (a *app) appTerminalTheme(dark bool) *paneTerminalTheme {
 	return out
 }
 
-func (a *app) resolvedTerminalThemes() (light, dark *paneTerminalTheme) {
-	l := a.appTerminalTheme(false)
-	d := a.appTerminalTheme(true)
-	switch a.prefs.Interface.ShellTheme {
+// ResolvedThemes returns light and dark terminal themes honoring ShellTheme.
+func (c *Controller) ResolvedThemes() (light, dark *Theme) {
+	l := c.appTheme(false)
+	d := c.appTheme(true)
+	switch c.host.InterfacePrefs().ShellTheme {
 	case "Light":
 		return l, l
 	case "Dark":
@@ -139,7 +137,8 @@ func (a *app) resolvedTerminalThemes() (light, dark *paneTerminalTheme) {
 	}
 }
 
-func terminalFontFromConfig(tp prefs.TerminalPreferences) paneTerminalFont {
+// FontFromConfig converts TerminalPreferences into a renderer Font specification.
+func FontFromConfig(tp prefs.TerminalPreferences) Font {
 	size := float32(tp.FontSize)
 	if size <= 0 {
 		size = 13
@@ -152,7 +151,7 @@ func terminalFontFromConfig(tp prefs.TerminalPreferences) paneTerminalFont {
 	if cellWidth <= 0 {
 		cellWidth = 1.0
 	}
-	return paneTerminalFont{
+	return Font{
 		Family:     strings.TrimSpace(tp.FontFamily),
 		Size:       size,
 		LineHeight: lineHeight,
@@ -161,16 +160,22 @@ func terminalFontFromConfig(tp prefs.TerminalPreferences) paneTerminalFont {
 	}
 }
 
-func (a *app) terminalFontFromPrefs() paneTerminalFont {
-	return terminalFontFromConfig(a.prefs.Terminal)
+func (c *Controller) fontFromPrefs() Font {
+	return FontFromConfig(c.host.TerminalPrefs())
 }
 
-func (a *app) terminalTransparentFromPrefs() bool {
-	return a.material == 0 && a.prefs.Interface.GlassPanes && a.prefs.Interface.FillProgram != "Always"
+// TransparentFromPrefs reports whether desktop terminal surfaces should use glass transparency.
+func (c *Controller) TransparentFromPrefs() bool {
+	if c == nil || c.host == nil {
+		return false
+	}
+	ip := c.host.InterfacePrefs()
+	return c.host.Material() == 0 && ip.GlassPanes && ip.FillProgram != "Always"
 }
 
-func (a *app) terminalScrollbackBytesFromPrefs() int {
-	mb := a.prefs.Terminal.ScrollbackMB
+// ScrollbackBytesFromPrefs converts ScrollbackMB preference into bytes.
+func (c *Controller) ScrollbackBytesFromPrefs() int {
+	mb := c.host.TerminalPrefs().ScrollbackMB
 	if mb <= 0 {
 		mb = 10
 	}

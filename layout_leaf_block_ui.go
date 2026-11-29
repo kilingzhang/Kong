@@ -77,9 +77,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 		isActivePane = true
 		bg, fadeContent = a.paneSurfaceStyle(t, p, isSingleInLayer, isActivePane)
 		if blk.Kind == blockKindTerminal {
-			v := a.ensureTerminalViewStruct(blk.ID)
-			v.unreadBell = false
-			v.pendingFocus = true
+			a.term.MarkPendingFocus(blk.ID, true)
 		}
 	}
 	showHeaderActions := (c.WindowActive() && focused) || hovered || noHover || (a.useTouchUI(c) && isActivePane)
@@ -143,7 +141,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 		case blockKindExplorer:
 			a.explorer().RenderExplorerBlock(c, explorer.RenderExplorerOpts{Theme: t, Palette: p, Metrics: m, BlockID: blk.ID, FadeContent: fadeContent})
 		case blockKindTerminal:
-			a.renderTerminalBlock(c, t, p, m, blk, fadeContent)
+			a.term.RenderBlock(c, t, p, m, a.terminalBlockMeta(blk), fadeContent)
 		case blockKindSwarmBoard:
 			a.renderSwarmBoardBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		case blockKindOrchestrator:

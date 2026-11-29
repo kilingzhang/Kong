@@ -362,8 +362,7 @@ func (a *app) initFloatedBlockCopy(newID string, src *UIBlock) {
 	switch src.Kind {
 	case blockKindTerminal:
 		a.initTerminalBlockDefaults(nb, src)
-		v := a.ensureTerminalViewStruct(newID)
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(newID, false)
 	case blockKindExplorer:
 		a.explorer().InitExplorerSplit(nb.ID, src.ID)
 	case blockKindFilePreview:

@@ -369,11 +369,6 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
-	mult := a.terminalScrollMultiplierFromPrefs()
-	if mult.Precision != 1 || mult.Discrete != 3 {
-		t.Fatalf("default terminal scroll multiplier = %+v, want {Precision:1 Discrete:3}", mult)
-	}
-
 	proj, _, err := h.svc.AddProject("Traditional-Scroll", h.repoDir)
 	if err != nil {
 		t.Fatal(err)

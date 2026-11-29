@@ -177,7 +177,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 						a.server.lastErr = dErr.Error()
 					}
 					a.onAgentServerDisconnected()
-					a.onTerminalServerDisconnected()
+					a.term.OnServerDisconnected()
 					a.syncMobileKeepAlive()
 					a.invalidateAllWindows()
 				})

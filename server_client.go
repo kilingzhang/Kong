@@ -249,7 +249,7 @@ func (a *app) connectServerAsync() {
 						a.server.connLife.lost = true
 					}
 					a.onAgentServerDisconnected()
-					a.onTerminalServerDisconnected()
+					a.term.OnServerDisconnected()
 					if dErr != nil && !a.server.connLife.stopRequested {
 						a.server.lastErr = dErr.Error()
 					}
@@ -316,7 +316,7 @@ func (a *app) connectServerAsync() {
 			a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 			a.applyServerState(boot.State)
 			a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
-			a.onTerminalServerConnected(boot.Terminals)
+			a.term.OnServerConnected(boot.Terminals)
 			if len(boot.Hosts) > 0 {
 				a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 			} else if len(boot.MeshNodes) == 0 {
@@ -376,7 +376,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
 			needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
 		case "terminal_index_changed", "terminal_event":
-			a.handleTerminalServerEvent(ev.Type, ev.Data)
+			a.term.HandleServerEvent(ev.Type, ev.Data)
 		case "creation_changed":
 			a.creation.HandleEvent(ev.Data)
 		case "extensions_changed":
@@ -490,7 +490,7 @@ func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		a.server.status.ClientCount = 0
 		a.server.status.PID = 0
 		a.onAgentServerDisconnected()
-		a.onTerminalServerDisconnected()
+		a.term.OnServerDisconnected()
 		a.notifyMobileIngressPresence(state, stopEv.Reason, stopEv.Epoch, changedMs)
 		a.invalidateAllWindows()
 		return
@@ -507,7 +507,7 @@ func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 	a.server.status.ClientCount = 0
 	a.server.status.PID = 0
 	a.onAgentServerDisconnected()
-	a.onTerminalServerDisconnected()
+	a.term.OnServerDisconnected()
 	if externalStop && !a.allowQuit {
 		a.scheduleExternalServerRestartProbes(gen)
 	}

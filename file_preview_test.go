@@ -388,7 +388,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	if len(leafIDs) != 1 || leafIDs[0] != leftBlk.ID {
 		t.Fatalf("expected a clean chat-only layout for session %q, got %v", s2.ID, leafIDs)
 	}
-	stash := a.term.sessionLayouts[sessionPaneOwnerKey(s1.ID, "", "")]
+	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(s1.ID, "", "")]
 	if stash == nil || stash.Blocks[rightBlk.ID] == nil {
 		t.Fatalf("expected preview pane parked under session %q, stash=%+v", s1.ID, stash)
 	}

@@ -642,7 +642,7 @@ func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, at
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.IsHiddenChild() {
 			rootID := a.agentRootCompanionParentID(sess.ID)
 			key := sessionPaneOwnerKey(rootID, "", "")
-			if parked := a.term.sessionLayouts[key]; parked != nil {
+			if parked := a.paneMaps.sessionLayouts[key]; parked != nil {
 				blk = parked.Blocks[blockID]
 			}
 			if blk == nil {

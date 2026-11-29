@@ -143,7 +143,7 @@ func (a *app) findBlockIncludingHidden(blockID string) *UIBlock {
 			return sub
 		}
 	}
-	for _, stash := range a.term.sessionLayouts {
+	for _, stash := range a.paneMaps.sessionLayouts {
 		if stash != nil && stash.Blocks[blockID] != nil {
 			return stash.Blocks[blockID]
 		}

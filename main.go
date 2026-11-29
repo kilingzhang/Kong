@@ -11,6 +11,7 @@ import (
 	creationui "kong/internal/ui/creation"
 	settingsui "kong/internal/ui/settings"
 	"kong/internal/ui/simdevices"
+	terminalui "kong/internal/ui/terminal"
 	usageui "kong/internal/ui/usage"
 	"kong/locales"
 	"os"
@@ -99,7 +100,7 @@ type app struct {
 	sidebarWidth        float32
 	sidebarDrag         appSidebarDragState
 	agent               agentFrontendState
-	term                terminalRuntime
+	term                *terminalui.Controller
 	paneMaps            appWorkspacePaneMaps
 	creation            *creationui.Controller
 	usage               *usageui.Controller
@@ -117,7 +118,6 @@ func newApp() *app {
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
 		gw:           newGatewayRuntime(),
 		agent:        newAgentFrontendState(),
-		term:         newTerminalRuntime(),
 		compactNavA: appCompactPhoneState{
 			phoneOnSessionList: true,
 		},
@@ -130,8 +130,10 @@ func newApp() *app {
 			hiddenRightPanels:    make(map[string]*hiddenRightPanel),
 			closedRightPanelTabs: make(map[string][]closedRightPanelTab),
 			rpSubBlockParents:    make(map[string]string),
+			sessionLayouts:       make(map[string]*sessionPaneLayout),
 		},
 	}
+	a.term = terminalui.New(&terminalHost{a: a})
 	a.settings = settingsui.New(&settingsHost{a: a})
 	a.creation = creationui.New(&creationHost{a: a})
 	a.usage = usageui.New(&usageHost{a: a})
@@ -167,7 +169,7 @@ func (a *app) deletePaneBlock(blockID string) {
 	a.destroyHiddenRightPanelsForDraftBlock(blockID)
 	a.destroyClosedRightPanelTabsForDraftBlock(blockID)
 	delete(a.agent.panes, blockID)
-	a.deleteTerminalBlock(blockID)
+	a.term.DeleteBlock(blockID)
 }
 
 func (a *app) currentLocale() string {

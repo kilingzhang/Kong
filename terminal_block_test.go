@@ -25,6 +25,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	terminalui "kong/internal/ui/terminal"
 )
 
 // startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
@@ -171,19 +172,19 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 	return kongproto.HostRecord{}, kongproto.ServerStatus{}
 }
 
-func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlockView, needle string) {
+func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalui.BlockView, needle string) {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if v != nil && v.term != nil && strings.Contains(v.term.Text(), needle) {
+		if v != nil && v.Term != nil && strings.Contains(v.Term.Text(), needle) {
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	got := ""
-	if v != nil && v.term != nil {
-		got = v.term.Text()
+	if v != nil && v.Term != nil {
+		got = v.Term.Text()
 	}
 	t.Fatalf("timed out waiting for terminal text %q; got:\n%s", needle, got)
 }
@@ -199,11 +200,11 @@ func testTerminalBackendGet(t *testing.T, a *app, termID string) (kongproto.Sess
 
 func TestTerminalIdleBootstrapSpawnsZeroShells(t *testing.T) {
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	tt := newTester(t, a)
 	tt.Frame()
-	if len(a.term.views) != 0 {
-		t.Fatalf("default workspace spawned terminal views unexpectedly: views=%d", len(a.term.views))
+	if a.term.ViewCount() != 0 {
+		t.Fatalf("default workspace spawned terminal views unexpectedly: views=%d", a.term.ViewCount())
 	}
 }
 
@@ -211,7 +212,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	attachTestTerminalKongd(t, a)
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = true
 
@@ -236,10 +237,10 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 		t.Fatalf("unexpected terminal block: %+v (want cwd=%s)", termBlk, dir)
 	}
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'KONG_TERMINAL_OK_12345\\n'; sleep 2"}
-	a.restartTerminalBlock(termBlkID)
+	a.term.RestartBlock(termBlkID)
 	tt.Frame()
 
-	v := a.term.views[termBlkID]
+	v := a.term.View(termBlkID)
 	waitTerminalContains(t, tt, v, "KONG_TERMINAL_OK_12345")
 
 	// Zoom & Restore via shortcuts
@@ -285,7 +286,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 		t.Fatal("expected closing terminal block to succeed when chat pane remains")
 	}
 	tt.Frame()
-	if a.term.views[termBlkID] != nil {
+	if a.term.View(termBlkID) != nil {
 		t.Fatal("expected terminal view to be removed on close")
 	}
 }
@@ -294,7 +295,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	attachTestTerminalKongd(t, a)
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
 	wl := a.ensureLayout()
@@ -307,11 +308,11 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	tt.SetSize(1200, 760)
 	tt.Frame()
 
-	v := a.term.views[termBlkID]
+	v := a.term.View(termBlkID)
 	waitTerminalContains(t, tt, v, "beta needle two")
 
 	// Open find bar via Cmd+F / executeShortcut("client.find.open")
-	if !a.executeShortcut("client.find.open") || !v.staging.findOpen {
+	if !a.executeShortcut("client.find.open") || !v.Staging.FindOpen {
 		t.Fatal("client.find.open did not open terminal find bar")
 	}
 	tt.Frame()
@@ -324,23 +325,23 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	for time.Now().Before(deadline) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if v.staging.findStatus.Total >= 2 && v.staging.findStatus.Selected > 0 && !v.staging.findStatus.Searching &&
+		if v.Staging.FindStatus.Total >= 2 && v.Staging.FindStatus.Selected > 0 && !v.Staging.FindStatus.Searching &&
 			(tt.HasText("1 / 2") || tt.HasText("2 / 2")) {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if v.staging.findStatus.Total != 2 || (!tt.HasText("1 / 2") && !tt.HasText("2 / 2")) {
-		t.Fatalf("expected find counter for 2 matches; status=%+v", v.staging.findStatus)
+	if v.Staging.FindStatus.Total != 2 || (!tt.HasText("1 / 2") && !tt.HasText("2 / 2")) {
+		t.Fatalf("expected find counter for 2 matches; status=%+v", v.Staging.FindStatus)
 	}
 
 	// Next/Previous navigation
-	prevSelected := v.staging.findStatus.Selected
+	prevSelected := v.Staging.FindStatus.Selected
 	if !a.executeShortcut("client.find.next") {
 		t.Fatal("client.find.next failed")
 	}
 	tt.Frame()
-	if v.staging.findStatus.Selected == prevSelected {
+	if v.Staging.FindStatus.Selected == prevSelected {
 		t.Fatalf("expected selected match to change on find next; stayed at %d", prevSelected)
 	}
 
@@ -362,7 +363,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	// Escape closes find bar and restores terminal focus
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if v.staging.findOpen {
+	if v.Staging.FindOpen {
 		t.Fatal("Escape did not close terminal find bar")
 	}
 }
@@ -370,7 +371,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
 	dir := t.TempDir()
@@ -391,15 +392,15 @@ func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 	tt.Frame()
 
 	// Web & mailto URLs must return false so the OS opens them.
-	if a.openTerminalLink(termID, "https://example.com/docs") {
+	if a.term.OpenLink(termID, "https://example.com/docs") {
 		t.Fatal("OpenLink intercepted https URL")
 	}
-	if a.openTerminalLink(termID, "mailto:dev@example.com") {
+	if a.term.OpenLink(termID, "mailto:dev@example.com") {
 		t.Fatal("OpenLink intercepted mailto URL")
 	}
 
 	// File links with :line:col resolve against live CWD and open blockKindFilePreview.
-	if !a.openTerminalLink(termID, "sample.go:3:6") {
+	if !a.term.OpenLink(termID, "sample.go:3:6") {
 		t.Fatal("OpenLink failed to open relative file link")
 	}
 	tt.Frame()
@@ -424,7 +425,7 @@ func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	attachTestTerminalKongd(t, a)
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ExitBehavior = "keep"
 
@@ -438,18 +439,18 @@ func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 	tt.SetSize(1200, 760)
 	tt.Frame()
 
-	v := a.term.views[termID]
+	v := a.term.View(termID)
 	waitTerminalContains(t, tt, v, "DONE_ONCE")
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if v.hasInfo && v.info.Exited {
+		if v.HasInfo && v.Info.Exited {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !v.hasInfo || !v.info.Exited {
+	if !v.HasInfo || !v.Info.Exited {
 		t.Fatal("expected terminal session to report Exited")
 	}
 	if !tt.HasText("Process exited cleanly (0)") || !tt.HasText("Restart") {
@@ -476,7 +477,7 @@ func TestTerminalExitedBehaviorAndRestart(t *testing.T) {
 func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 
 	wl := a.ensureLayout()
@@ -484,17 +485,17 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	termID := wl.splitBlock(chatID, "horizontal", blockKindTerminal)
 	blk := wl.Blocks[termID]
 	blk.TerminalID = "term-bell-1"
-	v := a.ensureTerminalViewStruct(termID)
-	v.terminalID = "term-bell-1"
-	v.info = kongproto.SessionInfo{ID: "term-bell-1", Title: "zsh"}
-	v.hasInfo = true
+	v := a.term.EnsureView(termID)
+	v.TerminalID = "term-bell-1"
+	v.Info = kongproto.SessionInfo{ID: "term-bell-1", Title: "zsh"}
+	v.HasInfo = true
 
 	// Focus back on chat pane so terminal is unfocused
 	wl.activeWindow().FocusedBlockID = chatID
 
 	a.prefs.Notifications.Terminal = false
-	a.handleTerminalEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "bell"})
-	if !v.unreadBell {
+	a.term.HandleEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "bell"})
+	if !v.UnreadBell {
 		t.Fatal("expected unread bell dot state when terminal is unfocused")
 	}
 	if len(a.subsystems.notices.events) != 0 {
@@ -502,7 +503,7 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	}
 
 	a.prefs.Notifications.Terminal = true
-	a.handleTerminalEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
+	a.term.HandleEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
 	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Title != "Build" || a.subsystems.notices.toast.Body != "All green" {
 		t.Fatalf("expected OSC notification toast, got %+v", a.subsystems.notices.toast)
 	}
@@ -510,9 +511,9 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	// Focusing terminal clears unread bell indicator
 	wl.activeWindow().FocusedBlockID = termID
 	if a.isTerminalBlockFocusedAndActive(termID) {
-		v.unreadBell = false
+		v.UnreadBell = false
 	}
-	if v.unreadBell {
+	if v.UnreadBell {
 		t.Fatal("expected focusing terminal to clear unread bell state")
 	}
 }
@@ -521,7 +522,7 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.persistSettings = true
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 
 	toolsIdx := settingsui.CategoryIndex("tools")
 	if toolsIdx < 0 {
@@ -565,7 +566,7 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 func TestTerminalWindowTabsAndQuickPaletteIntegration(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Layout = 0 // Top tab toolbar
 
@@ -604,7 +605,7 @@ func TestTerminalFloatingDarkGlassBackingIsReadable(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	attachTestTerminalKongd(t, a)
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	a.prefs.Interface.Material = 0
@@ -621,7 +622,7 @@ func TestTerminalFloatingDarkGlassBackingIsReadable(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetSize(1320, 820)
 	tt.SetVibrancy(true)
-	waitTerminalContains(t, tt, a.term.views[floatTermID], "FLOAT_DARK_GLASS_OK")
+	waitTerminalContains(t, tt, a.term.View(floatTermID), "FLOAT_DARK_GLASS_OK")
 
 	b := wl.Blocks[floatTermID].lastBounds
 	if b.W < 100 || b.H < 100 {
@@ -662,7 +663,7 @@ func TestTerminalRenderSnapshotsAcrossModesAndMotion(t *testing.T) {
 			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 			a := newApp()
 			attachTestTerminalKongd(t, a)
-			defer a.shutdownTerminals()
+			defer a.term.Shutdown()
 			a.prefs.Interface.Language = cfg.lang
 			a.prefs.Interface.Scheme = cfg.scheme
 			a.prefs.Interface.Material = cfg.material
@@ -683,7 +684,7 @@ func TestTerminalRenderSnapshotsAcrossModesAndMotion(t *testing.T) {
 			tt := newTester(t, a)
 			tt.SetSize(1360, 820)
 			tt.SetVibrancy(cfg.material == 0)
-			waitTerminalContains(t, tt, a.term.views[termID], "Kong Terminal")
+			waitTerminalContains(t, tt, a.term.View(termID), "Kong Terminal")
 
 			f, err := os.Create(filepath.Join(dir, cfg.name+".png"))
 			if err != nil {
@@ -739,7 +740,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	}
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
@@ -766,8 +767,8 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 		t.Fatalf("unexpected sessA terminal1: %+v (want cwd=%s sess=%s)", termBlk1, dirA, sessA.ID)
 	}
 	termBlk1.TerminalCommand = []string{"/bin/sh", "-c", "printf 'SESS_A_LIVE_1\\n'; sleep 10"}
-	a.restartTerminalBlock(termAID1)
-	waitTerminalContains(t, tt, a.term.views[termAID1], "SESS_A_LIVE_1")
+	a.term.RestartBlock(termAID1)
+	waitTerminalContains(t, tt, a.term.View(termAID1), "SESS_A_LIVE_1")
 	termASessionID1 := termBlk1.TerminalID
 	if termASessionID1 == "" {
 		t.Fatal("expected non-empty backend TerminalID for sessA")
@@ -784,16 +785,16 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	}
 	termBlk2 := wl.Blocks[termAID2]
 	termBlk2.TerminalCommand = []string{"/bin/sh", "-c", "printf 'SESS_A_LIVE_2\\n'; sleep 10"}
-	a.restartTerminalBlock(termAID2)
-	waitTerminalContains(t, tt, a.term.views[termAID2], "SESS_A_LIVE_2")
+	a.term.RestartBlock(termAID2)
+	waitTerminalContains(t, tt, a.term.View(termAID2), "SESS_A_LIVE_2")
 
 	termAFloatID := a.openNewTerminalInWorkspace("float", "")
 	if termAFloatID == "" || wl.Blocks[termAFloatID].AgentSessionID != sessA.ID {
 		t.Fatalf("expected floating terminal to inherit sessA, got %+v", wl.Blocks[termAFloatID])
 	}
 	wl.Blocks[termAFloatID].TerminalCommand = []string{"/bin/sh", "-c", "printf 'SESS_A_FLOAT\\n'; sleep 10"}
-	a.restartTerminalBlock(termAFloatID)
-	waitTerminalContains(t, tt, a.term.views[termAFloatID], "SESS_A_FLOAT")
+	a.term.RestartBlock(termAFloatID)
+	waitTerminalContains(t, tt, a.term.View(termAFloatID), "SESS_A_FLOAT")
 
 	// Keep focus inside sessA's terminal and click sessB ("创造模式") in sidebar!
 	win.FocusedBlockID = termAID1
@@ -815,7 +816,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if len(tiledAfterB) != 1 || tiledAfterB[0] != chatBlkID || len(win.Layers) != 1 {
 		t.Fatalf("expected clean single chat pane on sessB without leaked terminals, tiled=%v layers=%d", tiledAfterB, len(win.Layers))
 	}
-	if v := a.term.views[termAID1]; v == nil || v.term != nil || v.conn != nil {
+	if v := a.term.View(termAID1); v == nil || v.Term != nil || v.Conn != nil {
 		t.Fatalf("expected parked sessA client view detached (0 redraw/IPC), got %+v", v)
 	}
 	if info, ok := testTerminalBackendGet(t, a, termASessionID1); !ok || info.Exited {
@@ -833,8 +834,8 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 		t.Fatalf("unexpected sessB terminal: %+v (want cwd=%s sess=%s)", termBlkB, dirB, sessB.ID)
 	}
 	termBlkB.TerminalCommand = []string{"/bin/sh", "-c", "printf 'SESS_B_LIVE\\n'; sleep 10"}
-	a.restartTerminalBlock(termBID)
-	waitTerminalContains(t, tt, a.term.views[termBID], "SESS_B_LIVE")
+	a.term.RestartBlock(termBID)
+	waitTerminalContains(t, tt, a.term.View(termBID), "SESS_B_LIVE")
 
 	// Switch back to "随便思考点啥" while focused in sessB's terminal.
 	if err := tt.Click("随便思考点啥"); err != nil {
@@ -845,7 +846,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if wl.Blocks[chatBlkID].SessionID != sessA.ID {
 		t.Fatalf("expected chat switched back to sessA")
 	}
-	if vb := a.term.views[termBID]; vb == nil || vb.term != nil {
+	if vb := a.term.View(termBID); vb == nil || vb.Term != nil {
 		t.Fatalf("expected sessB client view detached when switching back to sessA")
 	}
 	if infoB, ok := testTerminalBackendGet(t, a, termBlkB.TerminalID); !ok || infoB.Exited {
@@ -864,9 +865,9 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if len(win.Layers) != 2 || wl.Blocks[termAFloatID] == nil {
 		t.Fatalf("expected restored floating terminal layer, layers=%d floatBlk=%v", len(win.Layers), wl.Blocks[termAFloatID])
 	}
-	waitTerminalContains(t, tt, a.term.views[termAID1], "SESS_A_LIVE_1")
-	waitTerminalContains(t, tt, a.term.views[termAID2], "SESS_A_LIVE_2")
-	waitTerminalContains(t, tt, a.term.views[termAFloatID], "SESS_A_FLOAT")
+	waitTerminalContains(t, tt, a.term.View(termAID1), "SESS_A_LIVE_1")
+	waitTerminalContains(t, tt, a.term.View(termAID2), "SESS_A_LIVE_2")
+	waitTerminalContains(t, tt, a.term.View(termAFloatID), "SESS_A_FLOAT")
 
 	// Verify switching with Animation Style: Off works smoothly too.
 	a.motion = int(kit.MotionOff)
@@ -878,7 +879,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	if wl.Blocks[termBID] == nil {
 		t.Fatalf("expected sessB terminal restored cleanly with motionOff")
 	}
-	waitTerminalContains(t, tt, a.term.views[termBID], "SESS_B_LIVE")
+	waitTerminalContains(t, tt, a.term.View(termBID), "SESS_B_LIVE")
 }
 
 func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
@@ -903,7 +904,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
 	attachTestTerminalKongd(t, a)
@@ -941,8 +942,8 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 		t.Fatalf("expected draft terminal bound to DraftChatBlockID=%s, got %+v", chatBlk.ID, termBlk)
 	}
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'DRAFT_PROMO_OK\\n'; sleep 10"}
-	a.restartTerminalBlock(termID)
-	waitTerminalContains(t, tt, a.term.views[termID], "DRAFT_PROMO_OK")
+	a.term.RestartBlock(termID)
+	waitTerminalContains(t, tt, a.term.View(termID), "DRAFT_PROMO_OK")
 	backendTermID := termBlk.TerminalID
 
 	// Promote draft -> real session (simulating first message send).
@@ -981,7 +982,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if wl.Blocks[termID] != nil {
 		t.Fatal("expected settled session terminal parked out of the New Session pane")
 	}
-	if stash := a.term.sessionLayouts["sess:"+createdSess.ID]; stash == nil || stash.Blocks[termID] == nil {
+	if stash := a.paneMaps.sessionLayouts["sess:"+createdSess.ID]; stash == nil || stash.Blocks[termID] == nil {
 		t.Fatalf("expected settled session terminal parked in sessionLayouts, got %+v", stash)
 	}
 	if info, ok := testTerminalBackendGet(t, a, backendTermID); !ok || info.Exited {
@@ -991,7 +992,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	// Archive promoted session -> bound terminal UI & backend PTY are closed cleanly.
 	a.agentArchiveSession(createdSess.ID)
 	tt.Frame()
-	if wl.Blocks[termID] != nil || a.term.sessionLayouts["sess:"+createdSess.ID] != nil {
+	if wl.Blocks[termID] != nil || a.paneMaps.sessionLayouts["sess:"+createdSess.ID] != nil {
 		t.Fatal("expected archived session terminal removed from window and sessionLayouts")
 	}
 	if _, ok := testTerminalBackendGet(t, a, backendTermID); ok {
@@ -1029,7 +1030,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	}
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Terminal = true
 	a.setTestAgentService(svc)
@@ -1050,16 +1051,16 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	termBlkID := win.FocusedBlockID
 	wl := a.ensureLayout()
 	wl.Blocks[termBlkID].TerminalCommand = []string{"/bin/sh", "-c", "printf 'PARKED_OK\\n'; sleep 10"}
-	a.restartTerminalBlock(termBlkID)
-	waitTerminalContains(t, tt, a.term.views[termBlkID], "PARKED_OK")
+	a.term.RestartBlock(termBlkID)
+	waitTerminalContains(t, tt, a.term.View(termBlkID), "PARKED_OK")
 	termID := wl.Blocks[termBlkID].TerminalID
 
 	a.bindActivePaneToSession(sessB.ID)
 	tt.Frame()
 
 	// Simulate bell event on parked terminal and click Quick Palette entry -> restores sessA & focuses terminal.
-	a.handleTerminalEvent(kongproto.Event{TerminalID: termID, Kind: "bell"})
-	if v := a.term.views[termBlkID]; v == nil || !v.unreadBell {
+	a.term.HandleEvent(kongproto.Event{TerminalID: termID, Kind: "bell"})
+	if v := a.term.View(termBlkID); v == nil || !v.UnreadBell {
 		t.Fatalf("expected unreadBell set on parked terminal view, got %+v", v)
 	}
 	_, entries := a.buildQuickPaletteSections(nil, &ui.Theme{}, a.msg(), "Alpha Session")
@@ -1090,8 +1091,8 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	}, &reconnInfo); err != nil {
 		t.Fatal(err)
 	}
-	a.onTerminalServerConnected([]kongproto.SessionInfo{reconnInfo})
-	stB := a.term.sessionLayouts["sess:"+sessB.ID]
+	a.term.OnServerConnected([]kongproto.SessionInfo{reconnInfo})
+	stB := a.paneMaps.sessionLayouts["sess:"+sessB.ID]
 	if stB == nil || len(stB.Blocks) != 1 {
 		t.Fatalf("expected onTerminalServerConnected to queue reconn-term-b in sessB stash, got %+v", stB)
 	}
@@ -1107,7 +1108,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	if reconnBlkID == "" {
 		t.Fatal("expected switching to sessB to restore reconciled backend terminal reconn-term-b")
 	}
-	waitTerminalContains(t, tt, a.term.views[reconnBlkID], "RECONN_OK")
+	waitTerminalContains(t, tt, a.term.View(reconnBlkID), "RECONN_OK")
 }
 
 func TestTerminalPreviewSticksWhileScrolling(t *testing.T) {

@@ -116,7 +116,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ShellMode = "zsh"
 	a.prefs.Terminal.CursorBlink = false
@@ -206,20 +206,20 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 		t.Fatalf("expected terminal block %s to be focused, got %s", termBlkID, win.FocusedBlockID)
 	}
 
-	v := a.term.views[termBlkID]
+	v := a.term.View(termBlkID)
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Advance(35 * time.Millisecond)
 		tt.Frame()
-		if v != nil && v.term != nil && v.staging.pendingInput == "" && strings.Contains(v.term.Text(), "STAGE_ONE_") {
+		if v != nil && v.Term != nil && v.Staging.PendingInput == "" && strings.Contains(v.Term.Text(), "STAGE_ONE_") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if v == nil || v.term == nil {
+	if v == nil || v.Term == nil {
 		t.Fatal("terminal failed to attach")
 	}
-	gotScreen := v.term.Text()
+	gotScreen := v.Term.Text()
 	if !strings.Contains(gotScreen, "printf 'STAGE_ONE_%s\\n' READY") {
 		t.Fatalf("expected staged command on prompt line, got:\n%s", gotScreen)
 	}
@@ -237,7 +237,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	}
 
 	// Pressing Enter now executes the staged command.
-	v.term.Send([]byte("\r"))
+	v.Term.Send([]byte("\r"))
 	waitTerminalContains(t, tt, v, "STAGE_ONE_READY")
 	time.Sleep(120 * time.Millisecond)
 	tt.Frame()
@@ -271,12 +271,12 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	}
 
 	waitTerminalContains(t, tt, v, "printf 'STAGE_TWO_%s\\n' REUSED")
-	if strings.Contains(v.term.Text(), "STAGE_TWO_REUSED") {
-		t.Fatalf("second staged command executed prematurely before pressing Enter:\n%s", v.term.Text())
+	if strings.Contains(v.Term.Text(), "STAGE_TWO_REUSED") {
+		t.Fatalf("second staged command executed prematurely before pressing Enter:\n%s", v.Term.Text())
 	}
 	saveRender("03-reused-terminal-staged-dark-zh")
 
-	v.term.Send([]byte("\r"))
+	v.Term.Send([]byte("\r"))
 	waitTerminalContains(t, tt, v, "STAGE_TWO_REUSED")
 }
 
@@ -285,7 +285,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ShellMode = "zsh"
 	a.prefs.Terminal.ExitBehavior = "keep"
@@ -330,20 +330,20 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	termBlkID := wl.activeWindow().FocusedBlockID
 	termBlk := wl.Blocks[termBlkID]
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'EXITED_ONCE\\n'; exit 0"}
-	a.restartTerminalBlock(termBlkID)
+	a.term.RestartBlock(termBlkID)
 	tt.Frame()
 
-	v := a.term.views[termBlkID]
+	v := a.term.View(termBlkID)
 	waitTerminalContains(t, tt, v, "EXITED_ONCE")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if v.hasInfo && v.info.Exited {
+		if v.HasInfo && v.Info.Exited {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !v.hasInfo || !v.info.Exited {
+	if !v.HasInfo || !v.Info.Exited {
 		t.Fatal("expected terminal session to report Exited")
 	}
 
@@ -355,7 +355,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	for time.Now().Before(time.Now().Add(4 * time.Second)) {
 		tt.Advance(35 * time.Millisecond)
 		tt.Frame()
-		if v.staging.pendingInput == "" && strings.Contains(v.term.Text(), "AFTER_RESTART_") {
+		if v.Staging.PendingInput == "" && strings.Contains(v.Term.Text(), "AFTER_RESTART_") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -363,10 +363,10 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	if got := countTerminalBlocksInWindow(wl, wl.activeWindow()); len(got) != 1 || got[0] != termBlkID {
 		t.Fatalf("expected exited terminal pane %s to be reused in place, got %v", termBlkID, got)
 	}
-	if strings.Contains(v.term.Text(), "AFTER_RESTART_OK") {
-		t.Fatalf("restarted terminal executed command before Enter:\n%s", v.term.Text())
+	if strings.Contains(v.Term.Text(), "AFTER_RESTART_OK") {
+		t.Fatalf("restarted terminal executed command before Enter:\n%s", v.Term.Text())
 	}
-	v.term.Send([]byte("\r"))
+	v.Term.Send([]byte("\r"))
 	waitTerminalContains(t, tt, v, "AFTER_RESTART_OK")
 }
 

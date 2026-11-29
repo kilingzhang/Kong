@@ -237,9 +237,7 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 		surf.Title = tx.RpSurfaceTerminal()
 		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindTerminal, ownerChat)
 		a.initTerminalBlockDefaults(subBlk, ownerChat)
-		v := a.ensureTerminalViewStruct(subBlk.ID)
-		v.unreadBell = false
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(subBlk.ID, true)
 		surf.SubBlockID = subBlk.ID
 	case rpKindFiles:
 		surf.Title = tx.RpSurfaceFiles()
@@ -478,9 +476,7 @@ func (a *app) focusActiveRightPanelSurface(rpID string) {
 		}
 	case rpKindTerminal:
 		if active.SubBlockID != "" {
-			v := a.ensureTerminalViewStruct(active.SubBlockID)
-			v.unreadBell = false
-			v.pendingFocus = true
+			a.term.MarkPendingFocus(active.SubBlockID, true)
 		}
 	case rpKindWire:
 		if active.SubBlockID != "" && wl != nil {

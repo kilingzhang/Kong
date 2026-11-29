@@ -13,6 +13,7 @@ import (
 	"kong/internal/pathfmt"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
+	terminalui "kong/internal/ui/terminal"
 )
 
 type leafHeaderGeoFlags struct {
@@ -277,7 +278,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 	creationPV, creationHdr := hc.creationPV, hc.creationHdr
 	ui.Row(c.Key("leaf-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Clip().Children(func() {
 		if blk.Kind == blockKindTerminal {
-			v := a.term.views[blk.ID]
+			v := a.term.View(blk.ID)
 			termIconColor := hdrIconColor
 			if a.prefs.Interface.TabColor == "Always" || (a.prefs.Interface.TabColor == "When active" && isActivePane && c.WindowActive()) {
 				termIconColor = p.Accent
@@ -285,11 +286,12 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 				kit.TerminalIcon.StandardView(c, termIconColor)
 			})
-			ui.Text(c, a.terminalBlockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			if cwdShort := formatTerminalShortCwd(a.terminalLiveCwd(v, blk)); cwdShort != "" && (leafW <= 0 || leafW >= 240) {
+			ui.Text(c, a.term.BlockTitle(tx, a.terminalBlockMeta(blk))).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			liveCwd := a.term.LiveCwd(blk.ID, a.terminalBlockCwd(blk))
+			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && (leafW <= 0 || leafW >= 240) {
 				shownCwd := cwdShort
 				if a.compactNavA.phoneWorkspace {
-					if base := filepath.Base(a.terminalLiveCwd(v, blk)); base != "" && base != "." && base != "/" {
+					if base := filepath.Base(liveCwd); base != "" && base != "." && base != "/" {
 						shownCwd = base
 					}
 				}
@@ -302,7 +304,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 					ui.Text(c, shownCwd).FontSize(10.5).TextColor(p.Muted).SingleLine().MaxWidth(150).Ellipsis("…")
 				})
 			}
-			if v != nil && v.unreadBell {
+			if v != nil && v.UnreadBell {
 				ui.Box(c.Key("term-bell-dot-" + blk.ID)).Center().Shrink(0).Children(func() {
 					kit.RenderPixelPendingBeacon(c, 8, t.Dark, p)
 				})
@@ -711,11 +713,10 @@ func (a *app) renderLeafPaneActionItems(
 		splitKind = blockKindTerminal
 		if leafW <= 0 || leafW >= 200 {
 			addAction(headerActionTone, "term-find-"+blk.ID, kit.SearchIcon, tx.TerminalActionFind(), func() {
-				a.openTerminalFind(blk.ID)
+				a.term.OpenFind(blk.ID)
 			})
-			addAction(headerActionTone, "term-clear-"+blk.ID, terminalClearIcon, tx.TerminalActionClear(), func() {
-				v := a.term.views[blk.ID]
-				a.clearTerminalBlock(blk.ID, blk.TerminalID, v != nil && v.chrome.attachedRemote)
+			addAction(headerActionTone, "term-clear-"+blk.ID, terminalui.ClearIcon, tx.TerminalActionClear(), func() {
+				a.term.ClearBlock(blk.ID, blk.TerminalID)
 			})
 		}
 	}
@@ -776,8 +777,7 @@ func (a *app) renderLeafSplitActions(
 		newID := wl.splitBlockWithPercent(blk.ID, "horizontal", splitKind, peerSplitPct)
 		if newID != "" && splitKind == blockKindTerminal {
 			a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-			v := a.ensureTerminalViewStruct(newID)
-			v.pendingFocus = true
+			a.term.MarkPendingFocus(newID, false)
 		}
 		if newID != "" && splitKind == blockKindExplorer {
 			a.explorer().InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
@@ -791,8 +791,7 @@ func (a *app) renderLeafSplitActions(
 		newID := wl.splitBlockWithPercent(blk.ID, "vertical", splitKind, peerSplitPct)
 		if newID != "" && splitKind == blockKindTerminal {
 			a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-			v := a.ensureTerminalViewStruct(newID)
-			v.pendingFocus = true
+			a.term.MarkPendingFocus(newID, false)
 		}
 		if newID != "" && splitKind == blockKindExplorer {
 			a.explorer().InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
@@ -807,8 +806,7 @@ func (a *app) renderLeafSplitActions(
 			newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, kit.GoldenSplitPct)
 			if newID != "" {
 				a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-				v := a.ensureTerminalViewStruct(newID)
-				v.pendingFocus = true
+				a.term.MarkPendingFocus(newID, false)
 			}
 			a.recordWorkspaceNav()
 		})

@@ -87,7 +87,7 @@ func TestWorkspaceTerminalFocusSwitchesItsOwner(t *testing.T) {
 		t.Fatalf("selecting C while focused in B's terminal: left replaced by C=%t, right still B=%t",
 			left.SessionID == env.s3.ID, right.SessionID == env.s2.ID)
 	}
-	parked := a.term.sessionLayouts[sessionPaneOwnerKey(env.s2.ID, "", "")]
+	parked := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(env.s2.ID, "", "")]
 	if wl.Blocks[termID] != nil || parked == nil || parked.Blocks[termID] != terminal {
 		t.Fatal("the terminal did not remain with its owning session")
 	}

@@ -475,7 +475,7 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ki
 		wl := a.ensureLayout()
 		if blk := wl.Blocks[w.FocusedBlockID]; blk != nil {
 			if blk.Kind == blockKindTerminal {
-				return a.terminalBlockTitle(tx, blk), kit.TerminalIcon
+				return a.term.BlockTitle(tx, a.terminalBlockMeta(blk)), kit.TerminalIcon
 			}
 			if blk.SessionID != "" {
 				if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -503,7 +503,7 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ki
 			collectLeafBlockIDs(layer.Layout, &ids)
 			for _, id := range ids {
 				if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindTerminal {
-					return a.terminalBlockTitle(tx, blk), kit.TerminalIcon
+					return a.term.BlockTitle(tx, a.terminalBlockMeta(blk)), kit.TerminalIcon
 				}
 			}
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	terminalui "kong/internal/ui/terminal"
 )
 
 func TestMotionTokensModesAndDisableGate(t *testing.T) {
@@ -97,8 +98,8 @@ func TestDesktopInteractivePressScaleAnimatesAndSettlesIdle(t *testing.T) {
 func TestRemoteTerminalSettingsUsesTargetTerminalConfig(t *testing.T) {
 	local := prefs.TerminalPreferences{FontFamily: "SF Mono", FontSize: 13, LineHeight: 1.15}
 	remote := prefs.TerminalPreferences{FontFamily: "JetBrains Mono", FontSize: 16, LineHeight: 1.4, FontThicken: true}
-	lf := terminalFontFromConfig(local)
-	rf := terminalFontFromConfig(remote)
+	lf := terminalui.FontFromConfig(local)
+	rf := terminalui.FontFromConfig(remote)
 	if lf.Family != "SF Mono" || rf.Family != "JetBrains Mono" || rf.Size != 16 || !rf.Thicken {
 		t.Fatalf("unexpected terminal font configs: local=%+v remote=%+v", lf, rf)
 	}

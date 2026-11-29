@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package main
+package terminal
 
 import (
 	"bytes"
@@ -10,36 +10,41 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
 
-type paneTerminal = terminal.Terminal
-type paneTerminalTheme = terminal.Theme
-type paneTerminalFont = terminal.Font
-type paneTerminalSearchStatus = terminal.SearchStatus
+// Desktop terminal type aliases wrap mygo/plugins/terminal directly.
+type (
+	PaneTerminal = terminal.Terminal
+	Theme        = terminal.Theme
+	Font         = terminal.Font
+	SearchStatus = terminal.SearchStatus
+)
 
-func platformTerminalTheme(dark bool) *paneTerminalTheme {
+func platformTheme(dark bool) *Theme {
 	if dark {
 		return terminal.DarkTheme()
 	}
 	return terminal.LightTheme()
 }
 
-func (*app) startPlatformTerminal(string, *paneTerminal) {}
+func (*Controller) startPlatform(string, *PaneTerminal) {}
 
-func (*app) renderTerminalSurface(c *ui.Context, _ kit.Palette, v *terminalBlockView) ui.Element {
-	return terminal.View(c, v.term).Bind(&v.viewHandle).Fill()
+func (*Controller) renderSurface(c *ui.Context, _ kit.Palette, v *BlockView) ui.Element {
+	return terminal.View(c, v.Term).Bind(&v.viewHandle).Fill()
 }
 
-func terminalCurrentText(term *paneTerminal) string {
+// CurrentText reads visible viewport text from a live desktop terminal.
+func CurrentText(term *PaneTerminal) string {
 	if term == nil {
 		return ""
 	}
 	return term.Text()
 }
 
-func terminalReadyForStagedInput(term *paneTerminal, shell, staleText string, waited time.Duration) bool {
+func readyForStagedInput(term *PaneTerminal, shell, staleText string, waited time.Duration) bool {
 	if term == nil {
 		return false
 	}
@@ -62,10 +67,10 @@ func terminalReadyForStagedInput(term *paneTerminal, shell, staleText string, wa
 	return waited >= 1200*time.Millisecond
 }
 
-func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, terminalAppliedStructuralOpts, error) {
-	light, dark := a.resolvedTerminalThemes()
-	structOpts := a.currentTerminalStructuralOpts()
-	minContrast := float32(a.prefs.Terminal.MinContrast)
+func (c *Controller) newClientTerminal(blockID string, conn *kongrpc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, appliedStructuralOpts, error) {
+	light, dark := c.ResolvedThemes()
+	structOpts := c.currentStructuralOpts()
+	minContrast := float32(c.host.TerminalPrefs().MinContrast)
 	if minContrast < 1 {
 		minContrast = 1
 	}
@@ -73,50 +78,44 @@ func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, termin
 	opts := terminal.Options{
 		Conn:             conn,
 		ResizeByConn:     true,
-		Font:             a.terminalFontFromPrefs(),
+		Font:             c.fontFromPrefs(),
 		Theme:            light,
 		DarkTheme:        dark,
 		Cursor:           structOpts.cursor,
 		NoBlink:          structOpts.noBlink,
 		Scrollback:       structOpts.scrollback,
-		ScrollMultiplier: a.terminalScrollMultiplierFromPrefs(),
+		ScrollMultiplier: c.scrollMultiplierFromPrefs(),
 		OptionAsAlt:      structOpts.optionAsAlt,
-		CopyOnSelect:     a.terminalCopyOnSelectFromPrefs(),
+		CopyOnSelect:     c.copyOnSelectFromPrefs(),
 		RightClick:       structOpts.rightClick,
 		Transparent:      structOpts.transparent,
 		Padding:          terminal.Padding{X: structOpts.paddingX, Y: structOpts.paddingY},
 		PaddingColor:     structOpts.paddingColor,
 		MinimumContrast:  minContrast,
-		Keybinds:         a.terminalCustomKeybinds(),
+		Keybinds:         c.customKeybinds(),
 		OnTitle: func(title string) {
-			a.agentRunOnMain(func() {
-				a.applyTerminalTitle(blockID, title)
+			c.host.RunOnMain(func() {
+				c.applyTitle(blockID, title)
 			})
 		},
 		OnSearch: func(st terminal.SearchStatus) {
-			a.agentRunOnMain(func() {
-				if v := a.term.views[blockID]; v != nil {
-					v.staging.findStatus = st
-					a.invalidateAllWindows()
+			c.host.RunOnMain(func() {
+				if v := c.View(blockID); v != nil {
+					v.Staging.FindStatus = st
+					c.host.InvalidateAllWindows()
 				}
 			})
 		},
 		OnZoom: func(z terminal.Zoom) bool {
-			if z.Reset {
-				a.prefs.Terminal.FontSize = 13
-			} else {
-				a.prefs.Terminal.FontSize += float64(z.Steps)
-			}
-			a.prefs.Terminal.Normalize()
-			a.preferencesChanged()
+			c.host.ApplyFontZoom(z.Reset, z.Steps)
 			return true
 		},
 		OnClear: func(_ terminal.Clear) bool {
-			a.clearTerminalBlock(blockID, terminalID, remote)
+			c.ClearBlock(blockID, terminalID)
 			return true
 		},
 		OpenLink: func(link string) bool {
-			return a.openTerminalLink(blockID, link)
+			return c.OpenLink(blockID, link)
 		},
 	}
 
@@ -124,14 +123,10 @@ func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, termin
 	return term, structOpts, err
 }
 
-func (a *app) terminalCustomKeybinds() []terminal.Keybind {
+func (c *Controller) customKeybinds() []terminal.Keybind {
 	var out []terminal.Keybind
 	rebind := func(actionID string, act terminal.Action, defMods ui.Modifiers, defKey ui.Key, performable bool) {
-		bound := shortcutKey(a.prefs.Shortcuts, actionID)
-		if bound == "" {
-			return
-		}
-		mods, k, ok := parseShortcut(bound)
+		mods, k, ok := c.host.ShortcutBinding(actionID)
 		if !ok {
 			return
 		}

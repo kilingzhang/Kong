@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/vt"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -671,97 +670,6 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	}
 	if !sawHeaderTitle {
 		t.Fatalf("expected truncated basename header visible instead of squeezed to zero, texts=%v", tt.Texts())
-	}
-}
-
-func TestTerminalTouchAccessoryBar(t *testing.T) {
-	if got := terminalMobileCols(350, 8, false); got != 80 {
-		t.Fatalf("expected minimum 80 cols when fit-screen disabled, got %d", got)
-	}
-	if got := terminalMobileCols(350, 8, true); got != 43 {
-		t.Fatalf("expected 43 cols in fit-screen mode, got %d", got)
-	}
-	if got := terminalMobileCols(1200, 8, false); got != 150 {
-		t.Fatalf("expected 150 cols on wide screen, got %d", got)
-	}
-
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	tx := a.msg()
-	var st terminalTouchState
-	type keyEvt struct {
-		code rune
-		mods vt.KeyMod
-	}
-	var keys []keyEvt
-	var texts []string
-	var pasted []string
-	focusCount := 0
-	dismissCount := 0
-
-	act := terminalTouchBarActions{
-		SendKey:  func(code rune, mods vt.KeyMod) { keys = append(keys, keyEvt{code: code, mods: mods}) },
-		SendText: func(text string) { texts = append(texts, text) },
-		Paste:    func(text string) { pasted = append(pasted, text) },
-		Focus:    func() { focusCount++ },
-		Dismiss:  func() { dismissCount++ },
-	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		_, p, _ := a.applyTheme(c)
-		a.renderTerminalTouchAccessoryBar(c, p, &st, act)
-	}, 390, 80, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
-	tt.Frame()
-
-	// Sticky Ctrl + text input dispatches ('c', vt.ModCtrl) and clears Ctrl.
-	if err := tt.Click(tx.TerminalKeyControl()); err != nil {
-		t.Fatal(err)
-	}
-	if !st.Control {
-		t.Fatal("expected sticky Ctrl active after tap")
-	}
-	st.dispatchTextInput("c", act.SendKey, act.SendText)
-	if st.Control || len(keys) != 1 || keys[0].code != 'c' || keys[0].mods != vt.ModCtrl {
-		t.Fatalf("unexpected sticky Ctrl dispatch: st=%+v keys=%+v", st, keys)
-	}
-
-	// Tap visible keys on 390pt viewport, then scroll horizontally across the accessory bar for trailing keys.
-	tt.SetClipboard("ls -la")
-	visibleKeys := []string{
-		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(), "↑", "↓",
-	}
-	for _, label := range visibleKeys {
-		if err := tt.Click(label); err != nil {
-			t.Fatalf("click %q: %v", label, err)
-		}
-	}
-	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Dismiss keys.
-	tt.Move(200, 24)
-	tt.Scroll(200, 24, 240, 0)
-	tt.Frame()
-	for _, label := range []string{"←", "→", "/", "-", "|"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatalf("click scrolled key %q: %v", label, err)
-		}
-	}
-	tt.Move(200, 24)
-	tt.Scroll(200, 24, 260, 0)
-	tt.Frame()
-	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyDismissKB()} {
-		if err := tt.Click(label); err != nil {
-			t.Fatalf("click trailing key %q: %v", label, err)
-		}
-	}
-	if len(pasted) != 1 || pasted[0] != "ls -la" {
-		t.Fatalf("expected Paste callback to receive clipboard payload, got %v", pasted)
-	}
-	if len(texts) != 4 || strings.Join(texts, "") != "/-|~" {
-		t.Fatalf("expected literal symbol bar outputs '/-|~', got %v", texts)
-	}
-	if dismissCount != 1 {
-		t.Fatalf("expected Dismiss KB callback once, got %d", dismissCount)
-	}
-	if focusCount == 0 {
-		t.Fatal("expected accessory key presses to keep terminal focus")
 	}
 }
 

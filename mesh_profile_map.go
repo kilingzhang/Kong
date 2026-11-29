@@ -690,7 +690,7 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
 	}
-	a.applyTerminalSettingsLive()
+	a.term.ApplySettingsLive()
 	a.applyPersonalIrohRelaysToClient()
 	a.syncDiagnosticsCollection()
 	a.syncMetalHUDWindows()

@@ -1,0 +1,153 @@
+package terminal
+
+import (
+	"testing"
+
+	"github.com/charmbracelet/x/vt"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
+)
+
+func TestTerminalTouchAccessoryBar(t *testing.T) {
+	if got := mobileCols(350, 8, false); got != 80 {
+		t.Fatalf("expected minimum 80 cols when fit-screen disabled, got %d", got)
+	}
+	if got := mobileCols(350, 8, true); got != 43 {
+		t.Fatalf("expected 43 cols in fit-screen mode, got %d", got)
+	}
+	if got := mobileCols(1200, 8, false); got != 150 {
+		t.Fatalf("expected 150 cols on wide screen, got %d", got)
+	}
+
+	fh := newFakeHost()
+	ctrl := New(fh)
+	tx := fh.Msg()
+	var st TouchState
+	type keyEvt struct {
+		code rune
+		mods vt.KeyMod
+	}
+	var keys []keyEvt
+	var texts []string
+	var pasted []string
+	focusCount := 0
+	dismissCount := 0
+
+	act := touchBarActions{
+		SendKey:  func(code rune, mods vt.KeyMod) { keys = append(keys, keyEvt{code: code, mods: mods}) },
+		SendText: func(text string) { texts = append(texts, text) },
+		Paste:    func(text string) { pasted = append(pasted, text) },
+		Focus:    func() { focusCount++ },
+		Dismiss:  func() { dismissCount++ },
+	}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(true)
+		ctrl.renderTouchAccessoryBar(c, p, &st, act)
+	}, 390, 80, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})
+	tt.Frame()
+
+	// Sticky Ctrl + text input dispatches ('c', vt.ModCtrl) and clears Ctrl.
+	if err := tt.Click(tx.TerminalKeyControl()); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Control {
+		t.Fatal("expected sticky Ctrl active after tap")
+	}
+	st.dispatchTextInput("c", act.SendKey, act.SendText)
+	if st.Control || len(keys) != 1 || keys[0].code != 'c' || keys[0].mods != vt.ModCtrl {
+		t.Fatalf("unexpected sticky Ctrl dispatch: st=%+v keys=%+v", st, keys)
+	}
+
+	// Tap visible keys on 390pt viewport, then scroll horizontally across the accessory bar for trailing keys.
+	tt.SetClipboard("ls -la")
+	visibleKeys := []string{
+		tx.TerminalKeyCtrlC(), tx.TerminalKeyCtrlD(), "↑", "↓",
+	}
+	for _, label := range visibleKeys {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+	}
+	// Scroll ScrollHorizontal bar rightward (+dx) to reveal arrow/symbol/Paste/Dismiss keys.
+	tt.Move(200, 24)
+	tt.Scroll(200, 24, 240, 0)
+	tt.Frame()
+	for _, label := range []string{"←", "→", "/", "-", "|"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click scrolled key %q: %v", label, err)
+		}
+	}
+	tt.Move(200, 24)
+	tt.Scroll(200, 24, 260, 0)
+	tt.Frame()
+	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyDismissKB()} {
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click trailing key %q: %v", label, err)
+		}
+	}
+	if len(pasted) != 1 || pasted[0] != "ls -la" {
+		t.Fatalf("expected paste action to receive clipboard text, got %+v", pasted)
+	}
+	if len(texts) != 4 || texts[0]+texts[1]+texts[2]+texts[3] != "/-|~" {
+		t.Fatalf("expected literal symbol bar outputs '/-|~', got %v", texts)
+	}
+	if dismissCount != 1 {
+		t.Fatalf("expected dismiss keyboard button to fire once, got %d", dismissCount)
+	}
+	if focusCount < len(visibleKeys) {
+		t.Fatalf("expected key taps to return focus to terminal input, focusCount=%d", focusCount)
+	}
+}
+
+func TestColorHelpersAndShellTheme(t *testing.T) {
+	fh := newFakeHost()
+	ctrl := New(fh)
+	fh.ifacePrefs.ShellTheme = "Dark"
+	if !ctrl.ResolvedShellDark(false) {
+		t.Fatal("expected ShellTheme=Dark to override light window")
+	}
+	fh.ifacePrefs.ShellTheme = "Light"
+	if ctrl.ResolvedShellDark(true) {
+		t.Fatal("expected ShellTheme=Light to override dark window")
+	}
+
+	f := FontFromConfig(prefs.TerminalPreferences{FontFamily: "  Menlo  ", FontSize: 0, LineHeight: 0, CellWidth: 0})
+	if f.Family != "Menlo" || f.Size != 13 || f.LineHeight != 1.15 || f.CellWidth != 1.0 {
+		t.Fatalf("unexpected default font normalization: %+v", f)
+	}
+	fallback := ui.Hex("#112233")
+	if got := parseHexOr("", fallback); got != fallback {
+		t.Fatalf("expected fallback for empty hex, got %+v", got)
+	}
+}
+
+func TestHandleEventAndRemoteSessionIndex(t *testing.T) {
+	fh := newFakeHost()
+	fh.notifPrefs.Terminal = true
+	fh.notifPrefs.Done.Enabled = true
+	fh.blocks["blk-1"] = BlockMeta{BlockID: "blk-1", TerminalID: "t1"}
+	ctrl := New(fh)
+	v := ctrl.EnsureView("blk-1")
+	v.TerminalID = "@remote1/t2"
+
+	ctrl.HandleEvent(kongproto.Event{TerminalID: "t1", Kind: "cwd", Cwd: "/tmp/proj"})
+	if fh.cwds["blk-1"] != "/tmp/proj" {
+		t.Fatalf("expected cwd updated for matching block, got %q", fh.cwds["blk-1"])
+	}
+	ctrl.HandleEvent(kongproto.Event{TerminalID: "t1", Kind: "bell"})
+	if !v.UnreadBell || len(fh.activities) != 1 || fh.activities[0].ID != "term-bell-t1" {
+		t.Fatalf("expected unread bell + activity notice, unread=%v acts=%+v", v.UnreadBell, fh.activities)
+	}
+	fh.activities[0].OnAction()
+	if fh.focusedSession != "t1" {
+		t.Fatalf("expected activity callback to focus t1, got %q", fh.focusedSession)
+	}
+
+	ctrl.ApplyRemoteSessionIndex("remote1", []kongproto.SessionInfo{{ID: "@remote1/t2", Cwd: "/srv/app"}})
+	if !v.HasInfo || fh.cwds["blk-1"] != "/srv/app" {
+		t.Fatalf("expected remote index update to sync view info + cwd, hasInfo=%v cwd=%q", v.HasInfo, fh.cwds["blk-1"])
+	}
+}

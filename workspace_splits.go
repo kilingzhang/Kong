@@ -198,9 +198,7 @@ func (a *app) toggleWorkspaceTerminalSplit(blockID string) bool {
 	if termBlk := wl.Blocks[newID]; termBlk != nil {
 		a.initTerminalBlockDefaults(termBlk, anchorBlk)
 		a.bindAuxiliaryBlockOwnerFromAnchor(termBlk, anchorBlk)
-		v := a.ensureTerminalViewStruct(newID)
-		v.unreadBell = false
-		v.pendingFocus = true
+		a.term.MarkPendingFocus(newID, true)
 	}
 	a.recordWorkspaceNav()
 	a.invalidateAllWindows()
@@ -259,31 +257,7 @@ func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script age
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != termBlk.ID {
 		win.ZoomedBlockID = ""
 	}
-	v := a.ensureTerminalViewStruct(termBlk.ID)
-	v.unreadBell = false
-	v.pendingFocus = true
-
-	if v.hasInfo && v.info.Exited {
-		if v.term != nil {
-			v.staging.pendingStale = terminalCurrentText(v.term)
-		}
-		v.staging.pendingInput = cmd
-		v.staging.pendingSubmit = true
-		v.staging.surfaceSized = false
-		a.recordWorkspaceNav()
-		a.restartTerminalBlock(termBlk.ID)
-		return termBlk.ID
-	}
-
-	if v.term != nil && v.staging.surfaceSized && v.staging.pendingInput == "" {
-		v.term.Paste(cmd)
-		v.term.Send([]byte("\r"))
-	} else {
-		v.staging.pendingInput = cmd
-		v.staging.pendingSubmit = true
-	}
-	a.recordWorkspaceNav()
-	a.invalidateAllWindows()
+	a.term.StageInput(termBlk.ID, cmd, true, false)
 	return termBlk.ID
 }
 
@@ -712,8 +686,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 				newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, kit.GoldenSplitPct)
 				if newID != "" {
 					a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-					v := a.ensureTerminalViewStruct(newID)
-					v.pendingFocus = true
+					a.term.MarkPendingFocus(newID, false)
 				}
 				a.recordWorkspaceNav()
 			},

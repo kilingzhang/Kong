@@ -1,28 +1,29 @@
-package main
+package terminal
 
 import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/ui/kit"
 )
 
 const terminalMobileMinCols = 80
 
-// terminalTouchState tracks sticky modifier keys and viewport wrapping mode for
+// TouchState tracks sticky modifier keys and viewport wrapping mode for
 // the shared mobile terminal accessory bar.
-type terminalTouchState struct {
+type TouchState struct {
 	Control       bool
 	Alt           bool
 	FitScreenCols bool
 	scroll        ui.ScrollState
 }
 
-// terminalMobileCols chooses either the screen-fit column count or at least 80
+// mobileCols chooses either the screen-fit column count or at least 80
 // columns so TUI tables and structured CLI output do not wrap awkwardly on
 // narrow phone viewports.
-func terminalMobileCols(availW, cellW float32, fitScreenCols bool) int {
+func mobileCols(availW, cellW float32, fitScreenCols bool) int {
 	screenCols := max(1, int(availW/max(cellW, 1)))
 	if fitScreenCols {
 		return screenCols
@@ -30,7 +31,7 @@ func terminalMobileCols(availW, cellW float32, fitScreenCols bool) int {
 	return max(terminalMobileMinCols, screenCols)
 }
 
-func (s *terminalTouchState) consumeModifiers() vt.KeyMod {
+func (s *TouchState) consumeModifiers() vt.KeyMod {
 	var mods vt.KeyMod
 	if s.Control {
 		mods |= vt.ModCtrl
@@ -45,7 +46,7 @@ func (s *terminalTouchState) consumeModifiers() vt.KeyMod {
 
 // dispatchTextInput sends typed characters while applying active sticky Ctrl/Alt
 // modifiers when a single rune is entered.
-func (s *terminalTouchState) dispatchTextInput(text string, sendKey func(rune, vt.KeyMod), sendText func(string)) {
+func (s *TouchState) dispatchTextInput(text string, sendKey func(rune, vt.KeyMod), sendText func(string)) {
 	if text == "" {
 		return
 	}
@@ -60,7 +61,7 @@ func (s *terminalTouchState) dispatchTextInput(text string, sendKey func(rune, v
 	sendText(text)
 }
 
-type terminalTouchBarActions struct {
+type touchBarActions struct {
 	SendKey  func(code rune, mods vt.KeyMod)
 	SendText func(text string)
 	Paste    func(text string)
@@ -68,18 +69,18 @@ type terminalTouchBarActions struct {
 	Dismiss  func()
 }
 
-type terminalAccessoryItem struct {
+type accessoryItem struct {
 	id      string
 	label   string
 	active  bool
 	onClick func()
 }
 
-func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *terminalTouchState, act terminalTouchBarActions) {
+func (ctrl *Controller) renderTouchAccessoryBar(c *ui.Context, p kit.Palette, st *TouchState, act touchBarActions) {
 	if st == nil {
 		return
 	}
-	tx := a.tx(c)
+	tx := ctrl.host.Tx(c)
 	services := c.Services()
 	colsLabel := tx.TerminalKeyColsFit()
 	if st.FitScreenCols {
@@ -109,7 +110,7 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *
 		}
 	}
 
-	items := []terminalAccessoryItem{
+	items := []accessoryItem{
 		{id: "term-key-esc", label: tx.TerminalKeyEscape(), onClick: func() { sendSpecial(vt.KeyEscape, 0) }},
 		{id: "term-key-tab", label: tx.TerminalKeyTab(), onClick: func() { sendSpecial(vt.KeyTab, 0) }},
 		{id: "term-key-ctrl", label: tx.TerminalKeyControl(), active: st.Control, onClick: func() {
@@ -153,7 +154,7 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *
 		}},
 	}
 
-	disableMotion := a.agentMotionDisabled(c)
+	disableMotion := ctrl.host.MotionDisabled(c)
 	barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(50).Shrink(0).
 		TrackScroll(&st.scroll).
 		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
@@ -180,9 +181,9 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *
 				})
 				btn.OnClick(func() {
 					if item.id == "term-key-dismiss-kb" {
-						a.touchHapticLight(c)
+						ctrl.host.TouchHapticLight(c)
 					} else {
-						a.touchHapticSelection(c)
+						ctrl.host.TouchHapticSelection(c)
 					}
 					if item.onClick != nil {
 						item.onClick()
@@ -193,39 +194,39 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *
 	})
 }
 
-func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p kit.Palette, v *terminalBlockView) {
-	if v == nil || v.term == nil {
+func (ctrl *Controller) renderSimulatedMobileTouchBar(c *ui.Context, p kit.Palette, v *BlockView) {
+	if v == nil || v.Term == nil {
 		return
 	}
-	a.renderTerminalTouchAccessoryBar(c, p, &v.chrome.touchBarState, terminalTouchBarActions{
+	ctrl.renderTouchAccessoryBar(c, p, &v.chrome.touchBarState, touchBarActions{
 		SendKey: func(code rune, mods vt.KeyMod) {
 			if mods&vt.ModCtrl != 0 && code >= 'a' && code <= 'z' {
-				v.term.Send([]byte{byte(code - 'a' + 1)})
+				v.Term.Send([]byte{byte(code - 'a' + 1)})
 				return
 			}
 			switch code {
 			case vt.KeyEscape:
-				v.term.Send([]byte{0x1b})
+				v.Term.Send([]byte{0x1b})
 			case vt.KeyTab:
-				v.term.Send([]byte{'\t'})
+				v.Term.Send([]byte{'\t'})
 			case vt.KeyUp:
-				v.term.Send([]byte("\x1b[A"))
+				v.Term.Send([]byte("\x1b[A"))
 			case vt.KeyDown:
-				v.term.Send([]byte("\x1b[B"))
+				v.Term.Send([]byte("\x1b[B"))
 			case vt.KeyRight:
-				v.term.Send([]byte("\x1b[C"))
+				v.Term.Send([]byte("\x1b[C"))
 			case vt.KeyLeft:
-				v.term.Send([]byte("\x1b[D"))
+				v.Term.Send([]byte("\x1b[D"))
 			case vt.KeyEnter:
-				v.term.Send([]byte("\r"))
+				v.Term.Send([]byte("\r"))
 			}
 		},
-		SendText: func(text string) { v.term.Send([]byte(text)) },
-		Paste:    func(text string) { v.term.Paste(text) },
+		SendText: func(text string) { v.Term.Send([]byte(text)) },
+		Paste:    func(text string) { v.Term.Paste(text) },
 		Focus: func() {
-			v.staging.focusBind = true
+			v.Staging.focusBind = true
 			v.viewHandle.Focus(c)
 		},
-		Dismiss: func() { a.blurFocusedInputs(c) },
+		Dismiss: func() { ctrl.host.BlurFocusedInputs(c) },
 	})
 }

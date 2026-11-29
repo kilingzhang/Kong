@@ -349,7 +349,7 @@ func (a *app) pruneStaleBlockSessions() {
 			}
 		}
 	}
-	for k, stash := range a.term.sessionLayouts {
+	for k, stash := range a.paneMaps.sessionLayouts {
 		a.pruneParkedSideChatPanes(k, stash)
 		if sid, ok := strings.CutPrefix(k, "sess:"); ok && sid != "" {
 			if _, exists := a.agentFindSession(sid); !exists {

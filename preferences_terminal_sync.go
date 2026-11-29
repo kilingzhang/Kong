@@ -271,7 +271,7 @@ func (a *app) preferencesChanged() {
 	} else if a.winLifecycle.appIcon != nil {
 		a.refreshThemedAppIcon()
 	}
-	a.applyTerminalSettingsLive()
+	a.term.ApplySettingsLive()
 	a.syncMobileKeepAlive()
 	a.syncDiagnosticsCollection()
 	a.syncMetalHUDWindows()

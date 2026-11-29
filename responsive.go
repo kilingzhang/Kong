@@ -365,14 +365,7 @@ func (a *app) blurFocusedInputs(c *ui.Context) {
 			pv.compFocus.composerHandle.CancelFocus(c)
 		}
 	}
-	for _, tv := range a.term.views {
-		if tv != nil {
-			tv.staging.focusBind = false
-			tv.pendingFocus = false
-			tv.hoverFocused = false
-			tv.viewHandle.CancelFocus(c)
-		}
-	}
+	a.term.BlurAllViews(c)
 	if c != nil {
 		c.Invalidate()
 	}

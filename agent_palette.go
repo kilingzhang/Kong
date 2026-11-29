@@ -221,18 +221,17 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 			a.explorer().OpenExplorerInWorkspace("", kit.PreviewDemoRoot())
 		})
 	}
-	if activeTermBlk, activeTermView := a.activeTerminalBlock(); activeTermBlk != nil {
+	if activeTermBlk, _ := a.activeTerminalBlock(); activeTermBlk != nil {
 		bid := activeTermBlk.ID
 		tid := activeTermBlk.TerminalID
-		isRemote := activeTermView != nil && activeTermView.chrome.attachedRemote
 		addCmd("cmd-term-find", tx.PaletteCmdTerminalFind(), a.shortcutDisplayFor("client.find.open"), func() {
-			a.openTerminalFind(bid)
+			a.term.OpenFind(bid)
 		})
 		addCmd("cmd-term-clear", tx.PaletteCmdTerminalClear(), "", func() {
-			a.clearTerminalBlock(bid, tid, isRemote)
+			a.term.ClearBlock(bid, tid)
 		})
 		addCmd("cmd-term-restart", tx.PaletteCmdTerminalRestart(), "", func() {
-			a.restartTerminalBlock(bid)
+			a.term.RestartBlock(bid)
 		})
 	}
 	addCmd("cmd-open-usage", tx.PaletteCmdOpenUsage(), a.shortcutDisplayFor("client.usage.open"), func() {
@@ -417,9 +416,8 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 			return
 		}
 		seenTerm[bid] = true
-		v := a.term.views[bid]
-		title := a.terminalBlockTitle(tx, blk)
-		cwd := formatTerminalShortCwd(a.terminalLiveCwd(v, blk))
+		title := a.term.BlockTitle(tx, a.terminalBlockMeta(blk))
+		cwd := pathfmt.ShortenHome(a.term.LiveCwd(bid, a.terminalBlockCwd(blk)))
 		projName := ""
 		if blk.ProjectID != "" {
 			if proj, ok := a.agentFindProject(blk.ProjectID); ok {
@@ -450,7 +448,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 			return
 		}
 		badge := cwd
-		if v != nil && v.hasInfo && v.info.Exited {
+		if v := a.term.View(bid); v != nil && v.HasInfo && v.Info.Exited {
 			badge = tx.TerminalExitedBadge()
 		}
 		targetBid := bid
@@ -463,7 +461,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 			title:       title,
 			projectName: projName,
 			badge:       badge,
-			tooltip:     pathfmt.ShortenHome(a.terminalLiveCwd(v, blk)),
+			tooltip:     pathfmt.ShortenHome(a.term.LiveCwd(bid, a.terminalBlockCwd(blk))),
 			active:      win != nil && win.ID == wl.ActiveWindowID && targetBid == activeBlkID,
 			run: func() {
 				if win != nil {
@@ -472,10 +470,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 						layerRef.Minimized = false
 					}
 					win.FocusedBlockID = targetBid
-					if tv := a.term.views[targetBid]; tv != nil {
-						tv.unreadBell = false
-						tv.pendingFocus = true
-					}
+					a.term.MarkPendingFocus(targetBid, true)
 					a.recordWorkspaceNav()
 					return
 				}
@@ -510,10 +505,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 						}
 					}
 					w.FocusedBlockID = targetBid
-					if tv := a.term.views[targetBid]; tv != nil {
-						tv.unreadBell = false
-						tv.pendingFocus = true
-					}
+					a.term.MarkPendingFocus(targetBid, true)
 				}
 				a.recordWorkspaceNav()
 			},
@@ -528,7 +520,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 			}
 		}
 	}
-	for sKey, st := range a.term.sessionLayouts {
+	for sKey, st := range a.paneMaps.sessionLayouts {
 		if st == nil {
 			continue
 		}

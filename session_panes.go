@@ -1,6 +1,81 @@
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+const chatSlotPlaceholder = "__chat_slot__"
+
+// sessionPaneLayout parks the split panes a window showed for one session
+// slot while the window displays another session or draft. The chat pane that
+// changed session stays in the window; every other split pane travels here and
+// comes back when the window returns to that session.
+type sessionPaneLayout struct {
+	TiledTree      *SplitNode
+	FloatingLayers []*WindowLayer
+	Blocks         map[string]*UIBlock
+}
+
+func leafBlockIDsInWindow(win *WorkspaceWindow) []string {
+	if win == nil {
+		return nil
+	}
+	var out []string
+	for _, l := range win.Layers {
+		collectLeafBlockIDs(l.Layout, &out)
+	}
+	return out
+}
+
+func (a *app) closeBlockInWindow(win *WorkspaceWindow, blockID string) {
+	if a.layout == nil || win == nil || blockID == "" {
+		return
+	}
+	wl := a.layout
+	for i := len(win.Layers) - 1; i >= 0; i-- {
+		layer := win.Layers[i]
+		next, removed := removeTreeLeaf(layer.Layout, blockID)
+		if !removed {
+			continue
+		}
+		if next == nil {
+			if layer.Kind == layerKindTiled {
+				chatBlk := wl.createBlock(blockKindAgentChat)
+				layer.Layout = &SplitNode{ID: wl.allocID("leaf"), BlockID: chatBlk.ID}
+				win.FocusedBlockID = chatBlk.ID
+			} else {
+				win.Layers = slices.Delete(win.Layers, i, i+1)
+			}
+		} else {
+			layer.Layout = next
+		}
+		if wl.onDeleteBlock != nil {
+			wl.onDeleteBlock(blockID)
+		}
+		delete(wl.Blocks, blockID)
+		if win.ZoomedBlockID == blockID {
+			win.ZoomedBlockID = ""
+		}
+		if win.FocusedBlockID == blockID {
+			var rem []string
+			if next != nil {
+				collectLeafBlockIDs(layer.Layout, &rem)
+			}
+			if len(rem) == 0 {
+				for _, l := range win.Layers {
+					if !l.Minimized {
+						collectLeafBlockIDs(l.Layout, &rem)
+					}
+				}
+			}
+			if len(rem) > 0 {
+				win.FocusedBlockID = rem[0]
+			}
+		}
+		return
+	}
+}
 
 // sessionPaneOwnerKey names the session slot whose split panes are parked:
 // a live session by ID, or a draft by its chat pane and target project.
@@ -337,7 +412,7 @@ func (a *app) removeStashedPane(stashKey string, stash *sessionPaneLayout, block
 	a.deletePaneBlock(blockID)
 	delete(stash.Blocks, blockID)
 	if len(stash.Blocks) == 0 {
-		delete(a.term.sessionLayouts, stashKey)
+		delete(a.paneMaps.sessionLayouts, stashKey)
 	}
 }
 
@@ -597,7 +672,7 @@ func (a *app) detachAndParkSessionBlock(b *UIBlock) {
 	case blockKindTerminal:
 		// Park the client stream but leave the PTY running in the
 		// background, as terminal panes always have.
-		a.detachTerminalBlockView(b.ID)
+		a.term.DetachView(b.ID)
 	case blockKindFilePreview:
 		// A hidden preview gives up its native video player and web
 		// view; rendering the pane again opens them back up.
@@ -634,8 +709,8 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 	if a.layout == nil || win == nil || chatBlk == nil || ownerKey == "" {
 		return
 	}
-	if a.term.sessionLayouts == nil {
-		a.term.sessionLayouts = make(map[string]*sessionPaneLayout)
+	if a.paneMaps.sessionLayouts == nil {
+		a.paneMaps.sessionLayouts = make(map[string]*sessionPaneLayout)
 	}
 	wl := a.layout
 	// Do not stash if a sibling chat block inside the same window shares this live session.
@@ -646,7 +721,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 	owned := a.collectOwnedSessionPanes(win, chatBlk, chatSessionID, companionsOnly)
 	if len(owned.ownedIDs) == 0 {
 		if !companionsOnly {
-			delete(a.term.sessionLayouts, ownerKey)
+			delete(a.paneMaps.sessionLayouts, ownerKey)
 		}
 		return
 	}
@@ -676,17 +751,17 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 	if owned.ownedIDs[win.FocusedBlockID] {
 		win.FocusedBlockID = chatBlk.ID
 	}
-	a.term.sessionLayouts[ownerKey] = stash
+	a.paneMaps.sessionLayouts[ownerKey] = stash
 }
 
 // restoreSessionPanesForChatBlock puts a session slot's parked panes back into
 // the window showing that slot, rebuilding the split tree around the chat
 // pane and re-adding any floating layers.
 func (a *app) restoreSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *UIBlock, ownerKey string) {
-	if a.layout == nil || win == nil || chatBlk == nil || ownerKey == "" || a.term.sessionLayouts == nil {
+	if a.layout == nil || win == nil || chatBlk == nil || ownerKey == "" || a.paneMaps.sessionLayouts == nil {
 		return
 	}
-	stash := a.term.sessionLayouts[ownerKey]
+	stash := a.paneMaps.sessionLayouts[ownerKey]
 	if stash == nil {
 		return
 	}
@@ -694,7 +769,7 @@ func (a *app) restoreSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *UIB
 	if len(stash.Blocks) == 0 {
 		return
 	}
-	delete(a.term.sessionLayouts, ownerKey)
+	delete(a.paneMaps.sessionLayouts, ownerKey)
 	wl := a.layout
 
 	for id, blk := range stash.Blocks {
@@ -783,22 +858,17 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 			}
 			a.setAuxiliaryBlockOwner(blk, newSessionID, "")
 			if blk.Kind == blockKindTerminal {
-				v := a.term.views[blk.ID]
-				remote := v != nil && v.chrome.attachedRemote
-				if v != nil && v.hasInfo {
-					v.info.AgentSessionID = newSessionID
-				}
-				a.bindTerminalAgentSession(blk.TerminalID, newSessionID, remote)
+				a.term.UpdateAgentSession(blk.ID, blk.TerminalID, newSessionID)
 			}
 		}
 	}
 	prefix := "draft:" + chatBlk.ID + ":"
 	activeDraftKey := a.chatBlockOwnerKey(chatBlk, "", "")
-	for k, st := range a.term.sessionLayouts {
+	for k, st := range a.paneMaps.sessionLayouts {
 		if !strings.HasPrefix(k, prefix) || st == nil {
 			continue
 		}
-		delete(a.term.sessionLayouts, k)
+		delete(a.paneMaps.sessionLayouts, k)
 		for bid := range st.Blocks {
 			a.deletePaneBlock(bid)
 		}
@@ -814,12 +884,7 @@ func (a *app) promoteDraftPanesToSession(chatBlk *UIBlock, newSessionID string) 
 				}
 				a.setAuxiliaryBlockOwner(sub, newSessionID, "")
 				if sub.Kind == blockKindTerminal {
-					v := a.term.views[sub.ID]
-					remote := v != nil && v.chrome.attachedRemote
-					if v != nil && v.hasInfo {
-						v.info.AgentSessionID = newSessionID
-					}
-					a.bindTerminalAgentSession(sub.TerminalID, newSessionID, remote)
+					a.term.UpdateAgentSession(sub.ID, sub.TerminalID, newSessionID)
 				}
 			}
 			if prev := a.paneMaps.hiddenRightPanels[sessKey]; prev != nil && prev != activeHidden {

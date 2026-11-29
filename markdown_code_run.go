@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -557,38 +556,6 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != termBlk.ID {
 		win.ZoomedBlockID = ""
 	}
-	v := a.ensureTerminalViewStruct(termBlk.ID)
-	v.unreadBell = false
-	v.pendingFocus = true
-
-	now := time.Now()
-	if v.staging.lastStagedCmd == cmd && now.Sub(v.staging.lastStagedAt) < 350*time.Millisecond {
-		a.recordWorkspaceNav()
-		a.invalidateAllWindows()
-		return termBlk.ID
-	}
-	v.staging.lastStagedCmd = cmd
-	v.staging.lastStagedAt = now
-
-	if v.hasInfo && v.info.Exited {
-		if v.term != nil {
-			v.staging.pendingStale = terminalCurrentText(v.term)
-		}
-		v.staging.pendingInput = cmd
-		v.staging.pendingSubmit = false
-		v.staging.surfaceSized = false
-		a.recordWorkspaceNav()
-		a.restartTerminalBlock(termBlk.ID)
-		return termBlk.ID
-	}
-
-	if v.term != nil && v.staging.surfaceSized && v.staging.pendingInput == "" {
-		v.term.Paste(cmd)
-	} else {
-		v.staging.pendingInput = cmd
-		v.staging.pendingSubmit = false
-	}
-	a.recordWorkspaceNav()
-	a.invalidateAllWindows()
+	a.term.StageInput(termBlk.ID, cmd, false, true)
 	return termBlk.ID
 }

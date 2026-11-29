@@ -832,7 +832,7 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 			a.renderRightPanelBrowserSurface(c, rc, activeSurf)
 		case rpKindTerminal:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderTerminalBlock(c, t, p, m, subBlk, fadeContent)
+				a.term.RenderBlock(c, t, p, m, a.terminalBlockMeta(subBlk), fadeContent)
 			}
 		case rpKindFiles:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {

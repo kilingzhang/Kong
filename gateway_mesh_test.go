@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/kongproto"
+	terminalui "kong/internal/ui/terminal"
 )
 
 func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.SessionInfo) {
@@ -10,28 +11,24 @@ func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.
 
 	var toReattach []struct {
 		id string
-		v  *terminalBlockView
+		v  *terminalui.BlockView
 	}
-	a.term.mu.Lock()
-	for id, v := range a.term.views {
-		if v == nil || a.layout == nil {
-			continue
-		}
-		blk := a.layout.Blocks[id]
-		if blk == nil || serverIDForBlock(blk) != sid {
-			continue
-		}
-		if v.term == nil && !v.attaching {
-			toReattach = append(toReattach, struct {
-				id string
-				v  *terminalBlockView
-			}{id: id, v: v})
+	if a.layout != nil {
+		for id, blk := range a.layout.Blocks {
+			if blk == nil || serverIDForBlock(blk) != sid {
+				continue
+			}
+			if v := a.term.View(id); v != nil && v.Term == nil && !v.Attaching {
+				toReattach = append(toReattach, struct {
+					id string
+					v  *terminalui.BlockView
+				}{id: id, v: v})
+			}
 		}
 	}
-	a.term.mu.Unlock()
 
 	for _, item := range toReattach {
-		a.reattachTerminalView(item.id, item.v)
+		a.term.ReattachView(item.id, item.v)
 	}
 	a.reconcileServerSessionTerminals(qualified)
 }

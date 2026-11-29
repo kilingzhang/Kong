@@ -61,7 +61,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	}
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
@@ -119,7 +119,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	if len(win.Layers) != 1 {
 		t.Fatalf("expected floating layer parked too, got %d layers", len(win.Layers))
 	}
-	stash := a.term.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
+	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
 	if stash == nil {
 		t.Fatal("expected the session layout parked under session alpha")
 	}
@@ -190,7 +190,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	}
 
 	a := newApp()
-	defer a.shutdownTerminals()
+	defer a.term.Shutdown()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
@@ -234,7 +234,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	if wl.Blocks[futureID] != nil {
 		t.Fatal("future pane stayed in live layout instead of parking with sessA")
 	}
-	stash := a.term.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
+	stash := a.paneMaps.sessionLayouts[sessionPaneOwnerKey(sessA.ID, "", "")]
 	if stash == nil || stash.Blocks[futureID] != futureBlk {
 		t.Fatalf("expected future pane parked under %q, stash=%+v", sessA.ID, stash)
 	}

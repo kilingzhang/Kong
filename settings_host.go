@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	terminalui "kong/internal/ui/terminal"
 	"kong/locales"
 )
 
@@ -343,8 +344,12 @@ func (h *settingsHost) TargetNodeOS(serverID string) string {
 	return h.a.targetNodeCapabilities(serverID).OS
 }
 func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) settingsui.TerminalPreviewTheme {
-	light, dark := h.a.resolvedTerminalThemes()
-	shellDark := h.a.resolvedShellDark(previewDark)
+	ctrl := h.a.term
+	if ctrl == nil {
+		ctrl = terminalui.New(&terminalHost{a: h.a})
+	}
+	light, dark := ctrl.ResolvedThemes()
+	shellDark := ctrl.ResolvedShellDark(previewDark)
 	th := light
 	if shellDark {
 		th = dark
@@ -353,13 +358,13 @@ func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPre
 	if tp != nil {
 		cfg = *tp
 	}
-	f := terminalFontFromConfig(cfg)
+	f := terminalui.FontFromConfig(cfg)
 	return settingsui.TerminalPreviewTheme{
 		Background:  th.Background,
 		Foreground:  th.Foreground,
 		Cursor:      th.Cursor,
 		Palette:     th.Palette,
-		Transparent: h.a.terminalTransparentFromPrefs(),
+		Transparent: ctrl.TransparentFromPrefs(),
 		Thicken:     f.Thicken,
 		ShellDark:   shellDark,
 		FontFamily:  f.Family,

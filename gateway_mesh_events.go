@@ -130,7 +130,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 		var tev kongproto.Event
 		if json.Unmarshal(ev.Data, &tev) == nil {
 			tev.TerminalID = qualifyServerEntityID(sid, tev.TerminalID)
-			a.handleTerminalEvent(tev)
+			a.term.HandleEvent(tev)
 		}
 	case "usage_settings_changed":
 		var st kongproto.UsageSettings

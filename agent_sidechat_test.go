@@ -1145,7 +1145,7 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(other.ID)
 
 	key := sessionPaneOwnerKey(parent.ID, "", "")
-	parked := a.term.sessionLayouts[key]
+	parked := a.paneMaps.sessionLayouts[key]
 	if parentBlock.SessionID != other.ID || wl.Blocks[rpBlk.ID] != nil || wl.Blocks[sideBlockID] != nil || parked == nil || parked.Blocks[rpBlk.ID] == nil || parked.Blocks[sideBlockID] == nil {
 		t.Fatalf("switching away from parent did not park the Right Panel side chat: live blocks %v, parked layout %+v", leafBlockIDsInWindow(win), parked)
 	}
@@ -1170,7 +1170,7 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(other.ID)
 	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, other, peer}})
 	a.pruneStaleBlockSessions()
-	if a.term.sessionLayouts[key] != nil || a.agent.panes[sideBlockID] != nil {
+	if a.paneMaps.sessionLayouts[key] != nil || a.agent.panes[sideBlockID] != nil {
 		t.Fatal("removing a parked side chat from the index left its pane allocated")
 	}
 	a.bindActivePaneToSession(parent.ID)
