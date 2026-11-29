@@ -1,30 +1,33 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	shellui "kong/internal/ui/shell"
 	"strings"
 	"time"
 )
 
 func newAgentSessionView() *agentSessionView {
 	return &agentSessionView{
-		itemByID:        make(map[string]*agentRenderItem),
-		itemByTurnAndID: make(map[string]*agentRenderItem),
-		turnStatus:      make(map[string]string),
-		disclosures: agentSessionDisclosureState{
-			expandedThoughts:   make(map[string]bool),
-			expandedTools:      make(map[string]bool),
-			expandedToolFull:   make(map[string]bool),
-			toolCompactHeights: make(map[string]float32),
-			toolScrolls:        make(map[string]*ui.ScrollState),
-			toolNavOpen:        make(map[string]*bool),
-			toolSectionOffsets: make(map[string][]float32),
-			turnStartedAtMs:    make(map[string]int64),
-			turnDurationMs:     make(map[string]int64),
-			turnCompletedAtMs:  make(map[string]int64),
+		SessionCore: agentchat.SessionCore{
+			ItemByID:        make(map[string]*agentRenderItem),
+			ItemByTurnAndID: make(map[string]*agentRenderItem),
+			TurnStatus:      make(map[string]string),
+			Disclosures: agentchat.SessionDisclosureCore{
+				ExpandedThoughts:   make(map[string]bool),
+				ExpandedTools:      make(map[string]bool),
+				ExpandedToolFull:   make(map[string]bool),
+				ToolCompactHeights: make(map[string]float32),
+				ToolNavOpen:        make(map[string]*bool),
+				ToolSectionOffsets: make(map[string][]float32),
+				TurnStartedAtMs:    make(map[string]int64),
+				TurnDurationMs:     make(map[string]int64),
+				TurnCompletedAtMs:  make(map[string]int64),
+			},
 		},
+		toolScrolls: make(map[string]*ui.ScrollState),
 	}
 }
 
@@ -37,120 +40,28 @@ func (s *agentFrontendState) ensureSessionView(sessionID string) *agentSessionVi
 	return sv
 }
 
-func agentTurnItemMapKey(turnID, itemID string) string {
-	if itemID == "" {
-		return ""
-	}
-	if turnID == "" {
-		return ":" + itemID
-	}
-	return turnID + "\x00" + itemID
-}
-
-func agentItemKey(it *agentRenderItem) string {
-	if it == nil {
-		return ""
-	}
-	if it.uiKey != "" {
-		return it.uiKey
-	}
-	if it.ID != "" {
-		it.uiKey = it.ID
-	}
-	return it.uiKey
-}
-
-func (sv *agentSessionView) indexRenderItem(it *agentRenderItem) {
-	if sv == nil || it == nil {
-		return
-	}
-	if it.ID == "" {
-		_ = agentItemKey(it)
-		return
-	}
-	if sv.itemByID == nil {
-		sv.itemByID = make(map[string]*agentRenderItem)
-	}
-	if sv.itemByTurnAndID == nil {
-		sv.itemByTurnAndID = make(map[string]*agentRenderItem)
-	}
-	if it.uiKey == "" {
-		if existing := sv.itemByID[it.ID]; existing != nil && existing != it &&
-			existing.TurnID != "" && it.TurnID != "" && existing.TurnID != it.TurnID {
-			it.uiKey = it.TurnID + ":" + it.ID
-		} else {
-			it.uiKey = it.ID
-		}
-	}
-	sv.itemByID[it.ID] = it
-	if it.TurnID != "" {
-		sv.itemByTurnAndID[agentTurnItemMapKey(it.TurnID, it.ID)] = it
-	}
-	sv.itemByTurnAndID[agentTurnItemMapKey("", it.ID)] = it
-}
-
-func (sv *agentSessionView) unindexRenderItemID(turnID, itemID string) {
-	if sv == nil || itemID == "" {
-		return
-	}
-	if sv.itemByID != nil {
-		delete(sv.itemByID, itemID)
-	}
-	if sv.itemByTurnAndID != nil {
-		if turnID != "" {
-			delete(sv.itemByTurnAndID, agentTurnItemMapKey(turnID, itemID))
-		}
-		delete(sv.itemByTurnAndID, agentTurnItemMapKey("", itemID))
-	}
-}
-
-func (sv *agentSessionView) lookupRenderItem(turnID, itemID string) *agentRenderItem {
-	if sv == nil || itemID == "" {
-		return nil
-	}
-	if sv.itemByTurnAndID != nil {
-		if turnID != "" {
-			if hit := sv.itemByTurnAndID[agentTurnItemMapKey(turnID, itemID)]; hit != nil {
-				return hit
-			}
-			// Fall back to an item without a TurnID (e.g. optimistic item before turn_started).
-			if unscoped := sv.itemByTurnAndID[agentTurnItemMapKey("", itemID)]; unscoped != nil && (unscoped.TurnID == "" || unscoped.TurnID == turnID) {
-				return unscoped
-			}
-		} else if hit := sv.itemByTurnAndID[agentTurnItemMapKey("", itemID)]; hit != nil {
-			return hit
-		}
-	}
-	if sv.itemByID != nil {
-		if hit := sv.itemByID[itemID]; hit != nil && (turnID == "" || hit.TurnID == "" || hit.TurnID == turnID) {
-			return hit
-		}
-	}
-	return nil
-}
-
 func (sv *agentSessionView) isToolExpanded(it *agentRenderItem) bool {
-	if sv == nil || it == nil || len(sv.disclosures.expandedTools) == 0 {
+	if sv == nil || it == nil || len(sv.Disclosures.ExpandedTools) == 0 {
 		return false
 	}
-	if k := agentItemKey(it); k != "" && sv.disclosures.expandedTools[k] {
+	if k := agentchat.ItemKey(it); k != "" && sv.Disclosures.ExpandedTools[k] {
 		return true
 	}
-	return it.ID != "" && sv.disclosures.expandedTools[it.ID]
+	return it.ID != "" && sv.Disclosures.ExpandedTools[it.ID]
 }
 
 func (sv *agentSessionView) setToolExpanded(it *agentRenderItem, expanded bool) {
 	if sv == nil || it == nil {
 		return
 	}
-	if sv.disclosures.expandedTools == nil {
-		sv.disclosures.expandedTools = make(map[string]bool)
+	if sv.Disclosures.ExpandedTools == nil {
+		sv.Disclosures.ExpandedTools = make(map[string]bool)
 	}
-	if k := agentItemKey(it); k != "" {
-		sv.disclosures.expandedTools[k] = expanded
+	if k := agentchat.ItemKey(it); k != "" {
+		sv.Disclosures.ExpandedTools[k] = expanded
 	}
 	if it.ID != "" {
-		sv.disclosures.expandedTools[it.ID] = expanded
+		sv.Disclosures.ExpandedTools[it.ID] = expanded
 	}
 }
 
@@ -158,48 +69,48 @@ func (sv *agentSessionView) setToolFullExpanded(it *agentRenderItem, full bool) 
 	if sv == nil || it == nil {
 		return
 	}
-	if sv.disclosures.expandedToolFull == nil {
-		sv.disclosures.expandedToolFull = make(map[string]bool)
+	if sv.Disclosures.ExpandedToolFull == nil {
+		sv.Disclosures.ExpandedToolFull = make(map[string]bool)
 	}
-	k := agentItemKey(it)
+	k := agentchat.ItemKey(it)
 	if full {
 		if k != "" {
-			sv.disclosures.expandedToolFull[k] = true
+			sv.Disclosures.ExpandedToolFull[k] = true
 		}
 		if it.ID != "" {
-			sv.disclosures.expandedToolFull[it.ID] = true
+			sv.Disclosures.ExpandedToolFull[it.ID] = true
 		}
 	} else {
 		if k != "" {
-			delete(sv.disclosures.expandedToolFull, k)
+			delete(sv.Disclosures.ExpandedToolFull, k)
 		}
 		if it.ID != "" {
-			delete(sv.disclosures.expandedToolFull, it.ID)
+			delete(sv.Disclosures.ExpandedToolFull, it.ID)
 		}
 	}
 }
 
 func (sv *agentSessionView) toolScrollState(itemID string) *ui.ScrollState {
-	if sv.disclosures.toolScrolls == nil {
-		sv.disclosures.toolScrolls = make(map[string]*ui.ScrollState)
+	if sv.toolScrolls == nil {
+		sv.toolScrolls = make(map[string]*ui.ScrollState)
 	}
-	st := sv.disclosures.toolScrolls[itemID]
+	st := sv.toolScrolls[itemID]
 	if st == nil {
 		st = &ui.ScrollState{}
-		sv.disclosures.toolScrolls[itemID] = st
+		sv.toolScrolls[itemID] = st
 	}
 	return st
 }
 
 func (sv *agentSessionView) toolNavOpenPtr(navKey string) *bool {
-	if sv.disclosures.toolNavOpen == nil {
-		sv.disclosures.toolNavOpen = make(map[string]*bool)
+	if sv.Disclosures.ToolNavOpen == nil {
+		sv.Disclosures.ToolNavOpen = make(map[string]*bool)
 	}
-	ptr := sv.disclosures.toolNavOpen[navKey]
+	ptr := sv.Disclosures.ToolNavOpen[navKey]
 	if ptr == nil {
 		b := false
 		ptr = &b
-		sv.disclosures.toolNavOpen[navKey] = ptr
+		sv.Disclosures.ToolNavOpen[navKey] = ptr
 	}
 	return ptr
 }
@@ -208,7 +119,7 @@ func (sv *agentSessionView) toggleToolNav(navKey string) {
 	ptr := sv.toolNavOpenPtr(navKey)
 	next := !*ptr
 	if next {
-		for _, other := range sv.disclosures.toolNavOpen {
+		for _, other := range sv.Disclosures.ToolNavOpen {
 			if other != nil {
 				*other = false
 			}
@@ -219,28 +130,28 @@ func (sv *agentSessionView) toggleToolNav(navKey string) {
 
 func (sv *agentSessionView) closeToolNavsForItem(itemID string) {
 	prefix := itemID + ":"
-	for k, ptr := range sv.disclosures.toolNavOpen {
+	for k, ptr := range sv.Disclosures.ToolNavOpen {
 		if strings.HasPrefix(k, prefix) && ptr != nil {
 			*ptr = false
 		}
 	}
-	delete(sv.disclosures.toolSectionOffsets, itemID)
+	delete(sv.Disclosures.ToolSectionOffsets, itemID)
 }
 
 func (sv *agentSessionView) setToolSectionOffsets(itemID string, offsets []float32) {
-	if sv.disclosures.toolSectionOffsets == nil {
-		sv.disclosures.toolSectionOffsets = make(map[string][]float32)
+	if sv.Disclosures.ToolSectionOffsets == nil {
+		sv.Disclosures.ToolSectionOffsets = make(map[string][]float32)
 	}
 	cp := make([]float32, len(offsets))
 	copy(cp, offsets)
-	sv.disclosures.toolSectionOffsets[itemID] = cp
+	sv.Disclosures.ToolSectionOffsets[itemID] = cp
 }
 
 func (sv *agentSessionView) getToolSectionOffset(itemID string, idx int) float32 {
-	if sv.disclosures.toolSectionOffsets == nil {
+	if sv.Disclosures.ToolSectionOffsets == nil {
 		return 0
 	}
-	offs := sv.disclosures.toolSectionOffsets[itemID]
+	offs := sv.Disclosures.ToolSectionOffsets[itemID]
 	if idx < 0 || idx >= len(offs) || offs[idx] < 0 {
 		return 0
 	}
@@ -407,7 +318,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 	}
 	if status != "running" && !hasPendingBg {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
-			sv.workingNotified = false
+			sv.WorkingNotified = false
 		}
 		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
 		a.shell().MaybeApplyUpdateWhenIdle()
@@ -560,7 +471,7 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 	}
 	if wasActive && !authoritative.HasActiveWork() {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
-			sv.workingNotified = false
+			sv.WorkingNotified = false
 		}
 		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
 		a.shell().MaybeApplyUpdateWhenIdle()
@@ -581,7 +492,7 @@ func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, 
 	for _, sess := range bootIndex.Sessions {
 		if sess.HasActiveWork() {
 			sv := a.agent.ensureSessionView(sess.ID)
-			sv.workingNotified = true
+			sv.WorkingNotified = true
 		}
 	}
 	// Clear the entire attach set because reconnect establishes a fresh ingress
@@ -594,16 +505,16 @@ func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, 
 			continue
 		}
 		sv.stopDetachTimer()
-		sv.hydration.attachOp++
-		sv.hydration.attachInFlight = false
-		sv.hydration.hydrating = false
+		sv.Hydration.AttachOp++
+		sv.Hydration.AttachInFlight = false
+		sv.Hydration.Hydrating = false
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			if sameEpoch && sv.hydration.hydrated {
-				sv.hydration.needsHydrate = len(sv.hydration.repairTurns) > 0
+			if sameEpoch && sv.Hydration.Hydrated {
+				sv.Hydration.NeedsHydrate = len(sv.Hydration.RepairTurns) > 0
 			} else {
-				sv.lastSeq = 0
-				if sv.hydration.hydrated {
-					sv.hydration.needsHydrate = true
+				sv.LastSeq = 0
+				if sv.Hydration.Hydrated {
+					sv.Hydration.NeedsHydrate = true
 				}
 			}
 		}
@@ -639,12 +550,12 @@ func (a *app) onAgentServerDisconnected() {
 			continue
 		}
 		sv.stopDetachTimer()
-		sv.hydration.attachOp++
-		sv.hydration.attachInFlight = false
-		sv.hydration.hydrating = false
+		sv.Hydration.AttachOp++
+		sv.Hydration.AttachInFlight = false
+		sv.Hydration.Hydrating = false
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
-			if sv.hydration.hydrated {
-				sv.hydration.needsHydrate = true
+			if sv.Hydration.Hydrated {
+				sv.Hydration.NeedsHydrate = true
 			}
 		}
 	}

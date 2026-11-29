@@ -426,11 +426,11 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	}
 
 	// 4. Docked Approvals, Ask-Question, and Queued Turns touch ergonomics.
-	sv.status = "running"
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+	sv.Status = "running"
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 		{ID: "q1", Prompt: "Follow up on mobile sheet polish"},
 	}
-	sv.pendingRequests = []agentproto.PendingRequest{
+	sv.PendingRequests = []agentproto.PendingRequest{
 		{
 			ID:        "req-ask-1",
 			Kind:      agentproto.PendingRequestUserInput,
@@ -456,9 +456,9 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	if !ok || optRow.Bounds.H < 44 {
 		t.Fatalf("expected >=44pt Ask-Question option row on touch, ok=%v bounds=%+v", ok, optRow.Bounds)
 	}
-	sv.pendingRequests = nil
-	sv.schedUI.queuedTurns = nil
-	sv.status = "idle"
+	sv.PendingRequests = nil
+	sv.Sched.QueuedTurns = nil
+	sv.Status = "idle"
 	tt.Frame()
 
 	// 5. Right Panel empty launcher scrollability on short landscape (852x393) & iPhone SE (375x667).
@@ -853,7 +853,7 @@ func mobileSheetSpring() ui.Animation {
 	_ = os.WriteFile(filepath.Join(subDir, "sheet.go"), []byte("package mobile\n\nconst CornerRadius = 20\n"), 0o644)
 
 	now := time.Now()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{
 			ID: "u0", TurnID: "t0", Kind: "user", Completed: true, Status: "completed",
 			SentAtMs: now.Add(-5 * time.Minute).UnixMilli(),
@@ -882,8 +882,8 @@ func mobileSheetSpring() ui.Animation {
 			Text: "马上开始全流程巡礼：引导页 → 默认独立会话列表首页 → iOS 视差推入对话页与全套底部面板 → 1:1 边缘右滑返回会话列表 → 三层二级面板 → 设置 / 用量 / 屏保与浅色模式。",
 		},
 	}
-	sv.latestTurnID = "t1"
-	sv.contentSeq++
+	sv.LatestTurnID = "t1"
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = ""
 
@@ -935,9 +935,9 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Show queued turn bar + question/approval card (44pt option row interaction)
-	sv.status = "running"
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
-	sv.pendingRequests = []agentproto.PendingRequest{
+	sv.Status = "running"
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
+	sv.PendingRequests = []agentproto.PendingRequest{
 		{
 			ID:        "req-demo-1",
 			Kind:      agentproto.PendingRequestUserInput,
@@ -958,9 +958,9 @@ func mobileSheetSpring() ui.Animation {
 	}
 	rec.hold60(32)
 	rec.tapRole60(ui.RoleButton, "自然阻尼弹簧", 22)
-	sv.pendingRequests = nil
-	sv.schedUI.queuedTurns = nil
-	sv.status = "idle"
+	sv.PendingRequests = nil
+	sv.Sched.QueuedTurns = nil
+	sv.Status = "idle"
 	rec.hold60(16)
 
 	// Focus composer & raise soft keyboard -> [+] actions sheet -> sandbox sheet -> project sheet -> model & reasoning effort sheet
@@ -1151,14 +1151,14 @@ func TestMobileGH9CitationPillCentered(t *testing.T) {
 	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "排查内存占用问题"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "我在 dev-remote 用一个小型 C++ 协程原型验证了这两个动作。A、B 轮流用同一个工作线程，分别记到 91.06 ms 和 6.14 ms 的 CPU。\n\n接到 Kong 时，建议新增一个批量查询接口，一次返回各个 thread_id 的累计 CPU 时间。",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 402, 874, ui.TesterOptions{Preferences: prefs, Dark: false})
@@ -1197,16 +1197,16 @@ func TestMobileGH10PromptSuggestionLayoutAndPills(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Developer.PromptSuggestions = true
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "给一个不改 codex 源码的方案"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "只改 Kong 和自维护的 Go SDK，按 session 监控已确认归属的工具进程。"},
 	}
-	sv.latestTurnID = "t1"
-	sv.promptSuggestion = &agentproto.PromptSuggestion{
+	sv.LatestTurnID = "t1"
+	sv.PromptSuggestion = &agentproto.PromptSuggestion{
 		TurnID: "t1",
 		Text:   "那就先按这个方案做吧，只限制能确认归属到 session 的 CPU 和内存",
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 402, 874, ui.TesterOptions{Preferences: prefs, Dark: false})
@@ -1321,16 +1321,16 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			a.setLanguage(lang)
 			a.prefs.Interface.Scheme = 1
 			a.prefs.Developer.PromptSuggestions = true
-			sv.items = []*agentRenderItem{
+			sv.Items = []*agentRenderItem{
 				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Next step"},
 				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
 			}
-			sv.latestTurnID = "t1"
-			sv.promptSuggestion = &agentproto.PromptSuggestion{
+			sv.LatestTurnID = "t1"
+			sv.PromptSuggestion = &agentproto.PromptSuggestion{
 				TurnID: "t1",
 				Text:   "Run focused tests and verify no UI clipping",
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 
 			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 			tt := ui.NewTesterWith(a.view, 375, 812, ui.TesterOptions{Preferences: prefs, Dark: false})
@@ -1423,8 +1423,8 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
-	sv.disclosures.turnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
-	sv.items = []*agentRenderItem{
+	sv.Disclosures.TurnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check memory sources"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
@@ -1435,9 +1435,9 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 			},
 		},
 	}
-	sv.indexRenderItem(sv.items[0])
-	sv.indexRenderItem(sv.items[1])
-	sv.contentSeq++
+	sv.IndexRenderItem(sv.Items[0])
+	sv.IndexRenderItem(sv.Items[1])
+	sv.ContentSeq++
 	a.bindActivePaneToSession(sess.ID)
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}

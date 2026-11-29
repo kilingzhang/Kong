@@ -321,13 +321,13 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, s
 			return
 		}
 		if sv := a.agent.sessions[blk.SessionID]; sv != nil {
-			sv.promptSuggestion = nil
+			sv.PromptSuggestion = nil
 		}
 		sess, hasSess := a.agentFindSession(blk.SessionID)
 		sv := a.agent.sessions[blk.SessionID]
-		if (hasSess && sess.HasActiveWork()) || (sv != nil && sv.status == "running") {
-			atts := cloneAgentStrings(pv.attachments)
-			media := cloneAgentMedia(pv.media)
+		if (hasSess && sess.HasActiveWork()) || (sv != nil && sv.Status == "running") {
+			atts := agentchat.CloneStrings(pv.attachments)
+			media := agentchat.CloneMedia(pv.media)
 			skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
 			mentions := agentchat.PruneMentions(prompt, pv.mentions)
 			effEngine := a.effectivePaneEngine(blk, pv)
@@ -354,8 +354,8 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, s
 				len(atts) > 0 || len(media) > 0 || len(skills) > 0,
 			)
 			goalStatus := ""
-			if sv != nil && sv.goal != nil {
-				goalStatus = sv.goal.Status
+			if sv != nil && sv.Goal != nil {
+				goalStatus = sv.Goal.Status
 			}
 			priority := agentproto.GoalCommandStopsActiveRun(command, goalStatus)
 			if priority {
@@ -395,20 +395,20 @@ func (a *app) agentSteerFirstQueuedTurn(blockID string) bool {
 		return false
 	}
 	sv := a.agent.sessions[blk.SessionID]
-	if sv == nil || len(sv.schedUI.queuedTurns) == 0 {
+	if sv == nil || len(sv.Sched.QueuedTurns) == 0 {
 		return false
 	}
-	if sv.hydration.hydrating || sv.rewindInFlight > 0 || len(sv.pendingRequests) > 0 {
+	if sv.Hydration.Hydrating || sv.RewindInFlight > 0 || len(sv.PendingRequests) > 0 {
 		return false
 	}
 	if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsProviderNativeSubagent() {
 		return false
 	}
-	for _, item := range sv.schedUI.queuedTurns {
-		if sv.schedUI.queueOpInFlight != nil && sv.schedUI.queueOpInFlight[item.ID] {
+	for _, item := range sv.Sched.QueuedTurns {
+		if sv.Sched.QueueOpInFlight != nil && sv.Sched.QueueOpInFlight[item.ID] {
 			continue
 		}
-		if isOptimisticQueueID(item.ID) && sv.schedUI.optQueueActions != nil && sv.schedUI.optQueueActions[item.ID] != "" {
+		if isOptimisticQueueID(item.ID) && sv.Sched.OptQueueActions != nil && sv.Sched.OptQueueActions[item.ID] != "" {
 			continue
 		}
 		a.agentSteerQueuedTurn(blockID, blk.SessionID, item.ID)
@@ -430,15 +430,15 @@ func (a *app) agentSubmitGoalCommand(blockID, prompt string) {
 	pv := a.agent.ensurePaneView(blockID)
 	model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
 	sv := a.agent.sessions[blk.SessionID]
-	running := sv != nil && (sv.status == "running" || sv.activeTurnID != "")
+	running := sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "")
 	if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.HasActiveWork() {
 		running = true
 	}
 	command := agentproto.ParseGoalCommand(prompt, false)
 	if running {
 		goalStatus := ""
-		if sv != nil && sv.goal != nil {
-			goalStatus = sv.goal.Status
+		if sv != nil && sv.Goal != nil {
+			goalStatus = sv.Goal.Status
 		}
 		priority := agentproto.GoalCommandStopsActiveRun(command, goalStatus)
 		if priority {
@@ -470,8 +470,8 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 	if pv.creating.creatingSession {
 		return
 	}
-	atts := cloneAgentStrings(pv.attachments)
-	media := cloneAgentMedia(pv.media)
+	atts := agentchat.CloneStrings(pv.attachments)
+	media := agentchat.CloneMedia(pv.media)
 	skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
 	mentions := agentchat.PruneMentions(prompt, pv.mentions)
 	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) == 0 && len(mentions) == 0 {
@@ -561,16 +561,16 @@ func removeUnacceptedOptimisticAgentItem(sv *agentSessionView, optID string) boo
 	if sv == nil || optID == "" {
 		return false
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
-		if it == nil || (it.ID != optID && it.uiKey != optID) {
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil || (it.ID != optID && it.UIKey != optID) {
 			continue
 		}
-		if !it.optimistic {
+		if !it.Optimistic {
 			return false
 		}
-		sv.unindexRenderItemID(it.TurnID, it.ID)
-		sv.items = append(sv.items[:i], sv.items[i+1:]...)
+		sv.UnindexRenderItemID(it.TurnID, it.ID)
+		sv.Items = append(sv.Items[:i], sv.Items[i+1:]...)
 		return true
 	}
 	return false
@@ -580,9 +580,9 @@ func findAgentItemByOptKey(sv *agentSessionView, optID string) *agentRenderItem 
 	if sv == nil || optID == "" {
 		return nil
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
-		if it != nil && (it.ID == optID || it.uiKey == optID) {
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it != nil && (it.ID == optID || it.UIKey == optID) {
 			return it
 		}
 	}
@@ -613,7 +613,7 @@ func restoreAgentFailedDraft(pv *agentPaneView, prompt string, atts []string, cl
 		pv.attachments = append([]string(nil), atts...)
 	}
 	if len(pv.media) == 0 && len(cleanMedia) > 0 {
-		pv.media = cloneAgentMedia(cleanMedia)
+		pv.media = agentchat.CloneMedia(cleanMedia)
 	}
 	if len(pv.selectedSkills) == 0 && len(cleanSkills) > 0 {
 		pv.selectedSkills = append([]agentproto.SkillInput(nil), cleanSkills...)
@@ -628,7 +628,7 @@ func (a *app) restoreAgentFailedDraftToSessionView(sessionID string, prompt stri
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if !sv.savedPane.hasSavedPaneState {
+	if !sv.SavedPane.HasSavedPaneState {
 		a.restorePersistedSessionDraftToView(sessionID, sv)
 	}
 	var saved agentPaneView
@@ -679,17 +679,17 @@ func (a *app) newOptimisticAgentUserItem(prompt, trimmed string, atts []string, 
 	optID := fmt.Sprintf("optimistic-user-%d", a.agent.localOptimistic)
 	return &agentRenderItem{
 		ID:          optID,
-		uiKey:       optID,
+		UIKey:       optID,
 		Kind:        "user",
 		Text:        optText,
 		Status:      "completed",
 		Completed:   true,
 		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: cloneAgentStrings(atts),
-		Media:       cloneAgentMedia(cleanMedia),
-		Skills:      cloneAgentSkills(cleanSkills),
-		Mentions:    cloneAgentMentions(cleanMentions),
-		optimistic:  true,
+		Attachments: agentchat.CloneStrings(atts),
+		Media:       agentchat.CloneMedia(cleanMedia),
+		Skills:      agentchat.CloneSkills(cleanSkills),
+		Mentions:    agentchat.CloneMentions(cleanMentions),
+		Optimistic:  true,
 	}
 }
 
@@ -701,19 +701,19 @@ func (a *app) agentSessionResumeState(blk *UIBlock, sv *agentSessionView) (canRe
 	if sess.ResourcePaused() {
 		return sess.ResourceProtection.Phase == agentproto.ResourceProtectionPaused, false, false
 	}
-	if sess.HasActiveWork() || (sv != nil && (sv.status == "running" || sv.activeTurnID != "")) {
+	if sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "")) {
 		return false, false, false
 	}
-	if sv != nil && len(sv.pendingRequests) > 0 {
+	if sv != nil && len(sv.PendingRequests) > 0 {
 		return false, false, false
 	}
 	status := sess.Status
 	if sv != nil {
-		if sv.status != "" {
-			status = sv.status
+		if sv.Status != "" {
+			status = sv.Status
 		}
-		resumeTurn = sv.interrupted
-		hasPausedQueue = len(sv.schedUI.queuedTurns) > 0
+		resumeTurn = sv.Interrupted
+		hasPausedQueue = len(sv.Sched.QueuedTurns) > 0
 	}
 	resumeTurn = resumeTurn || status == "interrupted" || status == "error"
 	return resumeTurn || hasPausedQueue, resumeTurn, hasPausedQueue
@@ -729,7 +729,7 @@ func (a *app) agentResumeSession(blockID, continuePrompt string) {
 		return
 	}
 	sv := a.agent.sessions[blk.SessionID]
-	if sv != nil && (sv.hydration.hydrating || sv.rewindInFlight > 0 || len(sv.schedUI.queueOpInFlight) > 0) {
+	if sv != nil && (sv.Hydration.Hydrating || sv.RewindInFlight > 0 || len(sv.Sched.QueueOpInFlight) > 0) {
 		return
 	}
 	canResume, resumeTurn, hasPausedQueue := a.agentSessionResumeState(blk, sv)
@@ -737,7 +737,7 @@ func (a *app) agentResumeSession(blockID, continuePrompt string) {
 		return
 	}
 	if sv != nil {
-		sv.promptSuggestion = nil
+		sv.PromptSuggestion = nil
 	}
 	if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.ResourcePaused() {
 		sessionID := sess.ID
@@ -765,7 +765,7 @@ func (a *app) agentResumeSession(blockID, continuePrompt string) {
 		})
 		return
 	}
-	if hasPausedQueue && sv != nil && len(sv.schedUI.queuedTurns) > 0 {
-		a.agentSteerQueuedTurn(blockID, blk.SessionID, sv.schedUI.queuedTurns[0].ID)
+	if hasPausedQueue && sv != nil && len(sv.Sched.QueuedTurns) > 0 {
+		a.agentSteerQueuedTurn(blockID, blk.SessionID, sv.Sched.QueuedTurns[0].ID)
 	}
 }

@@ -24,61 +24,77 @@ type sidebarHost struct {
 	a *app
 }
 
-func (h *sidebarHost) Tx(c *ui.Context) locales.Messages              { return h.a.tx(c) }
-func (h *sidebarHost) EffectiveLocale(c *ui.Context) string          { return h.a.effectiveLocale(c) }
-func (h *sidebarHost) IsDesktopPlatform() bool                       { return h.a.isDesktopPlatform() }
-func (h *sidebarHost) UseTouchUI(c *ui.Context) bool                 { return h.a.useTouchUI(c) }
-func (h *sidebarHost) UsesPhoneSessionRoot() bool                    { return h.a.usesPhoneSessionRoot() }
-func (h *sidebarHost) PhoneWorkspace() bool                          { return h.a.compactNavA.phoneWorkspace }
+func (h *sidebarHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
+func (h *sidebarHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
+func (h *sidebarHost) IsDesktopPlatform() bool              { return h.a.isDesktopPlatform() }
+func (h *sidebarHost) UseTouchUI(c *ui.Context) bool        { return h.a.useTouchUI(c) }
+func (h *sidebarHost) UsesPhoneSessionRoot() bool           { return h.a.usesPhoneSessionRoot() }
+func (h *sidebarHost) PhoneWorkspace() bool                 { return h.a.compactNavA.phoneWorkspace }
 func (h *sidebarHost) TouchControlSize(c *ui.Context, d float32) float32 {
 	return h.a.touchControlSize(c, d)
 }
-func (h *sidebarHost) TouchHapticLight(c *ui.Context)                  { h.a.touchHapticLight(c) }
-func (h *sidebarHost) TouchHapticSelection(c *ui.Context)              { h.a.touchHapticSelection(c) }
-func (h *sidebarHost) Material() int                                 { return h.a.material }
-func (h *sidebarHost) SetMaterial(m int)                             { h.a.material = m }
-func (h *sidebarHost) Motion() int                                   { return h.a.motion }
-func (h *sidebarHost) Viewport() kit.ViewportProfile                 { return h.a.viewport }
-func (h *sidebarHost) EffectiveSidebarWidth(winW float32) float32    { return h.a.effectiveSidebarWidth(winW) }
+func (h *sidebarHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
+func (h *sidebarHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *sidebarHost) Material() int                      { return h.a.material }
+func (h *sidebarHost) SetMaterial(m int)                  { h.a.material = m }
+func (h *sidebarHost) Motion() int                        { return h.a.motion }
+func (h *sidebarHost) Viewport() kit.ViewportProfile      { return h.a.viewport }
+func (h *sidebarHost) EffectiveSidebarWidth(winW float32) float32 {
+	return h.a.effectiveSidebarWidth(winW)
+}
 func (h *sidebarHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }
-func (h *sidebarHost) RuntimeReady() bool                            { return h.a.winLifecycle.runtimeReady }
-func (h *sidebarHost) CompactSidebarOpen() bool                      { return h.a.compactNavA.compactSidebarOpen }
-func (h *sidebarHost) SetCompactSidebarOpen(open bool)               { h.a.compactNavA.compactSidebarOpen = open }
-func (h *sidebarHost) SetPreferencesScheme(scheme int)               { h.a.prefs.Interface.Scheme = scheme }
-func (h *sidebarHost) PreferencesLayout() int                        { return h.a.prefs.Interface.Layout }
-func (h *sidebarHost) PreferencesChanged()                           { h.a.preferencesChanged() }
+func (h *sidebarHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
+func (h *sidebarHost) CompactSidebarOpen() bool        { return h.a.compactNavA.compactSidebarOpen }
+func (h *sidebarHost) SetCompactSidebarOpen(open bool) { h.a.compactNavA.compactSidebarOpen = open }
+func (h *sidebarHost) SetPreferencesScheme(scheme int) { h.a.prefs.Interface.Scheme = scheme }
+func (h *sidebarHost) PreferencesLayout() int          { return h.a.prefs.Interface.Layout }
+func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
 
-func (h *sidebarHost) IndexRevision() uint64                         { return h.a.agent.index.Revision }
-func (h *sidebarHost) IndexProjects() []agentproto.Project           { return h.a.agent.index.Projects }
-func (h *sidebarHost) IndexSessions() []agentproto.Session           { return h.a.agent.index.Sessions }
-func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session   { return h.a.agent.index.ArchivedSessions }
-func (h *sidebarHost) ConfirmedOfflineRemoteHostsHash() uint64       { return h.a.confirmedOfflineRemoteHostsHash() }
+func (h *sidebarHost) IndexRevision() uint64               { return h.a.agent.index.Revision }
+func (h *sidebarHost) IndexProjects() []agentproto.Project { return h.a.agent.index.Projects }
+func (h *sidebarHost) IndexSessions() []agentproto.Session { return h.a.agent.index.Sessions }
+func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session {
+	return h.a.agent.index.ArchivedSessions
+}
+func (h *sidebarHost) ConfirmedOfflineRemoteHostsHash() uint64 {
+	return h.a.confirmedOfflineRemoteHostsHash()
+}
 func (h *sidebarHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.agentFindProject(id)
 }
 func (h *sidebarHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.agentFindSession(id)
 }
-func (h *sidebarHost) UserProjects() []agentproto.Project            { return h.a.agentUserProjects() }
-func (h *sidebarHost) HasCreationProject() bool                      { return h.a.hasCreationProject() }
-func (h *sidebarHost) FilteredProjects(q string) []agentproto.Project { return h.a.agentFilteredProjects(q) }
-func (h *sidebarHost) ScopedFilterProjects() []agentproto.Project    { return h.a.agentScopedFilterProjects() }
-func (h *sidebarHost) MatchingSessions(q string) []agentproto.Session { return h.a.agentMatchingSessions(q) }
+func (h *sidebarHost) UserProjects() []agentproto.Project { return h.a.agentUserProjects() }
+func (h *sidebarHost) HasCreationProject() bool           { return h.a.hasCreationProject() }
+func (h *sidebarHost) FilteredProjects(q string) []agentproto.Project {
+	return h.a.agentFilteredProjects(q)
+}
+func (h *sidebarHost) ScopedFilterProjects() []agentproto.Project {
+	return h.a.agentScopedFilterProjects()
+}
+func (h *sidebarHost) MatchingSessions(q string) []agentproto.Session {
+	return h.a.agentMatchingSessions(q)
+}
 func (h *sidebarHost) SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool {
 	return h.a.agentSessionMatchesQuery(sess, proj, q)
 }
-func (h *sidebarHost) IsMachineInScope(sid string) bool              { return h.a.agentIsMachineInScope(sid) }
-func (h *sidebarHost) IsSessionInScope(sess agentproto.Session) bool { return h.a.agentIsSessionInScope(sess) }
-func (h *sidebarHost) SingleMachineFilterID() string                 { return h.a.agentSingleMachineFilterID() }
-func (h *sidebarHost) ClearMachineFilter()                           { h.a.agentClearMachineFilter() }
-func (h *sidebarHost) ToggleMachineFilter(sid string)                { h.a.agentToggleMachineFilter(sid) }
-func (h *sidebarHost) ClearProjectFilter()                           { h.a.agentClearProjectFilter() }
-func (h *sidebarHost) ToggleProjectFilter(pid string)                { h.a.agentToggleProjectFilter(pid) }
-func (h *sidebarHost) SetSingleProjectFilter(pid string)             { h.a.agentSetSingleProjectFilter(pid) }
-func (h *sidebarHost) ClearSidebarFilters()                          { h.a.agentClearSidebarFilters() }
-func (h *sidebarHost) PinnedSessionMoveBounds(id string) (bool, bool) { return h.a.agentPinnedSessionMoveBounds(id) }
+func (h *sidebarHost) IsMachineInScope(sid string) bool { return h.a.agentIsMachineInScope(sid) }
+func (h *sidebarHost) IsSessionInScope(sess agentproto.Session) bool {
+	return h.a.agentIsSessionInScope(sess)
+}
+func (h *sidebarHost) SingleMachineFilterID() string     { return h.a.agentSingleMachineFilterID() }
+func (h *sidebarHost) ClearMachineFilter()               { h.a.agentClearMachineFilter() }
+func (h *sidebarHost) ToggleMachineFilter(sid string)    { h.a.agentToggleMachineFilter(sid) }
+func (h *sidebarHost) ClearProjectFilter()               { h.a.agentClearProjectFilter() }
+func (h *sidebarHost) ToggleProjectFilter(pid string)    { h.a.agentToggleProjectFilter(pid) }
+func (h *sidebarHost) SetSingleProjectFilter(pid string) { h.a.agentSetSingleProjectFilter(pid) }
+func (h *sidebarHost) ClearSidebarFilters()              { h.a.agentClearSidebarFilters() }
+func (h *sidebarHost) PinnedSessionMoveBounds(id string) (bool, bool) {
+	return h.a.agentPinnedSessionMoveBounds(id)
+}
 func (h *sidebarHost) CachedGitBranchForProject(p agentproto.Project) (string, bool) {
 	return h.a.agentCachedGitBranchForProject(p)
 }
@@ -91,12 +107,14 @@ func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
 	return h.a.engineDisplayLabel(tx, engine)
 }
-func (h *sidebarHost) SessionTitleText(title string) string          { return agentSessionTitleText(title) }
+func (h *sidebarHost) SessionTitleText(title string) string { return agentSessionTitleText(title) }
 func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
 	return agentTitleRegenBlockedReason(tx, sess, turnRunning)
 }
-func (h *sidebarHost) IsUntouchedEmptySession(s agentproto.Session) bool { return isUntouchedEmptySession(s) }
-func (h *sidebarHost) SessionCopyID(s agentproto.Session) string         { return agentSessionCopyID(s) }
+func (h *sidebarHost) IsUntouchedEmptySession(s agentproto.Session) bool {
+	return isUntouchedEmptySession(s)
+}
+func (h *sidebarHost) SessionCopyID(s agentproto.Session) string { return agentSessionCopyID(s) }
 func (h *sidebarHost) FormatTurnStallText(tx locales.Messages, now time.Time, stall *agentproto.SessionStallState) string {
 	return formatAgentTurnStallText(tx, now, stall)
 }
@@ -109,9 +127,9 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 		return sidebarui.SessionViewInfo{}
 	}
 	return sidebarui.SessionViewInfo{
-		PendingRequests: len(sv.pendingRequests),
-		Goal:            sv.goal,
-		HasSwarmBoard:   sv.schedUI.swarmBoard != nil,
+		PendingRequests: len(sv.PendingRequests),
+		Goal:            sv.Goal,
+		HasSwarmBoard:   sv.swarmBoard != nil,
 	}
 }
 
@@ -122,10 +140,12 @@ func (h *sidebarHost) IngressPresenceState() kongproto.NodePresenceState {
 	defer h.a.gw.mu.RUnlock()
 	return h.a.gw.ingressPresence.state
 }
-func (h *sidebarHost) LocalServerConnected() bool                    { return h.a.server.connected }
-func (h *sidebarHost) LocalServerConnecting() bool                   { return h.a.server.connecting }
-func (h *sidebarHost) ServerLabel(serverID string) string            { return h.a.serverLabel(serverID) }
-func (h *sidebarHost) IsRemoteHostConfirmedOffline(sid string) bool  { return h.a.isRemoteHostConfirmedOffline(sid) }
+func (h *sidebarHost) LocalServerConnected() bool         { return h.a.server.connected }
+func (h *sidebarHost) LocalServerConnecting() bool        { return h.a.server.connecting }
+func (h *sidebarHost) ServerLabel(serverID string) string { return h.a.serverLabel(serverID) }
+func (h *sidebarHost) IsRemoteHostConfirmedOffline(sid string) bool {
+	return h.a.isRemoteHostConfirmedOffline(sid)
+}
 func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 	snaps := h.a.remoteHostsSnapshot()
 	out := make([]sidebarui.RemoteHostInfo, len(snaps))
@@ -329,65 +349,79 @@ func splitN2(s, sep string) []string {
 	return []string{s}
 }
 
-func (h *sidebarHost) OpenTerminal(mode, dir string)             { h.a.openNewTerminalInWorkspace(mode, dir) }
-func (h *sidebarHost) TerminalFind(blockID string)               { h.a.term.OpenFind(blockID) }
-func (h *sidebarHost) TerminalClear(blockID, termID string)      { h.a.term.ClearBlock(blockID, termID) }
-func (h *sidebarHost) TerminalRestart(blockID string)            { h.a.term.RestartBlock(blockID) }
-func (h *sidebarHost) OpenExplorerPath(rootPath string)          { h.a.explorer().OpenExplorerInWorkspace("", rootPath) }
-func (h *sidebarHost) CreateSession(projectID, blockID string)   { h.a.agentCreateSession(projectID, blockID) }
-func (h *sidebarHost) SelectProjectForPane(blockID, pid string)  { h.a.agentSelectProjectForPane(blockID, pid) }
-func (h *sidebarHost) OpenProjectPicker(blockID string)          { h.a.agentOpenProjectPicker(blockID) }
-func (h *sidebarHost) OpenRemoteProjectPicker(sid, bid string)   { h.a.openRemoteProjectPicker(sid, bid) }
-func (h *sidebarHost) RemoveProject(projectID string)            { h.a.agentRemoveProject(projectID) }
-func (h *sidebarHost) ToggleProjectPin(projectID string)         { h.a.agentToggleProjectPin(projectID) }
-func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) { h.a.setRememberedNewSessionProjectID(p) }
-func (h *sidebarHost) BindActivePaneToSession(sid string)        { h.a.bindActivePaneToSession(sid) }
-func (h *sidebarHost) EnterPhoneThreadView()                     { h.a.enterPhoneThreadView() }
-func (h *sidebarHost) RenameSession(sid, title string)           { h.a.agentRenameSession(sid, title) }
-func (h *sidebarHost) RegenerateSessionTitle(sid string)         { h.a.agentRegenerateSessionTitle(sid) }
-func (h *sidebarHost) ForkSession(sid, targetBlk string)         { h.a.agentForkSession(sid, targetBlk) }
-func (h *sidebarHost) RequestArchiveWithCheck(sid string)        { h.a.worktreeUI().RequestArchiveWithCheck(sid) }
-func (h *sidebarHost) MovePinnedSession(sid string, d int)       { h.a.agentMovePinnedSession(sid, d) }
-func (h *sidebarHost) SetSessionPinned(sid string, p bool)       { h.a.agentSetSessionPinned(sid, p) }
-func (h *sidebarHost) ToggleSessionPin(sid string)               { h.a.agentToggleSessionPin(sid) }
-func (h *sidebarHost) SetSessionSettled(sid string, s bool)      { h.a.agentSetSessionSettled(sid, s) }
-func (h *sidebarHost) ToggleSessionSettled(sid string)           { h.a.agentToggleSessionSettled(sid) }
-func (h *sidebarHost) SetSessionUnread(sid string, u bool)       { h.a.agentSetSessionUnread(sid, u) }
-func (h *sidebarHost) ToggleSessionUnread(sid string)            { h.a.agentToggleSessionUnread(sid) }
-func (h *sidebarHost) TriggerShortcutNewSession()                { h.a.triggerShortcutNewSession() }
-func (h *sidebarHost) TriggerSidebarPullRefresh()                { h.a.triggerSidebarPullRefresh() }
-func (h *sidebarHost) CanOpenInLocalHostShell(sid string) bool   { return h.a.canOpenInLocalHostShell(sid) }
+func (h *sidebarHost) OpenTerminal(mode, dir string)        { h.a.openNewTerminalInWorkspace(mode, dir) }
+func (h *sidebarHost) TerminalFind(blockID string)          { h.a.term.OpenFind(blockID) }
+func (h *sidebarHost) TerminalClear(blockID, termID string) { h.a.term.ClearBlock(blockID, termID) }
+func (h *sidebarHost) TerminalRestart(blockID string)       { h.a.term.RestartBlock(blockID) }
+func (h *sidebarHost) OpenExplorerPath(rootPath string) {
+	h.a.explorer().OpenExplorerInWorkspace("", rootPath)
+}
+func (h *sidebarHost) CreateSession(projectID, blockID string) {
+	h.a.agentCreateSession(projectID, blockID)
+}
+func (h *sidebarHost) SelectProjectForPane(blockID, pid string) {
+	h.a.agentSelectProjectForPane(blockID, pid)
+}
+func (h *sidebarHost) OpenProjectPicker(blockID string)        { h.a.agentOpenProjectPicker(blockID) }
+func (h *sidebarHost) OpenRemoteProjectPicker(sid, bid string) { h.a.openRemoteProjectPicker(sid, bid) }
+func (h *sidebarHost) RemoveProject(projectID string)          { h.a.agentRemoveProject(projectID) }
+func (h *sidebarHost) ToggleProjectPin(projectID string)       { h.a.agentToggleProjectPin(projectID) }
+func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
+	h.a.setRememberedNewSessionProjectID(p)
+}
+func (h *sidebarHost) BindActivePaneToSession(sid string) { h.a.bindActivePaneToSession(sid) }
+func (h *sidebarHost) EnterPhoneThreadView()              { h.a.enterPhoneThreadView() }
+func (h *sidebarHost) RenameSession(sid, title string)    { h.a.agentRenameSession(sid, title) }
+func (h *sidebarHost) RegenerateSessionTitle(sid string)  { h.a.agentRegenerateSessionTitle(sid) }
+func (h *sidebarHost) ForkSession(sid, targetBlk string)  { h.a.agentForkSession(sid, targetBlk) }
+func (h *sidebarHost) RequestArchiveWithCheck(sid string) {
+	h.a.worktreeUI().RequestArchiveWithCheck(sid)
+}
+func (h *sidebarHost) MovePinnedSession(sid string, d int)  { h.a.agentMovePinnedSession(sid, d) }
+func (h *sidebarHost) SetSessionPinned(sid string, p bool)  { h.a.agentSetSessionPinned(sid, p) }
+func (h *sidebarHost) ToggleSessionPin(sid string)          { h.a.agentToggleSessionPin(sid) }
+func (h *sidebarHost) SetSessionSettled(sid string, s bool) { h.a.agentSetSessionSettled(sid, s) }
+func (h *sidebarHost) ToggleSessionSettled(sid string)      { h.a.agentToggleSessionSettled(sid) }
+func (h *sidebarHost) SetSessionUnread(sid string, u bool)  { h.a.agentSetSessionUnread(sid, u) }
+func (h *sidebarHost) ToggleSessionUnread(sid string)       { h.a.agentToggleSessionUnread(sid) }
+func (h *sidebarHost) TriggerShortcutNewSession()           { h.a.triggerShortcutNewSession() }
+func (h *sidebarHost) TriggerSidebarPullRefresh()           { h.a.triggerSidebarPullRefresh() }
+func (h *sidebarHost) CanOpenInLocalHostShell(sid string) bool {
+	return h.a.canOpenInLocalHostShell(sid)
+}
 
-func (h *sidebarHost) ToggleSidebar()                            { h.a.toggleSidebar() }
-func (h *sidebarHost) ToggleWorkspaceRightPanel(bid string)      { h.a.toggleWorkspaceRightPanel(bid) }
-func (h *sidebarHost) ToggleWorkspaceTerminalSplit(bid string)   { h.a.toggleWorkspaceTerminalSplit(bid) }
-func (h *sidebarHost) EnsureSwarmBoardSplitOpen(bid, sid string) { h.a.ensureSwarmBoardSplitOpen(bid, sid) }
-func (h *sidebarHost) StepContentWidth(delta float64)            { h.a.stepContentWidth(delta) }
-func (h *sidebarHost) ExecuteShortcut(id string) bool            { return h.a.executeShortcut(id) }
-func (h *sidebarHost) ShortcutDisplayFor(id string) string       { return h.a.shortcutDisplayFor(id) }
-func (h *sidebarHost) OpenSettings()                             { h.a.openSettings() }
+func (h *sidebarHost) ToggleSidebar()                          { h.a.toggleSidebar() }
+func (h *sidebarHost) ToggleWorkspaceRightPanel(bid string)    { h.a.toggleWorkspaceRightPanel(bid) }
+func (h *sidebarHost) ToggleWorkspaceTerminalSplit(bid string) { h.a.toggleWorkspaceTerminalSplit(bid) }
+func (h *sidebarHost) EnsureSwarmBoardSplitOpen(bid, sid string) {
+	h.a.ensureSwarmBoardSplitOpen(bid, sid)
+}
+func (h *sidebarHost) StepContentWidth(delta float64)      { h.a.stepContentWidth(delta) }
+func (h *sidebarHost) ExecuteShortcut(id string) bool      { return h.a.executeShortcut(id) }
+func (h *sidebarHost) ShortcutDisplayFor(id string) string { return h.a.shortcutDisplayFor(id) }
+func (h *sidebarHost) OpenSettings()                       { h.a.openSettings() }
 func (h *sidebarHost) OpenAppearanceTypographySettings() {
 	h.a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	h.a.settings.NavigateSubpage("appearance_advanced")
 	h.a.openSettings()
 }
-func (h *sidebarHost) OpenUsageModal()                           { h.a.usage.OpenModal() }
-func (h *sidebarHost) UsageOpen() bool                           { return h.a.usage.Open }
-func (h *sidebarHost) OpenScheduledTasks()                       { h.a.scheduledTasks().OpenSettings(localServerID, "") }
-func (h *sidebarHost) OpenCreationSession(forceNew bool)         { h.a.creation.OpenSession(forceNew) }
-func (h *sidebarHost) OpenCreationWorkshop()                     { h.a.creation.OpenWorkshop() }
-func (h *sidebarHost) DrainCreationMain()                        { h.a.creation.DrainMain() }
-func (h *sidebarHost) OpenRemoteDesktop(chatID string)           { h.a.remoteDesktop().OpenForBlock(chatID) }
+func (h *sidebarHost) OpenUsageModal()                   { h.a.usage.OpenModal() }
+func (h *sidebarHost) UsageOpen() bool                   { return h.a.usage.Open }
+func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().OpenSettings(localServerID, "") }
+func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
+func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }
+func (h *sidebarHost) DrainCreationMain()                { h.a.creation.DrainMain() }
+func (h *sidebarHost) OpenRemoteDesktop(chatID string)   { h.a.remoteDesktop().OpenForBlock(chatID) }
 func (h *sidebarHost) OpenWorkspaceGitAction(c *ui.Context, chatID, action string) {
 	h.a.threadDetails().OpenWorkspaceGitAction(c, chatID, action)
 }
 func (h *sidebarHost) OpenWorkspaceBranchPopover(c *ui.Context, chatID string) {
 	h.a.threadDetails().OpenWorkspacePopover(c, chatID, "branches")
 }
-func (h *sidebarHost) StartSideChat(chatID string)               { h.a.companion().StartSideChat(chatID, "") }
-func (h *sidebarHost) ShowActionBlockedToast(t, r string)        { h.a.shell().ActionBlockedToast(t, r) }
-func (h *sidebarHost) ReopenOnboarding()                         { h.a.shell().ReopenOnboarding() }
-func (h *sidebarHost) StartScreensaver()                         { h.a.shell().StartScreensaver() }
+func (h *sidebarHost) StartSideChat(chatID string)        { h.a.companion().StartSideChat(chatID, "") }
+func (h *sidebarHost) ShowActionBlockedToast(t, r string) { h.a.shell().ActionBlockedToast(t, r) }
+func (h *sidebarHost) ReopenOnboarding()                  { h.a.shell().ReopenOnboarding() }
+func (h *sidebarHost) StartScreensaver()                  { h.a.shell().StartScreensaver() }
 func (h *sidebarHost) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
 	h.a.shell().RenderSidebarUpdateButton(c, t, p, tx)
 }

@@ -41,7 +41,7 @@ func (f *fakeExternalThreadsHost) CallAgentRPC(_ context.Context, _, method stri
 	}
 	return "", nil
 }
-func (f *fakeExternalThreadsHost) RunOnMain(fn func()) { fn() }
+func (f *fakeExternalThreadsHost) RunOnMain(fn func())    { fn() }
 func (f *fakeExternalThreadsHost) InterruptedErr() string { return "interrupted" }
 func (f *fakeExternalThreadsHost) BusyErr() string        { return "busy" }
 func (f *fakeExternalThreadsHost) BeginPendingSync(projectID string, _ time.Duration) (string, bool) {

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	approvalsui "kong/internal/ui/chat/approvals"
 	toolcards "kong/internal/ui/chat/toolcards"
 	extensionsui "kong/internal/ui/extensions"
@@ -16,17 +17,17 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource 
 		return nil
 	}
 	diagnosis := currentAgentResourceDiagnosis(resource)
-	first, last := agentItemsBoundary(sv.items)
-	answeredLen := len(sv.disclosures.answeredUserInputs)
-	if sv.turnCache.cachedTurnsSeq == sv.contentSeq &&
-		sv.turnCache.cachedTurnsLen == len(sv.items) &&
-		sv.turnCache.cachedTurnsFirst == first &&
-		sv.turnCache.cachedTurnsLast == last &&
-		sv.turnCache.cachedTurnsActiveID == activeTurnID &&
-		sv.turnCache.cachedTurnsAnsweredLen == answeredLen &&
-		sv.turnCache.cachedResourceDiagnosis == diagnosis &&
-		sv.turnCache.cachedDisplayTurns != nil {
-		return sv.turnCache.cachedDisplayTurns
+	first, last := agentItemsBoundary(sv.Items)
+	answeredLen := len(sv.Disclosures.AnsweredUserInputs)
+	if sv.TurnCache.CachedTurnsSeq == sv.ContentSeq &&
+		sv.TurnCache.CachedTurnsLen == len(sv.Items) &&
+		sv.TurnCache.CachedTurnsFirst == first &&
+		sv.TurnCache.CachedTurnsLast == last &&
+		sv.TurnCache.CachedTurnsActiveID == activeTurnID &&
+		sv.TurnCache.CachedTurnsAnsweredLen == answeredLen &&
+		sv.TurnCache.CachedResourceDiagnosis == diagnosis &&
+		sv.TurnCache.CachedDisplayTurns != nil {
+		return sv.TurnCache.CachedDisplayTurns
 	}
 	items := sv.projectAnsweredUserInputs(projectResourceDiagnosticAnswers(sv.projectArtideckReviews(), diagnosis))
 	turns := groupAgentDisplayTurns(groupAgentTurnSegments(items, activeTurnID))
@@ -34,20 +35,20 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource 
 	for i, turn := range turns {
 		labels[i] = agentDisplayTurnPreviewLabel(turn)
 	}
-	sv.turnCache.cachedTurnsSeq = sv.contentSeq
-	sv.turnCache.cachedTurnsLen = len(sv.items)
-	sv.turnCache.cachedTurnsFirst = first
-	sv.turnCache.cachedTurnsLast = last
-	sv.turnCache.cachedTurnsActiveID = activeTurnID
-	sv.turnCache.cachedTurnsAnsweredLen = answeredLen
-	sv.turnCache.cachedResourceDiagnosis = diagnosis
-	sv.turnCache.cachedDisplayTurns = turns
-	sv.turnCache.cachedTurnLabels = labels
+	sv.TurnCache.CachedTurnsSeq = sv.ContentSeq
+	sv.TurnCache.CachedTurnsLen = len(sv.Items)
+	sv.TurnCache.CachedTurnsFirst = first
+	sv.TurnCache.CachedTurnsLast = last
+	sv.TurnCache.CachedTurnsActiveID = activeTurnID
+	sv.TurnCache.CachedTurnsAnsweredLen = answeredLen
+	sv.TurnCache.CachedResourceDiagnosis = diagnosis
+	sv.TurnCache.CachedDisplayTurns = turns
+	sv.TurnCache.CachedTurnLabels = labels
 	return turns
 }
 
 func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) []*agentRenderItem {
-	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 || len(items) == 0 {
+	if sv == nil || len(sv.Disclosures.AnsweredUserInputs) == 0 || len(items) == 0 {
 		return items
 	}
 	existingIDs := make(map[string]bool)
@@ -68,7 +69,7 @@ func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) 
 		rec agentAnsweredUserInput
 	}
 	var missing []pendingRec
-	for id, rec := range sv.disclosures.answeredUserInputs {
+	for id, rec := range sv.Disclosures.AnsweredUserInputs {
 		if existingIDs[id] || rec.TurnID == "" || !presentTurnIDs[rec.TurnID] || len(rec.Questions) == 0 {
 			continue
 		}
@@ -178,107 +179,107 @@ func (sv *agentSessionView) ensureTraceCache(activeTurnID string) {
 	if sv == nil {
 		return
 	}
-	first, last := agentItemsBoundary(sv.items)
-	if sv.turnCache.cachedTraceSeq == sv.contentSeq &&
-		sv.turnCache.cachedTraceLen == len(sv.items) &&
-		sv.turnCache.cachedTraceFirst == first &&
-		sv.turnCache.cachedTraceLast == last &&
-		sv.turnCache.cachedTraceActiveID == activeTurnID &&
-		sv.turnCache.cachedTraceStatus == sv.status &&
-		sv.turnCache.cachedTraceSummary != nil {
+	first, last := agentItemsBoundary(sv.Items)
+	if sv.TurnCache.CachedTraceSeq == sv.ContentSeq &&
+		sv.TurnCache.CachedTraceLen == len(sv.Items) &&
+		sv.TurnCache.CachedTraceFirst == first &&
+		sv.TurnCache.CachedTraceLast == last &&
+		sv.TurnCache.CachedTraceActiveID == activeTurnID &&
+		sv.TurnCache.CachedTraceStatus == sv.Status &&
+		sv.TurnCache.CachedTraceSummary != nil {
 		return
 	}
-	sv.turnCache.cachedTraceSeq = sv.contentSeq
-	sv.turnCache.cachedTraceLen = len(sv.items)
-	sv.turnCache.cachedTraceFirst = first
-	sv.turnCache.cachedTraceLast = last
-	sv.turnCache.cachedTraceActiveID = activeTurnID
-	sv.turnCache.cachedTraceStatus = sv.status
-	if sv.turnCache.cachedTraceSummary == nil {
-		sv.turnCache.cachedTraceSummary = make(map[string]agentTurnTraceSummary, 32)
-		sv.turnCache.cachedTraceGroups = make(map[string][]agentTimelineGroup, 32)
+	sv.TurnCache.CachedTraceSeq = sv.ContentSeq
+	sv.TurnCache.CachedTraceLen = len(sv.Items)
+	sv.TurnCache.CachedTraceFirst = first
+	sv.TurnCache.CachedTraceLast = last
+	sv.TurnCache.CachedTraceActiveID = activeTurnID
+	sv.TurnCache.CachedTraceStatus = sv.Status
+	if sv.TurnCache.CachedTraceSummary == nil {
+		sv.TurnCache.CachedTraceSummary = make(map[string]agentTurnTraceSummary, 32)
+		sv.TurnCache.CachedTraceGroups = make(map[string][]agentTimelineGroup, 32)
 	} else {
-		clear(sv.turnCache.cachedTraceSummary)
-		clear(sv.turnCache.cachedTraceGroups)
+		clear(sv.TurnCache.CachedTraceSummary)
+		clear(sv.TurnCache.CachedTraceGroups)
 	}
 }
 
 func (sv *agentSessionView) cachedTraceSummaryFor(traceKey string, seg agentTurnSegment, activeTurnID string) agentTurnTraceSummary {
-	if sv == nil || seg.isActive {
+	if sv == nil || seg.IsActive {
 		return analyzeAgentTurnTrace(sv, seg)
 	}
 	sv.ensureTraceCache(activeTurnID)
-	if sum, ok := sv.turnCache.cachedTraceSummary[traceKey]; ok {
+	if sum, ok := sv.TurnCache.CachedTraceSummary[traceKey]; ok {
 		return sum
 	}
 	sum := analyzeAgentTurnTrace(sv, seg)
-	if !sum.anyTraceRunning {
-		sv.turnCache.cachedTraceSummary[traceKey] = sum
+	if !sum.AnyTraceRunning {
+		sv.TurnCache.CachedTraceSummary[traceKey] = sum
 	}
 	return sum
 }
 
 func (sv *agentSessionView) cachedTimelineGroupsFor(traceKey string, seg agentTurnSegment) []agentTimelineGroup {
 	normalize := func(groups []agentTimelineGroup) []agentTimelineGroup {
-		if agentSegmentAnswerReady(seg.answerItem) {
+		if agentSegmentAnswerReady(seg.AnswerItem) {
 			for i := range groups {
-				switch groups[i].kind {
+				switch groups[i].Kind {
 				case agentTimelineThinking:
-					groups[i].running = false
+					groups[i].Running = false
 				case agentTimelineTools:
 					stillRunning := false
-					for _, it := range groups[i].items {
+					for _, it := range groups[i].Items {
 						if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {
 							stillRunning = true
 							break
 						}
 					}
-					groups[i].running = stillRunning
+					groups[i].Running = stillRunning
 				case agentTimelineSubagents:
 					stillRunning := false
-					for _, it := range groups[i].items {
+					for _, it := range groups[i].Items {
 						if it != nil && (agentproto.IsSubagentActiveStatus(it.Status) || !it.Completed) {
 							stillRunning = true
 							break
 						}
 					}
-					groups[i].running = stillRunning
+					groups[i].Running = stillRunning
 				}
 			}
 		}
 		return groups
 	}
-	if sv == nil || seg.isActive {
-		return normalize(buildAgentTimelineGroups(seg.traceItems))
+	if sv == nil || seg.IsActive {
+		return normalize(buildAgentTimelineGroups(seg.TraceItems))
 	}
-	if sv.turnCache.cachedTraceSeq == sv.contentSeq && sv.turnCache.cachedTraceLen == len(sv.items) && sv.turnCache.cachedTraceGroups != nil {
-		if cached, ok := sv.turnCache.cachedTraceGroups[traceKey]; ok {
+	if sv.TurnCache.CachedTraceSeq == sv.ContentSeq && sv.TurnCache.CachedTraceLen == len(sv.Items) && sv.TurnCache.CachedTraceGroups != nil {
+		if cached, ok := sv.TurnCache.CachedTraceGroups[traceKey]; ok {
 			return cached
 		}
 	}
-	groups := normalize(buildAgentTimelineGroups(seg.traceItems))
-	settled := agentSegmentAnswerReady(seg.answerItem)
+	groups := normalize(buildAgentTimelineGroups(seg.TraceItems))
+	settled := agentSegmentAnswerReady(seg.AnswerItem)
 	if !settled {
 		settled = true
 		for _, g := range groups {
-			if g.running {
+			if g.Running {
 				settled = false
 				break
 			}
 		}
 	}
-	if settled && sv.turnCache.cachedTraceSeq == sv.contentSeq && sv.turnCache.cachedTraceGroups != nil {
-		sv.turnCache.cachedTraceGroups[traceKey] = groups
+	if settled && sv.TurnCache.CachedTraceSeq == sv.ContentSeq && sv.TurnCache.CachedTraceGroups != nil {
+		sv.TurnCache.CachedTraceGroups[traceKey] = groups
 	}
 	return groups
 }
 
 func analyzeAgentTurnTrace(sv *agentSessionView, seg agentTurnSegment) agentTurnTraceSummary {
-	answerReady := agentSegmentAnswerReady(seg.answerItem)
+	answerReady := agentSegmentAnswerReady(seg.AnswerItem)
 	sum := agentTurnTraceSummary{
-		anyTraceRunning: seg.isActive && !answerReady,
+		AnyTraceRunning: seg.IsActive && !answerReady,
 	}
-	for _, it := range seg.traceItems {
+	for _, it := range seg.TraceItems {
 		// Background commands keep running after their turn; they must not keep
 		// the whole trace in its live layout once the turn has settled.
 		itemRunning := (!it.Completed || it.Status == "running") &&
@@ -286,34 +287,34 @@ func analyzeAgentTurnTrace(sv *agentSessionView, seg agentTurnSegment) agentTurn
 			!(answerReady && it.Kind == "thought") &&
 			!agentItemBackgroundRunning(it)
 		if itemRunning {
-			sum.anyTraceRunning = true
+			sum.AnyTraceRunning = true
 		}
 		if it.DurationMs > 0 {
-			sum.traceDurMs += it.DurationMs
+			sum.TraceDurMs += it.DurationMs
 		}
 		if agentIsToolTraceItem(it) {
-			sum.toolCount++
+			sum.ToolCount++
 		}
 		for _, act := range it.Actions {
 			if act.Kind == "read" {
-				sum.readCount++
+				sum.ReadCount++
 			}
 		}
 		if it.Kind == "file_change" {
-			sum.editCount += len(it.Changes)
+			sum.EditCount += len(it.Changes)
 		}
 		if agentTraceItemHasBody(it) {
-			sum.hasExpandableSteps = true
+			sum.HasExpandableSteps = true
 		}
 	}
-	if sum.traceDurMs <= 0 && !sum.anyTraceRunning && len(seg.traceItems) > 0 && seg.turnID != "" && sv != nil {
+	if sum.TraceDurMs <= 0 && !sum.AnyTraceRunning && len(seg.TraceItems) > 0 && seg.TurnID != "" && sv != nil {
 		// A steered turn spans several trace segments; its total duration can
 		// never stand in for one segment's working time.
-		if !seg.isPostAnswerTail && !agentTurnHasMidTurnSteer(sv, seg.turnID) {
-			sum.traceDurMs = sv.disclosures.turnDurationMs[seg.turnID]
+		if !seg.IsPostAnswerTail && !agentTurnHasMidTurnSteer(sv, seg.TurnID) {
+			sum.TraceDurMs = sv.Disclosures.TurnDurationMs[seg.TurnID]
 		}
 	}
-	sum.show = sum.anyTraceRunning || sum.hasExpandableSteps || sum.traceDurMs > 0
+	sum.Show = sum.AnyTraceRunning || sum.HasExpandableSteps || sum.TraceDurMs > 0
 	return sum
 }
 
@@ -335,7 +336,7 @@ func agentSubTurnHasFinalAnswer(sv *agentSessionView, turnID string, planItem *a
 		return false
 	}
 	planIdx := -1
-	for i, it := range sv.items {
+	for i, it := range sv.Items {
 		if it == planItem {
 			planIdx = i
 			break
@@ -352,7 +353,7 @@ func agentSubTurnHasFinalAnswer(sv *agentSessionView, turnID string, planItem *a
 			it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != ""
 	}
 	for i := planIdx - 1; i >= 0; i-- {
-		it := sv.items[i]
+		it := sv.Items[i]
 		if it == nil {
 			continue
 		}
@@ -363,8 +364,8 @@ func agentSubTurnHasFinalAnswer(sv *agentSessionView, turnID string, planItem *a
 			return true
 		}
 	}
-	for i := planIdx + 1; i < len(sv.items); i++ {
-		it := sv.items[i]
+	for i := planIdx + 1; i < len(sv.Items); i++ {
+		it := sv.Items[i]
 		if it == nil {
 			continue
 		}
@@ -410,7 +411,7 @@ func agentGroupCollapsedDeliverableItems(items []*agentRenderItem) []*agentRende
 // disappearing into the trace disclosure.
 func agentCollapsedDeliverableItems(sv *agentSessionView, seg agentTurnSegment) []*agentRenderItem {
 	var out []*agentRenderItem
-	for _, it := range seg.traceItems {
+	for _, it := range seg.TraceItems {
 		if it == nil || agentItemBackgroundRunning(it) {
 			continue
 		}
@@ -432,8 +433,8 @@ func agentCollapsedDeliverableItems(sv *agentSessionView, seg agentTurnSegment) 
 				out = append(out, it)
 			}
 		case "plan":
-			if seg.answerItem == nil && !seg.isPostAnswerTail && it.Source == "proposed" &&
-				strings.TrimSpace(it.Text) != "" && !agentSubTurnHasFinalAnswer(sv, seg.turnID, it) {
+			if seg.AnswerItem == nil && !seg.IsPostAnswerTail && it.Source == "proposed" &&
+				strings.TrimSpace(it.Text) != "" && !agentSubTurnHasFinalAnswer(sv, seg.TurnID, it) {
 				out = append(out, it)
 			}
 		}
@@ -522,11 +523,11 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 		flushSpan()
 		flushSubagents()
 		groups = append(groups, agentTimelineGroup{
-			kind:       agentTimelineText,
-			key:        agentItemKey(it),
-			items:      []*agentRenderItem{it},
-			running:    !it.Completed || it.Status == "running",
-			durationMs: it.DurationMs,
+			Kind:       agentTimelineText,
+			Key:        agentchat.ItemKey(it),
+			Items:      []*agentRenderItem{it},
+			Running:    !it.Completed || it.Status == "running",
+			DurationMs: it.DurationMs,
 		})
 	}
 	for _, it := range items {
@@ -555,21 +556,21 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, agentTimelineGroup{
-				kind:       agentTimelineSchedulerEvent,
-				key:        agentItemKey(it),
-				items:      []*agentRenderItem{it},
-				running:    false,
-				durationMs: it.DurationMs,
+				Kind:       agentTimelineSchedulerEvent,
+				Key:        agentchat.ItemKey(it),
+				Items:      []*agentRenderItem{it},
+				Running:    false,
+				DurationMs: it.DurationMs,
 			})
 		case agentproto.TurnItemKindExtensionArtifact, agentproto.TurnItemKindExtensionEvent:
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, agentTimelineGroup{
-				kind:       agentTimelineSchedulerEvent,
-				key:        agentItemKey(it),
-				items:      []*agentRenderItem{it},
-				running:    false,
-				durationMs: it.DurationMs,
+				Kind:       agentTimelineSchedulerEvent,
+				Key:        agentchat.ItemKey(it),
+				Items:      []*agentRenderItem{it},
+				Running:    false,
+				DurationMs: it.DurationMs,
 			})
 		case agentproto.TurnItemKindAnsweredInput:
 			if it.AnsweredInput == nil || len(it.AnsweredInput.Questions) == 0 {
@@ -578,25 +579,25 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, agentTimelineGroup{
-				kind:       agentTimelineAnsweredInput,
-				key:        agentItemKey(it),
-				items:      []*agentRenderItem{it},
-				running:    false,
-				durationMs: it.DurationMs,
+				Kind:       agentTimelineAnsweredInput,
+				Key:        agentchat.ItemKey(it),
+				Items:      []*agentRenderItem{it},
+				Running:    false,
+				DurationMs: it.DurationMs,
 			})
 		case "plan":
-			if strings.TrimSpace(it.Text) == "" && !it.detailMeta.DetailTruncated {
+			if strings.TrimSpace(it.Text) == "" && !it.DetailMeta.DetailTruncated {
 				continue
 			}
 			flushSpan()
 			flushSubagents()
 			planRunning := it.Source == "proposed" && (!it.Completed || it.Status == "running")
 			groups = append(groups, agentTimelineGroup{
-				kind:       agentTimelineTools,
-				key:        agentItemKey(it),
-				items:      []*agentRenderItem{it},
-				running:    planRunning,
-				durationMs: it.DurationMs,
+				Kind:       agentTimelineTools,
+				Key:        agentchat.ItemKey(it),
+				Items:      []*agentRenderItem{it},
+				Running:    planRunning,
+				DurationMs: it.DurationMs,
 			})
 		case "user_input", "userInput":
 			// The answered question card is the canonical representation; the
@@ -645,11 +646,11 @@ func buildTimelineSubagentGroup(subagentSpan []*agentRenderItem) agentTimelineGr
 		durMs = maxEnd - minStart
 	}
 	return agentTimelineGroup{
-		kind:       agentTimelineSubagents,
-		key:        agentItemKey(batch[0]),
-		items:      batch,
-		running:    running,
-		durationMs: durMs,
+		Kind:       agentTimelineSubagents,
+		Key:        agentchat.ItemKey(batch[0]),
+		Items:      batch,
+		Running:    running,
+		DurationMs: durMs,
 	}
 }
 
@@ -675,11 +676,11 @@ func buildTimelineWorkGroup(span []*agentRenderItem) agentTimelineGroup {
 	batch := make([]*agentRenderItem, len(span))
 	copy(batch, span)
 	return agentTimelineGroup{
-		kind:       kind,
-		key:        agentItemKey(batch[0]),
-		items:      batch,
-		running:    running,
-		durationMs: durationMs,
+		Kind:       kind,
+		Key:        agentchat.ItemKey(batch[0]),
+		Items:      batch,
+		Running:    running,
+		DurationMs: durationMs,
 	}
 }
 
@@ -692,7 +693,7 @@ func settleSupersededThinkingGroups(groups []agentTimelineGroup) {
 	completedLater := func(from int) bool {
 		for j := from + 1; j < len(groups); j++ {
 			done := true
-			for _, it := range groups[j].items {
+			for _, it := range groups[j].Items {
 				if !it.Completed || it.Status == "running" {
 					done = false
 					break
@@ -705,11 +706,11 @@ func settleSupersededThinkingGroups(groups []agentTimelineGroup) {
 		return false
 	}
 	for i := 0; i < len(groups)-1; i++ {
-		if !groups[i].running || !completedLater(i) {
+		if !groups[i].Running || !completedLater(i) {
 			continue
 		}
 		liveTool := false
-		for _, it := range groups[i].items {
+		for _, it := range groups[i].Items {
 			if it.Kind == "thought" || (it.Kind == "plan" && it.Source != "proposed") {
 				continue
 			}
@@ -719,19 +720,19 @@ func settleSupersededThinkingGroups(groups []agentTimelineGroup) {
 			}
 		}
 		if !liveTool {
-			groups[i].running = false
+			groups[i].Running = false
 		}
 	}
 }
 
 func (sv *agentSessionView) timelineGroupState(key string) *agentTimelineGroupState {
-	if sv.disclosures.timelineGroups == nil {
-		sv.disclosures.timelineGroups = make(map[string]*agentTimelineGroupState)
+	if sv.timelineGroups == nil {
+		sv.timelineGroups = make(map[string]*agentTimelineGroupState)
 	}
-	gs := sv.disclosures.timelineGroups[key]
+	gs := sv.timelineGroups[key]
 	if gs == nil {
 		gs = &agentTimelineGroupState{}
-		sv.disclosures.timelineGroups[key] = gs
+		sv.timelineGroups[key] = gs
 	}
 	return gs
 }
@@ -770,34 +771,31 @@ func agentThoughtGroupBody(items []*agentRenderItem) string {
 
 // Keep legacy links as display data. The provider's transcript is also used for
 // copying, rewinding and exporting, and must retain the original message.
-type artideckMessageLinks struct {
-	text  string
-	cards []*agentRenderItem
-}
+type artideckMessageLinks = agentchat.ArtideckMessageLinks
 
-func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
+func agentItemLegacyReviewCards(item *agentRenderItem) []*agentRenderItem {
 	if item.Kind != "assistant" || !item.Completed || !strings.Contains(item.Text, ":273") {
 		return nil
 	}
-	if item.reviewLinks != nil && item.reviewLinks.text == item.Text {
-		return item.reviewLinks.cards
+	if item.ReviewLinks != nil && item.ReviewLinks.Text == item.Text {
+		return item.ReviewLinks.Cards
 	}
-	links := &artideckMessageLinks{text: item.Text}
-	item.reviewLinks = links
+	links := &artideckMessageLinks{Text: item.Text}
+	item.ReviewLinks = links
 	for _, card := range extensionsui.ExtractLegacyReviewCards(item.Text) {
 		c := card
-		links.cards = append(links.cards, &agentRenderItem{
+		links.Cards = append(links.Cards, &agentRenderItem{
 			ID: "artitem-" + c.ID, Kind: agentproto.TurnItemKindExtensionArtifact,
 			TurnID: item.TurnID, Completed: true, Status: "completed",
 			CompletedAtMs: item.CompletedAtMs,
 			ArtifactCard:  &c,
 		})
 	}
-	return links.cards
+	return links.Cards
 }
 
 func (sv *agentSessionView) artideckReviewItem(kind, slug string) *agentRenderItem {
-	return sv.artideckReviewItems[kind+"/"+slug]
+	return sv.ArtideckReviewItems[kind+"/"+slug]
 }
 
 // Older transcripts can contain both a Hub URL and a named CLI card. A
@@ -826,8 +824,8 @@ func artideckReviewAliases(items []*agentRenderItem) map[string]string {
 // Build once with the display-turn cache. One slot per artifact preserves its
 // first chronological position even when a later turn announces an update.
 func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
-	sv.latestArtideckReview = nil
-	clear(sv.artideckReviewItems)
+	sv.LatestArtideckReview = nil
+	clear(sv.ArtideckReviewItems)
 	var out []*agentRenderItem
 	type candidate struct {
 		slot *agentRenderItem
@@ -843,16 +841,16 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 		if canonical := aliases[path]; canonical != "" {
 			path = canonical
 		}
-		return sv.artideckReviewItems[path]
+		return sv.ArtideckReviewItems[path]
 	}
 	index := func(slot *agentRenderItem, card *agentproto.ArtifactCardMeta) {
 		path := card.Kind + "/" + card.Slug
-		sv.artideckReviewItems[path] = slot
+		sv.ArtideckReviewItems[path] = slot
 		if canonical := aliases[path]; canonical != "" {
-			sv.artideckReviewItems[canonical] = slot
+			sv.ArtideckReviewItems[canonical] = slot
 		}
 		if card.OpaqueID != "" {
-			sv.artideckReviewItems[card.Kind+"/"+card.OpaqueID] = slot
+			sv.ArtideckReviewItems[card.Kind+"/"+card.OpaqueID] = slot
 		}
 	}
 	add := func(item *agentRenderItem, legacy bool, row int) {
@@ -870,7 +868,7 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 		at := max(card.UpdatedAtMs, card.CreatedAtMs, item.CompletedAtMs)
 		candidates = append(candidates, candidate{slot, at, row})
 	}
-	for i, it := range sv.items {
+	for i, it := range sv.Items {
 		if it == nil {
 			if out != nil {
 				out = append(out, it)
@@ -880,7 +878,7 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 		if it.Kind == "user" {
 			lastUserRow, lastUserAtMs = i, max(it.SentAtMs, it.StartedAtMs)
 		}
-		legacy := it.legacyReviewCards()
+		legacy := agentItemLegacyReviewCards(it)
 		structured := it.Kind == agentproto.TurnItemKindExtensionArtifact && extensionsui.IsInlineArtideckArtifact(it.ArtifactCard)
 		suppressedComment := it.ExtensionEvent != nil &&
 			(agentproto.IsArtideckPluginID(it.ExtensionEvent.PluginID) || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
@@ -889,11 +887,11 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 			if !structured && len(legacy) == 0 && !suppressedComment {
 				continue
 			}
-			out = make([]*agentRenderItem, i, len(sv.items)+len(legacy))
-			copy(out, sv.items[:i])
-			aliases = artideckReviewAliases(sv.items)
-			if sv.artideckReviewItems == nil {
-				sv.artideckReviewItems = make(map[string]*agentRenderItem)
+			out = make([]*agentRenderItem, i, len(sv.Items)+len(legacy))
+			copy(out, sv.Items[:i])
+			aliases = artideckReviewAliases(sv.Items)
+			if sv.ArtideckReviewItems == nil {
+				sv.ArtideckReviewItems = make(map[string]*agentRenderItem)
 			}
 		}
 		if suppressedComment {
@@ -930,12 +928,12 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 		switch c.slot.ArtifactCard.Status {
 		case "", "ready", "review_requested", "commented":
 			if c.at == 0 || c.at >= latestAtMs {
-				sv.latestArtideckReview, latestAtMs = c.slot, c.at
+				sv.LatestArtideckReview, latestAtMs = c.slot, c.at
 			}
 		}
 	}
 	if out == nil {
-		return sv.items
+		return sv.Items
 	}
 	return out
 }

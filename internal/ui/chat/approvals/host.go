@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -74,10 +75,4 @@ type DeckRenderArgs struct {
 }
 
 // AnsweredUserInput captures a resolved AskUserQuestion submission for timeline cards.
-type AnsweredUserInput struct {
-	Questions []agentproto.PendingQuestion
-	Answers   map[string][]string
-	At        time.Time
-	TurnID    string
-	ItemID    string
-}
+type AnsweredUserInput = agentchat.AnsweredUserInput

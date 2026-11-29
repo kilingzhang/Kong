@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -17,7 +18,7 @@ import (
 func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, args agentUserMsgBodyArgs) {
 	tones, p, tx, sv, location, item, sidebarPreview :=
 		args.tones, args.p, args.tx, args.sv, args.location, args.item, args.sidebarPreview
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	media, _ := agentNormalizeMediaAndAttachments(item.Media, item.Attachments)
 	media = agentUserMediaWithoutMentionFiles(media, item.Mentions)
 	trimmedText := strings.TrimSpace(item.Text)
@@ -134,7 +135,7 @@ func agentUserBubbleMaxLines(fontSize, lineHeight float32) int {
 }
 
 func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p kit.Palette, tx locales.Messages, sv *agentSessionView, item *agentRenderItem, expanded bool) {
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	label := tx.AgentMessageShowMore()
 	if expanded {
 		label = tx.AgentMessageShowLess()
@@ -168,12 +169,12 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ki
 		if sv == nil {
 			return
 		}
-		if sv.disclosures.expandedUserMsgs == nil {
-			sv.disclosures.expandedUserMsgs = make(map[string]bool)
+		if sv.Disclosures.ExpandedUserMsgs == nil {
+			sv.Disclosures.ExpandedUserMsgs = make(map[string]bool)
 		}
-		sv.disclosures.expandedUserMsgs[itemKey] = !expanded
+		sv.Disclosures.ExpandedUserMsgs[itemKey] = !expanded
 		if item.ID != "" && item.ID != itemKey {
-			delete(sv.disclosures.expandedUserMsgs, item.ID)
+			delete(sv.Disclosures.ExpandedUserMsgs, item.ID)
 		}
 	})
 }
@@ -422,12 +423,12 @@ func (a *app) renderAgentFreshSessionDivider(c *ui.Context, tones agentTones, tx
 func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPromptCardArgs) {
 	tones, p, tx, sv, blockID, sessionID, projectRoot, item, paneW :=
 		args.tones, args.p, args.tx, args.sv, args.blockID, args.sessionID, args.projectRoot, args.item, args.paneW
-	userKey := agentItemKey(item)
-	expanded := sv != nil && sv.disclosures.schedPromptExpanded != nil && sv.disclosures.schedPromptExpanded[userKey]
+	userKey := agentchat.ItemKey(item)
+	expanded := sv != nil && sv.Disclosures.SchedPromptExpanded != nil && sv.Disclosures.SchedPromptExpanded[userKey]
 
-	title := a.scheduledTasks().TaskTitleByID(sessionID, item.detailMeta.ScheduledTaskID)
+	title := a.scheduledTasks().TaskTitleByID(sessionID, item.DetailMeta.ScheduledTaskID)
 	if title == "" {
-		title = strings.TrimSpace(item.detailMeta.ScheduledTaskTitle)
+		title = strings.TrimSpace(item.DetailMeta.ScheduledTaskTitle)
 	}
 	firstLine := firstSingleLine(item.Text)
 	if title == "" {
@@ -475,10 +476,10 @@ func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPrompt
 			if sv == nil {
 				return
 			}
-			if sv.disclosures.schedPromptExpanded == nil {
-				sv.disclosures.schedPromptExpanded = make(map[string]bool)
+			if sv.Disclosures.SchedPromptExpanded == nil {
+				sv.Disclosures.SchedPromptExpanded = make(map[string]bool)
 			}
-			sv.disclosures.schedPromptExpanded[userKey] = !sv.disclosures.schedPromptExpanded[userKey]
+			sv.Disclosures.SchedPromptExpanded[userKey] = !sv.Disclosures.SchedPromptExpanded[userKey]
 			c.Services().Invalidate()
 		})
 

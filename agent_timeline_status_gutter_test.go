@@ -1,8 +1,8 @@
 package main
 
 import (
-	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/agentproto"
+	companionui "kong/internal/ui/chat/companion"
 	"os"
 	"testing"
 
@@ -37,7 +37,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 				a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: theme, p: p, tones: tones, tx: tx, sv: sv, item: item})
 			}
 			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: theme, p: p, tones: tones, tx: tx, sv: sv, traceKey: "test"}, agentTimelineGroup{
-				kind: agentTimelineTools, key: "tools", items: []*agentRenderItem{ok, failed},
+				Kind: agentTimelineTools, Key: "tools", Items: []*agentRenderItem{ok, failed},
 			}, false, false, 0)
 			a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, SessionView: sv, TraceKey: "test", GroupKey: "workers", Items: toCompanionRenderItems(workers), ForceOpen: true})
 		})

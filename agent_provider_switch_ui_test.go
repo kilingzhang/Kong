@@ -15,8 +15,8 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 	tt.SetSize(1100, 740)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{
 			ID: "u1", TurnID: "t1", Kind: "user", Text: "Plan the refactor", Completed: true, Status: "completed",
 		},
@@ -42,7 +42,7 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 			ID: "a2", TurnID: "t2", Kind: "assistant", Text: "Done with step 1.", Completed: true, Status: "completed",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	// English locale check.
 	a.prefs.Interface.Language = "en"
@@ -58,8 +58,8 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 	}
 
 	// Live switch to Simplified Chinese + delta handoff card check.
-	sv.items[2].SchedulerEvent.ReasonCode = "delta_since_target_last_seen"
-	sv.contentSeq++
+	sv.Items[2].SchedulerEvent.ReasonCode = "delta_since_target_last_seen"
+	sv.ContentSeq++
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	if !tt.HasText("已从 Codex 切换至 Claude") {

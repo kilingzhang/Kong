@@ -27,20 +27,20 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 
 	long := "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan.\n\nThird paragraph with the verification commands.\n\nFourth paragraph with the monitoring links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold."
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u-long", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: long},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
 
-	if !sv.disclosures.userMsgMeasured["u-long"] {
+	if !sv.Disclosures.UserMsgMeasured["u-long"] {
 		t.Fatal("expected the long user message to be measured")
 	}
-	if !sv.disclosures.userMsgOverflow["u-long"] {
+	if !sv.Disclosures.UserMsgOverflow["u-long"] {
 		t.Fatal("expected the long user message to overflow the 9em clamp")
 	}
 	if _, ok := tt.Find("Show more"); !ok {
@@ -54,7 +54,7 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 	// to prove the bubble body expands, not only the small toggle below.
 	tt.ClickAt(more.X+60, more.Y+30)
 	tt.Frame()
-	if !sv.disclosures.expandedUserMsgs["u-long"] {
+	if !sv.Disclosures.ExpandedUserMsgs["u-long"] {
 		t.Fatal("expected clicking the bubble text to expand the message")
 	}
 	if _, ok := tt.Find("Show less"); !ok {
@@ -62,12 +62,12 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 	}
 
 	// A short message is never clamped and adds no toggle.
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "u-short", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Short follow-up.",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
-	if sv.disclosures.userMsgMeasured["u-short"] {
+	if sv.Disclosures.UserMsgMeasured["u-short"] {
 		t.Fatal("a short message should skip measurement")
 	}
 	if _, ok := tt.Find("Show more"); ok {

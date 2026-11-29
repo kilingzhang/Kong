@@ -76,9 +76,9 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 			},
 		)
 	}
-	sv.items = items
-	sv.latestTurnID = "long-t15"
-	sv.contentSeq++
+	sv.Items = items
+	sv.LatestTurnID = "long-t15"
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.creating.pinnedBottom = true
 	return a, proj, sess, blk, sv

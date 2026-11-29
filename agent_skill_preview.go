@@ -2,10 +2,10 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
@@ -24,12 +24,7 @@ const (
 	agentSkillCardWidth   = 336
 )
 
-type agentSkillToken struct {
-	start, end int // rune offsets of "$name" in the draft
-	name       string
-	desc       string
-	path       string
-}
+type agentSkillToken = agentchat.SkillToken
 
 type agentSkillCardState struct {
 	open   bool
@@ -52,11 +47,11 @@ type agentSkillCardState struct {
 }
 
 func (s *agentSkillCardState) setToken(tok *agentSkillToken) {
-	s.name = tok.name
-	s.desc = tok.desc
-	s.path = tok.path
-	s.start = tok.start
-	s.end = tok.end
+	s.name = tok.Name
+	s.desc = tok.Desc
+	s.path = tok.Path
+	s.start = tok.Start
+	s.end = tok.End
 	s.hideAt = time.Time{}
 }
 
@@ -84,169 +79,7 @@ func agentSkillTokenKey(tok *agentSkillToken) string {
 	if tok == nil {
 		return ""
 	}
-	return strconv.Itoa(tok.start) + ":" + tok.name
-}
-
-// agentSkillExtensionID extracts the owning extension/plugin identifier (lowercase)
-// when sk comes from an extension scope ("extension:artideck"), a namespaced plugin
-// skill ("artideck:artifacts"), or an extension runtime path.
-func agentSkillExtensionID(sk agentproto.SkillMeta) string {
-	scope := strings.TrimSpace(sk.Scope)
-	if strings.HasPrefix(strings.ToLower(scope), "extension:") {
-		if id := strings.ToLower(strings.TrimSpace(scope[len("extension:"):])); id != "" {
-			return id
-		}
-	}
-	if name := strings.TrimSpace(sk.Name); name != "" {
-		if idx := strings.IndexByte(name, ':'); idx > 0 {
-			ns := strings.ToLower(strings.TrimSpace(name[:idx]))
-			if ns != "" && ns != "agents-skills" {
-				return ns
-			}
-		}
-	}
-	slashPath := strings.ReplaceAll(strings.TrimSpace(sk.Path), "\\", "/")
-	if idx := strings.Index(slashPath, "/extensions/"); idx >= 0 {
-		rest := slashPath[idx+len("/extensions/"):]
-		if slash := strings.IndexByte(rest, '/'); slash > 0 {
-			return strings.ToLower(strings.TrimSpace(rest[:slash]))
-		}
-	}
-	if idx := strings.Index(slashPath, "/claude-plugin-view/"); idx >= 0 {
-		rest := slashPath[idx+len("/claude-plugin-view/"):]
-		if slash := strings.IndexByte(rest, '/'); slash > 0 {
-			seg := rest[:slash]
-			if dash := strings.IndexByte(seg, '-'); dash > 0 {
-				return strings.ToLower(strings.TrimSpace(seg[:dash]))
-			}
-			return strings.ToLower(strings.TrimSpace(seg))
-		}
-	}
-	return ""
-}
-
-func agentSkillBaseName(sk agentproto.SkillMeta, extID string) string {
-	name := strings.TrimSpace(sk.Name)
-	if extID != "" && strings.HasPrefix(strings.ToLower(name), extID+":") {
-		return strings.TrimSpace(name[len(extID)+1:])
-	}
-	return name
-}
-
-// agentPrimaryExtensionSkill picks the primary entry skill when the user types
-// "$<pluginID>" (for example "$artideck"): prefers "using-<pluginID>" when active,
-// then "artifacts", then the first enabled skill from that extension.
-func agentPrimaryExtensionSkill(extID string, extSkills []agentproto.SkillMeta) (agentproto.SkillMeta, bool) {
-	if len(extSkills) == 0 {
-		return agentproto.SkillMeta{}, false
-	}
-	wantUsing := "using-" + extID
-	for _, sk := range extSkills {
-		base := strings.ToLower(agentSkillBaseName(sk, extID))
-		if base == extID || base == wantUsing || (extID == "artideck" && base == "using-ryugi") {
-			return sk, true
-		}
-	}
-	for _, sk := range extSkills {
-		if strings.EqualFold(agentSkillBaseName(sk, extID), "artifacts") {
-			return sk, true
-		}
-	}
-	return extSkills[0], true
-}
-
-func agentBuildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.SkillMeta {
-	byName := make(map[string]agentproto.SkillMeta, len(skills)*2)
-	byExt := make(map[string][]agentproto.SkillMeta)
-	var extOrder []string
-	for _, sk := range skills {
-		name := strings.TrimSpace(sk.Name)
-		if !sk.Enabled || name == "" {
-			continue
-		}
-		lowerName := strings.ToLower(name)
-		if _, exists := byName[lowerName]; !exists {
-			byName[lowerName] = sk
-		}
-		if extID := agentSkillExtensionID(sk); extID != "" {
-			base := agentSkillBaseName(sk, extID)
-			lowerBase := strings.ToLower(base)
-			if lowerBase != "" {
-				nsKey := extID + ":" + lowerBase
-				if _, exists := byName[nsKey]; !exists {
-					byName[nsKey] = sk
-				}
-				if _, exists := byName[lowerBase]; !exists {
-					byName[lowerBase] = sk
-				}
-			}
-			if _, seen := byExt[extID]; !seen {
-				extOrder = append(extOrder, extID)
-			}
-			byExt[extID] = append(byExt[extID], sk)
-		}
-	}
-	for _, extID := range extOrder {
-		if _, exists := byName[extID]; exists {
-			continue
-		}
-		if primary, ok := agentPrimaryExtensionSkill(extID, byExt[extID]); ok {
-			byName[extID] = primary
-		}
-	}
-	return byName
-}
-
-// codexScanSkillTokens finds $name tokens in draft that name an enabled skill
-// of the project (including "$<plugin>:<skill>" and "$<plugin>" aliases such as
-// "$artideck"). A token starts at the beginning of a word, as the $ trigger that
-// adds skill chips does, so email addresses and prices stay plain text.
-func agentScanSkillTokens(draft string, skills []agentproto.SkillMeta) []agentSkillToken {
-	if len(skills) == 0 || !strings.Contains(draft, "$") {
-		return nil
-	}
-	byName := agentBuildSkillLookup(skills)
-	if len(byName) == 0 {
-		return nil
-	}
-	runes := []rune(draft)
-	var out []agentSkillToken
-	for i := 0; i < len(runes); i++ {
-		if runes[i] != '$' {
-			continue
-		}
-		if i > 0 && !unicode.IsSpace(runes[i-1]) {
-			continue
-		}
-		j := i + 1
-		for j < len(runes) && agentSkillNameRune(runes[j]) {
-			j++
-		}
-		if j == i+1 {
-			continue
-		}
-		sk, ok := byName[strings.ToLower(string(runes[i+1:j]))]
-		if !ok {
-			continue
-		}
-		desc := strings.TrimSpace(sk.Description)
-		if desc == "" {
-			desc = strings.TrimSpace(sk.ShortDescription)
-		}
-		out = append(out, agentSkillToken{
-			start: i,
-			end:   j,
-			name:  sk.Name,
-			desc:  desc,
-			path:  sk.Path,
-		})
-		i = j - 1
-	}
-	return out
-}
-
-func agentSkillNameRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ':'
+	return strconv.Itoa(tok.Start) + ":" + tok.Name
 }
 
 // codexSkillTokenRects shapes the draft as the composer shows it and returns
@@ -266,23 +99,23 @@ func agentSkillTokenRects(draft string, tokens []agentSkillToken, fontSize, widt
 	}
 	prev := 0
 	for _, tok := range tokens {
-		add(prev, tok.start, 400)
-		add(tok.start, tok.end, agentSkillTokenWeight)
-		prev = tok.end
+		add(prev, tok.Start, 400)
+		add(tok.Start, tok.End, agentSkillTokenWeight)
+		prev = tok.End
 	}
 	add(prev, len(runes), 400)
 	layout := ui.ShapeRichText(spans, ui.Font{Size: fontSize}, width)
 	_, contentH := layout.Size()
 	out := make(map[int][]ui.Rect, len(tokens))
 	for _, tok := range tokens {
-		out[tok.start] = layout.SelectionRects(ui.TextInputRange{Start: tok.start, End: tok.end})
+		out[tok.Start] = layout.SelectionRects(ui.TextInputRange{Start: tok.Start, End: tok.End})
 	}
 	return out, contentH
 }
 
 func agentHitSkillToken(rects map[int][]ui.Rect, tokens []agentSkillToken, x, y float32) *agentSkillToken {
 	for i := range tokens {
-		for _, r := range rects[tokens[i].start] {
+		for _, r := range rects[tokens[i].Start] {
 			if x >= r.X-1 && x <= r.X+r.W+1 && y >= r.Y-1 && y <= r.Y+r.H+1 {
 				return &tokens[i]
 			}
@@ -334,7 +167,7 @@ func (a *app) renderAgentComposerSkillPreview(c *ui.Context, in, inputBody ui.El
 		local.skillCardHovered = false
 		return
 	}
-	tokens := agentScanSkillTokens(pv.draft, a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false))
+	tokens := agentchat.ScanSkillTokens(pv.draft, a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false))
 	if len(tokens) == 0 {
 		st.dismiss()
 		st.hoverKey = ""
@@ -344,14 +177,14 @@ func (a *app) renderAgentComposerSkillPreview(c *ui.Context, in, inputBody ui.El
 
 	ranges := make([]ui.TextRange, 0, len(tokens))
 	for _, tok := range tokens {
-		ranges = append(ranges, ui.TextRange{Start: tok.start, End: tok.end, Color: p.Accent, Weight: agentSkillTokenWeight})
+		ranges = append(ranges, ui.TextRange{Start: tok.Start, End: tok.End, Color: p.Accent, Weight: agentSkillTokenWeight})
 	}
 	in.TextRanges(ranges...)
 
 	if st.open {
 		found := false
 		for i := range tokens {
-			if tokens[i].start == st.start && tokens[i].end == st.end && tokens[i].name == st.name {
+			if tokens[i].Start == st.start && tokens[i].End == st.end && tokens[i].Name == st.name {
 				found = true
 				break
 			}
@@ -441,7 +274,7 @@ func (a *app) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody ui.Eleme
 		}
 		var tok *agentSkillToken
 		for i := range tokens {
-			if selStart >= tokens[i].start && selStart <= tokens[i].end {
+			if selStart >= tokens[i].Start && selStart <= tokens[i].End {
 				tok = &tokens[i]
 				break
 			}
@@ -461,7 +294,7 @@ func (a *app) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody ui.Eleme
 			pv.triggerUI.composerTriggerShown = ""
 		}
 		key := agentSkillTokenKey(tok)
-		if st.open && st.pinned && st.start == tok.start {
+		if st.open && st.pinned && st.start == tok.Start {
 			st.dismiss()
 			st.suppressKey = key
 			return

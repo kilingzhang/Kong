@@ -35,14 +35,14 @@ func TestAgentIndexSettlesStaleRunningTurnHeader(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "running"
-	sv.activeTurnID = "turn-1"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run checks"},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Status: "running", Command: "go test ./..."},
 	}
-	for _, it := range sv.items {
-		sv.itemByID[it.ID] = it
+	for _, it := range sv.Items {
+		sv.ItemByID[it.ID] = it
 	}
 	tt.Frame()
 	if !tt.HasText("Running go test") {
@@ -130,10 +130,10 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run the checks"},
 	}
-	sv.itemByID["u1"] = sv.items[0]
+	sv.ItemByID["u1"] = sv.Items[0]
 	tt.Frame()
 	if tt.HasText("Connection interrupted") {
 		t.Fatalf("banner shown without a connection loss, texts=%v", tt.Texts())
@@ -171,37 +171,37 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 
 func seedStaleRunningTurn(a *app, sessionID string) *agentSessionView {
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.status = "running"
-	sv.activeTurnID = "turn-1"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
+	sv.Items = []*agentRenderItem{
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Status: "running"},
 		{ID: "cmd-2", TurnID: "turn-1", Kind: "command", Status: "running"},
 		{ID: "msg-1", TurnID: "turn-1", Kind: "assistant", Status: "completed", Completed: true},
 	}
-	for _, it := range sv.items {
-		sv.itemByID[it.ID] = it
+	for _, it := range sv.Items {
+		sv.ItemByID[it.ID] = it
 	}
 	return sv
 }
 
 func assertStaleTurnSettled(t *testing.T, sv *agentSessionView, wantStatus string) {
 	t.Helper()
-	if sv.activeTurnID != "" {
-		t.Fatalf("activeTurnID = %q, want cleared", sv.activeTurnID)
+	if sv.ActiveTurnID != "" {
+		t.Fatalf("activeTurnID = %q, want cleared", sv.ActiveTurnID)
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if !it.Completed {
 			t.Fatalf("item %s still marked running", it.ID)
 		}
 	}
-	if got := sv.items[0].Status; got != wantStatus {
+	if got := sv.Items[0].Status; got != wantStatus {
 		t.Fatalf("item status = %q, want %q", got, wantStatus)
 	}
-	segs := groupAgentTurnSegments(sv.items, sv.activeTurnID)
+	segs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	if len(segs) == 0 {
 		t.Fatal("expected at least one turn segment")
 	}
-	if sum := analyzeAgentTurnTrace(sv, segs[len(segs)-1]); sum.anyTraceRunning {
+	if sum := analyzeAgentTurnTrace(sv, segs[len(segs)-1]); sum.AnyTraceRunning {
 		t.Fatal("trace header still reports a running turn")
 	}
 }
@@ -215,7 +215,7 @@ func TestAgentIndexSettlesStaleRunningTurnItems(t *testing.T) {
 	})
 
 	assertStaleTurnSettled(t, sv, "interrupted")
-	if !sv.interrupted {
+	if !sv.Interrupted {
 		t.Fatal("session should be marked interrupted")
 	}
 }
@@ -244,13 +244,13 @@ func TestAgentTurnStartedSettlesPreviousTurnItems(t *testing.T) {
 		TurnID:    "turn-2",
 	})
 
-	if sv.activeTurnID != "turn-2" {
-		t.Fatalf("activeTurnID = %q, want turn-2", sv.activeTurnID)
+	if sv.ActiveTurnID != "turn-2" {
+		t.Fatalf("activeTurnID = %q, want turn-2", sv.ActiveTurnID)
 	}
-	if sv.status != "running" {
-		t.Fatalf("status = %q, want running", sv.status)
+	if sv.Status != "running" {
+		t.Fatalf("status = %q, want running", sv.Status)
 	}
-	for _, it := range sv.items[:2] {
+	for _, it := range sv.Items[:2] {
 		if !it.Completed || it.Status != "interrupted" {
 			t.Fatalf("previous-turn item %s = completed:%v status:%q, want settled as interrupted", it.ID, it.Completed, it.Status)
 		}
@@ -276,9 +276,9 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 	user := &agentRenderItem{ID: "user", TurnID: "first", Kind: "user", SentAtMs: 10, Completed: true}
 	answer := &agentRenderItem{ID: "answer", TurnID: "first", Kind: "assistant", Text: "cached", CompletedAtMs: 30, Completed: true}
 	stream := &agentRenderItem{ID: "stream", TurnID: "second", Kind: "assistant", Text: "streaming", StartedAtMs: 40}
-	sv.items = []*agentRenderItem{user, answer, stream}
+	sv.Items = []*agentRenderItem{user, answer, stream}
 	sv.rebuildItemIndexes()
-	sv.truncated, sv.olderPull.oldestLoadedTurnID, sv.latestTurnID = true, "first", "second"
+	sv.Truncated, sv.OlderPull.OldestLoadedTurnID, sv.LatestTurnID = true, "first", "second"
 	partial := agentproto.HydrateResult{
 		Session: session, ActiveTurnID: "second", LastSeq: 4,
 		SupplementalItems: []agentproto.SupplementalHistoryItem{{
@@ -288,9 +288,9 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 		}},
 	}
 	a.applyAgentHydrateResult(partial)
-	card := sv.lookupRenderItem("first", "card")
-	if len(sv.items) != 4 || card == nil || sv.items[0] != user || sv.items[1] != card || sv.items[2] != answer || sv.items[3] != stream {
-		t.Fatalf("supplemental card must be inserted between existing rows: %+v", sv.items)
+	card := sv.LookupRenderItem("first", "card")
+	if len(sv.Items) != 4 || card == nil || sv.Items[0] != user || sv.Items[1] != card || sv.Items[2] != answer || sv.Items[3] != stream {
+		t.Fatalf("supplemental card must be inserted between existing rows: %+v", sv.Items)
 	}
 	partial.SupplementalItems[0].Item.ArtifactCard.Status = "submitted"
 	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 60
@@ -299,14 +299,14 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 20
 	partial.LastSeq, partial.ActiveTurnID, partial.Session.Status = 3, "", "idle"
 	a.applyAgentHydrateResultWithMode(partial, true)
-	if len(sv.items) != 4 || sv.items[1] != card || card.ArtifactCard.Status != "submitted" ||
-		stream.Text != "streaming" || stream.Completed || sv.activeTurnID != "second" || sv.lastSeq != 4 ||
-		!sv.truncated || sv.olderPull.oldestLoadedTurnID != "first" || sv.latestTurnID != "second" {
-		t.Fatalf("refresh or delayed history replaced live or paging state: %+v", sv.items)
+	if len(sv.Items) != 4 || sv.Items[1] != card || card.ArtifactCard.Status != "submitted" ||
+		stream.Text != "streaming" || stream.Completed || sv.ActiveTurnID != "second" || sv.LastSeq != 4 ||
+		!sv.Truncated || sv.OlderPull.OldestLoadedTurnID != "first" || sv.LatestTurnID != "second" {
+		t.Fatalf("refresh or delayed history replaced live or paging state: %+v", sv.Items)
 	}
 	cold := newApp()
 	cold.applyAgentHydrateResult(partial)
-	if rows := cold.agent.ensureSessionView(sid).items; len(rows) != 1 || rows[0].ID != "card" || rows[0].TurnID != "first" {
+	if rows := cold.agent.ensureSessionView(sid).Items; len(rows) != 1 || rows[0].ID != "card" || rows[0].TurnID != "first" {
 		t.Fatalf("cold client missing the review: %+v", rows)
 	}
 }
@@ -359,9 +359,9 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "FIFO Replay", Status: "idle"}
 	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 10})
 	sv := a.agent.ensureSessionView(sid)
-	sv.hydration.hydrated = true
-	sv.lastSeq = 100
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.LastSeq = 100
+	sv.Items = []*agentRenderItem{
 		{ID: "u0", TurnID: "turn-0", Kind: "user", Text: "earlier", Completed: true, Status: "completed"},
 		{ID: "a0", TurnID: "turn-0", Kind: "assistant", Text: "earlier answer", Completed: true, Status: "completed"},
 	}
@@ -413,7 +413,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		mainMu.Lock()
-		done := !sv.hydration.attachInFlight && sv.lastSeq == 105 && sv.lookupRenderItem("turn-1", "msg-final") != nil
+		done := !sv.Hydration.AttachInFlight && sv.LastSeq == 105 && sv.LookupRenderItem("turn-1", "msg-final") != nil
 		mainMu.Unlock()
 		if done {
 			break
@@ -423,18 +423,18 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 
 	mainMu.Lock()
 	defer mainMu.Unlock()
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		t.Fatal("attachInFlight remained true")
 	}
-	if sv.lastSeq != 105 {
-		t.Fatalf("sv.lastSeq = %d, want 105", sv.lastSeq)
+	if sv.LastSeq != 105 {
+		t.Fatalf("sv.LastSeq = %d, want 105", sv.LastSeq)
 	}
-	ans := sv.lookupRenderItem("turn-1", "msg-final")
+	ans := sv.LookupRenderItem("turn-1", "msg-final")
 	if ans == nil || ans.Text != "All fixes applied and verified." || !ans.Completed {
 		t.Fatalf("final replayed assistant item missing or incomplete: %+v", ans)
 	}
-	if sv.status != "idle" || sv.activeTurnID != "" {
-		t.Fatalf("view remained active after completed replay: status=%q activeTurnID=%q", sv.status, sv.activeTurnID)
+	if sv.Status != "idle" || sv.ActiveTurnID != "" {
+		t.Fatalf("view remained active after completed replay: status=%q activeTurnID=%q", sv.Status, sv.ActiveTurnID)
 	}
 	gotSess, ok := a.agentFindSession(sid)
 	if !ok || gotSess.Status != "idle" || gotSess.HasActiveWork() {
@@ -451,9 +451,9 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "Gap Recovery", Status: "idle"}
 	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 2})
 	sv := a.agent.ensureSessionView(sid)
-	sv.hydration.hydrated = true
-	sv.lastSeq = 100
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.LastSeq = 100
+	sv.Items = []*agentRenderItem{
 		{ID: "u0", TurnID: "turn-0", Kind: "user", Text: "first", Completed: true, Status: "completed"},
 	}
 	sv.rebuildItemIndexes()
@@ -513,15 +513,15 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !sv.hydration.attachInFlight && sv.lastSeq == 105 && sv.lookupRenderItem("turn-1", "msg-final") != nil {
+		if !sv.Hydration.AttachInFlight && sv.LastSeq == 105 && sv.LookupRenderItem("turn-1", "msg-final") != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if sv.lastSeq != 105 || sv.status != "idle" || sv.activeTurnID != "" {
-		t.Fatalf("unexpected view state after gap recovery: seq=%d status=%q active=%q", sv.lastSeq, sv.status, sv.activeTurnID)
+	if sv.LastSeq != 105 || sv.Status != "idle" || sv.ActiveTurnID != "" {
+		t.Fatalf("unexpected view state after gap recovery: seq=%d status=%q active=%q", sv.LastSeq, sv.Status, sv.ActiveTurnID)
 	}
-	if ans := sv.lookupRenderItem("turn-1", "msg-final"); ans == nil || ans.Text != "Recovered full answer" {
+	if ans := sv.LookupRenderItem("turn-1", "msg-final"); ans == nil || ans.Text != "Recovered full answer" {
 		t.Fatalf("missing recovered final answer: %+v", ans)
 	}
 	if got := attachCalls.Load(); got != 2 {
@@ -609,11 +609,11 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 		Revision: 3,
 	})
 	sv := a.agent.ensureSessionView(sid)
-	sv.hydration.hydrated = true
-	sv.lastSeq = 20
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.LastSeq = 20
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "hi", Completed: true, Status: "completed"},
 		{ID: "msg-live", TurnID: "turn-1", Kind: "assistant", Text: "Final live answer", Completed: true, Status: "completed"},
 	}
@@ -629,11 +629,11 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 			Items:  []agentproto.TurnItem{{ID: "u1", Kind: "user", Text: "hi", Status: "completed"}},
 		}},
 	})
-	if sv.lastSeq != 20 || sv.status != "idle" || sv.activeTurnID != "" {
-		t.Fatalf("stale hydrate rolled back live view: seq=%d status=%q active=%q", sv.lastSeq, sv.status, sv.activeTurnID)
+	if sv.LastSeq != 20 || sv.Status != "idle" || sv.ActiveTurnID != "" {
+		t.Fatalf("stale hydrate rolled back live view: seq=%d status=%q active=%q", sv.LastSeq, sv.Status, sv.ActiveTurnID)
 	}
-	if ans := sv.lookupRenderItem("turn-1", "msg-live"); ans == nil || ans.Text != "Final live answer" {
-		t.Fatalf("stale hydrate wiped live answer: %+v", sv.items)
+	if ans := sv.LookupRenderItem("turn-1", "msg-live"); ans == nil || ans.Text != "Final live answer" {
+		t.Fatalf("stale hydrate wiped live answer: %+v", sv.Items)
 	}
 
 	// Part B: Cold unhydrated view that received live events up to seq 20 while
@@ -655,9 +655,9 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	})
 	b.agent.attached[coldID] = true
 	csv := b.agent.ensureSessionView(coldID)
-	csv.hydration.hydrated = false
-	csv.lastSeq = 20
-	csv.status = "idle"
+	csv.Hydration.Hydrated = false
+	csv.LastSeq = 20
+	csv.Status = "idle"
 
 	catchUpCalled := make(chan uint64, 1)
 	gw := newFakeGateway(localServerID)
@@ -703,7 +703,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		bMainMu.Lock()
-		done := !csv.hydration.attachInFlight && csv.lastSeq == 20 && csv.lookupRenderItem("turn-1", "msg-final") != nil
+		done := !csv.Hydration.AttachInFlight && csv.LastSeq == 20 && csv.LookupRenderItem("turn-1", "msg-final") != nil
 		bMainMu.Unlock()
 		if done {
 			break
@@ -712,11 +712,11 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	}
 	bMainMu.Lock()
 	defer bMainMu.Unlock()
-	if csv.lookupRenderItem("turn-0", "u0") == nil || csv.lookupRenderItem("turn-1", "msg-final") == nil {
-		t.Fatalf("expected both older turn and caught-up live answer, got %+v", csv.items)
+	if csv.LookupRenderItem("turn-0", "u0") == nil || csv.LookupRenderItem("turn-1", "msg-final") == nil {
+		t.Fatalf("expected both older turn and caught-up live answer, got %+v", csv.Items)
 	}
-	if csv.status != "idle" || csv.activeTurnID != "" {
-		t.Fatalf("cold catch-up left view active: status=%q active=%q", csv.status, csv.activeTurnID)
+	if csv.Status != "idle" || csv.ActiveTurnID != "" {
+		t.Fatalf("cold catch-up left view active: status=%q active=%q", csv.Status, csv.ActiveTurnID)
 	}
 }
 
@@ -739,14 +739,14 @@ func TestSettledTurnNeverResurrectedByDelayedTurnStartRPC(t *testing.T) {
 		gen:       a.serverGenFor(localServerID),
 		outTurnID: "turn-fast",
 	})
-	if sv.activeTurnID != "" || sv.status != "idle" {
-		t.Fatalf("delayed turn.start resurrected settled turn: active=%q status=%q", sv.activeTurnID, sv.status)
+	if sv.ActiveTurnID != "" || sv.Status != "idle" {
+		t.Fatalf("delayed turn.start resurrected settled turn: active=%q status=%q", sv.ActiveTurnID, sv.Status)
 	}
 
 	// Same guard for atomic session create.
 	a.applyBoundAtomicTurnStart(sv, nil, agentTurnSubmitRequest{SessionID: sid, Prompt: "quick"}, "turn-fast")
-	if sv.activeTurnID != "" || sv.status != "idle" {
-		t.Fatalf("delayed atomic create resurrected settled turn: active=%q status=%q", sv.activeTurnID, sv.status)
+	if sv.ActiveTurnID != "" || sv.Status != "idle" {
+		t.Fatalf("delayed atomic create resurrected settled turn: active=%q status=%q", sv.ActiveTurnID, sv.Status)
 	}
 }
 

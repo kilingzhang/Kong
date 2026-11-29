@@ -45,29 +45,29 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Empty running turn renders pure flush-left "Working".
 	t0 := tt.Now()
-	sv.status = "running"
-	sv.activeTurnID = "t1"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "t1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.UnixMilli(), Text: "Check git status and recent commits"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if !tt.HasText("Working") {
 		t.Fatalf("expected pure 'Working' live label on empty active turn, texts=%v", tt.Texts())
 	}
 
 	// 2. Fresh running thought (<1s) shows bare "Thinking", then transitions to "Thinking for 2s".
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs: tt.Now().UnixMilli(), ThoughtSummary: "Planning git inspection",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if !tt.HasText("Thinking") || tt.HasText("Thinking for") {
 		t.Fatalf("expected bare 'Thinking' during first second, texts=%v", tt.Texts())
@@ -79,9 +79,9 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	}
 
 	// 3. Running tool displays live elapsed seconds beside inline-hug row; expanding shows children cleanly.
-	sv.items[1].Completed = true
-	sv.items[1].Status = "completed"
-	sv.items[1].DurationMs = 2000
+	sv.Items[1].Completed = true
+	sv.Items[1].Status = "completed"
+	sv.Items[1].DurationMs = 2000
 	gitStatusOut := strings.Join([]string{
 		" M agent_ui.go",
 		" M agent_tool_cards.go",
@@ -107,7 +107,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 		"98eb334 feat(agentsvc): generate warm agent-authored handoff",
 		"7103bc9 perf(orchestrator): drop duplicate in-thread handoffs",
 	}, "\n")
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t0.Add(2200 * time.Millisecond).UnixMilli(), DurationMs: 1500,
@@ -119,7 +119,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 			Command:  "git log --max-count=5 --oneline", Cwd: h.repoDir,
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(5900 * time.Millisecond) // total ~8s elapsed
 	tt.Frame()
 	if !tt.HasText("Running git log --max-count=5 --oneline") || !tt.HasText("8s") {
@@ -150,11 +150,11 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 
 	// 4. All tools finish before answer arrives: header immediately flips to past-tense summary (no stale Running),
 	//    and expanding shows completed commands + quiet "Working" indicator underneath.
-	sv.items[3].Completed = true
-	sv.items[3].Status = "completed"
-	sv.items[3].DurationMs = 1500 // Note: sum of durations is only 5s (< 8s live timer!)
-	sv.items[3].Output = gitLogOut
-	sv.contentSeq++
+	sv.Items[3].Completed = true
+	sv.Items[3].Status = "completed"
+	sv.Items[3].DurationMs = 1500 // Note: sum of durations is only 5s (< 8s live timer!)
+	sv.Items[3].Output = gitLogOut
+	sv.ContentSeq++
 	tt.Frame()
 	if tt.HasText("Running git log") {
 		t.Fatalf("expected stale Running header cleared once all tools completed, texts=%v", tt.Texts())
@@ -186,15 +186,15 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	// 5. Turn finishes:
 	//    - Manual expand MUST be preserved (never slammed shut!)
 	//    - Duration MUST NOT regress from 8s back to 5s!
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.disclosures.turnDurationMs["t1"] = 5000 // Backend reported shorter duration than live 8s clock
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs["t1"] = 5000 // Backend reported shorter duration than live 8s clock
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer",
 		Completed: true, Status: "completed",
 		Text: "Checked the repository status and recent commits:\n\n1. **Working tree**: 16 modified/untracked files across timeline and locales.\n2. **Recent commits**: latest commit is `32227f6` on `main`.",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -220,7 +220,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	}
 
 	// 7. Add a second turn so left-edge turn minimap dots appear and jump smoothly to turn 1.
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 			SentAtMs: tt.Now().UnixMilli(), Text: "Summarize the diff cleanly",
@@ -231,7 +231,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 			Text: "All timeline disclosure rows now use inline-hug geometry, stepped indentation without vertical rails, direct-scrollable shell cards, and a left-edge turn minimap.",
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -460,7 +460,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	defer rec.close()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	findBtnContaining := func(substr string) (ui.AccessInfo, bool) {
 		for _, info := range tt.AccessAll() {
@@ -505,26 +505,26 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 
 	// ---- Turn 1: Working -> Thinking -> Running + timer -> Stream -> Worked for -> Expand -> Dual Cards ----
 	t0 := tt.Now()
-	sv.status = "running"
-	sv.activeTurnID = "t1"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "t1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.UnixMilli(), Text: "随便说点啥 做点啥"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	rec.step(36) // 1.2s shimmer "Working"
 
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs: tt.Now().UnixMilli(), ThoughtSummary: "Checking repository status and recent commits",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	rec.step(26) // bare "Thinking"
 	rec.step(38) // transitions to "Thinking for 1s" -> "2s"
 
-	sv.items[1].Completed = true
-	sv.items[1].Status = "completed"
-	sv.items[1].DurationMs = 2100
-	sv.items = append(sv.items,
+	sv.Items[1].Completed = true
+	sv.Items[1].Status = "completed"
+	sv.Items[1].DurationMs = 2100
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t0.Add(2200 * time.Millisecond).UnixMilli(), DurationMs: 1200,
@@ -536,7 +536,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 			Command:  "git log --max-count=5 --oneline", Cwd: demoCwd,
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	rec.step(24)
 	if runBtn, ok := findBtnContaining("Running git log"); ok {
 		rec.moveTo(runBtn.Bounds.X+runBtn.Bounds.W*0.5, runBtn.Bounds.Y+runBtn.Bounds.H*0.5, 14)
@@ -544,11 +544,11 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	rec.step(36) // watch live timer tick while hovered on inline-hug pill
 
 	// Finish cmd2 and stream final answer progressively.
-	sv.items[3].Completed = true
-	sv.items[3].Status = "completed"
-	sv.items[3].DurationMs = 1100
-	sv.items[3].Output = gitLogOut
-	sv.contentSeq++
+	sv.Items[3].Completed = true
+	sv.Items[3].Status = "completed"
+	sv.Items[3].DurationMs = 1100
+	sv.Items[3].Output = gitLogOut
+	sv.ContentSeq++
 	rec.step(18) // clean past-tense "Ran 2 commands" + quiet "Working"
 
 	ans1 := &agentRenderItem{
@@ -556,7 +556,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 		Completed: false, Status: "running",
 		Text: "",
 	}
-	sv.items = append(sv.items, ans1)
+	sv.Items = append(sv.Items, ans1)
 	chunks1 := []string{
 		"凌晨一点了。瞄了一眼当前仓库状态：`/Users/dev/Kong` 工作区里攒了 17 个未提交改动，涵盖时间线渲染、双语目录和原生模块。\n\n",
 		"想让我顺手干点什么的话，可以选一个：\n\n",
@@ -566,16 +566,16 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	}
 	for _, ch := range chunks1 {
 		ans1.Text += ch
-		sv.contentSeq++
+		sv.ContentSeq++
 		rec.step(10)
 	}
 	ans1.Completed = true
 	ans1.Status = "completed"
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.disclosures.turnDurationMs["t1"] = 4400 // intentionally lower than live clock to prove no backwards jump
-	sv.disclosures.turnCompletedAtMs["t1"] = tt.Now().UnixMilli()
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs["t1"] = 4400 // intentionally lower than live clock to prove no backwards jump
+	sv.Disclosures.TurnCompletedAtMs["t1"] = tt.Now().UnixMilli()
+	sv.ContentSeq++
 	rec.step(26)
 
 	// Hover & click "Worked for ..." -> flat 2-step disclosure -> open both shell cards & scroll output.
@@ -604,16 +604,16 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 
 	// ---- Turn 2: Live expand during run -> stays open on completion + left-edge turn minimap jump ----
 	t1 := tt.Now()
-	sv.status = "running"
-	sv.activeTurnID = "t2"
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "t2"
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 		SentAtMs: t1.UnixMilli(), Text: "随便调用一些 bash",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	rec.step(24)
 
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID: "cmd3", TurnID: "t2", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t1.Add(800 * time.Millisecond).UnixMilli(), DurationMs: 900,
@@ -631,7 +631,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 			Command:  "git rev-parse --abbrev-ref HEAD", Cwd: demoCwd,
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	rec.step(24)
 
 	// User expands live running group mid-flight!
@@ -640,11 +640,11 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	}
 	rec.step(14)
 
-	sv.items[len(sv.items)-1].Completed = true
-	sv.items[len(sv.items)-1].Status = "completed"
-	sv.items[len(sv.items)-1].DurationMs = 700
-	sv.items[len(sv.items)-1].Output = "main"
-	sv.contentSeq++
+	sv.Items[len(sv.Items)-1].Completed = true
+	sv.Items[len(sv.Items)-1].Status = "completed"
+	sv.Items[len(sv.Items)-1].DurationMs = 700
+	sv.Items[len(sv.Items)-1].Output = "main"
+	sv.ContentSeq++
 	rec.step(18)
 
 	// Expand one card live before answer arrives, then complete turn -> stays open!
@@ -655,7 +655,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 		ID: "a2", TurnID: "t2", Kind: "assistant", Phase: "final_answer",
 		Completed: false, Status: "running",
 	}
-	sv.items = append(sv.items, ans2)
+	sv.Items = append(sv.Items, ans2)
 	for _, ch := range []string{
 		"又测了三条：\n\n",
 		"- **当前分支**：`main`\n",
@@ -663,16 +663,16 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 		"- **`locales/` 文件**：`en.json` (203K)、`zh-Hans.json` (176K)、`catalog_gen.go` (1.1M)",
 	} {
 		ans2.Text += ch
-		sv.contentSeq++
+		sv.ContentSeq++
 		rec.step(9)
 	}
 	ans2.Completed = true
 	ans2.Status = "completed"
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.disclosures.turnDurationMs["t2"] = 2400
-	sv.disclosures.turnCompletedAtMs["t2"] = tt.Now().UnixMilli()
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs["t2"] = 2400
+	sv.Disclosures.TurnCompletedAtMs["t2"] = tt.Now().UnixMilli()
+	sv.ContentSeq++
 	rec.step(30) // stays open cleanly on settle!
 
 	// Click left-edge minimap dot for Turn 1 -> glides up smoothly, then click Turn 2 dot -> glides back.

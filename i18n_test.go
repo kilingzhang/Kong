@@ -1,10 +1,10 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"errors"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
 	"os"
 	"path/filepath"

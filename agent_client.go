@@ -10,7 +10,6 @@ import (
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"strings"
 	"time"
 )
 
@@ -45,156 +44,20 @@ func agentAttachTimeoutForServer(ownerSID string) time.Duration {
 	return agentAttachTimeout
 }
 
-type agentPendingReplace struct {
-	Start    int
-	End      int
-	Text     string
-	HasPre   bool
-	PreText  string
-	PostText string
-}
-
-type agentPaneDraft struct {
-	draft                    string
-	engineOverride           string
-	modelOverride            string
-	effortOverride           string
-	sandboxOverride          string
-	contextWindowOverride    string
-	alwaysThinkingOverride   *bool
-	ultracodeOverride        *bool
-	providerInstanceOverride string
-	scrollY                  float32
-	pinnedBottom             bool
-	attachments              []string
-	media                    []agentproto.MediaInput
-	selectedSkills           []agentproto.SkillInput
-	mentions                 []agentproto.MentionInput
-	reqQuestionIdx           int
-	reqActiveID              string
-	reqScopeSession          bool
-	reqDraftAnswers          map[string][]string
-	reqOtherSelected         map[string]bool
-	reqOtherText             map[string]string
-	reqMultiSelect           map[string]bool
-}
-
-type agentRenderItem struct {
-	reviewLinks    *artideckMessageLinks
-	ID             string
-	TurnID         string
-	Kind           string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
-	Phase          string
-	Source         string
-	ProcessID      string
-	Text           string
-	ThoughtSummary string
-	ThoughtText    string
-	Command        string
-	Cwd            string
-	Output         string
-	ExitCode       *int32
-	Actions        []agentproto.CommandActionMeta
-	Changes        []agentproto.FileChangeMeta
-	ToolServer     string
-	ToolName       string
-	Query          string
-	Status         string // "running", "completed", "interrupted", "failed", "declined"
-	StartedAtMs    int64
-	CompletedAtMs  int64
-	DurationMs     int64
-	SentAtMs       int64
-	Completed      bool
-	// Background marks a command that outlived its tool step: the model has
-	// already moved on while the process keeps running in its PTY session.
-	Background         bool
-	Attachments        []string
-	Media              []agentproto.MediaInput
-	Skills             []agentproto.SkillInput
-	Mentions           []agentproto.MentionInput
-	Citations          *agentproto.MemoryCitationMeta
-	Subagents          []agentproto.SubagentStateMeta
-	SchedulerEvent     *agentproto.SchedulerEventMeta
-	ArtifactCard       *agentproto.ArtifactCardMeta
-	ExtensionEvent     *agentproto.ExtensionEventMeta
-	AnsweredInput      *agentproto.AnsweredInputRecord
-	ExtensionOverlays  map[string]*agentproto.TurnItemOverlay
-	ApprovalOutcome    string
-	HandlerAttribution string
-	detailMeta         agentRenderDetailMeta
-	StartedAt          time.Time
-	uiKey              string
-	optimistic         bool
-}
-
-type agentRenderDetailMeta struct {
-	CompactedFromTokens int64
-	CompactedToTokens   int64
-	ScheduledTaskID     string
-	ScheduledTaskTitle  string
-	FreshContext        bool
-	DetailTruncated     bool
-	HasDetail           bool
-	DetailLoading       bool
-	DetailError         bool
-}
-
-type agentTurnOmittedState struct {
-	Count        int
-	BeforeItemID string
-	Busy         bool
-	Error        bool
-}
-
-type agentPendingItemApproval struct {
-	outcome     string
-	attribution string
-}
+type agentPendingReplace = agentchat.PendingReplace
+type agentPaneDraft = agentchat.PaneDraft
+type agentRenderItem = agentchat.RenderItem
+type agentRenderDetailMeta = agentchat.RenderDetailMeta
+type agentTurnOmittedState = agentchat.TurnOmittedState
+type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type agentSessionView struct {
-	artideckReviewItems     map[string]*agentRenderItem
-	latestArtideckReview    *agentRenderItem
-	items                   []*agentRenderItem
-	itemByID                map[string]*agentRenderItem
-	itemByTurnAndID         map[string]*agentRenderItem
-	lastSeq                 uint64
-	pendingItemApprovals    map[string]agentPendingItemApproval
-	pendingRequests         []agentproto.PendingRequest
-	tokenUsage              *agentproto.TokenUsageSnapshot
-	preCompactTokens        int64
-	compacting              bool
-	compactedAt             time.Time
-	status                  string
-	workingNotified         bool
-	contentSeq              uint64
-	renderEpoch             uint64
-	hydration               agentSessionHydrateState
-	turnCache               agentSessionTurnCache
-	cacheDirty              bool
-	turnStatus              map[string]string
-	turnServerItemCount     map[string]int
-	truncated               bool
-	olderPull               agentSessionOlderPullState
-	activeTurnID            string
-	sideChatCompletedTurnID string
-	turnError               string
-	turnErrorResetAt        string
-	turnErrorActionURL      string
-	interrupted             bool
-	disclosures             agentSessionDisclosureState
-	copiedAt                time.Time
-	savedPane               agentSessionSavedPaneState
-	turnDiff                string
-	goal                    *agentproto.GoalState
-	orchestrator            *agentproto.OrchestratorState
-	schedUI                 agentSessionSchedUIState
-	warnings                []string
-	modelReroute            string
-	promptSuggestion        *agentproto.PromptSuggestion
-	latestTurnID            string
-	rewindInFlight          int
-	diagTraceSig            map[string]string
-	diagStaleTools          map[string]time.Time
+	agentchat.SessionCore
+	toolScrolls        map[string]*ui.ScrollState
+	timelineGroups     map[string]*agentTimelineGroupState
+	orchestratorPaneUI *orchestratorPaneUIState
+	swarmBoard         *agentSwarmBoardView
+	swarmBoardUI       *swarmBoardUIState
 }
 
 type agentMdOptsKey struct {
@@ -240,24 +103,6 @@ type agentRuntimeModeLimitEntry struct {
 	limits    []agentproto.RuntimeModeLimit
 	fetchedAt time.Time
 	inFlight  bool
-}
-
-func (sv *agentSessionView) setTurnError(msg, resetAt, actionURL string) {
-	if sv == nil {
-		return
-	}
-	sv.turnError = msg
-	sv.turnErrorResetAt = strings.TrimSpace(resetAt)
-	sv.turnErrorActionURL = strings.TrimSpace(actionURL)
-}
-
-func (sv *agentSessionView) clearTurnError() {
-	if sv == nil {
-		return
-	}
-	sv.turnError = ""
-	sv.turnErrorResetAt = ""
-	sv.turnErrorActionURL = ""
 }
 
 type agentPaneView struct {

@@ -151,8 +151,8 @@ func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx locale
 	if len(prompts) == 0 {
 		return false
 	}
-	if sv := a.agent.sessions[sessionID]; sv != nil && len(sv.pendingRequests) > 0 {
-		if resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0]).Kind == agentproto.PendingRequestMcpElicitation {
+	if sv := a.agent.sessions[sessionID]; sv != nil && len(sv.PendingRequests) > 0 {
+		if resolveAgentPendingRequestItemFallback(sv, sv.PendingRequests[0]).Kind == agentproto.PendingRequestMcpElicitation {
 			return false
 		}
 	}
@@ -284,10 +284,10 @@ func (a *app) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Palette, tx
 	}
 	sv := a.agent.sessions[sessionID]
 	var ctxTok int64
-	if sv != nil && sv.tokenUsage != nil {
-		ctxTok = sv.tokenUsage.LastInputTokens
+	if sv != nil && sv.TokenUsage != nil {
+		ctxTok = sv.TokenUsage.LastInputTokens
 		if ctxTok <= 0 {
-			ctxTok = sv.tokenUsage.InputTokens
+			ctxTok = sv.TokenUsage.InputTokens
 		}
 	}
 	if ctxTok < agentproto.ClaudeCompactionSuggestionMinTokens || sess.UpdatedAt <= 0 {

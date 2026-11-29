@@ -31,7 +31,7 @@ import (
 
 func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText string) {
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	uID := turnID + "-u"
 	aID := turnID + "-a"
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
@@ -1444,7 +1444,6 @@ func TestCreationApplyFailedPillShortIDAndHostSlotResolution(t *testing.T) {
 	if opts.Slot != "factory" || opts.BootFallbackReason != "verify_failed_host_key" || !opts.Canary {
 		t.Fatalf("expected authoritative kong-host factory fallback to override --slot=pending, got %+v", opts)
 	}
-
 
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)

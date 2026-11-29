@@ -417,12 +417,12 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	tt.SetSize(1280, 840)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	const portraitAlt = "iPhone 竖屏截图"
 	const landscapeAlt = "桌面宽屏截图"
 	const videoAlt = "移动端竖屏录屏"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-bounds", TurnID: "t-bounds", Kind: "user", Completed: true, Status: "completed", Text: "检查一下图片和视频预览"},
 		{
 			ID:        "a-bounds",
@@ -438,7 +438,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 				"以上预览均保持紧凑比例，点击可查看大图与全屏视频。",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 

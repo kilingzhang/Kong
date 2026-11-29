@@ -1,11 +1,11 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -13,7 +13,7 @@ import (
 
 	"kong/internal/pathfmt"
 	translationui "kong/internal/ui/chat/translation"
-	"kong/internal/ui/kit" 
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {

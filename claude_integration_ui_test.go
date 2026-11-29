@@ -1,10 +1,10 @@
 package main
 
 import (
-	companionui "kong/internal/ui/chat/companion"
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	companionui "kong/internal/ui/chat/companion"
 	settingsui "kong/internal/ui/settings"
 	"os"
 	"os/exec"
@@ -263,7 +263,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 		}
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{LastInputTokens: 245_000}
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{LastInputTokens: 245_000}
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerCompactAction()) || !tt.HasText(tx.ClaudeBannerKeepAction()) {
 		t.Fatalf("expected stale >200K compaction banner, texts=%v", tt.Texts())
@@ -633,8 +633,8 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	pv.draft = "hello claude"
 	sv := &agentSessionView{}
 	applyAgentPaneDraftToSession(sv, pv)
-	if sv.savedPane.savedContextWindowOverride != "1m" || sv.savedPane.savedAlwaysThinkingOverride == nil || *sv.savedPane.savedAlwaysThinkingOverride ||
-		sv.savedPane.savedUltracodeOverride == nil || !*sv.savedPane.savedUltracodeOverride || sv.savedPane.savedProviderInstanceOverride != "claude:work" {
+	if sv.SavedPane.SavedContextWindowOverride != "1m" || sv.SavedPane.SavedAlwaysThinkingOverride == nil || *sv.SavedPane.SavedAlwaysThinkingOverride ||
+		sv.SavedPane.SavedUltracodeOverride == nil || !*sv.SavedPane.SavedUltracodeOverride || sv.SavedPane.SavedProviderInstanceOverride != "claude:work" {
 		t.Fatalf("applyAgentPaneDraftToSession did not save Claude extras")
 	}
 

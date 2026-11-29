@@ -12,25 +12,25 @@ func TestSessionArtideckReviewTimeline(t *testing.T) {
 	old := &agentRenderItem{Kind: "assistant", ID: "answer", TurnID: "1", Text: "[Review](" + link + ") " + link + " and `http://localhost:27320/document/example`", Completed: true}
 	card := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionArtifact, ID: "card", TurnID: "2", Completed: true, ArtifactCard: &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "old-doc", Title: "Review", Status: "review_requested"}}
 	v := newAgentSessionView()
-	v.items = []*agentRenderItem{old}
+	v.Items = []*agentRenderItem{old}
 	v.cachedDisplayTurnsFor("", nil)
 	inline := v.artideckReviewItem("document", "old-doc")
-	if inline == nil || v.latestArtideckReview != inline || v.artideckReviewItem("document", "example") != nil {
+	if inline == nil || v.LatestArtideckReview != inline || v.artideckReviewItem("document", "example") != nil {
 		t.Fatal("a legacy artifact link should yield one inline review, and code samples should remain text")
 	}
-	v.items = append(v.items, &agentRenderItem{Kind: "user", ID: "followup", TurnID: "2", Completed: true, Text: "continue"})
-	v.contentSeq++
+	v.Items = append(v.Items, &agentRenderItem{Kind: "user", ID: "followup", TurnID: "2", Completed: true, Text: "continue"})
+	v.ContentSeq++
 	v.cachedDisplayTurnsFor("", nil)
-	if v.latestArtideckReview != nil {
+	if v.LatestArtideckReview != nil {
 		t.Fatal("history opened an old review after a new user turn")
 	}
-	v.items = append(v.items, card)
-	v.contentSeq++
+	v.Items = append(v.Items, card)
+	v.ContentSeq++
 	turns := v.cachedDisplayTurnsFor("", nil)
 	count := 0
 	for _, turn := range turns {
 		for _, seg := range turn {
-			for _, item := range seg.traceItems {
+			for _, item := range seg.TraceItems {
 				if item.ArtifactCard != nil {
 					count++
 					if item.TurnID != old.TurnID || item.ArtifactCard.Title != "Review" {
@@ -40,13 +40,13 @@ func TestSessionArtideckReviewTimeline(t *testing.T) {
 			}
 		}
 	}
-	if count != 1 || v.latestArtideckReview == nil {
+	if count != 1 || v.LatestArtideckReview == nil {
 		t.Fatalf("wanted one updated active review, got %d", count)
 	}
 	card.ArtifactCard.Status = "submitted"
-	v.contentSeq++
+	v.ContentSeq++
 	v.cachedDisplayTurnsFor("", nil)
-	if v.latestArtideckReview != nil {
+	if v.LatestArtideckReview != nil {
 		t.Fatal("submitted review reopened")
 	}
 }
@@ -60,14 +60,14 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	notice := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionEvent, Completed: true,
 		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: receipt}}
 	v := newAgentSessionView()
-	v.items = []*agentRenderItem{legacy, notice}
+	v.Items = []*agentRenderItem{legacy, notice}
 	items := v.projectArtideckReviews()
 	inline := v.artideckReviewItem("document", opaque)
 	if len(items) != 2 || inline == nil || inline != v.artideckReviewItem("document", "design") ||
-		inline.ArtifactCard.Feedback == nil || inline.ArtifactCard.Feedback.Summary != "B" || v.latestArtideckReview != nil {
+		inline.ArtifactCard.Feedback == nil || inline.ArtifactCard.Feedback.Summary != "B" || v.LatestArtideckReview != nil {
 		t.Fatalf("legacy bare URL and its receipt should form one confirmed review: %+v", items)
 	}
-	if legacy.legacyReviewCards()[0].ArtifactCard.Feedback != nil {
+	if agentItemLegacyReviewCards(legacy)[0].ArtifactCard.Feedback != nil {
 		t.Fatal("a receipt mutated the original message cache")
 	}
 	receipt.Feedback.EventType = "ryugi-answers"
@@ -76,9 +76,9 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	withdrawn.Status, withdrawn.Feedback, withdrawn.UpdatedAtMs = "review_requested", nil, 25
 	withdrawal := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionEvent, Completed: true,
 		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: withdrawn, Withdrawal: receipt.Feedback}}
-	v.items = append(v.items, withdrawal)
+	v.Items = append(v.Items, withdrawal)
 	v.projectArtideckReviews()
-	if v.latestArtideckReview == nil || v.latestArtideckReview.ArtifactCard.Feedback != nil {
+	if v.LatestArtideckReview == nil || v.LatestArtideckReview.ArtifactCard.Feedback != nil {
 		t.Fatal("withdrawing the confirmed answer should reopen the original legacy review")
 	}
 	// A later accepted submit supersedes the old withdrawal. Its wire notice
@@ -86,7 +86,7 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	second := receipt.Clone()
 	second.Feedback.SubmissionID = "ask-2"
 	second.Feedback.SubmittedAtMs = 28
-	v.items = []*agentRenderItem{legacy, {Kind: agentproto.TurnItemKindExtensionEvent,
+	v.Items = []*agentRenderItem{legacy, {Kind: agentproto.TurnItemKindExtensionEvent,
 		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: second}}, withdrawal}
 	if got := v.projectArtideckReviews(); len(got) != 2 || got[1].ArtifactCard.Feedback.SubmissionID != "ask-2" {
 		t.Fatal("an older withdrawal displaced a confirmed answer or added a redundant notice")
@@ -94,10 +94,10 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	fresh := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionArtifact, ID: "new", TurnID: "2",
 		ArtifactCard: &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "design",
 			OpaqueID: opaque, Status: "review_requested", UpdatedAtMs: 30}}
-	v.items = []*agentRenderItem{legacy, fresh, notice}
+	v.Items = []*agentRenderItem{legacy, fresh, notice}
 	v.projectArtideckReviews()
 	inline = v.artideckReviewItem("document", "design")
-	if inline == nil || inline != v.latestArtideckReview || inline != v.artideckReviewItem("document", opaque) ||
+	if inline == nil || inline != v.LatestArtideckReview || inline != v.artideckReviewItem("document", opaque) ||
 		inline.ArtifactCard.Feedback != nil || inline.TurnID != "1" {
 		t.Fatal("a delayed receipt hid a more recent review or detached its original URL")
 	}
@@ -106,17 +106,17 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 func TestSessionArtideckReviewNewRoundOnOriginalCard(t *testing.T) {
 	v := newAgentSessionView()
 	review := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "layout", Status: "review_requested", UpdatedAtMs: 12}
-	v.items = []*agentRenderItem{
+	v.Items = []*agentRenderItem{
 		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: review},
 		{Kind: "user", TurnID: "2", SentAtMs: 20, Text: "再给我一版"},
 	}
 	v.projectArtideckReviews()
-	if v.latestArtideckReview != nil {
+	if v.LatestArtideckReview != nil {
 		t.Fatal("an older round should remain collapsed")
 	}
 	review.UpdatedAtMs = 30
 	v.projectArtideckReviews()
-	if v.latestArtideckReview == nil || v.latestArtideckReview.ArtifactCard != review {
+	if v.LatestArtideckReview == nil || v.LatestArtideckReview.ArtifactCard != review {
 		t.Fatal("the new round on the original timeline card should open")
 	}
 }
@@ -127,12 +127,12 @@ func TestSessionArtideckApprovalOfOlderReviewKeepsCurrentDraftOpen(t *testing.T)
 		CreatedAtMs: 10, UpdatedAtMs: 30, Status: "submitted",
 		Feedback: &agentproto.ArtifactFeedbackReceipt{SubmittedAtMs: 30}}
 	current := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "second", CreatedAtMs: 20, UpdatedAtMs: 20, Status: "review_requested"}
-	v.items = []*agentRenderItem{
+	v.Items = []*agentRenderItem{
 		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: older},
 		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: current},
 	}
 	v.projectArtideckReviews()
-	if v.latestArtideckReview == nil || v.latestArtideckReview.ArtifactCard != current {
+	if v.LatestArtideckReview == nil || v.LatestArtideckReview.ArtifactCard != current {
 		t.Fatal("another device submitting an older review must not hide the current draft")
 	}
 }
@@ -143,7 +143,7 @@ func TestSessionArtideckReviewAliasesFromLaterReceipt(t *testing.T) {
 	rec := doc.Clone()
 	rec.OpaqueID, rec.Status = "AbCd1234", "submitted"
 	rec.Feedback = &agentproto.ArtifactFeedbackReceipt{Summary: "Layout B", SubmittedAtMs: 3}
-	v.items = []*agentRenderItem{
+	v.Items = []*agentRenderItem{
 		{Kind: "assistant", TurnID: "1", Completed: true, Text: "http://localhost:27320/document/AbCd1234"},
 		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "2", ArtifactCard: doc},
 		{Kind: agentproto.TurnItemKindExtensionEvent, ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: rec}},
@@ -222,13 +222,13 @@ Ryugi comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_
 	if isInternalSchedulerHandoffPrompt(combined) {
 		t.Fatal("combined Artideck feedback must not be hidden as an internal scheduler handoff")
 	}
-	if lbl := agentDisplayTurnPreviewLabel([]agentTurnSegment{{userItem: &agentRenderItem{Text: combined}}}); strings.Contains(lbl, "<kong_") || !strings.Contains(lbl, "plugin-architecture") {
+	if lbl := agentDisplayTurnPreviewLabel([]agentTurnSegment{{UserItem: &agentRenderItem{Text: combined}}}); strings.Contains(lbl, "<kong_") || !strings.Contains(lbl, "plugin-architecture") {
 		t.Fatalf("minimap turn preview label leaked raw XML or lost summary: %q", lbl)
 	}
 
 	// Legacy ryugi-comments notice cards in persisted transcripts must be suppressed.
 	v := newAgentSessionView()
-	v.items = []*agentRenderItem{
+	v.Items = []*agentRenderItem{
 		{Kind: "user", TurnID: "1", ID: "u1", Text: "design it", Completed: true},
 		{Kind: agentproto.TurnItemKindExtensionEvent, TurnID: "1", ID: "ev1", Completed: true,
 			ExtensionEvent: &agentproto.ExtensionEventMeta{PluginID: "ryugi", EventType: "ryugi-comments", Body: "Run: node ryugi.cjs"}},

@@ -156,10 +156,10 @@ func (h *sandboxIntegrationHarness) pumpUntilIdle(tt *testpreview.Tester, sessID
 	sawActive := false
 	h.pumpUntil(tt, "idle turn completion", func() bool {
 		sv := h.app.agent.sessions[sessID]
-		if sv != nil && (sv.status == "running" || sv.activeTurnID != "") {
+		if sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "") {
 			sawActive = true
 		}
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" && (sawActive || len(sv.items) > 1)
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && (sawActive || len(sv.Items) > 1)
 	})
 }
 
@@ -314,7 +314,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Next")
 	h.pumpUntil(wsTester, "AskUserQuestion card", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && len(sv.pendingRequests) > 0
+		return sv != nil && len(sv.PendingRequests) > 0
 	})
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
@@ -334,7 +334,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 
 	h.pumpUntil(wsTester, "Basic capability update", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" &&
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
 			!a.providerCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsPromptUltrathink
 	})
 	wsTester.Advance(400 * time.Millisecond)
@@ -368,7 +368,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Switch to full capabilities")
 	h.pumpUntil(wsTester, "Full capability restore", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" &&
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
 			a.providerCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsManualCompact
 	})
 	wsTester.Advance(400 * time.Millisecond)
@@ -388,13 +388,13 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Let's test approvals")
 	h.pumpUntil(wsTester, "command approval request", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && len(sv.pendingRequests) > 0 && wsTester.HasText(a.msg().AgentReqAllowOnce())
+		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText(a.msg().AgentReqAllowOnce())
 	})
 	click(t, wsTester, a.msg().AgentReqAllowOnce())
 
 	h.pumpUntil(wsTester, "file diff approval request", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && len(sv.pendingRequests) > 0 && wsTester.HasText("src/theme.go") && wsTester.HasText(a.msg().AgentReqAllowOnce())
+		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText("src/theme.go") && wsTester.HasText(a.msg().AgentReqAllowOnce())
 	})
 	click(t, wsTester, a.msg().AgentReqAllowOnce())
 
@@ -422,7 +422,7 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 		h.pumpUntil(wsTester, "active background command", func() bool {
 			sv := a.agent.sessions[qSessID]
 			sess, ok := a.agentFindSession(qSessID)
-			return ok && sv != nil && sv.activeTurnID == "" && sess.BackgroundTaskCount == 1 && len(collectStopButtons()) >= 2
+			return ok && sv != nil && sv.ActiveTurnID == "" && sess.BackgroundTaskCount == 1 && len(collectStopButtons()) >= 2
 		})
 		wsTester.Advance(250 * time.Millisecond)
 		wsTester.Frame()
@@ -558,7 +558,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 			return false
 		}
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" && len(sv.items) > 1
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && len(sv.Items) > 1
 	})
 	wsTester.Advance(400 * time.Millisecond)
 	wsTester.Frame()
@@ -641,7 +641,7 @@ func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsT
 	h.pumpUntil(wsTester, "ProfileBasic catalog update", func() bool {
 		sv := a.agent.sessions[qSessID]
 		opts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" && !hasAuto(opts)
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && !hasAuto(opts)
 	})
 	click(t, wsTester, a.msg().AgentSandboxFullAccess())
 	wsTester.Frame()
@@ -655,7 +655,7 @@ func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsT
 	h.pumpUntil(wsTester, "ProfileFull catalog restore", func() bool {
 		sv := a.agent.sessions[qSessID]
 		opts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
-		return sv != nil && sv.status != "running" && sv.activeTurnID == "" && hasAuto(opts)
+		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && hasAuto(opts)
 	})
 	click(t, wsTester, a.msg().AgentSandboxFullAccess())
 	wsTester.Frame()
@@ -674,7 +674,7 @@ func assertMCPFormAndMediaCitations(t *testing.T, h *sandboxIntegrationHarness, 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-mcp")
 	h.pumpUntil(wsTester, "linear mcpElicitation form", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && len(sv.pendingRequests) > 0 && wsTester.HasText("目标团队")
+		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText("目标团队")
 	})
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
@@ -863,7 +863,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-alerts")
 	h.pumpUntil(wsTester, "failed turn with Google verification button and 82% limit", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.status == "error" && wsTester.HasText(a.msg().AgentVerifyGoogleAccount()) && wsTester.HasText("82%")
+		return sv != nil && sv.Status == "error" && wsTester.HasText(a.msg().AgentVerifyGoogleAccount()) && wsTester.HasText("82%")
 	})
 }
 
@@ -886,14 +886,14 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 	h.pumpUntil(wsTester, "background task active after /demo-bg", func() bool {
 		sv := a.agent.sessions[qSessID]
 		sess, ok := a.agentFindSession(qSessID)
-		return ok && sv != nil && sv.activeTurnID == "" && sess.BackgroundTaskCount == 1 &&
+		return ok && sv != nil && sv.ActiveTurnID == "" && sess.BackgroundTaskCount == 1 &&
 			wsTester.HasText(a.msg().AgentBackgroundTasksRunning(1))
 	})
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-all")
 	h.pumpUntil(wsTester, "/demo-all completion while background running", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.activeTurnID == "" && strings.Contains(strings.Join(wsTester.Texts(), " "), "时间线与富文本总览")
+		return sv != nil && sv.ActiveTurnID == "" && strings.Contains(strings.Join(wsTester.Texts(), " "), "时间线与富文本总览")
 	})
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
@@ -938,7 +938,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-slow")
 	h.pumpUntil(wsTester, "/demo-slow active stream before steer", func() bool {
 		sv := a.agent.sessions[qSessID]
-		return sv != nil && sv.activeTurnID != "" &&
+		return sv != nil && sv.ActiveTurnID != "" &&
 			strings.Contains(strings.Join(wsTester.Texts(), " "), "流式排版与滚动跟随巡检")
 	})
 
@@ -957,7 +957,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 		}
 	}
 	if sv := a.agent.sessions[qSessID]; sv != nil {
-		for _, it := range sv.items {
+		for _, it := range sv.Items {
 			if it.Status == "running" {
 				t.Fatalf("expected all timeline items settled after steered turn completion, found running item %+v", *it)
 			}

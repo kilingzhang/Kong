@@ -29,70 +29,21 @@ type agentQueueDrag struct {
 	queueID   string
 }
 
-func cloneAgentQueuedTurn(qt agentproto.QueuedTurn) agentproto.QueuedTurn {
-	qt.Attachments = cloneAgentStrings(qt.Attachments)
-	qt.Media = cloneAgentMedia(qt.Media)
-	qt.Skills = cloneAgentSkills(qt.Skills)
-	qt.Mentions = cloneAgentMentions(qt.Mentions)
-	return qt
-}
-
-func cloneAgentQueuedTurns(list []agentproto.QueuedTurn) []agentproto.QueuedTurn {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]agentproto.QueuedTurn, len(list))
-	for i, qt := range list {
-		out[i] = cloneAgentQueuedTurn(qt)
-	}
-	return out
-}
-
 func isOptimisticQueueID(id string) bool {
 	return strings.HasPrefix(id, "opt-queue-")
 }
 
-func agentQueuedTurnsEqual(a, b []agentproto.QueuedTurn) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID || a[i].Prompt != b[i].Prompt ||
-			a[i].ScheduledTaskID != b[i].ScheduledTaskID ||
-			a[i].FreshContext != b[i].FreshContext ||
-			len(a[i].Attachments) != len(b[i].Attachments) ||
-			len(a[i].Media) != len(b[i].Media) ||
-			len(a[i].Skills) != len(b[i].Skills) ||
-			len(a[i].Mentions) != len(b[i].Mentions) {
-			return false
-		}
-	}
-	return true
-}
-
-// mergeServerQueuedTurns reconciles authoritative daemon queue items while keeping any
-// still-in-flight local optimistic entries ("opt-queue-*") appended at the tail.
-func mergeServerQueuedTurns(cur, incoming []agentproto.QueuedTurn) []agentproto.QueuedTurn {
-	merged := cloneAgentQueuedTurns(incoming)
-	for _, item := range cur {
-		if isOptimisticQueueID(item.ID) {
-			merged = append(merged, cloneAgentQueuedTurn(item))
-		}
-	}
-	return merged
-}
-
 func (sv *agentSessionView) reconcileQueuedTurnSnapshot(since uint64, items []agentproto.QueuedTurn) {
 	// RPC completion can reach the UI after a newer queue event.
-	if sv.schedUI.queueEventSeq == since {
-		sv.schedUI.queuedTurns = mergeServerQueuedTurns(sv.schedUI.queuedTurns, items)
+	if sv.Sched.QueueEventSeq == since {
+		sv.Sched.QueuedTurns = agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, items)
 	}
 }
 
 func removeQueuedTurnByID(list []agentproto.QueuedTurn, id string) ([]agentproto.QueuedTurn, agentproto.QueuedTurn, bool) {
 	for i, qt := range list {
 		if qt.ID == id {
-			removed := cloneAgentQueuedTurn(qt)
+			removed := agentchat.CloneQueuedTurn(qt)
 			next := slices.Delete(slices.Clone(list), i, i+1)
 			if len(next) == 0 {
 				next = nil
@@ -127,27 +78,27 @@ func (a *app) applyAgentQueueSessionEvent(sv *agentSessionView, ev agentproto.Se
 	}
 	switch ev.Type {
 	case "queue_updated":
-		sv.schedUI.queueEventSeq++
-		if merged := mergeServerQueuedTurns(sv.schedUI.queuedTurns, ev.QueuedTurns); !agentQueuedTurnsEqual(sv.schedUI.queuedTurns, merged) {
-			sv.schedUI.queuedTurns = merged
-			sv.contentSeq++
+		sv.Sched.QueueEventSeq++
+		if merged := agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, ev.QueuedTurns); !agentchat.QueuedTurnsEqual(sv.Sched.QueuedTurns, merged) {
+			sv.Sched.QueuedTurns = merged
+			sv.ContentSeq++
 		}
 		return true
 
 	case "queued_turn_dispatched":
-		sv.schedUI.queueEventSeq++
-		sv.schedUI.queuedTurns = mergeServerQueuedTurns(sv.schedUI.queuedTurns, ev.QueuedTurns)
-		sv.promptSuggestion = nil
-		sv.clearTurnError()
-		sv.interrupted = false
-		sv.status = "running"
+		sv.Sched.QueueEventSeq++
+		sv.Sched.QueuedTurns = agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, ev.QueuedTurns)
+		sv.PromptSuggestion = nil
+		sv.ClearTurnError()
+		sv.Interrupted = false
+		sv.Status = "running"
 		a.setAgentSessionStatus(ev.SessionID, "running", "")
 		optID := ev.ItemID
 		if optID == "" {
 			a.agent.localOptimistic++
 			optID = fmt.Sprintf("optimistic-queued-%d", a.agent.localOptimistic)
 		}
-		if findAgentItemByOptKey(sv, optID) == nil && sv.lookupRenderItem("", optID) == nil {
+		if findAgentItemByOptKey(sv, optID) == nil && sv.LookupRenderItem("", optID) == nil {
 			prompt := ev.Text
 			var atts []string
 			var media []agentproto.MediaInput
@@ -157,10 +108,10 @@ func (a *app) applyAgentQueueSessionEvent(sv *agentSessionView, ev agentproto.Se
 				if prompt == "" {
 					prompt = ev.Item.Text
 				}
-				atts = cloneAgentStrings(ev.Item.Attachments)
-				media = cloneAgentMedia(ev.Item.Media)
-				skills = cloneAgentSkills(ev.Item.Skills)
-				mentions = cloneAgentMentions(ev.Item.Mentions)
+				atts = agentchat.CloneStrings(ev.Item.Attachments)
+				media = agentchat.CloneMedia(ev.Item.Media)
+				skills = agentchat.CloneSkills(ev.Item.Skills)
+				mentions = agentchat.CloneMentions(ev.Item.Mentions)
 			}
 			sess, _ := a.agentFindSession(ev.SessionID)
 			if prompt != "" {
@@ -174,7 +125,7 @@ func (a *app) applyAgentQueueSessionEvent(sv *agentSessionView, ev agentproto.Se
 			}
 			optItem := &agentRenderItem{
 				ID:          optID,
-				uiKey:       optID,
+				UIKey:       optID,
 				Kind:        "user",
 				Text:        optText,
 				Status:      "completed",
@@ -184,26 +135,26 @@ func (a *app) applyAgentQueueSessionEvent(sv *agentSessionView, ev agentproto.Se
 				Media:       media,
 				Skills:      skills,
 				Mentions:    mentions,
-				optimistic:  true,
+				Optimistic:  true,
 			}
-			sv.items = append(sv.items, optItem)
-			sv.indexRenderItem(optItem)
+			sv.Items = append(sv.Items, optItem)
+			sv.IndexRenderItem(optItem)
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		return true
 
 	case "queued_turn_failed":
-		sv.schedUI.queueEventSeq++
-		sv.schedUI.queuedTurns = mergeServerQueuedTurns(sv.schedUI.queuedTurns, ev.QueuedTurns)
+		sv.Sched.QueueEventSeq++
+		sv.Sched.QueuedTurns = agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, ev.QueuedTurns)
 		if ev.ItemID != "" {
 			removeUnacceptedOptimisticAgentItem(sv, ev.ItemID)
 		}
 		if ev.Error != "" {
-			sv.setTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+			sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
 		}
-		sv.status = "error"
+		sv.Status = "error"
 		a.setAgentSessionStatus(ev.SessionID, "error", ev.Error)
-		sv.contentSeq++
+		sv.ContentSeq++
 		return true
 	case "goal_command_completed":
 		a.finishAgentGoalCommand(ev.SessionID, ev.Text, sv)
@@ -229,7 +180,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.promptSuggestion = nil
+	sv.PromptSuggestion = nil
 
 	a.agent.localOptimistic++
 	optQueueID := fmt.Sprintf("opt-queue-%d", a.agent.localOptimistic)
@@ -242,18 +193,18 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		ReasoningEffort: effort,
 		RuntimeMode:     sandboxMode,
 		ServiceTier:     serviceTier,
-		Attachments:     cloneAgentStrings(atts),
-		Media:           cloneAgentMedia(cleanMedia),
-		Skills:          cloneAgentSkills(cleanSkills),
-		Mentions:        cloneAgentMentions(cleanMentions),
+		Attachments:     agentchat.CloneStrings(atts),
+		Media:           agentchat.CloneMedia(cleanMedia),
+		Skills:          agentchat.CloneSkills(cleanSkills),
+		Mentions:        agentchat.CloneMentions(cleanMentions),
 		Priority:        priority,
 	}
 	if priority {
-		sv.schedUI.queuedTurns = append([]agentproto.QueuedTurn{optQT}, sv.schedUI.queuedTurns...)
+		sv.Sched.QueuedTurns = append([]agentproto.QueuedTurn{optQT}, sv.Sched.QueuedTurns...)
 	} else {
-		sv.schedUI.queuedTurns = append(sv.schedUI.queuedTurns, optQT)
+		sv.Sched.QueuedTurns = append(sv.Sched.QueuedTurns, optQT)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.draft = ""
@@ -289,22 +240,22 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		SkipTranslation: req.skipTranslation,
 	}
 
-	queueEventSeq := sv.schedUI.queueEventSeq
+	queueEventSeq := sv.Sched.QueueEventSeq
 	reconcileAck := func(res agentproto.EnqueueTurnResult, err error) {
 		var pendingAction string
 		var pendingBlockID string
-		if sv.schedUI.optQueueActions != nil {
-			pendingAction = sv.schedUI.optQueueActions[optQueueID]
-			delete(sv.schedUI.optQueueActions, optQueueID)
+		if sv.Sched.OptQueueActions != nil {
+			pendingAction = sv.Sched.OptQueueActions[optQueueID]
+			delete(sv.Sched.OptQueueActions, optQueueID)
 		}
-		if sv.schedUI.optQueueActionBlock != nil {
-			pendingBlockID = sv.schedUI.optQueueActionBlock[optQueueID]
-			delete(sv.schedUI.optQueueActionBlock, optQueueID)
+		if sv.Sched.OptQueueActionBlock != nil {
+			pendingBlockID = sv.Sched.OptQueueActionBlock[optQueueID]
+			delete(sv.Sched.OptQueueActionBlock, optQueueID)
 		}
 		if pendingBlockID == "" {
 			pendingBlockID = blockID
 		}
-		sv.schedUI.queuedTurns, _, _ = removeQueuedTurnByID(sv.schedUI.queuedTurns, optQueueID)
+		sv.Sched.QueuedTurns, _, _ = removeQueuedTurnByID(sv.Sched.QueuedTurns, optQueueID)
 
 		if err != nil {
 			if pendingAction != "remove" && pendingAction != "edit" {
@@ -322,7 +273,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 			return
 		}
 
-		sv.contentSeq++
+		sv.ContentSeq++
 		if res.Queued != nil && res.Queued.ID != "" {
 			switch pendingAction {
 			case "remove", "edit":
@@ -381,31 +332,31 @@ func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, ses
 			optText = label
 		}
 	}
-	sv.clearTurnError()
-	sv.interrupted = false
-	sv.status = "running"
+	sv.ClearTurnError()
+	sv.Interrupted = false
+	sv.Status = "running"
 	if turnID != "" {
-		sv.activeTurnID = turnID
+		sv.ActiveTurnID = turnID
 	}
 	a.setAgentSessionStatus(sessionID, "running", "")
 	optItem := &agentRenderItem{
 		ID:          optID,
-		uiKey:       optID,
+		UIKey:       optID,
 		TurnID:      turnID,
 		Kind:        "user",
 		Text:        optText,
 		Status:      "completed",
 		Completed:   true,
 		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: cloneAgentStrings(qt.Attachments),
-		Media:       cloneAgentMedia(qt.Media),
-		Skills:      cloneAgentSkills(qt.Skills),
-		Mentions:    cloneAgentMentions(qt.Mentions),
-		optimistic:  true,
+		Attachments: agentchat.CloneStrings(qt.Attachments),
+		Media:       agentchat.CloneMedia(qt.Media),
+		Skills:      agentchat.CloneSkills(qt.Skills),
+		Mentions:    agentchat.CloneMentions(qt.Mentions),
+		Optimistic:  true,
 	}
-	sv.items = append(sv.items, optItem)
-	sv.indexRenderItem(optItem)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, optItem)
+	sv.IndexRenderItem(optItem)
+	sv.ContentSeq++
 }
 
 func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bool) {
@@ -436,25 +387,25 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	if isOptimisticQueueID(queueID) {
-		if sv.schedUI.optQueueActions == nil {
-			sv.schedUI.optQueueActions = make(map[string]string)
+		if sv.Sched.OptQueueActions == nil {
+			sv.Sched.OptQueueActions = make(map[string]string)
 		}
-		sv.schedUI.optQueueActions[queueID] = "remove"
-		sv.schedUI.queuedTurns, _, _ = removeQueuedTurnByID(sv.schedUI.queuedTurns, queueID)
-		sv.contentSeq++
+		sv.Sched.OptQueueActions[queueID] = "remove"
+		sv.Sched.QueuedTurns, _, _ = removeQueuedTurnByID(sv.Sched.QueuedTurns, queueID)
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 		return
 	}
 	var removed agentproto.QueuedTurn
 	var ok bool
-	sv.schedUI.queuedTurns, removed, ok = removeQueuedTurnByID(sv.schedUI.queuedTurns, queueID)
+	sv.Sched.QueuedTurns, removed, ok = removeQueuedTurnByID(sv.Sched.QueuedTurns, queueID)
 	if !ok {
 		return
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.invalidateAllWindows()
 
-	queueEventSeq := sv.schedUI.queueEventSeq
+	queueEventSeq := sv.Sched.QueueEventSeq
 	sid, _ := splitServerEntityID(sessionID)
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
@@ -472,12 +423,12 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 				return
 			}
 			if err != nil {
-				sv.schedUI.queuedTurns = append([]agentproto.QueuedTurn{removed}, sv.schedUI.queuedTurns...)
-				sv.setTurnError(a.formatAppError(err), "", "")
+				sv.Sched.QueuedTurns = append([]agentproto.QueuedTurn{removed}, sv.Sched.QueuedTurns...)
+				sv.SetTurnError(a.formatAppError(err), "", "")
 			} else {
 				sv.reconcileQueuedTurnSnapshot(queueEventSeq, out.QueuedTurns)
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 			a.invalidateAllWindows()
 		})
 	})
@@ -489,9 +440,9 @@ func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID str
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	var target *agentproto.QueuedTurn
-	for i := range sv.schedUI.queuedTurns {
-		if sv.schedUI.queuedTurns[i].ID == queueID {
-			cp := cloneAgentQueuedTurn(sv.schedUI.queuedTurns[i])
+	for i := range sv.Sched.QueuedTurns {
+		if sv.Sched.QueuedTurns[i].ID == queueID {
+			cp := agentchat.CloneQueuedTurn(sv.Sched.QueuedTurns[i])
 			target = &cp
 			break
 		}
@@ -500,12 +451,12 @@ func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID str
 		return
 	}
 	if isOptimisticQueueID(queueID) {
-		if sv.schedUI.optQueueActions == nil {
-			sv.schedUI.optQueueActions = make(map[string]string)
+		if sv.Sched.OptQueueActions == nil {
+			sv.Sched.OptQueueActions = make(map[string]string)
 		}
-		sv.schedUI.optQueueActions[queueID] = "edit"
-		sv.schedUI.queuedTurns, _, _ = removeQueuedTurnByID(sv.schedUI.queuedTurns, queueID)
-		sv.contentSeq++
+		sv.Sched.OptQueueActions[queueID] = "edit"
+		sv.Sched.QueuedTurns, _, _ = removeQueuedTurnByID(sv.Sched.QueuedTurns, queueID)
+		sv.ContentSeq++
 	} else {
 		a.agentRemoveQueuedTurn(sessionID, queueID)
 	}
@@ -524,7 +475,7 @@ func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID str
 			pv.attachments = append(pv.attachments, att)
 		}
 	}
-	pv.media = append(pv.media, cloneAgentMedia(target.Media)...)
+	pv.media = append(pv.media, agentchat.CloneMedia(target.Media)...)
 	for _, sk := range target.Skills {
 		exists := false
 		for _, cur := range pv.selectedSkills {
@@ -560,44 +511,44 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.queueOpInFlight != nil && sv.schedUI.queueOpInFlight[queueID] {
+	if sv.Sched.QueueOpInFlight != nil && sv.Sched.QueueOpInFlight[queueID] {
 		return
 	}
 	if isOptimisticQueueID(queueID) {
-		if sv.schedUI.optQueueActions == nil {
-			sv.schedUI.optQueueActions = make(map[string]string)
+		if sv.Sched.OptQueueActions == nil {
+			sv.Sched.OptQueueActions = make(map[string]string)
 		}
-		if sv.schedUI.optQueueActionBlock == nil {
-			sv.schedUI.optQueueActionBlock = make(map[string]string)
+		if sv.Sched.OptQueueActionBlock == nil {
+			sv.Sched.OptQueueActionBlock = make(map[string]string)
 		}
-		sv.schedUI.optQueueActions[queueID] = "steer"
-		sv.schedUI.optQueueActionBlock[queueID] = blockID
+		sv.Sched.OptQueueActions[queueID] = "steer"
+		sv.Sched.OptQueueActionBlock[queueID] = blockID
 		return
 	}
 
 	origIdx := -1
 	var qt agentproto.QueuedTurn
-	for i, item := range sv.schedUI.queuedTurns {
+	for i, item := range sv.Sched.QueuedTurns {
 		if item.ID == queueID {
 			origIdx = i
-			qt = cloneAgentQueuedTurn(item)
+			qt = agentchat.CloneQueuedTurn(item)
 			break
 		}
 	}
 	if origIdx < 0 {
 		return
 	}
-	if sv.schedUI.queueOpInFlight == nil {
-		sv.schedUI.queueOpInFlight = make(map[string]bool)
+	if sv.Sched.QueueOpInFlight == nil {
+		sv.Sched.QueueOpInFlight = make(map[string]bool)
 	}
-	sv.schedUI.queueOpInFlight[queueID] = true
+	sv.Sched.QueueOpInFlight[queueID] = true
 
 	sess, hasSess := a.agentFindSession(sessionID)
-	wasRunning := (hasSess && sess.Status == "running") || sv.status == "running"
+	wasRunning := (hasSess && sess.Status == "running") || sv.Status == "running"
 
-	sv.schedUI.queuedTurns = slices.Delete(slices.Clone(sv.schedUI.queuedTurns), origIdx, origIdx+1)
-	if len(sv.schedUI.queuedTurns) == 0 {
-		sv.schedUI.queuedTurns = nil
+	sv.Sched.QueuedTurns = slices.Delete(slices.Clone(sv.Sched.QueuedTurns), origIdx, origIdx+1)
+	if len(sv.Sched.QueuedTurns) == 0 {
+		sv.Sched.QueuedTurns = nil
 	}
 
 	optText := qt.Prompt
@@ -614,16 +565,16 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	turnID := ""
 	if wasRunning && !isCrossEngine {
 		phase = "steer"
-		turnID = sv.activeTurnID
+		turnID = sv.ActiveTurnID
 	} else if !wasRunning {
-		sv.status = "running"
-		sv.interrupted = false
+		sv.Status = "running"
+		sv.Interrupted = false
 		a.setAgentSessionStatus(sessionID, "running", "")
 	}
-	sv.clearTurnError()
+	sv.ClearTurnError()
 	optItem := &agentRenderItem{
 		ID:          optID,
-		uiKey:       optID,
+		UIKey:       optID,
 		TurnID:      turnID,
 		Kind:        "user",
 		Phase:       phase,
@@ -631,15 +582,15 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		Status:      "completed",
 		Completed:   true,
 		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: cloneAgentStrings(qt.Attachments),
-		Media:       cloneAgentMedia(qt.Media),
-		Skills:      cloneAgentSkills(qt.Skills),
-		Mentions:    cloneAgentMentions(qt.Mentions),
-		optimistic:  true,
+		Attachments: agentchat.CloneStrings(qt.Attachments),
+		Media:       agentchat.CloneMedia(qt.Media),
+		Skills:      agentchat.CloneSkills(qt.Skills),
+		Mentions:    agentchat.CloneMentions(qt.Mentions),
+		Optimistic:  true,
 	}
-	sv.items = append(sv.items, optItem)
-	sv.indexRenderItem(optItem)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, optItem)
+	sv.IndexRenderItem(optItem)
+	sv.ContentSeq++
 
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.creating.pinnedBottom = true
@@ -648,50 +599,50 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	}
 	a.invalidateAllWindows()
 
-	queueEventSeq := sv.schedUI.queueEventSeq
+	queueEventSeq := sv.Sched.QueueEventSeq
 	reconcileResult := func(res agentproto.SteerQueuedTurnResult, err error) {
-		delete(sv.schedUI.queueOpInFlight, queueID)
+		delete(sv.Sched.QueueOpInFlight, queueID)
 		if err != nil {
 			removeUnacceptedOptimisticAgentItem(sv, optID)
-			insertAt := min(origIdx, len(sv.schedUI.queuedTurns))
+			insertAt := min(origIdx, len(sv.Sched.QueuedTurns))
 			hasAlready := false
-			for _, cur := range sv.schedUI.queuedTurns {
+			for _, cur := range sv.Sched.QueuedTurns {
 				if cur.ID == qt.ID {
 					hasAlready = true
 					break
 				}
 			}
 			if !hasAlready {
-				sv.schedUI.queuedTurns = slices.Insert(slices.Clone(sv.schedUI.queuedTurns), insertAt, qt)
+				sv.Sched.QueuedTurns = slices.Insert(slices.Clone(sv.Sched.QueuedTurns), insertAt, qt)
 			}
-			sv.setTurnError(a.formatAppError(err), "", "")
+			sv.SetTurnError(a.formatAppError(err), "", "")
 			if !wasRunning {
-				sv.status = "error"
-				a.setAgentSessionStatus(sessionID, "error", sv.turnError)
+				sv.Status = "error"
+				a.setAgentSessionStatus(sessionID, "error", sv.TurnError)
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 			a.invalidateAllWindows()
 			return
 		}
 		sv.reconcileQueuedTurnSnapshot(queueEventSeq, res.QueuedTurns)
 		if res.TurnID != "" {
-			sv.activeTurnID = res.TurnID
+			sv.ActiveTurnID = res.TurnID
 		}
 		if res.Session.Status != "" {
-			sv.status = res.Session.Status
+			sv.Status = res.Session.Status
 			a.setAgentSessionStatus(sessionID, res.Session.Status, res.Session.LastError)
 		}
 		if it := findAgentItemByOptKey(sv, optID); it != nil {
 			oldTurnID := it.TurnID
 			if !res.Steered && it.Phase == "steer" {
 				it.Phase = ""
-				sv.contentSeq++
+				sv.ContentSeq++
 			}
 			if res.TurnID != "" && it.TurnID != res.TurnID {
-				sv.unindexRenderItemID(oldTurnID, it.ID)
+				sv.UnindexRenderItemID(oldTurnID, it.ID)
 				it.TurnID = res.TurnID
-				sv.indexRenderItem(it)
-				sv.contentSeq++
+				sv.IndexRenderItem(it)
+				sv.ContentSeq++
 			}
 		}
 		a.invalidateAllWindows()
@@ -713,7 +664,7 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		}
 		a.agentRunMain(func() {
 			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
-				delete(sv.schedUI.queueOpInFlight, queueID)
+				delete(sv.Sched.QueueOpInFlight, queueID)
 				return
 			}
 			reconcileResult(res, err)

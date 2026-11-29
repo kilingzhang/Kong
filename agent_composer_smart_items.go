@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"path/filepath"
 	"sort"
@@ -68,8 +69,8 @@ func (a *app) buildAgentComposerSkillItems(args agentComposerTriggerArgs, q stri
 		if !sk.Enabled {
 			continue
 		}
-		extID := agentSkillExtensionID(sk)
-		baseName := agentSkillBaseName(sk, extID)
+		extID := agentchat.SkillExtensionID(sk)
+		baseName := agentchat.SkillBaseName(sk, extID)
 		lowerName := strings.ToLower(strings.TrimSpace(sk.Name))
 		lowerBase := strings.ToLower(baseName)
 		namespaced := ""

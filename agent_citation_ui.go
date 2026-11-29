@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	citpkg "kong/internal/citation"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ import (
 
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench" 
+	"kong/internal/workbench"
 )
 
 type agentCitationCommentAction uint8
@@ -272,7 +273,7 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 	snap := translationItemSnapshot(item)
 	renderText := a.translation().AssistantDisplayTextForRender(snap)
 	streamingChinese := false
-	if ov := a.translation().ItemOverlay(snap); ov != nil && 
+	if ov := a.translation().ItemOverlay(snap); ov != nil &&
 		a.prefs.Translation.ReadingMode == prefs.TranslationModeChinese &&
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
@@ -299,7 +300,7 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 		}
 		return workbench.RenderMarkdown(c, renderText, mdOpts, streamingChinese), true
 	}
-	body := ui.Column(c.Key("msg-body-" + agentItemKey(item))).FillWidth().MinWidth(0).Gap(8)
+	body := ui.Column(c.Key("msg-body-" + agentchat.ItemKey(item))).FillWidth().MinWidth(0).Gap(8)
 	body.Children(func() {
 		cursor := 0
 		for i, match := range standalone {
@@ -311,7 +312,7 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 			}
 			a.renderAgentCitationCard(c, agentCitationCardArgs{
 				t: t, p: p, tones: tones, tx: tx, blockID: blockID, pv: pv,
-				cit: match.Citation, key: fmt.Sprintf("%s-%d", agentItemKey(item), i),
+				cit: match.Citation, key: fmt.Sprintf("%s-%d", agentchat.ItemKey(item), i),
 			})
 			cursor = match.End
 		}

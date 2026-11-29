@@ -75,7 +75,7 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	a.switchBlockSession(blk, firstSess.ID)
 
 	sv := a.agent.ensureSessionView(firstSess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	now := time.Now()
 	var items []*agentRenderItem
 	for i := 0; i < numTurns; i++ {
@@ -110,9 +110,9 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 			},
 		)
 	}
-	sv.items = items
-	sv.latestTurnID = fmt.Sprintf("fps-t%d", numTurns-1)
-	sv.contentSeq++
+	sv.Items = items
+	sv.LatestTurnID = fmt.Sprintf("fps-t%d", numTurns-1)
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.creating.pinnedBottom = true
 	return a, firstProj, firstSess, blk, sv
@@ -412,8 +412,8 @@ func TestMobileChatTimelineVirtualizationAndTrackScroll(t *testing.T) {
 		t.Fatalf("expected initial chat timeline to be pinned to bottom")
 	}
 	// Verify offscreen user messages were measured during build so virtualization settles.
-	if len(sv.disclosures.userMsgMeasured) < 10 {
-		t.Fatalf("expected offscreen user messages to be measured, got %d", len(sv.disclosures.userMsgMeasured))
+	if len(sv.Disclosures.UserMsgMeasured) < 10 {
+		t.Fatalf("expected offscreen user messages to be measured, got %d", len(sv.Disclosures.UserMsgMeasured))
 	}
 	// Verify TrackScroll unpins on upward wheel/trackpad scroll and does not snap back.
 	startY := pv.scroll.Y

@@ -8,7 +8,7 @@ import (
 	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
-	"kong/internal/ui/kit" 
+	"kong/internal/ui/kit"
 	threaddetails "kong/internal/ui/threaddetails"
 	"math"
 	"strings"
@@ -49,7 +49,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
 			})
 		}
-		if sess.ID != "" && !sv.hydration.hydrated && !sv.hydration.attachInFlight && a.isInlineTestGateway() {
+		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.isInlineTestGateway() {
 			ownerSID, _ := splitServerEntityID(sess.ID)
 			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
 				SessionID: sess.ID,
@@ -60,9 +60,9 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		}
 		proj, _ := a.agentFindProject(sess.ProjectID)
 		hasMobileOutbox := len(a.outbox().EntriesForSession(sess.ID)) > 0
-		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.worktreeUI().SetupSnapshot(sess.ID) == nil {
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.worktreeUI().SetupSnapshot(sess.ID) == nil {
 			pv.scrollAnchor.lastSessionID = sess.ID
-			pv.scrollAnchor.lastContentSeq = sv.contentSeq
+			pv.scrollAnchor.lastContentSeq = sv.ContentSeq
 			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{t: t, p: p, tones: tones, m: m, tx: tx, blk: blk, pv: pv, proj: proj, sess: sess, hasSession: true, paneW: paneW})
 			return
 		}
@@ -117,9 +117,9 @@ func (a *app) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *agentPaneV
 
 func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
 	for _, seg := range turn {
-		if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
-			line := firstSingleLine(seg.userItem.Text)
-			if fb, ok := extensionsui.ParseExtensionEventMessage(seg.userItem.Text); ok {
+		if seg.UserItem != nil && !isInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
+			line := firstSingleLine(seg.UserItem.Text)
+			if fb, ok := extensionsui.ParseExtensionEventMessage(seg.UserItem.Text); ok {
 				line = firstSingleLine(fb.Summary)
 				if line == "" {
 					p := strings.TrimSpace(fb.Plugin)

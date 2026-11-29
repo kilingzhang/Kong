@@ -1,9 +1,9 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"image/png"
 	"kong/internal/agentproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"math"
 	"os"
 	"path/filepath"

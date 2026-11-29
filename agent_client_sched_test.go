@@ -85,16 +85,16 @@ func TestApplyAgentSwarmBoardDelta_ZeroLastSeqDoesNotAdvanceCursor(t *testing.T)
 		HasMore: true,
 	})
 	sv := a.agent.sessions["sess-1"]
-	if sv == nil || sv.schedUI.swarmBoard == nil {
+	if sv == nil || sv.swarmBoard == nil {
 		t.Fatal("expected swarmBoard view initialized")
 	}
-	if sv.schedUI.swarmBoard.LastSeq != 3 {
-		t.Fatalf("expected LastSeq preserved at 3, got %d", sv.schedUI.swarmBoard.LastSeq)
+	if sv.swarmBoard.LastSeq != 3 {
+		t.Fatalf("expected LastSeq preserved at 3, got %d", sv.swarmBoard.LastSeq)
 	}
-	if !sv.schedUI.swarmBoard.HasMore {
+	if !sv.swarmBoard.HasMore {
 		t.Fatal("expected HasMore=true propagated from trimmed delta")
 	}
-	if len(sv.schedUI.swarmBoard.Messages) != 2 {
-		t.Fatalf("expected existing 2 messages retained, got %d", len(sv.schedUI.swarmBoard.Messages))
+	if len(sv.swarmBoard.Messages) != 2 {
+		t.Fatalf("expected existing 2 messages retained, got %d", len(sv.swarmBoard.Messages))
 	}
 }

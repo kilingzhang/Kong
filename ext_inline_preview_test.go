@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"path/filepath"
 	"testing"
 
@@ -29,16 +30,16 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		PluginID: "artideck", Kind: "document", Slug: "current", Title: "Current review", ProjectRoot: root,
 	}}
 	sv := a.agent.ensureSessionView(blk.SessionID)
-	sv.artideckReviewItems = map[string]*agentRenderItem{"artboard/old": history, "document/current": latest}
+	sv.ArtideckReviewItems = map[string]*agentRenderItem{"artboard/old": history, "document/current": latest}
 	renderSession := true
 	autoOpen := true
 	tt := ui.NewTester(func(c *ui.Context) {
 		if !renderSession {
 			return
 		}
-		sv.latestArtideckReview = nil
+		sv.LatestArtideckReview = nil
 		if autoOpen {
-			sv.latestArtideckReview = latest
+			sv.LatestArtideckReview = latest
 		}
 		a.subsystems.extUI.ReconcileInlineArtideckChoice(blk.ID)
 		theme := c.Theme()
@@ -47,11 +48,11 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
 				Theme: theme, Palette: p, CardBorder: p.Border, Secondary: p.Muted,
-				Tx: tx, BlockID: blk.ID, ItemKey: agentItemKey(history), Card: history.ArtifactCard, StatusLabel: "Approved",
+				Tx: tx, BlockID: blk.ID, ItemKey: agentchat.ItemKey(history), Card: history.ArtifactCard, StatusLabel: "Approved",
 			})
 			a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
 				Theme: theme, Palette: p, CardBorder: p.Border, Secondary: p.Muted,
-				Tx: tx, BlockID: blk.ID, ItemKey: agentItemKey(latest), Card: latest.ArtifactCard, AutoOpen: autoOpen, StatusLabel: "Awaiting review",
+				Tx: tx, BlockID: blk.ID, ItemKey: agentchat.ItemKey(latest), Card: latest.ArtifactCard, AutoOpen: autoOpen, StatusLabel: "Awaiting review",
 			})
 		})
 	}, 460, 760)
@@ -262,7 +263,7 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	sv := a.agent.ensureSessionView(sessID)
 	artItem := &agentRenderItem{
 		ID:        "art-doc-1",
-		uiKey:     "art-doc-1",
+		UIKey:     "art-doc-1",
 		TurnID:    "t-0",
 		Kind:      agentproto.TurnItemKindExtensionArtifact,
 		Completed: true,
@@ -279,34 +280,34 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		},
 	}
 	items := []*agentRenderItem{
-		{ID: "u-0", uiKey: "u-0", TurnID: "t-0", Kind: "user", Text: "Draft the design doc.", Completed: true},
-		{ID: "a-0", uiKey: "a-0", TurnID: "t-0", Kind: "assistant", Text: "Created review document.", Completed: true},
+		{ID: "u-0", UIKey: "u-0", TurnID: "t-0", Kind: "user", Text: "Draft the design doc.", Completed: true},
+		{ID: "a-0", UIKey: "a-0", TurnID: "t-0", Kind: "assistant", Text: "Created review document.", Completed: true},
 		artItem,
 	}
 	for i := 1; i <= 5; i++ {
 		items = append(items,
 			&agentRenderItem{
-				ID: fmt.Sprintf("u-%d", i), uiKey: fmt.Sprintf("u-%d", i), TurnID: fmt.Sprintf("t-%d", i),
+				ID: fmt.Sprintf("u-%d", i), UIKey: fmt.Sprintf("u-%d", i), TurnID: fmt.Sprintf("t-%d", i),
 				Kind: "user", Text: fmt.Sprintf("Follow-up question %d with enough text to scroll past the inline Artideck card.", i), Completed: true,
 			},
 			&agentRenderItem{
-				ID: fmt.Sprintf("a-%d", i), uiKey: fmt.Sprintf("a-%d", i), TurnID: fmt.Sprintf("t-%d", i),
+				ID: fmt.Sprintf("a-%d", i), UIKey: fmt.Sprintf("a-%d", i), TurnID: fmt.Sprintf("t-%d", i),
 				Kind: "assistant", Text: fmt.Sprintf("Detailed response %d with multiple sentences explaining architecture, trade-offs, and http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX for review.", i), Completed: true,
 			},
 		)
 	}
 	// Active thinking turn at the bottom, matching the live streaming state.
 	items = append(items,
-		&agentRenderItem{ID: "u-live", uiKey: "u-live", TurnID: "t-live", Kind: "user", Text: "Apply feedback.", Completed: true},
-		&agentRenderItem{ID: "th-live", uiKey: "th-live", TurnID: "t-live", Kind: "thought", Text: "Working on updates...", Status: "running"},
+		&agentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "t-live", Kind: "user", Text: "Apply feedback.", Completed: true},
+		&agentRenderItem{ID: "th-live", UIKey: "th-live", TurnID: "t-live", Kind: "thought", Text: "Working on updates...", Status: "running"},
 	)
 	for _, it := range items {
-		sv.indexRenderItem(it)
+		sv.IndexRenderItem(it)
 	}
-	sv.items = items
-	sv.status = "running"
-	sv.activeTurnID = "t-live"
-	sv.contentSeq++
+	sv.Items = items
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-live"
+	sv.ContentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true
@@ -327,7 +328,7 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	tt.Frame()
 	frame1Y := pv.scroll.Y
 	tt.Frame()
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -354,18 +355,18 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 		tid := fmt.Sprintf("t-%d", i)
 		items = append(items,
 			&agentRenderItem{
-				ID: fmt.Sprintf("u-%d", i), uiKey: fmt.Sprintf("u-%d", i), TurnID: tid,
+				ID: fmt.Sprintf("u-%d", i), UIKey: fmt.Sprintf("u-%d", i), TurnID: tid,
 				Kind: "user", Text: fmt.Sprintf("Turn %d user prompt with context to ensure vertical overflow.", i), Completed: true,
 			},
 			&agentRenderItem{
-				ID: fmt.Sprintf("a-%d", i), uiKey: fmt.Sprintf("a-%d", i), TurnID: tid,
+				ID: fmt.Sprintf("a-%d", i), UIKey: fmt.Sprintf("a-%d", i), TurnID: tid,
 				Kind: "assistant", Text: fmt.Sprintf("Turn %d assistant reply with several lines of explanation so each turn has substantial height in the chat timeline.", i), Completed: true,
 			},
 		)
 		if i == 2 {
 			items = append(items, &agentRenderItem{
 				ID:        "art-doc-offscreen",
-				uiKey:     "art-doc-offscreen",
+				UIKey:     "art-doc-offscreen",
 				TurnID:    tid,
 				Kind:      agentproto.TurnItemKindExtensionArtifact,
 				Completed: true,
@@ -384,10 +385,10 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 		}
 	}
 	for _, it := range items {
-		sv.indexRenderItem(it)
+		sv.IndexRenderItem(it)
 	}
-	sv.items = items
-	sv.contentSeq++
+	sv.Items = items
+	sv.ContentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true

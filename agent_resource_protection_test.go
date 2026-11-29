@@ -94,8 +94,8 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "unsent draft"
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.interrupted = true
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
+	sv.Interrupted = true
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
@@ -121,8 +121,8 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 		t.Fatalf("Continue emitted an extra RPC: %+v", extra)
 	case <-time.After(150 * time.Millisecond):
 	}
-	if pv.draft != "unsent draft" || len(sv.schedUI.queuedTurns) != 1 || sv.schedUI.queuedTurns[0].ID != "held" || a.agent.localOptimistic != 0 {
-		t.Fatalf("Continue changed the draft, held queue, or optimistic turn state: draft=%q queue=%+v optimistic=%d", pv.draft, sv.schedUI.queuedTurns, a.agent.localOptimistic)
+	if pv.draft != "unsent draft" || len(sv.Sched.QueuedTurns) != 1 || sv.Sched.QueuedTurns[0].ID != "held" || a.agent.localOptimistic != 0 {
+		t.Fatalf("Continue changed the draft, held queue, or optimistic turn state: draft=%q queue=%+v optimistic=%d", pv.draft, sv.Sched.QueuedTurns, a.agent.localOptimistic)
 	}
 	t.Logf("clicked Continue: %s received %s for raw session %q; local host received no resume and neither host received a turn RPC; draft and held queue unchanged", want.host, want.method, want.sessionID)
 }

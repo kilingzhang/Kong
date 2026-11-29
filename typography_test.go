@@ -250,15 +250,15 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "User prompt paragraph spanning multiple words for height and line spacing measurement."},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1200, ThoughtSummary: "Reviewing typography"},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "sed -n '1,4p' sample.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "sample.go"}}, Output: "1: package demo\n2: func hello() {}"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: "Assistant response paragraph one.\n\nAssistant response paragraph two with `inlineCode` and a prose line long enough to wrap naturally in the pane.\n\n```go\nfunc scaled() {}\n```"},
 	}
-	sv.disclosures.expandedThoughts["t1"] = true
-	sv.disclosures.expandedTools["cmd1"] = true
-	sv.contentSeq++
+	sv.Disclosures.ExpandedThoughts["t1"] = true
+	sv.Disclosures.ExpandedTools["cmd1"] = true
+	sv.ContentSeq++
 
 	var mainZoom float32
 	var mainFont string
@@ -453,12 +453,12 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 		longBuf.WriteString("Line item checking auto-follow scroll physics under custom typography scaling.\n")
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Test scroll lock"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1200, ThoughtSummary: "Inspecting scroll", ThoughtText: "Longer thought trace text line 1\n\nLonger thought trace text line 2\n\nLonger thought trace text line 3"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: longBuf.String()},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
@@ -628,16 +628,16 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	for range 36 {
 		scrollLines.WriteString("长对话条目用于检查宽列布局下的滚动跟随。\n")
 	}
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "uw0", TurnID: "tw0", Kind: "user", Completed: true, Status: "completed", Text: "写到文件里"},
 		{ID: "cw1", TurnID: "tw0", Kind: "command", Completed: true, Status: "completed", DurationMs: 250, Command: "test ! -e late-night.txt", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "late-night.txt"}}, Output: "ok"},
 		{ID: "uw1", TurnID: "tw1", Kind: "user", Completed: true, Status: "completed", Text: "检查长句换行与宽列显示"},
 		{ID: "rw1", TurnID: "tw1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1100, ThoughtSummary: "检查文件", ThoughtText: "检查文件匹配内容"},
 		{ID: "aw1", TurnID: "tw1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: scrollLines.String() + "\n" + sampleLine},
 	}
-	sv.disclosures.expandedThoughts["tw0"] = true
-	sv.disclosures.expandedTools["cw1"] = true
-	sv.contentSeq++
+	sv.Disclosures.ExpandedThoughts["tw0"] = true
+	sv.Disclosures.ExpandedTools["cw1"] = true
+	sv.ContentSeq++
 
 	tt := testpreview.NewTester(t, a.view, 1600, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -867,7 +867,7 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 
 	sentAt := time.Date(2026, 11, 16, 14, 30, 0, 0, time.Local).UnixMilli()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: sentAt, Text: "随便思考点啥"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1000, ThoughtSummary: "思考设计问题"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1200, Text: "第一轮结论：“好设计不仅提供选择，也要承担取舍责任。”"},
@@ -878,7 +878,7 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 			Text: "捞到了。今天重点关注以下几条：\n\n1. **会议筹备就绪**：多边会期稳定推进，配合 `git status` 检查进展。[官方报道](https://example.com/news1)\n2. **系统运行正常**：第二条多行说明文字用于验证有序列表项间距与中文行高是否舒展。",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})

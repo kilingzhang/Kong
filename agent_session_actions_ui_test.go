@@ -304,8 +304,8 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		if turnID == "" {
 			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); {
 				pumpWithAdvance(h, a, tt, 10*time.Millisecond)
-				if sv.activeTurnID != "" {
-					turnID = sv.activeTurnID
+				if sv.ActiveTurnID != "" {
+					turnID = sv.ActiveTurnID
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
@@ -316,8 +316,8 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		}
 		settled := false
 		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-			if sv.activeTurnID != "" {
-				turnID = sv.activeTurnID
+			if sv.ActiveTurnID != "" {
+				turnID = sv.ActiveTurnID
 			}
 			completed := map[string]any{
 				"threadId": "thr-m2",
@@ -336,7 +336,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 					idle = true
 				}
 			}
-			if idle && sv.status == "idle" {
+			if idle && sv.Status == "idle" {
 				// A started notification can still be in flight; keep the session
 				// idle across a settle window before trusting it.
 				pumpWithAdvance(h, a, tt, 50*time.Millisecond)
@@ -347,7 +347,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 						idle = false
 					}
 				}
-				if idle && sv.status == "idle" {
+				if idle && sv.Status == "idle" {
 					settled = true
 					break
 				}
@@ -364,16 +364,16 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 
 	// Give session one real turn so timeline footer actions mount.
 	sentAt := time.Now().Add(-2 * time.Minute).UnixMilli()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "turn-m2-1", Kind: "user", Text: "Audit Batch 1 diff", Status: "completed", Completed: true, SentAtMs: sentAt},
 		{ID: "a-1", TurnID: "turn-m2-1", Kind: "assistant", Text: "Checked changes.", Status: "completed", Completed: true},
 	}
-	sv.disclosures.turnDurationMs["turn-m2-1"] = 95000
-	sv.status = "idle"
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["turn-m2-1"] = 95000
+	sv.Status = "idle"
+	sv.ContentSeq++
 	tt.Frame()
 
-	// 1. Stream turn/diff/updated -> sv.turnDiff updates, regular Agent Chat header shows the 3 T3 Code buttons (without "Diff"), and turn diff opens Split FilePreview in Diff mode.
+	// 1. Stream turn/diff/updated -> sv.TurnDiff updates, regular Agent Chat header shows the 3 T3 Code buttons (without "Diff"), and turn diff opens Split FilePreview in Diff mode.
 	diffText := "--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-oldLine\n+newLine\n"
 	h.tr.emitNotify(context.Background(), "turn/diff/updated", map[string]any{
 		"threadId": "thr-m2",
@@ -382,8 +382,8 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 
-	if sv.turnDiff != diffText {
-		t.Fatalf("expected sv.turnDiff=%q, got %q", diffText, sv.turnDiff)
+	if sv.TurnDiff != diffText {
+		t.Fatalf("expected sv.TurnDiff=%q, got %q", diffText, sv.TurnDiff)
 	}
 	_ = requireButtonByAccessOrText(t, tt, tx.WorkspaceToggleChangesTooltip())
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentHeaderDiffAction()); ok {
@@ -425,9 +425,9 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 
 	tt.Type("Keep CPU at zero when idle")
 	tt.Key(0, ui.KeyEnter)
-	waitGoalCond(func() bool { return sv.goal != nil && sv.goal.Objective == "Keep CPU at zero when idle" })
-	if sv.goal == nil || sv.goal.Objective != "Keep CPU at zero when idle" {
-		t.Fatalf("expected native /goal to set the thread goal, goal=%+v draft=%q status=%q err=%q", sv.goal, pv.draft, sv.status, sv.turnError)
+	waitGoalCond(func() bool { return sv.Goal != nil && sv.Goal.Objective == "Keep CPU at zero when idle" })
+	if sv.Goal == nil || sv.Goal.Objective != "Keep CPU at zero when idle" {
+		t.Fatalf("expected native /goal to set the thread goal, goal=%+v draft=%q status=%q err=%q", sv.Goal, pv.draft, sv.Status, sv.TurnError)
 	}
 	if _, ok := tt.Find("Keep CPU at zero when idle"); !ok {
 		t.Fatalf("expected goal line rendered at the end of the timeline, texts=%v", tt.Texts())
@@ -448,7 +448,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	tt.Frame()
 
 	// Complete the goal turn and clear it through the same native command path.
-	completeTurnAndSettle(sv.activeTurnID, 100)
+	completeTurnAndSettle(sv.ActiveTurnID, 100)
 	h.tr.emitNotify(context.Background(), "thread/goal/updated", map[string]any{
 		"threadId": "thr-m2",
 		"goal": map[string]any{
@@ -469,16 +469,16 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	resumeR := requireButtonByAccessOrText(t, tt, tx.AgentGoalResumeAction())
 	tt.ClickAt(resumeR.X+resumeR.W/2, resumeR.Y+resumeR.H/2)
 	waitGoalCond(func() bool {
-		return sv.goal != nil && agentproto.NormalizeThreadGoalStatus(sv.goal.Status) == "active"
+		return sv.Goal != nil && agentproto.NormalizeThreadGoalStatus(sv.Goal.Status) == "active"
 	})
-	if sv.goal == nil || agentproto.NormalizeThreadGoalStatus(sv.goal.Status) != "active" {
-		t.Fatalf("expected Resume to activate the goal, got %+v", sv.goal)
+	if sv.Goal == nil || agentproto.NormalizeThreadGoalStatus(sv.Goal.Status) != "active" {
+		t.Fatalf("expected Resume to activate the goal, got %+v", sv.Goal)
 	}
-	completeTurnAndSettle(sv.activeTurnID, 100)
+	completeTurnAndSettle(sv.ActiveTurnID, 100)
 	a.agentSubmitPrompt(blkID, "/goal clear", false)
-	waitGoalCond(func() bool { return sv.goal == nil })
-	if sv.goal != nil {
-		t.Fatalf("expected /goal clear to remove the native goal, got %+v", sv.goal)
+	waitGoalCond(func() bool { return sv.Goal == nil })
+	if sv.Goal != nil {
+		t.Fatalf("expected /goal clear to remove the native goal, got %+v", sv.Goal)
 	}
 
 	// A failed /goal set reports the provider error without inventing a goal.
@@ -486,17 +486,17 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	goalFail = true
 	mu.Unlock()
 	a.agentSubmitPrompt(blkID, "/goal Rejected objective", false)
-	waitGoalCond(func() bool { return strings.TrimSpace(sv.turnError) != "" })
+	waitGoalCond(func() bool { return strings.TrimSpace(sv.TurnError) != "" })
 	mu.Lock()
 	goalFail = false
 	mu.Unlock()
-	if sv.goal != nil {
-		t.Fatalf("expected the failed goal save to leave no goal, got %+v", sv.goal)
+	if sv.Goal != nil {
+		t.Fatalf("expected the failed goal save to leave no goal, got %+v", sv.Goal)
 	}
-	if strings.TrimSpace(sv.turnError) == "" {
+	if strings.TrimSpace(sv.TurnError) == "" {
 		t.Fatal("expected the failed goal save to report an error")
 	}
-	sv.turnError = ""
+	sv.TurnError = ""
 	pv.draft = ""
 	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 	tt.Frame()
@@ -595,13 +595,13 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	tt.Frame()
 	// Compaction started from /compact has no popover to report progress, so the
 	// same floating chip carries its running state.
-	sv.compacting = true
+	sv.Compacting = true
 	tt.Frame()
 	if !tt.HasText(tx.AgentCompactingAction()) {
 		t.Fatalf("expected the floating chip to show compaction progress, texts=%v", tt.Texts())
 	}
 	savePNG("compact-01-pending")
-	sv.compacting = false
+	sv.Compacting = false
 	tt.Frame()
 	forkBtnR := requireButtonByAccessOrText(t, tt, tx.AgentTurnForkAction())
 	tt.ClickAt(forkBtnR.X+forkBtnR.W/2, forkBtnR.Y+forkBtnR.H/2)
@@ -611,7 +611,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		mu.Lock()
 		fc := forkCount
 		mu.Unlock()
-		t.Fatalf("expected active pane to switch to forked session, still on %q (forkCount=%d turnError=%q forkBtnR=%+v sessions=%d)", blk.SessionID, fc, sv.turnError, forkBtnR, len(a.agent.index.Sessions))
+		t.Fatalf("expected active pane to switch to forked session, still on %q (forkCount=%d turnError=%q forkBtnR=%+v sessions=%d)", blk.SessionID, fc, sv.TurnError, forkBtnR, len(a.agent.index.Sessions))
 	}
 	if _, ok := tt.Find("Branched reply"); !ok {
 		t.Fatalf("expected forked session hydrated content, texts=%v", tt.Texts())
@@ -718,7 +718,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	if len(revs) != 1 || !strings.HasPrefix(revs[0].ThreadID, "thr-fork-") || revs[0].BeforeTurnID != "turn-m2-1" {
 		t.Fatalf("expected footer rollback to call thread/revert for thr-fork-* before turn-m2-1, got %+v", revs)
 	}
-	if curSV := a.agent.sessions[blk.SessionID]; curSV == nil || curSV.turnError != "" || len(curSV.items) != 0 {
+	if curSV := a.agent.sessions[blk.SessionID]; curSV == nil || curSV.TurnError != "" || len(curSV.Items) != 0 {
 		t.Fatalf("expected thread/revert to clear single-turn items without error, got %+v", curSV)
 	}
 	if pv := a.agent.ensurePaneView(blk.ID); pv == nil || pv.draft != "Branched prompt" {
@@ -763,13 +763,13 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	origSV := a.agent.sessions[sess.ID]
 	nonSchedItems := 0
 	if origSV != nil {
-		for _, it := range origSV.items {
+		for _, it := range origSV.Items {
 			if it != nil && it.Kind != "scheduler_event" {
 				nonSchedItems++
 			}
 		}
 	}
-	if origSV == nil || origSV.turnError != "" || nonSchedItems != 0 {
+	if origSV == nil || origSV.TurnError != "" || nonSchedItems != 0 {
 		t.Fatalf("expected /rollback via thread/revert to clear parent turn without -32600 error, got %+v", origSV)
 	}
 }
@@ -853,17 +853,17 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 		&agentRenderItem{ID: "unk-1", TurnID: "t-b1", Kind: "unknown_item", ToolName: "futureCard", Output: `{"v":2}`, Status: "completed", Completed: true},
 		&agentRenderItem{ID: "ans-b1", TurnID: "t-b1", Kind: "assistant", Text: "All 6+1 Batch 1 item kinds rendered in order.", Status: "completed", Completed: true},
 	)
-	sv.items = items
-	sv.warnings = []string{"Sandbox token warning"}
-	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
-	sv.goal = &agentproto.GoalState{Objective: "Maintain zero idle redraws"}
-	sv.status = "running"
-	sv.activeTurnID = "t-b1"
-	sv.contentSeq++
+	sv.Items = items
+	sv.Warnings = []string{"Sandbox token warning"}
+	sv.ModelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
+	sv.Goal = &agentproto.GoalState{Objective: "Maintain zero idle redraws"}
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-b1"
+	sv.ContentSeq++
 	tt.Frame()
 
 	// Verify banner texts and trace toggle expansion works independently without stealing TrackScroll.
-	for _, want := range []string{"Maintain zero idle redraws", "Sandbox token warning", tx.AgentModelReroutedFmt(sv.modelReroute)} {
+	for _, want := range []string{"Maintain zero idle redraws", "Sandbox token warning", tx.AgentModelReroutedFmt(sv.ModelReroute)} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("missing banner text %q in texts=%v", want, tt.Texts())
 		}
@@ -934,7 +934,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	}
 
 	// 2. Interactive DynamicToolCall approval card -> fill output & click Return output.
-	sv.status = "running"
+	sv.Status = "running"
 	respCh := make(chan agentsvc.MockJSONRPCResponse, 1)
 	go func() {
 		r, _ := emitM2ServerRequest(h.tr, "dyn-ui-app", "item/tool/call", map[string]any{
@@ -964,7 +964,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 		}
 	}
 	if !ok {
-		t.Fatalf("missing DynamicToolCall output input; reqs=%d texts=%v", len(sv.pendingRequests), tt.Texts())
+		t.Fatalf("missing DynamicToolCall output input; reqs=%d texts=%v", len(sv.PendingRequests), tt.Texts())
 	}
 	tt.ClickAt(outIn.X+14, outIn.Y+8)
 	tt.Type("token-ok")
@@ -996,7 +996,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	}
 	a.applyAgentIndex(h.svc.Index())
 	sv2 := a.agent.ensureSessionView(sess2.ID)
-	sv2.items = []*agentRenderItem{{ID: "u2", TurnID: "t2", Kind: "user", Text: "hi", Status: "completed", Completed: true}}
+	sv2.Items = []*agentRenderItem{{ID: "u2", TurnID: "t2", Kind: "user", Text: "hi", Status: "completed", Completed: true}}
 	h.tr.emitNotify(context.Background(), "thread/readState/changed", map[string]any{
 		"threadId":  started.ActiveNativeThreadID(),
 		"readState": map[string]any{"revision": "r3", "firstUnread": map[string]any{"type": "turn", "turnId": "t-b1"}},
@@ -1093,21 +1093,21 @@ func TestAgentBatch1RenderArtifacts(t *testing.T) {
 	_ = os.WriteFile(genImgPath, makeM2TestPNG(36, 24, color.RGBA{R: 224, G: 118, B: 68, A: 255}), 0o644)
 
 	a.applyAgentIndex(h.svc.Index())
-	sv.turnDiff = "--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n func main() {\n+\tlog.Println(\"ok\")\n }\n"
-	sv.goal = &agentproto.GoalState{Objective: "Wire 100% of codex-sdk-go Batch 1"}
-	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
-	sv.warnings = []string{"Guardian flagged unverified URL"}
-	sv.items = []*agentRenderItem{
+	sv.TurnDiff = "--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n func main() {\n+\tlog.Println(\"ok\")\n }\n"
+	sv.Goal = &agentproto.GoalState{Objective: "Wire 100% of codex-sdk-go Batch 1"}
+	sv.ModelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
+	sv.Warnings = []string{"Guardian flagged unverified URL"}
+	sv.Items = []*agentRenderItem{
 		{ID: "u-r", TurnID: "t-r", Kind: "user", Text: "Run code review & show diff", Status: "completed", Completed: true},
 		{ID: "rev-r", TurnID: "t-r", Kind: "review_entered", Text: "Analyzing uncommitted edits", Status: "completed", Completed: true},
 		{ID: "img-r", TurnID: "t-r", Kind: "image_gen", Query: genImgPath, Text: "Architectural diagram", Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: genImgPath, Name: "shot-img.png"}}, Status: "completed", Completed: true},
 		{ID: "a-r", TurnID: "t-r", Kind: "assistant", Text: "Review ready. Header Diff shows the full patch.", Status: "completed", Completed: true},
 	}
-	sv.disclosures.expandedTools["img-r"] = true
+	sv.Disclosures.ExpandedTools["img-r"] = true
 	a.agentOpenReviewPopover(pv, time.Now())
 
 	// Dark Glass EN (idle session)
-	sv.status = "idle"
+	sv.Status = "idle"
 	tt.SetDark(true)
 	a.prefs.Interface.Scheme = 2
 	a.material = 0
@@ -1116,7 +1116,7 @@ func TestAgentBatch1RenderArtifacts(t *testing.T) {
 
 	// Light Classic ZH-Hans + DynamicToolCall
 	pv.reqDeck.reviewPopoverOpen = false
-	sv.status = "running"
+	sv.Status = "running"
 	go func() {
 		_, _ = emitM2ServerRequest(h.tr, "dyn-shot", "item/tool/call", map[string]any{
 			"callId":    "call-shot",
@@ -1474,13 +1474,13 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	for time.Now().Before(deadline) {
 		drain()
 		tt.Frame()
-		if len(sv.items) >= 4 && tt.HasText("Turn 1 prompt") && tt.HasText("Turn 2 reply.") {
+		if len(sv.Items) >= 4 && tt.HasText("Turn 1 prompt") && tt.HasText("Turn 2 reply.") {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !tt.HasText("Turn 1 prompt") || !tt.HasText("Turn 2 reply.") {
-		t.Fatalf("timed out loading 2 turns; items=%d texts=%v", len(sv.items), tt.Texts())
+		t.Fatalf("timed out loading 2 turns; items=%d texts=%v", len(sv.Items), tt.Texts())
 	}
 
 	assertNotNewSessionPane := func(stage string) {
@@ -1496,7 +1496,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 			return
 		}
 		if _, onHero := tt.AccessByRole(ui.RoleHeading, tx.AgentEmptySessionReady()); onHero {
-			t.Fatalf("%s: unexpectedly jumped to New Session hero pane while rewinding active session (items=%d rewindInFlight=%d)", stage, len(sv.items), sv.rewindInFlight)
+			t.Fatalf("%s: unexpectedly jumped to New Session hero pane while rewinding active session (items=%d rewindInFlight=%d)", stage, len(sv.Items), sv.RewindInFlight)
 		}
 		comp, ok := tt.AccessByRole(ui.RoleTextField, tx.AgentComposerPlaceholder())
 		if !ok || comp.Bounds.Y < 520 {
@@ -1533,18 +1533,18 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 		drain()
 		tt.Frame()
 		assertNotNewSessionPane("rollback-turn-2")
-		if sv.rewindInFlight > 0 && len(sv.items) < 2 {
-			t.Fatalf("rollback-turn-2 cleared items mid-flight before HydrateResult arrived: len=%d", len(sv.items))
+		if sv.RewindInFlight > 0 && len(sv.Items) < 2 {
+			t.Fatalf("rollback-turn-2 cleared items mid-flight before HydrateResult arrived: len=%d", len(sv.Items))
 		}
-		if sv.rewindInFlight == 0 && len(sv.items) == 2 && pv.draft == "Turn 2 prompt" {
+		if sv.RewindInFlight == 0 && len(sv.Items) == 2 && pv.draft == "Turn 2 prompt" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	tt.Frame()
 	assertNotNewSessionPane("rollback-turn-2-settled")
-	if len(sv.items) != 2 || !tt.HasText("Turn 1 prompt") || !tt.HasText("Turn 1 reply.") || tt.HasText("Turn 2 reply.") || pv.draft != "Turn 2 prompt" {
-		t.Fatalf("unexpected state after turn-2 rollback: items=%d draft=%q texts=%v", len(sv.items), pv.draft, tt.Texts())
+	if len(sv.Items) != 2 || !tt.HasText("Turn 1 prompt") || !tt.HasText("Turn 1 reply.") || tt.HasText("Turn 2 reply.") || pv.draft != "Turn 2 prompt" {
+		t.Fatalf("unexpected state after turn-2 rollback: items=%d draft=%q texts=%v", len(sv.Items), pv.draft, tt.Texts())
 	}
 
 	// 2. Roll back Turn 1 -> remaining turns become 0, session must STILL stay on timeline pane (never jump to New Session hero).
@@ -1554,14 +1554,14 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 		drain()
 		tt.Frame()
 		assertNotNewSessionPane("rollback-turn-1")
-		if sv.rewindInFlight == 0 && len(sv.items) == 0 && pv.draft == "Turn 1 prompt" {
+		if sv.RewindInFlight == 0 && len(sv.Items) == 0 && pv.draft == "Turn 1 prompt" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	tt.Frame()
 	assertNotNewSessionPane("rollback-turn-1-settled")
-	if len(sv.items) != 0 || pv.draft != "Turn 1 prompt" {
-		t.Fatalf("unexpected state after turn-1 rollback: items=%d draft=%q", len(sv.items), pv.draft)
+	if len(sv.Items) != 0 || pv.draft != "Turn 1 prompt" {
+		t.Fatalf("unexpected state after turn-1 rollback: items=%d draft=%q", len(sv.Items), pv.draft)
 	}
 }

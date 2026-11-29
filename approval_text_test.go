@@ -32,9 +32,9 @@ func TestApprovalTextRenderCommandAndMiddleOmissionUI(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run build"}}
-	sv.pendingRequests = []agentproto.PendingRequest{{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run build"}}
+	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-cmd-hidden",
 		SessionID: sess.ID,
 		TurnID:    "t1",
@@ -42,7 +42,7 @@ func TestApprovalTextRenderCommandAndMiddleOmissionUI(t *testing.T) {
 		Command:   "printf 'ok\r\u202E' && echo 👨‍👩‍👧‍👦",
 		Cwd:       h.repoDir,
 	}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()

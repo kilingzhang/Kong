@@ -94,18 +94,18 @@ func diagAgentTurnStats(items []*agentRenderItem, turnID string) (count int, kin
 // diagCodexViewFields captures the common state of a session view.
 func diagAgentViewFields(sv *agentSessionView) map[string]any {
 	fields := map[string]any{
-		"status":      sv.status,
-		"items":       len(sv.items),
-		"item_kinds":  diagAgentItemKinds(sv.items),
-		"turn_count":  len(diagAgentTurnIDs(sv.items)),
-		"hydrated":    sv.hydration.hydrated,
-		"truncated":   sv.truncated,
-		"interrupted": sv.interrupted,
-		"active_turn": sv.activeTurnID,
-		"latest_turn": sv.latestTurnID,
+		"status":      sv.Status,
+		"items":       len(sv.Items),
+		"item_kinds":  diagAgentItemKinds(sv.Items),
+		"turn_count":  len(diagAgentTurnIDs(sv.Items)),
+		"hydrated":    sv.Hydration.Hydrated,
+		"truncated":   sv.Truncated,
+		"interrupted": sv.Interrupted,
+		"active_turn": sv.ActiveTurnID,
+		"latest_turn": sv.LatestTurnID,
 	}
 	answers, emptyAnswers := 0, 0
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
 			continue
 		}
@@ -116,9 +116,9 @@ func diagAgentViewFields(sv *agentSessionView) map[string]any {
 	}
 	fields["answers"] = answers
 	fields["empty_answers"] = emptyAnswers
-	if n := len(sv.items); n > 0 && sv.items[n-1] != nil {
-		fields["last_kind"] = sv.items[n-1].Kind
-		fields["last_status"] = sv.items[n-1].Status
+	if n := len(sv.Items); n > 0 && sv.Items[n-1] != nil {
+		fields["last_kind"] = sv.Items[n-1].Kind
+		fields["last_status"] = sv.Items[n-1].Status
 	}
 	return fields
 }
@@ -152,7 +152,7 @@ func (a *app) recordAgentHydrateDiag(res agentproto.HydrateResult, sv *agentSess
 	}
 	fields["backend_items"] = backendItems
 	fields["backend_item_kinds"] = backendKinds
-	shrink := beforeItems > 0 && len(sv.items) < beforeItems
+	shrink := beforeItems > 0 && len(sv.Items) < beforeItems
 	fields["shrink"] = shrink
 	a.shell().RecordDiag("session", "view_hydrated", fields)
 	if shrink {
@@ -170,7 +170,7 @@ func (a *app) recordAgentTurnCompletedDiag(sv *agentSessionView, ev agentproto.S
 	if sv == nil {
 		return
 	}
-	count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, lastStatus := diagAgentTurnStats(sv.items, ev.TurnID)
+	count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, lastStatus := diagAgentTurnStats(sv.Items, ev.TurnID)
 	fields := diagAgentViewFields(sv)
 	fields["session_id"] = ev.SessionID
 	fields["thread_id"] = ev.ThreadID
@@ -211,7 +211,7 @@ func (a *app) recordAgentAnswerItemDiag(sv *agentSessionView, ev agentproto.Sess
 		"phase":      ri.Phase,
 		"status":     ri.Status,
 		"text_len":   len(strings.TrimSpace(ri.Text)),
-		"view_items": len(sv.items),
+		"view_items": len(sv.Items),
 	}
 	a.shell().RecordDiag("session", "answer_item", fields)
 }
@@ -253,38 +253,38 @@ func (a *app) recordAgentTraceRenderDiag(args agentTraceDiagArgs) {
 	}
 	groupKinds := make([]string, 0, len(groups))
 	for _, g := range groups {
-		groupKinds = append(groupKinds, diagAgentGroupKindName(g.kind))
+		groupKinds = append(groupKinds, diagAgentGroupKindName(g.Kind))
 	}
 	answerLen := -1
 	answerStatus := ""
-	if seg.answerItem != nil {
-		answerLen = len(strings.TrimSpace(seg.answerItem.Text))
-		answerStatus = seg.answerItem.Status
+	if seg.AnswerItem != nil {
+		answerLen = len(strings.TrimSpace(seg.AnswerItem.Text))
+		answerStatus = seg.AnswerItem.Status
 	}
-	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d", running, len(seg.traceItems), len(groups), strings.Join(groupKinds, ","), seg.answerItem != nil, workedExpanded, answerLen)
-	if sv.diagTraceSig == nil {
-		sv.diagTraceSig = make(map[string]string)
+	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d", running, len(seg.TraceItems), len(groups), strings.Join(groupKinds, ","), seg.AnswerItem != nil, workedExpanded, answerLen)
+	if sv.DiagTraceSig == nil {
+		sv.DiagTraceSig = make(map[string]string)
 	}
-	if sv.diagTraceSig[traceKey] == sig {
+	if sv.DiagTraceSig[traceKey] == sig {
 		return
 	}
-	sv.diagTraceSig[traceKey] = sig
+	sv.DiagTraceSig[traceKey] = sig
 	fields := map[string]any{
 		"session_id":      sessionID,
 		"trace_key":       traceKey,
-		"turn_id":         seg.turnID,
+		"turn_id":         seg.TurnID,
 		"running":         running,
-		"trace_items":     len(seg.traceItems),
+		"trace_items":     len(seg.TraceItems),
 		"groups":          len(groups),
 		"group_kinds":     groupKinds,
-		"answer":          seg.answerItem != nil,
+		"answer":          seg.AnswerItem != nil,
 		"worked_expanded": workedExpanded,
-		"show_trace":      sum.show,
-		"has_expandable":  sum.hasExpandableSteps,
-		"trace_duration":  sum.traceDurMs,
-		"view_items":      len(sv.items),
+		"show_trace":      sum.Show,
+		"has_expandable":  sum.HasExpandableSteps,
+		"trace_duration":  sum.TraceDurMs,
+		"view_items":      len(sv.Items),
 	}
-	if seg.answerItem != nil {
+	if seg.AnswerItem != nil {
 		fields["answer_len"] = answerLen
 		fields["answer_status"] = answerStatus
 	}
@@ -300,15 +300,15 @@ func (a *app) recordAgentTurnSkippedDiag(sessionID string, sv *agentSessionView,
 	if sv == nil {
 		return
 	}
-	kinds := diagAgentItemKinds(seg.traceItems)
+	kinds := diagAgentItemKinds(seg.TraceItems)
 	fields := map[string]any{
 		"session_id":  sessionID,
 		"segment":     segIdx,
-		"turn_id":     seg.turnID,
-		"trace_items": len(seg.traceItems),
+		"turn_id":     seg.TurnID,
+		"trace_items": len(seg.TraceItems),
 		"item_kinds":  kinds,
-		"view_items":  len(sv.items),
-		"status":      sv.status,
+		"view_items":  len(sv.Items),
+		"status":      sv.Status,
 	}
 	a.shell().RecordDiag("render", "turn_skipped", fields)
 }
@@ -331,7 +331,7 @@ func diagAgentRunningToolEntries(sv *agentSessionView, now time.Time) []map[stri
 		return nil
 	}
 	var out []map[string]any
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Completed || !diagAgentRunningToolKind(it.Kind) {
 			continue
 		}
@@ -341,7 +341,7 @@ func diagAgentRunningToolEntries(sv *agentSessionView, now time.Time) []map[stri
 			"status":      it.Status,
 			"command_len": len(it.Command),
 		}
-		if at, ok := sv.diagStaleTools[it.ID]; ok {
+		if at, ok := sv.DiagStaleTools[it.ID]; ok {
 			entry["reported_ms"] = now.Sub(at).Milliseconds()
 		}
 		out = append(out, entry)
@@ -362,18 +362,18 @@ func (a *app) recordAgentRunningToolsDiag(sv *agentSessionView, ev agentproto.Se
 	if len(entries) == 0 {
 		return
 	}
-	if sv.diagStaleTools == nil {
-		sv.diagStaleTools = make(map[string]time.Time)
+	if sv.DiagStaleTools == nil {
+		sv.DiagStaleTools = make(map[string]time.Time)
 	}
 	for _, entry := range entries {
 		id, _ := entry["id"].(string)
 		if id == "" {
 			continue
 		}
-		if _, ok := sv.diagStaleTools[id]; ok {
+		if _, ok := sv.DiagStaleTools[id]; ok {
 			continue
 		}
-		sv.diagStaleTools[id] = now
+		sv.DiagStaleTools[id] = now
 		entry["first_report"] = true
 	}
 	a.shell().RecordDiag("session", "tools_running_on_model_step", map[string]any{
@@ -384,7 +384,7 @@ func (a *app) recordAgentRunningToolsDiag(sv *agentSessionView, ev agentproto.Se
 		"step_item_id":  ev.ItemID,
 		"running_count": len(entries),
 		"tools":         entries,
-		"view_items":    len(sv.items),
+		"view_items":    len(sv.Items),
 	})
 }
 
@@ -394,7 +394,7 @@ func diagAgentRunningToolCount(sv *agentSessionView) int {
 		return 0
 	}
 	n := 0
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && !it.Completed && diagAgentRunningToolKind(it.Kind) {
 			n++
 		}
@@ -417,7 +417,7 @@ func (a *app) recordAgentThoughtCompletedDiag(sv *agentSessionView, ev agentprot
 		"was_running": wasRunning,
 		"duration_ms": ri.DurationMs,
 		"text_len":    len(ri.ThoughtText) + len(ri.ThoughtSummary),
-		"view_items":  len(sv.items),
+		"view_items":  len(sv.Items),
 	})
 }
 
@@ -434,7 +434,7 @@ func (a *app) recordAgentItemRestartedDiag(sv *agentSessionView, ev agentproto.S
 		"turn_id":    ev.TurnID,
 		"item_id":    ri.ID,
 		"kind":       ri.Kind,
-		"view_items": len(sv.items),
+		"view_items": len(sv.Items),
 	})
 }
 
@@ -480,7 +480,7 @@ func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentproto.SessionEv
 		"turn_id":       ev.TurnID,
 		"item_id":       ev.ItemID,
 		"running_tools": diagAgentRunningToolCount(sv),
-		"view_items":    len(sv.items),
+		"view_items":    len(sv.Items),
 	})
 }
 
@@ -489,14 +489,14 @@ func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentproto.SessionEv
 // log entries; a small value means the completion was merely delayed, a large
 // one means the command ran on in the background.
 func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentproto.SessionEvent, ri *agentRenderItem) {
-	if !a.agentDiagEnabled() || sv == nil || ri == nil || len(sv.diagStaleTools) == 0 {
+	if !a.agentDiagEnabled() || sv == nil || ri == nil || len(sv.DiagStaleTools) == 0 {
 		return
 	}
-	at, ok := sv.diagStaleTools[ri.ID]
+	at, ok := sv.DiagStaleTools[ri.ID]
 	if !ok {
 		return
 	}
-	delete(sv.diagStaleTools, ri.ID)
+	delete(sv.DiagStaleTools, ri.ID)
 	a.shell().RecordDiag("session", "tool_completed_after_model_step", map[string]any{
 		"session_id":      ev.SessionID,
 		"thread_id":       ev.ThreadID,
@@ -505,24 +505,24 @@ func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentproto.Ses
 		"kind":            ri.Kind,
 		"previous_status": ri.Status,
 		"reported_ms":     time.Since(at).Milliseconds(),
-		"view_items":      len(sv.items),
+		"view_items":      len(sv.Items),
 	})
 }
 
 // recordCodexTurnEndLeftoversDiag records reported rows that still lacked a
 // completion when the turn ended, then clears the tracking map.
 func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentproto.SessionEvent) {
-	if !a.agentDiagEnabled() || sv == nil || len(sv.diagStaleTools) == 0 {
+	if !a.agentDiagEnabled() || sv == nil || len(sv.DiagStaleTools) == 0 {
 		return
 	}
 	now := time.Now()
-	entries := make([]map[string]any, 0, len(sv.diagStaleTools))
-	for id, at := range sv.diagStaleTools {
+	entries := make([]map[string]any, 0, len(sv.DiagStaleTools))
+	for id, at := range sv.DiagStaleTools {
 		entry := map[string]any{
 			"id":          id,
 			"reported_ms": now.Sub(at).Milliseconds(),
 		}
-		if it := sv.itemByID[id]; it != nil {
+		if it := sv.ItemByID[id]; it != nil {
 			entry["kind"] = it.Kind
 			entry["command_len"] = len(it.Command)
 			entry["background"] = agentItemBackgroundRunning(it)
@@ -532,10 +532,10 @@ func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentprot
 	// Keep tracking background commands of a normally completed turn: their
 	// completion arrives after the turn and should still be logged. Everything
 	// else is about to settle.
-	for id := range sv.diagStaleTools {
-		it := sv.itemByID[id]
+	for id := range sv.DiagStaleTools {
+		it := sv.ItemByID[id]
 		if ev.Status != "completed" || it == nil || !agentItemBackgroundRunning(it) {
-			delete(sv.diagStaleTools, id)
+			delete(sv.DiagStaleTools, id)
 		}
 	}
 	a.shell().RecordDiag("session", "tools_unsettled_at_turn_end", map[string]any{
@@ -544,7 +544,7 @@ func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentprot
 		"turn_id":     ev.TurnID,
 		"turn_status": ev.Status,
 		"leftovers":   entries,
-		"view_items":  len(sv.items),
+		"view_items":  len(sv.Items),
 	})
 }
 
@@ -642,29 +642,29 @@ func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary,
 		LastError:       shellui.RedactDiagnosticPaths(s.LastError, home, projRoots),
 	}
 	if sv := a.agent.sessions[s.ID]; sv != nil {
-		sum.Hydrated = sv.hydration.hydrated
-		sum.Truncated = sv.truncated
-		sum.Interrupted = sv.interrupted
-		sum.ItemCount = len(sv.items)
-		sum.PendingRequests = len(sv.pendingRequests)
-		sum.WarningCount = len(sv.warnings)
-		if sum.LastError == "" && sv.turnError != "" {
-			sum.LastError = shellui.RedactDiagnosticPaths(sv.turnError, home, projRoots)
+		sum.Hydrated = sv.Hydration.Hydrated
+		sum.Truncated = sv.Truncated
+		sum.Interrupted = sv.Interrupted
+		sum.ItemCount = len(sv.Items)
+		sum.PendingRequests = len(sv.PendingRequests)
+		sum.WarningCount = len(sv.Warnings)
+		if sum.LastError == "" && sv.TurnError != "" {
+			sum.LastError = shellui.RedactDiagnosticPaths(sv.TurnError, home, projRoots)
 		}
-		if sv.hydration.retryNotice != "" {
-			sum.RetryNotice = shellui.RedactDiagnosticPaths(sv.hydration.retryNotice, home, projRoots)
+		if sv.Hydration.RetryNotice != "" {
+			sum.RetryNotice = shellui.RedactDiagnosticPaths(sv.Hydration.RetryNotice, home, projRoots)
 		}
-		if len(sv.items) > 0 {
-			sum.ItemKindCounts = diagAgentItemKinds(sv.items)
-			if last := sv.items[len(sv.items)-1]; last != nil {
+		if len(sv.Items) > 0 {
+			sum.ItemKindCounts = diagAgentItemKinds(sv.Items)
+			if last := sv.Items[len(sv.Items)-1]; last != nil {
 				sum.LastItemKind = last.Kind
 				sum.LastItemStatus = last.Status
 			}
-			sum.ActiveTurnID = sv.activeTurnID
-			sum.LatestTurnID = sv.latestTurnID
-			turnIDs := diagAgentTurnIDs(sv.items)
+			sum.ActiveTurnID = sv.ActiveTurnID
+			sum.LatestTurnID = sv.LatestTurnID
+			turnIDs := diagAgentTurnIDs(sv.Items)
 			sum.TurnCount = len(turnIDs)
-			for _, it := range sv.items {
+			for _, it := range sv.Items {
 				if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
 					continue
 				}
@@ -673,9 +673,9 @@ func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary,
 					sum.EmptyAnswer++
 				}
 			}
-			tailStart := max(0, len(sv.items)-12)
-			tail := make([]string, 0, len(sv.items)-tailStart)
-			for _, it := range sv.items[tailStart:] {
+			tailStart := max(0, len(sv.Items)-12)
+			tail := make([]string, 0, len(sv.Items)-tailStart)
+			for _, it := range sv.Items[tailStart:] {
 				if it != nil {
 					tail = append(tail, fmt.Sprintf("%s/%s", it.Kind, it.Status))
 				}
@@ -685,7 +685,7 @@ func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary,
 				turnIDs = turnIDs[len(turnIDs)-8:]
 			}
 			for _, id := range turnIDs {
-				count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.items, id)
+				count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.Items, id)
 				ts := shellui.DiagnosticTurnSummary{
 					TurnID:         id,
 					Items:          count,
@@ -693,7 +693,7 @@ func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary,
 					HasAnswer:      hasAnswer,
 					EmptyAnswers:   emptyAnswers,
 					LastItemKind:   lastKind,
-					DurationMs:     sv.disclosures.turnDurationMs[id],
+					DurationMs:     sv.Disclosures.TurnDurationMs[id],
 				}
 				if hasAnswer {
 					ts.AnswerLen = answerLen

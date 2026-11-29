@@ -112,7 +112,7 @@ func (h *settingsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel u
 	})
 }
 
-func (h *settingsHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
+func (h *settingsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *settingsHost) InvalidateSettingsWindow() {
 	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
 		h.a.winLifecycle.settingsWin.Invalidate()
@@ -135,7 +135,9 @@ func (h *settingsHost) ShowMainWindow() {
 		h.a.win.Focus()
 	}
 }
-func (h *settingsHost) QueueToast(kind, title, body string) { h.a.shell().QueueToast(kind, title, body) }
+func (h *settingsHost) QueueToast(kind, title, body string) {
+	h.a.shell().QueueToast(kind, title, body)
+}
 func (h *settingsHost) OpenExternalURL(url string) {
 	if h.a.winLifecycle.runtimeReady && url != "" {
 		go func() { _ = mygo.Shell.OpenExternal(url) }()
@@ -455,20 +457,20 @@ func (h *settingsHost) RenderModelEffortPopover(c *ui.Context, anchor ui.Element
 	tones := a.agentChatTones(t, p)
 	tx := a.tx(c)
 	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
-		keyID:                       opts.KeyID,
-		attachFrom:                  opts.AttachFrom,
-		attachTo:                    opts.AttachTo,
-		serverID:                    opts.ServerID,
-		engine:                      opts.Engine,
-		canSwitchEngine:             opts.CanSwitchEngine,
-		model:                       opts.Model,
-		shownEffort:                 opts.ShownEffort,
-		fastMode:                    opts.FastMode,
-		contextWindow:               opts.ContextWindow,
-		alwaysThinking:              opts.AlwaysThinking,
-		ultracode:                   opts.Ultracode,
-		providerInstanceID:          opts.ProviderInstanceID,
-		hasOverride:                 opts.HasOverride,
+		keyID:              opts.KeyID,
+		attachFrom:         opts.AttachFrom,
+		attachTo:           opts.AttachTo,
+		serverID:           opts.ServerID,
+		engine:             opts.Engine,
+		canSwitchEngine:    opts.CanSwitchEngine,
+		model:              opts.Model,
+		shownEffort:        opts.ShownEffort,
+		fastMode:           opts.FastMode,
+		contextWindow:      opts.ContextWindow,
+		alwaysThinking:     opts.AlwaysThinking,
+		ultracode:          opts.Ultracode,
+		providerInstanceID: opts.ProviderInstanceID,
+		hasOverride:        opts.HasOverride,
 		state: modelEffortPickerState{
 			open:           opts.State.Open,
 			listOpen:       opts.State.ListOpen,

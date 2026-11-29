@@ -1,7 +1,6 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
@@ -11,6 +10,7 @@ import (
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"path/filepath"
 	"runtime"
 	"sync"

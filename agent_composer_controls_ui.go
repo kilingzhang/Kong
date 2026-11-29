@@ -283,9 +283,9 @@ func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx
 		pv.compFocus.composerHandle.Focus(c)
 		a.invalidateAllWindows()
 	})
-	if touchSug && sv != nil && sv.promptSuggestion != nil && blk != nil && blk.SessionID != "" {
+	if touchSug && sv != nil && sv.PromptSuggestion != nil && blk != nil && blk.SessionID != "" {
 		sessID := blk.SessionID
-		turnID := sv.promptSuggestion.TurnID
+		turnID := sv.PromptSuggestion.TurnID
 		dismissBtn := ui.ButtonBase(c.Key("composer-dismiss-suggestion-"+blk.ID)).
 			Size(pillH, pillH).Radius(pillH/2).Center().Shrink(0).
 			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
@@ -342,7 +342,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 	btnLabel := tx.AgentSend()
 	btnTooltip := tx.AgentSend() + agentComposerSubmitHint(c)
 	if showContinue {
-		btnEnabled = (resourcePaused || !blockedByProvider) && !pv.creating.creatingSession && (sv == nil || (!sv.hydration.hydrating && sv.rewindInFlight == 0 && len(sv.schedUI.queueOpInFlight) == 0))
+		btnEnabled = (resourcePaused || !blockedByProvider) && !pv.creating.creatingSession && (sv == nil || (!sv.Hydration.Hydrating && sv.RewindInFlight == 0 && len(sv.Sched.QueueOpInFlight) == 0))
 		btnLabel = tx.AgentContinue()
 		if resourcePaused {
 			btnTooltip = tx.ResourceLimitResume()
@@ -480,7 +480,7 @@ func (a *app) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderC
 			var baseMinH float32
 			var maxLines int
 			switch {
-			case fc.vpFlags.shortKB && ((fc.sv != nil && len(fc.sv.schedUI.queuedTurns) > 0) || fc.hasPendingReq):
+			case fc.vpFlags.shortKB && ((fc.sv != nil && len(fc.sv.Sched.QueuedTurns) > 0) || fc.hasPendingReq):
 				baseMinH, maxLines = 22, 1
 			case fc.vpFlags.shortKB || (a.viewport.KeyboardOpen && fc.availAboveKB < 220):
 				baseMinH, maxLines = 24, 2
@@ -638,8 +638,8 @@ func (a *app) handleComposerTextKey(
 			}
 			return true
 		}
-		if k.Mods == 0 && !fc.running && fc.offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.promptSuggestion != nil {
-			a.agentDismissPromptSuggestion(blk.SessionID, sv.promptSuggestion.TurnID)
+		if k.Mods == 0 && !fc.running && fc.offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.PromptSuggestion != nil {
+			a.agentDismissPromptSuggestion(blk.SessionID, sv.PromptSuggestion.TurnID)
 			k.SetText("")
 			return true
 		}
@@ -714,7 +714,7 @@ func (a *app) handleComposerTextKey(
 			return true
 		}
 		if !hasContent {
-			if !fc.isDraft && sv != nil && len(sv.schedUI.queuedTurns) > 0 {
+			if !fc.isDraft && sv != nil && len(sv.Sched.QueuedTurns) > 0 {
 				a.agentSteerFirstQueuedTurn(blk.ID)
 			}
 			return true

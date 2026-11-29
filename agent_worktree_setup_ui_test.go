@@ -1,9 +1,9 @@
 package main
 
 import (
-	worktreeui "kong/internal/ui/chat/worktree"
 	"fmt"
 	"kong/internal/agentproto"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"testing"
 
 	"github.com/egoist/mygo/ui"

@@ -1199,7 +1199,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		}
 
 		sv := a.agent.ensureSessionView(sess.ID)
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID:     "u-mm-render-1",
 			TurnID: "turn-mm-render-1",
 			Kind:   "user",

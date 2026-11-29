@@ -41,7 +41,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	// StreamHaptics suppresses further ticks.
 	a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.StreamHaptics = true
-	sv.status = "running"
+	sv.Status = "running"
 	streamItem := &agentRenderItem{
 		ID:        "a-stream",
 		TurnID:    "t-stream",
@@ -50,8 +50,8 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 		Completed: false,
 		Text:      "Already streamed prefix ",
 	}
-	sv.items = append(sv.items, streamItem)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, streamItem)
+	sv.ContentSeq++
 
 	ticks := 0
 	a.agent.mediaModals.streamHaptics.testHook = func() { ticks++ }
@@ -66,7 +66,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 
 	// Delta #1 immediately fires the first tick.
 	streamItem.Text += "token1 "
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
 	if ticks != 1 {
@@ -75,7 +75,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 
 	// Delta #2 within 100ms is throttled (<320ms).
 	streamItem.Text += "token2 "
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
 	if ticks != 1 {
@@ -84,7 +84,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 
 	// Delta #3 after >=320ms fires tick #2.
 	streamItem.Text += "token3 "
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	if ticks != 2 {
@@ -94,7 +94,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	// Disabling StreamHaptics suppresses ticks completely.
 	a.prefs.Interface.StreamHaptics = false
 	streamItem.Text += "token4 "
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	if ticks != 2 {
@@ -111,10 +111,10 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	// Build a long transcript containing a historical turn with a collapsible
 	// thought/tool trace in the middle so toggling it while scrolled up exercises
 	// anchor preservation without interfering with TrackScroll.
-	sv.items = nil
+	sv.Items = nil
 	for i := 0; i < 10; i++ {
 		turnID := fmt.Sprintf("turn-%d", i)
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID:        fmt.Sprintf("u-%d", i),
 			TurnID:    turnID,
 			Kind:      "user",
@@ -123,7 +123,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 			Text:      fmt.Sprintf("Prompt %d: %s", i, strings.Repeat("review layout behavior ", 4)),
 		})
 		if i == 4 {
-			sv.items = append(sv.items, &agentRenderItem{
+			sv.Items = append(sv.Items, &agentRenderItem{
 				ID:             "thought-mid",
 				TurnID:         turnID,
 				Kind:           "thought",
@@ -134,7 +134,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 				ThoughtText:    strings.Repeat("Detailed reasoning line verifying scroll anchor stability.\n", 18),
 			})
 		}
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID:        fmt.Sprintf("a-%d", i),
 			TurnID:    turnID,
 			Kind:      "assistant",
@@ -143,7 +143,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 			Text:      fmt.Sprintf("Answer %d:\n%s", i, strings.Repeat("Steady viewport reading line.\n", 6)),
 		})
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}

@@ -40,9 +40,9 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "turn-live"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-live"
 
 	// Populate >8 completed historical turns containing wide Markdown tables so
 	// offscreen virtualization activates and cold-remounting them would trigger
@@ -128,10 +128,10 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 		},
 	)
 	for _, it := range items {
-		sv.indexRenderItem(it)
+		sv.IndexRenderItem(it)
 	}
-	sv.items = items
-	sv.contentSeq++
+	sv.Items = items
+	sv.ContentSeq++
 
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true
@@ -221,12 +221,12 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("agent_ui.go:%d: matching line %02d for tool card expand animation check", i*10, i))
 	}
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{
 			ID:        "u1",
 			TurnID:    "t1",
@@ -258,7 +258,7 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 			Text:      "Search completed cleanly.",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	for i := 0; i < 4; i++ {
 		tt.Advance(16 * time.Millisecond)
@@ -360,16 +360,16 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run task"},
 	}
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 		{ID: "q1", Prompt: "Queued follow-up 1 verifying smooth collapse with zero final-frame flash."},
 		{ID: "q2", Prompt: "Queued follow-up 2 verifying smooth collapse with zero final-frame flash."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	for i := 0; i < 20; i++ {
 		tt.Advance(16 * time.Millisecond)
@@ -383,8 +383,8 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 
 	// Clear the queue to trigger the collapse animation and verify no final-frame
 	// full-height bounce occurs when prog reaches <= 0.005.
-	sv.schedUI.queuedTurns = nil
-	sv.contentSeq++
+	sv.Sched.QueuedTurns = nil
+	sv.ContentSeq++
 	prevDeckTop := openTopY
 	for frame := 1; frame <= 36; frame++ {
 		tt.Advance(16 * time.Millisecond)
@@ -480,13 +480,13 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 	tx := a.msg()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-tail"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-tail"
 
 	exitOne := int32(1)
 	nowMs := tt.Now().UnixMilli()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t-tail", Kind: "user", Completed: true, Status: "completed", SentAtMs: nowMs - 5000, Text: "Inspect files"},
 		{
 			ID: "cmd1", TurnID: "t-tail", Kind: "command", Completed: true, Status: "completed", DurationMs: 500,
@@ -495,12 +495,12 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 		{ID: "cmd2", TurnID: "t-tail", Kind: "command", Completed: true, Status: "failed", DurationMs: 200, Command: "false", ExitCode: &exitOne},
 		{ID: "th-tail", TurnID: "t-tail", Kind: "thought", Completed: false, Status: "running", StartedAtMs: nowMs, ThoughtSummary: "Quick tail check"},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
-	wantSummary := agentToolGroupSummary(tx, h.repoDir, sv.items[1:3])
+	wantSummary := agentToolGroupSummary(tx, h.repoDir, sv.Items[1:3])
 	wantExitBadge := tx.AgentToolExitCode("1")
 
 	tt.Frame()
@@ -524,9 +524,9 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 		t.Fatalf("did not expect stale tool failure badge %q while showing %q, texts=%v", wantExitBadge, wantThinking1s, tt.Texts())
 	}
 
-	sv.items[3].Completed = true
-	sv.items[3].Status = "completed"
-	sv.contentSeq++
+	sv.Items[3].Completed = true
+	sv.Items[3].Status = "completed"
+	sv.ContentSeq++
 	tt.Frame()
 	if !tt.HasText(wantSummary) || !tt.HasText(wantExitBadge) {
 		t.Fatalf("expected restored tool summary %q and badge %q after thought completes, texts=%v", wantSummary, wantExitBadge, tt.Texts())
@@ -570,10 +570,10 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "turn-1"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run two schema workers"},
 		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "echo prep", StartedAtMs: nowMs - 9500, CompletedAtMs: nowMs - 9100},
 		{
@@ -592,10 +592,10 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 			}},
 		},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 760)
@@ -663,9 +663,9 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-live"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-live"
 	var items []*agentRenderItem
 	for i := range 18 {
 		tid := fmt.Sprintf("t-hist-%02d", i)
@@ -678,11 +678,11 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 		&agentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Live prompt"},
 		&agentRenderItem{ID: "cmd-live", TurnID: "t-live", Kind: "command", Completed: false, Status: "running", Command: "echo running"},
 	)
-	sv.items = items
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.Items = items
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	tt := newTester(t, a)
 	tt.SetSize(960, 640)
@@ -697,7 +697,7 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 	}
 
 	for step := range 3 {
-		sv.contentSeq++
+		sv.ContentSeq++
 		tt.Frame()
 		if pv.scrollAnchor.scrollMoving {
 			t.Fatalf("step %d: unchanged-height contentSeq update pulsed scrollMoving (scrollY=%.1f lastRendered=%.1f maxY=%.1f)",
@@ -732,12 +732,12 @@ func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-cmp"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-cmp"
 
 	t0 := tt.Now()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t-cmp", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.Add(-90 * time.Second).UnixMilli(), Text: "Long multi-stage turn"},
 		{ID: "th0", TurnID: "t-cmp", Kind: "thought", Completed: true, Status: "completed", DurationMs: 5000, ThoughtSummary: "Before compaction thinking"},
 		{ID: "cmd0", TurnID: "t-cmp", Kind: "command", Completed: true, Status: "completed", DurationMs: 10000, Command: "echo pre-compact"},
@@ -747,10 +747,10 @@ func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
 		{ID: "cm-post-2", TurnID: "t-cmp", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", SentAtMs: t0.Add(-10 * time.Second).UnixMilli(), Text: "Post-compaction update 2."},
 		{ID: "cmd1", TurnID: "t-cmp", Kind: "command", Completed: false, Status: "running", StartedAtMs: t0.UnixMilli(), Command: "echo post-compact"},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	tt.Frame()
 	wantSettled := a.msg().AgentWorkedFor("15s")

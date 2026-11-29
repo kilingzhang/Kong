@@ -30,7 +30,7 @@ func (a *app) observeMobileStreamHaptics(c *ui.Context, sessID string, sv *agent
 		st.lastTextLen = 0
 		return
 	}
-	streaming := sv.status == "running"
+	streaming := sv.Status == "running"
 	if !streaming {
 		if sess, ok := a.agentFindSession(sessID); ok && sess.Status == "running" {
 			streaming = true
@@ -75,7 +75,7 @@ func mobileStreamingVisibleTextLen(sv *agentSessionView) int {
 		return 0
 	}
 	total := 0
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil {
 			continue
 		}

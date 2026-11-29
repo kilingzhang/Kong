@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -19,8 +20,8 @@ type agentReconcileTurnCtx struct {
 
 func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agentproto.TurnItem) (int, *agentRenderItem) {
 	if ti.ID != "" {
-		if existing := sv.lookupRenderItem(turnID, ti.ID); existing != nil {
-			for idx, it := range sv.items {
+		if existing := sv.LookupRenderItem(turnID, ti.ID); existing != nil {
+			for idx, it := range sv.Items {
 				if it == existing {
 					return idx, existing
 				}
@@ -31,24 +32,24 @@ func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agent
 		return -1, nil
 	}
 	tiTrim := strings.TrimSpace(ti.Text)
-	for idx, it := range sv.items {
+	for idx, it := range sv.Items {
 		if it == nil || it.Kind != "user" {
 			continue
 		}
-		if it.TurnID != turnID && !(it.optimistic && it.TurnID == "") {
+		if it.TurnID != turnID && !(it.Optimistic && it.TurnID == "") {
 			continue
 		}
-		if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.optimistic && ti.Phase == "") {
+		if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.Optimistic && ti.Phase == "") {
 			continue
 		}
-		if it.optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
-			if it.optimistic && ti.ID != "" && sv.lookupRenderItem(turnID, ti.ID) == nil {
-				_ = agentItemKey(it)
-				sv.unindexRenderItemID(it.TurnID, it.ID)
+		if it.Optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
+			if it.Optimistic && ti.ID != "" && sv.LookupRenderItem(turnID, ti.ID) == nil {
+				_ = agentchat.ItemKey(it)
+				sv.UnindexRenderItemID(it.TurnID, it.ID)
 				it.ID = ti.ID
 				it.TurnID = turnID
-				it.optimistic = false
-				sv.indexRenderItem(it)
+				it.Optimistic = false
+				sv.IndexRenderItem(it)
 			}
 			return idx, it
 		}
@@ -59,7 +60,7 @@ func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agent
 func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.SessionEvent, ti agentproto.TurnItem, existing *agentRenderItem) {
 	if existing.TurnID == "" {
 		existing.TurnID = ev.TurnID
-		sv.indexRenderItem(existing)
+		sv.IndexRenderItem(existing)
 	}
 	if existing.Phase == "" && ti.Phase != "" {
 		existing.Phase = ti.Phase
@@ -129,12 +130,12 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.Session
 	if existing.DurationMs <= 0 && ti.DurationMs > 0 {
 		existing.DurationMs = ti.DurationMs
 	}
-	if existing.detailMeta.CompactedFromTokens <= 0 && ti.CompactedFromTokens > 0 {
-		existing.detailMeta.CompactedFromTokens = ti.CompactedFromTokens
+	if existing.DetailMeta.CompactedFromTokens <= 0 && ti.CompactedFromTokens > 0 {
+		existing.DetailMeta.CompactedFromTokens = ti.CompactedFromTokens
 	}
 	if existing.Status != "failed" && existing.Status != "interrupted" &&
-		existing.detailMeta.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
-		existing.detailMeta.CompactedToTokens = ti.CompactedToTokens
+		existing.DetailMeta.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
+		existing.DetailMeta.CompactedToTokens = ti.CompactedToTokens
 	}
 	if ti.Status == "failed" || ti.Status == "interrupted" || ti.Status == "completed" {
 		if ti.Status == "failed" || ti.Status == "interrupted" {
@@ -146,8 +147,8 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.Session
 		}
 		existing.Completed = true
 		existing.Background = false
-		if len(sv.diagStaleTools) > 0 {
-			delete(sv.diagStaleTools, existing.ID)
+		if len(sv.DiagStaleTools) > 0 {
+			delete(sv.DiagStaleTools, existing.ID)
 		}
 	}
 	if ti.Kind == "subagent" {
@@ -169,16 +170,16 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.Session
 		}
 	}
 	if len(existing.Attachments) == 0 && len(ti.Attachments) > 0 {
-		existing.Attachments = cloneAgentStrings(ti.Attachments)
+		existing.Attachments = agentchat.CloneStrings(ti.Attachments)
 	}
 	if len(existing.Media) == 0 && len(ti.Media) > 0 {
-		existing.Media = cloneAgentMedia(ti.Media)
+		existing.Media = agentchat.CloneMedia(ti.Media)
 	}
 	if len(existing.Skills) == 0 && len(ti.Skills) > 0 {
-		existing.Skills = cloneAgentSkills(ti.Skills)
+		existing.Skills = agentchat.CloneSkills(ti.Skills)
 	}
 	if len(existing.Mentions) == 0 && len(ti.Mentions) > 0 {
-		existing.Mentions = cloneAgentMentions(ti.Mentions)
+		existing.Mentions = agentchat.CloneMentions(ti.Mentions)
 	}
 	if existing.Citations == nil && ti.Citations != nil {
 		existing.Citations = cloneAgentCitations(ti.Citations)
@@ -216,7 +217,7 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 	}
 	if insIdx < 0 {
 		afterTurnIdx := -1
-		for idx, it := range sv.items {
+		for idx, it := range sv.Items {
 			if it != nil && it.TurnID == rc.ev.TurnID {
 				afterTurnIdx = idx + 1
 			}
@@ -224,11 +225,11 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		if afterTurnIdx >= 0 {
 			insIdx = max(rc.minInsertIdx, afterTurnIdx)
 		} else {
-			insIdx = max(rc.minInsertIdx, len(sv.items))
+			insIdx = max(rc.minInsertIdx, len(sv.Items))
 		}
 	}
-	if insIdx > len(sv.items) {
-		insIdx = len(sv.items)
+	if insIdx > len(sv.Items) {
+		insIdx = len(sv.Items)
 	}
 
 	var exitCode *int32
@@ -306,17 +307,17 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		DurationMs:         ti.DurationMs,
 		SentAtMs:           sentAtMs,
 		Completed:          status != "running" && !(ti.Kind == "subagent" && agentproto.IsSubagentActiveStatus(status)),
-		Attachments:        cloneAgentStrings(ti.Attachments),
-		Media:              cloneAgentMedia(ti.Media),
-		Skills:             cloneAgentSkills(ti.Skills),
-		Mentions:           cloneAgentMentions(ti.Mentions),
+		Attachments:        agentchat.CloneStrings(ti.Attachments),
+		Media:              agentchat.CloneMedia(ti.Media),
+		Skills:             agentchat.CloneSkills(ti.Skills),
+		Mentions:           agentchat.CloneMentions(ti.Mentions),
 		Citations:          cloneAgentCitations(ti.Citations),
 		Subagents:          cloneAgentSubagents(ti.Subagents),
 		ApprovalOutcome:    ti.ApprovalOutcome,
 		HandlerAttribution: ti.HandlerAttribution,
 		AnsweredInput:      cloneAgentAnsweredInputRecord(ti.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(ti.ExtensionOverlays),
-		detailMeta: agentRenderDetailMeta{
+		DetailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: ti.CompactedFromTokens,
 			CompactedToTokens:   ti.CompactedToTokens,
 			ScheduledTaskID:     ti.ScheduledTaskID,
@@ -328,8 +329,8 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		noteAgentClientCompactionCompleted(sv, ri)
 	}
 	applyPendingItemApproval(sv, ri)
-	sv.items = slices.Insert(sv.items, insIdx, ri)
-	sv.indexRenderItem(ri)
+	sv.Items = slices.Insert(sv.Items, insIdx, ri)
+	sv.IndexRenderItem(ri)
 	if ri.Kind == "user" {
 		a.bindRealUserItemOverlay(rc.ev.SessionID, ri)
 	}
@@ -343,15 +344,15 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentpro
 	if sv == nil || ev.TurnID == "" || len(ev.TurnItems) == 0 {
 		return
 	}
-	if sv.itemByID == nil {
-		sv.itemByID = make(map[string]*agentRenderItem, len(sv.items)+len(ev.TurnItems))
+	if sv.ItemByID == nil {
+		sv.ItemByID = make(map[string]*agentRenderItem, len(sv.Items)+len(ev.TurnItems))
 	}
-	if sv.itemByTurnAndID == nil {
-		sv.itemByTurnAndID = make(map[string]*agentRenderItem, len(sv.items)*2+len(ev.TurnItems)*2)
+	if sv.ItemByTurnAndID == nil {
+		sv.ItemByTurnAndID = make(map[string]*agentRenderItem, len(sv.Items)*2+len(ev.TurnItems)*2)
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil {
-			sv.indexRenderItem(it)
+			sv.IndexRenderItem(it)
 		}
 	}
 	sess, _ := a.agentFindSession(ev.SessionID)
@@ -372,7 +373,7 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentpro
 
 	var turnStartMs int64
 	minInsertIdx := -1
-	for idx, it := range sv.items {
+	for idx, it := range sv.Items {
 		if it != nil && it.TurnID == ev.TurnID {
 			if minInsertIdx < 0 {
 				minInsertIdx = idx
@@ -383,7 +384,7 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentpro
 		}
 	}
 	if minInsertIdx < 0 {
-		minInsertIdx = len(sv.items)
+		minInsertIdx = len(sv.Items)
 	}
 
 	rc := &agentReconcileTurnCtx{ev: ev, items: items, minInsertIdx: minInsertIdx, turnStartMs: turnStartMs}
@@ -436,7 +437,7 @@ func markAgentBackgroundRunningTools(sv *agentSessionView, turnID string) bool {
 		return false
 	}
 	changed := false
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Background || it.Kind != "command" || it.Completed {
 			continue
 		}
@@ -460,8 +461,8 @@ func recomputeAgentBackgroundRunningTools(sv *agentSessionView) {
 		return
 	}
 	seenModel := make(map[string]bool)
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if it == nil {
 			continue
 		}
@@ -491,15 +492,15 @@ type agentStaleThought struct {
 // was lost rather than a reasoning block still streaming. A newer step that
 // merely started is not enough, which keeps a genuinely live thought intact.
 func settleAgentOvertakenThoughts(sv *agentSessionView, now time.Time) []agentStaleThought {
-	if sv == nil || len(sv.items) < 2 {
+	if sv == nil || len(sv.Items) < 2 {
 		return nil
 	}
 	var settled []agentStaleThought
 	completedLater := false
 	nextKind := ""
 	var nextAt int64
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if it == nil || it.Kind == "user" {
 			// A mid-turn steer may land while the model is still thinking, so a
 			// user item never proves the current thought is over.
@@ -542,7 +543,7 @@ func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentproto.S
 	if len(settled) == 0 {
 		return
 	}
-	a.recordAgentOvertakenThoughtsDiag(ev.SessionID, ev.ThreadID, settled, len(sv.items))
+	a.recordAgentOvertakenThoughtsDiag(ev.SessionID, ev.ThreadID, settled, len(sv.Items))
 }
 
 func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentproto.Session) bool {
@@ -568,19 +569,19 @@ func finalizeAgentStaleTurnItemsWithBg(sv *agentSessionView, sessionStatus strin
 		return false
 	}
 	changed := false
-	if sv.activeTurnID != "" {
-		sv.activeTurnID = ""
+	if sv.ActiveTurnID != "" {
+		sv.ActiveTurnID = ""
 		changed = true
 	}
 	itemStatus := "completed"
 	if sessionStatus == "interrupted" {
-		if !sv.interrupted {
-			sv.interrupted = true
+		if !sv.Interrupted {
+			sv.Interrupted = true
 			changed = true
 		}
 		itemStatus = "interrupted"
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Completed {
 			continue
 		}
@@ -595,8 +596,8 @@ func finalizeAgentStaleTurnItemsWithBg(sv *agentSessionView, sessionStatus strin
 		if it.Status == "" || it.Status == "running" {
 			it.Status = itemStatus
 		}
-		if len(sv.diagStaleTools) > 0 {
-			delete(sv.diagStaleTools, it.ID)
+		if len(sv.DiagStaleTools) > 0 {
+			delete(sv.DiagStaleTools, it.ID)
 		}
 		changed = true
 	}
@@ -607,9 +608,9 @@ func clearAgentSessionRetry(sv *agentSessionView) {
 	if sv == nil {
 		return
 	}
-	sv.hydration.retryNotice = ""
-	sv.hydration.retryAttempt = 0
-	sv.hydration.retryMax = 0
+	sv.Hydration.RetryNotice = ""
+	sv.Hydration.RetryAttempt = 0
+	sv.Hydration.RetryMax = 0
 }
 
 func (a *app) agentPaneFastMode(pv *agentPaneView) bool {

@@ -284,7 +284,7 @@ func (a *app) renderCitationToolbar(c *ui.Context, host ui.Element, args citatio
 			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
 			CardBg: tones.CardBg, CardBorder: tones.CardBorder,
 			PopoverBorder: a.agentSurfaces(t, p).PopoverBorder,
-			Tx: tx, KeyID: blk.ID, Pop: pop,
+			Tx:            tx, KeyID: blk.ID, Pop: pop,
 			DisableMotion: a.agentMotionDisabled(c),
 			Dismiss: func() {
 				pop.CancelStream()
@@ -700,7 +700,7 @@ func (a *app) renderPanelSelectionOverlay(c *ui.Context, host ui.Element, args p
 			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
 			CardBg: tones.CardBg, CardBorder: tones.CardBorder,
 			PopoverBorder: a.agentSurfaces(t, p).PopoverBorder,
-			Tx: tx, KeyID: "panel-" + hostID, Pop: pop,
+			Tx:            tx, KeyID: "panel-" + hostID, Pop: pop,
 			DisableMotion: a.agentMotionDisabled(c),
 			Dismiss:       func() { pop.CancelStream(); st.transPopup = nil; c.Invalidate() },
 			Retry: func() {

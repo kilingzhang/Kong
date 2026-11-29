@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"net/url"
 	"os"
@@ -19,114 +20,7 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func cloneAgentStrings(in []string) []string {
-	if len(in) == 0 {
-		return nil
-	}
-	return append([]string(nil), in...)
-}
-
-func cloneAgentSkills(in []agentproto.SkillInput) []agentproto.SkillInput {
-	if len(in) == 0 {
-		return nil
-	}
-	return append([]agentproto.SkillInput(nil), in...)
-}
-
-func cloneAgentMentions(in []agentproto.MentionInput) []agentproto.MentionInput {
-	if len(in) == 0 {
-		return nil
-	}
-	return append([]agentproto.MentionInput(nil), in...)
-}
-
-func cloneAgentMedia(in []agentproto.MediaInput) []agentproto.MediaInput {
-	if len(in) == 0 {
-		return nil
-	}
-	return append([]agentproto.MediaInput(nil), in...)
-}
-
-func cloneAgentStringSliceMap(in map[string][]string) map[string][]string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string][]string, len(in))
-	for k, v := range in {
-		out[k] = append([]string(nil), v...)
-	}
-	return out
-}
-
-func cloneAgentBoolMap(in map[string]bool) map[string]bool {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]bool, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}
-
-func cloneAgentStringMap(in map[string]string) map[string]string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}
-
-func cloneAgentPendingRequest(r agentproto.PendingRequest) agentproto.PendingRequest {
-	return agentproto.ClonePendingRequest(r)
-}
-
-func cloneAgentPendingRequests(in []agentproto.PendingRequest) []agentproto.PendingRequest {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]agentproto.PendingRequest, len(in))
-	for i, r := range in {
-		out[i] = agentproto.ClonePendingRequest(r)
-	}
-	return out
-}
-
-func cloneAgentTokenUsage(tu *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
-	return agentproto.CloneTokenUsage(tu)
-}
-
 func agentTokenUsageEqual(a, b *agentproto.TokenUsageSnapshot) bool {
-	return reflect.DeepEqual(a, b)
-}
-
-// mergeAgentTokenUsageSpeed keeps the session's last measured output speed when
-// a refresh carries no new measurement for the same model (for example during
-// compaction or sub-threshold steps). A positive incoming rate always wins, and
-// a model switch clears the previous model's stale rate.
-func mergeAgentTokenUsageSpeed(prev, next *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
-	if next == nil {
-		return nil
-	}
-	merged := cloneAgentTokenUsage(next)
-	if merged.TokensPerSecond <= 0 && prev != nil && prev.TokensPerSecond > 0 {
-		if merged.SpeedModel == "" || prev.SpeedModel == "" || strings.EqualFold(merged.SpeedModel, prev.SpeedModel) {
-			merged.TokensPerSecond = prev.TokensPerSecond
-			if merged.SpeedModel == "" {
-				merged.SpeedModel = prev.SpeedModel
-			}
-		}
-	}
-	return merged
-}
-
-func agentPendingRequestsEqual(a, b []agentproto.PendingRequest) bool {
-	if len(a) == 0 && len(b) == 0 {
-		return true
-	}
 	return reflect.DeepEqual(a, b)
 }
 
@@ -214,28 +108,28 @@ func captureAgentPaneDraft(pv *agentPaneView) agentPaneDraft {
 		return agentPaneDraft{}
 	}
 	return agentPaneDraft{
-		draft:                    pv.draft,
-		engineOverride:           pv.pickerUI.engineOverride,
-		modelOverride:            pv.pickerUI.modelOverride,
-		effortOverride:           pv.pickerUI.effortOverride,
-		sandboxOverride:          pv.pickerUI.sandboxOverride,
-		contextWindowOverride:    pv.pickerUI.contextWindowOverride,
-		alwaysThinkingOverride:   prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
-		ultracodeOverride:        prefs.CloneBoolPtr(pv.ultracodeOverride),
-		providerInstanceOverride: pv.providerInstanceOverride,
-		scrollY:                  pv.scroll.Y,
-		pinnedBottom:             pv.creating.pinnedBottom,
-		attachments:              cloneAgentStrings(pv.attachments),
-		media:                    cloneAgentMedia(pv.media),
-		selectedSkills:           cloneAgentSkills(pv.selectedSkills),
-		mentions:                 cloneAgentMentions(pv.mentions),
-		reqQuestionIdx:           pv.reqDeck.reqQuestionIdx,
-		reqActiveID:              pv.reqDeck.reqActiveID,
-		reqScopeSession:          pv.reqDeck.reqScopeSession,
-		reqDraftAnswers:          cloneAgentStringSliceMap(pv.reqDeck.reqDraftAnswers),
-		reqOtherSelected:         cloneAgentBoolMap(pv.reqDeck.reqOtherSelected),
-		reqOtherText:             cloneAgentStringMap(pv.reqDeck.reqOtherText),
-		reqMultiSelect:           cloneAgentBoolMap(pv.reqDeck.reqMultiSelect),
+		Draft:                    pv.draft,
+		EngineOverride:           pv.pickerUI.engineOverride,
+		ModelOverride:            pv.pickerUI.modelOverride,
+		EffortOverride:           pv.pickerUI.effortOverride,
+		SandboxOverride:          pv.pickerUI.sandboxOverride,
+		ContextWindowOverride:    pv.pickerUI.contextWindowOverride,
+		AlwaysThinkingOverride:   prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
+		UltracodeOverride:        prefs.CloneBoolPtr(pv.ultracodeOverride),
+		ProviderInstanceOverride: pv.providerInstanceOverride,
+		ScrollY:                  pv.scroll.Y,
+		PinnedBottom:             pv.creating.pinnedBottom,
+		Attachments:              agentchat.CloneStrings(pv.attachments),
+		Media:                    agentchat.CloneMedia(pv.media),
+		SelectedSkills:           agentchat.CloneSkills(pv.selectedSkills),
+		Mentions:                 agentchat.CloneMentions(pv.mentions),
+		ReqQuestionIdx:           pv.reqDeck.reqQuestionIdx,
+		ReqActiveID:              pv.reqDeck.reqActiveID,
+		ReqScopeSession:          pv.reqDeck.reqScopeSession,
+		ReqDraftAnswers:          agentchat.CloneStringSliceMap(pv.reqDeck.reqDraftAnswers),
+		ReqOtherSelected:         agentchat.CloneBoolMap(pv.reqDeck.reqOtherSelected),
+		ReqOtherText:             agentchat.CloneStringMap(pv.reqDeck.reqOtherText),
+		ReqMultiSelect:           agentchat.CloneBoolMap(pv.reqDeck.reqMultiSelect),
 	}
 }
 
@@ -244,62 +138,62 @@ func applyAgentPaneDraftToSession(sv *agentSessionView, pv *agentPaneView) {
 		return
 	}
 	d := captureAgentPaneDraft(pv)
-	sv.savedPane.savedDraft = d.draft
-	sv.savedPane.savedEngineOverride = d.engineOverride
-	sv.savedPane.savedModelOverride = d.modelOverride
-	sv.savedPane.savedEffortOverride = d.effortOverride
-	sv.savedPane.savedSandboxOverride = d.sandboxOverride
-	sv.savedPane.savedContextWindowOverride = d.contextWindowOverride
-	sv.savedPane.savedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.alwaysThinkingOverride)
-	sv.savedPane.savedUltracodeOverride = prefs.CloneBoolPtr(d.ultracodeOverride)
-	sv.savedPane.savedProviderInstanceOverride = d.providerInstanceOverride
-	sv.savedPane.savedScrollY = d.scrollY
-	sv.savedPane.savedPinnedBottom = d.pinnedBottom
-	sv.savedPane.savedAttachments = d.attachments
-	sv.savedPane.savedMedia = d.media
-	sv.savedPane.savedSelectedSkills = d.selectedSkills
-	sv.savedPane.savedMentions = d.mentions
-	sv.savedPane.savedReqQuestionIdx = d.reqQuestionIdx
-	sv.savedPane.savedReqActiveID = d.reqActiveID
-	sv.savedPane.savedReqScopeSession = d.reqScopeSession
-	sv.savedPane.savedReqDraftAnswers = d.reqDraftAnswers
-	sv.savedPane.savedReqOtherSelected = d.reqOtherSelected
-	sv.savedPane.savedReqOtherText = d.reqOtherText
-	sv.savedPane.savedReqMultiSelect = d.reqMultiSelect
-	sv.savedPane.hasSavedPaneState = true
+	sv.SavedPane.SavedDraft = d.Draft
+	sv.SavedPane.SavedEngineOverride = d.EngineOverride
+	sv.SavedPane.SavedModelOverride = d.ModelOverride
+	sv.SavedPane.SavedEffortOverride = d.EffortOverride
+	sv.SavedPane.SavedSandboxOverride = d.SandboxOverride
+	sv.SavedPane.SavedContextWindowOverride = d.ContextWindowOverride
+	sv.SavedPane.SavedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)
+	sv.SavedPane.SavedUltracodeOverride = prefs.CloneBoolPtr(d.UltracodeOverride)
+	sv.SavedPane.SavedProviderInstanceOverride = d.ProviderInstanceOverride
+	sv.SavedPane.SavedScrollY = d.ScrollY
+	sv.SavedPane.SavedPinnedBottom = d.PinnedBottom
+	sv.SavedPane.SavedAttachments = d.Attachments
+	sv.SavedPane.SavedMedia = d.Media
+	sv.SavedPane.SavedSelectedSkills = d.SelectedSkills
+	sv.SavedPane.SavedMentions = d.Mentions
+	sv.SavedPane.SavedReqQuestionIdx = d.ReqQuestionIdx
+	sv.SavedPane.SavedReqActiveID = d.ReqActiveID
+	sv.SavedPane.SavedReqScopeSession = d.ReqScopeSession
+	sv.SavedPane.SavedReqDraftAnswers = d.ReqDraftAnswers
+	sv.SavedPane.SavedReqOtherSelected = d.ReqOtherSelected
+	sv.SavedPane.SavedReqOtherText = d.ReqOtherText
+	sv.SavedPane.SavedReqMultiSelect = d.ReqMultiSelect
+	sv.SavedPane.HasSavedPaneState = true
 }
 
 func restoreAgentPaneDraftFromSession(pv *agentPaneView, sv *agentSessionView) {
 	if pv == nil || sv == nil {
 		return
 	}
-	pv.draft = sv.savedPane.savedDraft
-	pv.pickerUI.engineOverride = sv.savedPane.savedEngineOverride
-	pv.pickerUI.modelOverride = sv.savedPane.savedModelOverride
-	pv.pickerUI.effortOverride = sv.savedPane.savedEffortOverride
-	pv.pickerUI.sandboxOverride = sv.savedPane.savedSandboxOverride
-	pv.pickerUI.contextWindowOverride = sv.savedPane.savedContextWindowOverride
-	pv.alwaysThinkingOverride = prefs.CloneBoolPtr(sv.savedPane.savedAlwaysThinkingOverride)
-	pv.ultracodeOverride = prefs.CloneBoolPtr(sv.savedPane.savedUltracodeOverride)
-	pv.providerInstanceOverride = sv.savedPane.savedProviderInstanceOverride
-	pv.creating.pinnedBottom = sv.savedPane.savedPinnedBottom
-	pv.scroll.Y = sv.savedPane.savedScrollY
-	pv.attachments = cloneAgentStrings(sv.savedPane.savedAttachments)
-	pv.media = cloneAgentMedia(sv.savedPane.savedMedia)
+	pv.draft = sv.SavedPane.SavedDraft
+	pv.pickerUI.engineOverride = sv.SavedPane.SavedEngineOverride
+	pv.pickerUI.modelOverride = sv.SavedPane.SavedModelOverride
+	pv.pickerUI.effortOverride = sv.SavedPane.SavedEffortOverride
+	pv.pickerUI.sandboxOverride = sv.SavedPane.SavedSandboxOverride
+	pv.pickerUI.contextWindowOverride = sv.SavedPane.SavedContextWindowOverride
+	pv.alwaysThinkingOverride = prefs.CloneBoolPtr(sv.SavedPane.SavedAlwaysThinkingOverride)
+	pv.ultracodeOverride = prefs.CloneBoolPtr(sv.SavedPane.SavedUltracodeOverride)
+	pv.providerInstanceOverride = sv.SavedPane.SavedProviderInstanceOverride
+	pv.creating.pinnedBottom = sv.SavedPane.SavedPinnedBottom
+	pv.scroll.Y = sv.SavedPane.SavedScrollY
+	pv.attachments = agentchat.CloneStrings(sv.SavedPane.SavedAttachments)
+	pv.media = agentchat.CloneMedia(sv.SavedPane.SavedMedia)
 	if len(pv.attachments) > 0 || len(pv.media) > 0 {
 		pv.media, pv.attachments = agentNormalizeMediaAndAttachments(pv.media, pv.attachments)
 	}
 	pv.triggerUI.micDenied = false
 	pv.triggerUI.micDeniedMsg = ""
-	pv.selectedSkills = cloneAgentSkills(sv.savedPane.savedSelectedSkills)
-	pv.mentions = cloneAgentMentions(sv.savedPane.savedMentions)
-	pv.reqDeck.reqQuestionIdx = sv.savedPane.savedReqQuestionIdx
-	pv.reqDeck.reqActiveID = sv.savedPane.savedReqActiveID
-	pv.reqDeck.reqScopeSession = sv.savedPane.savedReqScopeSession
-	pv.reqDeck.reqDraftAnswers = cloneAgentStringSliceMap(sv.savedPane.savedReqDraftAnswers)
-	pv.reqDeck.reqOtherSelected = cloneAgentBoolMap(sv.savedPane.savedReqOtherSelected)
-	pv.reqDeck.reqOtherText = cloneAgentStringMap(sv.savedPane.savedReqOtherText)
-	pv.reqDeck.reqMultiSelect = cloneAgentBoolMap(sv.savedPane.savedReqMultiSelect)
+	pv.selectedSkills = agentchat.CloneSkills(sv.SavedPane.SavedSelectedSkills)
+	pv.mentions = agentchat.CloneMentions(sv.SavedPane.SavedMentions)
+	pv.reqDeck.reqQuestionIdx = sv.SavedPane.SavedReqQuestionIdx
+	pv.reqDeck.reqActiveID = sv.SavedPane.SavedReqActiveID
+	pv.reqDeck.reqScopeSession = sv.SavedPane.SavedReqScopeSession
+	pv.reqDeck.reqDraftAnswers = agentchat.CloneStringSliceMap(sv.SavedPane.SavedReqDraftAnswers)
+	pv.reqDeck.reqOtherSelected = agentchat.CloneBoolMap(sv.SavedPane.SavedReqOtherSelected)
+	pv.reqDeck.reqOtherText = agentchat.CloneStringMap(sv.SavedPane.SavedReqOtherText)
+	pv.reqDeck.reqMultiSelect = agentchat.CloneBoolMap(sv.SavedPane.SavedReqMultiSelect)
 	pv.resetComposerTransientState()
 }
 
@@ -319,7 +213,7 @@ func (a *app) resetInFlightAgentTurnState() {
 	}
 	for _, sv := range a.agent.sessions {
 		if sv != nil {
-			sv.compacting = false
+			sv.Compacting = false
 		}
 	}
 }

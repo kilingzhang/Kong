@@ -83,8 +83,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 		}},
 	}
 	sv1 := a.agent.ensureSessionView(s1.ID)
-	sv1.hydration.hydrated = true
-	sv1.pendingRequests = []agentproto.PendingRequest{pendingReq}
+	sv1.Hydration.Hydrated = true
+	sv1.PendingRequests = []agentproto.PendingRequest{pendingReq}
 	a.switchBlockSession(blk, s1.ID)
 	tt.Frame()
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -182,8 +182,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 
 	// Switching to s1 and s2 in the restarted app restores their persisted drafts too.
 	svB1 := b.agent.ensureSessionView(s1.ID)
-	svB1.hydration.hydrated = true
-	svB1.pendingRequests = []agentproto.PendingRequest{pendingReq}
+	svB1.Hydration.Hydrated = true
+	svB1.PendingRequests = []agentproto.PendingRequest{pendingReq}
 	b.switchBlockSession(blkB, s1.ID)
 	ttB.Frame()
 	if pvB.draft != "unsent draft in s1" || len(pvB.attachments) != 1 || pvB.attachments[0] != noteFile {
@@ -292,7 +292,7 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 	if pvB.draft != "" {
 		t.Fatalf("expected submitted s1 draft to stay empty after restart, got %q", pvB.draft)
 	}
-	if _, ok := b.agent.composerDrafts.entries[agentchat.SessionDraftKey(s2.ID)]; ok {
+	if _, ok := b.agent.composerDrafts.Entries[agentchat.SessionDraftKey(s2.ID)]; ok {
 		t.Fatalf("expected deleted s2 draft removed from persisted store")
 	}
 }
@@ -400,7 +400,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	a := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
 	a.winLifecycle.runtimeReady = true // Simulate active desktop runtime using debounced timer.
-	a.agent.composerDrafts.nowFn = func() time.Time { return time.Unix(1700000000, 0) }
+	a.agent.composerDrafts.NowFn = func() time.Time { return time.Unix(1700000000, 0) }
 
 	proj, _, err := h.svc.AddProject("SnapRepo", h.repoDir)
 	if err != nil {
@@ -562,12 +562,12 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	var bounds ui.Rect
@@ -646,7 +646,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	a := newApp()
 	a.winLifecycle.runtimeReady = true
 	nowMs := int64(1_700_000_000_000)
-	a.agent.composerDrafts.nowFn = func() time.Time { return time.UnixMilli(nowMs) }
+	a.agent.composerDrafts.NowFn = func() time.Time { return time.UnixMilli(nowMs) }
 
 	gw := newFakeGateway("host:local-mac")
 	firstStarted := make(chan struct{})
@@ -745,7 +745,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	}
 
 	// 5. Even after both RPCs finish, a delayed stale draft_changed or snapshot
-	// carrying the older UpdatedAtMs must not revert pv.draft or st.entries.
+	// carrying the older UpdatedAtMs must not revert pv.draft or st.Entries.
 	a.handleServerDraftChangedEvent("host:peer-b", staleRaw)
 	if pv.draft != "hello world" {
 		t.Fatalf("delayed stale draft_changed reverted draft to %q", pv.draft)

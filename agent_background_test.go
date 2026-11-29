@@ -1,11 +1,12 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"context"
 	"encoding/json"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	shellui "kong/internal/ui/shell"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,40 +21,48 @@ import (
 )
 
 func TestAgentMarkBackgroundRunningTools(t *testing.T) {
-	sv := &agentSessionView{items: []*agentRenderItem{
-		{ID: "cmd-1", Kind: "command", TurnID: "t1", Status: "running"},
-		{ID: "cmd-done", Kind: "command", TurnID: "t1", Status: "completed", Completed: true},
-		{ID: "cmd-other", Kind: "command", TurnID: "t2", Status: "running"},
-		{ID: "thought", Kind: "thought", TurnID: "t1", Status: "running"},
-	}}
+	sv := &agentSessionView{
+		SessionCore: agentchat.SessionCore{
+			Items: []*agentRenderItem{
+				{ID: "cmd-1", Kind: "command", TurnID: "t1", Status: "running"},
+				{ID: "cmd-done", Kind: "command", TurnID: "t1", Status: "completed", Completed: true},
+				{ID: "cmd-other", Kind: "command", TurnID: "t2", Status: "running"},
+				{ID: "thought", Kind: "thought", TurnID: "t1", Status: "running"},
+			},
+		},
+	}
 	if !markAgentBackgroundRunningTools(sv, "t1") {
 		t.Fatal("expected running command of the turn to be marked")
 	}
-	if !sv.items[0].Background {
+	if !sv.Items[0].Background {
 		t.Fatal("running command of the turn must be background")
 	}
-	if sv.items[1].Background {
+	if sv.Items[1].Background {
 		t.Fatal("completed command must not be marked background")
 	}
-	if sv.items[2].Background {
+	if sv.Items[2].Background {
 		t.Fatal("command from another turn must not be marked background")
 	}
 
-	sv2 := &agentSessionView{items: []*agentRenderItem{
-		{ID: "a", Kind: "command", TurnID: "t1", Status: "running"},
-		{ID: "th", Kind: "thought", TurnID: "t1"},
-		{ID: "b", Kind: "command", TurnID: "t1", Status: "running"},
-		{ID: "c", Kind: "command", TurnID: "t2", Status: "running"},
-		{ID: "ans", Kind: "assistant", TurnID: "t2"},
-	}}
+	sv2 := &agentSessionView{
+		SessionCore: agentchat.SessionCore{
+			Items: []*agentRenderItem{
+				{ID: "a", Kind: "command", TurnID: "t1", Status: "running"},
+				{ID: "th", Kind: "thought", TurnID: "t1"},
+				{ID: "b", Kind: "command", TurnID: "t1", Status: "running"},
+				{ID: "c", Kind: "command", TurnID: "t2", Status: "running"},
+				{ID: "ans", Kind: "assistant", TurnID: "t2"},
+			},
+		},
+	}
 	recomputeAgentBackgroundRunningTools(sv2)
-	if !sv2.items[0].Background {
+	if !sv2.Items[0].Background {
 		t.Fatal("command followed by a model step must be background")
 	}
-	if sv2.items[2].Background {
+	if sv2.Items[2].Background {
 		t.Fatal("command after the last model step of its turn must stay foreground")
 	}
-	if !sv2.items[3].Background {
+	if !sv2.Items[3].Background {
 		t.Fatal("command followed by an answer of its own turn must be background")
 	}
 }
@@ -78,10 +87,10 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t1"
-	sv.items = []*agentRenderItem{{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t1"
+	sv.Items = []*agentRenderItem{{
 		ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "rg needles /tmp",
 		Status: "running", Background: true,
 	}}
@@ -110,8 +119,8 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	}
 
 	// Once the process exits, the row returns to the ordinary completed label.
-	sv.items[0].Completed = true
-	sv.items[0].Status = "completed"
+	sv.Items[0].Completed = true
+	sv.Items[0].Status = "completed"
 	a.invalidateAllWindows()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Ran rg needles /tmp"); !ok {
@@ -122,15 +131,15 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 	a := newApp()
 	sv := a.agent.ensureSessionView("sess-bg-turn-end")
-	sv.status = "running"
-	sv.activeTurnID = "t1"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "t1"
+	sv.Items = []*agentRenderItem{
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Status: "running", Background: true},
 		{ID: "cmd-fg", TurnID: "t1", Kind: "command", Status: "running"},
 	}
-	sv.itemByID = map[string]*agentRenderItem{
-		"cmd-bg": sv.items[0],
-		"cmd-fg": sv.items[1],
+	sv.ItemByID = map[string]*agentRenderItem{
+		"cmd-bg": sv.Items[0],
+		"cmd-fg": sv.Items[1],
 	}
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
@@ -139,29 +148,29 @@ func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 		Status:     "completed",
 		DurationMs: 4000,
 	})
-	if sv.itemByID["cmd-bg"].Completed {
+	if sv.ItemByID["cmd-bg"].Completed {
 		t.Fatal("background command must keep running after the turn ends")
 	}
-	if !sv.itemByID["cmd-fg"].Completed || sv.itemByID["cmd-fg"].Status != "completed" {
-		t.Fatalf("foreground leftover = %+v, want settled completed", sv.itemByID["cmd-fg"])
+	if !sv.ItemByID["cmd-fg"].Completed || sv.ItemByID["cmd-fg"].Status != "completed" {
+		t.Fatalf("foreground leftover = %+v, want settled completed", sv.ItemByID["cmd-fg"])
 	}
 
 	// An interrupted turn settles its leftovers, including background rows.
 	sv2 := a.agent.ensureSessionView("sess-bg-interrupted")
-	sv2.status = "running"
-	sv2.activeTurnID = "t2"
-	sv2.items = []*agentRenderItem{
+	sv2.Status = "running"
+	sv2.ActiveTurnID = "t2"
+	sv2.Items = []*agentRenderItem{
 		{ID: "cmd-bg", TurnID: "t2", Kind: "command", Status: "running", Background: true},
 	}
-	sv2.itemByID = map[string]*agentRenderItem{"cmd-bg": sv2.items[0]}
+	sv2.ItemByID = map[string]*agentRenderItem{"cmd-bg": sv2.Items[0]}
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-bg-interrupted",
 		TurnID:    "t2",
 		Status:    "interrupted",
 	})
-	if !sv2.itemByID["cmd-bg"].Completed || sv2.itemByID["cmd-bg"].Status != "interrupted" {
-		t.Fatalf("interrupted leftover = %+v, want settled interrupted", sv2.itemByID["cmd-bg"])
+	if !sv2.ItemByID["cmd-bg"].Completed || sv2.ItemByID["cmd-bg"].Status != "interrupted" {
+		t.Fatalf("interrupted leftover = %+v, want settled interrupted", sv2.ItemByID["cmd-bg"])
 	}
 }
 
@@ -185,15 +194,15 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.disclosures.turnDurationMs = map[string]int64{"t1": 4000}
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs = map[string]int64{"t1": 4000}
+	sv.Items = []*agentRenderItem{
 		{ID: "th", TurnID: "t1", Kind: "thought", ThoughtSummary: "thinking", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "rg needles /tmp", Status: "running", Background: true},
 	}
-	sv.itemByID = map[string]*agentRenderItem{"th": sv.items[0], "cmd-bg": sv.items[1]}
+	sv.ItemByID = map[string]*agentRenderItem{"th": sv.Items[0], "cmd-bg": sv.Items[1]}
 	a.invalidateAllWindows()
 	tt.Frame()
 
@@ -219,8 +228,8 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	}
 
 	// Once the process exits, the row folds back into the disclosure.
-	sv.items[1].Completed = true
-	sv.items[1].Status = "completed"
+	sv.Items[1].Completed = true
+	sv.Items[1].Status = "completed"
 	a.invalidateAllWindows()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Running rg needles /tmp in background"); ok {
@@ -234,16 +243,16 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 	a := newApp()
 	sv := a.agent.ensureSessionView("sess-bg-continuation")
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{ID: "cmd-bg-1", TurnID: "t1", Kind: "command", Command: "xcodebuild", Status: "running", Background: true},
 		{ID: "cmd-bg-2", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Waiting on background builds.", Status: "completed", Completed: true},
 	}
-	sv.itemByID = map[string]*agentRenderItem{
-		"cmd-bg-1": sv.items[0],
-		"cmd-bg-2": sv.items[1],
-		"ans-1":    sv.items[2],
+	sv.ItemByID = map[string]*agentRenderItem{
+		"cmd-bg-1": sv.Items[0],
+		"cmd-bg-2": sv.Items[1],
+		"ans-1":    sv.Items[2],
 	}
 
 	// Background task #1 completes on its original turn, then an out-of-turn wakeup starts Turn 2
@@ -269,11 +278,11 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 		Status:    "inProgress",
 	})
 
-	if !sv.itemByID["cmd-bg-1"].Completed || sv.itemByID["cmd-bg-1"].Status != "completed" || sv.itemByID["cmd-bg-1"].Output != "BUILD SUCCEEDED" {
-		t.Fatalf("expected cmd-bg-1 completed with output, got %+v", sv.itemByID["cmd-bg-1"])
+	if !sv.ItemByID["cmd-bg-1"].Completed || sv.ItemByID["cmd-bg-1"].Status != "completed" || sv.ItemByID["cmd-bg-1"].Output != "BUILD SUCCEEDED" {
+		t.Fatalf("expected cmd-bg-1 completed with output, got %+v", sv.ItemByID["cmd-bg-1"])
 	}
-	if sv.itemByID["cmd-bg-2"].Completed || sv.itemByID["cmd-bg-2"].Status != "running" {
-		t.Fatalf("starting continuation turn must not mark still-running background cmd-bg-2 interrupted, got %+v", sv.itemByID["cmd-bg-2"])
+	if sv.ItemByID["cmd-bg-2"].Completed || sv.ItemByID["cmd-bg-2"].Status != "running" {
+		t.Fatalf("starting continuation turn must not mark still-running background cmd-bg-2 interrupted, got %+v", sv.ItemByID["cmd-bg-2"])
 	}
 
 	// Background task #2 later finishes while Turn 2 is active and updates in place on t1.
@@ -291,8 +300,8 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 			Output:  "ok all",
 		},
 	})
-	if !sv.itemByID["cmd-bg-2"].Completed || sv.itemByID["cmd-bg-2"].Status != "completed" || sv.itemByID["cmd-bg-2"].Output != "ok all" {
-		t.Fatalf("expected cmd-bg-2 settled cleanly on t1, got %+v", sv.itemByID["cmd-bg-2"])
+	if !sv.ItemByID["cmd-bg-2"].Completed || sv.ItemByID["cmd-bg-2"].Status != "completed" || sv.ItemByID["cmd-bg-2"].Output != "ok all" {
+		t.Fatalf("expected cmd-bg-2 settled cleanly on t1, got %+v", sv.ItemByID["cmd-bg-2"])
 	}
 }
 
@@ -329,9 +338,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		t.Fatalf("expected TurnStartedAt=%d preserved while BackgroundTaskCount=1, got %+v", bgStartMs, cur.TurnStartedAt)
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t1", Kind: "user", Text: "publish release", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "./script/publish-release.sh --publish", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Publishing in background.", Status: "completed", Completed: true},
@@ -457,8 +466,8 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		BackgroundTaskCount:     1,
 		BackgroundWakeupPending: false,
 	})
-	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.disclosures.turnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
-		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.disclosures.turnCompletedAtMs["t-bg-race"])
+	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.Disclosures.TurnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
+		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.Disclosures.TurnCompletedAtMs["t-bg-race"])
 	}
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || !cur.HasActiveWork() || cur.BackgroundTaskCount != 1 || cur.HasUnread || cur.TurnStartedAt == nil {
 		t.Fatalf("expected turn_completed with BackgroundTaskCount=1 to keep running without flicker, got %+v", cur)
@@ -481,8 +490,8 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		TurnID:    "t-bg-race",
 		Text:      "Run follow-up?",
 	})
-	if sv := a.agent.sessions[sess.ID]; sv != nil && sv.promptSuggestion != nil {
-		t.Fatalf("expected prompt_suggestion suppressed while BackgroundTaskCount=1, got %+v", sv.promptSuggestion)
+	if sv := a.agent.sessions[sess.ID]; sv != nil && sv.PromptSuggestion != nil {
+		t.Fatalf("expected prompt_suggestion suppressed while BackgroundTaskCount=1, got %+v", sv.PromptSuggestion)
 	}
 
 	// Once BackgroundWakeupPending clears too, the session moves cleanly back to Recents
@@ -578,14 +587,14 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	a.bindActivePaneToSession(codexSess.ID)
 	tt.Frame()
 	codexSV := a.agent.ensureSessionView(codexSess.ID)
-	codexSV.hydration.hydrated = true
-	codexSV.status = "running"
-	codexSV.activeTurnID = "t-codex"
-	codexSV.items = []*agentRenderItem{{
+	codexSV.Hydration.Hydrated = true
+	codexSV.Status = "running"
+	codexSV.ActiveTurnID = "t-codex"
+	codexSV.Items = []*agentRenderItem{{
 		ID: "cmd-bg-codex", TurnID: "t-codex", Kind: "command",
 		Command: "sleep 30", Status: "running", Background: true,
 	}}
-	codexSV.indexRenderItem(codexSV.items[0])
+	codexSV.IndexRenderItem(codexSV.Items[0])
 	a.invalidateAllWindows()
 	tt.Frame()
 
@@ -597,14 +606,14 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	a.bindActivePaneToSession(claudeSess.ID)
 	tt.Frame()
 	claudeSV := a.agent.ensureSessionView(claudeSess.ID)
-	claudeSV.hydration.hydrated = true
-	claudeSV.status = "running"
-	claudeSV.activeTurnID = "t-claude"
-	claudeSV.items = []*agentRenderItem{{
+	claudeSV.Hydration.Hydrated = true
+	claudeSV.Status = "running"
+	claudeSV.ActiveTurnID = "t-claude"
+	claudeSV.Items = []*agentRenderItem{{
 		ID: "cmd-bg-claude", TurnID: "t-claude", Kind: "command",
 		Command: "npm run dev", Status: "running", Background: true,
 	}}
-	claudeSV.indexRenderItem(claudeSV.items[0])
+	claudeSV.IndexRenderItem(claudeSV.Items[0])
 	a.invalidateAllWindows()
 	tt.Frame()
 
@@ -718,10 +727,10 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(claudeSess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-sub"
-	sv.items = []*agentRenderItem{{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-sub"
+	sv.Items = []*agentRenderItem{{
 		ID: "subagent:task-sub-1", TurnID: "t-sub", Kind: "subagent",
 		Status: agentproto.SubagentStatusRunning,
 		Subagents: []agentproto.SubagentStateMeta{{
@@ -730,7 +739,7 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 			Status:     agentproto.SubagentStatusRunning,
 		}},
 	}}
-	sv.indexRenderItem(sv.items[0])
+	sv.IndexRenderItem(sv.Items[0])
 	a.invalidateAllWindows()
 	tt.Frame()
 
@@ -780,11 +789,11 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.lastSeq = 10
-	sv.status = "running"
-	sv.activeTurnID = "t-stale"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.LastSeq = 10
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-stale"
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t-stale", Kind: "user", Text: "run research", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t-stale", Kind: "command", Command: "research", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t-stale", Kind: "assistant", Text: "Waiting for research.", Status: "completed", Completed: true},
@@ -810,12 +819,12 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	}) {
 		t.Fatal("expected fast attach with cleared ActiveTurnID and metadata to report change")
 	}
-	if sv.activeTurnID != "" {
-		t.Fatalf("expected stale activeTurnID cleared by fast attach, got %q", sv.activeTurnID)
+	if sv.ActiveTurnID != "" {
+		t.Fatalf("expected stale activeTurnID cleared by fast attach, got %q", sv.ActiveTurnID)
 	}
-	if sv.turnDiff == "" || len(sv.warnings) != 1 || sv.modelReroute == "" {
+	if sv.TurnDiff == "" || len(sv.Warnings) != 1 || sv.ModelReroute == "" {
 		t.Fatalf("expected TurnDiff/Warnings/ModelReroute reconciled on fast attach, got diff=%q warn=%v reroute=%q",
-			sv.turnDiff, sv.warnings, sv.modelReroute)
+			sv.TurnDiff, sv.Warnings, sv.ModelReroute)
 	}
 
 	a.invalidateAllWindows()
@@ -891,7 +900,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 
 	qRemID := qualifyServerEntityID(sid, "s-rem")
 	svRem := a.agent.ensureSessionView(qRemID)
-	svRem.goal = &agentproto.GoalState{Objective: "Ship release", Status: "active"}
+	svRem.Goal = &agentproto.GoalState{Objective: "Ship release", Status: "active"}
 
 	remoteDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{
 		BaseRevision: 7,
@@ -909,8 +918,8 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	if cur, ok := a.agentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
 		t.Fatalf("expected remote same-revision delta to update BackgroundTaskCount=1, got %+v", cur)
 	}
-	if svRem.goal != nil {
-		t.Fatalf("expected applyAgentIndex to clear stale sv.goal when remote Goal becomes nil, got %+v", svRem.goal)
+	if svRem.Goal != nil {
+		t.Fatalf("expected applyAgentIndex to clear stale sv.Goal when remote Goal becomes nil, got %+v", svRem.Goal)
 	}
 
 	// Local mutations (PendingCount + thread_name_updated) must survive rebuildMergedAgentIndex.
@@ -979,9 +988,9 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	a.bindActivePaneToSession(sess.ID)
 	setBg(1)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{{
 		ID: "u-1", TurnID: "t1", Kind: "user", Text: "check", Status: "completed", Completed: true,
 	}}
 	tt.Frame()
@@ -1016,8 +1025,8 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	a.rebuildMergedAgentIndex()
 	qRem := qualifyServerEntityID(remSID, "s-win")
 	remSV := a.agent.ensureSessionView(qRem)
-	remSV.latestTurnID = "t-ps"
-	remSV.items = []*agentRenderItem{
+	remSV.LatestTurnID = "t-ps"
+	remSV.Items = []*agentRenderItem{
 		{
 			ID: "toolu_done_fg", TurnID: "t-ps", Kind: "command",
 			Completed: true, Status: "completed", Output: "ok",

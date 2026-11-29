@@ -151,7 +151,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Deploy cluster update"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Done deploying cluster update."},
 	}
@@ -303,7 +303,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a.agent.sidebarSearch.SelectedProjectID = proj.ID
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "m-u1", TurnID: "m-t1", Kind: "user", Text: "Ship mobile build"},
 		{ID: "m-a1", TurnID: "m-t1", Kind: "assistant", Text: "Ready for verification."},
 	}

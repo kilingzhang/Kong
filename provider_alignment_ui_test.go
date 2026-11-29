@@ -165,8 +165,8 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
 	req := agentproto.PendingRequest{
 		ID:        "req-opt-q",
 		SessionID: sess.ID,
@@ -195,8 +195,8 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 			},
 		},
 	}
-	sv.pendingRequests = []agentproto.PendingRequest{req}
-	sv.contentSeq++
+	sv.PendingRequests = []agentproto.PendingRequest{req}
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
@@ -258,8 +258,8 @@ func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.setTurnError("Verify your Google account to continue.", "", "https://accounts.google.com/signin/continue?sarp=1")
+	sv.Hydration.Hydrated = true
+	sv.SetTurnError("Verify your Google account to continue.", "", "https://accounts.google.com/signin/continue?sarp=1")
 	tt.Frame()
 
 	if !tt.HasText(a.msg().AgentVerifyGoogleAccount()) {
@@ -271,16 +271,16 @@ func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
 	writeAlignmentRenderPNG(t, tt, "turn-error-verify-light")
 
 	// Untrusted verification URLs must NOT render the Verify button.
-	sv.setTurnError("Some error", "", "https://evil.example.com/phish")
+	sv.SetTurnError("Some error", "", "https://evil.example.com/phish")
 	tt.Frame()
 	if tt.HasText(a.msg().AgentVerifyGoogleAccount()) {
 		t.Fatalf("unexpected verify button for untrusted URL")
 	}
 
 	// Clearing turnError also clears turnErrorActionURL.
-	sv.clearTurnError()
-	if sv.turnErrorActionURL != "" {
-		t.Fatalf("expected clearTurnError to reset turnErrorActionURL, got %q", sv.turnErrorActionURL)
+	sv.ClearTurnError()
+	if sv.TurnErrorActionURL != "" {
+		t.Fatalf("expected clearTurnError to reset turnErrorActionURL, got %q", sv.TurnErrorActionURL)
 	}
 }
 
@@ -383,7 +383,7 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.pickerUI.engineOverride = agentproto.EngineClaude

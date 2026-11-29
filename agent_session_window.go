@@ -17,33 +17,33 @@ func (sv *agentSessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
 	if sv == nil || t.TurnID == "" {
 		return
 	}
-	if sv.turnStatus == nil {
-		sv.turnStatus = make(map[string]string)
+	if sv.TurnStatus == nil {
+		sv.TurnStatus = make(map[string]string)
 	}
 	if t.Status != "" {
-		sv.turnStatus[t.TurnID] = t.Status
+		sv.TurnStatus[t.TurnID] = t.Status
 	}
-	if sv.turnServerItemCount == nil {
-		sv.turnServerItemCount = make(map[string]int)
+	if sv.TurnServerItemCount == nil {
+		sv.TurnServerItemCount = make(map[string]int)
 	}
-	sv.turnServerItemCount[t.TurnID] = len(t.Items)
+	sv.TurnServerItemCount[t.TurnID] = len(t.Items)
 	if t.StartedAtMs > 0 {
-		if sv.disclosures.turnStartedAtMs == nil {
-			sv.disclosures.turnStartedAtMs = make(map[string]int64)
+		if sv.Disclosures.TurnStartedAtMs == nil {
+			sv.Disclosures.TurnStartedAtMs = make(map[string]int64)
 		}
-		sv.disclosures.turnStartedAtMs[t.TurnID] = t.StartedAtMs
+		sv.Disclosures.TurnStartedAtMs[t.TurnID] = t.StartedAtMs
 	}
 	if t.DurationMs > 0 {
-		if sv.disclosures.turnDurationMs == nil {
-			sv.disclosures.turnDurationMs = make(map[string]int64)
+		if sv.Disclosures.TurnDurationMs == nil {
+			sv.Disclosures.TurnDurationMs = make(map[string]int64)
 		}
-		sv.disclosures.turnDurationMs[t.TurnID] = t.DurationMs
+		sv.Disclosures.TurnDurationMs[t.TurnID] = t.DurationMs
 	}
 	if t.CompletedAtMs > 0 {
-		if sv.disclosures.turnCompletedAtMs == nil {
-			sv.disclosures.turnCompletedAtMs = make(map[string]int64)
+		if sv.Disclosures.TurnCompletedAtMs == nil {
+			sv.Disclosures.TurnCompletedAtMs = make(map[string]int64)
 		}
-		sv.disclosures.turnCompletedAtMs[t.TurnID] = t.CompletedAtMs
+		sv.Disclosures.TurnCompletedAtMs[t.TurnID] = t.CompletedAtMs
 	}
 	sv.setTurnOmittedFromHydrateTurn(t)
 }
@@ -51,7 +51,7 @@ func (sv *agentSessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
 func buildKnownTurnFingerprints(sv *agentSessionView) []agentproto.KnownTurnFingerprint {
-	if sv == nil || len(sv.items) == 0 {
+	if sv == nil || len(sv.Items) == 0 {
 		return nil
 	}
 	type turnAcc struct {
@@ -62,8 +62,8 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentproto.KnownTurnFing
 	}
 	var order []*turnAcc
 	byID := make(map[string]*turnAcc)
-	for _, ri := range sv.items {
-		if ri == nil || ri.optimistic || strings.TrimSpace(ri.TurnID) == "" {
+	for _, ri := range sv.Items {
+		if ri == nil || ri.Optimistic || strings.TrimSpace(ri.TurnID) == "" {
 			continue
 		}
 		acc, ok := byID[ri.TurnID]
@@ -100,27 +100,27 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentproto.KnownTurnFing
 	}
 	out := make([]agentproto.KnownTurnFingerprint, 0, len(order))
 	for _, acc := range order {
-		if sv.hydration.repairTurns[acc.turnID] {
+		if sv.Hydration.RepairTurns[acc.turnID] {
 			// Hold back turns whose cached overlays were discarded as transient so
 			// the server re-sends them with authoritative overlay state.
 			continue
 		}
 		omitted := 0
-		if sv.olderPull.turnOmitted != nil && sv.olderPull.turnOmitted[acc.turnID] != nil && sv.olderPull.turnOmitted[acc.turnID].Count > 0 {
-			omitted = sv.olderPull.turnOmitted[acc.turnID].Count
+		if sv.OlderPull.TurnOmitted != nil && sv.OlderPull.TurnOmitted[acc.turnID] != nil && sv.OlderPull.TurnOmitted[acc.turnID].Count > 0 {
+			omitted = sv.OlderPull.TurnOmitted[acc.turnID].Count
 		}
 		status := ""
-		if acc.turnID == sv.activeTurnID || !acc.allDone {
+		if acc.turnID == sv.ActiveTurnID || !acc.allDone {
 			status = "inProgress"
-		} else if sv.turnStatus != nil {
-			status = sv.turnStatus[acc.turnID]
+		} else if sv.TurnStatus != nil {
+			status = sv.TurnStatus[acc.turnID]
 		}
 		if status == "" {
 			status = "completed"
 		}
 		itemCount := acc.itemCount
-		if sv.turnServerItemCount != nil && sv.turnServerItemCount[acc.turnID] > 0 {
-			itemCount = sv.turnServerItemCount[acc.turnID]
+		if sv.TurnServerItemCount != nil && sv.TurnServerItemCount[acc.turnID] > 0 {
+			itemCount = sv.TurnServerItemCount[acc.turnID]
 		}
 		ovVer := acc.maxOverlayMs
 		out = append(out, agentproto.KnownTurnFingerprint{
@@ -202,7 +202,7 @@ func (a *app) selectHotSessionsToDetach(desired map[string]struct{}) []string {
 			continue
 		}
 		sv := a.agent.ensureSessionView(sid)
-		if sv.status == "running" || sv.activeTurnID != "" {
+		if sv.Status == "running" || sv.ActiveTurnID != "" {
 			continue
 		}
 		if sess, ok := a.agentFindSession(sid); ok && (sess.Status == "running" || sess.HasActiveWork()) {
@@ -211,7 +211,7 @@ func (a *app) selectHotSessionsToDetach(desired map[string]struct{}) []string {
 		ownerSID, _ := splitServerEntityID(sid)
 		byServer[ownerSID] = append(byServer[ownerSID], candidate{
 			sid:        sid,
-			lastViewed: sv.hydration.lastViewedAt,
+			lastViewed: sv.Hydration.LastViewedAt,
 		})
 	}
 	var toDetach []string

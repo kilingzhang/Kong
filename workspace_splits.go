@@ -661,7 +661,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 				run:   func() { a.companion().StartSideChat(blk.ID, "") },
 			})
 		}
-		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {
+		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
 			items = append(items, phoneActionSheetItem{
 				label: tx.SwarmBoardOpenTooltip(),
 				run:   func() { a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },

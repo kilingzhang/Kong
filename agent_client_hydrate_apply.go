@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,48 +23,48 @@ type agentHydrateMergeState struct {
 }
 
 func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentproto.HydrateResult, force, fromDiskCache, diskOverwrite bool, beforeItems int) bool {
-	prevTruncated := sv.truncated
-	prevOldestTurnID := sv.olderPull.oldestLoadedTurnID
+	prevTruncated := sv.Truncated
+	prevOldestTurnID := sv.OlderPull.OldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
-	incrementalNoChange := !force && res.IncrementalPrefixTurns > 0 && len(res.Turns) == 0 && len(sv.items) > 0
+	incrementalNoChange := !force && res.IncrementalPrefixTurns > 0 && len(res.Turns) == 0 && len(sv.Items) > 0
 	supplemental := res.SupplementalItems != nil && len(res.Turns) == 0
-	sv.hydration.hydrated = true
-	sv.hydration.diskCacheOnly = fromDiskCache
-	sv.sideChatCompletedTurnID = ""
+	sv.Hydration.Hydrated = true
+	sv.Hydration.DiskCacheOnly = fromDiskCache
+	sv.SideChatCompletedTurnID = ""
 	if res.Session.SideChat != nil {
-		sv.sideChatCompletedTurnID = res.Session.SideChat.CompletedTurnID
+		sv.SideChatCompletedTurnID = res.Session.SideChat.CompletedTurnID
 	}
-	sv.hydration.needsHydrate = false
-	sv.hydration.hydrating = false
-	sv.hydration.forceRefreshing = false
-	sv.hydration.hydrateAttempt = 0
-	sv.hydration.hydrateError = false
-	sv.olderPull.olderBusy = false
-	sv.olderPull.olderError = false
-	sv.olderPull.olderDeferredActiveTurnID = ""
-	if supplemental && !diskOverwrite && res.LastSeq < sv.lastSeq {
+	sv.Hydration.NeedsHydrate = false
+	sv.Hydration.Hydrating = false
+	sv.Hydration.ForceRefreshing = false
+	sv.Hydration.HydrateAttempt = 0
+	sv.Hydration.HydrateError = false
+	sv.OlderPull.OlderBusy = false
+	sv.OlderPull.OlderError = false
+	sv.OlderPull.OlderDeferredActiveTurnID = ""
+	if supplemental && !diskOverwrite && res.LastSeq < sv.LastSeq {
 		// Stream events can arrive while a refresh is in flight. Apply any
 		// missing durable items without rolling back the stream cursor or status.
 		if sv.mergeSupplementalHistory(res.SupplementalItems) {
-			sv.contentSeq++
+			sv.ContentSeq++
 		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return true
 	}
 	if incrementalNoChange || supplemental {
-		sv.truncated = prevTruncated
-		sv.olderPull.oldestLoadedTurnID = prevOldestTurnID
+		sv.Truncated = prevTruncated
+		sv.OlderPull.OldestLoadedTurnID = prevOldestTurnID
 	} else if len(res.Turns) > 0 {
-		sv.truncated = hasEarlier
-		sv.olderPull.oldestLoadedTurnID = firstAgentTurnID(res.Turns)
+		sv.Truncated = hasEarlier
+		sv.OlderPull.OldestLoadedTurnID = firstAgentTurnID(res.Turns)
 	} else if hasEarlier {
-		sv.truncated = true
+		sv.Truncated = true
 	} else {
-		sv.truncated = false
+		sv.Truncated = false
 	}
-	statusAuthoritative := force || fromDiskCache || diskOverwrite || res.LastSeq == 0 || sv.lastSeq <= res.LastSeq
+	statusAuthoritative := force || fromDiskCache || diskOverwrite || res.LastSeq == 0 || sv.LastSeq <= res.LastSeq
 	if force {
-		sv.lastSeq = res.LastSeq
+		sv.LastSeq = res.LastSeq
 		replaceSession := func(sessions []agentproto.Session) {
 			for i := range sessions {
 				if sessions[i].ID == res.Session.ID {
@@ -81,60 +82,60 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentproto.Hy
 			replaceSession(st.agentIndex.Sessions)
 		}
 		a.gw.mu.Unlock()
-	} else if diskOverwrite || res.LastSeq > sv.lastSeq {
-		sv.lastSeq = res.LastSeq
+	} else if diskOverwrite || res.LastSeq > sv.LastSeq {
+		sv.LastSeq = res.LastSeq
 	}
 	if statusAuthoritative {
 		// Hydration is authoritative: clear a stale active turn left over from a
 		// turn that ended while the client was disconnected.
-		sv.activeTurnID = res.ActiveTurnID
+		sv.ActiveTurnID = res.ActiveTurnID
 		if res.Session.Status != "" {
-			sv.status = res.Session.Status
+			sv.Status = res.Session.Status
 			if res.Session.Status != "running" {
-				sv.compacting = false
+				sv.Compacting = false
 				clearAgentSessionRetry(sv)
 			}
 		}
-		sv.setTurnError(res.Session.LastError, "", res.Session.LastErrorActionURL)
-		sv.interrupted = res.Session.Status == "interrupted"
+		sv.SetTurnError(res.Session.LastError, "", res.Session.LastErrorActionURL)
+		sv.Interrupted = res.Session.Status == "interrupted"
 	}
-	sv.turnDiff = res.TurnDiff
+	sv.TurnDiff = res.TurnDiff
 	a.explorer().SyncTurnDiffPreviewPanes(res.Session.ID, res.TurnDiff)
-	sv.goal = cloneThreadGoal(res.Goal)
-	if sv.goal == nil && res.Session.Schedulers.Goal != nil {
-		sv.goal = res.Session.Schedulers.Goal.Clone()
+	sv.Goal = cloneThreadGoal(res.Goal)
+	if sv.Goal == nil && res.Session.Schedulers.Goal != nil {
+		sv.Goal = res.Session.Schedulers.Goal.Clone()
 	}
-	sv.orchestrator = res.Session.Schedulers.Orchestrator.Clone()
-	if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
-		sv.schedUI.orchestratorSoftGateNotice = ""
+	sv.Orchestrator = res.Session.Schedulers.Orchestrator.Clone()
+	if sv.Orchestrator == nil || !sv.Orchestrator.Enabled || !strings.EqualFold(sv.Orchestrator.Phase, "execute") {
+		sv.Sched.OrchestratorSoftGateNotice = ""
 	}
 	if force && res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" {
-		sv.schedUI.swarmBoard = nil
-		sv.schedUI.swarmDeltaLastAfterSeq = 0
-		sv.schedUI.swarmDeltaRequestedZero = false
+		sv.swarmBoard = nil
+		sv.Sched.SwarmDeltaLastAfterSeq = 0
+		sv.Sched.SwarmDeltaRequestedZero = false
 	}
-	if res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" && sv.schedUI.swarmBoard == nil && a.hasAttachedServerForSession(res.Session.ID) {
+	if res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(res.Session.ID) {
 		a.requestSwarmBoardDeltaOnce(res.Session.ID, res.Session.Schedulers.Swarm.SwarmID, 0)
 	}
 	if len(res.Warnings) > 0 {
-		sv.warnings = append([]string(nil), res.Warnings...)
+		sv.Warnings = append([]string(nil), res.Warnings...)
 	} else {
-		sv.warnings = nil
+		sv.Warnings = nil
 	}
-	sv.modelReroute = res.ModelReroute
+	sv.ModelReroute = res.ModelReroute
 	if nTurns := len(res.Turns); nTurns > 0 && res.Turns[nTurns-1].TurnID != "" {
-		sv.latestTurnID = res.Turns[nTurns-1].TurnID
+		sv.LatestTurnID = res.Turns[nTurns-1].TurnID
 	}
 	attachChanged := a.applyAgentAttachResultWithOptions(res.Session.ID, res, fromDiskCache)
 
 	if supplemental {
 		attachChanged = sv.mergeSupplementalHistory(res.SupplementalItems) || attachChanged
 	}
-	if supplemental || (!force && len(res.Turns) == 0 && len(sv.items) > 0) {
+	if supplemental || (!force && len(res.Turns) == 0 && len(sv.Items) > 0) {
 		// Preserve locally streamed/optimistic items if backend hasn't flushed turn to disk yet,
 		// or when server confirmed via IncrementalPrefixTurns that cached turns are already identical.
 		if attachChanged {
-			sv.contentSeq++
+			sv.ContentSeq++
 		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return true
@@ -148,7 +149,7 @@ func (ms *agentHydrateMergeState) matchPrevItem(turnID string, it agentproto.Tur
 	var res struct{ Session agentproto.Session }
 	res.Session = ms.session
 	if it.ID != "" {
-		if p := sv.lookupRenderItem(turnID, it.ID); p != nil {
+		if p := sv.LookupRenderItem(turnID, it.ID); p != nil {
 			for idx, cand := range prevItems {
 				if cand == p {
 					prevUsed[idx] = true
@@ -161,7 +162,7 @@ func (ms *agentHydrateMergeState) matchPrevItem(turnID string, it agentproto.Tur
 	if it.Kind == "user" {
 		itTrim := strings.TrimSpace(agentUserMessageText(it.Text, res.Session))
 		for idx, cand := range prevItems {
-			if prevUsed[idx] || cand == nil || !cand.optimistic || cand.Kind != "user" {
+			if prevUsed[idx] || cand == nil || !cand.Optimistic || cand.Kind != "user" {
 				continue
 			}
 			if cand.TurnID != "" && turnID != "" && cand.TurnID != turnID {
@@ -198,7 +199,7 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 		lastOlderTurnID := ""
 		sawOverlap := false
 		for idx, cand := range prevItems {
-			if cand == nil || cand.optimistic {
+			if cand == nil || cand.Optimistic {
 				continue
 			}
 			if cand.TurnID != "" && newTurnSet[cand.TurnID] {
@@ -217,7 +218,7 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 		}
 		if len(olderPrefix) > 0 && (sawOverlap || (res.PreviousTurnID != "" && lastOlderTurnID == res.PreviousTurnID)) {
 			for idx, cand := range prevItems {
-				if cand == nil || cand.optimistic {
+				if cand == nil || cand.Optimistic {
 					continue
 				}
 				if cand.TurnID != "" && newTurnSet[cand.TurnID] {
@@ -226,7 +227,7 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 				prevUsed[idx] = true
 			}
 			for _, cand := range olderPrefix {
-				_ = agentItemKey(cand)
+				_ = agentchat.ItemKey(cand)
 				items = append(items, cand)
 				if cand.TurnID != "" {
 					preservedOlderTurns[cand.TurnID] = true
@@ -234,23 +235,23 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 				if cand.ID != "" {
 					byID[cand.ID] = cand
 					if cand.TurnID != "" {
-						byTurnAndID[agentTurnItemMapKey(cand.TurnID, cand.ID)] = cand
+						byTurnAndID[agentchat.TurnItemMapKey(cand.TurnID, cand.ID)] = cand
 					}
-					byTurnAndID[agentTurnItemMapKey("", cand.ID)] = cand
+					byTurnAndID[agentchat.TurnItemMapKey("", cand.ID)] = cand
 				}
 			}
 			if prevOldestTurnID != "" {
-				sv.olderPull.oldestLoadedTurnID = prevOldestTurnID
+				sv.OlderPull.OldestLoadedTurnID = prevOldestTurnID
 			} else if olderPrefix[0].TurnID != "" {
-				sv.olderPull.oldestLoadedTurnID = olderPrefix[0].TurnID
+				sv.OlderPull.OldestLoadedTurnID = olderPrefix[0].TurnID
 			}
-			sv.truncated = prevTruncated
+			sv.Truncated = prevTruncated
 		}
 	}
-	if sv.olderPull.turnOmitted != nil {
-		for tid := range sv.olderPull.turnOmitted {
+	if sv.OlderPull.TurnOmitted != nil {
+		for tid := range sv.OlderPull.TurnOmitted {
 			if !preservedOlderTurns[tid] {
-				delete(sv.olderPull.turnOmitted, tid)
+				delete(sv.OlderPull.TurnOmitted, tid)
 			}
 		}
 	}
@@ -260,8 +261,8 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 
 func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string) {
 	it := struct{ Kind string }{Kind: itemKind}
-	if prev.uiKey != "" {
-		ri.uiKey = prev.uiKey
+	if prev.UIKey != "" {
+		ri.UIKey = prev.UIKey
 	}
 	if prev.SentAtMs > 0 && ri.SentAtMs <= 0 && ri.Kind == "user" {
 		ri.SentAtMs = prev.SentAtMs
@@ -275,7 +276,7 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 	if prev.DurationMs > 0 && ri.DurationMs <= 0 {
 		ri.DurationMs = prev.DurationMs
 	}
-	if ri.detailMeta.DetailTruncated && !prev.detailMeta.DetailTruncated {
+	if ri.DetailMeta.DetailTruncated && !prev.DetailMeta.DetailTruncated {
 		ri.Text = prev.Text
 		ri.ThoughtSummary = prev.ThoughtSummary
 		ri.ThoughtText = prev.ThoughtText
@@ -283,11 +284,11 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 		if len(prev.Changes) > 0 {
 			ri.Changes = append([]agentproto.FileChangeMeta(nil), prev.Changes...)
 		}
-		ri.detailMeta.DetailTruncated = false
-		ri.detailMeta.HasDetail = ri.detailMeta.HasDetail || prev.detailMeta.HasDetail
+		ri.DetailMeta.DetailTruncated = false
+		ri.DetailMeta.HasDetail = ri.DetailMeta.HasDetail || prev.DetailMeta.HasDetail
 	} else {
-		if ri.detailMeta.DetailTruncated && prev.detailMeta.DetailLoading {
-			ri.detailMeta.DetailLoading = true
+		if ri.DetailMeta.DetailTruncated && prev.DetailMeta.DetailLoading {
+			ri.DetailMeta.DetailLoading = true
 		}
 		preferIncoming := agentShouldPreferIncomingText(prev.Text, ri.Text)
 		if it.Kind == "user" {
@@ -307,16 +308,16 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 		}
 	}
 	if len(ri.Mentions) == 0 && len(prev.Mentions) > 0 {
-		ri.Mentions = cloneAgentMentions(prev.Mentions)
+		ri.Mentions = agentchat.CloneMentions(prev.Mentions)
 	}
 	if len(ri.Skills) == 0 && len(prev.Skills) > 0 {
-		ri.Skills = cloneAgentSkills(prev.Skills)
+		ri.Skills = agentchat.CloneSkills(prev.Skills)
 	}
 	if len(ri.Media) == 0 && len(prev.Media) > 0 {
-		ri.Media = cloneAgentMedia(prev.Media)
+		ri.Media = agentchat.CloneMedia(prev.Media)
 	}
 	if len(ri.Attachments) == 0 && len(prev.Attachments) > 0 {
-		ri.Attachments = cloneAgentStrings(prev.Attachments)
+		ri.Attachments = agentchat.CloneStrings(prev.Attachments)
 	}
 	if ri.ApprovalOutcome == "" && prev.ApprovalOutcome != "" {
 		ri.ApprovalOutcome = prev.ApprovalOutcome
@@ -347,11 +348,11 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 		ri.AnsweredInput = cloneAgentAnsweredInputRecord(prev.AnsweredInput)
 	}
 	if ri.Kind == "compaction" {
-		if ri.detailMeta.CompactedFromTokens <= 0 && prev.detailMeta.CompactedFromTokens > 0 {
-			ri.detailMeta.CompactedFromTokens = prev.detailMeta.CompactedFromTokens
+		if ri.DetailMeta.CompactedFromTokens <= 0 && prev.DetailMeta.CompactedFromTokens > 0 {
+			ri.DetailMeta.CompactedFromTokens = prev.DetailMeta.CompactedFromTokens
 		}
-		if ri.detailMeta.CompactedToTokens <= 0 && prev.detailMeta.CompactedToTokens > 0 {
-			ri.detailMeta.CompactedToTokens = prev.detailMeta.CompactedToTokens
+		if ri.DetailMeta.CompactedToTokens <= 0 && prev.DetailMeta.CompactedToTokens > 0 {
+			ri.DetailMeta.CompactedToTokens = prev.DetailMeta.CompactedToTokens
 		}
 		if ri.DurationMs <= 0 && prev.DurationMs > 0 {
 			ri.DurationMs = prev.DurationMs
@@ -377,23 +378,23 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 			if prev != nil {
 				mergePrevIntoHydratedRenderItem(ri, prev, it.Kind)
 			}
-			if ri.uiKey == "" && ri.ID != "" {
+			if ri.UIKey == "" && ri.ID != "" {
 				if existing := byID[ri.ID]; existing != nil && existing != ri &&
 					existing.TurnID != "" && ri.TurnID != "" && existing.TurnID != ri.TurnID {
-					ri.uiKey = ri.TurnID + ":" + ri.ID
+					ri.UIKey = ri.TurnID + ":" + ri.ID
 				} else {
-					ri.uiKey = ri.ID
+					ri.UIKey = ri.ID
 				}
 			}
-			_ = agentItemKey(ri)
+			_ = agentchat.ItemKey(ri)
 			if ri.Kind == "compaction" && len(items) > 0 {
 				last := items[len(items)-1]
 				if last != nil && last.Kind == "compaction" && (last.TurnID == ri.TurnID || last.TurnID == "" || ri.TurnID == "") {
-					if last.detailMeta.CompactedFromTokens <= 0 && ri.detailMeta.CompactedFromTokens > 0 {
-						last.detailMeta.CompactedFromTokens = ri.detailMeta.CompactedFromTokens
+					if last.DetailMeta.CompactedFromTokens <= 0 && ri.DetailMeta.CompactedFromTokens > 0 {
+						last.DetailMeta.CompactedFromTokens = ri.DetailMeta.CompactedFromTokens
 					}
-					if last.detailMeta.CompactedToTokens <= 0 && ri.detailMeta.CompactedToTokens > 0 {
-						last.detailMeta.CompactedToTokens = ri.detailMeta.CompactedToTokens
+					if last.DetailMeta.CompactedToTokens <= 0 && ri.DetailMeta.CompactedToTokens > 0 {
+						last.DetailMeta.CompactedToTokens = ri.DetailMeta.CompactedToTokens
 					}
 					if last.DurationMs <= 0 && ri.DurationMs > 0 {
 						last.DurationMs = ri.DurationMs
@@ -413,9 +414,9 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 			if ri.ID != "" {
 				byID[ri.ID] = ri
 				if ri.TurnID != "" {
-					byTurnAndID[agentTurnItemMapKey(ri.TurnID, ri.ID)] = ri
+					byTurnAndID[agentchat.TurnItemMapKey(ri.TurnID, ri.ID)] = ri
 				}
-				byTurnAndID[agentTurnItemMapKey("", ri.ID)] = ri
+				byTurnAndID[agentchat.TurnItemMapKey("", ri.ID)] = ri
 			}
 		}
 		if t.Status == "interrupted" {
@@ -423,22 +424,22 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 				lastTurnAssistant.Status = "interrupted"
 				lastTurnAssistant.Completed = true
 			}
-			if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.status != "running" {
-				sv.interrupted = true
-				sv.promptSuggestion = nil
+			if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.Status != "running" {
+				sv.Interrupted = true
+				sv.PromptSuggestion = nil
 			}
 		} else if turnIdx == len(res.Turns)-1 && t.Status != "" && res.Session.Status != "interrupted" {
-			sv.interrupted = false
+			sv.Interrupted = false
 		}
-		if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.status != "running" {
+		if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.Status != "running" {
 			if t.ErrorMessage != "" {
 				actionURL := ""
 				if t.ErrorMessage == res.Session.LastError {
 					actionURL = res.Session.LastErrorActionURL
 				}
-				sv.setTurnError(t.ErrorMessage, sv.turnErrorResetAt, actionURL)
+				sv.SetTurnError(t.ErrorMessage, sv.TurnErrorResetAt, actionURL)
 			} else if t.Status == "completed" && res.Session.LastError == "" {
-				sv.clearTurnError()
+				sv.ClearTurnError()
 			}
 		}
 	}
@@ -448,22 +449,22 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 func (ms *agentHydrateMergeState) appendUnmatchedOptimisticUsers(activeTurnID string) {
 	sv, prevItems, prevUsed, items, byID, byTurnAndID := ms.sv, ms.prevItems, ms.prevUsed, ms.items, ms.byID, ms.byTurnAndID
 	res := struct{ ActiveTurnID string }{ActiveTurnID: activeTurnID}
-	if sv.status == "running" || res.ActiveTurnID != "" {
+	if sv.Status == "running" || res.ActiveTurnID != "" {
 		for idx, prev := range prevItems {
-			if prevUsed[idx] || prev == nil || !prev.optimistic || prev.Kind != "user" {
+			if prevUsed[idx] || prev == nil || !prev.Optimistic || prev.Kind != "user" {
 				continue
 			}
 			if prev.TurnID != "" && res.ActiveTurnID != "" && prev.TurnID != res.ActiveTurnID {
 				continue
 			}
-			_ = agentItemKey(prev)
+			_ = agentchat.ItemKey(prev)
 			items = append(items, prev)
 			if prev.ID != "" {
 				byID[prev.ID] = prev
 				if prev.TurnID != "" {
-					byTurnAndID[agentTurnItemMapKey(prev.TurnID, prev.ID)] = prev
+					byTurnAndID[agentchat.TurnItemMapKey(prev.TurnID, prev.ID)] = prev
 				}
-				byTurnAndID[agentTurnItemMapKey("", prev.ID)] = prev
+				byTurnAndID[agentchat.TurnItemMapKey("", prev.ID)] = prev
 			}
 		}
 	}
@@ -475,28 +476,28 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentproto.HydrateResult, f
 		return
 	}
 	sv := a.agent.ensureSessionView(res.Session.ID)
-	beforeItems := len(sv.items)
-	wasHydrated := sv.hydration.hydrated
-	prevLastSeq := sv.lastSeq
-	diskOverwrite := !fromDiskCache && sv.hydration.diskCacheOnly
+	beforeItems := len(sv.Items)
+	wasHydrated := sv.Hydration.Hydrated
+	prevLastSeq := sv.LastSeq
+	diskOverwrite := !fromDiskCache && sv.Hydration.DiskCacheOnly
 	staleSnapshot := !force && !fromDiskCache && !diskOverwrite && res.LastSeq > 0 && res.LastSeq < prevLastSeq
 	if staleSnapshot && wasHydrated {
 		// Live stream events already advanced sv past this hydrate snapshot;
 		// keep the newer live view instead of rolling status or items backward.
-		sv.hydration.needsHydrate = false
-		sv.hydration.hydrating = false
-		sv.hydration.forceRefreshing = false
-		sv.hydration.hydrateAttempt = 0
-		sv.hydration.hydrateError = false
+		sv.Hydration.NeedsHydrate = false
+		sv.Hydration.Hydrating = false
+		sv.Hydration.ForceRefreshing = false
+		sv.Hydration.HydrateAttempt = 0
+		sv.Hydration.HydrateError = false
 		if len(res.SupplementalItems) > 0 && sv.mergeSupplementalHistory(res.SupplementalItems) {
-			sv.contentSeq++
+			sv.ContentSeq++
 		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return
 	}
-	prevItems := sv.items
-	prevTruncated := sv.truncated
-	prevOldestTurnID := sv.olderPull.oldestLoadedTurnID
+	prevItems := sv.Items
+	prevTruncated := sv.Truncated
+	prevOldestTurnID := sv.OlderPull.OldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
 	if a.syncSessionMetaFromHydrate(sv, res, force, fromDiskCache, diskOverwrite, beforeItems) {
 		return
@@ -516,18 +517,18 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentproto.HydrateResult, f
 	ms.preserveOlderTurnsPrefix(res, hasEarlier)
 	ms.mergeHydratedTurns(res)
 	ms.appendUnmatchedOptimisticUsers(res.ActiveTurnID)
-	if !fromDiskCache && len(sv.hydration.repairTurns) > 0 {
+	if !fromDiskCache && len(sv.Hydration.RepairTurns) > 0 {
 		for i := range res.Turns {
-			delete(sv.hydration.repairTurns, res.Turns[i].TurnID)
+			delete(sv.Hydration.RepairTurns, res.Turns[i].TurnID)
 		}
-		if len(sv.hydration.repairTurns) == 0 {
-			sv.hydration.repairTurns = nil
+		if len(sv.Hydration.RepairTurns) == 0 {
+			sv.Hydration.RepairTurns = nil
 		}
 	}
 
-	sv.items = ms.items
-	sv.itemByID = ms.byID
-	sv.itemByTurnAndID = ms.byTurnAndID
+	sv.Items = ms.items
+	sv.ItemByID = ms.byID
+	sv.ItemByTurnAndID = ms.byTurnAndID
 	var hydratedSchedEvents []agentproto.SchedulerEventMeta
 	for _, ri := range ms.items {
 		if ri != nil && ri.Kind == "scheduler_event" && ri.SchedulerEvent != nil {
@@ -535,23 +536,23 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentproto.HydrateResult, f
 		}
 	}
 	if len(hydratedSchedEvents) > 0 || force {
-		sv.schedUI.schedulerEvents = hydratedSchedEvents
+		sv.Sched.SchedulerEvents = hydratedSchedEvents
 	}
-	sv.pendingItemApprovals = nil
+	sv.PendingItemApprovals = nil
 	recomputeAgentBackgroundRunningTools(sv)
 	finalizeAgentStaleTurnItemsForSession(sv, res.Session)
 	if force {
 		sv.resetRenderCaches()
 		a.resetSessionPaneRenderCaches(res.Session.ID)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	if !fromDiskCache {
 		if staleSnapshot {
 			// Cold view received live events (res.LastSeq, prevLastSeq] while its
-			// initial hydrate snapshot was in flight. Anchor sv.lastSeq to what
+			// initial hydrate snapshot was in flight. Anchor sv.LastSeq to what
 			// res.Turns actually contains and immediately replay the missing tail.
-			sv.lastSeq = res.LastSeq
-			if a.agent.attached[res.Session.ID] && !a.isInlineTestGateway() && !sv.hydration.attachInFlight {
+			sv.LastSeq = res.LastSeq
+			if a.agent.attached[res.Session.ID] && !a.isInlineTestGateway() && !sv.Hydration.AttachInFlight {
 				a.agentAttachSession(res.Session.ID, false)
 			}
 		}
@@ -621,10 +622,10 @@ func agentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		DurationMs:         it.DurationMs,
 		SentAtMs:           sentAt,
 		Completed:          completed,
-		Attachments:        cloneAgentStrings(it.Attachments),
-		Media:              cloneAgentMedia(it.Media),
-		Skills:             cloneAgentSkills(it.Skills),
-		Mentions:           cloneAgentMentions(it.Mentions),
+		Attachments:        agentchat.CloneStrings(it.Attachments),
+		Media:              agentchat.CloneMedia(it.Media),
+		Skills:             agentchat.CloneSkills(it.Skills),
+		Mentions:           agentchat.CloneMentions(it.Mentions),
 		Citations:          cloneAgentCitations(it.Citations),
 		Subagents:          cloneAgentSubagents(it.Subagents),
 		ApprovalOutcome:    it.ApprovalOutcome,
@@ -634,7 +635,7 @@ func agentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		ExtensionEvent:     it.ExtensionEvent.Clone(),
 		AnsweredInput:      cloneAgentAnsweredInputRecord(it.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(it.ExtensionOverlays),
-		detailMeta: agentRenderDetailMeta{
+		DetailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: it.CompactedFromTokens,
 			CompactedToTokens:   it.CompactedToTokens,
 			ScheduledTaskID:     it.ScheduledTaskID,
@@ -659,7 +660,7 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 		if it.ID == "" || (it.ArtifactCard == nil && it.ExtensionEvent == nil) {
 			continue
 		}
-		if existing := sv.lookupRenderItem("", it.ID); existing != nil {
+		if existing := sv.LookupRenderItem("", it.ID); existing != nil {
 			if existing.Kind != it.Kind || (existing.ArtifactCard != nil && it.ArtifactCard != nil &&
 				existing.ArtifactCard.UpdatedAtMs > it.ArtifactCard.UpdatedAtMs) {
 				continue
@@ -674,7 +675,7 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 			continue
 		}
 		row := agentRenderItemFromHydrate(agentproto.HydrateTurn{TurnID: entry.TurnID}, it, it.Text)
-		sv.indexRenderItem(row)
+		sv.IndexRenderItem(row)
 		added = append(added, row)
 	}
 	if len(added) == 0 {
@@ -685,7 +686,7 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 	// Items delivered between turns are placed by their creation timestamp.
 	type span struct{ start, end int }
 	spans := make(map[string]*span)
-	for i, row := range sv.items {
+	for i, row := range sv.Items {
 		if row == nil || row.TurnID == "" {
 			continue
 		}
@@ -701,7 +702,7 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 	}
 	slices.SortStableFunc(added, func(a, b *agentRenderItem) int { return cmp.Compare(at(a), at(b)) })
 	before := make(map[int][]*agentRenderItem)
-	outside := &span{end: len(sv.items)}
+	outside := &span{end: len(sv.Items)}
 	for _, row := range added {
 		r, knownTurn := spans[row.TurnID]
 		if !knownTurn {
@@ -710,7 +711,7 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 		pos := r.end
 		if timestamp := at(row); timestamp > 0 {
 			for i := r.start; i < r.end; i++ {
-				other := sv.items[i]
+				other := sv.Items[i]
 				if other != nil && (!knownTurn || other.Kind != "user" || other.Phase == "steer") && at(other) > timestamp {
 					pos = i
 					break
@@ -720,12 +721,12 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 		}
 		before[pos] = append(before[pos], row)
 	}
-	merged := make([]*agentRenderItem, 0, len(sv.items)+len(added))
-	for i, row := range sv.items {
+	merged := make([]*agentRenderItem, 0, len(sv.Items)+len(added))
+	for i, row := range sv.Items {
 		merged = append(merged, before[i]...)
 		merged = append(merged, row)
 	}
-	sv.items = append(merged, before[len(sv.items)]...)
+	sv.Items = append(merged, before[len(sv.Items)]...)
 	return true
 }
 
@@ -771,26 +772,26 @@ func firstAgentTurnID(turns []agentproto.HydrateTurn) string {
 }
 
 func (sv *agentSessionView) rebuildItemIndexes() {
-	sv.itemByID = make(map[string]*agentRenderItem, len(sv.items))
-	sv.itemByTurnAndID = make(map[string]*agentRenderItem, len(sv.items))
-	for _, ri := range sv.items {
-		sv.indexRenderItem(ri)
+	sv.ItemByID = make(map[string]*agentRenderItem, len(sv.Items))
+	sv.ItemByTurnAndID = make(map[string]*agentRenderItem, len(sv.Items))
+	for _, ri := range sv.Items {
+		sv.IndexRenderItem(ri)
 	}
 }
 
 func applyPendingItemApproval(sv *agentSessionView, ri *agentRenderItem) {
-	if sv == nil || ri == nil || ri.ID == "" || len(sv.pendingItemApprovals) == 0 {
+	if sv == nil || ri == nil || ri.ID == "" || len(sv.PendingItemApprovals) == 0 {
 		return
 	}
-	pend, ok := sv.pendingItemApprovals[ri.ID]
+	pend, ok := sv.PendingItemApprovals[ri.ID]
 	if !ok {
 		return
 	}
-	if ri.ApprovalOutcome == "" && pend.outcome != "" {
-		ri.ApprovalOutcome = pend.outcome
+	if ri.ApprovalOutcome == "" && pend.Outcome != "" {
+		ri.ApprovalOutcome = pend.Outcome
 	}
-	if ri.HandlerAttribution == "" && pend.attribution != "" {
-		ri.HandlerAttribution = pend.attribution
+	if ri.HandlerAttribution == "" && pend.Attribution != "" {
+		ri.HandlerAttribution = pend.Attribution
 	}
-	delete(sv.pendingItemApprovals, ri.ID)
+	delete(sv.PendingItemApprovals, ri.ID)
 }

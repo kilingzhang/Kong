@@ -37,14 +37,14 @@ type agentSidebarShelfState = sidebarui.ShelfState
 
 type agentPaletteNavState struct {
 	sidebarui.PaletteState
-	navHistory  []workspaceNavEntry
-	navIndex    int
-	navApplying bool
-	swipeDir    int // -1 back, +1 forward, 0 idle
-	swipeDist   float32
-	swipeY      float32
-	swipeTime   time.Time
-	swipeLocked bool
+	navHistory   []workspaceNavEntry
+	navIndex     int
+	navApplying  bool
+	swipeDir     int // -1 back, +1 forward, 0 idle
+	swipeDist    float32
+	swipeY       float32
+	swipeTime    time.Time
+	swipeLocked  bool
 	swipeIgnored bool
 }
 
@@ -84,8 +84,8 @@ type agentCodexBinUIState struct {
 	binaryModeDraft       string
 	binaryCustomPathDraft string
 	binaryPathDirty       bool
-	binaryCopiedUntil   time.Time
-	restartContinueSent map[string]int64
+	binaryCopiedUntil     time.Time
+	restartContinueSent   map[string]int64
 	binarySettingsScroll  ui.ScrollState
 	binaryDispatchMain    func(func())
 }

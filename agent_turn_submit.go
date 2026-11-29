@@ -15,35 +15,8 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 )
 
-type agentTurnSubmitRequest struct {
-	SessionID       string
-	ProjectID       string
-	BlockID         string
-	Prompt          string
-	Engine          string
-	Model           string
-	Effort          string
-	SandboxMode     string
-	ServiceTier     string
-	Attachments     []string
-	Media           []agentproto.MediaInput
-	Skills          []agentproto.SkillInput
-	Mentions        []agentproto.MentionInput
-	PrebuiltOpt     *agentRenderItem
-	PreserveDraft   bool
-	SkipTranslation bool
-	OnStart         func(error)
-}
-
-type agentCreatedSessionBind struct {
-	Session         agentproto.Session
-	Index           *agentproto.IndexSnapshot
-	AlreadyAttached bool
-	LastSeq         uint64
-	PrebuiltOpt     *agentRenderItem
-	TurnStarted     bool
-	StartedTurnID   string
-}
+type agentTurnSubmitRequest = agentchat.TurnSubmitRequest
+type agentCreatedSessionBind = agentchat.CreatedSessionBind
 
 type submittedTurnOutcome struct {
 	req           agentTurnSubmitRequest
@@ -90,22 +63,22 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 		return
 	}
 
-	sv.clearTurnError()
-	sv.hydration.hydrateError = false
-	sv.hydration.hydrateAttempt = 0
-	sv.interrupted = false
-	sv.status = "running"
+	sv.ClearTurnError()
+	sv.Hydration.HydrateError = false
+	sv.Hydration.HydrateAttempt = 0
+	sv.Interrupted = false
+	sv.Status = "running"
 	optItem := req.PrebuiltOpt
 	if optItem == nil {
 		optItem = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 	}
-	optID := optItem.uiKey
+	optID := optItem.UIKey
 	if optID == "" {
 		optID = optItem.ID
 	}
-	sv.items = append(sv.items, optItem)
-	sv.indexRenderItem(optItem)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, optItem)
+	sv.IndexRenderItem(optItem)
+	sv.ContentSeq++
 
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.creating.pinnedBottom = true
@@ -214,8 +187,8 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 		}
 		if a.outbox().Enabled() && req.OnStart == nil && !translationui.IsSendError(o.err) && outboxui.IsRetryableNetErr(o.err) {
 			removeUnacceptedOptimisticAgentItem(sv, o.optID)
-			sv.clearTurnError()
-			sv.status = "idle"
+			sv.ClearTurnError()
+			sv.Status = "idle"
 			a.setAgentSessionStatus(sessionID, "idle", "")
 			a.outbox().Enqueue(outboxui.EnqueueRequest{
 				SessionID: sessionID, BlockID: blockID, Prompt: prompt, Engine: req.Engine,
@@ -229,9 +202,9 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
 		}
 		if msg, isTransErr := translationui.SendErrorMessage(o.err); isTransErr {
-			sv.clearTurnError()
-			sv.status = "idle"
-			sv.contentSeq++
+			sv.ClearTurnError()
+			sv.Status = "idle"
+			sv.ContentSeq++
 			a.setAgentSessionStatus(sessionID, "idle", "")
 			if !req.PreserveDraft {
 				a.recordComposerTranslationSendFailure(blockID, prompt, false, msg)
@@ -239,17 +212,17 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.invalidateAllWindows()
 			return
 		}
-		sv.setTurnError(a.formatAppError(o.err), "", "")
-		sv.status = "error"
-		sv.contentSeq++
-		a.setAgentSessionStatus(sessionID, "error", sv.turnError)
+		sv.SetTurnError(a.formatAppError(o.err), "", "")
+		sv.Status = "error"
+		sv.ContentSeq++
+		a.setAgentSessionStatus(sessionID, "error", sv.TurnError)
 	} else if o.outTurnID != "" {
 		if !sv.isTurnSettled(o.outTurnID) {
-			sv.activeTurnID = o.outTurnID
+			sv.ActiveTurnID = o.outTurnID
 		}
 		if it := findAgentItemByOptKey(sv, o.optID); it != nil && it.TurnID == "" {
 			it.TurnID = o.outTurnID
-			sv.indexRenderItem(it)
+			sv.IndexRenderItem(it)
 		}
 		if o.outSession.ID != "" {
 			a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
@@ -351,11 +324,11 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	if pv != nil {
 		prebuiltOpt = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 		creatingSV := newAgentSessionView()
-		creatingSV.hydration.hydrated = true
-		creatingSV.status = "running"
-		creatingSV.items = append(creatingSV.items, prebuiltOpt)
-		creatingSV.indexRenderItem(prebuiltOpt)
-		creatingSV.contentSeq = 1
+		creatingSV.Hydration.Hydrated = true
+		creatingSV.Status = "running"
+		creatingSV.Items = append(creatingSV.Items, prebuiltOpt)
+		creatingSV.IndexRenderItem(prebuiltOpt)
+		creatingSV.ContentSeq = 1
 
 		pv.creating.creatingSession = true
 		pv.creating.creatingProjectID = projectID
@@ -576,8 +549,8 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 
 	a.agent.localOptimistic++
 	optID := fmt.Sprintf("optimistic-steer-%d", a.agent.localOptimistic)
-	sv.clearTurnError()
-	optTurnID := sv.activeTurnID
+	sv.ClearTurnError()
+	optTurnID := sv.ActiveTurnID
 	optPhase := "steer"
 	if isCrossEngine {
 		optTurnID = ""
@@ -585,7 +558,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	}
 	optItem := &agentRenderItem{
 		ID:          optID,
-		uiKey:       optID,
+		UIKey:       optID,
 		TurnID:      optTurnID,
 		Kind:        "user",
 		Phase:       optPhase,
@@ -593,15 +566,15 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		Status:      "completed",
 		Completed:   true,
 		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: cloneAgentStrings(atts),
-		Media:       cloneAgentMedia(cleanMedia),
-		Skills:      cloneAgentSkills(cleanSkills),
-		Mentions:    cloneAgentMentions(cleanMentions),
-		optimistic:  true,
+		Attachments: agentchat.CloneStrings(atts),
+		Media:       agentchat.CloneMedia(cleanMedia),
+		Skills:      agentchat.CloneSkills(cleanSkills),
+		Mentions:    agentchat.CloneMentions(cleanMentions),
+		Optimistic:  true,
 	}
-	sv.items = append(sv.items, optItem)
-	sv.indexRenderItem(optItem)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, optItem)
+	sv.IndexRenderItem(optItem)
+	sv.ContentSeq++
 
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.draft = ""
@@ -679,7 +652,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 				a.recordFollowUpSendError(sv, blockID, prompt, true, err)
 			} else {
 				if out.Session.Status != "" {
-					sv.status = out.Session.Status
+					sv.Status = out.Session.Status
 					a.setAgentSessionStatus(sessionID, out.Session.Status, out.Session.LastError)
 				}
 				steered := true
@@ -698,7 +671,7 @@ func (sv *agentSessionView) reconcileSteerItem(optID, turnID string, steered boo
 		return
 	}
 	if turnID != "" && !sv.isTurnSettled(turnID) {
-		sv.activeTurnID = turnID
+		sv.ActiveTurnID = turnID
 	}
 	it := findAgentItemByOptKey(sv, optID)
 	if it == nil {
@@ -707,13 +680,13 @@ func (sv *agentSessionView) reconcileSteerItem(optID, turnID string, steered boo
 	oldTurnID := it.TurnID
 	if !steered && it.Phase == "steer" {
 		it.Phase = ""
-		sv.contentSeq++
+		sv.ContentSeq++
 	}
 	if turnID != "" && it.TurnID != turnID {
-		sv.unindexRenderItemID(oldTurnID, it.ID)
+		sv.UnindexRenderItemID(oldTurnID, it.ID)
 		it.TurnID = turnID
-		sv.indexRenderItem(it)
-		sv.contentSeq++
+		sv.IndexRenderItem(it)
+		sv.ContentSeq++
 	}
 }
 
@@ -764,8 +737,8 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentpro
 				RequestID: requestID,
 			})
 		} else {
-			sv.setTurnError(err.Error(), "", "")
-			sv.contentSeq++
+			sv.SetTurnError(err.Error(), "", "")
+			sv.ContentSeq++
 			a.showAgentActionFailure(sessionID, err.Error())
 		}
 		a.invalidateAllWindows()

@@ -4,8 +4,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/agentchat"
 	translationui "kong/internal/ui/chat/translation"
-	"kong/internal/ui/kit" 
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"slices"
@@ -156,7 +157,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 	pv, blockID, sv, projectRoot, item := args.pv, args.blockID, args.sv, args.projectRoot, args.item
 	reserveFooter := args.reserveFooter
 	mdOpts := a.agentMarkdownOptions(c, t, pv, blockID, projectRoot, tx, agentMarkdownChatStyle)
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	msgCol := ui.Column(c.Key("msg-" + itemKey)).MinWidth(0).Gap(3)
 	if pv != nil {
 		if pv.mdLayout.itemBounds == nil {
@@ -190,7 +191,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		if pv != nil && (!item.Completed || item.Status == "running" || !revealed) {
 			pv.creating.streamingActive = true
 		}
-		if item.detailMeta.DetailTruncated {
+		if item.DetailMeta.DetailTruncated {
 			sessID := ""
 			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 				sessID = blk.SessionID
@@ -357,7 +358,7 @@ func agentTurnCanFork(sv *agentSessionView, item *agentRenderItem) bool {
 	if turnID == "" || !item.Completed || item.Status == "running" {
 		return false
 	}
-	activeTurnID := strings.TrimSpace(sv.activeTurnID)
+	activeTurnID := strings.TrimSpace(sv.ActiveTurnID)
 	return activeTurnID == "" || turnID != activeTurnID
 }
 
@@ -471,7 +472,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.serverLabel(sessSID)))
 				}
 			}
-			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.activeTurnID == "") {
+			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {
 				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
 			} else if kit.SessionHasActiveTurnStall(sess) && sess.ID != "" {
 				a.renderAgentTurnStallBanner(c, t, p, tx, blk.ID, sess)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"net/http"
 	"net/http/httptest"
 	"net/url"

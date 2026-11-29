@@ -21,8 +21,8 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	})
 	a.bindActivePaneToSession(sessID)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydration.hydrated = true
-	sv.activeTurnID = "turn-1"
+	sv.Hydration.Hydrated = true
+	sv.ActiveTurnID = "turn-1"
 
 	tt := newTester(t, a)
 	tt.SetSize(1080, 760)
@@ -132,9 +132,9 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 			DurationMs: 26000,
 		},
 	})
-	sv.activeTurnID = ""
-	sv.status = "idle"
-	sv.contentSeq++
+	sv.ActiveTurnID = ""
+	sv.Status = "idle"
+	sv.ContentSeq++
 
 	tt.Frame()
 	wantDone := "已压缩上下文 · 242K → 42.7K · 26s"
@@ -173,7 +173,7 @@ func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *t
 			Completed:  true,
 			Status:     "completed",
 			DurationMs: 26000,
-			detailMeta: agentRenderDetailMeta{
+			DetailMeta: agentRenderDetailMeta{
 				CompactedFromTokens: 240000,
 				CompactedToTokens:   40000,
 			},
@@ -183,11 +183,11 @@ func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *t
 	if len(segs) != 3 {
 		t.Fatalf("len(segs) = %d, want 3 (user, reply, compaction)", len(segs))
 	}
-	if segs[1].answerItem == nil || segs[1].answerItem.ID != "a1" {
-		t.Fatalf("expected commentary reply before trailing compaction to promote to answerItem, got %+v", segs[1].answerItem)
+	if segs[1].AnswerItem == nil || segs[1].AnswerItem.ID != "a1" {
+		t.Fatalf("expected commentary reply before trailing compaction to promote to answerItem, got %+v", segs[1].AnswerItem)
 	}
-	if segs[2].compactionItem == nil || segs[2].compactionItem.ID != "c1" {
-		t.Fatalf("expected trailing compaction segment c1, got %+v", segs[2].compactionItem)
+	if segs[2].CompactionItem == nil || segs[2].CompactionItem.ID != "c1" {
+		t.Fatalf("expected trailing compaction segment c1, got %+v", segs[2].CompactionItem)
 	}
 }
 
@@ -206,7 +206,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	})
 	a.bindActivePaneToSession(sessID)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	tt := newTester(t, a)
 	tt.SetSize(1080, 760)
@@ -225,14 +225,14 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 		},
 	})
 
-	// 1. Manual compaction enqueue event sets sv.isCompacting() == true before item_started arrives.
+	// 1. Manual compaction enqueue event sets sv.IsCompacting() == true before item_started arrives.
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "compacted",
 		SessionID: sessID,
 		Status:    "running",
 	})
-	if !sv.isCompacting() || !sv.compacting {
-		t.Fatalf("expected sv.isCompacting() == true after running compacted enqueue event")
+	if !sv.IsCompacting() || !sv.Compacting {
+		t.Fatalf("expected sv.IsCompacting() == true after running compacted enqueue event")
 	}
 
 	// 2. Compaction turn starts and fails WITHOUT item_completed; turn_completed(failed) must settle as failed, not completed!
@@ -253,8 +253,8 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 			Status: "running",
 		},
 	})
-	if !sv.isCompacting() || sv.compacting {
-		t.Fatalf("expected inline running compaction item to take over from sv.compacting flag (isCompacting=%v compacting=%v)", sv.isCompacting(), sv.compacting)
+	if !sv.IsCompacting() || sv.Compacting {
+		t.Fatalf("expected inline running compaction item to take over from sv.Compacting flag (isCompacting=%v compacting=%v)", sv.IsCompacting(), sv.Compacting)
 	}
 
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
@@ -264,8 +264,8 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 		Status:    "failed",
 		Error:     "context compaction upstream error",
 	})
-	if sv.isCompacting() {
-		t.Fatalf("expected sv.isCompacting() == false after failed compaction turn_completed")
+	if sv.IsCompacting() {
+		t.Fatalf("expected sv.IsCompacting() == false after failed compaction turn_completed")
 	}
 
 	// 3. Interrupted compaction turn also renders stopped state cleanly.

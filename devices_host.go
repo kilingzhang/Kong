@@ -34,10 +34,10 @@ func (h *devicesHost) IsDesktopPlatform() bool   { return h.a.isDesktopPlatform(
 func (h *devicesHost) EffectiveLocale(c *ui.Context) string {
 	return h.a.effectiveLocale(c)
 }
-func (h *devicesHost) Msg() locales.Messages               { return h.a.msg() }
-func (h *devicesHost) Tx(c *ui.Context) locales.Messages   { return h.a.tx(c) }
-func (h *devicesHost) MotionMode() kit.MotionMode          { return kit.MotionMode(h.a.motion) }
-func (h *devicesHost) MotionDisabled(c *ui.Context) bool   { return h.a.agentMotionDisabled(c) }
+func (h *devicesHost) Msg() locales.Messages             { return h.a.msg() }
+func (h *devicesHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *devicesHost) MotionMode() kit.MotionMode        { return kit.MotionMode(h.a.motion) }
+func (h *devicesHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *devicesHost) DisclosureAnim(c *ui.Context) ui.Animation {
 	return h.a.agentDisclosureAnim()
 }
@@ -69,20 +69,20 @@ func (h *devicesHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui
 		borderColor: opts.BorderColor,
 	})
 }
-func (h *devicesHost) InvalidateAllWindows()          { h.a.invalidateAllWindows() }
-func (h *devicesHost) RunHubUIUpdate(fn func())       { h.a.runHubUIUpdate(fn) }
-func (h *devicesHost) RunServerMain(fn func())        { h.a.runServerMain(fn) }
-func (h *devicesHost) RuntimeReady() bool             { return h.a.winLifecycle.runtimeReady }
+func (h *devicesHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
+func (h *devicesHost) RunHubUIUpdate(fn func())        { h.a.runHubUIUpdate(fn) }
+func (h *devicesHost) RunServerMain(fn func())         { h.a.runServerMain(fn) }
+func (h *devicesHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
 func (h *devicesHost) FormatAppError(err error) string { return h.a.formatAppError(err) }
-func (h *devicesHost) QueueErrorToast(err error)      { h.a.shell().QueueErrorToast(err) }
+func (h *devicesHost) QueueErrorToast(err error)       { h.a.shell().QueueErrorToast(err) }
 func (h *devicesHost) ActionBlockedToast(title, body string) {
 	h.a.shell().ActionBlockedToast(title, body)
 }
 func (h *devicesHost) SetPendingOpenURL(raw string) { h.a.subsystems.pendingOpenURL = raw }
 
-func (h *devicesHost) SettingsSubpage() string           { return h.a.settings.Nav.Subpage }
+func (h *devicesHost) SettingsSubpage() string            { return h.a.settings.Nav.Subpage }
 func (h *devicesHost) NavigateSettingsSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }
-func (h *devicesHost) ShowDevicesSettings()              { h.a.showDevicesSettings() }
+func (h *devicesHost) ShowDevicesSettings()               { h.a.showDevicesSettings() }
 func (h *devicesHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
 	h.a.openDeviceSettingsForHost(serverID, categoryID)
 }
@@ -105,13 +105,15 @@ func (h *devicesHost) TargetSupportsTailscale(serverID string) bool {
 func (h *devicesHost) CanOpenInLocalHostShell(serverID string) bool {
 	return h.a.canOpenInLocalHostShell(serverID)
 }
-func (h *devicesHost) CanPairServer() bool                     { return h.a.canPairServer() }
-func (h *devicesHost) HasControlBackendFor(serverID string) bool { return h.a.hasControlBackendFor(serverID) }
-func (h *devicesHost) HasIngressGatewayTarget() bool            { return h.a.hasIngressGatewayTarget() }
-func (h *devicesHost) ServerLabel(serverID string) string       { return h.a.serverLabel(serverID) }
-func (h *devicesHost) LocalDeviceName() string                  { return h.a.localDeviceName() }
-func (h *devicesHost) RemoteClientLabel() string                { return h.a.remoteClientLabel() }
-func (h *devicesHost) ServerGenFor(serverID string) uint64      { return h.a.serverGenFor(serverID) }
+func (h *devicesHost) CanPairServer() bool { return h.a.canPairServer() }
+func (h *devicesHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *devicesHost) HasIngressGatewayTarget() bool       { return h.a.hasIngressGatewayTarget() }
+func (h *devicesHost) ServerLabel(serverID string) string  { return h.a.serverLabel(serverID) }
+func (h *devicesHost) LocalDeviceName() string             { return h.a.localDeviceName() }
+func (h *devicesHost) RemoteClientLabel() string           { return h.a.remoteClientLabel() }
+func (h *devicesHost) ServerGenFor(serverID string) uint64 { return h.a.serverGenFor(serverID) }
 
 func (h *devicesHost) LocalServerSnapshot() devicesui.LocalServerSnapshot {
 	s := &h.a.server
@@ -178,13 +180,13 @@ func (h *devicesHost) ApplyLocalP2PProbeResult(res p2p.ProbeResult) {
 	netSt.IrohRelayError = res.RelayError
 }
 func (h *devicesHost) AcceptServerStatus(st kongproto.ServerStatus) { h.a.acceptServerStatus(st) }
-func (h *devicesHost) ConnectServerAsync()                           { h.a.connectServerAsync() }
-func (h *devicesHost) ConfirmStopServer()                            { h.a.confirmStopServer() }
-func (h *devicesHost) ConfirmRestartServer()                         { h.a.confirmRestartServer() }
-func (h *devicesHost) RefreshServerStatus()                          { h.a.refreshServerStatus() }
-func (h *devicesHost) ApplyServerSettings()                          { h.a.applyServerSettings() }
-func (h *devicesHost) FlushServerEdits()                             { h.a.flushServerEdits() }
-func (h *devicesHost) OpenServerUpdatePrompt()                       { h.a.shell().OpenServerUpdatePrompt() }
+func (h *devicesHost) ConnectServerAsync()                          { h.a.connectServerAsync() }
+func (h *devicesHost) ConfirmStopServer()                           { h.a.confirmStopServer() }
+func (h *devicesHost) ConfirmRestartServer()                        { h.a.confirmRestartServer() }
+func (h *devicesHost) RefreshServerStatus()                         { h.a.refreshServerStatus() }
+func (h *devicesHost) ApplyServerSettings()                         { h.a.applyServerSettings() }
+func (h *devicesHost) FlushServerEdits()                            { h.a.flushServerEdits() }
+func (h *devicesHost) OpenServerUpdatePrompt()                      { h.a.shell().OpenServerUpdatePrompt() }
 func (h *devicesHost) RunServerOperation(work func(context.Context, *kongrpc.Client) error) {
 	h.a.runServerOperation(work)
 }
@@ -381,7 +383,7 @@ func (h *devicesHost) SyncLocalServerCloudMeshAsync()  { h.a.cloudMesh().SyncLoc
 func (h *devicesHost) MobileKeepAliveSnapshot() mobilekeepalive.Status {
 	return h.a.mobileRuntime().KeepAliveSnapshot()
 }
-func (h *devicesHost) OpenMobileQRScanner()                 { h.a.openMobileQRScanner() }
+func (h *devicesHost) OpenMobileQRScanner()                   { h.a.openMobileQRScanner() }
 func (h *devicesHost) OpenServerExternalURL(url string) error { return h.a.openServerExternalURL(url) }
 func (h *devicesHost) SSHTargetHintForHost(serverID string) string {
 	h.a.gw.mu.RLock()

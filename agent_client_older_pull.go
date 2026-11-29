@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -21,10 +22,10 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.olderPull.olderBusy || !sv.truncated || a.agentOlderUnsupported(sessionID, sv) {
+	if sv.OlderPull.OlderBusy || !sv.Truncated || a.agentOlderUnsupported(sessionID, sv) {
 		return
 	}
-	before := sv.olderPull.oldestLoadedTurnID
+	before := sv.OlderPull.OldestLoadedTurnID
 	if before == "" {
 		return
 	}
@@ -32,9 +33,9 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
-	sv.olderPull.olderBusy = true
-	sv.olderPull.olderError = false
-	sv.contentSeq++
+	sv.OlderPull.OlderBusy = true
+	sv.OlderPull.OlderError = false
+	sv.ContentSeq++
 	a.invalidateAllWindows()
 	gen := a.serverGenFor(ownerSID)
 	run := func() {
@@ -47,7 +48,7 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 		}, &res)
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
-			view.olderPull.olderBusy = false
+			view.OlderPull.OlderBusy = false
 			if a.serverGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
@@ -58,14 +59,14 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 					// starts working once the server restarts on the new build.
 					// Recording the server generation lets the control recover
 					// by itself after that restart, without a stale error state.
-					view.olderPull.olderUnsupportedGen = a.serverGenFor(ownerSID)
-					view.contentSeq++
+					view.OlderPull.OlderUnsupportedGen = a.serverGenFor(ownerSID)
+					view.ContentSeq++
 					a.invalidateAllWindows()
 					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
-				view.olderPull.olderError = true
-				view.contentSeq++
+				view.OlderPull.OlderError = true
+				view.ContentSeq++
 				a.invalidateAllWindows()
 				a.shell().QueueErrorToast(err)
 				return
@@ -85,12 +86,12 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 // keeps the visible scroll position anchored on the previously visible turns.
 func (a *app) applyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsResult) {
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.olderPull.olderBusy = false
-	sv.olderPull.olderError = false
-	sv.olderPull.olderDeferredActiveTurnID = ""
+	sv.OlderPull.OlderBusy = false
+	sv.OlderPull.OlderError = false
+	sv.OlderPull.OlderDeferredActiveTurnID = ""
 	sess, _ := a.agentFindSession(sessionID)
-	seen := make(map[string]bool, len(sv.items))
-	for _, existing := range sv.items {
+	seen := make(map[string]bool, len(sv.Items))
+	for _, existing := range sv.Items {
 		if existing != nil && existing.ID != "" {
 			seen[existing.ID] = true
 		}
@@ -107,10 +108,10 @@ func (a *app) applyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsRe
 				text = agentUserMessageText(text, sess)
 			}
 			ri := agentRenderItemFromHydrate(t, it, text)
-			if ri.uiKey == "" && ri.ID != "" {
-				ri.uiKey = ri.ID
+			if ri.UIKey == "" && ri.ID != "" {
+				ri.UIKey = ri.ID
 			}
-			_ = agentItemKey(ri)
+			_ = agentchat.ItemKey(ri)
 			applyPendingItemApproval(sv, ri)
 			added = append(added, ri)
 			if it.ID != "" {
@@ -119,31 +120,31 @@ func (a *app) applyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsRe
 		}
 	}
 	if oldest := firstAgentTurnID(res.Turns); oldest != "" {
-		sv.olderPull.oldestLoadedTurnID = oldest
+		sv.OlderPull.OldestLoadedTurnID = oldest
 	}
 	if len(added) == 0 {
-		if !res.HasMore && sv.activeTurnID != "" && sv.olderPull.oldestLoadedTurnID == sv.activeTurnID {
-			sv.olderPull.olderDeferredActiveTurnID = sv.activeTurnID
+		if !res.HasMore && sv.ActiveTurnID != "" && sv.OlderPull.OldestLoadedTurnID == sv.ActiveTurnID {
+			sv.OlderPull.OlderDeferredActiveTurnID = sv.ActiveTurnID
 		} else {
-			sv.truncated = res.HasMore
-			sv.olderPull.olderDeferredActiveTurnID = ""
+			sv.Truncated = res.HasMore
+			sv.OlderPull.OlderDeferredActiveTurnID = ""
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 		return
 	}
-	sv.truncated = res.HasMore
-	sv.olderPull.olderDeferredActiveTurnID = ""
-	sv.items = append(added, sv.items...)
+	sv.Truncated = res.HasMore
+	sv.OlderPull.OlderDeferredActiveTurnID = ""
+	sv.Items = append(added, sv.Items...)
 	sv.rebuildItemIndexes()
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.markAgentPanesPrependAnchor(sessionID)
 	a.invalidateAllWindows()
 }
 
 func (sv *agentSessionView) olderAutoDeferred() bool {
-	return sv != nil && sv.olderPull.olderDeferredActiveTurnID != "" && sv.activeTurnID != "" && sv.olderPull.olderDeferredActiveTurnID == sv.activeTurnID
+	return sv != nil && sv.OlderPull.OlderDeferredActiveTurnID != "" && sv.ActiveTurnID != "" && sv.OlderPull.OlderDeferredActiveTurnID == sv.ActiveTurnID
 }
 
 func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn) {
@@ -151,10 +152,10 @@ func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTu
 		return
 	}
 	if t.ItemsTruncated && t.OmittedItems > 0 {
-		if sv.olderPull.turnOmitted == nil {
-			sv.olderPull.turnOmitted = make(map[string]*agentTurnOmittedState)
+		if sv.OlderPull.TurnOmitted == nil {
+			sv.OlderPull.TurnOmitted = make(map[string]*agentTurnOmittedState)
 		}
-		existing := sv.olderPull.turnOmitted[t.TurnID]
+		existing := sv.OlderPull.TurnOmitted[t.TurnID]
 		if existing != nil {
 			existing.Count = t.OmittedItems
 			existing.BeforeItemID = t.OmittedBefore
@@ -162,14 +163,14 @@ func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTu
 			existing.Error = false
 			return
 		}
-		sv.olderPull.turnOmitted[t.TurnID] = &agentTurnOmittedState{
+		sv.OlderPull.TurnOmitted[t.TurnID] = &agentTurnOmittedState{
 			Count:        t.OmittedItems,
 			BeforeItemID: t.OmittedBefore,
 		}
 		return
 	}
-	if sv.olderPull.turnOmitted != nil {
-		delete(sv.olderPull.turnOmitted, t.TurnID)
+	if sv.OlderPull.TurnOmitted != nil {
+		delete(sv.OlderPull.TurnOmitted, t.TurnID)
 	}
 }
 
@@ -193,19 +194,19 @@ func agentErrIsMethodNotFound(err error) bool {
 // is scoped to that server generation, so it clears by itself when the server
 // restarts or reconnects on a newer build.
 func (a *app) agentOlderUnsupported(sessionID string, sv *agentSessionView) bool {
-	if sv == nil || sv.olderPull.olderUnsupportedGen == 0 {
+	if sv == nil || sv.OlderPull.OlderUnsupportedGen == 0 {
 		return false
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return a.serverGenFor(ownerSID) == sv.olderPull.olderUnsupportedGen
+	return a.serverGenFor(ownerSID) == sv.OlderPull.OlderUnsupportedGen
 }
 
 func (a *app) agentPullUnsupported(sessionID string, sv *agentSessionView) bool {
-	if sv == nil || sv.olderPull.pullUnsupportedGen == 0 {
+	if sv == nil || sv.OlderPull.PullUnsupportedGen == 0 {
 		return false
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return a.serverGenFor(ownerSID) == sv.olderPull.pullUnsupportedGen
+	return a.serverGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
 }
 
 // codexLoadTurnItems pulls one page of omitted intermediate steps inside turnID.
@@ -214,7 +215,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	om := sv.olderPull.turnOmitted[turnID]
+	om := sv.OlderPull.TurnOmitted[turnID]
 	if om == nil || om.Count <= 0 || om.Busy || a.agentPullUnsupported(sessionID, sv) {
 		return
 	}
@@ -225,7 +226,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 	beforeItemID := om.BeforeItemID
 	om.Busy = true
 	om.Error = false
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.invalidateAllWindows()
 	gen := a.serverGenFor(ownerSID)
 	run := func() {
@@ -239,7 +240,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 		}, &res)
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
-			curOm := view.olderPull.turnOmitted[turnID]
+			curOm := view.OlderPull.TurnOmitted[turnID]
 			if curOm != nil {
 				curOm.Busy = false
 			}
@@ -249,8 +250,8 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 			}
 			if err != nil {
 				if agentErrIsMethodNotFound(err) {
-					view.olderPull.pullUnsupportedGen = a.serverGenFor(ownerSID)
-					view.contentSeq++
+					view.OlderPull.PullUnsupportedGen = a.serverGenFor(ownerSID)
+					view.ContentSeq++
 					a.invalidateAllWindows()
 					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
 					return
@@ -258,7 +259,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 				if curOm != nil {
 					curOm.Error = true
 				}
-				view.contentSeq++
+				view.ContentSeq++
 				a.invalidateAllWindows()
 				a.shell().QueueErrorToast(err)
 				return
@@ -277,8 +278,8 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, res agentproto.TurnItemsPageResult) {
 	sv := a.agent.ensureSessionView(sessionID)
 	sess, _ := a.agentFindSession(sessionID)
-	seen := make(map[string]bool, len(sv.items))
-	for _, existing := range sv.items {
+	seen := make(map[string]bool, len(sv.Items))
+	for _, existing := range sv.Items {
 		if existing != nil && existing.ID != "" {
 			seen[existing.ID] = true
 		}
@@ -294,10 +295,10 @@ func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, r
 			text = agentUserMessageText(text, sess)
 		}
 		ri := agentRenderItemFromHydrate(synthTurn, it, text)
-		if ri.uiKey == "" && ri.ID != "" {
-			ri.uiKey = ri.ID
+		if ri.UIKey == "" && ri.ID != "" {
+			ri.UIKey = ri.ID
 		}
-		_ = agentItemKey(ri)
+		_ = agentchat.ItemKey(ri)
 		applyPendingItemApproval(sv, ri)
 		added = append(added, ri)
 		if it.ID != "" {
@@ -305,28 +306,28 @@ func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, r
 		}
 	}
 	if res.HasMore && res.OmittedItems > 0 {
-		if sv.olderPull.turnOmitted == nil {
-			sv.olderPull.turnOmitted = make(map[string]*agentTurnOmittedState)
+		if sv.OlderPull.TurnOmitted == nil {
+			sv.OlderPull.TurnOmitted = make(map[string]*agentTurnOmittedState)
 		}
-		sv.olderPull.turnOmitted[turnID] = &agentTurnOmittedState{
+		sv.OlderPull.TurnOmitted[turnID] = &agentTurnOmittedState{
 			Count:        res.OmittedItems,
 			BeforeItemID: res.OmittedBefore,
 		}
-	} else if sv.olderPull.turnOmitted != nil {
-		delete(sv.olderPull.turnOmitted, turnID)
+	} else if sv.OlderPull.TurnOmitted != nil {
+		delete(sv.OlderPull.TurnOmitted, turnID)
 	}
 	if len(added) == 0 {
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 		return
 	}
-	if sv.turnServerItemCount != nil && sv.turnServerItemCount[turnID] > 0 {
-		sv.turnServerItemCount[turnID] += len(added)
+	if sv.TurnServerItemCount != nil && sv.TurnServerItemCount[turnID] > 0 {
+		sv.TurnServerItemCount[turnID] += len(added)
 	}
 
 	insertIdx := -1
 	if requestedBeforeID != "" {
-		for idx, existing := range sv.items {
+		for idx, existing := range sv.Items {
 			if existing != nil && existing.TurnID == turnID && existing.ID == requestedBeforeID {
 				insertIdx = idx
 				break
@@ -336,7 +337,7 @@ func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, r
 	if insertIdx < 0 {
 		lastUserIdx := -1
 		firstNonUserIdx := -1
-		for idx, existing := range sv.items {
+		for idx, existing := range sv.Items {
 			if existing == nil || existing.TurnID != turnID {
 				continue
 			}
@@ -352,16 +353,16 @@ func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, r
 		case lastUserIdx >= 0:
 			insertIdx = lastUserIdx + 1
 		default:
-			insertIdx = len(sv.items)
+			insertIdx = len(sv.Items)
 		}
 	}
-	merged := make([]*agentRenderItem, 0, len(sv.items)+len(added))
-	merged = append(merged, sv.items[:insertIdx]...)
+	merged := make([]*agentRenderItem, 0, len(sv.Items)+len(added))
+	merged = append(merged, sv.Items[:insertIdx]...)
 	merged = append(merged, added...)
-	merged = append(merged, sv.items[insertIdx:]...)
-	sv.items = merged
+	merged = append(merged, sv.Items[insertIdx:]...)
+	sv.Items = merged
 	sv.rebuildItemIndexes()
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.agentScheduleAutoItemPulls(sessionID, sv)
 	a.invalidateAllWindows()
 }
@@ -385,19 +386,19 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 	if a.agentPullUnsupported(sessionID, sv) {
 		return
 	}
-	target := sv.lookupRenderItem(turnID, itemID)
-	if target == nil || !target.detailMeta.DetailTruncated || target.detailMeta.DetailLoading {
+	target := sv.LookupRenderItem(turnID, itemID)
+	if target == nil || !target.DetailMeta.DetailTruncated || target.DetailMeta.DetailLoading {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
 	if !a.hasControlBackendFor(ownerSID) {
 		return
 	}
-	target.detailMeta.DetailLoading = true
-	target.detailMeta.DetailError = false
-	sv.olderPull.activeItemPulls++
+	target.DetailMeta.DetailLoading = true
+	target.DetailMeta.DetailError = false
+	sv.OlderPull.ActiveItemPulls++
 	if notifyImmediate {
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(ownerSID)
@@ -441,10 +442,10 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		}
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
-			view.olderPull.activeItemPulls = max(0, view.olderPull.activeItemPulls-1)
-			cur := view.lookupRenderItem(effTurnID, itemID)
+			view.OlderPull.ActiveItemPulls = max(0, view.OlderPull.ActiveItemPulls-1)
+			cur := view.LookupRenderItem(effTurnID, itemID)
 			if cur != nil {
-				cur.detailMeta.DetailLoading = false
+				cur.DetailMeta.DetailLoading = false
 			}
 			if a.serverGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
@@ -452,18 +453,18 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 			}
 			if pullErr != nil {
 				if agentErrIsMethodNotFound(pullErr) {
-					view.olderPull.pullUnsupportedGen = a.serverGenFor(ownerSID)
+					view.OlderPull.PullUnsupportedGen = a.serverGenFor(ownerSID)
 					if cur != nil {
-						cur.detailMeta.DetailError = true
+						cur.DetailMeta.DetailError = true
 					}
-					view.contentSeq++
+					view.ContentSeq++
 					a.invalidateAllWindows()
 					return
 				}
 				if cur != nil {
-					cur.detailMeta.DetailError = true
+					cur.DetailMeta.DetailError = true
 				}
-				view.contentSeq++
+				view.ContentSeq++
 				a.invalidateAllWindows()
 				return
 			}
@@ -471,7 +472,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 				sess, _ := a.agentFindSession(sessionID)
 				applyPulledTurnItemDetail(cur, fullItem, sess)
 			}
-			view.contentSeq++
+			view.ContentSeq++
 			a.agentScheduleAutoItemPulls(sessionID, view)
 			a.invalidateAllWindows()
 		}
@@ -526,16 +527,16 @@ func applyPulledTurnItemDetail(dst *agentRenderItem, full agentproto.TurnItem, s
 		dst.Changes = append([]agentproto.FileChangeMeta(nil), full.Changes...)
 	}
 	if len(full.Attachments) > 0 {
-		dst.Attachments = cloneAgentStrings(full.Attachments)
+		dst.Attachments = agentchat.CloneStrings(full.Attachments)
 	}
 	if len(full.Media) > 0 {
-		dst.Media = cloneAgentMedia(full.Media)
+		dst.Media = agentchat.CloneMedia(full.Media)
 	}
 	if len(full.Skills) > 0 {
-		dst.Skills = cloneAgentSkills(full.Skills)
+		dst.Skills = agentchat.CloneSkills(full.Skills)
 	}
 	if len(full.Mentions) > 0 {
-		dst.Mentions = cloneAgentMentions(full.Mentions)
+		dst.Mentions = agentchat.CloneMentions(full.Mentions)
 	}
 	if full.Citations != nil {
 		dst.Citations = cloneAgentCitations(full.Citations)
@@ -543,9 +544,9 @@ func applyPulledTurnItemDetail(dst *agentRenderItem, full agentproto.TurnItem, s
 	if len(full.Subagents) > 0 {
 		dst.Subagents = cloneAgentSubagents(full.Subagents)
 	}
-	dst.detailMeta.HasDetail = dst.detailMeta.HasDetail || full.HasDetail
-	dst.detailMeta.DetailTruncated = false
-	dst.detailMeta.DetailError = false
+	dst.DetailMeta.HasDetail = dst.DetailMeta.HasDetail || full.HasDetail
+	dst.DetailMeta.DetailTruncated = false
+	dst.DetailMeta.DetailError = false
 }
 
 func agentIsAutoPullProseKind(kind string) bool {
@@ -562,15 +563,15 @@ func (a *app) agentScheduleAutoItemPulls(sessionID string, sv *agentSessionView)
 		return
 	}
 	const maxConcurrentAutoPulls = 2
-	for i := len(sv.items) - 1; i >= 0 && sv.olderPull.activeItemPulls < maxConcurrentAutoPulls; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0 && sv.OlderPull.ActiveItemPulls < maxConcurrentAutoPulls; i-- {
+		it := sv.Items[i]
 		if it == nil || it.ID == "" || !it.Completed || it.Status == "running" {
 			continue
 		}
 		if !agentIsAutoPullProseKind(it.Kind) {
 			continue
 		}
-		if !it.detailMeta.DetailTruncated || it.detailMeta.DetailLoading || it.detailMeta.DetailError {
+		if !it.DetailMeta.DetailTruncated || it.DetailMeta.DetailLoading || it.DetailMeta.DetailError {
 			continue
 		}
 		a.agentStartItemDetailPull(sessionID, it.TurnID, it.ID, false)
@@ -623,7 +624,7 @@ func agentResolveEventItemKind(sv *agentSessionView, ev agentproto.SessionEvent)
 			return ev.Item.Kind
 		}
 		if sv != nil && ev.ItemID != "" {
-			if existing := sv.lookupRenderItem(ev.TurnID, ev.ItemID); existing != nil && existing.Kind != "" {
+			if existing := sv.LookupRenderItem(ev.TurnID, ev.ItemID); existing != nil && existing.Kind != "" {
 				return existing.Kind
 			}
 		}
@@ -724,16 +725,16 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 		dst.DurationMs = src.DurationMs
 	}
 	if len(src.Attachments) > 0 {
-		dst.Attachments = cloneAgentStrings(src.Attachments)
+		dst.Attachments = agentchat.CloneStrings(src.Attachments)
 	}
 	if len(src.Media) > 0 {
-		dst.Media = cloneAgentMedia(src.Media)
+		dst.Media = agentchat.CloneMedia(src.Media)
 	}
 	if len(src.Skills) > 0 {
-		dst.Skills = cloneAgentSkills(src.Skills)
+		dst.Skills = agentchat.CloneSkills(src.Skills)
 	}
 	if len(src.Mentions) > 0 {
-		dst.Mentions = cloneAgentMentions(src.Mentions)
+		dst.Mentions = agentchat.CloneMentions(src.Mentions)
 	}
 	if src.Citations != nil {
 		dst.Citations = cloneAgentCitations(src.Citations)
@@ -770,30 +771,30 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 		dst.HandlerAttribution = src.HandlerAttribution
 	}
 	if src.CompactedFromTokens > 0 {
-		dst.detailMeta.CompactedFromTokens = src.CompactedFromTokens
+		dst.DetailMeta.CompactedFromTokens = src.CompactedFromTokens
 	}
 	if src.CompactedToTokens > 0 {
-		dst.detailMeta.CompactedToTokens = src.CompactedToTokens
+		dst.DetailMeta.CompactedToTokens = src.CompactedToTokens
 	}
 	if src.ScheduledTaskID != "" {
-		dst.detailMeta.ScheduledTaskID = src.ScheduledTaskID
+		dst.DetailMeta.ScheduledTaskID = src.ScheduledTaskID
 	}
 	if src.ScheduledTaskTitle != "" {
-		dst.detailMeta.ScheduledTaskTitle = src.ScheduledTaskTitle
+		dst.DetailMeta.ScheduledTaskTitle = src.ScheduledTaskTitle
 	}
 	if src.FreshContext {
-		dst.detailMeta.FreshContext = true
+		dst.DetailMeta.FreshContext = true
 	}
 	if src.AnsweredInput != nil {
 		dst.AnsweredInput = cloneAgentAnsweredInputRecord(src.AnsweredInput)
 	}
 	if src.HasDetail {
-		dst.detailMeta.HasDetail = true
+		dst.DetailMeta.HasDetail = true
 	}
-	if !src.DetailTruncated && dst.detailMeta.DetailTruncated {
-		dst.detailMeta.DetailTruncated = false
-		dst.detailMeta.DetailLoading = false
-		dst.detailMeta.DetailError = false
+	if !src.DetailTruncated && dst.DetailMeta.DetailTruncated {
+		dst.DetailMeta.DetailTruncated = false
+		dst.DetailMeta.DetailLoading = false
+		dst.DetailMeta.DetailError = false
 	}
 }
 

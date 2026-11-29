@@ -634,7 +634,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 
 	// Scene 5: Session running -> Long-press Queue Send button -> Bottom Action Sheet -> pick "立即引导" (Steer now)!
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "running"
+	sv.Status = "running"
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
 			a.agent.index.Sessions[i].Status = "running"

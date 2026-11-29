@@ -156,19 +156,19 @@ func syncSettledTurnTraceState(
 	groups []agentTimelineGroup,
 	disableMotion bool,
 ) (workedExpanded bool, glintProg float32) {
-	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
-	workedExpanded = sv.disclosures.workedFor[traceKey] || forceGroupsOpen
-	if sv.disclosures.traceWasRunning[traceKey] {
-		sv.disclosures.traceWasRunning[traceKey] = false
-		if !sv.disclosures.traceAutoInherited[traceKey] && !sv.disclosures.workedFor[traceKey] {
+	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
+	workedExpanded = sv.Disclosures.WorkedFor[traceKey] || forceGroupsOpen
+	if sv.Disclosures.TraceWasRunning[traceKey] {
+		sv.Disclosures.TraceWasRunning[traceKey] = false
+		if !sv.Disclosures.TraceAutoInherited[traceKey] && !sv.Disclosures.WorkedFor[traceKey] {
 			userExpandedLive := false
-			if sv.disclosures.timelineGroups != nil {
-				if eph := sv.disclosures.timelineGroups[traceKey+":ephemeral"]; eph != nil && eph.override > 0 {
+			if sv.timelineGroups != nil {
+				if eph := sv.timelineGroups[traceKey+":ephemeral"]; eph != nil && eph.override > 0 {
 					userExpandedLive = true
 				}
 				if !userExpandedLive {
 					for _, g := range groups {
-						if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
+						if gs := sv.timelineGroups[traceKey+":think:"+g.Key]; gs != nil && gs.override > 0 {
 							userExpandedLive = true
 							break
 						}
@@ -176,7 +176,7 @@ func syncSettledTurnTraceState(
 				}
 			}
 			if !userExpandedLive {
-				for _, it := range seg.traceItems {
+				for _, it := range seg.TraceItems {
 					if it != nil && sv.isToolExpanded(it) {
 						userExpandedLive = true
 						break
@@ -184,36 +184,36 @@ func syncSettledTurnTraceState(
 				}
 			}
 			if userExpandedLive {
-				if sv.disclosures.workedFor == nil {
-					sv.disclosures.workedFor = make(map[string]bool)
+				if sv.Disclosures.WorkedFor == nil {
+					sv.Disclosures.WorkedFor = make(map[string]bool)
 				}
-				if sv.disclosures.traceAutoInherited == nil {
-					sv.disclosures.traceAutoInherited = make(map[string]bool)
+				if sv.Disclosures.TraceAutoInherited == nil {
+					sv.Disclosures.TraceAutoInherited = make(map[string]bool)
 				}
-				sv.disclosures.workedFor[traceKey] = true
-				sv.disclosures.traceAutoInherited[traceKey] = true
+				sv.Disclosures.WorkedFor[traceKey] = true
+				sv.Disclosures.TraceAutoInherited[traceKey] = true
 				workedExpanded = true
 			}
 		}
 		if !disableMotion {
-			if sv.disclosures.traceCompletedAt == nil {
-				sv.disclosures.traceCompletedAt = make(map[string]time.Time)
+			if sv.Disclosures.TraceCompletedAt == nil {
+				sv.Disclosures.TraceCompletedAt = make(map[string]time.Time)
 			}
-			sv.disclosures.traceCompletedAt[traceKey] = c.Now()
+			sv.Disclosures.TraceCompletedAt[traceKey] = c.Now()
 		}
 	}
 	if !disableMotion {
-		if doneAt, ok := sv.disclosures.traceCompletedAt[traceKey]; ok {
+		if doneAt, ok := sv.Disclosures.TraceCompletedAt[traceKey]; ok {
 			elapsed := c.Now().Sub(doneAt)
 			if elapsed >= 0 && elapsed < 240*time.Millisecond {
 				glintProg = 1 - float32(elapsed)/float32(240*time.Millisecond)
 				c.AnimationFrame()
 			} else {
-				delete(sv.disclosures.traceCompletedAt, traceKey)
+				delete(sv.Disclosures.TraceCompletedAt, traceKey)
 			}
 		}
-	} else if sv.disclosures.traceCompletedAt != nil {
-		delete(sv.disclosures.traceCompletedAt, traceKey)
+	} else if sv.Disclosures.TraceCompletedAt != nil {
+		delete(sv.Disclosures.TraceCompletedAt, traceKey)
 	}
 	return workedExpanded, glintProg
 }
@@ -230,10 +230,10 @@ func (a *app) renderRunningTurnTrace(
 	disableMotion := a.agentMotionDisabled(c)
 	traceFont := a.scaledDocFont(13.5)
 	if len(groups) == 0 {
-		if sv.disclosures.traceWasRunning == nil {
-			sv.disclosures.traceWasRunning = make(map[string]bool)
+		if sv.Disclosures.TraceWasRunning == nil {
+			sv.Disclosures.TraceWasRunning = make(map[string]bool)
 		}
-		sv.disclosures.traceWasRunning[traceKey] = true
+		sv.Disclosures.TraceWasRunning[traceKey] = true
 		liveCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 			MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -243,15 +243,15 @@ func (a *app) renderRunningTurnTrace(
 		})
 		return
 	}
-	if sv.disclosures.traceWasRunning == nil {
-		sv.disclosures.traceWasRunning = make(map[string]bool)
+	if sv.Disclosures.TraceWasRunning == nil {
+		sv.Disclosures.TraceWasRunning = make(map[string]bool)
 	}
-	sv.disclosures.traceWasRunning[traceKey] = true
-	if sv.disclosures.traceCompletedAt != nil {
-		delete(sv.disclosures.traceCompletedAt, traceKey)
+	sv.Disclosures.TraceWasRunning[traceKey] = true
+	if sv.Disclosures.TraceCompletedAt != nil {
+		delete(sv.Disclosures.TraceCompletedAt, traceKey)
 	}
 	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
-	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
+	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
 		col.Jump("worked-open-"+traceKey, 0)
 		col.Children(func() {
@@ -267,16 +267,16 @@ func (a *app) renderRunningTurnTrace(
 	anyGroupRunning := false
 	anyGroupExpanded := forceGroupsOpen
 	for _, g := range groups {
-		if g.running {
+		if g.Running {
 			anyGroupRunning = true
 		}
-		if !anyGroupExpanded && sv.disclosures.timelineGroups != nil {
-			if gs := sv.disclosures.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
+		if !anyGroupExpanded && sv.timelineGroups != nil {
+			if gs := sv.timelineGroups[traceKey+":think:"+g.Key]; gs != nil && gs.override > 0 {
 				anyGroupExpanded = true
 			}
 		}
 		if !anyGroupExpanded {
-			for _, it := range g.items {
+			for _, it := range g.Items {
 				if it != nil && sv.isToolExpanded(it) {
 					anyGroupExpanded = true
 					break
@@ -286,7 +286,7 @@ func (a *app) renderRunningTurnTrace(
 	}
 	col.Children(func() {
 		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, 0)
-		showPostWork := !anyGroupRunning && (anyGroupExpanded || (len(groups) > 0 && groups[len(groups)-1].kind == agentTimelineAnsweredInput))
+		showPostWork := !anyGroupRunning && (anyGroupExpanded || (len(groups) > 0 && groups[len(groups)-1].Kind == agentTimelineAnsweredInput))
 		if showPostWork {
 			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
@@ -310,11 +310,11 @@ func (a *app) renderWorkedForDisclosure(
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey := tc.t, tc.p, tc.tones, tc.tx, tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
 	disableMotion := a.agentMotionDisabled(c)
 	traceFont := a.scaledDocFont(13.5)
-	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
+	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	workedGroups := groups
 	var standaloneSubagents, nonSubagent, standaloneRichGroups []agentTimelineGroup
 	for _, g := range workedGroups {
-		if g.kind == agentTimelineSubagents {
+		if g.Kind == agentTimelineSubagents {
 			standaloneSubagents = append(standaloneSubagents, g)
 		} else {
 			nonSubagent = append(nonSubagent, g)
@@ -328,7 +328,7 @@ func (a *app) renderWorkedForDisclosure(
 	if a.prefs.Developer.MinimalStream {
 		var nonRich []agentTimelineGroup
 		for _, g := range workedGroups {
-			if g.kind == agentTimelineText && len(g.items) > 0 && agentIsRichCommentary(g.items[0].Text) {
+			if g.Kind == agentTimelineText && len(g.Items) > 0 && agentIsRichCommentary(g.Items[0].Text) {
 				standaloneRichGroups = append(standaloneRichGroups, g)
 			} else {
 				nonRich = append(nonRich, g)
@@ -341,17 +341,17 @@ func (a *app) renderWorkedForDisclosure(
 		}
 	}
 
-	duration := sum.traceDurMs
+	duration := sum.TraceDurMs
 	if duration <= 0 {
 		for _, g := range groups {
-			duration += g.durationMs
+			duration += g.DurationMs
 		}
 	}
-	if liveMs := sv.disclosures.traceLiveElapsedMs[traceKey]; liveMs > duration {
+	if liveMs := sv.Disclosures.TraceLiveElapsedMs[traceKey]; liveMs > duration {
 		duration = liveMs
 	}
-	answerStreaming := seg.answerItem != nil && (!seg.answerItem.Completed || seg.answerItem.Status == "running")
-	label := agentToolGroupSummary(tx, projectRoot, seg.traceItems)
+	answerStreaming := seg.AnswerItem != nil && (!seg.AnswerItem.Completed || seg.AnswerItem.Status == "running")
+	label := agentToolGroupSummary(tx, projectRoot, seg.TraceItems)
 	if !answerStreaming && duration > 0 {
 		label = tx.AgentWorkedFor(formatAgentWorkDuration(duration))
 	}
@@ -362,7 +362,7 @@ func (a *app) renderWorkedForDisclosure(
 	}
 	col.Children(func() {
 		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
-			accessLabel := firstNonEmptyString(agentTraceSummaryLabel(tx, seg.traceItems), label)
+			accessLabel := firstNonEmptyString(agentTraceSummaryLabel(tx, seg.TraceItems), label)
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
@@ -387,12 +387,12 @@ func (a *app) renderWorkedForDisclosure(
 					if pv != nil && pv.scroll.MaxY > 2 {
 						pv.creating.pinnedBottom = false
 					}
-					if sv.disclosures.workedFor == nil {
-						sv.disclosures.workedFor = make(map[string]bool)
+					if sv.Disclosures.WorkedFor == nil {
+						sv.Disclosures.WorkedFor = make(map[string]bool)
 					}
-					sv.disclosures.workedFor[traceKey] = next
+					sv.Disclosures.WorkedFor[traceKey] = next
 					if next {
-						sv.disclosures.disclosureExpandSeq++
+						sv.Disclosures.DisclosureExpandSeq++
 					} else if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
 						pv.scrollAnchor.holdScrollFrames = 2
 					}
@@ -416,7 +416,7 @@ func (a *app) renderWorkedForDisclosure(
 			}
 		})
 		if !workedExpanded && bodyProg <= 0.005 {
-			bg := agentBackgroundRunningItems(seg.traceItems)
+			bg := agentBackgroundRunningItems(seg.TraceItems)
 			deliv := agentCollapsedDeliverableItems(sv, seg)
 			if len(bg) > 0 || len(deliv) > 0 {
 				mdOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
@@ -443,11 +443,11 @@ func (a *app) renderWorkedForDisclosure(
 func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sessionID string, seg agentTurnSegment, sum agentTurnTraceSummary) {
 	sv, traceKey := tc.sv, tc.traceKey
 	groups := sv.cachedTimelineGroupsFor(traceKey, seg)
-	running := sum.anyTraceRunning
-	forceGroupsOpen := sv.disclosures.expandedThoughts[traceKey]
+	running := sum.AnyTraceRunning
+	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{
 		sessionID: sessionID, sv: sv, traceKey: traceKey, seg: seg, groups: groups,
-		workedExpanded: sv.disclosures.workedFor[traceKey] || forceGroupsOpen, running: running, sum: sum,
+		workedExpanded: sv.Disclosures.WorkedFor[traceKey] || forceGroupsOpen, running: running, sum: sum,
 	})
 	if running {
 		a.renderRunningTurnTrace(c, tc, sessionID, seg, sum, groups)
@@ -458,9 +458,9 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sess
 	}
 	workedExpanded, glintProg := syncSettledTurnTraceState(c, sv, traceKey, seg, groups, a.agentMotionDisabled(c))
 
-	if len(groups) == 1 && groups[0].kind == agentTimelineThinking {
-		if groups[0].durationMs <= 0 {
-			groups[0].durationMs = sum.traceDurMs
+	if len(groups) == 1 && groups[0].Kind == agentTimelineThinking {
+		if groups[0].DurationMs <= 0 {
+			groups[0].DurationMs = sum.TraceDurMs
 		}
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
 			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
@@ -472,16 +472,16 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sess
 	hasSchedulerEvent := false
 	hasAnsweredInput := false
 	for _, g := range groups {
-		if g.kind != agentTimelineText {
+		if g.Kind != agentTimelineText {
 			onlyText = false
 		}
-		if g.kind != agentTimelineSubagents {
+		if g.Kind != agentTimelineSubagents {
 			onlySubagents = false
 		}
-		if g.kind == agentTimelineSchedulerEvent {
+		if g.Kind == agentTimelineSchedulerEvent {
 			hasSchedulerEvent = true
 		}
-		if g.kind == agentTimelineAnsweredInput {
+		if g.Kind == agentTimelineAnsweredInput {
 			hasAnsweredInput = true
 		}
 	}
@@ -491,7 +491,7 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sess
 		})
 		return
 	}
-	if (len(groups) == 1 && groups[0].kind == agentTimelineTools && len(groups[0].items) == 1 && !workedExpanded) || onlySubagents {
+	if (len(groups) == 1 && groups[0].Kind == agentTimelineTools && len(groups[0].Items) == 1 && !workedExpanded) || onlySubagents {
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
 			a.renderAgentTimelineGroups(c, tc, groups, false, false, glintProg)
 		})

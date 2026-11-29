@@ -102,9 +102,9 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 15000, Text: "Review shared markup entry and check layout."},
 		{
 			ID: "subagent:th-alpha", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
@@ -146,23 +146,23 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 			}},
 		},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	subAlphaView := a.agent.ensureSessionView(subAlpha.ID)
-	subAlphaView.hydration.hydrated = true
-	subAlphaView.status = "idle"
-	subAlphaView.items = []*agentRenderItem{
+	subAlphaView.Hydration.Hydrated = true
+	subAlphaView.Status = "idle"
+	subAlphaView.Items = []*agentRenderItem{
 		{ID: "sa-u1", TurnID: "t-sa", Kind: "user", Completed: true, Status: "completed", Text: "Inspect shared markup entry points"},
 		{ID: "sa-cmd1", TurnID: "t-sa", Kind: "command", Completed: true, Status: "completed", DurationMs: 450, Command: "grep -rn renderCodexChat .", Output: "codex_ui.go:2280"},
 		{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "Audited markdown entry points and updated card styling in codex_ui.go."},
 	}
-	for _, it := range subAlphaView.items {
-		subAlphaView.indexRenderItem(it)
+	for _, it := range subAlphaView.Items {
+		subAlphaView.IndexRenderItem(it)
 	}
-	subAlphaView.contentSeq++
+	subAlphaView.ContentSeq++
 
 	return h, a, proj, parent, subAlpha, subBeta, subGamma, sideChat
 }
@@ -275,7 +275,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 
 	// Bubbled pending approval attribution badge renders on parent and opens target subagent on click.
 	psv := a.agent.ensureSessionView(parent.ID)
-	psv.pendingRequests = []agentproto.PendingRequest{{
+	psv.PendingRequests = []agentproto.PendingRequest{{
 		ID:                "req-sub-1",
 		Kind:              agentproto.PendingRequestCommandExecution,
 		SessionID:         parent.ID,
@@ -283,7 +283,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 		SubagentSessionID: subBeta.ID,
 		SubagentTitle:     "Layout Pass",
 	}}
-	psv.contentSeq++
+	psv.ContentSeq++
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
@@ -324,13 +324,13 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			}
 			a.applyAgentIndex(snap)
 			psv := a.agent.ensureSessionView(parent.ID)
-			for _, it := range psv.items {
+			for _, it := range psv.Items {
 				if it.ID == "subagent:th-beta" {
 					it.Status = agentproto.SubagentStatusCompleted
 					it.Completed = true
 				}
 			}
-			psv.contentSeq++
+			psv.ContentSeq++
 
 			// Seed long child subagent transcript to exercise TrackScroll 3 inputs.
 			ssv := a.agent.ensureSessionView(subAlpha.ID)
@@ -343,11 +343,11 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 					&agentRenderItem{ID: fmt.Sprintf("saa-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", SentAtMs: baseMs + int64(i)*1000, Text: fmt.Sprintf("Step %02d analysis complete across companion view.", i)},
 				)
 			}
-			ssv.items = longItems
-			for _, it := range ssv.items {
-				ssv.indexRenderItem(it)
+			ssv.Items = longItems
+			for _, it := range ssv.Items {
+				ssv.IndexRenderItem(it)
 			}
-			ssv.contentSeq++
+			ssv.ContentSeq++
 
 			tt := testpreview.NewTester(t, a.view, 1380, 780)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
@@ -382,7 +382,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 				t.Fatalf("%s: wheel up did not unpin subagent pane", motionName)
 			}
 			savedY := pv.scroll.Y
-			ssv.contentSeq++
+			ssv.ContentSeq++
 			tt.Frame()
 			if math.Abs(float64(pv.scroll.Y-savedY)) > 1 {
 				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.scroll.Y)
@@ -658,8 +658,8 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			a.applyAgentIndex(snap)
 
 			psv := a.agent.ensureSessionView(parent.ID)
-			psv.hydration.hydrated = true
-			psv.items = []*agentRenderItem{
+			psv.Hydration.Hydrated = true
+			psv.Items = []*agentRenderItem{
 				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "随便派个子代理我看看"},
 				{
 					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
@@ -671,20 +671,20 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 					}},
 				},
 			}
-			for _, it := range psv.items {
-				psv.indexRenderItem(it)
+			for _, it := range psv.Items {
+				psv.IndexRenderItem(it)
 			}
-			psv.contentSeq++
+			psv.ContentSeq++
 
 			ssv := a.agent.ensureSessionView(subProbe.ID)
-			ssv.hydration.hydrated = true
-			ssv.items = []*agentRenderItem{
+			ssv.Hydration.Hydrated = true
+			ssv.Items = []*agentRenderItem{
 				{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "go vet ./... exited with 0"},
 			}
-			for _, it := range ssv.items {
-				ssv.indexRenderItem(it)
+			for _, it := range ssv.Items {
+				ssv.IndexRenderItem(it)
 			}
-			ssv.contentSeq++
+			ssv.ContentSeq++
 
 			tt := testpreview.NewTester(t, a.view, 1360, 840)
 			tt.SetScale(2)
@@ -919,8 +919,8 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 
 	// Verify active subagent row shows its prompt preview before progress/result arrives.
 	psv := a.agent.ensureSessionView(parent.ID)
-	psv.hydration.hydrated = true
-	psv.items = []*agentRenderItem{{
+	psv.Hydration.Hydrated = true
+	psv.Items = []*agentRenderItem{{
 		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
 		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "codex:th-active-ui", SessionID: subActive.ID, ThreadID: "th-active-ui",
@@ -928,8 +928,8 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 			Message: "Check API health endpoints carefully.",
 		}},
 	}}
-	psv.indexRenderItem(psv.items[0])
-	psv.contentSeq++
+	psv.IndexRenderItem(psv.Items[0])
+	psv.ContentSeq++
 	tt.Frame()
 	if !hasTextFragment(tt, "Active Worker") || !hasTextFragment(tt, "Running") {
 		t.Fatalf("expected active subagent card to display title and running status, texts=%v", tt.Texts())
@@ -985,7 +985,7 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	})
 	tt.Frame()
 	var turn2Kinds []string
-	for _, it := range ssv.items {
+	for _, it := range ssv.Items {
 		if it.TurnID == "turn-child-2" {
 			turn2Kinds = append(turn2Kinds, it.Kind)
 		}
@@ -1048,8 +1048,8 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
 		{
@@ -1070,10 +1070,10 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 			}},
 		},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -1117,7 +1117,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 
 	// Verify chronological mode running trace also separates every tool step and subagent card.
 	a.prefs.Developer.MinimalStream = false
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	cmd1Btn, okB1 := tt.Find("Ran echo step1")
 	cmd2Btn, okB2 := tt.Find("Running probe_live --check")
@@ -1134,15 +1134,15 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 
 	// Settle turn in MinimalStream mode with a final answer and verify worked-for summary spacing and expanded body step spacing.
 	a.prefs.Developer.MinimalStream = true
-	sv.items[3].Status = "completed"
-	sv.items[3].Completed = true
-	sv.items[3].CompletedAtMs = now - 4000
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items[3].Status = "completed"
+	sv.Items[3].Completed = true
+	sv.Items[3].CompletedAtMs = now - 4000
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "a-1", TurnID: "turn-1", Kind: "assistant", Phase: "final_answer",
 		Text: "Done auditing workers.", Completed: true, StartedAtMs: now - 3000, CompletedAtMs: now - 2000,
 	})
-	sv.indexRenderItem(sv.items[len(sv.items)-1])
-	sv.contentSeq++
+	sv.IndexRenderItem(sv.Items[len(sv.Items)-1])
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 

@@ -506,28 +506,28 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if pv.creating.creatingSession || a.voice().IsActive(blk.ID) {
 		return ""
 	}
-	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0 {
+	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 {
 		return ""
 	}
 	if pv.pickerUI.modelPickerOpen || pv.reqDeck.reviewPopoverOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.WorkspacePopoverOpen || pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen {
 		return ""
 	}
-	if sv.activeTurnID != "" || sv.status == "running" || sv.interrupted || sv.status == "interrupted" || sv.status == "error" {
+	if sv.ActiveTurnID != "" || sv.Status == "running" || sv.Interrupted || sv.Status == "interrupted" || sv.Status == "error" {
 		return ""
 	}
 	sess, ok := a.agentFindSession(blk.SessionID)
 	if !ok || sess.IsCreation() || sess.HasActiveWork() {
 		return ""
 	}
-	if sv.promptSuggestion == nil {
+	if sv.PromptSuggestion == nil {
 		return ""
 	}
-	tid := strings.TrimSpace(sv.promptSuggestion.TurnID)
-	text := strings.TrimSpace(sv.promptSuggestion.Text)
+	tid := strings.TrimSpace(sv.PromptSuggestion.TurnID)
+	text := strings.TrimSpace(sv.PromptSuggestion.Text)
 	if tid == "" || text == "" {
 		return ""
 	}
-	if sv.latestTurnID != "" && sv.latestTurnID != tid {
+	if sv.LatestTurnID != "" && sv.LatestTurnID != tid {
 		return ""
 	}
 	if a.agentIsPromptSuggestionDismissed(blk.SessionID, tid) {
@@ -541,15 +541,15 @@ func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentp
 		return false
 	}
 	if !a.promptSuggestionsEnabledForSession(res.Session.ID) {
-		if sv.promptSuggestion != nil {
-			sv.promptSuggestion = nil
+		if sv.PromptSuggestion != nil {
+			sv.PromptSuggestion = nil
 			return true
 		}
 		return false
 	}
-	if statusAuthoritative && (res.ActiveTurnID != "" || sv.status == "running" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || sv.interrupted || sv.status == "error") {
-		if sv.promptSuggestion != nil {
-			sv.promptSuggestion = nil
+	if statusAuthoritative && (res.ActiveTurnID != "" || sv.Status == "running" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || sv.Interrupted || sv.Status == "error") {
+		if sv.PromptSuggestion != nil {
+			sv.PromptSuggestion = nil
 			return true
 		}
 		return false
@@ -559,29 +559,29 @@ func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentp
 		strings.TrimSpace(res.PromptSuggestion.TurnID) != "" {
 		tid := strings.TrimSpace(res.PromptSuggestion.TurnID)
 		txt := strings.TrimSpace(res.PromptSuggestion.Text)
-		if len(res.Turns) == 0 || sv.latestTurnID == "" || sv.latestTurnID == tid {
-			changed := sv.promptSuggestion == nil || sv.promptSuggestion.TurnID != tid || sv.promptSuggestion.Text != txt
-			sv.promptSuggestion = &agentproto.PromptSuggestion{
+		if len(res.Turns) == 0 || sv.LatestTurnID == "" || sv.LatestTurnID == tid {
+			changed := sv.PromptSuggestion == nil || sv.PromptSuggestion.TurnID != tid || sv.PromptSuggestion.Text != txt
+			sv.PromptSuggestion = &agentproto.PromptSuggestion{
 				TurnID: tid,
 				Text:   txt,
 			}
-			if len(res.Turns) == 0 && (sv.latestTurnID == "" || statusAuthoritative) {
-				sv.latestTurnID = tid
-			} else if sv.latestTurnID == "" {
-				sv.latestTurnID = tid
+			if len(res.Turns) == 0 && (sv.LatestTurnID == "" || statusAuthoritative) {
+				sv.LatestTurnID = tid
+			} else if sv.LatestTurnID == "" {
+				sv.LatestTurnID = tid
 			}
 			return changed
 		}
 		return false
 	}
-	if sv.promptSuggestion != nil {
+	if sv.PromptSuggestion != nil {
 		lastTurnID := ""
 		if nTurns := len(res.Turns); nTurns > 0 {
 			lastTurnID = strings.TrimSpace(res.Turns[nTurns-1].TurnID)
 		}
-		if (lastTurnID != "" && lastTurnID != sv.promptSuggestion.TurnID) ||
-			(sv.latestTurnID != "" && sv.latestTurnID != sv.promptSuggestion.TurnID) {
-			sv.promptSuggestion = nil
+		if (lastTurnID != "" && lastTurnID != sv.PromptSuggestion.TurnID) ||
+			(sv.LatestTurnID != "" && sv.LatestTurnID != sv.PromptSuggestion.TurnID) {
+			sv.PromptSuggestion = nil
 			return true
 		}
 	}
@@ -594,7 +594,7 @@ func (a *app) clearAllPromptSuggestions() {
 	}
 	for _, sv := range a.agent.sessions {
 		if sv != nil {
-			sv.promptSuggestion = nil
+			sv.PromptSuggestion = nil
 		}
 	}
 }

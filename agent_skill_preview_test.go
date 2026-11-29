@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,20 +79,20 @@ func TestComposerSkillTokenScan(t *testing.T) {
 		{Name: "off", Description: "Disabled", Path: "/tmp/off/SKILL.md", Enabled: false},
 	}
 	draft := "Run $review, check foo$review and $off and $missing. Then $Review."
-	tokens := agentScanSkillTokens(draft, skills)
+	tokens := agentchat.ScanSkillTokens(draft, skills)
 	if len(tokens) != 2 {
 		t.Fatalf("expected only the enabled skill's word-start tokens, got %+v", tokens)
 	}
 	runes := []rune(draft)
 	for _, tok := range tokens {
-		if got := string(runes[tok.start:tok.end]); got != "$review" && got != "$Review" {
+		if got := string(runes[tok.Start:tok.End]); got != "$review" && got != "$Review" {
 			t.Fatalf("unexpected token text %q", got)
 		}
-		if tok.name != "review" {
-			t.Fatalf("expected the canonical skill name, got %q", tok.name)
+		if tok.Name != "review" {
+			t.Fatalf("expected the canonical skill name, got %q", tok.Name)
 		}
 	}
-	if got := agentScanSkillTokens("$review.", skills); len(got) != 1 || got[0].end != 7 {
+	if got := agentchat.ScanSkillTokens("$review.", skills); len(got) != 1 || got[0].End != 7 {
 		t.Fatalf("expected the sentence period to end the token, got %+v", got)
 	}
 }
@@ -118,11 +119,11 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	}
 
 	// "$artideck", "$artideck:interface-craft", and "$artideck帮我画图" (adjacent CJK without space) must all resolve!
-	tokens := agentScanSkillTokens("请用 $artideck 和 $artideck:interface-craft 以及 $artideck帮我画图", artifactsOnlySkills)
+	tokens := agentchat.ScanSkillTokens("请用 $artideck 和 $artideck:interface-craft 以及 $artideck帮我画图", artifactsOnlySkills)
 	if len(tokens) != 3 {
 		t.Fatalf("expected 3 recognized Artideck tokens, got %+v", tokens)
 	}
-	if tokens[0].name != "artifacts" || tokens[1].name != "interface-craft" || tokens[2].name != "artifacts" {
+	if tokens[0].Name != "artifacts" || tokens[1].Name != "interface-craft" || tokens[2].Name != "artifacts" {
 		t.Fatalf("unexpected resolved token names: %+v", tokens)
 	}
 	merged := agentMergeTypedSkills("$artideck 帮我做个架构图", artifactsOnlySkills, nil)

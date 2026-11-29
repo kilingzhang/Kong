@@ -1,9 +1,9 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"image"
 	"image/png"
+	shellui "kong/internal/ui/shell"
 	"math"
 	"os"
 	"path/filepath"

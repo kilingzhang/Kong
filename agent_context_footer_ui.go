@@ -101,7 +101,7 @@ func (a *app) renderAgentContextCompactAction(c *ui.Context, args agentContextFo
 	if !a.agentSupportsManualCompactionForServer(footerSID, effEngine) {
 		return
 	}
-	compacting := sv.isCompacting()
+	compacting := sv.IsCompacting()
 	compactLabel := tx.AgentCompactAction()
 	if compacting {
 		compactLabel = tx.AgentCompactingAction()
@@ -286,7 +286,7 @@ func (a *app) renderAgentContextFooter(c *ui.Context, args agentContextFooterArg
 	if !t.Dark {
 		footerBg = tones.CardBg
 	}
-	compacting := sv.isCompacting()
+	compacting := sv.IsCompacting()
 
 	var snap agentproto.CodexWireTraceSnapshot
 	var modelStats []agentproto.CodexWireModelStats

@@ -48,12 +48,12 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	var bounds ui.Rect
@@ -87,7 +87,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if sel.citation.MessageID != "a1" {
 		t.Fatalf("citation source: %#v", sel.citation)
 	}
-	if sel.citation.Start <= 0 || string([]rune(sv.items[1].Text)[sel.citation.Start:sel.citation.End]) != sel.citation.Text {
+	if sel.citation.Start <= 0 || string([]rune(sv.Items[1].Text)[sel.citation.Start:sel.citation.End]) != sel.citation.Text {
 		t.Fatalf("selected range does not match source: %#v", sel.citation)
 	}
 	wantLabel := citation.Label(sel.citation)
@@ -174,12 +174,12 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	var bounds ui.Rect
@@ -272,12 +272,12 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			tt.Frame()
 
 			sv := a.agent.ensureSessionView(sess.ID)
-			sv.items = []*agentRenderItem{
+			sv.Items = []*agentRenderItem{
 				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 					Text: "Alpha beta gamma delta epsilon zeta eta theta."},
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.Frame()
 
 			blockID := a.ensureLayout().activeWindow().FocusedBlockID

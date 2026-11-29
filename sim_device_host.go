@@ -31,11 +31,11 @@ type cloudMeshHost struct {
 	a *app
 }
 
-func (h *cloudMeshHost) WithE2E() bool          { return creationui.WithE2E }
-func (h *cloudMeshHost) IsDesktopBuild() bool   { return kit.PlatformDesktop }
+func (h *cloudMeshHost) WithE2E() bool           { return creationui.WithE2E }
+func (h *cloudMeshHost) IsDesktopBuild() bool    { return kit.PlatformDesktop }
 func (h *cloudMeshHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
-func (h *cloudMeshHost) StateDir() string       { return h.a.server.cfg.StateDir }
-func (h *cloudMeshHost) AllowQuit() bool        { return h.a.allowQuit }
+func (h *cloudMeshHost) StateDir() string        { return h.a.server.cfg.StateDir }
+func (h *cloudMeshHost) AllowQuit() bool         { return h.a.allowQuit }
 func (h *cloudMeshHost) BootstrapStore() *gateway.BootstrapGatewayStore {
 	h.a.gw.mu.RLock()
 	defer h.a.gw.mu.RUnlock()
@@ -93,11 +93,11 @@ type profileSyncHost struct {
 	a *app
 }
 
-func (h *profileSyncHost) Gateway() gateway.Client     { return h.a.gateway() }
-func (h *profileSyncHost) Prefs() *prefs.Preferences   { return &h.a.prefs }
-func (h *profileSyncHost) IsInlineTestGateway() bool   { return h.a.isInlineTestGateway() }
-func (h *profileSyncHost) RunAgentRPC(fn func())       { h.a.runAgentRPC(fn) }
-func (h *profileSyncHost) PostUIUpdate(fn func())      { h.a.postHubUIUpdate(fn) }
+func (h *profileSyncHost) Gateway() gateway.Client       { return h.a.gateway() }
+func (h *profileSyncHost) Prefs() *prefs.Preferences     { return &h.a.prefs }
+func (h *profileSyncHost) IsInlineTestGateway() bool     { return h.a.isInlineTestGateway() }
+func (h *profileSyncHost) RunAgentRPC(fn func())         { h.a.runAgentRPC(fn) }
+func (h *profileSyncHost) PostUIUpdate(fn func())        { h.a.postHubUIUpdate(fn) }
 func (h *profileSyncHost) TargetNodeID(id string) string { return h.a.targetNodeID(id) }
 func (h *profileSyncHost) StoreNodeConfig(id string, nc kongproto.NodeConfig) {
 	h.a.storeNodeConfig(id, nc)
@@ -489,12 +489,12 @@ type markdownHost struct {
 }
 
 func (h *markdownHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *markdownHost) Msg() locales.Messages                    { return h.a.msg() }
-func (h *markdownHost) Language() string                         { return h.a.prefs.Interface.Language }
-func (h *markdownHost) Viewport() kit.ViewportProfile            { return h.a.viewport }
-func (h *markdownHost) RuntimeReady() bool                       { return h.a.winLifecycle.runtimeReady }
-func (h *markdownHost) InvalidateAllWindows()                    { h.a.invalidateAllWindows() }
-func (h *markdownHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
+func (h *markdownHost) Msg() locales.Messages                   { return h.a.msg() }
+func (h *markdownHost) Language() string                        { return h.a.prefs.Interface.Language }
+func (h *markdownHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
+func (h *markdownHost) RuntimeReady() bool                      { return h.a.winLifecycle.runtimeReady }
+func (h *markdownHost) InvalidateAllWindows()                   { h.a.invalidateAllWindows() }
+func (h *markdownHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
 func (h *markdownHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, base)
 }
@@ -510,11 +510,15 @@ func (h *markdownHost) ChatTones(t *ui.Theme, p kit.Palette) markdownui.Tones {
 		PopoverBorder: surf.PopoverBorder,
 	}
 }
-func (h *markdownHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
-func (h *markdownHost) ScaledCardMonoFont(base float32) float32   { return h.a.scaledCardMonoFont(base) }
-func (h *markdownHost) QueueToast(kind, title, body string)       { h.a.shell().QueueToast(kind, title, body) }
-func (h *markdownHost) NormalizeServerID(serverID string) string  { return normalizeServerID(serverID) }
-func (h *markdownHost) CanOpenInLocalHostShell(sid string) bool   { return h.a.canOpenInLocalHostShell(sid) }
+func (h *markdownHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
+func (h *markdownHost) ScaledCardMonoFont(base float32) float32 { return h.a.scaledCardMonoFont(base) }
+func (h *markdownHost) QueueToast(kind, title, body string) {
+	h.a.shell().QueueToast(kind, title, body)
+}
+func (h *markdownHost) NormalizeServerID(serverID string) string { return normalizeServerID(serverID) }
+func (h *markdownHost) CanOpenInLocalHostShell(sid string) bool {
+	return h.a.canOpenInLocalHostShell(sid)
+}
 func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
 	return h.a.stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand)
 }
@@ -744,8 +748,10 @@ func (h *worktreeHost) LocalServerID() string { return localServerID }
 func (h *worktreeHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
-func (h *worktreeHost) DraftState() *worktreeui.DraftState     { return &h.a.agent.wtPrefsA }
-func (h *worktreeHost) OrphanConfirm() *worktreeui.OrphanConfirm { return &h.a.agent.mediaModals.orphanWTConfirm }
+func (h *worktreeHost) DraftState() *worktreeui.DraftState { return &h.a.agent.wtPrefsA }
+func (h *worktreeHost) OrphanConfirm() *worktreeui.OrphanConfirm {
+	return &h.a.agent.mediaModals.orphanWTConfirm
+}
 func (h *worktreeHost) SelectedRepos(projectID string) []string {
 	if h.a.agent.wtPrefsB.selectedReposByProject == nil {
 		return nil
@@ -854,7 +860,9 @@ func (h *worktreeHost) ActivateOrOpenTerminalByID(terminalID string) {
 	}
 }
 func (h *worktreeHost) ArchiveSession(sessionID string) { h.a.agentArchiveSession(sessionID) }
-func (h *worktreeHost) DeleteSession(sessionID string)  { h.a.agentDeleteSessionWithResult(sessionID, nil) }
+func (h *worktreeHost) DeleteSession(sessionID string) {
+	h.a.agentDeleteSessionWithResult(sessionID, nil)
+}
 func (h *worktreeHost) CallAgentRPCWithGeneration(ctx context.Context, serverID, method string, params, out any) error {
 	_, _, err := h.a.callAgentRPCWithGeneration(ctx, serverID, method, params, out)
 	return err
@@ -870,11 +878,11 @@ func (h *worktreeHost) EndSettingsFetch() { h.a.settings.Worktrees.Loading = fal
 func (h *worktreeHost) SyncHydratedWorktreeDraft(serverID string, settings agentproto.WorktreeSettings) {
 	h.a.settings.SyncHydratedWorktreeDraft(serverID, settings)
 }
-func (h *worktreeHost) RunOnMain(fn func())               { mygo.RunOnMain(fn) }
-func (h *worktreeHost) MonoFontFamily() string            { return h.a.monoFontFamily() }
-func (h *worktreeHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
+func (h *worktreeHost) RunOnMain(fn func())                { mygo.RunOnMain(fn) }
+func (h *worktreeHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
+func (h *worktreeHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
 func (h *worktreeHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *worktreeHost) Msg() locales.Messages             { return h.a.msg() }
+func (h *worktreeHost) Msg() locales.Messages              { return h.a.msg() }
 func (h *worktreeHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }

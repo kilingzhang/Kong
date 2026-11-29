@@ -373,12 +373,12 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	tt.SetSize(720, 680)
 	win258k := int64(258400)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "ctx-model-user-1", TurnID: "turn-1", Kind: "user",
 		Text: "排查 P2P 发现与多线路组网", Status: "completed", Completed: true,
 	})
-	sv.contentSeq++
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv.ContentSeq++
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:               505_320_000,
 		InputTokens:               503_730_000,
 		CachedInputTokens:         470_150_000,

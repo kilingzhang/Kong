@@ -1,9 +1,9 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"image/png"
 	"kong/internal/agentproto"
+	shellui "kong/internal/ui/shell"
 	"math"
 	"os"
 	"path/filepath"
@@ -65,12 +65,12 @@ func bindStaticSessionForPillTest(t *testing.T, a *app) {
 	}
 	a.applyAgentIndex(snap)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.bindActivePaneToSession(sess.ID)
 }
 
@@ -632,12 +632,12 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	a.setTestAgentService(h.svc)
 	a.applyAgentIndex(snap)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.bindActivePaneToSession(sess.ID)
 	tt := newTester(t, a)
 	if os.Getenv("KONG_RENDER_DIR") != "" {

@@ -294,8 +294,8 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 	if views > 2 || tt.FramePending() {
 		t.Fatalf("expected steady desktop chat scroll to settle in <=2 views with FramePending=false, got views=%d pending=%v", views, tt.FramePending())
 	}
-	if len(sv.turnCache.cachedTurnLabels) != 40 {
-		t.Fatalf("expected 40 cached turn minimap labels on sv, got %d", len(sv.turnCache.cachedTurnLabels))
+	if len(sv.TurnCache.CachedTurnLabels) != 40 {
+		t.Fatalf("expected 40 cached turn minimap labels on sv, got %d", len(sv.TurnCache.CachedTurnLabels))
 	}
 	// Verify desktop lookup maps match linear scans accurately.
 	for _, s := range a.agent.index.Sessions {

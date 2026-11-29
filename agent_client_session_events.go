@@ -14,13 +14,13 @@ func (a *app) applyAgentSessionEvent(ev agentproto.SessionEvent) {
 	}
 	sv := a.agent.ensureSessionView(ev.SessionID)
 	if ev.Seq > 0 {
-		if ev.Seq <= sv.lastSeq {
+		if ev.Seq <= sv.LastSeq {
 			return
 		}
-		sv.lastSeq = ev.Seq
-		sv.hydration.diskCacheOnly = false
+		sv.LastSeq = ev.Seq
+		sv.Hydration.DiskCacheOnly = false
 	}
-	sv.cacheDirty = true
+	sv.CacheDirty = true
 	evStepKind := ev.Status
 	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
 		evStepKind = ev.Item.Kind
@@ -107,30 +107,30 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		a.applyAgentCompacted(sv, ev)
 		return true
 	case "turn_diff_updated":
-		sv.turnDiff = ev.Text
+		sv.TurnDiff = ev.Text
 		a.explorer().SyncTurnDiffPreviewPanes(ev.SessionID, ev.Text)
 		return true
 	case "thread_reverted":
-		sv.turnDiff = ""
+		sv.TurnDiff = ""
 		a.explorer().SyncTurnDiffPreviewPanes(ev.SessionID, "")
-		sv.promptSuggestion = nil
-		if sv.rewindInFlight > 0 {
+		sv.PromptSuggestion = nil
+		if sv.RewindInFlight > 0 {
 			return true
 		}
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
 	case "session_history_refreshed":
-		sv.promptSuggestion = nil
-		if !sv.hydration.hydrated && !a.companion().IsSessionBoundInWorkspace(ev.SessionID) {
+		sv.PromptSuggestion = nil
+		if !sv.Hydration.Hydrated && !a.companion().IsSessionBoundInWorkspace(ev.SessionID) {
 			return true
 		}
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
 	case "thread_goal_updated":
-		sv.goal = cloneThreadGoal(ev.Goal)
+		sv.Goal = cloneThreadGoal(ev.Goal)
 		return true
 	case "thread_goal_cleared":
-		sv.goal = nil
+		sv.Goal = nil
 		return true
 	case "scheduler_event":
 		a.applyAgentSchedulerEvent(sv, ev)
@@ -154,13 +154,13 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		if key == "" {
 			return true
 		}
-		kept := make([]string, 0, len(sv.warnings))
-		for _, existing := range sv.warnings {
+		kept := make([]string, 0, len(sv.Warnings))
+		for _, existing := range sv.Warnings {
 			if agentproto.SessionWarningKey(existing) != key {
 				kept = append(kept, existing)
 			}
 		}
-		sv.warnings = kept
+		sv.Warnings = kept
 		return true
 	case "mcp_auth_required":
 		a.recordClaudeMCPAuthRequired(ev.SessionID, ev.Text)
@@ -169,20 +169,20 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		if msg := strings.TrimSpace(ev.Text); msg != "" {
 			key := agentproto.SessionWarningKey(msg)
 			dup := false
-			for _, existing := range sv.warnings {
+			for _, existing := range sv.Warnings {
 				if agentproto.SessionWarningKey(existing) == key {
 					dup = true
 					break
 				}
 			}
 			if !dup {
-				sv.warnings = append(sv.warnings, msg)
+				sv.Warnings = append(sv.Warnings, msg)
 			}
 		}
 		return true
 	case "model_rerouted":
 		if msg := strings.TrimSpace(ev.Text); msg != "" {
-			sv.modelReroute = msg
+			sv.ModelReroute = msg
 		}
 		return true
 	case "prompt_suggestion":
@@ -190,10 +190,10 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 			txt := strings.TrimSpace(ev.Text)
 			tid := strings.TrimSpace(ev.TurnID)
 			sess, hasSess := a.agentFindSession(ev.SessionID)
-			if txt != "" && tid != "" && sv.activeTurnID == "" && sv.status != "running" && !(hasSess && sess.HasActiveWork()) && !sv.interrupted && sv.status != "error" && (sv.latestTurnID == "" || sv.latestTurnID == tid) {
-				sv.promptSuggestion = &agentproto.PromptSuggestion{TurnID: tid, Text: txt}
-				if sv.latestTurnID == "" {
-					sv.latestTurnID = tid
+			if txt != "" && tid != "" && sv.ActiveTurnID == "" && sv.Status != "running" && !(hasSess && sess.HasActiveWork()) && !sv.Interrupted && sv.Status != "error" && (sv.LatestTurnID == "" || sv.LatestTurnID == tid) {
+				sv.PromptSuggestion = &agentproto.PromptSuggestion{TurnID: tid, Text: txt}
+				if sv.LatestTurnID == "" {
+					sv.LatestTurnID = tid
 				}
 			}
 		}
@@ -203,7 +203,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 	case "thread_name_updated":
 		return false
 	default:
-		sv.contentSeq++
+		sv.ContentSeq++
 		return false
 	}
 
@@ -239,25 +239,25 @@ func (a *app) normalizeAgentEventUserItem(sv *agentSessionView, ev *agentproto.S
 
 func (a *app) findOrCreateAgentRenderItem(sv *agentSessionView, itemID, turnID, kind string) *agentRenderItem {
 	if itemID != "" {
-		if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+		if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
 			if turnID != "" && existing.TurnID == "" {
 				existing.TurnID = turnID
-				sv.indexRenderItem(existing)
+				sv.IndexRenderItem(existing)
 			}
 			applyPendingItemApproval(sv, existing)
 			return existing
 		}
 	}
-	if kind == "compaction" && len(sv.items) > 0 {
-		if last := sv.items[len(sv.items)-1]; last != nil && last.Kind == "compaction" && (last.TurnID == turnID || last.TurnID == "" || turnID == "") {
+	if kind == "compaction" && len(sv.Items) > 0 {
+		if last := sv.Items[len(sv.Items)-1]; last != nil && last.Kind == "compaction" && (last.TurnID == turnID || last.TurnID == "" || turnID == "") {
 			if itemID != "" && last.ID != itemID {
-				sv.unindexRenderItemID(last.TurnID, last.ID)
+				sv.UnindexRenderItemID(last.TurnID, last.ID)
 				last.ID = itemID
 			}
 			if turnID != "" && last.TurnID == "" {
 				last.TurnID = turnID
 			}
-			sv.indexRenderItem(last)
+			sv.IndexRenderItem(last)
 			return last
 		}
 	}
@@ -278,44 +278,44 @@ func (a *app) findOrCreateAgentRenderItem(sv *agentSessionView, itemID, turnID, 
 		ri.ID = fmt.Sprintf("evt-item-%d", a.agent.localOptimistic)
 	}
 	applyPendingItemApproval(sv, ri)
-	sv.items = append(sv.items, ri)
-	sv.indexRenderItem(ri)
+	sv.Items = append(sv.Items, ri)
+	sv.IndexRenderItem(ri)
 	return ri
 }
 
 func (a *app) applyAgentTurnStartedEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
-	sv.activeTurnID = ev.TurnID
+	sv.ActiveTurnID = ev.TurnID
 	if ev.TurnID != "" {
-		sv.latestTurnID = ev.TurnID
-		if sv.disclosures.turnStartedAtMs == nil {
-			sv.disclosures.turnStartedAtMs = make(map[string]int64)
+		sv.LatestTurnID = ev.TurnID
+		if sv.Disclosures.TurnStartedAtMs == nil {
+			sv.Disclosures.TurnStartedAtMs = make(map[string]int64)
 		}
-		if sv.disclosures.turnStartedAtMs[ev.TurnID] <= 0 {
-			sv.disclosures.turnStartedAtMs[ev.TurnID] = time.Now().UnixMilli()
+		if sv.Disclosures.TurnStartedAtMs[ev.TurnID] <= 0 {
+			sv.Disclosures.TurnStartedAtMs[ev.TurnID] = time.Now().UnixMilli()
 		}
 	}
-	sv.promptSuggestion = nil
-	sv.clearTurnError()
-	sv.interrupted = false
-	shouldNotifyWorking := a.agent.replayingEvents == 0 && !sv.workingNotified
-	sv.status = "running"
+	sv.PromptSuggestion = nil
+	sv.ClearTurnError()
+	sv.Interrupted = false
+	shouldNotifyWorking := a.agent.replayingEvents == 0 && !sv.WorkingNotified
+	sv.Status = "running"
 	if a.agent.replayingEvents == 0 {
 		a.setAgentSessionStatus(ev.SessionID, "running", "")
 	}
 	if shouldNotifyWorking && a.shell().NotifyAgentTurnStarted(ev.SessionID, a.msg().NotifStatusWorking()) {
-		sv.workingNotified = true
+		sv.WorkingNotified = true
 	}
-	for _, it := range sv.items {
-		if it.optimistic && it.TurnID == "" && it.Phase != "steer" {
+	for _, it := range sv.Items {
+		if it.Optimistic && it.TurnID == "" && it.Phase != "steer" {
 			it.TurnID = ev.TurnID
-			sv.indexRenderItem(it)
+			sv.IndexRenderItem(it)
 			break
 		}
 	}
 	// A new turn proves any earlier turn is over. Items from that turn
 	// that never received item_completed (server restart mid-turn) must
 	// not keep spinning behind the new turn.
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Completed || it.TurnID == "" || ev.TurnID == "" || it.TurnID == ev.TurnID {
 			continue
 		}
@@ -345,7 +345,7 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentproto.Ses
 			}
 			copyTurnItemMeta(ri, ev.Item)
 			if ri.SentAtMs <= 0 {
-				if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 && (ev.TurnID == "" || sv.activeTurnID == "" || ev.TurnID == sv.activeTurnID) {
+				if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 && (ev.TurnID == "" || sv.ActiveTurnID == "" || ev.TurnID == sv.ActiveTurnID) {
 					ri.SentAtMs = *sess.TurnStartedAt
 				} else {
 					ri.SentAtMs = time.Now().UnixMilli()
@@ -384,7 +384,7 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentproto.Ses
 		ri.Completed = false
 	}
 	if ri.Kind == "compaction" {
-		sv.compacting = false
+		sv.Compacting = false
 		noteAgentClientCompactionStarted(sv, ri)
 	}
 	if wasCompleted && ri.Kind != "subagent" && ri.Kind != agentproto.TurnItemKindNotification {
@@ -542,7 +542,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 		ri.Status = "completed"
 	}
 	if ri.Kind == "compaction" {
-		sv.compacting = false
+		sv.Compacting = false
 		noteAgentClientCompactionCompleted(sv, ri)
 	}
 	if ri.Kind == "file_change" {
@@ -573,39 +573,39 @@ func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.S
 	a.recordAgentTurnEndLeftoversDiag(sv, ev)
 	if ev.Status == "completed" {
 		if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.IsSideChat() {
-			sv.sideChatCompletedTurnID = ev.TurnID
+			sv.SideChatCompletedTurnID = ev.TurnID
 		}
 	}
-	sv.compacting = false
+	sv.Compacting = false
 	if ev.TurnID != "" && ev.DurationMs > 0 {
-		sv.disclosures.turnDurationMs[ev.TurnID] = ev.DurationMs
+		sv.Disclosures.TurnDurationMs[ev.TurnID] = ev.DurationMs
 	}
 	if ev.TurnID != "" {
 		completedAtMs := ev.CompletedAtMs
 		if completedAtMs <= 0 {
 			completedAtMs = time.Now().UnixMilli()
 		}
-		sv.disclosures.turnCompletedAtMs[ev.TurnID] = completedAtMs
-		sv.latestTurnID = ev.TurnID
+		sv.Disclosures.TurnCompletedAtMs[ev.TurnID] = completedAtMs
+		sv.LatestTurnID = ev.TurnID
 	}
-	if ev.TurnID == "" || sv.activeTurnID == ev.TurnID {
-		sv.activeTurnID = ""
+	if ev.TurnID == "" || sv.ActiveTurnID == ev.TurnID {
+		sv.ActiveTurnID = ""
 	}
-	sv.interrupted = false
+	sv.Interrupted = false
 	nextSessStatus := "idle"
 	switch ev.Status {
 	case "interrupted":
-		sv.interrupted = !ev.WillContinue
+		sv.Interrupted = !ev.WillContinue
 		nextSessStatus = "interrupted"
 	case "failed":
 		nextSessStatus = "error"
 	}
 	if ev.Status != "completed" {
-		sv.promptSuggestion = nil
+		sv.PromptSuggestion = nil
 	}
 	lastErr := ev.Error
 	if ev.Error != "" {
-		sv.setTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+		sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
 		a.shell().RecordDiag("session", "turn_error", map[string]any{
 			"session_id": ev.SessionID,
 			"turn_id":    ev.TurnID,
@@ -614,28 +614,28 @@ func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.S
 			"reset_at":   ev.ResetAt,
 		})
 	} else if ev.Status != "failed" {
-		sv.clearTurnError()
+		sv.ClearTurnError()
 	} else {
-		lastErr = sv.turnError
+		lastErr = sv.TurnError
 	}
 	if a.agent.replayingEvents == 0 && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending || !ev.WillContinue) {
 		a.setAgentSessionBackgroundState(ev.SessionID, ev.BackgroundTaskCount, ev.BackgroundWakeupPending)
 	}
 	a.scheduleClientCacheSaveSession(ev.SessionID)
 	if ev.WillContinue || (nextSessStatus == "idle" && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending)) {
-		sv.status = "running"
+		sv.Status = "running"
 		if a.agent.replayingEvents == 0 {
 			a.setAgentSessionStatus(ev.SessionID, "running", "")
 		}
 	} else {
-		sv.status = nextSessStatus
+		sv.Status = nextSessStatus
 		if a.agent.replayingEvents == 0 {
 			a.setAgentSessionStatus(ev.SessionID, nextSessStatus, lastErr)
 		}
 	}
 	a.reconcileAgentTurnCompletedItems(sv, ev)
 	var lastTurnAssistant *agentRenderItem
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if ev.TurnID == "" || it.TurnID == "" || it.TurnID == ev.TurnID {
 			// A background command outlives a normally completed turn; keep
 			// it running until the engine reports the process exit. An
@@ -668,13 +668,13 @@ func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.S
 		lastTurnAssistant.Completed = true
 	}
 	if ev.TurnID != "" {
-		if sv.turnStatus == nil {
-			sv.turnStatus = make(map[string]string)
+		if sv.TurnStatus == nil {
+			sv.TurnStatus = make(map[string]string)
 		}
 		if ev.Status != "" {
-			sv.turnStatus[ev.TurnID] = ev.Status
+			sv.TurnStatus[ev.TurnID] = ev.Status
 		} else {
-			sv.turnStatus[ev.TurnID] = "completed"
+			sv.TurnStatus[ev.TurnID] = "completed"
 		}
 	}
 	a.recordAgentTurnCompletedDiag(sv, ev)
@@ -688,11 +688,11 @@ func (sv *agentSessionView) isTurnSettled(turnID string) bool {
 	if sv == nil || turnID == "" {
 		return false
 	}
-	if sv.disclosures.turnCompletedAtMs != nil && sv.disclosures.turnCompletedAtMs[turnID] > 0 {
+	if sv.Disclosures.TurnCompletedAtMs != nil && sv.Disclosures.TurnCompletedAtMs[turnID] > 0 {
 		return true
 	}
-	if sv.turnStatus != nil {
-		switch sv.turnStatus[turnID] {
+	if sv.TurnStatus != nil {
+		switch sv.TurnStatus[turnID] {
 		case "completed", "interrupted", "failed":
 			return true
 		}
@@ -709,11 +709,11 @@ func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentproto.SessionEv
 		if ev.RetryMaxAttempts > 0 {
 			maxAttempts = ev.RetryMaxAttempts
 		}
-		if ev.WillRetry || (isReconnect && (sv.status == "running" || sv.activeTurnID != "")) {
-			sv.hydration.retryNotice = ev.Error
-			sv.hydration.retryAttempt = attempt
-			sv.hydration.retryMax = maxAttempts
-			sv.hydration.retryDelayMs = ev.RetryDelayMs
+		if ev.WillRetry || (isReconnect && (sv.Status == "running" || sv.ActiveTurnID != "")) {
+			sv.Hydration.RetryNotice = ev.Error
+			sv.Hydration.RetryAttempt = attempt
+			sv.Hydration.RetryMax = maxAttempts
+			sv.Hydration.RetryDelayMs = ev.RetryDelayMs
 			a.shell().RecordDiag("session", "reconnecting", map[string]any{
 				"session_id": ev.SessionID,
 				"turn_id":    ev.TurnID,
@@ -725,10 +725,10 @@ func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentproto.SessionEv
 			})
 		} else {
 			clearAgentSessionRetry(sv)
-			if sv.activeTurnID == "" {
-				sv.compacting = false
+			if sv.ActiveTurnID == "" {
+				sv.Compacting = false
 			}
-			sv.setTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+			sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
 			a.shell().RecordDiag("session", "error", map[string]any{
 				"session_id": ev.SessionID,
 				"turn_id":    ev.TurnID,

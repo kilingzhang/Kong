@@ -147,7 +147,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 
 	ctxWin := int64(128000)
 	sv1 := a.agent.ensureSessionView(sess1.ID)
-	sv1.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv1.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:         48200,
 		LastTurnTotalTokens: 48200,
 		ModelContextWindow:  &ctxWin,
@@ -855,12 +855,12 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	// 2. Simulate stale/diverged local text (longer than server text) + cached pane turn heights.
 	sv := a.agent.ensureSessionView(sess.ID)
 	pv := a.agent.ensurePaneView(chatBlk.ID)
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it.Kind == "assistant" {
 			it.Text = "STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH"
 		}
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	if pv.mdLayout.turnHeights == nil {
 		pv.mdLayout.turnHeights = make(map[string]float32)
 	}
@@ -877,7 +877,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	readsBefore := readCalls
 	mu.Unlock()
 
-	epochBefore := sv.renderEpoch
+	epochBefore := sv.RenderEpoch
 	click(t, tt, tx.WorkspaceForceRefreshTooltip())
 	tt.Frame()
 
@@ -887,8 +887,8 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	if readsAfter <= readsBefore {
 		t.Fatalf("expected clicking force refresh to invoke backend thread/read, before=%d after=%d", readsBefore, readsAfter)
 	}
-	if sv.renderEpoch != epochBefore+1 {
-		t.Fatalf("expected renderEpoch to advance on force refresh, before=%d after=%d", epochBefore, sv.renderEpoch)
+	if sv.RenderEpoch != epochBefore+1 {
+		t.Fatalf("expected renderEpoch to advance on force refresh, before=%d after=%d", epochBefore, sv.RenderEpoch)
 	}
 	if _, stillCached := pv.mdLayout.turnHeights["stale-key"]; stillCached {
 		t.Fatal("expected force refresh to clear stale cached turnHeights")

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
 	"math"
 	"strconv"
 	"strings"
@@ -14,19 +15,19 @@ import (
 )
 
 func agentItemCopyState(c *ui.Context, sv *agentSessionView, itemID string) bool {
-	if sv == nil || sv.disclosures.copiedItemID != itemID {
+	if sv == nil || sv.Disclosures.CopiedItemID != itemID {
 		return false
 	}
-	if sv.copiedAt.IsZero() {
-		sv.copiedAt = c.Now()
+	if sv.CopiedAt.IsZero() {
+		sv.CopiedAt = c.Now()
 	}
-	rem := 1260*time.Millisecond - c.Now().Sub(sv.copiedAt)
+	rem := 1260*time.Millisecond - c.Now().Sub(sv.CopiedAt)
 	if rem > 0 {
 		c.After(rem)
 		return true
 	}
-	sv.disclosures.copiedItemID = ""
-	sv.copiedAt = time.Time{}
+	sv.Disclosures.CopiedItemID = ""
+	sv.CopiedAt = time.Time{}
 	return false
 }
 
@@ -65,8 +66,8 @@ func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
 		kit.PlayTouchHapticSuccess(c)
 		services.WriteClipboard(textToCopy)
 		if sv != nil {
-			sv.disclosures.copiedItemID = itemID
-			sv.copiedAt = time.Time{}
+			sv.Disclosures.CopiedItemID = itemID
+			sv.CopiedAt = time.Time{}
 		}
 	})
 }
@@ -98,13 +99,13 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 	// Rolling back is turn-level: it rewinds to before the message that started
 	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback.
 	isSubagentSess := hasSess && sess.IsSubagent()
-	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.status != "running" && !(hasSess && sess.HasActiveWork()) && strings.TrimSpace(item.TurnID) != "" &&
+	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.Status != "running" && !(hasSess && sess.HasActiveWork()) && strings.TrimSpace(item.TurnID) != "" &&
 		!agentIsMidTurnSteer(sv, item)
 	if sentAt == "" && !showWork && !canCopy && !canRollback {
 		return
 	}
 
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	copied := canCopy && agentItemCopyState(c, sv, itemKey)
 	disableMotion := a.agentMotionDisabled(c)
 
@@ -192,7 +193,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 }
 
 func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, item *agentRenderItem) {
-	if sv == nil || item == nil || sv.status == "running" || strings.TrimSpace(item.TurnID) == "" {
+	if sv == nil || item == nil || sv.Status == "running" || strings.TrimSpace(item.TurnID) == "" {
 		return
 	}
 	sessID := ""
@@ -206,7 +207,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		return
 	}
 	start := -1
-	for i, it := range sv.items {
+	for i, it := range sv.Items {
 		if it == nil {
 			continue
 		}
@@ -236,10 +237,10 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		restore: agentRestoreDraft{
 			blockID:     blockID,
 			text:        translationui.UserOriginalPromptForItem(translationItemSnapshot(item)),
-			attachments: cloneAgentStrings(item.Attachments),
-			media:       cloneAgentMedia(item.Media),
-			skills:      cloneAgentSkills(item.Skills),
-			mentions:    cloneAgentMentions(item.Mentions),
+			attachments: agentchat.CloneStrings(item.Attachments),
+			media:       agentchat.CloneMedia(item.Media),
+			skills:      agentchat.CloneSkills(item.Skills),
+			mentions:    agentchat.CloneMentions(item.Mentions),
 		},
 		expandedFiles: make(map[int]bool),
 	}
@@ -247,8 +248,8 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 	allFiles := make(map[string]struct{})
 	shownFiles := make(map[string]int)
 	userTurnCount := 0
-	for i := start; i < len(sv.items); i++ {
-		it := sv.items[i]
+	for i := start; i < len(sv.Items); i++ {
+		it := sv.Items[i]
 		if it == nil {
 			continue
 		}
@@ -317,10 +318,10 @@ func (a *app) agentRestoreDraft(sessionID string, restore *agentRestoreDraft) {
 		pv := a.agent.ensurePaneView(blk.ID)
 		pv.draft = restore.text
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: restore.text}
-		pv.attachments = cloneAgentStrings(restore.attachments)
-		pv.media = cloneAgentMedia(restore.media)
-		pv.selectedSkills = cloneAgentSkills(restore.skills)
-		pv.mentions = cloneAgentMentions(restore.mentions)
+		pv.attachments = agentchat.CloneStrings(restore.attachments)
+		pv.media = agentchat.CloneMedia(restore.media)
+		pv.selectedSkills = agentchat.CloneSkills(restore.skills)
+		pv.mentions = agentchat.CloneMentions(restore.mentions)
 		pv.compFocus.composerHandle.Focus()
 		a.savePersistedPaneDraft(blk, pv, "")
 	}

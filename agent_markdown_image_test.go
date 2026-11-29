@@ -139,11 +139,11 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	tt.SetSize(960, 720)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	alt1 := "浅色合并态（默认折叠摘要）"
 	alt2 := "深色合并态"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-img", TurnID: "t-img", Kind: "user", Completed: true, Status: "completed", Text: "预览下效果"},
 		{
 			ID:        "a-img",
@@ -158,7 +158,7 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 				"**验证**",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	deadline := time.Now().Add(2 * time.Second)
 	var redPixels, bluePixels int
@@ -265,10 +265,10 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	tt.SetSize(960, 720)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	alt := "同名截图"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-same-1", TurnID: "t-same-1", Kind: "user", Completed: true, Status: "completed", Text: "看下第一版"},
 		{
 			ID:        "a-same-1",
@@ -280,7 +280,7 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 			Text:      "![" + alt + "](<" + imgPath + ">)",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	countPixels := func() (redPixels, bluePixels int) {
 		shot := tt.Image()
@@ -482,12 +482,12 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// Render host-a first so pv.mdOptsLight / mdOptsKeyLight are cached for (blockID, sharedProjectRoot, remoteFS=true).
 	a.bindActivePaneToSession(qSessA)
 	svA := a.agent.ensureSessionView(qSessA)
-	svA.hydration.hydrated = true
-	svA.items = []*agentRenderItem{
+	svA.Hydration.Hydrated = true
+	svA.Items = []*agentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Host A reply"},
 	}
-	svA.contentSeq++
+	svA.ContentSeq++
 	tt.Frame()
 
 	// Switch the exact same pane to host-b with the identical projectRoot and remoteFS=true.
@@ -495,9 +495,9 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// host-b's Markdown images fell back to placeholder pills.
 	a.bindActivePaneToSession(qSessB)
 	svB := a.agent.ensureSessionView(qSessB)
-	svB.hydration.hydrated = true
+	svB.Hydration.Hydrated = true
 	alt := "Desktop App Library"
-	svB.items = []*agentRenderItem{
+	svB.Items = []*agentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "看快照"},
 		{
 			ID:        "a-b",
@@ -509,7 +509,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 			Text:      "快照：\n\n![" + alt + "](<" + remoteImgPath + ">)",
 		},
 	}
-	svB.contentSeq++
+	svB.ContentSeq++
 	tt.Frame()
 
 	countBlue := func() int {

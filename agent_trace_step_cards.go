@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -258,12 +259,12 @@ func (a *app) renderAgentSessionNoticesBar(
 	if sv == nil {
 		return
 	}
-	warnings := a.visibleAgentSessionWarnings(sv.warnings)
-	if strings.TrimSpace(sv.modelReroute) == "" && len(warnings) == 0 {
+	warnings := a.visibleAgentSessionWarnings(sv.Warnings)
+	if strings.TrimSpace(sv.ModelReroute) == "" && len(warnings) == 0 {
 		return
 	}
 	ui.Column(c.Key("session-notices-" + sess.ID)).FillWidth().Gap(6).MinWidth(0).Children(func() {
-		if reroute := strings.TrimSpace(sv.modelReroute); reroute != "" {
+		if reroute := strings.TrimSpace(sv.ModelReroute); reroute != "" {
 			bar := ui.Row(c.Key("reroute-banner-"+sess.ID)).FillWidth().Padding(7, 10).Gap(8).Radius(10).
 				AlignItems(ui.Center).MinWidth(0).
 				Background(p.InfoContainer.Alpha(0.75)).Border(0.5, p.Info.Alpha(0.28))
@@ -288,7 +289,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				})
 				cls.OnClick(func() {
 					a.touchHapticLight(c)
-					sv.modelReroute = ""
+					sv.ModelReroute = ""
 					a.invalidateAllWindows()
 				})
 			})
@@ -448,7 +449,7 @@ func (a *app) prepareAgentTraceStepCard(
 	c *ui.Context, rc agentTraceCardRenderCtx, blockID, projectRoot string, item *agentRenderItem,
 ) (toolcards.CardPrep, bool) {
 	p, tones, ct, tx, cardMdOpts := rc.palette, rc.tones, rc.cardPalette, rc.tx, rc.cardMdOpts
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	switch item.Kind {
 	case "image_gen":
 		rawPath := strings.TrimSpace(item.Query)

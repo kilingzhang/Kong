@@ -142,9 +142,9 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{
 			ID: "u-1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed",
 			Text: "Check my App Store Connect session",
@@ -154,10 +154,10 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 			Text: "Re-authenticate in your terminal:\n\n```bash\nprintf 'STAGE_ONE_%s\\n' READY\n```\n\nReference Go snippet:\n\n```go\npackage demo\n```",
 		},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	runNodes := findAccessNodesByLabel(tt.AccessAll(), a.msg().CodeBlockRunInTerminal())
@@ -248,12 +248,12 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.prefs.Interface.Scheme = 2
 	tt.SetLocale("zh-Hans")
 	tt.SetDark(true)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "a-2", TurnID: "turn-2", Kind: "assistant", Completed: true, Status: "completed",
 		Text: "下一步命令：\n\n```zsh\n# 验证第二步复用分屏\nprintf 'STAGE_TWO_%s\\n' REUSED\n```",
 	})
-	sv.indexRenderItem(sv.items[len(sv.items)-1])
-	sv.contentSeq++
+	sv.IndexRenderItem(sv.Items[len(sv.Items)-1])
+	sv.ContentSeq++
 	tt.Frame()
 
 	zhRunNodes := findAccessNodesByLabel(tt.AccessAll(), a.msg().CodeBlockRunInTerminal())
@@ -311,16 +311,16 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{
 			ID: "a-exit", TurnID: "turn-exit", Kind: "assistant", Completed: true, Status: "completed",
 			Text: "```bash\nprintf 'AFTER_RESTART_%s\\n' OK\n```",
 		},
 	}
-	sv.indexRenderItem(sv.items[0])
-	sv.contentSeq++
+	sv.IndexRenderItem(sv.Items[0])
+	sv.ContentSeq++
 	tt.Frame()
 
 	wl := a.ensureLayout()

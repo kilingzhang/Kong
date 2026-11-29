@@ -596,7 +596,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	// Verify chronological non-hoisted thinking items in session view: 2 separate thought items!
 	sv := a.agent.ensureSessionView(sess.ID)
 	var renderedKinds []string
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		renderedKinds = append(renderedKinds, it.Kind)
 	}
 	wantRenderKinds := []string{"user", "thought", "file_change", agentproto.TurnItemKindAnsweredInput, "thought", "assistant"}

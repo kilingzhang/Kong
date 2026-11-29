@@ -390,34 +390,34 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 	}
 	maxLines := agentUserBubbleMaxLines(fontSize, lineHeight)
 	clampH := float32(maxLines) * fontSize * lineHeight
-	expanded := sv.disclosures.expandedUserMsgs[itemKey] || (item.ID != "" && sv.disclosures.expandedUserMsgs[item.ID])
+	expanded := sv.Disclosures.ExpandedUserMsgs[itemKey] || (item.ID != "" && sv.Disclosures.ExpandedUserMsgs[item.ID])
 	candidate := agentUserMessageMeasureCandidate(displayText)
-	measured := sv.disclosures.userMsgMeasured[itemKey] || (item.ID != "" && sv.disclosures.userMsgMeasured[item.ID])
-	overflow := sv.disclosures.userMsgOverflow[itemKey] || (item.ID != "" && sv.disclosures.userMsgOverflow[item.ID])
+	measured := sv.Disclosures.UserMsgMeasured[itemKey] || (item.ID != "" && sv.Disclosures.UserMsgMeasured[item.ID])
+	overflow := sv.Disclosures.UserMsgOverflow[itemKey] || (item.ID != "" && sv.Disclosures.UserMsgOverflow[item.ID])
 	clamp := candidate && !expanded && (!measured || overflow)
 
 	record := func(fullH float32) {
 		over := fullH > clampH+0.5
-		if sv.disclosures.userMsgMeasured == nil {
-			sv.disclosures.userMsgMeasured = make(map[string]bool)
+		if sv.Disclosures.UserMsgMeasured == nil {
+			sv.Disclosures.UserMsgMeasured = make(map[string]bool)
 		}
-		if sv.disclosures.userMsgOverflow == nil {
-			sv.disclosures.userMsgOverflow = make(map[string]bool)
+		if sv.Disclosures.UserMsgOverflow == nil {
+			sv.Disclosures.UserMsgOverflow = make(map[string]bool)
 		}
-		if !sv.disclosures.userMsgMeasured[itemKey] || sv.disclosures.userMsgOverflow[itemKey] != over {
-			sv.disclosures.userMsgMeasured[itemKey] = true
-			sv.disclosures.userMsgOverflow[itemKey] = over
+		if !sv.Disclosures.UserMsgMeasured[itemKey] || sv.Disclosures.UserMsgOverflow[itemKey] != over {
+			sv.Disclosures.UserMsgMeasured[itemKey] = true
+			sv.Disclosures.UserMsgOverflow[itemKey] = over
 			c.AnimationFrame()
 		}
 	}
 	toggle := func(exp bool) {
-		if sv.disclosures.expandedUserMsgs == nil {
-			sv.disclosures.expandedUserMsgs = make(map[string]bool)
+		if sv.Disclosures.ExpandedUserMsgs == nil {
+			sv.Disclosures.ExpandedUserMsgs = make(map[string]bool)
 		}
 		next := !exp
-		sv.disclosures.expandedUserMsgs[itemKey] = next
+		sv.Disclosures.ExpandedUserMsgs[itemKey] = next
 		if item.ID != "" && item.ID != itemKey {
-			delete(sv.disclosures.expandedUserMsgs, item.ID)
+			delete(sv.Disclosures.ExpandedUserMsgs, item.ID)
 		}
 	}
 

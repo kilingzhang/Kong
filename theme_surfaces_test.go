@@ -304,12 +304,12 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	a.applyAgentIndex(snap2)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Warm Clay"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Ready."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	actProj, ok1 := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
@@ -722,15 +722,15 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	// Active chat reading surface in Warm Clay Light Classic + >_ Read 1, edited 1 + Settled drawer expanded.
 	a.bindActivePaneToSession(sDone.ID)
 	sv := a.agent.ensureSessionView(sDone.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Review the Warm Clay typography scale, Classic surface contrast, and Settle drawer spacing."},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1800, ThoughtSummary: "Checked line height, user bubble width cap, and muted trace opacity.", ThoughtText: "Checked line height, user bubble width cap, and muted trace opacity."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 320, Command: "sed -n '1,40p' design_tokens.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "design_tokens.go"}}},
 		{ID: "fc1", TurnID: "t1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 240, Changes: []agentproto.FileChangeMeta{{Path: "design_tokens.go", Kind: "update", Additions: 4, Deletions: 2}}},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1150, Text: fmt.Sprintf("## Calibration Notes\n\n- Canvas `#FAF9F5` / `#191919` with subtle warm borders.\n- Draft & Active share one composer card and one bottom context strip.\n- `Settle` keeps completed work accessible in the footer drawer.\n")},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	tt.Frame()

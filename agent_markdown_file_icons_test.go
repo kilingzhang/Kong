@@ -106,8 +106,8 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 
 	now := time.Now()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now.Add(-11 * time.Hour).UnixMilli(),
 			Text: "帮我看一下 t3 code 如何在一个 session 切换 agent 的 和我们的 区别 看看差异 我们实现有问题"},
 		{ID: "c-1", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", DurationMs: 32000, Command: "rg ProviderSwitchService internal/agentsvc"},
@@ -126,9 +126,9 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 		},
 		{ID: "a-2", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md2},
 	}
-	sv.disclosures.turnDurationMs["t-1"] = 60000
-	sv.disclosures.turnCompletedAtMs["t-1"] = now.Add(-11 * time.Hour).UnixMilli()
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["t-1"] = 60000
+	sv.Disclosures.TurnCompletedAtMs["t-1"] = now.Add(-11 * time.Hour).UnixMilli()
+	sv.ContentSeq++
 
 	tt := ui.NewTesterWith(a.view, 936, 2520, ui.TesterOptions{Dark: false, Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetScale(2)

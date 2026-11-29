@@ -78,8 +78,8 @@ func TestTranslationBilingualInterleavedTimeline(t *testing.T) {
 	a.prefs.Translation.LearningExpanded = false
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 
 	enReply := strings.TrimSpace(`
@@ -109,7 +109,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 
 	commItem := &agentRenderItem{
 		ID:        "comm-bi-1",
-		uiKey:     "comm-bi-1",
+		UIKey:     "comm-bi-1",
 		TurnID:    "t-bi-1",
 		Kind:      "commentary",
 		Text:      "Checking the starter state machine first.",
@@ -126,7 +126,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 	}
 	asstItem := &agentRenderItem{
 		ID:        "asst-bi-1",
-		uiKey:     "asst-bi-1",
+		UIKey:     "asst-bi-1",
 		TurnID:    "t-bi-1",
 		Kind:      "assistant",
 		Phase:     "final_answer",
@@ -150,10 +150,10 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{commItem, asstItem}
-	sv.indexRenderItem(commItem)
-	sv.indexRenderItem(asstItem)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{commItem, asstItem}
+	sv.IndexRenderItem(commItem)
+	sv.IndexRenderItem(asstItem)
+	sv.ContentSeq++
 
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
@@ -226,10 +226,10 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
+	sv.Status = "idle"
 	item := &agentRenderItem{
 		ID:        "a-speak-1",
-		uiKey:     "a-speak-1",
+		UIKey:     "a-speak-1",
 		TurnID:    "t-speak-1",
 		Kind:      "assistant",
 		Phase:     "final_answer",
@@ -237,9 +237,9 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 		Status:    "completed",
 		Text:      "Short answer: yes, it is a fixed priority list, not a general problem solver.",
 	}
-	sv.items = []*agentRenderItem{item}
-	sv.indexRenderItem(item)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{item}
+	sv.IndexRenderItem(item)
+	sv.ContentSeq++
 	tt.Frame()
 
 	var bounds ui.Rect

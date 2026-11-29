@@ -77,8 +77,8 @@ func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentproto.Goal
 }
 
 func (a *app) effectiveSessionGoal(sv *agentSessionView, sess agentproto.Session) *agentproto.GoalState {
-	if sv != nil && sv.goal != nil {
-		return sv.goal
+	if sv != nil && sv.Goal != nil {
+		return sv.Goal
 	}
 	return sess.Schedulers.Goal
 }
@@ -162,18 +162,18 @@ func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentproto.GoalSt
 		// Allow a small clock/ordering skew while rejecting completion events from older Goals.
 		return ev.CreatedAtMs >= goal.CreatedAt*1000-5000
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if it != nil && it.Kind == "scheduler_event" && it.SchedulerEvent != nil &&
 			strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_completed") &&
 			matchesGoalWindow(it.SchedulerEvent) {
 			return it, it.SchedulerEvent
 		}
 	}
-	for i := len(sv.schedUI.schedulerEvents) - 1; i >= 0; i-- {
-		if strings.EqualFold(strings.TrimSpace(sv.schedUI.schedulerEvents[i].EventKind), "goal_completed") &&
-			matchesGoalWindow(&sv.schedUI.schedulerEvents[i]) {
-			ev := sv.schedUI.schedulerEvents[i]
+	for i := len(sv.Sched.SchedulerEvents) - 1; i >= 0; i-- {
+		if strings.EqualFold(strings.TrimSpace(sv.Sched.SchedulerEvents[i].EventKind), "goal_completed") &&
+			matchesGoalWindow(&sv.Sched.SchedulerEvents[i]) {
+			ev := sv.Sched.SchedulerEvents[i]
 			return nil, &ev
 		}
 	}
@@ -187,7 +187,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return
 	}
-	working := sess.HasActiveWork() || (sv != nil && (sv.status == "running" || sv.activeTurnID != ""))
+	working := sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != ""))
 	presentation := a.agentGoalPresentationAt(tx, goal, working, c.Now())
 	if presentation.objective == "" {
 		return
@@ -213,7 +213,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 		}
 	}
 	compExpandKey := "session-goal-completion-" + sess.ID
-	compExpanded := !shortKB && sv != nil && sv.disclosures.expandedTools != nil && sv.disclosures.expandedTools[compExpandKey]
+	compExpanded := !shortKB && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[compExpandKey]
 
 	btnHeight := float32(22)
 	if kit.UsesTouchControls(c) {
@@ -284,7 +284,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 			// pasted spec never crowds the viewport while sticky at the bottom.
 			longObjective := strings.ContainsAny(presentation.objective, "\r\n") || utf8.RuneCountInString(presentation.objective) > 96
 			objExpandKey := "session-goal-objective-" + sess.ID
-			objExpanded := !shortKB && longObjective && sv != nil && sv.disclosures.expandedTools != nil && sv.disclosures.expandedTools[objExpandKey]
+			objExpanded := !shortKB && longObjective && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[objExpandKey]
 			objFontSize := max(13.5, a.contentFontSize())
 			if !longObjective {
 				ui.Text(c, presentation.objective).
@@ -312,10 +312,10 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 					if sv == nil {
 						return
 					}
-					if sv.disclosures.expandedTools == nil {
-						sv.disclosures.expandedTools = make(map[string]bool)
+					if sv.Disclosures.ExpandedTools == nil {
+						sv.Disclosures.ExpandedTools = make(map[string]bool)
 					}
-					sv.disclosures.expandedTools[objExpandKey] = !objExpanded
+					sv.Disclosures.ExpandedTools[objExpandKey] = !objExpanded
 					a.invalidateAllWindows()
 				})
 				if objExpanded {
@@ -447,10 +447,10 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 			if sv == nil {
 				return
 			}
-			if sv.disclosures.expandedTools == nil {
-				sv.disclosures.expandedTools = make(map[string]bool)
+			if sv.Disclosures.ExpandedTools == nil {
+				sv.Disclosures.ExpandedTools = make(map[string]bool)
 			}
-			sv.disclosures.expandedTools[comp.expandKey] = !comp.expanded
+			sv.Disclosures.ExpandedTools[comp.expandKey] = !comp.expanded
 			a.invalidateAllWindows()
 		})
 		if comp.expanded {
@@ -478,20 +478,20 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 
 func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
 	var prev *agentproto.GoalState
-	if sv != nil && sv.goal != nil {
-		prev = sv.goal.Clone()
-		cp := sv.goal.Clone()
+	if sv != nil && sv.Goal != nil {
+		prev = sv.Goal.Clone()
+		cp := sv.Goal.Clone()
 		cp.Status = "paused"
-		sv.goal = cp
-		sv.contentSeq++
+		sv.Goal = cp
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
 		a.agentGoalPause(sessionID, "user_paused", func(_ AgentGoalActionResult, err error) {
 			if err != nil {
 				if sv != nil {
-					sv.goal = prev
-					sv.contentSeq++
+					sv.Goal = prev
+					sv.ContentSeq++
 					a.invalidateAllWindows()
 				}
 				a.shell().QueueToast("error", err.Error(), "")
@@ -502,20 +502,20 @@ func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
 
 func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSessionView) {
 	var prev *agentproto.GoalState
-	if sv != nil && sv.goal != nil {
-		prev = sv.goal.Clone()
-		cp := sv.goal.Clone()
+	if sv != nil && sv.Goal != nil {
+		prev = sv.Goal.Clone()
+		cp := sv.Goal.Clone()
 		cp.Status = "active"
-		sv.goal = cp
-		sv.contentSeq++
+		sv.Goal = cp
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
 		a.agentGoalResume(sessionID, 0, 0, 0, true, func(_ AgentGoalActionResult, err error) {
 			if err != nil {
 				if sv != nil {
-					sv.goal = prev
-					sv.contentSeq++
+					sv.Goal = prev
+					sv.ContentSeq++
 					a.invalidateAllWindows()
 				}
 				a.shell().QueueToast("error", err.Error(), "")
@@ -531,17 +531,17 @@ func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSession
 func (a *app) triggerAgentGoalClear(blockID, sessionID string, sv *agentSessionView) {
 	var prev *agentproto.GoalState
 	if sv != nil {
-		prev = sv.goal.Clone()
-		sv.goal = nil
-		sv.contentSeq++
+		prev = sv.Goal.Clone()
+		sv.Goal = nil
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
 		a.agentGoalClear(sessionID, func(_ AgentGoalActionResult, err error) {
 			if err != nil {
 				if sv != nil {
-					sv.goal = prev
-					sv.contentSeq++
+					sv.Goal = prev
+					sv.ContentSeq++
 					a.invalidateAllWindows()
 				}
 				a.shell().QueueToast("error", err.Error(), "")
@@ -585,21 +585,21 @@ func (a *app) finishAgentGoalCommand(sessionID, prompt string, sv *agentSessionV
 	if sv == nil {
 		return
 	}
-	sv.activeTurnID = ""
-	sv.status = "idle"
-	sv.interrupted = false
+	sv.ActiveTurnID = ""
+	sv.Status = "idle"
+	sv.Interrupted = false
 	a.setAgentSessionStatus(sessionID, "idle", "")
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	command := agentproto.ParseGoalCommand(prompt, false)
 	if command != nil {
 		tx := a.msg()
 		switch command.Type {
 		case agentproto.GoalCommandShow:
-			if sv.goal == nil {
+			if sv.Goal == nil {
 				a.shell().QueueToast("info", tx.AgentGoalNone(), "")
 			} else {
-				presentation := a.agentGoalPresentation(tx, sv.goal, false)
+				presentation := a.agentGoalPresentation(tx, sv.Goal, false)
 				summary := presentation.title
 				if presentation.objective != "" {
 					summary += ": " + presentation.objective
@@ -607,7 +607,7 @@ func (a *app) finishAgentGoalCommand(sessionID, prompt string, sv *agentSessionV
 				a.shell().QueueToast("info", summary, "")
 			}
 		case agentproto.GoalCommandClear:
-			if sv.goal == nil {
+			if sv.Goal == nil {
 				a.shell().QueueToast("info", tx.AgentGoalNone(), "")
 			}
 		}
@@ -627,11 +627,11 @@ func (a *app) finishAgentGoalCommandNotice(sessionID, notice string, sv *agentSe
 	if sv == nil {
 		return
 	}
-	sv.activeTurnID = ""
-	sv.status = "idle"
-	sv.interrupted = false
+	sv.ActiveTurnID = ""
+	sv.Status = "idle"
+	sv.Interrupted = false
 	a.setAgentSessionStatus(sessionID, "idle", "")
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.shell().QueueToast("info", notice, "")
 	a.invalidateAllWindows()
 }

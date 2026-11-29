@@ -69,7 +69,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 
 	// Mark the active session running and put a draft in the composer.
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "running"
+	sv.Status = "running"
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
 			a.agent.index.Sessions[i].Status = "running"

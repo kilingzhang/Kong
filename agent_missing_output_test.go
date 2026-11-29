@@ -36,14 +36,14 @@ func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.disclosures.turnDurationMs = map[string]int64{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs = map[string]int64{
 		"turn-1": 191_000,
 		"turn-2": 12_000,
 	}
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Align spacing"},
 		{ID: "th1", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Checking layout spacing"},
 		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", DurationMs: 191_000},
@@ -55,10 +55,10 @@ func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *
 		{ID: "ans2", TurnID: "turn-2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Second answer stays visible outside Worked for."},
 		{ID: "th2-empty", TurnID: "turn-2", Kind: "thought", Completed: true, Status: "completed"},
 	}
-	for _, it := range sv.items {
-		sv.itemByID[it.ID] = it
+	for _, it := range sv.Items {
+		sv.ItemByID[it.ID] = it
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	for _, want := range []string{
@@ -102,17 +102,17 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.disclosures.turnDurationMs = map[string]int64{
+	sv.Hydration.Hydrated = true
+	sv.Disclosures.TurnDurationMs = map[string]int64{
 		"turn-std": 5_000,
 		"turn-ds":  191_000,
 	}
 
 	// While activeTurnID == "turn-ds", the turn is still running so interim commentary
 	// remains part of the active trace rather than a settled final answer.
-	sv.status = "running"
-	sv.activeTurnID = "turn-ds"
-	sv.items = []*agentRenderItem{
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-ds"
+	sv.Items = []*agentRenderItem{
 		// Earlier standard turn that DOES emit final_answer: interim commentary must stay collapsed.
 		{ID: "u-std", TurnID: "turn-std", Kind: "user", Completed: true, Status: "completed", Text: "检查上一轮"},
 		{ID: "th-std", TurnID: "turn-std", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "分析中"},
@@ -126,23 +126,23 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 		{ID: "fc-ds", TurnID: "turn-ds", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 71_000, Changes: []agentproto.FileChangeMeta{{Path: "list.go", Kind: "update"}}},
 		{ID: "cm-ds", TurnID: "turn-ds", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "已按设计统一列表间距与溢出截断逻辑。"},
 	}
-	for _, it := range sv.items {
-		sv.itemByID[it.ID] = it
+	for _, it := range sv.Items {
+		sv.ItemByID[it.ID] = it
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
-	activeSegs := groupAgentTurnSegments(sv.items, sv.activeTurnID)
+	activeSegs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	for _, seg := range activeSegs {
-		if seg.turnID == "turn-ds" && seg.answerItem != nil {
+		if seg.TurnID == "turn-ds" && seg.AnswerItem != nil {
 			t.Fatalf("did not expect commentary promotion while turn-ds is still active")
 		}
 	}
 
 	// Settle turn-ds without any final_answer item.
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.ContentSeq++
 	tt.Frame()
 
 	if tt.HasText("中间进度说明不应外露") {
@@ -241,8 +241,8 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 		t.Fatalf("expected backfilled final answer text; texts=%v", tt.Texts())
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	if len(sv.items) != 4 || sv.items[1].ID != "th-bf" || sv.items[2].ID != "cmd-bf" || sv.items[3].ID != "ans-bf" {
-		t.Fatalf("unexpected chronological item order after backfill: %+v", sv.items)
+	if len(sv.Items) != 4 || sv.Items[1].ID != "th-bf" || sv.Items[2].ID != "cmd-bf" || sv.Items[3].ID != "ans-bf" {
+		t.Fatalf("unexpected chronological item order after backfill: %+v", sv.Items)
 	}
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames at rest")

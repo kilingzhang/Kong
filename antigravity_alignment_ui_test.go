@@ -1,8 +1,8 @@
 package main
 
 import (
-	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/agentproto"
+	companionui "kong/internal/ui/chat/companion"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"slices"
 	"testing"
@@ -129,9 +129,9 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	// 5. Context ring popover shows manual Compact button when Antigravity advertises /compact,
 	// hides it when /compact is not advertised, and omits auto-managed filler text.
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	winSize := int64(200000)
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:         42000,
 		InputTokens:         42000,
 		LastTurnTotalTokens: 42000,
@@ -139,14 +139,14 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		ModelContextWindow:  &winSize,
 	}
 	pv.reqDeck.contextPopoverOpen = true
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
 		t.Fatalf("expected manual Compact button when Antigravity advertises /compact, texts=%v", tt.Texts())
 	}
 	stNoCompact.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
 	a.applyAntigravityStatus(localServerID, stNoCompact)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
 		t.Fatalf("expected manual Compact button to be hidden when Antigravity omits /compact, texts=%v", tt.Texts())
@@ -161,11 +161,11 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	pv.reqDeck.contextPopoverOpen = false
 
 	// 6. Checklist plan and approval security warning render cleanly.
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Plan the work"},
 		{ID: "t1-plan", TurnID: "t1", Kind: "plan", Source: "checklist", Completed: true, Status: "completed", Text: "- [x] Audit code\n- [-] Apply patch"},
 	}
-	sv.pendingRequests = []agentproto.PendingRequest{{
+	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:                  "req-warn-1",
 		SessionID:           sess.ID,
 		TurnID:              "t1",
@@ -174,12 +174,12 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		AllowSessionScope:   true,
 		SessionScopeWarning: "Allows shell commands without prompting for this thread.",
 	}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), "Allows shell commands without prompting for this thread.") {
 		t.Fatalf("expected approval security warning row to render, texts=%v", tt.Texts())
 	}
-	if label := agentToolStepLabel(tx, h.repoDir, sv.items[1]); label != "Tasks 1/2 · Apply patch" {
+	if label := agentToolStepLabel(tx, h.repoDir, sv.Items[1]); label != "Tasks 1/2 · Apply patch" {
 		t.Fatalf("expected T3-aligned checklist label %q, got %q", "Tasks 1/2 · Apply patch", label)
 	}
 
@@ -221,7 +221,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 			Text:   "- [-] Running step",
 		},
 	})
-	planItem := sv.itemByID["t2-plan"]
+	planItem := sv.ItemByID["t2-plan"]
 	if planItem == nil || !planItem.Completed || planItem.Status != "completed" || planItem.Source != "checklist" {
 		t.Fatalf("expected checklist turn_plan_updated to settle immediately, got %+v", planItem)
 	}
@@ -254,7 +254,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		planItem,
 		{ID: "c2", TurnID: "t2", Kind: "command", Completed: true, Status: "completed", Command: "ls"},
 	})
-	if len(groups) != 3 || len(groups[1].items) != 1 || groups[1].items[0] != planItem || groups[1].running {
+	if len(groups) != 3 || len(groups[1].Items) != 1 || groups[1].Items[0] != planItem || groups[1].Running {
 		t.Fatalf("expected checklist plan to split into its own non-running group, got %+v", groups)
 	}
 	proposed := &agentRenderItem{

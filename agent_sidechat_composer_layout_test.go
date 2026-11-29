@@ -53,7 +53,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
 	ctxWindow := int64(100000)
 	sv := a.agent.ensureSessionView(side.ID)
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens: 4000, LastTurnTotalTokens: 4000, ModelContextWindow: &ctxWindow,
 	}
 

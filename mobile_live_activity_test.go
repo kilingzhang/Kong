@@ -102,7 +102,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 	// 3. Approval needed on sess2 preempts running sess1 (highest priority).
 	sv2 := a.agent.ensureSessionView(sess2.ID)
-	sv2.pendingRequests = []agentproto.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
+	sv2.PendingRequests = []agentproto.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
 	a.mobileRuntime().SyncLiveActivity()
 
 	fake.mu.Lock()
@@ -125,7 +125,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 
 	// 4. Clearing active work & approvals transitions cleanly to completed then idle -> End().
-	sv2.pendingRequests = nil
+	sv2.PendingRequests = nil
 	for i := range snap.Sessions {
 		snap.Sessions[i].Status = "idle"
 	}

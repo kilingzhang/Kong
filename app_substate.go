@@ -5,23 +5,23 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/cloudmesh"
 	mobileclient "kong/internal/client/mobile"
-	devicesui "kong/internal/ui/devices"
 	approvalsui "kong/internal/ui/chat/approvals"
-	"kong/internal/ui/chat/gitpanel"
 	companionui "kong/internal/ui/chat/companion"
+	"kong/internal/ui/chat/gitpanel"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
 	sidebarui "kong/internal/ui/chat/sidebar"
-	orchestratorui "kong/internal/ui/orchestrator"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
 	worktreeui "kong/internal/ui/chat/worktree"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/ui/remotedesktop"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -100,34 +100,34 @@ type appWorkspacePaneMaps struct {
 }
 
 type appFeatureSubsystems struct {
-	themes             settingsui.ThemeCache
-	shortcuts          *shortcutsui.Controller
-	extUI              *extensionsui.Controller
-	extDispatchMain    func(func())
-	selectionActions   chatSelectionActionRegistry
-	simDevices         *simdevices.Controller
-	translation        *translationui.Controller
-	voice              *voiceui.Controller
-	devices            *devicesui.Controller
-	wireInspector      *wireinspector.Controller
-	approvals          *approvalsui.Controller
-	orchestrator       *orchestratorui.Controller
-	toolCards          *toolcards.Controller
-	worktree           *worktreeui.Controller
-	companion          *companionui.Controller
-	threadDetails      *threaddetails.Controller
-	gitPanel           *gitpanel.Controller
-	markdown           *markdownui.Controller
-	media              *mediaui.Controller
-	remoteDesktop      *remotedesktop.Controller
-	cloudMesh  *cloudmesh.Controller
-	mobile     *mobileclient.Controller
-	outbox     *outboxui.Controller
-	qrScanner  mobileQRScannerState
-	pendingOpenURL     string
-	shell              *shellui.Controller
-	sidebar            *sidebarui.Controller
-	launchOpts         LaunchOptions
+	themes           settingsui.ThemeCache
+	shortcuts        *shortcutsui.Controller
+	extUI            *extensionsui.Controller
+	extDispatchMain  func(func())
+	selectionActions chatSelectionActionRegistry
+	simDevices       *simdevices.Controller
+	translation      *translationui.Controller
+	voice            *voiceui.Controller
+	devices          *devicesui.Controller
+	wireInspector    *wireinspector.Controller
+	approvals        *approvalsui.Controller
+	orchestrator     *orchestratorui.Controller
+	toolCards        *toolcards.Controller
+	worktree         *worktreeui.Controller
+	companion        *companionui.Controller
+	threadDetails    *threaddetails.Controller
+	gitPanel         *gitpanel.Controller
+	markdown         *markdownui.Controller
+	media            *mediaui.Controller
+	remoteDesktop    *remotedesktop.Controller
+	cloudMesh        *cloudmesh.Controller
+	mobile           *mobileclient.Controller
+	outbox           *outboxui.Controller
+	qrScanner        mobileQRScannerState
+	pendingOpenURL   string
+	shell            *shellui.Controller
+	sidebar          *sidebarui.Controller
+	launchOpts       LaunchOptions
 }
 
 type agentTones = kit.AgentTones

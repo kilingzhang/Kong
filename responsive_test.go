@@ -182,17 +182,17 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	a.switchBlockSession(blk, sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run tests"},
 		{ID: "c1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", Output: "ok   orbitkit\nline 2\nline 3"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Completed: true, Status: "completed", Text: "All tests passed."},
 	}
-	sv.disclosures.expandedThoughts["t1"] = true
-	sv.disclosures.expandedTools["c1"] = true
-	sv.latestTurnID = "t1"
-	sv.promptSuggestion = &agentproto.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
-	sv.contentSeq++
+	sv.Disclosures.ExpandedThoughts["t1"] = true
+	sv.Disclosures.ExpandedTools["c1"] = true
+	sv.LatestTurnID = "t1"
+	sv.PromptSuggestion = &agentproto.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
+	sv.ContentSeq++
 	tx := a.msg()
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -359,7 +359,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.applyAgentIndex(snapshot)
 	sv := a.agent.ensureSessionView(sess.ID)
 	ctxWin := int64(128000)
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:           48200,
 		InputTokens:           41000,
 		CachedInputTokens:     22000,

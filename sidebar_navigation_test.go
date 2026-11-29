@@ -1,13 +1,13 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image/color"
 	"image/png"
 	"kong/internal/agentproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"math"
 	"os"
 	"path/filepath"
@@ -80,8 +80,8 @@ func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
 
 	// Hydrate message items on s2 to verify message content matching in sidebar search.
 	sv2 := a.agent.ensureSessionView(s2.ID)
-	sv2.hydration.hydrated = true
-	sv2.items = append(sv2.items, &agentRenderItem{
+	sv2.Hydration.Hydrated = true
+	sv2.Items = append(sv2.Items, &agentRenderItem{
 		ID:   "msg-hydrated-1",
 		Kind: "assistant",
 		Text: "Fractional LexRankOrdering key persists cleanly.",

@@ -18,8 +18,8 @@ func (a *app) agentStartTurnWithOptions(sessionID, blockID, prompt, model, effor
 	var skills []agentproto.SkillInput
 	var mentions []agentproto.MentionInput
 	if pv := a.agent.panes[blockID]; pv != nil {
-		media = cloneAgentMedia(pv.media)
-		skills = cloneAgentSkills(pv.selectedSkills)
+		media = agentchat.CloneMedia(pv.media)
+		skills = agentchat.CloneSkills(pv.selectedSkills)
 		mentions = agentchat.PruneMentions(prompt, pv.mentions)
 	}
 	a.agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions)

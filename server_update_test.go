@@ -40,8 +40,8 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 		},
 	}
 	svRemote := a.agent.ensureSessionView(remoteS1)
-	svRemote.status = "running"
-	svRemote.activeTurnID = "turn-remote"
+	svRemote.Status = "running"
+	svRemote.ActiveTurnID = "turn-remote"
 
 	// Bootstrap arrives while 1 local session is still running.
 	a.acceptServerStatus(kongproto.ServerStatus{

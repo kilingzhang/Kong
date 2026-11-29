@@ -16,14 +16,14 @@ import (
 
 func TestMobileContentTouchSelection(t *testing.T) {
 	a, _, proj, _, blk, sv := newMobileAdaptiveTestApp(t, false)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Summarize the mobile selection flow."},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha paragraph introduces touch selection on mobile.\n\nBeta paragraph continues with cross-paragraph range expansion.",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
@@ -211,7 +211,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 
 	a, _, proj, _, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "帮我检查移动端内容区的滑动选区体验。"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
@@ -224,7 +224,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 				"第五段：底部的补充说明文字，用于确认长内容跨屏滑动选择同样顺畅。",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})

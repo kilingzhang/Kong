@@ -69,17 +69,17 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	// The origin line stays pinned above the transcript while the inherited
 	// history opens scrolled to the bottom.
 	sv := a.agent.ensureSessionView(forked.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	for i := 1; i <= 12; i++ {
 		tid := fmt.Sprintf("fork-turn-%d", i)
-		sv.items = append(sv.items,
+		sv.Items = append(sv.Items,
 			&agentRenderItem{ID: fmt.Sprintf("fork-u-%d", i), TurnID: tid, Kind: "user",
 				Text: fmt.Sprintf("Inherited question %d", i), Status: "completed", Completed: true},
 			&agentRenderItem{ID: fmt.Sprintf("fork-a-%d", i), TurnID: tid, Kind: "assistant",
 				Text: fmt.Sprintf("Inherited answer %d", i), Status: "completed", Completed: true},
 		)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if pv := a.agent.ensurePaneView(blkID); pv == nil || pv.scroll.Y <= 0 {
 		t.Fatalf("expected inherited history to open scrolled to the bottom")

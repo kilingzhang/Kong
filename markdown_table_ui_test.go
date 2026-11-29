@@ -19,7 +19,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 
 	// 1. Mobile portrait (iPhone 16 Pro: 393x852, @3x) Dark & Light.
 	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{
 			ID:        "tbl-1",
 			TurnID:    "t-tbl",
@@ -30,7 +30,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 			Text:      sampleMD,
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0
@@ -84,7 +84,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 
 	// 2. Desktop (1080x760) Dark.
 	aDesk, _, _, _, blkDesk, svDesk := newMobileAdaptiveTestApp(t, true)
-	svDesk.items = []*agentRenderItem{
+	svDesk.Items = []*agentRenderItem{
 		{
 			ID:        "tbl-desk-1",
 			TurnID:    "t-tbl",
@@ -95,7 +95,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 			Text:      sampleMD,
 		},
 	}
-	svDesk.contentSeq++
+	svDesk.ContentSeq++
 	pvDesk := aDesk.agent.ensurePaneView(blkDesk.ID)
 	pvDesk.creating.pinnedBottom = false
 	pvDesk.scroll.Y = 0

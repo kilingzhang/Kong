@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
+	"kong/internal/client/agentchat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 		End:           citpkg.RuneLen("quoted answer from the earlier reply"),
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a0", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "quoted answer from the earlier reply"},
@@ -49,7 +50,7 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 		{ID: "a2", TurnID: "t2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Here is the follow-up.\n\n" + citpkg.Serialize(citation) + "\n\nDone."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	if !hasAccessContaining(tt, "quoted answer from the earlier reply") {
@@ -116,8 +117,8 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	expanded := citpkg.ExpandForProvider(original)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{{
-		ID: "u1", Kind: "user", Text: original, Completed: true, Status: "completed", optimistic: true,
+	sv.Items = []*agentRenderItem{{
+		ID: "u1", Kind: "user", Text: original, Completed: true, Status: "completed", Optimistic: true,
 	}}
 	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
@@ -130,7 +131,7 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	})
 
 	var got string
-	for _, item := range sv.items {
+	for _, item := range sv.Items {
 		if item != nil && item.ID == "u1" && item.Kind == "user" {
 			got = item.Text
 			break
@@ -164,16 +165,16 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 			sv := a.agent.ensureSessionView(sessionID)
 			pending := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
 			pending.TurnID, pending.Phase = turnID, delivery.phase
-			sv.items = append(sv.items, pending)
-			sv.indexRenderItem(pending)
-			originalKey := agentItemKey(pending)
+			sv.Items = append(sv.Items, pending)
+			sv.IndexRenderItem(pending)
+			originalKey := agentchat.ItemKey(pending)
 			item := agentproto.TurnItem{ID: "confirmed-user", Kind: "user", Phase: delivery.phase, Text: wire}
 
 			checkEcho := func(event string) {
 				t.Helper()
-				if len(sv.items) != 1 || sv.items[0] != pending || pending.Text != prompt ||
-					pending.optimistic || pending.ID != item.ID || agentItemKey(pending) != originalKey {
-					t.Fatalf("%s: expected one confirmed citation on the original row, got %d items and %+v", event, len(sv.items), pending)
+				if len(sv.Items) != 1 || sv.Items[0] != pending || pending.Text != prompt ||
+					pending.Optimistic || pending.ID != item.ID || agentchat.ItemKey(pending) != originalKey {
+					t.Fatalf("%s: expected one confirmed citation on the original row, got %d items and %+v", event, len(sv.Items), pending)
 				}
 			}
 			for _, event := range delivery.itemEvents {
@@ -234,12 +235,12 @@ func TestAgentSentCitationCard(t *testing.T) {
 		Suffix:        suffix,
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "First question"},
 		{ID: "source", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: prefix + quote + suffix},
 		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "Follow-up " + citpkg.Serialize(citation) + " Additional request"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	before, okBefore := findAccessContaining(tt, "Follow-up")
@@ -296,8 +297,8 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	const turnID = "turn-1"
 	sv := a.agent.ensureSessionView(sess.ID)
 	item := &agentRenderItem{ID: "user-1", TurnID: turnID, Kind: "user", Text: wire, Status: "completed", Completed: true}
-	sv.items = []*agentRenderItem{item}
-	sv.indexRenderItem(item)
+	sv.Items = []*agentRenderItem{item}
+	sv.IndexRenderItem(item)
 
 	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
@@ -307,7 +308,7 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 		}},
 	})
 
-	got := sv.items[0].Text
+	got := sv.Items[0].Text
 	if strings.Contains(got, "<assistant_citations>") || !strings.Contains(got, citpkg.HrefPrefix) {
 		t.Fatalf("hydrate kept the provider prompt instead of restoring the citation link: %q", got)
 	}
@@ -336,7 +337,7 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 	})
 
 	var got string
-	for _, item := range sv.items {
+	for _, item := range sv.Items {
 		if item.ID == "queued-1" {
 			got = item.Text
 			break

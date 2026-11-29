@@ -260,7 +260,10 @@ func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T
 		a.subsystems.devices.ConfirmModal.ConfirmAction = func() { calls++ }
 	}
 	show()
-	tt := testpreview.NewTester(t, func(c *ui.Context) { ui.Column(c).Fill(); a.subsystems.devices.RenderConfirmation(c, kit.Colors(false)) }, 680, 560)
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill()
+		a.subsystems.devices.RenderConfirmation(c, kit.Colors(false))
+	}, 680, 560)
 	tt.Key(0, ui.KeyEnter)
 	if a.subsystems.devices.ConfirmModal.ConfirmOpen || calls != 0 {
 		t.Fatal("Return must cancel without stopping server")

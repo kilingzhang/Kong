@@ -567,9 +567,9 @@ func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
 	}
 	for sid := range a.agent.attached {
 		sv := a.agent.ensureSessionView(sid)
-		sv.hydration.needsHydrate = true
-		sv.hydration.attachSeq++
-		if !sv.hydration.attachInFlight {
+		sv.Hydration.NeedsHydrate = true
+		sv.Hydration.AttachSeq++
+		if !sv.Hydration.AttachInFlight {
 			a.agentAttachSession(sid, true)
 		}
 	}

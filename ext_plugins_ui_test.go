@@ -897,9 +897,9 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
 		{
 			ID:        "u-1",
 			TurnID:    "turn-1",
@@ -939,7 +939,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 			StartedAtMs:    nowMs - 1000,
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	maybeSaveUISnapshot(t, tt, "timeline-artideck-artifact-and-event-cards")
 
@@ -1104,13 +1104,13 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.bindActivePaneToSession(sess.ID)
 			a.enterPhoneThreadView()
 			sv := a.agent.ensureSessionView(sess.ID)
-			sv.hydration.hydrated, sv.status = true, "idle"
+			sv.Hydration.Hydrated, sv.Status = true, "idle"
 			const legacyURL = "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX"
-			sv.items = []*agentRenderItem{
+			sv.Items = []*agentRenderItem{
 				{ID: "u", TurnID: "turn", Kind: "user", Text: "Open this review", Completed: true},
 				{ID: "a", TurnID: "turn", Kind: "assistant", Text: legacyURL, Completed: true},
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.SetWindowHidden(true)
 			tt.Frame()
 			for _, page := range a.subsystems.extUI.InlineArtideck.Previews {

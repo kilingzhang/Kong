@@ -1001,18 +1001,18 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	// then switch the same pane to gpu-box and verify codeLinkCache isolates by serverID.
 	a.bindActivePaneToSession(qSessA)
 	svA := a.agent.ensureSessionView(qSessA)
-	svA.hydration.hydrated = true
-	svA.items = []*agentRenderItem{
+	svA.Hydration.Hydrated = true
+	svA.Items = []*agentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "See `" + docRel + ":1`"},
 	}
-	svA.contentSeq++
+	svA.ContentSeq++
 	tt.Frame()
 
 	a.bindActivePaneToSession(qSessB)
 	svB := a.agent.ensureSessionView(qSessB)
-	svB.hydration.hydrated = true
-	svB.items = []*agentRenderItem{
+	svB.Hydration.Hydrated = true
+	svB.Items = []*agentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "出一份文档"},
 		{
 			ID:        "a-b",
@@ -1024,7 +1024,7 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 			Text:      "文档已写好：\n\n`" + docRel + ":1`\n\n模板：`web-service/web-service-rs-example`，版本：`v0.6.0`。\n",
 		},
 	}
-	svB.contentSeq++
+	svB.ContentSeq++
 	tt.Frame()
 
 	// Non-existent remote inline code tokens stay plain text (not clickable links).

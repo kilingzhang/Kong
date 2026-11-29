@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -247,25 +248,25 @@ func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
 	}
 	a.applyAgentHydrateResultWithOptions(hyd, false, true)
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.turnCache.cachedServerInstanceID = cachedInst
+	sv.TurnCache.CachedServerInstanceID = cachedInst
 	if sameEpoch && cached.LastSeq > 0 {
-		sv.hydration.needsHydrate = false
+		sv.Hydration.NeedsHydrate = false
 	} else {
 		// Cached turns render immediately while attach runs with known_turns so
 		// the server skips all unchanged settled turns.
-		sv.hydration.needsHydrate = true
+		sv.Hydration.NeedsHydrate = true
 	}
 	if len(repairTurns) > 0 {
 		// A transient overlay (for example an in-flight translation) cannot
 		// resume from disk. Re-fetch those turns instead of letting known-turn
 		// fingerprints trim them away and strand the stale state forever.
-		if sv.hydration.repairTurns == nil {
-			sv.hydration.repairTurns = make(map[string]bool, len(repairTurns))
+		if sv.Hydration.RepairTurns == nil {
+			sv.Hydration.RepairTurns = make(map[string]bool, len(repairTurns))
 		}
 		for turnID := range repairTurns {
-			sv.hydration.repairTurns[turnID] = true
+			sv.Hydration.RepairTurns[turnID] = true
 		}
-		sv.hydration.needsHydrate = true
+		sv.Hydration.NeedsHydrate = true
 	}
 	return true
 }
@@ -355,7 +356,7 @@ func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
 		return
 	}
 	sv := a.agent.sessions[sessionID]
-	if sv == nil || !sv.hydration.hydrated || len(sv.items) == 0 {
+	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 {
 		return
 	}
 	sess, ok := a.agentFindSession(sessionID)
@@ -366,14 +367,14 @@ func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
 	if len(hyd.Turns) == 0 {
 		return
 	}
-	sv.cacheDirty = false
+	sv.CacheDirty = false
 	ownerSID, _ := splitServerEntityID(sessionID)
 	inst := a.currentServerInstanceIDFor(ownerSID)
 	entry := clientcache.CachedSessionHydrate{
 		SessionID:   sessionID,
 		ServerID:    ownerSID,
 		InstanceID:  inst,
-		LastSeq:     sv.lastSeq,
+		LastSeq:     sv.LastSeq,
 		UpdatedAtMs: time.Now().UnixMilli(),
 		Hydrate:     hyd,
 	}
@@ -401,18 +402,18 @@ func (a *app) deleteSessionFromClientCache(sessionID string) {
 func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Session) agentproto.HydrateResult {
 	var turns []agentproto.HydrateTurn
 	byTurn := make(map[string]int)
-	for _, ri := range sv.items {
-		if ri == nil || ri.optimistic || strings.TrimSpace(ri.TurnID) == "" {
+	for _, ri := range sv.Items {
+		if ri == nil || ri.Optimistic || strings.TrimSpace(ri.TurnID) == "" {
 			continue
 		}
 		idx, ok := byTurn[ri.TurnID]
 		if !ok {
 			status := ""
-			if sv.turnStatus != nil {
-				status = sv.turnStatus[ri.TurnID]
+			if sv.TurnStatus != nil {
+				status = sv.TurnStatus[ri.TurnID]
 			}
 			if status == "" {
-				if ri.TurnID == sv.activeTurnID || !ri.Completed || ri.Status == "running" {
+				if ri.TurnID == sv.ActiveTurnID || !ri.Completed || ri.Status == "running" {
 					status = "inProgress"
 				} else {
 					status = "completed"
@@ -421,11 +422,11 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Sess
 			t := agentproto.HydrateTurn{
 				TurnID:        ri.TurnID,
 				Status:        status,
-				StartedAtMs:   sv.disclosures.turnStartedAtMs[ri.TurnID],
-				CompletedAtMs: sv.disclosures.turnCompletedAtMs[ri.TurnID],
-				DurationMs:    sv.disclosures.turnDurationMs[ri.TurnID],
+				StartedAtMs:   sv.Disclosures.TurnStartedAtMs[ri.TurnID],
+				CompletedAtMs: sv.Disclosures.TurnCompletedAtMs[ri.TurnID],
+				DurationMs:    sv.Disclosures.TurnDurationMs[ri.TurnID],
 			}
-			if om := sv.olderPull.turnOmitted[ri.TurnID]; om != nil && om.Count > 0 {
+			if om := sv.OlderPull.TurnOmitted[ri.TurnID]; om != nil && om.Count > 0 {
 				t.ItemsTruncated = true
 				t.OmittedItems = om.Count
 				t.OmittedBefore = om.BeforeItemID
@@ -438,29 +439,29 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Sess
 		stripTransientOverlaysFromTurnItem(&item)
 		turns[idx].Items = append(turns[idx].Items, item)
 	}
-	hasEarlier := sv.truncated
+	hasEarlier := sv.Truncated
 	return agentproto.HydrateResult{
 		Session:         sess,
 		Turns:           turns,
-		Truncated:       sv.truncated,
+		Truncated:       sv.Truncated,
 		HasEarlierTurns: &hasEarlier,
-		ActiveTurnID:    sv.activeTurnID,
-		LastSeq:         sv.lastSeq,
+		ActiveTurnID:    sv.ActiveTurnID,
+		LastSeq:         sv.LastSeq,
 		AnsweredInputs:  answeredInputsFromView(sv),
-		TokenUsage:      sv.tokenUsage,
-		TurnDiff:        sv.turnDiff,
-		Goal:            cloneThreadGoal(sv.goal),
-		Warnings:        slices.Clone(sv.warnings),
-		ModelReroute:    sv.modelReroute,
+		TokenUsage:      sv.TokenUsage,
+		TurnDiff:        sv.TurnDiff,
+		Goal:            cloneThreadGoal(sv.Goal),
+		Warnings:        slices.Clone(sv.Warnings),
+		ModelReroute:    sv.ModelReroute,
 	}
 }
 
 func answeredInputsFromView(sv *agentSessionView) []agentproto.AnsweredInputRecord {
-	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 {
+	if sv == nil || len(sv.Disclosures.AnsweredUserInputs) == 0 {
 		return nil
 	}
-	out := make([]agentproto.AnsweredInputRecord, 0, len(sv.disclosures.answeredUserInputs))
-	for id, rec := range sv.disclosures.answeredUserInputs {
+	out := make([]agentproto.AnsweredInputRecord, 0, len(sv.Disclosures.AnsweredUserInputs))
+	for id, rec := range sv.Disclosures.AnsweredUserInputs {
 		var atMs int64
 		if !rec.At.IsZero() {
 			atMs = rec.At.UnixMilli()
@@ -529,21 +530,21 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentproto.TurnItem {
 		StartedAtMs:         ri.StartedAtMs,
 		CompletedAtMs:       ri.CompletedAtMs,
 		DurationMs:          ri.DurationMs,
-		Attachments:         cloneAgentStrings(ri.Attachments),
-		Media:               cloneAgentMedia(ri.Media),
-		Skills:              cloneAgentSkills(ri.Skills),
-		Mentions:            cloneAgentMentions(ri.Mentions),
+		Attachments:         agentchat.CloneStrings(ri.Attachments),
+		Media:               agentchat.CloneMedia(ri.Media),
+		Skills:              agentchat.CloneSkills(ri.Skills),
+		Mentions:            agentchat.CloneMentions(ri.Mentions),
 		Citations:           cloneAgentCitations(ri.Citations),
 		Subagents:           cloneAgentSubagents(ri.Subagents),
 		ApprovalOutcome:     ri.ApprovalOutcome,
 		HandlerAttribution:  ri.HandlerAttribution,
-		CompactedFromTokens: ri.detailMeta.CompactedFromTokens,
-		CompactedToTokens:   ri.detailMeta.CompactedToTokens,
-		ScheduledTaskID:     ri.detailMeta.ScheduledTaskID,
-		ScheduledTaskTitle:  ri.detailMeta.ScheduledTaskTitle,
-		FreshContext:        ri.detailMeta.FreshContext,
-		DetailTruncated:     ri.detailMeta.DetailTruncated,
-		HasDetail:           ri.detailMeta.HasDetail,
+		CompactedFromTokens: ri.DetailMeta.CompactedFromTokens,
+		CompactedToTokens:   ri.DetailMeta.CompactedToTokens,
+		ScheduledTaskID:     ri.DetailMeta.ScheduledTaskID,
+		ScheduledTaskTitle:  ri.DetailMeta.ScheduledTaskTitle,
+		FreshContext:        ri.DetailMeta.FreshContext,
+		DetailTruncated:     ri.DetailMeta.DetailTruncated,
+		HasDetail:           ri.DetailMeta.HasDetail,
 		SchedulerEvent:      cloneSchedulerEventMeta(ri.SchedulerEvent),
 		ArtifactCard:        ri.ArtifactCard.Clone(),
 		ExtensionEvent:      ri.ExtensionEvent.Clone(),

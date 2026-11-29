@@ -149,10 +149,10 @@ func waitForPendingReqUI(t *testing.T, h *agentTestHarness, a *app, tt *testprev
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.pump(a, tt)
-		if sv := a.agent.sessions[sessID]; sv != nil && len(sv.pendingRequests) > 0 {
+		if sv := a.agent.sessions[sessID]; sv != nil && len(sv.PendingRequests) > 0 {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
-			return sv.pendingRequests[0]
+			return sv.PendingRequests[0]
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -669,7 +669,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 	// Inject settled secret tool card item and assert plaintext secret never appears in tool card summary!
 	sv := a.agent.sessions[sess.ID]
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID:                 "ui-item-secret",
 		TurnID:             "turn-m2-1",
 		Kind:               "user_input",
@@ -681,7 +681,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		ApprovalOutcome:    "answered",
 		HandlerAttribution: "user",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if tt.HasText(secretVal) {
 		t.Fatalf("secret plaintext appeared in settled tool card UI! texts=%v", tt.Texts())
@@ -990,8 +990,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 			},
 		)
 	}
-	svHist.items = append(preHistory, svHist.items...)
-	svHist.contentSeq++
+	svHist.Items = append(preHistory, svHist.Items...)
+	svHist.ContentSeq++
 	// Populate pre-steer trace commentary inside turn-m2-1 right before steering.
 	for i := 1; i <= 3; i++ {
 		itemID := fmt.Sprintf("pre-msg-%d", i)
@@ -1076,27 +1076,27 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	pumpWithAdvance(h, a, tt, 200*time.Millisecond)
 
 	sv := a.agent.sessions[sess.ID]
-	segs := groupAgentTurnSegments(sv.items, sv.activeTurnID)
+	segs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	var preTraceIdx, steerUserIdx, postTraceIdx = -1, -1, -1
 	for i, seg := range segs {
-		if seg.userItem != nil && seg.userItem.Phase == "steer" {
+		if seg.UserItem != nil && seg.UserItem.Phase == "steer" {
 			steerUserIdx = i
 			continue
 		}
-		if steerUserIdx < 0 && len(seg.traceItems) > 0 && preTraceIdx < 0 {
+		if steerUserIdx < 0 && len(seg.TraceItems) > 0 && preTraceIdx < 0 {
 			preTraceIdx = i
 		}
-		if steerUserIdx >= 0 && i > steerUserIdx && len(seg.traceItems) > 0 {
+		if steerUserIdx >= 0 && i > steerUserIdx && len(seg.TraceItems) > 0 {
 			postTraceIdx = i
 		}
 	}
 	if preTraceIdx < 0 || steerUserIdx < 0 || postTraceIdx < 0 || !(preTraceIdx < steerUserIdx && steerUserIdx < postTraceIdx) {
 		t.Fatalf("expected [pre-steer trace] -> [steer user] -> [post-steer active trace], got segs=%#v", segs)
 	}
-	if segs[preTraceIdx].isActive {
+	if segs[preTraceIdx].IsActive {
 		t.Fatal("pre-steer trace must NOT remain isActive after steered user bubble")
 	}
-	if !segs[postTraceIdx].isActive {
+	if !segs[postTraceIdx].IsActive {
 		t.Fatal("post-steer trailing trace MUST be isActive while turn runs")
 	}
 
@@ -1550,14 +1550,14 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	// Click context ring button (match RoleButton containing CodexContextTitle) with motion enabled to verify sweep & hover physics.
 	sv := a.agent.sessions[sess.ID]
 	savedMotion := a.motion
-	savedItems := append([]*agentRenderItem(nil), sv.items...)
-	if len(sv.items) == 0 {
+	savedItems := append([]*agentRenderItem(nil), sv.Items...)
+	if len(sv.Items) == 0 {
 		// Replace empty-session cosmos canvas (which ticks After(33ms) continuously) so FramePending accurately measures context card settle.
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID: "ctx-sweep-user-1", TurnID: "turn-sweep", Kind: "user",
 			Text: "Context sweep verification", Status: "completed", Completed: true,
 		})
-		sv.contentSeq++
+		sv.ContentSeq++
 		tt.Frame()
 	}
 	a.motion = int(kit.MotionSnappy)
@@ -1689,8 +1689,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		t.Fatalf("expected ReduceMotion hover exit to snap cleanly, pending=%v texts=%v", tt.FramePending(), tt.Texts())
 	}
 	a.motion = savedMotion
-	sv.items = savedItems
-	sv.contentSeq++
+	sv.Items = savedItems
+	sv.ContentSeq++
 	tt.SetPreferences(ui.Preferences{})
 
 	// Post-compaction zero-last scenario must show 0%, 475K tokens free, cumulative Cache hit 75%, keep the last measured 38.5 tokens/s, and never 100%.
@@ -2039,7 +2039,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	sv := a.agent.sessions[sess.ID]
 
 	// Build timeline containing settled tool outcome + Steered user capsule + active trace.
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID:                 "cmd-done-1",
 			TurnID:             "turn-m2-1",
@@ -2068,7 +2068,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 			Status:      "running",
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	winCtx := int64(200000)
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
@@ -2441,11 +2441,11 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	}
 
 	// Settled tool card renders localized acceptedWithRule badge in both en & zh-Hans.
-	if sv.disclosures.expandedTools == nil {
-		sv.disclosures.expandedTools = make(map[string]bool)
+	if sv.Disclosures.ExpandedTools == nil {
+		sv.Disclosures.ExpandedTools = make(map[string]bool)
 	}
-	sv.disclosures.expandedTools["cmd-rule-ui-1"] = true
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Disclosures.ExpandedTools["cmd-rule-ui-1"] = true
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID:                 "cmd-rule-ui-1",
 		TurnID:             "turn-m2-1",
 		Kind:               "command",
@@ -2456,7 +2456,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 		ApprovalOutcome:    "acceptedWithRule",
 		HandlerAttribution: "user",
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
@@ -2786,14 +2786,14 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	})
 	h.waitForEvent(t, a, tt, "turn_completed")
 
-	liveCmdItem := sv.itemByID["cmd-rule-live"]
+	liveCmdItem := sv.ItemByID["cmd-rule-live"]
 	if liveCmdItem == nil || liveCmdItem.ApprovalOutcome != "acceptedWithRule" {
 		t.Fatalf("expected cmd-rule-live ApprovalOutcome to remain acceptedWithRule after MCP elicitation, got %+v", liveCmdItem)
 	}
 	// Ensure no earlier settled rule badge is expanded so UI check strictly verifies cmd-rule-live.
-	sv.disclosures.expandedTools["cmd-rule-ui-1"] = false
-	sv.disclosures.expandedTools["cmd-rule-live"] = false
-	sv.contentSeq++
+	sv.Disclosures.ExpandedTools["cmd-rule-ui-1"] = false
+	sv.Disclosures.ExpandedTools["cmd-rule-live"] = false
+	sv.ContentSeq++
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText(tx.AgentReqOutcomeAcceptedRule()) {
@@ -2858,8 +2858,8 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.pump(a, tt)
-		if len(sv.pendingRequests) > 0 {
-			reqOAI = sv.pendingRequests[0]
+		if len(sv.PendingRequests) > 0 {
+			reqOAI = sv.PendingRequests[0]
 			tt.Frame()
 			break
 		}

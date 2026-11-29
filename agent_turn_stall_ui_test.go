@@ -58,10 +58,10 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	a.applyAgentIndex(snap)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-stall-1"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-stall-1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t-stall-1", Kind: "user", Text: "run parser", Status: "completed", Completed: true},
 		{ID: "cmd-1", TurnID: "t-stall-1", Kind: "command", Command: "python3 parse.py", Status: "running"},
 	}
@@ -123,8 +123,8 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 			snap.Sessions[i].BackgroundTaskStalledSinceMs = now.Add(-10*time.Minute - 5*time.Second).UnixMilli()
 		}
 	}
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	a.applyAgentIndex(snap)
 	a.invalidateAllWindows()
 	tt.Frame()

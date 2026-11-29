@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -39,7 +40,7 @@ func (a *app) renderAgentQueuedTurnsDeck(c *ui.Context, args agentComposerDeckAr
 	if blk == nil || pv == nil {
 		return
 	}
-	hasQueue := sv != nil && len(sv.schedUI.queuedTurns) > 0
+	hasQueue := sv != nil && len(sv.Sched.QueuedTurns) > 0
 	if !hasQueue {
 		st := a.getAgentQueueDeckState(blk.ID, true)
 		if st == nil {
@@ -83,7 +84,7 @@ func (a *app) renderAgentQueuedTurnsDeck(c *ui.Context, args agentComposerDeckAr
 
 	st := a.getAgentQueueDeckState(blk.ID, true)
 	st.animOut = false
-	st.snap = cloneAgentQueuedTurns(sv.schedUI.queuedTurns)
+	st.snap = agentchat.CloneQueuedTurns(sv.Sched.QueuedTurns)
 	st.snapRun = running
 	if a.viewport.KeyboardOpen && !st.prevKBOpen {
 		// Opening the mobile keyboard reclaims reading height for the live stream;
@@ -111,7 +112,7 @@ func (a *app) renderAgentQueuedTurnsDeck(c *ui.Context, args agentComposerDeckAr
 	deck.Children(func() {
 		inner = ui.Column(c.Key("composer-queue-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 		inner.Children(func() {
-			a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, st: st, projectRoot: projectRoot, items: sv.schedUI.queuedTurns, running: running, disableMotion: disableMotion, closing: false})
+			a.renderAgentQueuedTurnsDeckBody(c, agentQueueDeckBodyArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, st: st, projectRoot: projectRoot, items: sv.Sched.QueuedTurns, running: running, disableMotion: disableMotion, closing: false})
 		})
 	})
 
@@ -603,7 +604,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 				}
 				body := ui.Box(c.Key("queued-message-body")).FillWidth().MinWidth(0)
 				qItem := &agentRenderItem{
-					uiKey: messageKey, Text: item.Prompt, Attachments: item.Attachments,
+					UIKey: messageKey, Text: item.Prompt, Attachments: item.Attachments,
 					Media: item.Media, Skills: item.Skills, Mentions: item.Mentions,
 				}
 				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{

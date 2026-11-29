@@ -1,0 +1,427 @@
+package agentchat
+
+import (
+	"kong/internal/agentproto"
+	"sync"
+	"time"
+)
+
+// PendingReplace represents a pending inline text replacement inside the composer input.
+type PendingReplace struct {
+	Start    int
+	End      int
+	Text     string
+	HasPre   bool
+	PreText  string
+	PostText string
+}
+
+// PaneDraft captures the transient composer and request-deck state persisted across switches.
+type PaneDraft struct {
+	Draft                    string
+	EngineOverride           string
+	ModelOverride            string
+	EffortOverride           string
+	SandboxOverride          string
+	ContextWindowOverride    string
+	AlwaysThinkingOverride   *bool
+	UltracodeOverride        *bool
+	ProviderInstanceOverride string
+	ScrollY                  float32
+	PinnedBottom             bool
+	Attachments              []string
+	Media                    []agentproto.MediaInput
+	SelectedSkills           []agentproto.SkillInput
+	Mentions                 []agentproto.MentionInput
+	ReqQuestionIdx           int
+	ReqActiveID              string
+	ReqScopeSession          bool
+	ReqDraftAnswers          map[string][]string
+	ReqOtherSelected         map[string]bool
+	ReqOtherText             map[string]string
+	ReqMultiSelect           map[string]bool
+}
+
+// ArtideckMessageLinks caches synthesized review artifact cards parsed from an assistant message.
+type ArtideckMessageLinks struct {
+	Text  string
+	Cards []*RenderItem
+}
+
+// RenderDetailMeta holds lazy-loaded or compaction token detail metadata for a RenderItem.
+type RenderDetailMeta struct {
+	CompactedFromTokens int64
+	CompactedToTokens   int64
+	ScheduledTaskID     string
+	ScheduledTaskTitle  string
+	FreshContext        bool
+	DetailTruncated     bool
+	HasDetail           bool
+	DetailLoading       bool
+	DetailError         bool
+}
+
+// RenderItem represents a single normalized timeline entry in client view state.
+type RenderItem struct {
+	ReviewLinks        *ArtideckMessageLinks
+	ID                 string
+	TurnID             string
+	Kind               string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
+	Phase              string
+	Source             string
+	ProcessID          string
+	Text               string
+	ThoughtSummary     string
+	ThoughtText        string
+	Command            string
+	Cwd                string
+	Output             string
+	ExitCode           *int32
+	Actions            []agentproto.CommandActionMeta
+	Changes            []agentproto.FileChangeMeta
+	ToolServer         string
+	ToolName           string
+	Query              string
+	Status             string // "running", "completed", "interrupted", "failed", "declined"
+	StartedAtMs        int64
+	CompletedAtMs      int64
+	DurationMs         int64
+	SentAtMs           int64
+	Completed          bool
+	Background         bool
+	Attachments        []string
+	Media              []agentproto.MediaInput
+	Skills             []agentproto.SkillInput
+	Mentions           []agentproto.MentionInput
+	Citations          *agentproto.MemoryCitationMeta
+	Subagents          []agentproto.SubagentStateMeta
+	SchedulerEvent     *agentproto.SchedulerEventMeta
+	ArtifactCard       *agentproto.ArtifactCardMeta
+	ExtensionEvent     *agentproto.ExtensionEventMeta
+	AnsweredInput      *agentproto.AnsweredInputRecord
+	ExtensionOverlays  map[string]*agentproto.TurnItemOverlay
+	ApprovalOutcome    string
+	HandlerAttribution string
+	DetailMeta         RenderDetailMeta
+	StartedAt          time.Time
+	UIKey              string
+	Optimistic         bool
+}
+
+// TurnOmittedState tracks truncated historical items inside a turn before full pull.
+type TurnOmittedState struct {
+	Count        int
+	BeforeItemID string
+	Busy         bool
+	Error        bool
+}
+
+// PendingItemApproval records a locally resolved item approval waiting for reconciliation.
+type PendingItemApproval struct {
+	Outcome     string
+	Attribution string
+}
+
+// AnsweredUserInput captures a resolved AskUserQuestion submission for timeline cards.
+type AnsweredUserInput struct {
+	Questions []agentproto.PendingQuestion
+	Answers   map[string][]string
+	At        time.Time
+	TurnID    string
+	ItemID    string
+}
+
+// TurnSegment represents one grouped segment of a conversational turn.
+type TurnSegment struct {
+	TurnID           string
+	UserItem         *RenderItem
+	CompactionItem   *RenderItem
+	NotificationItem *RenderItem
+	TraceItems       []*RenderItem
+	AnswerItem       *RenderItem
+	IsActive         bool
+	IsPostAnswerTail bool
+}
+
+// TimelineGroupKind identifies contiguous groups inside a turn trace.
+type TimelineGroupKind int
+
+const (
+	TimelineThinking TimelineGroupKind = iota
+	TimelineTools
+	TimelineSubagents
+	TimelineSchedulerEvent
+	TimelineAnsweredInput
+	TimelineText
+)
+
+// TimelineGroup is one renderable group of chronologically adjacent trace items.
+type TimelineGroup struct {
+	Kind       TimelineGroupKind
+	Key        string
+	Items      []*RenderItem
+	Running    bool
+	DurationMs int64
+}
+
+// TurnTraceSummary aggregates counts and elapsed time for a collapsed turn trace header.
+type TurnTraceSummary struct {
+	AnyTraceRunning    bool
+	HasExpandableSteps bool
+	ToolCount          int
+	ReadCount          int
+	EditCount          int
+	TraceDurMs         int64
+	Show               bool
+}
+
+// ResourceDiagnosis identifies a resource-protection diagnostic turn/incident pair.
+type ResourceDiagnosis struct {
+	TurnID     string
+	IncidentID string
+}
+
+// TurnSubmitRequest describes an outbound user turn or steering submission.
+type TurnSubmitRequest struct {
+	SessionID       string
+	ProjectID       string
+	BlockID         string
+	Prompt          string
+	Engine          string
+	Model           string
+	Effort          string
+	SandboxMode     string
+	ServiceTier     string
+	Attachments     []string
+	Media           []agentproto.MediaInput
+	Skills          []agentproto.SkillInput
+	Mentions        []agentproto.MentionInput
+	PrebuiltOpt     *RenderItem
+	PreserveDraft   bool
+	SkipTranslation bool
+	OnStart         func(error)
+}
+
+// CreatedSessionBind holds initial session/index state returned when creating a session on send.
+type CreatedSessionBind struct {
+	Session         agentproto.Session
+	Index           *agentproto.IndexSnapshot
+	AlreadyAttached bool
+	LastSeq         uint64
+	PrebuiltOpt     *RenderItem
+	TurnStarted     bool
+	StartedTurnID   string
+}
+
+// ComposerDraftsState tracks locally edited and synced persisted composer drafts.
+type ComposerDraftsState struct {
+	Loaded         bool
+	Entries        map[string]PersistedDraft
+	PendingKeys    map[string]bool
+	InFlightKeys   map[string]int
+	LastLocalAtMs  map[string]int64
+	RpcRunning     bool
+	FlushRequested bool
+	Dirty          bool
+	Timer          *time.Timer
+	WriteMu        sync.Mutex
+	NowFn          func() time.Time
+}
+
+// SkillToken identifies a valid "$skill" reference span inside a composer draft.
+type SkillToken struct {
+	Start int
+	End   int
+	Name  string
+	Desc  string
+	Path  string
+}
+
+// SessionHydrateFlags tracks cache/refresh modifiers for session hydration.
+type SessionHydrateFlags struct {
+	DiskCacheOnly   bool
+	ForceRefreshing bool
+}
+
+// SessionHydrateState owns hydration lifecycle, retry notice, and attach sequence state.
+type SessionHydrateState struct {
+	Hydrated       bool
+	NeedsHydrate   bool
+	Hydrating      bool
+	HydrateAttempt int
+	HydrateError   bool
+	AttachInFlight bool
+	AttachOp       uint64
+	AttachSeq      uint64
+	SessionHydrateFlags
+	RepairTurns         map[string]bool
+	DetachTimer         *time.Timer
+	AttachDebounceTimer *time.Timer
+	LastViewedAt        time.Time
+	RetryNotice         string
+	RetryAttempt        int
+	RetryMax            int
+	RetryDelayMs        int64
+}
+
+// SessionOlderPullState tracks incremental loading of older turns and item details.
+type SessionOlderPullState struct {
+	OlderBusy                 bool
+	OlderError                bool
+	OlderDeferredActiveTurnID string
+	OlderUnsupportedGen       uint64
+	PullUnsupportedGen        uint64
+	ActiveItemPulls           int
+	TurnOmitted               map[string]*TurnOmittedState
+	OldestLoadedTurnID        string
+}
+
+// SessionDisclosureCore owns headless expansion, answered-input, and timing maps for a session.
+type SessionDisclosureCore struct {
+	ExpandedThoughts    map[string]bool
+	WorkedFor           map[string]bool
+	AnsweredUserInputs  map[string]AnsweredUserInput
+	ExpandedUserMsgs    map[string]bool
+	UserMsgOverflow     map[string]bool
+	UserMsgMeasured     map[string]bool
+	ExpandedTools       map[string]bool
+	ExpandedToolFull    map[string]bool
+	ToolCompactHeights  map[string]float32
+	ToolNavOpen         map[string]*bool
+	SchedPromptExpanded map[string]bool
+	ToolSectionOffsets  map[string][]float32
+	DisclosureExpandSeq uint64
+	TurnStartedAtMs     map[string]int64
+	TurnDurationMs      map[string]int64
+	TurnCompletedAtMs   map[string]int64
+	TraceWasRunning     map[string]bool
+	TraceCompletedAt    map[string]time.Time
+	TraceLiveElapsedMs  map[string]int64
+	TraceAutoInherited  map[string]bool
+	CopiedItemID        string
+	CopiedToolKey       string
+	CopiedToolAt        time.Time
+}
+
+// SessionSavedPaneState preserves per-session pane draft/override state when detaching a pane.
+type SessionSavedPaneState struct {
+	SavedDraft                    string
+	SavedEngineOverride           string
+	SavedModelOverride            string
+	SavedEffortOverride           string
+	SavedSandboxOverride          string
+	SavedContextWindowOverride    string
+	SavedAlwaysThinkingOverride   *bool
+	SavedUltracodeOverride        *bool
+	SavedProviderInstanceOverride string
+	SavedScrollY                  float32
+	SavedPinnedBottom             bool
+	SavedAttachments              []string
+	SavedMedia                    []agentproto.MediaInput
+	SavedSelectedSkills           []agentproto.SkillInput
+	SavedMentions                 []agentproto.MentionInput
+	SavedReqQuestionIdx           int
+	SavedReqActiveID              string
+	SavedReqScopeSession          bool
+	SavedReqDraftAnswers          map[string][]string
+	SavedReqOtherSelected         map[string]bool
+	SavedReqOtherText             map[string]string
+	SavedReqMultiSelect           map[string]bool
+	HasSavedPaneState             bool
+}
+
+// SessionSchedCore owns headless scheduler, swarm delta, and queued-turn state for a session.
+type SessionSchedCore struct {
+	OrchestratorSoftGateNotice string
+	SchedulerEvents            []agentproto.SchedulerEventMeta
+	SwarmDeltaInFlight         bool
+	SwarmDeltaRequestedZero    bool
+	SwarmDeltaLastAfterSeq     int64
+	QueuedTurns                []agentproto.QueuedTurn
+	QueueEventSeq              uint64
+	QueueOpInFlight            map[string]bool
+	OptQueueActions            map[string]string
+	OptQueueActionBlock        map[string]string
+}
+
+// SessionTurnCache caches computed display segments, trace groups, and turn metadata.
+type SessionTurnCache struct {
+	CachedServerInstanceID  string
+	CachedSessionUpdatedAt  int64
+	TurnMetaCacheSeq        uint64
+	TurnMetaCacheLen        int
+	TurnMetaFirst           *RenderItem
+	TurnMetaLast            *RenderItem
+	TurnFirstUserPtr        map[string]*RenderItem
+	TurnFirstUserID         map[string]string
+	TurnStartMsCache        map[string]int64
+	TurnStepSumMsCache      map[string]int64
+	TurnHasSteerCache       map[string]bool
+	TurnRelayChainCache     map[string][]string
+	TurnRealUserCache       map[string]bool
+	TurnTrailingRootID      string
+	CachedTurnsSeq          uint64
+	CachedTurnsLen          int
+	CachedTurnsFirst        *RenderItem
+	CachedTurnsLast         *RenderItem
+	CachedTurnsActiveID     string
+	CachedTurnsAnsweredLen  int
+	CachedDisplayTurns      [][]TurnSegment
+	CachedTurnLabels        []string
+	CachedTraceSeq          uint64
+	CachedTraceLen          int
+	CachedTraceFirst        *RenderItem
+	CachedTraceLast         *RenderItem
+	CachedTraceActiveID     string
+	CachedTraceStatus       string
+	CachedTraceSummary      map[string]TurnTraceSummary
+	CachedTraceGroups       map[string][]TimelineGroup
+	CachedResourceDiagnosis ResourceDiagnosis
+}
+
+// SessionCore owns the headless timeline items, status, turn caches, and disclosure maps of a session.
+type SessionCore struct {
+	ArtideckReviewItems     map[string]*RenderItem
+	LatestArtideckReview    *RenderItem
+	Items                   []*RenderItem
+	ItemByID                map[string]*RenderItem
+	ItemByTurnAndID         map[string]*RenderItem
+	LastSeq                 uint64
+	PendingItemApprovals    map[string]PendingItemApproval
+	PendingRequests         []agentproto.PendingRequest
+	TokenUsage              *agentproto.TokenUsageSnapshot
+	PreCompactTokens        int64
+	Compacting              bool
+	CompactedAt             time.Time
+	Status                  string
+	WorkingNotified         bool
+	ContentSeq              uint64
+	RenderEpoch             uint64
+	Hydration               SessionHydrateState
+	TurnCache               SessionTurnCache
+	CacheDirty              bool
+	TurnStatus              map[string]string
+	TurnServerItemCount     map[string]int
+	Truncated               bool
+	OlderPull               SessionOlderPullState
+	ActiveTurnID            string
+	SideChatCompletedTurnID string
+	TurnError               string
+	TurnErrorResetAt        string
+	TurnErrorActionURL      string
+	Interrupted             bool
+	Disclosures             SessionDisclosureCore
+	CopiedAt                time.Time
+	SavedPane               SessionSavedPaneState
+	TurnDiff                string
+	Goal                    *agentproto.GoalState
+	Orchestrator            *agentproto.OrchestratorState
+	Sched                   SessionSchedCore
+	Warnings                []string
+	ModelReroute            string
+	PromptSuggestion        *agentproto.PromptSuggestion
+	LatestTurnID            string
+	RewindInFlight          int
+	DiagTraceSig            map[string]string
+	DiagStaleTools          map[string]time.Time
+}

@@ -111,14 +111,14 @@ func styleAgentContextPopoverPanel(t *ui.Theme, panel, ctxBtn ui.Element, cardBg
 func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRingArgs) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	blk, pv, sv, disableMotion := args.blk, args.pv, args.sv, args.disableMotion
-	if sv == nil || sv.tokenUsage == nil || (sv.tokenUsage.TotalTokens <= 0 && agentContextUsedTokens(sv.tokenUsage) <= 0) {
+	if sv == nil || sv.TokenUsage == nil || (sv.TokenUsage.TotalTokens <= 0 && agentContextUsedTokens(sv.TokenUsage) <= 0) {
 		if pv != nil && pv.reqDeck.contextPopoverOpen {
 			pv.reqDeck.contextPopoverOpen = false
 		}
 		return
 	}
 
-	tu := sv.tokenUsage
+	tu := sv.TokenUsage
 	used := agentContextUsedTokens(tu)
 	var limit int64
 	if tu.ModelContextWindow != nil && *tu.ModelContextWindow > 0 {

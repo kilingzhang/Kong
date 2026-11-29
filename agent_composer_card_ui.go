@@ -310,9 +310,9 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	fireAlternate := func(text string) {
 		fireWithMode(text, !a.defaultFollowUpSteer())
 	}
-	hasPendingReq := sv != nil && len(sv.pendingRequests) > 0
+	hasPendingReq := sv != nil && len(sv.PendingRequests) > 0
 	if !isDraft && !hasPendingReq && !a.agent.paletteNav.PaletteOpen && !c.FocusTakesText() &&
-		blk != nil && sv != nil && len(sv.schedUI.queuedTurns) > 0 {
+		blk != nil && sv != nil && len(sv.Sched.QueuedTurns) > 0 {
 		if win := a.ensureLayout().activeWindow(); win != nil && win.FocusedBlockID == blk.ID {
 			steerFirst := func() { a.agentSteerFirstQueuedTurn(blk.ID) }
 			c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, steerFirst)
@@ -326,7 +326,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		groupGap = 4
 	}
 	group := ui.Column(c.Key("composer-group-" + blk.ID)).FillWidth().Gap(groupGap).MinWidth(0)
-	if sv != nil && len(sv.pendingRequests) > 0 {
+	if sv != nil && len(sv.PendingRequests) > 0 {
 		group.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if st := getAgentDeckUIState(a, blk.ID, false); st != nil {
 				if d := st.dockedCardBounds; d.W > 0 && d.H > 0 {

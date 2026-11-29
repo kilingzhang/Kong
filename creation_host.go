@@ -16,8 +16,8 @@ import (
 	"kong/internal/daemonctl"
 	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
-	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
+	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -30,15 +30,17 @@ type creationHost struct {
 	a *app
 }
 
-func (h *creationHost) LaunchSlot() string         { return h.a.subsystems.launchOpts.Slot }
-func (h *creationHost) BootFallbackReason() string { return h.a.subsystems.launchOpts.BootFallbackReason }
-func (h *creationHost) UpgradedFromSlot() string   { return h.a.subsystems.launchOpts.UpgradedFromSlot }
-func (h *creationHost) CoreBuildID() string        { return CoreBuildID }
-func (h *creationHost) StateDir() string           { return h.a.agentStateDir() }
-func (h *creationHost) ServerGen() uint64          { return h.a.server.gen }
-func (h *creationHost) ServerConnected() bool      { return h.a.server.connected }
-func (h *creationHost) GatewayAvailable() bool     { return h.a.gateway() != nil }
-func (h *creationHost) RuntimeReady() bool         { return h.a.winLifecycle.runtimeReady }
+func (h *creationHost) LaunchSlot() string { return h.a.subsystems.launchOpts.Slot }
+func (h *creationHost) BootFallbackReason() string {
+	return h.a.subsystems.launchOpts.BootFallbackReason
+}
+func (h *creationHost) UpgradedFromSlot() string { return h.a.subsystems.launchOpts.UpgradedFromSlot }
+func (h *creationHost) CoreBuildID() string      { return CoreBuildID }
+func (h *creationHost) StateDir() string         { return h.a.agentStateDir() }
+func (h *creationHost) ServerGen() uint64        { return h.a.server.gen }
+func (h *creationHost) ServerConnected() bool    { return h.a.server.connected }
+func (h *creationHost) GatewayAvailable() bool   { return h.a.gateway() != nil }
+func (h *creationHost) RuntimeReady() bool       { return h.a.winLifecycle.runtimeReady }
 func (h *creationHost) WithMetalHUDLaunchEnv(env []string) []string {
 	return shellui.WithMetalHUDLaunchEnv(env, false)
 }
@@ -52,8 +54,8 @@ func (h *creationHost) CallLocalNode(ctx context.Context, method string, params,
 	return err
 }
 
-func (h *creationHost) RunOnMain(fn func())   { mygo.RunOnMain(fn) }
-func (h *creationHost) ConnectServerAsync()   { h.a.connectServerAsync() }
+func (h *creationHost) RunOnMain(fn func()) { mygo.RunOnMain(fn) }
+func (h *creationHost) ConnectServerAsync() { h.a.connectServerAsync() }
 func (h *creationHost) Tx(c *ui.Context) locales.Messages {
 	return h.a.tx(c)
 }
@@ -405,11 +407,11 @@ func (h *externalThreadsHost) EnsureServerReadyForAction(sid string) {
 	h.a.ensureServerReadyForAction(sid)
 }
 func (h *externalThreadsHost) ServerGenFor(sid string) uint64 { return h.a.serverGenFor(sid) }
-func (h *externalThreadsHost) RunAgentRPC(fn func())         { h.a.runAgentRPC(fn) }
+func (h *externalThreadsHost) RunAgentRPC(fn func())          { h.a.runAgentRPC(fn) }
 func (h *externalThreadsHost) CallAgentRPC(ctx context.Context, sid, method string, params, out any) (string, error) {
 	return h.a.callAgentRPC(ctx, sid, method, params, out)
 }
-func (h *externalThreadsHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }
+func (h *externalThreadsHost) RunOnMain(fn func())    { h.a.agentRunOnMain(fn) }
 func (h *externalThreadsHost) InterruptedErr() string { return h.a.msg().HistoryImportInterrupted() }
 func (h *externalThreadsHost) BusyErr() string        { return h.a.msg().HistoryImportBusy() }
 func (h *externalThreadsHost) BeginPendingSync(projectID string, timeout time.Duration) (string, bool) {
@@ -520,9 +522,9 @@ func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, bl
 		sess, _ = a.agentFindSession(sessID)
 		orc = a.effectiveSessionOrchestrator(sv, sess)
 		st = a.ensureOrchestratorPaneUIState(sessID)
-		hasItems = len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0
-		softGate = sv.schedUI.orchestratorSoftGateNotice
-		events = sv.schedUI.schedulerEvents
+		hasItems = len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0
+		softGate = sv.Sched.OrchestratorSoftGateNotice
+		events = sv.Sched.SchedulerEvents
 		if orc != nil && orc.Enabled && strings.TrimSpace(orc.ActivePlan) != "" {
 			pv := a.agent.ensurePaneView(blk.ID)
 			projectRoot := ""
@@ -538,7 +540,7 @@ func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, bl
 	}
 	viewStatus := ""
 	if sv != nil {
-		viewStatus = sv.status
+		viewStatus = sv.Status
 	}
 	return orchestratorui.PaneBlockArgs{
 		Palette: p, BlockID: blk.ID, OwnerSessionID: blk.OwnerSessionID, SessionID: blk.SessionID,
@@ -556,8 +558,8 @@ func (a *app) swarmBoardArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIB
 	st := a.ensureSwarmBoardUIState(sessID)
 	return orchestratorui.SwarmBoardBlockArgs{
 		Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(c), BlockID: blk.ID, SessionID: sessID,
-		ContentSeq: sv.contentSeq, FadeContent: fadeContent, DisableMotion: a.agentMotionDisabled(c),
-		MotionMode: kit.MotionMode(a.motion), Board: sv.schedUI.swarmBoard, State: st,
+		ContentSeq: sv.ContentSeq, FadeContent: fadeContent, DisableMotion: a.agentMotionDisabled(c),
+		MotionMode: kit.MotionMode(a.motion), Board: sv.swarmBoard, State: st,
 	}
 }
 
@@ -721,8 +723,8 @@ func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
 		return
 	}
 	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
-		if sv := a.agent.sessions[sessID]; sv != nil && sv.schedUI.swarmBoard != nil {
-			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.schedUI.swarmBoard.SwarmID
+		if sv := a.agent.sessions[sessID]; sv != nil && sv.swarmBoard != nil {
+			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.swarmBoard.SwarmID
 		}
 	}
 }
@@ -747,7 +749,7 @@ func toCompanionRenderItem(it *agentRenderItem) *companionui.RenderItem {
 		return nil
 	}
 	return &companionui.RenderItem{
-		ItemKey:       agentItemKey(it),
+		ItemKey:       agentchat.ItemKey(it),
 		ID:            it.ID,
 		TurnID:        it.TurnID,
 		Source:        it.Source,
@@ -792,10 +794,10 @@ func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt strin
 	}
 	blk := h.a.ensureLayout().Blocks[parentBlockID]
 	pv := h.a.agent.ensurePaneView(parentBlockID)
-	out.Attachments = cloneAgentStrings(pv.attachments)
-	out.Media = cloneAgentMedia(pv.media)
+	out.Attachments = agentchat.CloneStrings(pv.attachments)
+	out.Media = agentchat.CloneMedia(pv.media)
 	out.Skills = h.a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
-	out.OrigMentions = cloneAgentMentions(pv.mentions)
+	out.OrigMentions = agentchat.CloneMentions(pv.mentions)
 	merged := out.OrigMentions
 	if proj, ok := h.a.agentPaneProject(blk); ok {
 		merged = agentMergeTypedFileMentions(prompt, proj.RootPath, merged)
@@ -870,11 +872,13 @@ func (h *companionHost) PrepareDraftSideChatStart(opts companionui.DraftStartOpt
 	pv.creating.creatingEffort = opts.Effort
 	pv.creating.creatingSandbox = opts.SandboxMode
 	pv.creating.creatingSessionView = &agentSessionView{
-		status:    "running",
-		items:     []*agentRenderItem{optItem},
-		hydration: agentSessionHydrateState{hydrated: true},
+		SessionCore: agentchat.SessionCore{
+			Status:    "running",
+			Items:     []*agentRenderItem{optItem},
+			Hydration: agentSessionHydrateState{Hydrated: true},
+		},
 	}
-	pv.creating.creatingSessionView.indexRenderItem(optItem)
+	pv.creating.creatingSessionView.IndexRenderItem(optItem)
 	pv.creating.pinnedBottom = true
 	pv.scrollAnchor.holdScrollFrames = 0
 	pv.scroll.Y = math.MaxFloat32
@@ -898,8 +902,8 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 		return false
 	}
 	sv := h.a.agent.ensureSessionView(sessionID)
-	sv.hydration.hydrated = true
-	sv.hydration.needsHydrate = false
+	sv.Hydration.Hydrated = true
+	sv.Hydration.NeedsHydrate = false
 	if liveBlk.SessionID == "" {
 		liveBlk.SessionID = sessionID
 		if rpID := h.a.rightPanelOwningSubBlock(blockID); rpID != "" {

@@ -198,8 +198,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status != "running" {
-			t.Fatalf("expected session status to remain running across queued turn drain, got %q", sv.status)
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
+			t.Fatalf("expected session status to remain running across queued turn drain, got %q", sv.Status)
 		}
 		if cur, _, ok := h.svc.FindSession(sess.ID); ok && cur.Status != "running" {
 			t.Fatalf("expected store session status to remain running across queued turn drain, got %q", cur.Status)
@@ -220,8 +220,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Queued message beta" {
 		t.Fatalf("expected Turn 2 auto-drained with 'Queued message beta', got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.schedUI.queuedTurns) != 0 {
-		t.Fatalf("expected session queue empty after auto-drain, got %+v", sv.schedUI.queuedTurns)
+	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
+		t.Fatalf("expected session queue empty after auto-drain, got %+v", sv.Sched.QueuedTurns)
 	}
 	if !tt.HasText("Queued message beta") {
 		t.Fatalf("expected auto-drained Turn 2 user bubble in timeline, texts=%v", tt.Texts())
@@ -241,9 +241,9 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 		ID: citation.MessageID, TurnID: "turn-m2-1", Kind: "assistant",
 		Phase: "final_answer", Status: "completed", Completed: true, Text: quote,
 	}
-	sv.items = append(sv.items, source)
-	sv.indexRenderItem(source)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, source)
+	sv.IndexRenderItem(source)
+	sv.ContentSeq++
 	link := citpkg.Serialize(citation)
 	mixed := "Compare this " + link + " with the other approach."
 	for _, prompt := range []string{link, mixed} {
@@ -510,7 +510,7 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status != "running" {
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -556,8 +556,8 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Hold this until I confirm" {
 		t.Fatalf("expected Send now to start Turn 2 with queued prompt, got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.schedUI.queuedTurns) != 0 {
-		t.Fatalf("expected queue cleared after Send now, got %+v", sv.schedUI.queuedTurns)
+	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
+		t.Fatalf("expected queue cleared after Send now, got %+v", sv.Sched.QueuedTurns)
 	}
 }
 
@@ -618,7 +618,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status != "running" {
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -735,7 +735,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status == "idle" {
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status == "idle" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -763,7 +763,7 @@ func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
 	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": "thr-m2",
 		"turn": map[string]any{
-			"id":     a.agent.sessions[sess.ID].activeTurnID,
+			"id":     a.agent.sessions[sess.ID].ActiveTurnID,
 			"status": "failed",
 			"items":  []any{},
 			"error":  map[string]any{"message": failure},
@@ -838,7 +838,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status != "running" {
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -850,7 +850,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status == "error" {
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status == "error" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1161,14 +1161,14 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	if len(gotClaudePrompts) != 1 || !strings.Contains(gotClaudePrompts[0], "Switch to Claude via queued steer") {
 		t.Fatalf("expected Claude turn started with queued prompt, got %+v", gotClaudePrompts)
 	}
-	if sv.turnError != "" {
-		t.Fatalf("expected no turn error after cross-engine queued steer, got %q", sv.turnError)
+	if sv.TurnError != "" {
+		t.Fatalf("expected no turn error after cross-engine queued steer, got %q", sv.TurnError)
 	}
-	if sv.interrupted || sv.status != "running" {
-		t.Fatalf("expected session running without interrupted notice, status=%q interrupted=%v", sv.status, sv.interrupted)
+	if sv.Interrupted || sv.Status != "running" {
+		t.Fatalf("expected session running without interrupted notice, status=%q interrupted=%v", sv.Status, sv.Interrupted)
 	}
-	if len(sv.schedUI.queuedTurns) != 0 {
-		t.Fatalf("expected queue empty after cross-engine steer, got %+v", sv.schedUI.queuedTurns)
+	if len(sv.Sched.QueuedTurns) != 0 {
+		t.Fatalf("expected queue empty after cross-engine steer, got %+v", sv.Sched.QueuedTurns)
 	}
 
 	// 2. While Claude turn is running, switch composer back to Codex and press Cmd+Enter for direct cross-engine steer.
@@ -1195,7 +1195,7 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	if pv.draft != "" {
 		t.Fatalf("expected composer draft cleared after direct cross-engine steer, got %q", pv.draft)
 	}
-	if sv.turnError != "" {
-		t.Fatalf("expected no turn error after direct cross-engine steer, got %q", sv.turnError)
+	if sv.TurnError != "" {
+		t.Fatalf("expected no turn error after direct cross-engine steer, got %q", sv.TurnError)
 	}
 }

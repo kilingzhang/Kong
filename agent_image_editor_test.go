@@ -97,7 +97,7 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 
 	// 1. Sent chat-history image opens read-only preview (no Edit button).
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID:     "u-sent-img",
 		TurnID: "turn-sent-img",
 		Kind:   "user",

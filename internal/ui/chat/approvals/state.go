@@ -1,12 +1,12 @@
 package approvals
 
 import (
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 )
 
 // DraftState borrows pointers to a pane's persisted request draft fields so edits inside
@@ -469,43 +469,7 @@ func BuildDynamicToolAnswers(draft DraftState) map[string][]string {
 
 // MaskAnsweredUserInput clones questions and redacts secret answers for timeline persistence and display.
 func MaskAnsweredUserInput(questions []agentproto.PendingQuestion, answers map[string][]string) ([]agentproto.PendingQuestion, map[string][]string) {
-	qsCopy := make([]agentproto.PendingQuestion, len(questions))
-	secretByID := make(map[string]bool, len(questions))
-	for i, q := range questions {
-		qc := q
-		if len(q.Options) > 0 {
-			qc.Options = slices.Clone(q.Options)
-		}
-		qsCopy[i] = qc
-		if q.IsSecret {
-			secretByID[q.ID] = true
-		}
-	}
-	var masked map[string][]string
-	if len(answers) > 0 {
-		masked = make(map[string][]string, len(answers))
-		for qid, vals := range answers {
-			if secretByID[qid] {
-				for _, v := range vals {
-					if strings.TrimSpace(v) != "" {
-						masked[qid] = []string{"••••••"}
-						break
-					}
-				}
-				continue
-			}
-			var clean []string
-			for _, v := range vals {
-				if s := strings.TrimSpace(v); s != "" {
-					clean = append(clean, s)
-				}
-			}
-			if len(clean) > 0 {
-				masked[qid] = clean
-			}
-		}
-	}
-	return qsCopy, masked
+	return agentchat.MaskAnsweredUserInput(questions, answers)
 }
 
 // MergePendingRequestItemFallback fills missing fileChange diffs or command fields from

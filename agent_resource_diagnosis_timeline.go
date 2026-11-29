@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"slices"
 	"strings"
 	"time"
@@ -16,15 +17,13 @@ const (
 	legacyResourceDiagnosticRules   = ". The original conversation has been reopened for diagnosis only. Do not repeat the interrupted command, make changes, or resume ordinary work. Inspect existing history and evidence to identify the resource use, what operations and side effects already happened, and a corrected next step. If evidence is incomplete or any side effect is uncertain, request human review. Explain your findings, then end with exactly one verdict line:"
 )
 
-type agentResourceDiagnosis struct {
-	turnID, incidentID string
-}
+type agentResourceDiagnosis = agentchat.ResourceDiagnosis
 
 func currentAgentResourceDiagnosis(resource *agentproto.ResourceProtection) agentResourceDiagnosis {
 	if resource == nil || resource.DiagnosticTurnID == "" || !resourceDiagnosticIncidentID(resource.ID) {
 		return agentResourceDiagnosis{}
 	}
-	return agentResourceDiagnosis{turnID: resource.DiagnosticTurnID, incidentID: resource.ID}
+	return agentResourceDiagnosis{TurnID: resource.DiagnosticTurnID, IncidentID: resource.ID}
 }
 
 func resourceDiagnosticIncidentID(id string) bool {
@@ -78,7 +77,7 @@ func resourceDiagnosticCardIncident(item *agentRenderItem) agentResourceDiagnosi
 	if !ok || !resourceDiagnosticIncidentID(id) {
 		return agentResourceDiagnosis{}
 	}
-	return agentResourceDiagnosis{turnID: meta.TargetTurnID, incidentID: id}
+	return agentResourceDiagnosis{TurnID: meta.TargetTurnID, IncidentID: id}
 }
 
 func resourceDiagnosticDisplayAnswer(item *agentRenderItem, id string) string {
@@ -111,23 +110,23 @@ func projectResourceDiagnosticAnswers(items []*agentRenderItem, current agentRes
 		var diagnosis agentResourceDiagnosis
 		if item.Kind == "user" {
 			if id := resourceDiagnosticPromptIncident(item.Text); id != "" {
-				diagnosis = agentResourceDiagnosis{turnID: item.TurnID, incidentID: id}
+				diagnosis = agentResourceDiagnosis{TurnID: item.TurnID, IncidentID: id}
 			}
 		} else if item.Kind == "scheduler_event" {
 			diagnosis = resourceDiagnosticCardIncident(item)
 		}
-		if diagnosis.turnID != "" {
+		if diagnosis.TurnID != "" {
 			if diagnoses == nil {
 				diagnoses = make(map[string]string)
 			}
-			diagnoses[diagnosis.turnID] = diagnosis.incidentID
+			diagnoses[diagnosis.TurnID] = diagnosis.IncidentID
 		}
 	}
-	if current.turnID != "" {
+	if current.TurnID != "" {
 		if diagnoses == nil {
 			diagnoses = make(map[string]string)
 		}
-		diagnoses[current.turnID] = current.incidentID
+		diagnoses[current.TurnID] = current.IncidentID
 	}
 	if len(diagnoses) == 0 {
 		return items
@@ -169,10 +168,10 @@ func (a *app) itemTextForTranslation(sessionID string, sv *agentSessionView, ite
 	if item.Kind != "assistant" || !strings.Contains(item.Text, resourceDiagnosticVerdictPrefix) || sv == nil {
 		return item.Text
 	}
-	i := slices.Index(sv.items, item)
+	i := slices.Index(sv.Items, item)
 	if i < 0 {
 		return item.Text
 	}
 	sess, _ := a.agentFindSession(sessionID)
-	return projectResourceDiagnosticAnswers(sv.items, currentAgentResourceDiagnosis(sess.ResourceProtection))[i].Text
+	return projectResourceDiagnosticAnswers(sv.Items, currentAgentResourceDiagnosis(sess.ResourceProtection))[i].Text
 }

@@ -16,7 +16,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
-	"kong/locales" 
+	"kong/locales"
 )
 
 // meshNodeState is the single unified client-side view of one Kong Server node
@@ -759,22 +759,22 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 	}
 	sid := normalizeServerID(serverID)
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	defer st.writeMu.Unlock()
-	st.loaded = true
-	if st.entries == nil {
-		st.entries = make(map[string]agentchat.PersistedDraft, len(drafts))
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	st.Loaded = true
+	if st.Entries == nil {
+		st.Entries = make(map[string]agentchat.PersistedDraft, len(drafts))
 	}
 	for k, d := range drafts {
 		qKey := qualifyComposerDraftKey(sid, k)
-		if _, pending := st.pendingKeys[qKey]; pending || st.inFlightKeys[qKey] > 0 {
+		if _, pending := st.PendingKeys[qKey]; pending || st.InFlightKeys[qKey] > 0 {
 			continue
 		}
 		if d.UpdatedAtMs > 0 {
-			if localAt := st.lastLocalAtMs[qKey]; localAt > 0 && d.UpdatedAtMs < localAt {
+			if localAt := st.LastLocalAtMs[qKey]; localAt > 0 && d.UpdatedAtMs < localAt {
 				continue
 			}
-			if existing, ok := st.entries[qKey]; ok && existing.UpdatedAtMs > d.UpdatedAtMs {
+			if existing, ok := st.Entries[qKey]; ok && existing.UpdatedAtMs > d.UpdatedAtMs {
 				continue
 			}
 		}
@@ -786,7 +786,7 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 		if sid != localServerID && qProj != "" {
 			qProj = qualifyServerEntityID(sid, qProj)
 		}
-		st.entries[qKey] = agentchat.PersistedDraft{
+		st.Entries[qKey] = agentchat.PersistedDraft{
 			Key:                      qKey,
 			SessionID:                qSess,
 			ProjectID:                qProj,
@@ -857,14 +857,14 @@ func (a *app) handleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage
 	if sv == nil {
 		return
 	}
-	beforeSeq := sv.contentSeq
+	beforeSeq := sv.ContentSeq
 	a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sid}, agentproto.SessionEvent{
 		SessionID: sid,
 		ItemID:    ev.ItemID,
 		Type:      agentproto.SessionEventExtensionOverlay,
 		Overlay:   ev.Overlay.Clone(),
 	})
-	if sv.contentSeq != beforeSeq {
+	if sv.ContentSeq != beforeSeq {
 		a.invalidateAllWindows()
 	}
 }

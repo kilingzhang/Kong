@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/client/agentchat"
 	"os"
 	"strings"
 	"time"
@@ -11,12 +12,12 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	companionui "kong/internal/ui/chat/companion"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	toolcards "kong/internal/ui/chat/toolcards"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
-	companionui "kong/internal/ui/chat/companion"
 	orchestratorui "kong/internal/ui/orchestrator"
 	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
@@ -172,11 +173,11 @@ func (h *threadDetailsHost) SessionViewInfo(sessionID string) threaddetails.Sess
 		return threaddetails.SessionViewInfo{}
 	}
 	return threaddetails.SessionViewInfo{
-		Status:          sv.status,
-		HasItems:        len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0,
-		ForceRefreshing: sv.hydration.forceRefreshing,
-		Orchestrator:    sv.orchestrator,
-		TokenUsage:      sv.tokenUsage,
+		Status:          sv.Status,
+		HasItems:        len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0,
+		ForceRefreshing: sv.Hydration.ForceRefreshing,
+		Orchestrator:    sv.Orchestrator,
+		TokenUsage:      sv.TokenUsage,
 	}
 }
 func (h *threadDetailsHost) SubagentsFor(sid string) []agentproto.Session {
@@ -199,10 +200,10 @@ func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
 	return h.a.canOpenInLocalHostShell(sid)
 }
-func (h *threadDetailsHost) HasRemoteHosts() bool                  { return h.a.hasRemoteHosts() }
-func (h *threadDetailsHost) ServerLabel(sid string) string         { return h.a.serverLabel(sid) }
-func (h *threadDetailsHost) LocalServerID() string                 { return localServerID }
-func (h *threadDetailsHost) NormalizeServerID(sid string) string   { return normalizeServerID(sid) }
+func (h *threadDetailsHost) HasRemoteHosts() bool                { return h.a.hasRemoteHosts() }
+func (h *threadDetailsHost) ServerLabel(sid string) string       { return h.a.serverLabel(sid) }
+func (h *threadDetailsHost) LocalServerID() string               { return localServerID }
+func (h *threadDetailsHost) NormalizeServerID(sid string) string { return normalizeServerID(sid) }
 func (h *threadDetailsHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
@@ -254,8 +255,8 @@ func (h *threadDetailsHost) SetPreferredProjectScriptID(pid, scID string) {
 func (h *threadDetailsHost) IsCompactOrPhoneWorkspace() bool {
 	return h.a.compactNavA.compactWorkspace || h.a.compactNavA.phoneWorkspace
 }
-func (h *threadDetailsHost) IsDesktopPlatform() bool                  { return h.a.isDesktopPlatform() }
-func (h *threadDetailsHost) UseTouchUI(c *ui.Context) bool            { return h.a.useTouchUI(c) }
+func (h *threadDetailsHost) IsDesktopPlatform() bool       { return h.a.isDesktopPlatform() }
+func (h *threadDetailsHost) UseTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
 func (h *threadDetailsHost) TouchControlSize(c *ui.Context, b float32) float32 {
 	return h.a.touchControlSize(c, b)
 }
@@ -500,7 +501,7 @@ func toToolCardItem(it *agentRenderItem) *toolcards.Item {
 		return nil
 	}
 	return &toolcards.Item{
-		ItemKey:            agentItemKey(it),
+		ItemKey:            agentchat.ItemKey(it),
 		ID:                 it.ID,
 		TurnID:             it.TurnID,
 		Kind:               it.Kind,
@@ -520,7 +521,7 @@ func toToolCardItem(it *agentRenderItem) *toolcards.Item {
 		SchedulerEvent:     it.SchedulerEvent,
 		ApprovalOutcome:    it.ApprovalOutcome,
 		HandlerAttribution: it.HandlerAttribution,
-		DetailTruncated:    it.detailMeta.DetailTruncated,
+		DetailTruncated:    it.DetailMeta.DetailTruncated,
 	}
 }
 
@@ -531,83 +532,83 @@ type toolCardSession struct {
 }
 
 func (s *toolCardSession) IsToolFullExpanded(itemKey, itemID string) bool {
-	if s == nil || s.sv == nil || len(s.sv.disclosures.expandedToolFull) == 0 {
+	if s == nil || s.sv == nil || len(s.sv.Disclosures.ExpandedToolFull) == 0 {
 		return false
 	}
-	if itemKey != "" && s.sv.disclosures.expandedToolFull[itemKey] {
+	if itemKey != "" && s.sv.Disclosures.ExpandedToolFull[itemKey] {
 		return true
 	}
-	return itemID != "" && s.sv.disclosures.expandedToolFull[itemID]
+	return itemID != "" && s.sv.Disclosures.ExpandedToolFull[itemID]
 }
 func (s *toolCardSession) SetToolFullExpanded(itemKey, itemID string, expanded bool) {
 	if s == nil || s.sv == nil {
 		return
 	}
-	if s.sv.disclosures.expandedToolFull == nil {
-		s.sv.disclosures.expandedToolFull = make(map[string]bool)
+	if s.sv.Disclosures.ExpandedToolFull == nil {
+		s.sv.Disclosures.ExpandedToolFull = make(map[string]bool)
 	}
 	if expanded {
 		if itemKey != "" {
-			s.sv.disclosures.expandedToolFull[itemKey] = true
+			s.sv.Disclosures.ExpandedToolFull[itemKey] = true
 		}
 		if itemID != "" {
-			s.sv.disclosures.expandedToolFull[itemID] = true
+			s.sv.Disclosures.ExpandedToolFull[itemID] = true
 		}
 		return
 	}
 	if itemKey != "" {
-		delete(s.sv.disclosures.expandedToolFull, itemKey)
+		delete(s.sv.Disclosures.ExpandedToolFull, itemKey)
 	}
 	if itemID != "" {
-		delete(s.sv.disclosures.expandedToolFull, itemID)
+		delete(s.sv.Disclosures.ExpandedToolFull, itemID)
 	}
 }
 func (s *toolCardSession) IsToolExpanded(itemKey, itemID string) bool {
-	if s == nil || s.sv == nil || len(s.sv.disclosures.expandedTools) == 0 {
+	if s == nil || s.sv == nil || len(s.sv.Disclosures.ExpandedTools) == 0 {
 		return false
 	}
-	if itemKey != "" && s.sv.disclosures.expandedTools[itemKey] {
+	if itemKey != "" && s.sv.Disclosures.ExpandedTools[itemKey] {
 		return true
 	}
-	return itemID != "" && s.sv.disclosures.expandedTools[itemID]
+	return itemID != "" && s.sv.Disclosures.ExpandedTools[itemID]
 }
 func (s *toolCardSession) SetToolExpanded(itemKey, itemID string, expanded bool) {
 	if s == nil || s.sv == nil {
 		return
 	}
-	if s.sv.disclosures.expandedTools == nil {
-		s.sv.disclosures.expandedTools = make(map[string]bool)
+	if s.sv.Disclosures.ExpandedTools == nil {
+		s.sv.Disclosures.ExpandedTools = make(map[string]bool)
 	}
 	if itemKey != "" {
-		s.sv.disclosures.expandedTools[itemKey] = expanded
+		s.sv.Disclosures.ExpandedTools[itemKey] = expanded
 	}
 	if itemID != "" {
-		s.sv.disclosures.expandedTools[itemID] = expanded
+		s.sv.Disclosures.ExpandedTools[itemID] = expanded
 	}
 }
 func (s *toolCardSession) ToolScrollState(key string) *ui.ScrollState {
 	return s.sv.toolScrollState(key)
 }
 func (s *toolCardSession) PeekToolScrollState(key string) *ui.ScrollState {
-	if s == nil || s.sv == nil || s.sv.disclosures.toolScrolls == nil {
+	if s == nil || s.sv == nil || s.sv.toolScrolls == nil {
 		return nil
 	}
-	return s.sv.disclosures.toolScrolls[key]
+	return s.sv.toolScrolls[key]
 }
 func (s *toolCardSession) ToolCompactHeight(key string) float32 {
-	if s == nil || s.sv == nil || s.sv.disclosures.toolCompactHeights == nil {
+	if s == nil || s.sv == nil || s.sv.Disclosures.ToolCompactHeights == nil {
 		return 0
 	}
-	return s.sv.disclosures.toolCompactHeights[key]
+	return s.sv.Disclosures.ToolCompactHeights[key]
 }
 func (s *toolCardSession) SetToolCompactHeight(key string, h float32) {
 	if s == nil || s.sv == nil {
 		return
 	}
-	if s.sv.disclosures.toolCompactHeights == nil {
-		s.sv.disclosures.toolCompactHeights = make(map[string]float32)
+	if s.sv.Disclosures.ToolCompactHeights == nil {
+		s.sv.Disclosures.ToolCompactHeights = make(map[string]float32)
 	}
-	s.sv.disclosures.toolCompactHeights[key] = h
+	s.sv.Disclosures.ToolCompactHeights[key] = h
 }
 func (s *toolCardSession) CloseToolNavsForItem(key string) { s.sv.closeToolNavsForItem(key) }
 func (s *toolCardSession) ToolNavOpenPtr(navKey string) *bool {
@@ -624,18 +625,18 @@ func (s *toolCardSession) CopiedToolState() (string, time.Time) {
 	if s == nil || s.sv == nil {
 		return "", time.Time{}
 	}
-	return s.sv.disclosures.copiedToolKey, s.sv.disclosures.copiedToolAt
+	return s.sv.Disclosures.CopiedToolKey, s.sv.Disclosures.CopiedToolAt
 }
 func (s *toolCardSession) SetCopiedToolState(key string, at time.Time) {
 	if s == nil || s.sv == nil {
 		return
 	}
-	s.sv.disclosures.copiedToolKey = key
-	s.sv.disclosures.copiedToolAt = at
+	s.sv.Disclosures.CopiedToolKey = key
+	s.sv.Disclosures.CopiedToolAt = at
 }
 func (s *toolCardSession) BumpDisclosureExpandSeq() {
 	if s != nil && s.sv != nil {
-		s.sv.disclosures.disclosureExpandSeq++
+		s.sv.Disclosures.DisclosureExpandSeq++
 	}
 }
 func (s *toolCardSession) PullItemDetail(sessionID, turnID, itemID string) {
@@ -643,10 +644,10 @@ func (s *toolCardSession) PullItemDetail(sessionID, turnID, itemID string) {
 		return
 	}
 	if s.item != nil {
-		s.item.detailMeta.DetailError = false
+		s.item.DetailMeta.DetailError = false
 	} else if s.sv != nil {
-		if target := s.sv.lookupRenderItem(turnID, itemID); target != nil {
-			target.detailMeta.DetailError = false
+		if target := s.sv.LookupRenderItem(turnID, itemID); target != nil {
+			target.DetailMeta.DetailError = false
 		}
 	}
 	s.a.agentPullItemDetail(sessionID, turnID, itemID)
@@ -708,15 +709,15 @@ func (h *toolCardsHost) RemoteMediaStreamURL(serverID, remotePath string) string
 func (h *toolCardsHost) CachedFileExistsForServer(serverID, path string) (bool, bool) {
 	return h.a.agentCachedFileExistsForServer(serverID, path)
 }
-func (h *toolCardsHost) RuntimeReady() bool   { return h.a.winLifecycle.runtimeReady }
+func (h *toolCardsHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
 func (h *toolCardsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *toolCardsHost) CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette {
 	return h.a.agentCardColors(t, p, tones)
 }
-func (h *toolCardsHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
-func (h *toolCardsHost) ScaledCardMonoFont(base float32) float32   { return h.a.scaledCardMonoFont(base) }
-func (h *toolCardsHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
-func (h *toolCardsHost) ScrollGlideAnim() ui.Animation             { return h.a.agentScrollGlideAnim() }
+func (h *toolCardsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
+func (h *toolCardsHost) ScaledCardMonoFont(base float32) float32 { return h.a.scaledCardMonoFont(base) }
+func (h *toolCardsHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
+func (h *toolCardsHost) ScrollGlideAnim() ui.Animation           { return h.a.agentScrollGlideAnim() }
 func (h *toolCardsHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
 	return h.a.agentProgress(el, key, active, c)
 }
@@ -749,12 +750,12 @@ func (h *toolCardsHost) PrepareTraceStepCard(c *ui.Context, args toolcards.Trace
 	if args.Item != nil {
 		if sessID := h.BlockSessionID(args.BlockID); sessID != "" {
 			if sv := h.a.agent.sessions[sessID]; sv != nil {
-				rawItem = sv.lookupRenderItem(args.Item.TurnID, args.Item.ID)
+				rawItem = sv.LookupRenderItem(args.Item.TurnID, args.Item.ID)
 			}
 		}
 		if rawItem == nil {
 			rawItem = &agentRenderItem{
-				uiKey: args.Item.ItemKey, ID: args.Item.ID, TurnID: args.Item.TurnID,
+				UIKey: args.Item.ItemKey, ID: args.Item.ID, TurnID: args.Item.TurnID,
 				Kind: args.Item.Kind, Source: args.Item.Source, Text: args.Item.Text,
 				Output: args.Item.Output, Query: args.Item.Query, Status: args.Item.Status,
 				Media: args.Item.Media, ApprovalOutcome: args.Item.ApprovalOutcome,

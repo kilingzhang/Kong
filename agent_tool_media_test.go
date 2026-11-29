@@ -50,8 +50,8 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 				item.Output = path
 			}
 			sv := a.agent.ensureSessionView(session.ID)
-			sv.items = append(sv.items, item)
-			sv.contentSeq++
+			sv.Items = append(sv.Items, item)
+			sv.ContentSeq++
 			tt.Frame()
 			label := a.msg().AgentPreviewFileTooltip(tc.name)
 			if tc.video {
@@ -103,10 +103,10 @@ func TestAgentViewedImageThumbnailSurvivesOriginalCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	sv := a.agent.ensureSessionView(session.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "viewed-image", TurnID: "turn-m2-1", Kind: "image_view", Query: path, Status: "completed", Completed: true,
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	preview := a.msg().AgentPreviewFileTooltip(name)
 	if _, ok := tt.AccessByRole(ui.RoleButton, preview); !ok {
@@ -149,8 +149,8 @@ func TestAgentToolAudioFileResultOpensPlayer(t *testing.T) {
 		Output: "file://" + strings.ReplaceAll(path, " ", "%20"), Status: "completed", Completed: true,
 	}
 	sv := a.agent.ensureSessionView(session.ID)
-	sv.items = append(sv.items, item)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, item)
+	sv.ContentSeq++
 	tt.Frame()
 	click(t, tt, agentToolStepLabel(a.msg(), project.RootPath, item))
 	click(t, tt, a.msg().AgentAudioPlay()+": "+name)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
@@ -142,18 +143,18 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 	if gs.activeItemID != traceKey || gs.started.IsZero() {
 		start := c.Now()
 		foundStart := false
-		if seg.userItem != nil && seg.userItem.SentAtMs > 0 {
-			start = time.UnixMilli(seg.userItem.SentAtMs)
+		if seg.UserItem != nil && seg.UserItem.SentAtMs > 0 {
+			start = time.UnixMilli(seg.UserItem.SentAtMs)
 			foundStart = true
 		}
-		if !foundStart && sv != nil && seg.turnID != "" && sv.disclosures.turnStartedAtMs != nil {
-			if ts := sv.disclosures.turnStartedAtMs[seg.turnID]; ts > 0 {
+		if !foundStart && sv != nil && seg.TurnID != "" && sv.Disclosures.TurnStartedAtMs != nil {
+			if ts := sv.Disclosures.TurnStartedAtMs[seg.TurnID]; ts > 0 {
 				start = time.UnixMilli(ts)
 				foundStart = true
 			}
 		}
 		if !foundStart {
-			for _, it := range seg.traceItems {
+			for _, it := range seg.TraceItems {
 				if it == nil {
 					continue
 				}
@@ -178,8 +179,8 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 	if elapsedMs < 0 {
 		elapsedMs = 0
 	}
-	if sum.traceDurMs > elapsedMs {
-		elapsedMs = sum.traceDurMs
+	if sum.TraceDurMs > elapsedMs {
+		elapsedMs = sum.TraceDurMs
 	}
 	if tick && !c.WindowHidden() {
 		now := c.Now()
@@ -198,7 +199,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 
 	lastTextIdx := -1
 	for i, g := range groups {
-		if g.kind == agentTimelineText && len(g.items) > 0 && strings.TrimSpace(g.items[0].Text) != "" {
+		if g.Kind == agentTimelineText && len(g.Items) > 0 && strings.TrimSpace(g.Items[0].Text) != "" {
 			lastTextIdx = i
 		}
 	}
@@ -206,7 +207,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	var allWorkItems []*agentRenderItem
 	seenNonScheduler := false
 	for i, g := range groups {
-		if g.kind == agentTimelineSchedulerEvent || g.kind == agentTimelineAnsweredInput {
+		if g.Kind == agentTimelineSchedulerEvent || g.Kind == agentTimelineAnsweredInput {
 			if !seenNonScheduler {
 				leadingSchedulerEvents = append(leadingSchedulerEvents, g)
 			} else {
@@ -214,30 +215,30 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 			}
 			continue
 		}
-		if g.kind == agentTimelineSubagents {
+		if g.Kind == agentTimelineSubagents {
 			seenNonScheduler = true
 			liveSubagentGroups = append(liveSubagentGroups, g)
 			continue
 		}
-		if g.kind == agentTimelineText {
-			if len(g.items) == 0 || strings.TrimSpace(g.items[0].Text) == "" {
+		if g.Kind == agentTimelineText {
+			if len(g.Items) == 0 || strings.TrimSpace(g.Items[0].Text) == "" {
 				continue
 			}
 			seenNonScheduler = true
-			if i == lastTextIdx || agentIsRichCommentary(g.items[0].Text) {
+			if i == lastTextIdx || agentIsRichCommentary(g.Items[0].Text) {
 				inlineTextGroups = append(inlineTextGroups, g)
 			} else {
 				foldedTextGroups = append(foldedTextGroups, g)
 			}
 			continue
 		}
-		if g.kind == agentTimelineTools && len(g.items) == 1 && g.items[0] != nil && g.items[0].Kind == "plan" {
+		if g.Kind == agentTimelineTools && len(g.Items) == 1 && g.Items[0] != nil && g.Items[0].Kind == "plan" {
 			seenNonScheduler = true
 			inlineTextGroups = append(inlineTextGroups, g)
 			continue
 		}
 		seenNonScheduler = true
-		allWorkItems = append(allWorkItems, g.items...)
+		allWorkItems = append(allWorkItems, g.Items...)
 	}
 
 	tcLive := agentTimelineTraceCtx{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, traceKey: traceKey}
@@ -256,12 +257,12 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	var liveThoughtItems []*agentRenderItem
 	if activeTool == nil && len(groups) > 0 {
 		lastG := groups[len(groups)-1]
-		if lastG.running {
-			switch lastG.kind {
+		if lastG.Running {
+			switch lastG.Kind {
 			case agentTimelineThinking:
-				liveThoughtItems = lastG.items
+				liveThoughtItems = lastG.Items
 			case agentTimelineTools:
-				lastSt := inspectAgentWorkGroup(lastG.items)
+				lastSt := inspectAgentWorkGroup(lastG.Items)
 				if lastSt.activeTool == nil && lastSt.runningTailThought != nil {
 					liveThoughtItems = []*agentRenderItem{lastSt.runningTailThought}
 				}
@@ -280,16 +281,16 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	elapsedArgs.tick = len(foldedTextGroups) > 0 || activeTool != nil || len(liveThoughtItems) > 0
 	elapsedMs := agentMinimalTurnElapsedMs(c, elapsedArgs)
 	if elapsedMs > 0 {
-		if sv.disclosures.traceLiveElapsedMs == nil {
-			sv.disclosures.traceLiveElapsedMs = make(map[string]int64)
+		if sv.Disclosures.TraceLiveElapsedMs == nil {
+			sv.Disclosures.TraceLiveElapsedMs = make(map[string]int64)
 		}
-		if elapsedMs > sv.disclosures.traceLiveElapsedMs[traceKey] {
-			sv.disclosures.traceLiveElapsedMs[traceKey] = elapsedMs
+		if elapsedMs > sv.Disclosures.TraceLiveElapsedMs[traceKey] {
+			sv.Disclosures.TraceLiveElapsedMs[traceKey] = elapsedMs
 		}
-		if seg.turnID != "" {
-			turnKey := "turn:" + seg.turnID
-			if elapsedMs > sv.disclosures.traceLiveElapsedMs[turnKey] {
-				sv.disclosures.traceLiveElapsedMs[turnKey] = elapsedMs
+		if seg.TurnID != "" {
+			turnKey := "turn:" + seg.TurnID
+			if elapsedMs > sv.Disclosures.TraceLiveElapsedMs[turnKey] {
+				sv.Disclosures.TraceLiveElapsedMs[turnKey] = elapsedMs
 			}
 		}
 	}
@@ -309,7 +310,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 		activeTool: activeTool, mdOpts: mdOpts, elapsedMs: elapsedMs,
 	})
 	if !ephExpanded && ephProg <= 0.005 {
-		if bg := agentBackgroundRunningItems(seg.traceItems); len(bg) > 0 {
+		if bg := agentBackgroundRunningItems(seg.TraceItems); len(bg) > 0 {
 			for _, it := range bg {
 				a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
 			}
@@ -319,7 +320,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 		a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
 			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
-			GroupKey: sg.key, Items: toCompanionRenderItems(sg.items),
+			GroupKey: sg.Key, Items: toCompanionRenderItems(sg.Items),
 		})
 	}
 }
@@ -369,7 +370,7 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 				}
 				if next {
 					updatesGs.override = 1
-					sv.disclosures.disclosureExpandSeq++
+					sv.Disclosures.DisclosureExpandSeq++
 				} else {
 					updatesGs.override = -1
 					if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
@@ -423,7 +424,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 		}
 		showLiveTimer = true
 	case len(liveThoughtItems) > 0:
-		activeID := agentItemKey(liveThoughtItems[len(liveThoughtItems)-1])
+		activeID := agentchat.ItemKey(liveThoughtItems[len(liveThoughtItems)-1])
 		thinkRawMs := agentLiveThinkingRawElapsedMs(c, ephGs, activeID, liveThoughtItems)
 		if thinkRawMs < 1000 && workStats.toolCount > 0 {
 			if thinkRawMs > 0 && !c.WindowHidden() {
@@ -507,7 +508,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 					}
 					if next {
 						ephGs.override = 1
-						sv.disclosures.disclosureExpandSeq++
+						sv.Disclosures.DisclosureExpandSeq++
 					} else {
 						ephGs.override = -1
 						if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {

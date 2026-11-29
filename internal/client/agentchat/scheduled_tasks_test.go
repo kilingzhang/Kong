@@ -55,8 +55,8 @@ func (f *fakeScheduledTasksHost) CallServerNode(_ context.Context, _, method str
 	}
 	return 1, nil
 }
-func (f *fakeScheduledTasksHost) PostUIUpdate(fn func())  { fn() }
-func (f *fakeScheduledTasksHost) InvalidateAllWindows()   {}
+func (f *fakeScheduledTasksHost) PostUIUpdate(fn func()) { fn() }
+func (f *fakeScheduledTasksHost) InvalidateAllWindows()  {}
 func (f *fakeScheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *agentproto.ScheduledTask) {
 	f.openedSID = sid
 	f.openedTask = editTask

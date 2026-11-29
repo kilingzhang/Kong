@@ -33,11 +33,11 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy."},
 	}
-	sv.pendingRequests = []agentproto.PendingRequest{{
+	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-auto",
 		SessionID: sess.ID,
 		TurnID:    "t1",
@@ -60,7 +60,7 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 			},
 		},
 	}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()

@@ -93,7 +93,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(env.s2.ID)
-	sv.items = append(sv.items, &agentRenderItem{ID: "first-message", Kind: "user", Text: "FIRST MESSAGE SHOULD NOT BE INLINE"})
+	sv.Items = append(sv.Items, &agentRenderItem{ID: "first-message", Kind: "user", Text: "FIRST MESSAGE SHOULD NOT BE INLINE"})
 	row, ok := findSidebarButton(tt, env.s2.Title)
 	if !ok {
 		t.Fatalf("missing session row %q", env.s2.Title)

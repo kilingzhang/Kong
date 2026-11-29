@@ -293,13 +293,13 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	a.setAgentSessionStatus(sRun.ID, "running", "")
 
 	sv := a.agent.ensureSessionView(sRun.ID)
-	sv.hydration.hydrated = true
-	sv.activeTurnID = "t1"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.ActiveTurnID = "t1"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Run build"},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: false, Status: "running", Command: "go test ./..."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.agent.sidebarShelves.WorkingExpanded = true
 	a.bindActivePaneToSession(sRun.ID)
 
@@ -308,7 +308,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	tt.SetVibrancy(false)
 	tt.Frame()
 
-	if !sv.disclosures.traceWasRunning["t1"] {
+	if !sv.Disclosures.TraceWasRunning["t1"] {
 		t.Fatal("expected traceWasRunning[\"t1\"] recorded while trace item is running")
 	}
 
@@ -342,37 +342,37 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	}
 
 	// Under ReduceMotion/MotionOff, completing a trace must NOT trigger turn glint.
-	sv.activeTurnID = ""
-	sv.items[1].Completed = true
-	sv.items[1].Status = "completed"
-	sv.items[1].DurationMs = 850
-	sv.items[1].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}
-	sv.contentSeq++
+	sv.ActiveTurnID = ""
+	sv.Items[1].Completed = true
+	sv.Items[1].Status = "completed"
+	sv.Items[1].DurationMs = 850
+	sv.Items[1].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}
+	sv.ContentSeq++
 	a.setAgentSessionStatus(sRun.ID, "idle", "")
 	tt.Frame()
-	if len(sv.disclosures.traceCompletedAt) != 0 {
-		t.Fatalf("expected zero turn glint under ReduceMotion, got %+v", sv.disclosures.traceCompletedAt)
+	if len(sv.Disclosures.TraceCompletedAt) != 0 {
+		t.Fatalf("expected zero turn glint under ReduceMotion, got %+v", sv.Disclosures.TraceCompletedAt)
 	}
 
 	// Reset and verify one-shot 240ms turn-complete glint under Snappy motion.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	sv.activeTurnID = "t2"
-	sv.items = append(sv.items,
+	sv.ActiveTurnID = "t2"
+	sv.Items = append(sv.Items,
 		&agentRenderItem{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Text: "Verify glint"},
 		&agentRenderItem{ID: "cmd2", TurnID: "t2", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
-	sv.activeTurnID = ""
-	sv.items[3].Completed = true
-	sv.items[3].Status = "completed"
-	sv.items[3].DurationMs = 420
-	sv.items[3].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "codex_ui.go"}}
-	sv.contentSeq++
+	sv.ActiveTurnID = ""
+	sv.Items[3].Completed = true
+	sv.Items[3].Status = "completed"
+	sv.Items[3].DurationMs = 420
+	sv.Items[3].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "codex_ui.go"}}
+	sv.ContentSeq++
 	tt.Frame()
 
-	if _, ok := sv.disclosures.traceCompletedAt["t2"]; !ok {
+	if _, ok := sv.Disclosures.TraceCompletedAt["t2"]; !ok {
 		t.Fatal("expected traceCompletedAt[\"t2\"] recorded for one-shot 240ms glint")
 	}
 	glint0 := tt.Image()
@@ -386,8 +386,8 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	// Settle completely after 240ms.
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if len(sv.disclosures.traceCompletedAt) != 0 {
-		t.Fatalf("expected turn glint to clear after 240ms, got %+v", sv.disclosures.traceCompletedAt)
+	if len(sv.Disclosures.TraceCompletedAt) != 0 {
+		t.Fatalf("expected turn glint to clear after 240ms, got %+v", sv.Disclosures.TraceCompletedAt)
 	}
 }
 
@@ -436,12 +436,12 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Kong"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.bindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
@@ -527,12 +527,12 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	a.applyAgentIndex(snap)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify settled toast animation."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 200, Text: "Done."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt := newTester(t, a)
 	tt.SetDark(true)
 	tt.SetVibrancy(false)
@@ -731,13 +731,13 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	tt.SetDark(true)
 	a.bindActivePaneToSession(sDone.ID)
 	sv := a.agent.ensureSessionView(sDone.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit pixel surface contrast, orbital spinner, and toast sprite."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 420, Command: "go vet .", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "Verified Obsidian Dusk `#10131E` and Starlight Mist `#F6F7FB` canvases with crisp square-pixel sprites."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:     "snap-toast",
 		Title:  "Verification Passed",
@@ -1029,14 +1029,14 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	pv := ca.agent.ensurePaneView(blk.ID)
 	sv := ca.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify HD-2D optical pixel composer and token bar."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Settled session ready for HD-2D verification."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	ctxLimit := int64(200000)
-	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
+	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		ModelContextWindow:  &ctxLimit,
 		TotalTokens:         162000,
 		InputTokens:         52000,

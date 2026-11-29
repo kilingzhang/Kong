@@ -45,12 +45,12 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 
 	now := time.Now()
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "a-1", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md},
 	}
-	sv.disclosures.turnCompletedAtMs["t-1"] = now.UnixMilli()
-	sv.contentSeq++
+	sv.Disclosures.TurnCompletedAtMs["t-1"] = now.UnixMilli()
+	sv.ContentSeq++
 
 	tt := ui.NewTesterWith(a.view, 900, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetScale(2)

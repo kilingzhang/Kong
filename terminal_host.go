@@ -26,16 +26,16 @@ type terminalHost struct {
 	a *app
 }
 
-func (h *terminalHost) MainWindow() *mygo.Window                { return h.a.win }
-func (h *terminalHost) DesktopPlatform() bool                   { return h.a.isDesktopPlatform() }
-func (h *terminalHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
-func (h *terminalHost) MotionDisabled(c *ui.Context) bool       { return h.a.agentMotionDisabled(c) }
-func (h *terminalHost) TouchHapticLight(c *ui.Context)          { h.a.touchHapticLight(c) }
-func (h *terminalHost) TouchHapticSelection(c *ui.Context)      { h.a.touchHapticSelection(c) }
-func (h *terminalHost) BlurFocusedInputs(c *ui.Context)         { h.a.blurFocusedInputs(c) }
-func (h *terminalHost) Tx(c *ui.Context) locales.Messages       { return h.a.tx(c) }
-func (h *terminalHost) Msg() locales.Messages                 { return h.a.msg() }
-func (h *terminalHost) Material() int                           { return h.a.material }
+func (h *terminalHost) MainWindow() *mygo.Window                   { return h.a.win }
+func (h *terminalHost) DesktopPlatform() bool                      { return h.a.isDesktopPlatform() }
+func (h *terminalHost) UseTouchUI(c *ui.Context) bool              { return h.a.useTouchUI(c) }
+func (h *terminalHost) MotionDisabled(c *ui.Context) bool          { return h.a.agentMotionDisabled(c) }
+func (h *terminalHost) TouchHapticLight(c *ui.Context)             { h.a.touchHapticLight(c) }
+func (h *terminalHost) TouchHapticSelection(c *ui.Context)         { h.a.touchHapticSelection(c) }
+func (h *terminalHost) BlurFocusedInputs(c *ui.Context)            { h.a.blurFocusedInputs(c) }
+func (h *terminalHost) Tx(c *ui.Context) locales.Messages          { return h.a.tx(c) }
+func (h *terminalHost) Msg() locales.Messages                      { return h.a.msg() }
+func (h *terminalHost) Material() int                              { return h.a.material }
 func (h *terminalHost) InterfacePrefs() prefs.InterfacePreferences { return h.a.prefs.Interface }
 func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences   { return h.a.prefs.Terminal }
 func (h *terminalHost) NotificationPrefs() prefs.NotificationPreferences {
@@ -757,16 +757,16 @@ func (h *companionHost) SupportsStopTask(serverID, engine string) bool {
 }
 func (h *companionHost) ExpandedScriptOpen(sessionID, key string) bool {
 	if sv := h.a.agent.sessions[sessionID]; sv != nil {
-		return sv.disclosures.expandedUserMsgs[key]
+		return sv.Disclosures.ExpandedUserMsgs[key]
 	}
 	return false
 }
 func (h *companionHost) ToggleExpandedScript(sessionID, key string) {
 	if sv := h.a.agent.sessions[sessionID]; sv != nil {
-		if sv.disclosures.expandedUserMsgs == nil {
-			sv.disclosures.expandedUserMsgs = make(map[string]bool)
+		if sv.Disclosures.ExpandedUserMsgs == nil {
+			sv.Disclosures.ExpandedUserMsgs = make(map[string]bool)
 		}
-		sv.disclosures.expandedUserMsgs[key] = !sv.disclosures.expandedUserMsgs[key]
+		sv.Disclosures.ExpandedUserMsgs[key] = !sv.Disclosures.ExpandedUserMsgs[key]
 	}
 }
 func (h *companionHost) TDWorkflowExpanded(blockID, subID string, defaultOpen bool) bool {
@@ -847,8 +847,8 @@ func (h *companionHost) FormatWorkDuration(ms int64) string         { return for
 func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
 	return formatAgentSentTime(ms, now)
 }
-func (h *companionHost) ScaledDocFont(base float32) float32           { return h.a.scaledDocFont(base) }
-func (h *companionHost) MonoFontFamily() string                       { return h.a.monoFontFamily() }
+func (h *companionHost) ScaledDocFont(base float32) float32 { return h.a.scaledDocFont(base) }
+func (h *companionHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
 func (h *companionHost) TouchControlSize(c *ui.Context, base float32) float32 {
 	return h.a.touchControlSize(c, base)
 }
@@ -866,15 +866,17 @@ func (h *companionHost) SetDisclosureAnimating(blockID string) {
 		pv.scrollAnchor.disclosureAnimating = true
 	}
 }
-func (h *companionHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
-func (h *companionHost) TouchHapticSelection(c *ui.Context)    { h.a.touchHapticSelection(c) }
-func (h *companionHost) TouchHapticMedium(c *ui.Context)       { h.a.touchHapticMedium(c) }
-func (h *companionHost) TouchHapticSuccess(c *ui.Context)      { h.a.touchHapticSuccess(c) }
-func (h *companionHost) TouchHapticWarning(c *ui.Context)      { h.a.touchHapticWarning(c) }
-func (h *companionHost) Msg() locales.Messages                 { return h.a.msg() }
-func (h *companionHost) Tx(c *ui.Context) locales.Messages     { return h.a.tx(c) }
-func (h *companionHost) QueueToast(kind, title, detail string) { h.a.shell().QueueToast(kind, title, detail) }
-func (h *companionHost) QueueErrorToast(err error)             { h.a.shell().QueueErrorToast(err) }
+func (h *companionHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }
+func (h *companionHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *companionHost) TouchHapticMedium(c *ui.Context)    { h.a.touchHapticMedium(c) }
+func (h *companionHost) TouchHapticSuccess(c *ui.Context)   { h.a.touchHapticSuccess(c) }
+func (h *companionHost) TouchHapticWarning(c *ui.Context)   { h.a.touchHapticWarning(c) }
+func (h *companionHost) Msg() locales.Messages              { return h.a.msg() }
+func (h *companionHost) Tx(c *ui.Context) locales.Messages  { return h.a.tx(c) }
+func (h *companionHost) QueueToast(kind, title, detail string) {
+	h.a.shell().QueueToast(kind, title, detail)
+}
+func (h *companionHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
 func (h *companionHost) ActionBlockedToast(title, reason string) {
 	h.a.shell().ActionBlockedToast(title, reason)
 }

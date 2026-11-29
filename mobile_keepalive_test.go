@@ -605,7 +605,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		var ok bool
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
-			ok = sv.hydration.hydrated && !sv.hydration.attachInFlight && a.agent.attached[sid]
+			ok = sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.agent.attached[sid]
 		})
 		return ok
 	}, "initial session attach")
@@ -621,8 +621,8 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		var seq uint64
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
-			seq = sv.lastSeq
-			origAttachOp = sv.hydration.attachOp
+			seq = sv.LastSeq
+			origAttachOp = sv.Hydration.AttachOp
 		})
 		return hasSeenTitle("before-drop") && seq > 0
 	}, "initial live session event")
@@ -649,7 +649,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		var ok bool
 		onMain(func() {
 			sv := a.agent.ensureSessionView(sid)
-			ok = sv.hydration.attachOp > origAttachOp && !sv.hydration.attachInFlight && a.agent.attached[sid]
+			ok = sv.Hydration.AttachOp > origAttachOp && !sv.Hydration.AttachInFlight && a.agent.attached[sid]
 		})
 		return ok
 	}, "fast resume re-attach on new controlConn")

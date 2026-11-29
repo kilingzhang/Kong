@@ -1,10 +1,10 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"path/filepath"
 	"strings"
 	"testing"

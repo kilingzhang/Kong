@@ -535,7 +535,7 @@ func (h *outboxHost) HasControlBackendFor(serverID string) bool {
 }
 func (h *outboxHost) BumpSessionContentSeq(sessionID string) {
 	if sv := h.a.agent.sessions[sessionID]; sv != nil {
-		sv.contentSeq++
+		sv.ContentSeq++
 	}
 }
 func (h *outboxHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
@@ -597,11 +597,11 @@ func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 func (h *outboxHost) TranslationEnabledFor(sessionID, engine string) bool {
 	return h.a.translation().EnabledFor(sessionID, engine)
 }
-func (h *outboxHost) IsTranslationError(err error) bool      { return translationui.IsSendError(err) }
-func (h *outboxHost) FormatError(err error) string           { return h.a.formatAppError(err) }
-func (h *outboxHost) ContentFontSize() float32               { return h.a.contentFontSize() }
-func (h *outboxHost) ProseLineHeight() float32               { return h.a.proseLineHeight() }
-func (h *outboxHost) MotionDisabled(c *ui.Context) bool      { return h.a.agentMotionDisabled(c) }
+func (h *outboxHost) IsTranslationError(err error) bool { return translationui.IsSendError(err) }
+func (h *outboxHost) FormatError(err error) string      { return h.a.formatAppError(err) }
+func (h *outboxHost) ContentFontSize() float32          { return h.a.contentFontSize() }
+func (h *outboxHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
+func (h *outboxHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *outboxHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
 	return h.a.touchControlSize(c, minPx)
 }
@@ -631,7 +631,7 @@ func (a *app) approvalDeckArgs(args agentComposerDeckArgs) approvalsui.DeckRende
 	}
 	var pending []agentproto.PendingRequest
 	if args.sv != nil {
-		pending = args.sv.pendingRequests
+		pending = args.sv.PendingRequests
 	}
 	var draft approvalsui.DraftState
 	if args.pv != nil {
@@ -654,11 +654,11 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentproto
 	if sv == nil || req.ItemID == "" {
 		return req
 	}
-	it := sv.itemByID[req.ItemID]
+	it := sv.ItemByID[req.ItemID]
 	if it == nil {
-		for i := len(sv.items) - 1; i >= 0; i-- {
-			if sv.items[i] != nil && sv.items[i].ID == req.ItemID {
-				it = sv.items[i]
+		for i := len(sv.Items) - 1; i >= 0; i-- {
+			if sv.Items[i] != nil && sv.Items[i].ID == req.ItemID {
+				it = sv.Items[i]
 				break
 			}
 		}
@@ -673,31 +673,31 @@ type approvalsHost struct {
 	a *app
 }
 
-func (h *approvalsHost) Messages(c *ui.Context) locales.Messages        { return h.a.tx(c) }
-func (h *approvalsHost) Viewport() kit.ViewportProfile                  { return h.a.viewport }
+func (h *approvalsHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *approvalsHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
 func (h *approvalsHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }
-func (h *approvalsHost) MotionDisabled(c *ui.Context) bool              { return h.a.agentMotionDisabled(c) }
-func (h *approvalsHost) OverdriveMotion(c *ui.Context) bool             { return h.a.isOverdriveMotion(c) }
-func (h *approvalsHost) HD2DEnergyScale(c *ui.Context) float32          { return h.a.hd2dEnergyScale(c) }
+func (h *approvalsHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
+func (h *approvalsHost) OverdriveMotion(c *ui.Context) bool    { return h.a.isOverdriveMotion(c) }
+func (h *approvalsHost) HD2DEnergyScale(c *ui.Context) float32 { return h.a.hd2dEnergyScale(c) }
 func (h *approvalsHost) Progress(el ui.Element, key string, open bool, c *ui.Context) float32 {
 	return h.a.agentProgress(el, key, open, c)
 }
-func (h *approvalsHost) MonoFontFamily() string                         { return h.a.monoFontFamily() }
-func (h *approvalsHost) ScaledDocFont(base float32) float32             { return h.a.scaledDocFont(base) }
-func (h *approvalsHost) ScaledCardMonoFont(base float32) float32        { return h.a.scaledCardMonoFont(base) }
-func (h *approvalsHost) UseTouchUI(c *ui.Context) bool                  { return h.a.useTouchUI(c) }
+func (h *approvalsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
+func (h *approvalsHost) ScaledDocFont(base float32) float32      { return h.a.scaledDocFont(base) }
+func (h *approvalsHost) ScaledCardMonoFont(base float32) float32 { return h.a.scaledCardMonoFont(base) }
+func (h *approvalsHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
 func (h *approvalsHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
 	return h.a.touchControlSize(c, minPx)
 }
-func (h *approvalsHost) TouchHapticSelection(c *ui.Context)             { h.a.touchHapticSelection(c) }
-func (h *approvalsHost) TouchHapticLight(c *ui.Context)                 { h.a.touchHapticLight(c) }
-func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)               { h.a.touchHapticSuccess(c) }
-func (h *approvalsHost) FolderIcon() kit.IconRef                        { return agentFolderIcon }
-func (h *approvalsHost) ShieldReadIcon() kit.IconRef                    { return agentShieldReadIcon }
-func (h *approvalsHost) SquarePenIcon() kit.IconRef                     { return agentSquarePenIcon }
-func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef           { return kit.ToolFileIcon(path) }
+func (h *approvalsHost) TouchHapticSelection(c *ui.Context)   { h.a.touchHapticSelection(c) }
+func (h *approvalsHost) TouchHapticLight(c *ui.Context)       { h.a.touchHapticLight(c) }
+func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)     { h.a.touchHapticSuccess(c) }
+func (h *approvalsHost) FolderIcon() kit.IconRef              { return agentFolderIcon }
+func (h *approvalsHost) ShieldReadIcon() kit.IconRef          { return agentShieldReadIcon }
+func (h *approvalsHost) SquarePenIcon() kit.IconRef           { return agentSquarePenIcon }
+func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef { return kit.ToolFileIcon(path) }
 func (h *approvalsHost) DeckState(blockID string, create bool) *approvalsui.DeckState {
 	if st := getAgentDeckUIState(h.a, blockID, create); st != nil {
 		return &st.deck

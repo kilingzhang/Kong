@@ -5,7 +5,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/locales"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +30,7 @@ func renderAgentSystemNotice(c *ui.Context, key, text string, tones agentTones) 
 // a divider control that pages older turns into the timeline on demand.
 func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, sv *agentSessionView, tones agentTones, p kit.Palette, tx locales.Messages) {
 	label := tx.AgentHistoryLoadEarlier()
-	if sv.olderPull.olderBusy {
+	if sv.OlderPull.OlderBusy {
 		label = tx.AgentHistoryLoadingEarlier()
 	}
 	key := "chat-history-earlier-" + sessionID
@@ -39,18 +38,18 @@ func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, 
 		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
 		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
 			AlignItems(ui.Center).Justify(ui.Center).Label(label)
-		if btn.Hovered() && !sv.olderPull.olderBusy {
+		if btn.Hovered() && !sv.OlderPull.OlderBusy {
 			btn.Background(p.Hover)
 		}
 		btn.Children(func() {
 			color := tones.Secondary
-			if btn.Hovered() && !sv.olderPull.olderBusy {
+			if btn.Hovered() && !sv.OlderPull.OlderBusy {
 				color = p.Text
 			}
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
 		})
 		btn.OnClick(func() {
-			if sv.olderPull.olderBusy {
+			if sv.OlderPull.OlderBusy {
 				return
 			}
 			if a.agentOlderUnsupported(sessionID, sv) {
@@ -105,11 +104,11 @@ func (a *app) renderAgentTurnOmittedControl(c *ui.Context, args agentTurnOmitted
 func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusArgs) {
 	t, p, tones, tx, sessionID, sv, item, key :=
 		args.t, args.p, args.tones, args.tx, args.sessionID, args.sv, args.item, args.key
-	if item == nil || !item.detailMeta.DetailTruncated {
+	if item == nil || !item.DetailMeta.DetailTruncated {
 		return
 	}
 	disableMotion := a.agentMotionDisabled(c)
-	if item.detailMeta.DetailLoading {
+	if item.DetailMeta.DetailLoading {
 		ui.Row(c.Key(key + "-loading")).MinHeight(kit.WorkspaceControlSize(c, 22)).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(11, 11).Center().Shrink(0).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
@@ -144,7 +143,7 @@ func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusA
 			a.shell().QueueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
 			return
 		}
-		item.detailMeta.DetailError = false
+		item.DetailMeta.DetailError = false
 		a.agentPullItemDetail(sessionID, item.TurnID, item.ID)
 	})
 }
@@ -218,110 +217,27 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 }
 
 func formatAgentReconnectNotice(tx locales.Messages, sv *agentSessionView) string {
-	if sv == nil || sv.hydration.retryNotice == "" {
+	if sv == nil || sv.Hydration.RetryNotice == "" {
 		return ""
 	}
-	if sv.hydration.retryAttempt > 0 && sv.hydration.retryMax > 0 {
-		return tx.AgentReconnectingProgressFmt(strconv.Itoa(sv.hydration.retryAttempt), strconv.Itoa(sv.hydration.retryMax))
+	if sv.Hydration.RetryAttempt > 0 && sv.Hydration.RetryMax > 0 {
+		return tx.AgentReconnectingProgressFmt(strconv.Itoa(sv.Hydration.RetryAttempt), strconv.Itoa(sv.Hydration.RetryMax))
 	}
-	if _, _, detail, isReconnect := agentchat.ParseReconnectProgress(sv.hydration.retryNotice); isReconnect {
+	if _, _, detail, isReconnect := agentchat.ParseReconnectProgress(sv.Hydration.RetryNotice); isReconnect {
 		if detail == "" {
 			return tx.AgentReconnectingGeneric()
 		}
 		return tx.AgentReconnectingDetailFmt(detail)
 	}
-	return tx.AgentReconnectingDetailFmt(sv.hydration.retryNotice)
-}
-
-func summarizeAgentTurnError(tx locales.Messages, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	host, isLocal := extractCodexErrorURLHost(trimmed)
-	statusText := extractCodexErrorHTTPStatus(trimmed)
-	if statusText != "" && host != "" {
-		if isLocal {
-			return tx.AgentErrLocalGatewayStatusFmt(statusText, host)
-		}
-		return tx.AgentErrUpstreamStatusFmt(statusText, host)
-	}
-	if isLocal && host != "" {
-		lower := strings.ToLower(trimmed)
-		if strings.Contains(lower, "connection refused") ||
-			strings.Contains(lower, "econnrefused") ||
-			strings.Contains(lower, "connect error") ||
-			strings.Contains(lower, "error sending request") ||
-			strings.Contains(lower, "connection reset") ||
-			strings.Contains(lower, "broken pipe") {
-			return tx.AgentErrLocalGatewayUnreachableFmt(host)
-		}
-	}
-	return ""
-}
-
-func extractCodexErrorURLHost(s string) (host string, isLocal bool) {
-	lower := strings.ToLower(s)
-	idx := strings.Index(lower, "http://")
-	if idx < 0 {
-		idx = strings.Index(lower, "https://")
-	}
-	if idx < 0 {
-		return "", false
-	}
-	rest := s[idx:]
-	end := len(rest)
-	for i := 0; i < len(rest); i++ {
-		switch rest[i] {
-		case ' ', '\t', '\r', '\n', ',', ';', ')', ']', '"', '\'':
-			end = i
-			i = len(rest)
-		}
-	}
-	rawURL := strings.TrimRight(rest[:end], ".")
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
-		return "", false
-	}
-	hn := strings.ToLower(u.Hostname())
-	local := hn == "127.0.0.1" || hn == "localhost" || hn == "::1"
-	return u.Host, local
-}
-
-func extractCodexErrorHTTPStatus(s string) string {
-	lower := strings.ToLower(s)
-	for _, marker := range []string{"unexpected status ", "status code ", "http status ", "http "} {
-		pos := strings.Index(lower, marker)
-		if pos < 0 {
-			continue
-		}
-		after := strings.TrimSpace(s[pos+len(marker):])
-		if len(after) < 3 || (after[0] != '4' && after[0] != '5') || after[1] < '0' || after[1] > '9' || after[2] < '0' || after[2] > '9' {
-			continue
-		}
-		end := len(after)
-		for i := 3; i < len(after); i++ {
-			switch after[i] {
-			case ':', ',', ';', '\r', '\n', '(':
-				end = i
-				i = len(after)
-			}
-		}
-		cand := strings.TrimSpace(after[:end])
-		if len(cand) > 40 {
-			cand = after[:3]
-		}
-		return cand
-	}
-	return ""
+	return tx.AgentReconnectingDetailFmt(sv.Hydration.RetryNotice)
 }
 
 // renderCodexSessionLoading shows the first-load state while session history is
 // being hydrated, including which automatic retry attempt is running.
 func (a *app) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, sessID string, sv *agentSessionView) {
 	label := tx.AgentSessionLoading()
-	if sv.hydration.hydrateAttempt > 0 {
-		label = tx.AgentSessionLoadingRetryFmt(strconv.Itoa(sv.hydration.hydrateAttempt+1), strconv.Itoa(agentAttachMaxAttempts))
+	if sv.Hydration.HydrateAttempt > 0 {
+		label = tx.AgentSessionLoadingRetryFmt(strconv.Itoa(sv.Hydration.HydrateAttempt+1), strconv.Itoa(agentAttachMaxAttempts))
 	}
 	ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(20, 20).Center().Children(func() {
@@ -332,18 +248,18 @@ func (a *app) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones agen
 }
 
 func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.Palette, tx locales.Messages, blk *UIBlock, sessID string, sv *agentSessionView) {
-	if sv == nil || sv.turnError == "" {
+	if sv == nil || sv.TurnError == "" {
 		return
 	}
 	tone := kit.ResolvePillTone("error", p)
-	summary := summarizeAgentTurnError(tx, sv.turnError)
-	if sv.hydration.hydrateError {
+	summary := agentchat.SummarizeTurnError(tx, sv.TurnError)
+	if sv.Hydration.HydrateError {
 		summary = tx.AgentSessionLoadFailed()
 	}
 	disableMotion := a.agentMotionDisabled(c)
 	copied := agentItemCopyState(c, sv, "__turn_error__")
 	canRetry := a.agentCanRetryTurnError(blk, sessID, sv)
-	verURL := kongproto.ValidateAntigravityVerificationURL(sv.turnErrorActionURL)
+	verURL := kongproto.ValidateAntigravityVerificationURL(sv.TurnErrorActionURL)
 	blockID := ""
 	if blk != nil {
 		blockID = blk.ID
@@ -365,11 +281,11 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			if summary != "" {
 				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
 			} else {
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.TurnError)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
 			}
-			if rawReset := strings.TrimSpace(sv.turnErrorResetAt); rawReset != "" {
+			if rawReset := strings.TrimSpace(sv.TurnErrorResetAt); rawReset != "" {
 				if resetAt, pErr := time.Parse(time.RFC3339, rawReset); pErr == nil {
 					if rem := resetAt.Sub(c.Now()); rem > 0 {
 						if !c.WindowHidden() {
@@ -406,7 +322,7 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.
 		renderTurnCopyButton(c, agentTurnCopyOpts{
 			tones: tones, p: p,
 			btnKey: "turn-err-copy-" + sessID, swapKey: "turn-err-copy-swap-" + sessID,
-			copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.turnError,
+			copyLabel: tx.AgentCopyError(), copiedLabel: tx.AgentCopiedError(), textToCopy: sv.TurnError,
 			copied: copied, disableMotion: disableMotion, sv: sv, itemID: "__turn_error__",
 		})
 	})
@@ -484,7 +400,7 @@ func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTone
 		return
 	}
 	// Avoid duplicating the countdown if the turn error banner is already showing a live reset countdown.
-	if sv != nil && sv.turnError != "" && strings.TrimSpace(sv.turnErrorResetAt) != "" {
+	if sv != nil && sv.TurnError != "" && strings.TrimSpace(sv.TurnErrorResetAt) != "" {
 		return
 	}
 	now := c.Now()
@@ -513,13 +429,4 @@ func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTone
 	})
 }
 
-type agentTurnSegment struct {
-	turnID           string
-	userItem         *agentRenderItem
-	compactionItem   *agentRenderItem
-	notificationItem *agentRenderItem
-	traceItems       []*agentRenderItem
-	answerItem       *agentRenderItem
-	isActive         bool
-	isPostAnswerTail bool
-}
+type agentTurnSegment = agentchat.TurnSegment

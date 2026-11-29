@@ -263,7 +263,7 @@ func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
 		return orbInfo, btnInfo
 	}
 	setSessionStatus := func(status string) {
-		sv.status = status
+		sv.Status = status
 		for i := range a.agent.index.Sessions {
 			if a.agent.index.Sessions[i].ID == sess.ID {
 				a.agent.index.Sessions[i].Status = status
@@ -413,15 +413,15 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	tx := a.msg()
 
 	sv := a.agent.ensureSessionView(sessID)
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	if cur, ok := a.agentFindSession(sessID); ok {
 		cur.Status = "idle"
 		a.setAgentSessionStatus(sessID, "idle", "")
 	}
 	uItem := &agentRenderItem{
 		ID:        "u-tr-1",
-		uiKey:     "u-tr-1",
+		UIKey:     "u-tr-1",
 		TurnID:    "t-1",
 		Kind:      "user",
 		Text:      "Fix the nil check in main.go",
@@ -438,7 +438,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	}
 	aItem := &agentRenderItem{
 		ID:        "a-tr-1",
-		uiKey:     "a-tr-1",
+		UIKey:     "a-tr-1",
 		TurnID:    "t-1",
 		Kind:      "assistant",
 		Text:      "We can short-circuit the check early to avoid the nil dereference.",
@@ -462,17 +462,17 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	}
 	untranslatedItem := &agentRenderItem{
 		ID:        "a-old-1",
-		uiKey:     "a-old-1",
+		UIKey:     "a-old-1",
 		TurnID:    "t-2",
 		Kind:      "assistant",
 		Text:      "Historical English reply before enabling translation.",
 		Completed: true,
 	}
-	sv.items = []*agentRenderItem{uItem, aItem, untranslatedItem}
-	sv.indexRenderItem(uItem)
-	sv.indexRenderItem(aItem)
-	sv.indexRenderItem(untranslatedItem)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{uItem, aItem, untranslatedItem}
+	sv.IndexRenderItem(uItem)
+	sv.IndexRenderItem(aItem)
+	sv.IndexRenderItem(untranslatedItem)
+	sv.ContentSeq++
 	tt.Frame()
 
 	allText := strings.Join(tt.Texts(), "\n")
@@ -638,15 +638,15 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	a.translation().DispatchMain = func(fn func()) { fn() }
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	if cur, ok := a.agentFindSession(sess.ID); ok {
 		cur.Status = "idle"
 		a.setAgentSessionStatus(sess.ID, "idle", "")
 	}
 	userItem := &agentRenderItem{
 		ID:        "u-tr-live",
-		uiKey:     "u-tr-live",
+		UIKey:     "u-tr-live",
 		TurnID:    "t-1",
 		Kind:      "user",
 		Text:      "Can you make this check exit early?",
@@ -655,7 +655,7 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	}
 	item := &agentRenderItem{
 		ID:        "a-tr-live",
-		uiKey:     "a-tr-live",
+		UIKey:     "a-tr-live",
 		TurnID:    "t-1",
 		Kind:      "assistant",
 		Text:      "We can short-circuit the check early to avoid the nil dereference.",
@@ -670,10 +670,10 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{userItem, item}
-	sv.indexRenderItem(userItem)
-	sv.indexRenderItem(item)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{userItem, item}
+	sv.IndexRenderItem(userItem)
+	sv.IndexRenderItem(item)
+	sv.ContentSeq++
 	tt.Frame()
 
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.ChatTransTranslating()) {
@@ -714,7 +714,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		u := &agentRenderItem{
 			ID:        fmt.Sprintf("u-%d", i),
-			uiKey:     fmt.Sprintf("u-%d", i),
+			UIKey:     fmt.Sprintf("u-%d", i),
 			TurnID:    fmt.Sprintf("t-%d", i),
 			Kind:      "user",
 			Text:      fmt.Sprintf("Question number %d with some extra context.", i),
@@ -722,18 +722,18 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 		}
 		asst := &agentRenderItem{
 			ID:        fmt.Sprintf("a-%d", i),
-			uiKey:     fmt.Sprintf("a-%d", i),
+			UIKey:     fmt.Sprintf("a-%d", i),
 			TurnID:    fmt.Sprintf("t-%d", i),
 			Kind:      "assistant",
 			Text:      fmt.Sprintf("Detailed English answer %d explaining architecture, edge cases, and verification details across multiple lines so the timeline overflows vertically.", i),
 			Completed: true,
 		}
 		items = append(items, u, asst)
-		sv.indexRenderItem(u)
-		sv.indexRenderItem(asst)
+		sv.IndexRenderItem(u)
+		sv.IndexRenderItem(asst)
 	}
-	sv.items = items
-	sv.contentSeq++
+	sv.Items = items
+	sv.ContentSeq++
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
@@ -845,7 +845,7 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	// 2. Idle session -> Send button click preserves draft, keeps status idle (not session turnError),
 	// renders Retry + Send Original, and Send Original sends skip_translation=true.
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
+	sv.Status = "idle"
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 	pv.transUI.Err = ""
 	pv.draft = "这段空闲草稿在翻译失败时绝不能被清空"
@@ -857,8 +857,8 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	if pv.draft != "这段空闲草稿在翻译失败时绝不能被清空" {
 		t.Fatalf("expected pv.draft preserved after Send fail-closed submit, got %q", pv.draft)
 	}
-	if sv.turnError != "" || sv.status != "idle" {
-		t.Fatalf("expected translation failure not to populate generic session turnError or leave error status, got status=%q err=%q", sv.status, sv.turnError)
+	if sv.TurnError != "" || sv.Status != "idle" {
+		t.Fatalf("expected translation failure not to populate generic session turnError or leave error status, got status=%q err=%q", sv.Status, sv.TurnError)
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "HTTP 429: usage limit reached") {
 		t.Fatalf("expected composer translation error bar to render error reason, texts=%v", tt.Texts())
@@ -886,7 +886,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 	aBilingual := &agentRenderItem{
 		ID:        "msg_18eb5df707f99cb800000063",
-		uiKey:     "msg_18eb5df707f99cb800000063",
+		UIKey:     "msg_18eb5df707f99cb800000063",
 		TurnID:    "t-cit-0",
 		Kind:      "assistant",
 		Text:      "Sample Tool: The user guide says it never deletes or changes any local file, if true.",
@@ -903,7 +903,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	}
 	uCited := &agentRenderItem{
 		ID:        "u-cit-1",
-		uiKey:     "u-cit-1",
+		UIKey:     "u-cit-1",
 		TurnID:    "t-cit-1",
 		Kind:      "user",
 		Text:      "Check @main.go for the bug",
@@ -920,7 +920,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	}
 	comm := &agentRenderItem{
 		ID:        "c-tr-1",
-		uiKey:     "c-tr-1",
+		UIKey:     "c-tr-1",
 		TurnID:    "t-cit-1",
 		Kind:      "commentary",
 		Text:      "Let me inspect the entry point first before changing the handler.",
@@ -966,7 +966,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	sentQuotePrompt := citation.ExpandForProvider("[Assistant quote](" + sentQuoteHref + ") " + sessRefTag + "\nThe point is all about reading local files.")
 	uQuote := &agentRenderItem{
 		ID:        "u-cit-quote-1",
-		uiKey:     "u-cit-quote-1",
+		UIKey:     "u-cit-quote-1",
 		TurnID:    "t-cit-2",
 		Kind:      "user",
 		Text:      sentQuotePrompt,
@@ -981,11 +981,11 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{aBilingual, uCited, comm, uQuote}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.Items = []*agentRenderItem{aBilingual, uCited, comm, uQuote}
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	saveTranslationPreviewPNG(t, tt, "citation-quote-bilingual")
 
@@ -1046,7 +1046,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	pv.citations.citationHighlight = citation.Citation{}
 	pv.citations.citationHighlightAlt = nil
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	enOnlyText := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(enOnlyText, "The user guide says it never deletes or changes any local file") || !strings.Contains(enOnlyText, enComment) || !strings.Contains(enOnlyText, "The point is all about reading local files.") {
@@ -1071,7 +1071,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	// Even when the translation plugin is turned off globally, previously translated user
 	// bubbles must still display what the user originally wrote (Chinese), never English-only.
 	a.prefs.Translation.Enabled = false
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	disabledText := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(disabledText, "检查") || !strings.Contains(disabledText, "本质都是读取本地文件") {
@@ -1118,10 +1118,10 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
+	sv.Status = "idle"
 	item := &agentRenderItem{
 		ID:        "a-sel-1",
-		uiKey:     "a-sel-1",
+		UIKey:     "a-sel-1",
 		TurnID:    "t-sel-1",
 		Kind:      "assistant",
 		Phase:     "final_answer",
@@ -1129,9 +1129,9 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 		Status:    "completed",
 		Text:      "I understand. You want the team feel while working alone: a space that seems full of other people.",
 	}
-	sv.items = []*agentRenderItem{item}
-	sv.indexRenderItem(item)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{item}
+	sv.IndexRenderItem(item)
+	sv.ContentSeq++
 
 	// 1. Translation disabled: only Cite appears on selection.
 	a.prefs.Translation.Enabled = false
@@ -1293,21 +1293,21 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 	a.translation().DispatchMain = func(fn func()) { fn() }
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 	item := &agentRenderItem{
 		ID:        "a-hover-cache-1",
-		uiKey:     "a-hover-cache-1",
+		UIKey:     "a-hover-cache-1",
 		TurnID:    "t-hover-1",
 		Kind:      "assistant",
 		Text:      "Previously translated response.",
 		Completed: true,
 		Status:    "completed",
 	}
-	sv.items = []*agentRenderItem{item}
-	sv.indexRenderItem(item)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{item}
+	sv.IndexRenderItem(item)
+	sv.ContentSeq++
 	tt.Frame()
 
 	tx := a.msg()
@@ -1430,13 +1430,13 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	// 1. Rollback / Re-edit a sent translated message restores OriginalText
 	// even when ReadingMode is English OR Translation is later turned off.
 	sv := a.agent.ensureSessionView(sessID)
-	sv.status = "idle"
+	sv.Status = "idle"
 	a.setAgentSessionStatus(sessID, "idle", "")
 	origPrompt := "帮我排查一下 main.go 的超时重试逻辑"
 	sentPrompt := "Help me debug the timeout retry logic in main.go"
 	userItem := &agentRenderItem{
 		ID:        "u-reedit-1",
-		uiKey:     "u-reedit-1",
+		UIKey:     "u-reedit-1",
 		TurnID:    "turn-reedit-1",
 		Kind:      "user",
 		Text:      sentPrompt,
@@ -1452,9 +1452,9 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 			},
 		},
 	}
-	sv.items = []*agentRenderItem{userItem}
-	sv.indexRenderItem(userItem)
-	sv.contentSeq++
+	sv.Items = []*agentRenderItem{userItem}
+	sv.IndexRenderItem(userItem)
+	sv.ContentSeq++
 	tt.Frame()
 
 	// Switch to English-only reading mode AND disable translation plugin:
@@ -1488,7 +1488,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 		OriginalText: queuedOrig,
 		Translated:   queuedSent,
 	}, "")
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{
 		ID:     "opt-queue-reedit-1",
 		Prompt: queuedSent,
 	}}
@@ -1581,16 +1581,16 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "idle"
-	sv.items = []*agentRenderItem{
-		{ID: "a-stream-1", uiKey: "a-stream-1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+	sv.Status = "idle"
+	sv.Items = []*agentRenderItem{
+		{ID: "a-stream-1", UIKey: "a-stream-1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Resource Breach Diagnosis\n1. Cause of the Memory Spike (3.09 GB / ~2.88 GiB vs 2.00 GiB limit)"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	pv := a.agent.ensurePaneView(blkID)
-	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, sv.items[0].Text, ui.Rect{X: 320, Y: 70, W: 360, H: 24})
+	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, sv.Items[0].Text, ui.Rect{X: 320, Y: 70, W: 360, H: 24})
 
 	select {
 	case <-started:

@@ -86,7 +86,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.Sessi
 		return
 	}
 	meta := *ev.SchedulerEvent
-	sv.schedUI.schedulerEvents = append(sv.schedUI.schedulerEvents, meta)
+	sv.Sched.SchedulerEvents = append(sv.Sched.SchedulerEvents, meta)
 
 	// Keep live Orchestrator phase and soft-gate banner synced with backend scheduler events.
 	switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
@@ -95,27 +95,27 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.Sessi
 		if notice == "" {
 			notice = a.msg().SchedOrcSoftGateBanner()
 		}
-		sv.schedUI.orchestratorSoftGateNotice = notice
+		sv.Sched.OrchestratorSoftGateNotice = notice
 	case "phase_handoff", "two_failure_escalation", "scoped_edit_promote", "hot_promote":
 		if strings.TrimSpace(meta.ToPhase) != "" {
-			if sv.orchestrator != nil {
-				cp := sv.orchestrator.Clone()
+			if sv.Orchestrator != nil {
+				cp := sv.Orchestrator.Clone()
 				cp.Phase = strings.TrimSpace(meta.ToPhase)
 				if strings.EqualFold(cp.Phase, "execute") && strings.TrimSpace(meta.Detail) != "" && strings.TrimSpace(cp.ActivePlan) == "" {
 					cp.ActivePlan = strings.TrimSpace(meta.Detail)
 				}
-				sv.orchestrator = cp
+				sv.Orchestrator = cp
 			}
 			if !strings.EqualFold(strings.TrimSpace(meta.ToPhase), "execute") {
-				sv.schedUI.orchestratorSoftGateNotice = ""
+				sv.Sched.OrchestratorSoftGateNotice = ""
 			}
 		}
 		if strings.TrimSpace(ev.SessionID) != "" {
 			a.maybeAutoOpenOrchestratorSplit(ev.SessionID)
 		}
 	case "orchestrator_disabled":
-		sv.orchestrator = nil
-		sv.schedUI.orchestratorSoftGateNotice = ""
+		sv.Orchestrator = nil
+		sv.Sched.OrchestratorSoftGateNotice = ""
 	}
 
 	itemID := strings.TrimSpace(ev.ItemID)
@@ -123,18 +123,18 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.Sessi
 		a.agent.localOptimistic++
 		itemID = "sched-evt-" + time.Now().Format("150405.000")
 	}
-	if existing := sv.lookupRenderItem(ev.TurnID, itemID); existing != nil {
+	if existing := sv.LookupRenderItem(ev.TurnID, itemID); existing != nil {
 		existing.SchedulerEvent = &meta
 		existing.Text = meta.Title
 		existing.Output = meta.Detail
 		existing.Completed = true
 		existing.Status = "completed"
-		sv.contentSeq++
+		sv.ContentSeq++
 		return
 	}
 	turnID := strings.TrimSpace(ev.TurnID)
 	if turnID == "" {
-		turnID = sv.activeTurnID
+		turnID = sv.ActiveTurnID
 	}
 	ri := &agentRenderItem{
 		ID:             itemID,
@@ -148,9 +148,9 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.Sessi
 		Completed:      true,
 		SchedulerEvent: &meta,
 	}
-	sv.items = append(sv.items, ri)
-	sv.indexRenderItem(ri)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, ri)
+	sv.IndexRenderItem(ri)
+	sv.ContentSeq++
 }
 
 func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
@@ -164,15 +164,15 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentpro
 	}
 	turnID := strings.TrimSpace(ev.TurnID)
 	if turnID == "" {
-		turnID = sv.activeTurnID
+		turnID = sv.ActiveTurnID
 	}
-	if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+	if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
 		existing.Text = it.Text
 		existing.Status = it.Status
 		existing.ArtifactCard = it.ArtifactCard.Clone()
 		existing.ExtensionEvent = it.ExtensionEvent.Clone()
 		existing.Completed = true
-		sv.contentSeq++
+		sv.ContentSeq++
 		return
 	}
 	ri := &agentRenderItem{
@@ -188,9 +188,9 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentpro
 		ArtifactCard:   it.ArtifactCard.Clone(),
 		ExtensionEvent: it.ExtensionEvent.Clone(),
 	}
-	sv.items = append(sv.items, ri)
-	sv.indexRenderItem(ri)
-	sv.contentSeq++
+	sv.Items = append(sv.Items, ri)
+	sv.IndexRenderItem(ri)
+	sv.ContentSeq++
 
 	card := it.ArtifactCard
 	if it.Kind != agentproto.TurnItemKindExtensionArtifact || card == nil || a.winLifecycle.windowMinimized || a.backgrounded {
@@ -225,14 +225,14 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentproto.Swarm
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmBoard == nil || sv.schedUI.swarmBoard.SwarmID != delta.SwarmID {
-		sv.schedUI.swarmBoard = &agentSwarmBoardView{
+	if sv.swarmBoard == nil || sv.swarmBoard.SwarmID != delta.SwarmID {
+		sv.swarmBoard = &agentSwarmBoardView{
 			SwarmID: delta.SwarmID,
 		}
-		sv.schedUI.swarmDeltaRequestedZero = false
-		sv.schedUI.swarmDeltaLastAfterSeq = 0
+		sv.Sched.SwarmDeltaRequestedZero = false
+		sv.Sched.SwarmDeltaLastAfterSeq = 0
 	}
-	vb := sv.schedUI.swarmBoard
+	vb := sv.swarmBoard
 	if delta.Plan != nil {
 		planCopy := *delta.Plan
 		planCopy.Tasks = slices.Clone(delta.Plan.Tasks)
@@ -272,7 +272,7 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentproto.Swarm
 		sort.Slice(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
 		vb.Messages = merged
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.maybeAutoOpenSwarmBoardSplit(sessionID, delta.SwarmID)
 	if vb.HasMore && a.hasAttachedServerForSession(sessionID) {
 		a.requestSwarmBoardDeltaOnce(sessionID, vb.SwarmID, vb.LastSeq)
@@ -286,28 +286,28 @@ func (a *app) requestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmDeltaInFlight {
+	if sv.Sched.SwarmDeltaInFlight {
 		return
 	}
-	if afterSeq == 0 && sv.schedUI.swarmDeltaRequestedZero {
+	if afterSeq == 0 && sv.Sched.SwarmDeltaRequestedZero {
 		return
 	}
-	if afterSeq > 0 && afterSeq <= sv.schedUI.swarmDeltaLastAfterSeq {
+	if afterSeq > 0 && afterSeq <= sv.Sched.SwarmDeltaLastAfterSeq {
 		return
 	}
-	prevAfterSeq := sv.schedUI.swarmDeltaLastAfterSeq
-	prevZero := sv.schedUI.swarmDeltaRequestedZero
-	sv.schedUI.swarmDeltaInFlight = true
+	prevAfterSeq := sv.Sched.SwarmDeltaLastAfterSeq
+	prevZero := sv.Sched.SwarmDeltaRequestedZero
+	sv.Sched.SwarmDeltaInFlight = true
 	if afterSeq == 0 {
-		sv.schedUI.swarmDeltaRequestedZero = true
-	} else if afterSeq > sv.schedUI.swarmDeltaLastAfterSeq {
-		sv.schedUI.swarmDeltaLastAfterSeq = afterSeq
+		sv.Sched.SwarmDeltaRequestedZero = true
+	} else if afterSeq > sv.Sched.SwarmDeltaLastAfterSeq {
+		sv.Sched.SwarmDeltaLastAfterSeq = afterSeq
 	}
 	a.agentSwarmBoardDelta(sessionID, swarmID, afterSeq, func(_ agentproto.SwarmBoardDelta, err error) {
-		sv.schedUI.swarmDeltaInFlight = false
+		sv.Sched.SwarmDeltaInFlight = false
 		if err != nil {
-			sv.schedUI.swarmDeltaLastAfterSeq = prevAfterSeq
-			sv.schedUI.swarmDeltaRequestedZero = prevZero
+			sv.Sched.SwarmDeltaLastAfterSeq = prevAfterSeq
+			sv.Sched.SwarmDeltaRequestedZero = prevZero
 		}
 	})
 }
@@ -426,7 +426,7 @@ func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActi
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.goal = out.Goal.Clone()
+				sv.Goal = out.Goal.Clone()
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -457,7 +457,7 @@ func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, m
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.goal = out.Goal.Clone()
+				sv.Goal = out.Goal.Clone()
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -482,7 +482,7 @@ func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.goal = nil
+				sv.Goal = nil
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -511,9 +511,9 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.orchestrator = out.Orchestrator.Clone()
-				sv.schedUI.orchestratorSoftGateNotice = out.SoftGateNotice
-				sv.contentSeq++
+				sv.Orchestrator = out.Orchestrator.Clone()
+				sv.Sched.OrchestratorSoftGateNotice = out.SoftGateNotice
+				sv.ContentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -538,9 +538,9 @@ func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrches
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.orchestrator = out.Orchestrator.Clone()
-				sv.schedUI.orchestratorSoftGateNotice = ""
-				sv.contentSeq++
+				sv.Orchestrator = out.Orchestrator.Clone()
+				sv.Sched.OrchestratorSoftGateNotice = ""
+				sv.ContentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -565,9 +565,9 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 			}
 			if err == nil {
 				sv := a.agent.ensureSessionView(sessionID)
-				sv.orchestrator = out.Orchestrator.Clone()
-				sv.schedUI.orchestratorSoftGateNotice = out.SoftGateNotice
-				sv.contentSeq++
+				sv.Orchestrator = out.Orchestrator.Clone()
+				sv.Sched.OrchestratorSoftGateNotice = out.SoftGateNotice
+				sv.ContentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -771,16 +771,16 @@ func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, 
 	}
 	if sv != nil {
 		phase := "plan"
-		if sv.orchestrator != nil && sv.orchestrator.Enabled && strings.TrimSpace(sv.orchestrator.Phase) != "" {
-			phase = sv.orchestrator.Phase
+		if sv.Orchestrator != nil && sv.Orchestrator.Enabled && strings.TrimSpace(sv.Orchestrator.Phase) != "" {
+			phase = sv.Orchestrator.Phase
 		}
-		sv.orchestrator = &agentproto.OrchestratorState{
+		sv.Orchestrator = &agentproto.OrchestratorState{
 			Enabled: true, Phase: phase, PlannerSlot: plannerSlot, ExecutorSlot: executorSlot,
 		}
 		if !strings.EqualFold(phase, "execute") {
-			sv.schedUI.orchestratorSoftGateNotice = ""
+			sv.Sched.OrchestratorSoftGateNotice = ""
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
@@ -790,9 +790,9 @@ func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, 
 
 func (a *app) triggerOrchestratorDisable(sessionID string, sv *agentSessionView) {
 	if sv != nil {
-		sv.orchestrator = nil
-		sv.schedUI.orchestratorSoftGateNotice = ""
-		sv.contentSeq++
+		sv.Orchestrator = nil
+		sv.Sched.OrchestratorSoftGateNotice = ""
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
@@ -802,17 +802,17 @@ func (a *app) triggerOrchestratorDisable(sessionID string, sv *agentSessionView)
 
 func (a *app) triggerOrchestratorForceReview(sessionID string, sv *agentSessionView) {
 	if sv != nil {
-		if sv.orchestrator == nil {
-			sv.orchestrator = &agentproto.OrchestratorState{
+		if sv.Orchestrator == nil {
+			sv.Orchestrator = &agentproto.OrchestratorState{
 				Enabled: true, Phase: "plan_review", PlannerSlot: agentproto.ProfileSlotPlanner, ExecutorSlot: agentproto.ProfileSlotExecutor,
 			}
 		} else {
-			cp := sv.orchestrator.Clone()
+			cp := sv.Orchestrator.Clone()
 			cp.Phase = "plan_review"
-			sv.orchestrator = cp
+			sv.Orchestrator = cp
 		}
-		sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
-		sv.contentSeq++
+		sv.Sched.OrchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
@@ -827,12 +827,12 @@ func (a *app) triggerSwarmSetMode(sessionID, mode string) {
 		mode = "adaptive"
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmBoard != nil {
-		if sv.schedUI.swarmBoard.Plan == nil {
-			sv.schedUI.swarmBoard.Plan = &agentproto.SwarmPlan{}
+	if sv.swarmBoard != nil {
+		if sv.swarmBoard.Plan == nil {
+			sv.swarmBoard.Plan = &agentproto.SwarmPlan{}
 		}
-		sv.schedUI.swarmBoard.Plan.Mode = mode
-		sv.contentSeq++
+		sv.swarmBoard.Plan.Mode = mode
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
@@ -842,9 +842,9 @@ func (a *app) triggerSwarmSetMode(sessionID, mode string) {
 
 func (a *app) triggerSwarmStop(sessionID string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmBoard != nil {
-		sv.schedUI.swarmBoard = nil
-		sv.contentSeq++
+	if sv.swarmBoard != nil {
+		sv.swarmBoard = nil
+		sv.ContentSeq++
 	}
 	wl := a.ensureLayout()
 	for _, win := range wl.Windows {
@@ -868,15 +868,15 @@ func (a *app) triggerSwarmPost(sessionID, text string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmBoard == nil {
+	if sv.swarmBoard == nil {
 		return
 	}
-	nextSeq := sv.schedUI.swarmBoard.LastSeq + 1
+	nextSeq := sv.swarmBoard.LastSeq + 1
 	a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
-		SwarmID: sv.schedUI.swarmBoard.SwarmID,
+		SwarmID: sv.swarmBoard.SwarmID,
 		LastSeq: nextSeq,
 		Messages: []agentproto.SwarmBoardMessage{{
-			Seq: nextSeq, SwarmID: sv.schedUI.swarmBoard.SwarmID, Sender: "user", Kind: "message", Text: text, CreatedAtMs: time.Now().UnixMilli(),
+			Seq: nextSeq, SwarmID: sv.swarmBoard.SwarmID, Sender: "user", Kind: "message", Text: text, CreatedAtMs: time.Now().UnixMilli(),
 		}},
 	})
 	a.invalidateAllWindows()
@@ -884,14 +884,14 @@ func (a *app) triggerSwarmPost(sessionID, text string) {
 
 func (a *app) triggerSwarmMemberKill(sessionID, name string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.swarmBoard != nil {
-		for i := range sv.schedUI.swarmBoard.Members {
-			if sv.schedUI.swarmBoard.Members[i].Name == name {
-				sv.schedUI.swarmBoard.Members[i].DerivedStatus = "killed"
+	if sv.swarmBoard != nil {
+		for i := range sv.swarmBoard.Members {
+			if sv.swarmBoard.Members[i].Name == name {
+				sv.swarmBoard.Members[i].DerivedStatus = "killed"
 				break
 			}
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
@@ -908,14 +908,14 @@ func (a *app) triggerSwarmMemberModel(sessionID, name, profileID string) {
 			break
 		}
 	}
-	if sv.schedUI.swarmBoard != nil && picked.ID != "" {
-		for i := range sv.schedUI.swarmBoard.Members {
-			if sv.schedUI.swarmBoard.Members[i].Name == name {
-				sv.schedUI.swarmBoard.Members[i].Profile = picked.Clone()
+	if sv.swarmBoard != nil && picked.ID != "" {
+		for i := range sv.swarmBoard.Members {
+			if sv.swarmBoard.Members[i].Name == name {
+				sv.swarmBoard.Members[i].Profile = picked.Clone()
 				break
 			}
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 
@@ -144,7 +145,7 @@ func (a *app) agentPendingOverlayLabel(c *ui.Context, tx locales.Messages, pv *a
 		return tx.AgentReviewStartingAction()
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if (pv == nil || !pv.reqDeck.contextPopoverOpen) && sv.compacting && !sv.hasRunningCompactionItem() {
+	if (pv == nil || !pv.reqDeck.contextPopoverOpen) && sv.Compacting && !sv.HasRunningCompactionItem() {
 		return tx.AgentCompactingAction()
 	}
 	return ""
@@ -174,7 +175,7 @@ func (a *app) showAgentActionFailure(sessionID, raw string) {
 	}
 	// Prefer the localized gateway summary the transcript banner also uses;
 	// fall back to the first line of the raw error.
-	text := agentActionNoticeText(summarizeAgentTurnError(a.msg(), raw))
+	text := agentActionNoticeText(agentchat.SummarizeTurnError(a.msg(), raw))
 	if text == "" {
 		text = agentActionNoticeText(raw)
 	}

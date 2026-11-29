@@ -101,7 +101,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 
 	// 3. Server-broadcast session_overlay_updated updates rendered session items cleanly.
 	sv := a.agent.ensureSessionView("sess-1")
-	sv.items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded."}}
+	sv.Items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded."}}
 	rawEv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-1",
 		ItemID:    "item-1",
@@ -114,20 +114,20 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 		},
 	})
 	a.handleServerOverlayUpdatedEvent("", rawEv)
-	if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "构建成功。" {
+	if ov := sv.Items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "构建成功。" {
 		t.Fatalf("expected server overlay applied, got %+v", ov)
 	}
 
 	// 4. Manual retranslate triggers plugin.translation.retranslate_item RPC.
-	a.translation().RequestItemTranslation("sess-1", agentproto.EngineCodex, sv.items[0].ID, sv.items[0].Text, true)
+	a.translation().RequestItemTranslation("sess-1", agentproto.EngineCodex, sv.Items[0].ID, sv.Items[0].Text, true)
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov != nil && ov.Translated == "来自服务端的重新翻译" {
+		if ov := sv.Items[0].ExtensionOverlays[translationui.PluginID]; ov != nil && ov.Translated == "来自服务端的重新翻译" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "来自服务端的重新翻译" {
+	if ov := sv.Items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "来自服务端的重新翻译" {
 		t.Fatalf("expected retranslate RPC overlay, got %+v", ov)
 	}
 }
@@ -153,15 +153,15 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	sv := a.agent.ensureSessionView("sess-align-1")
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{
 			ID:         "optimistic-user-1",
-			uiKey:      "optimistic-user-1",
+			UIKey:      "optimistic-user-1",
 			Kind:       "user",
 			Text:       "帮我修一下这里的空指针问题",
 			Status:     "completed",
 			Completed:  true,
-			optimistic: true,
+			Optimistic: true,
 		},
 		{
 			ID:        "asst-1",
@@ -179,11 +179,11 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 			},
 		},
 	}
-	sv.indexRenderItem(sv.items[0])
-	sv.indexRenderItem(sv.items[1])
+	sv.IndexRenderItem(sv.Items[0])
+	sv.IndexRenderItem(sv.Items[1])
 
 	// 1. Retranslate returning {"queued": true} must pass Force=true and MUST NOT clear existing overlay.
-	a.translation().RequestItemTranslation("sess-align-1", agentproto.EngineClaude, sv.items[1].ID, sv.items[1].Text, true)
+	a.translation().RequestItemTranslation("sess-align-1", agentproto.EngineClaude, sv.Items[1].ID, sv.Items[1].Text, true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && !gotForce {
 		time.Sleep(10 * time.Millisecond)
@@ -192,7 +192,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		t.Fatalf("expected Force=true forwarded to plugin.translation.retranslate_item")
 	}
 	time.Sleep(30 * time.Millisecond)
-	if ov := sv.items[1].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "旧翻译" {
+	if ov := sv.Items[1].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "旧翻译" {
 		t.Fatalf("expected existing overlay preserved while async retranslate is queued, got %+v", ov)
 	}
 
@@ -224,12 +224,12 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if !applied {
 		t.Fatalf("expected server translated user item to match optimistic Chinese bubble")
 	}
-	if len(sv.items) != 2 {
-		t.Fatalf("expected no duplicate user bubble, got %d items", len(sv.items))
+	if len(sv.Items) != 2 {
+		t.Fatalf("expected no duplicate user bubble, got %d items", len(sv.Items))
 	}
-	userItem := sv.items[0]
-	if userItem.optimistic || userItem.ID != "user-real-1" {
-		t.Fatalf("expected optimistic item promoted to user-real-1, got optimistic=%v id=%q", userItem.optimistic, userItem.ID)
+	userItem := sv.Items[0]
+	if userItem.Optimistic || userItem.ID != "user-real-1" {
+		t.Fatalf("expected optimistic item promoted to user-real-1, got optimistic=%v id=%q", userItem.Optimistic, userItem.ID)
 	}
 	if userItem.Text != "Fix nil ptr" {
 		t.Fatalf("expected item.Text updated to shorter English sent text, got %q", userItem.Text)
@@ -243,13 +243,13 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 
 	// 3. Also verify itemless session_overlay_updated (ItemID == "") updates an optimistic Chinese user bubble directly.
 	sv2 := a.agent.ensureSessionView("sess-align-2")
-	sv2.items = []*agentRenderItem{{
+	sv2.Items = []*agentRenderItem{{
 		ID:         "optimistic-user-2",
 		Kind:       "user",
 		Text:       "在吗",
 		Status:     "completed",
 		Completed:  true,
-		optimistic: true,
+		Optimistic: true,
 	}}
 	rawUserOv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-align-2",
@@ -263,23 +263,23 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		},
 	})
 	a.handleServerOverlayUpdatedEvent("", rawUserOv)
-	if sv2.items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.items[0])) != "在吗" {
+	if sv2.Items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])) != "在吗" {
 		t.Fatalf("expected itemless user_translation overlay to align optimistic bubble, got text=%q disp=%q",
-			sv2.items[0].Text, a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.items[0])))
+			sv2.Items[0].Text, a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])))
 	}
 
 	// 4. Even if an early user event arrives for the same TurnID BEFORE ExtensionOverlays is attached,
 	// applyAgentUserEventItem must still merge into the single optimistic user bubble (never duplicating).
 	sv3 := a.agent.ensureSessionView("sess-align-3")
-	sv3.items = []*agentRenderItem{{
+	sv3.Items = []*agentRenderItem{{
 		ID:         "optimistic-user-3",
-		uiKey:      "optimistic-user-3",
+		UIKey:      "optimistic-user-3",
 		TurnID:     "turn-3",
 		Kind:       "user",
 		Text:       "有现成的官方接口吗 文档啥的 ",
 		Status:     "completed",
 		Completed:  true,
-		optimistic: true,
+		Optimistic: true,
 	}}
 	if !a.applyAgentUserEventItem(sv3, agentproto.SessionEvent{
 		SessionID: "sess-align-3",
@@ -290,10 +290,10 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	}) {
 		t.Fatal("expected same-TurnID translated user event to merge even before overlay arrives")
 	}
-	if len(sv3.items) != 1 || sv3.items[0].ID != "user-real-3" {
-		t.Fatalf("expected exactly 1 merged user bubble, got %d items (%+v)", len(sv3.items), sv3.items)
+	if len(sv3.Items) != 1 || sv3.Items[0].ID != "user-real-3" {
+		t.Fatalf("expected exactly 1 merged user bubble, got %d items (%+v)", len(sv3.Items), sv3.Items)
 	}
-	if got := a.translation().UserBubbleDisplayText(translationItemSnapshot(sv3.items[0])); got != "有现成的官方接口吗 文档啥的 " {
+	if got := a.translation().UserBubbleDisplayText(translationItemSnapshot(sv3.Items[0])); got != "有现成的官方接口吗 文档啥的 " {
 		t.Fatalf("expected original Chinese text preserved without flash, got %q", got)
 	}
 }
@@ -400,8 +400,8 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	a.setTestGateway(gw)
 
 	sv := a.agent.ensureSessionView("sess-1")
-	sv.items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
-	item := sv.items[0]
+	sv.Items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
+	item := sv.Items[0]
 
 	ev := func(status, translated string, ts int64) agentproto.SessionEvent {
 		return agentproto.SessionEvent{
@@ -510,8 +510,8 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 		Status:    "completed",
 		Completed: true,
 	}
-	sv.items = []*agentRenderItem{item}
-	sv.indexRenderItem(item)
+	sv.Items = []*agentRenderItem{item}
+	sv.IndexRenderItem(item)
 
 	// Simulate the hover Translate action (force=false) and verify it applies the cached overlay immediately.
 	a.translation().RequestItemTranslation("sess-hover-cache", agentproto.EngineCodex, item.ID, item.Text, false)

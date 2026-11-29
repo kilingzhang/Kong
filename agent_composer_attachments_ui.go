@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -771,7 +772,7 @@ func (a *app) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbleBoxArg
 	} else if p.SurfaceRaised.A > 0 {
 		bubbleBg = p.SurfaceRaised
 	}
-	bubble := ui.Box(c.Key("user-msg-"+agentItemKey(item))).MaxWidthPercent(80).MaxWidth(a.agentUserBubbleMaxWidth(paneW)).
+	bubble := ui.Box(c.Key("user-msg-"+agentchat.ItemKey(item))).MaxWidthPercent(80).MaxWidth(a.agentUserBubbleMaxWidth(paneW)).
 		MinWidth(0).Shrink(1).Padding(10, 16).Radius(16).
 		Background(bubbleBg).Border(0.75, bubbleBorder).
 		Shadow(0, 1, 3, 0, shadowCol)

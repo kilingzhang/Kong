@@ -5,7 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	translationui "kong/internal/ui/chat/translation"
-	"kong/internal/ui/kit" 
+	"kong/internal/ui/kit"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -60,30 +60,30 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	if !fromDiskCache {
-		sv.hydration.diskCacheOnly = false
+		sv.Hydration.DiskCacheOnly = false
 	}
 	changed := false
 	reqChanged := false
-	statusAuthoritative := res.LastSeq == 0 || sv.lastSeq <= res.LastSeq
-	if res.LastSeq > sv.lastSeq {
-		sv.lastSeq = res.LastSeq
+	statusAuthoritative := res.LastSeq == 0 || sv.LastSeq <= res.LastSeq
+	if res.LastSeq > sv.LastSeq {
+		sv.LastSeq = res.LastSeq
 	}
 	if statusAuthoritative {
 		if res.ActiveTurnID != "" || res.Replayed ||
 			res.Session.BackgroundTaskCount > 0 || res.Session.BackgroundWakeupPending ||
 			(res.Session.Status != "" && res.Session.Status != "running") {
-			if sv.activeTurnID != res.ActiveTurnID {
-				sv.activeTurnID = res.ActiveTurnID
+			if sv.ActiveTurnID != res.ActiveTurnID {
+				sv.ActiveTurnID = res.ActiveTurnID
 				changed = true
 			}
 		}
 		if res.Session.Status != "" {
-			if sv.status != res.Session.Status {
+			if sv.Status != res.Session.Status {
 				changed = true
 			}
-			sv.status = res.Session.Status
+			sv.Status = res.Session.Status
 			if res.Session.Status != "running" {
-				sv.compacting = false
+				sv.Compacting = false
 				if finalizeAgentStaleTurnItemsForSession(sv, res.Session) {
 					changed = true
 				}
@@ -92,8 +92,8 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 				changed = true
 			}
 		}
-		if res.TurnDiff != "" && sv.turnDiff != res.TurnDiff {
-			sv.turnDiff = res.TurnDiff
+		if res.TurnDiff != "" && sv.TurnDiff != res.TurnDiff {
+			sv.TurnDiff = res.TurnDiff
 			a.explorer().SyncTurnDiffPreviewPanes(sessionID, res.TurnDiff)
 			changed = true
 		}
@@ -101,36 +101,36 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 		if nextGoal == nil && res.Session.Schedulers.Goal != nil {
 			nextGoal = res.Session.Schedulers.Goal.Clone()
 		}
-		if (nextGoal != nil || (!fromDiskCache && res.Replayed)) && !reflect.DeepEqual(sv.goal, nextGoal) {
-			sv.goal = nextGoal
+		if (nextGoal != nil || (!fromDiskCache && res.Replayed)) && !reflect.DeepEqual(sv.Goal, nextGoal) {
+			sv.Goal = nextGoal
 			changed = true
 		}
-		if (len(res.Warnings) > 0 || (!fromDiskCache && res.Replayed)) && !slices.Equal(sv.warnings, res.Warnings) {
-			sv.warnings = slices.Clone(res.Warnings)
+		if (len(res.Warnings) > 0 || (!fromDiskCache && res.Replayed)) && !slices.Equal(sv.Warnings, res.Warnings) {
+			sv.Warnings = slices.Clone(res.Warnings)
 			changed = true
 		}
-		if (res.ModelReroute != "" || (!fromDiskCache && res.Replayed)) && sv.modelReroute != res.ModelReroute {
-			sv.modelReroute = res.ModelReroute
+		if (res.ModelReroute != "" || (!fromDiskCache && res.Replayed)) && sv.ModelReroute != res.ModelReroute {
+			sv.ModelReroute = res.ModelReroute
 			changed = true
 		}
-		if !agentPendingRequestsEqual(sv.pendingRequests, res.PendingRequests) {
-			sv.pendingRequests = cloneAgentPendingRequests(res.PendingRequests)
+		if !agentchat.PendingRequestsEqual(sv.PendingRequests, res.PendingRequests) {
+			sv.PendingRequests = agentchat.ClonePendingRequests(res.PendingRequests)
 			reqChanged = true
 			changed = true
 		}
-		mergedQueue := mergeServerQueuedTurns(sv.schedUI.queuedTurns, res.QueuedTurns)
-		if !agentQueuedTurnsEqual(sv.schedUI.queuedTurns, mergedQueue) {
-			sv.schedUI.queuedTurns = mergedQueue
+		mergedQueue := agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, res.QueuedTurns)
+		if !agentchat.QueuedTurnsEqual(sv.Sched.QueuedTurns, mergedQueue) {
+			sv.Sched.QueuedTurns = mergedQueue
 			changed = true
 		}
 	}
 	if a.applyAgentHydratePromptSuggestion(sv, res, statusAuthoritative) {
 		changed = true
-		sv.cacheDirty = true
+		sv.CacheDirty = true
 	}
 	if len(res.AnsweredInputs) > 0 {
-		if sv.disclosures.answeredUserInputs == nil {
-			sv.disclosures.answeredUserInputs = make(map[string]agentAnsweredUserInput, len(res.AnsweredInputs))
+		if sv.Disclosures.AnsweredUserInputs == nil {
+			sv.Disclosures.AnsweredUserInputs = make(map[string]agentAnsweredUserInput, len(res.AnsweredInputs))
 		}
 		for _, rec := range res.AnsweredInputs {
 			if rec.ID == "" {
@@ -140,7 +140,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 			if rec.AtMs <= 0 {
 				at = time.Time{}
 			}
-			if existing, ok := sv.disclosures.answeredUserInputs[rec.ID]; ok && !existing.At.Before(at) {
+			if existing, ok := sv.Disclosures.AnsweredUserInputs[rec.ID]; ok && !existing.At.Before(at) {
 				updated := false
 				if existing.TurnID == "" && rec.TurnID != "" {
 					existing.TurnID = rec.TurnID
@@ -151,7 +151,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 					updated = true
 				}
 				if updated {
-					sv.disclosures.answeredUserInputs[rec.ID] = existing
+					sv.Disclosures.AnsweredUserInputs[rec.ID] = existing
 					reqChanged = true
 					changed = true
 				}
@@ -169,7 +169,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 				}
 				qsCopy[i] = qCopy
 			}
-			sv.disclosures.answeredUserInputs[rec.ID] = agentAnsweredUserInput{
+			sv.Disclosures.AnsweredUserInputs[rec.ID] = agentAnsweredUserInput{
 				Questions: qsCopy,
 				Answers:   ansCopy,
 				At:        at,
@@ -181,17 +181,17 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 		}
 	}
 	if res.TokenUsage != nil {
-		next := mergeAgentTokenUsageSpeed(sv.tokenUsage, res.TokenUsage)
-		if !agentTokenUsageEqual(sv.tokenUsage, next) {
-			sv.tokenUsage = next
+		next := agentchat.MergeTokenUsageSpeed(sv.TokenUsage, res.TokenUsage)
+		if !agentTokenUsageEqual(sv.TokenUsage, next) {
+			sv.TokenUsage = next
 			changed = true
 		}
 	}
-	if a.setAgentSessionPendingCounts(sessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(sessionID, len(sv.PendingRequests), agentchat.CountPendingApprovals(sv.PendingRequests)) {
 		changed = true
 	}
 	if reqChanged {
-		sv.contentSeq++
+		sv.ContentSeq++
 	}
 	return changed
 }
@@ -200,32 +200,32 @@ func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentproto.Sessio
 	if sv == nil || ev.Request == nil || ev.Request.ID == "" {
 		return false
 	}
-	req := cloneAgentPendingRequest(*ev.Request)
+	req := agentproto.ClonePendingRequest(*ev.Request)
 	if req.SessionID == "" {
 		req.SessionID = ev.SessionID
 	}
 	changed := false
 	found := false
-	for i := range sv.pendingRequests {
-		if sv.pendingRequests[i].ID == req.ID {
+	for i := range sv.PendingRequests {
+		if sv.PendingRequests[i].ID == req.ID {
 			found = true
-			if !reflect.DeepEqual(sv.pendingRequests[i], req) {
-				sv.pendingRequests[i] = req
+			if !reflect.DeepEqual(sv.PendingRequests[i], req) {
+				sv.PendingRequests[i] = req
 				changed = true
 			}
 			break
 		}
 	}
 	if !found {
-		sv.pendingRequests = append(sv.pendingRequests, req)
-		agentchat.SortPendingRequests(sv.pendingRequests)
+		sv.PendingRequests = append(sv.PendingRequests, req)
+		agentchat.SortPendingRequests(sv.PendingRequests)
 		changed = true
 	}
-	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.PendingRequests), agentchat.CountPendingApprovals(sv.PendingRequests)) {
 		changed = true
 	}
 	if changed {
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	return changed
@@ -242,8 +242,8 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 		removedKind   agentproto.PendingRequestKind
 	)
 	if ev.RequestID != "" {
-		kept := sv.pendingRequests[:0]
-		for _, r := range sv.pendingRequests {
+		kept := sv.PendingRequests[:0]
+		for _, r := range sv.PendingRequests {
 			if r.ID == ev.RequestID {
 				if removedItemID == "" {
 					removedItemID = r.ItemID
@@ -260,9 +260,9 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 			kept = append(kept, r)
 		}
 		if len(kept) == 0 {
-			sv.pendingRequests = nil
+			sv.PendingRequests = nil
 		} else {
-			sv.pendingRequests = kept
+			sv.PendingRequests = kept
 		}
 		if a.agent.reqInFlight != nil && a.agent.reqInFlight[ev.RequestID] {
 			delete(a.agent.reqInFlight, ev.RequestID)
@@ -304,8 +304,8 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 			// Elicitation requests use elicitationId as ItemID and may arrive during a turn
 			// after earlier tool items settled; never match non-MCP or settled items.
 			if turnID != "" {
-				for i := len(sv.items) - 1; i >= 0; i-- {
-					it := sv.items[i]
+				for i := len(sv.Items) - 1; i >= 0; i-- {
+					it := sv.Items[i]
 					if it.TurnID == turnID && !it.Completed && it.Kind == "mcp_tool" && it.ApprovalOutcome == "" {
 						target = it
 						break
@@ -313,19 +313,19 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 				}
 			}
 		case itemID != "":
-			target = sv.lookupRenderItem(turnID, itemID)
+			target = sv.LookupRenderItem(turnID, itemID)
 			if target == nil {
-				if sv.pendingItemApprovals == nil {
-					sv.pendingItemApprovals = make(map[string]agentPendingItemApproval)
+				if sv.PendingItemApprovals == nil {
+					sv.PendingItemApprovals = make(map[string]agentPendingItemApproval)
 				}
-				sv.pendingItemApprovals[itemID] = agentPendingItemApproval{
-					outcome:     ev.Outcome,
-					attribution: ev.HandlerAttribution,
+				sv.PendingItemApprovals[itemID] = agentPendingItemApproval{
+					Outcome:     ev.Outcome,
+					Attribution: ev.HandlerAttribution,
 				}
 			}
 		case turnID != "":
-			for i := len(sv.items) - 1; i >= 0; i-- {
-				it := sv.items[i]
+			for i := len(sv.Items) - 1; i >= 0; i-- {
+				it := sv.Items[i]
 				if it.TurnID != turnID || it.ApprovalOutcome != "" {
 					continue
 				}
@@ -360,11 +360,11 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.Sess
 		}
 	}
 
-	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.PendingRequests), agentchat.CountPendingApprovals(sv.PendingRequests)) {
 		changed = true
 	}
 	if changed {
-		sv.contentSeq++
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	return changed
@@ -375,13 +375,13 @@ func (a *app) applyAgentTokenUsageUpdated(sv *agentSessionView, ev agentproto.Se
 		return false
 	}
 	backfilled := noteAgentClientTokenUsageForCompaction(sv, ev.TokenUsage)
-	next := mergeAgentTokenUsageSpeed(sv.tokenUsage, ev.TokenUsage)
-	if agentTokenUsageEqual(sv.tokenUsage, next) && !backfilled {
+	next := agentchat.MergeTokenUsageSpeed(sv.TokenUsage, ev.TokenUsage)
+	if agentTokenUsageEqual(sv.TokenUsage, next) && !backfilled {
 		return false
 	}
-	sv.tokenUsage = next
+	sv.TokenUsage = next
 	if backfilled {
-		sv.contentSeq++
+		sv.ContentSeq++
 	}
 	a.invalidateAllWindows()
 	return true
@@ -393,17 +393,17 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEve
 	}
 	if ev.Status == "running" || ev.Status == "started" {
 		noteAgentClientCompactionRequested(sv)
-		if !sv.hasRunningCompactionItem() && !sv.compacting {
-			sv.compacting = true
+		if !sv.HasRunningCompactionItem() && !sv.Compacting {
+			sv.Compacting = true
 			a.invalidateAllWindows()
 			return true
 		}
 		return false
 	}
-	changed := sv.compacting
-	sv.compacting = false
-	sv.compactedAt = time.Now()
-	for _, it := range sv.items {
+	changed := sv.Compacting
+	sv.Compacting = false
+	sv.CompactedAt = time.Now()
+	for _, it := range sv.Items {
 		if it.Kind != "compaction" || it.Completed {
 			continue
 		}
@@ -420,12 +420,12 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEve
 	if ev.Item != nil {
 		var ri *agentRenderItem
 		if ev.Item.ID != "" {
-			ri = sv.lookupRenderItem(ev.TurnID, ev.Item.ID)
+			ri = sv.LookupRenderItem(ev.TurnID, ev.Item.ID)
 		} else if ev.ItemID != "" {
-			ri = sv.lookupRenderItem(ev.TurnID, ev.ItemID)
+			ri = sv.LookupRenderItem(ev.TurnID, ev.ItemID)
 		}
-		if ri == nil && len(sv.items) > 0 {
-			last := sv.items[len(sv.items)-1]
+		if ri == nil && len(sv.Items) > 0 {
+			last := sv.Items[len(sv.Items)-1]
 			if last != nil && last.Kind == "compaction" && (last.TurnID == ev.TurnID || last.TurnID == "" || ev.TurnID == "") {
 				ri = last
 			}
@@ -448,9 +448,9 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEve
 				TurnID: ev.TurnID,
 				Kind:   kind,
 			}
-			_ = agentItemKey(ri)
-			sv.items = append(sv.items, ri)
-			sv.indexRenderItem(ri)
+			_ = agentchat.ItemKey(ri)
+			sv.Items = append(sv.Items, ri)
+			sv.IndexRenderItem(ri)
 		}
 		copyTurnItemMeta(ri, ev.Item)
 		ri.Completed = true
@@ -458,8 +458,8 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEve
 		noteAgentClientCompactionCompleted(sv, ri)
 		changed = true
 	}
-	if changed || !sv.compactedAt.IsZero() {
-		sv.contentSeq++
+	if changed || !sv.CompactedAt.IsZero() {
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
 	return true
@@ -530,11 +530,11 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 		}
 	}
 	if ev.ItemID != "" {
-		if existing := sv.lookupRenderItem(ev.TurnID, ev.ItemID); existing != nil {
-			_ = agentItemKey(existing)
+		if existing := sv.LookupRenderItem(ev.TurnID, ev.ItemID); existing != nil {
+			_ = agentchat.ItemKey(existing)
 			if ev.TurnID != "" && existing.TurnID == "" {
 				existing.TurnID = ev.TurnID
-				sv.indexRenderItem(existing)
+				sv.IndexRenderItem(existing)
 			}
 			if ev.Phase != "" {
 				existing.Phase = ev.Phase
@@ -543,15 +543,15 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 				existing.Text = ev.Text
 			}
 			copyTurnItemMeta(existing, ev.Item)
-			existing.optimistic = false
+			existing.Optimistic = false
 			existing.Completed = true
 			existing.Status = "completed"
 			return true
 		}
 	}
 	evTrim := strings.TrimSpace(ev.Text)
-	for _, it := range sv.items {
-		if !it.optimistic || it.Kind != "user" {
+	for _, it := range sv.Items {
+		if !it.Optimistic || it.Kind != "user" {
 			continue
 		}
 		if it.Phase == "steer" && ev.Phase != "" && ev.Phase != "steer" {
@@ -570,17 +570,17 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && textMatched) || goalFlagMatch) {
 			continue
 		}
-		_ = agentItemKey(it)
+		_ = agentchat.ItemKey(it)
 		prevOptText := it.Text
 		oldTurnID, oldID := it.TurnID, it.ID
 		if ev.TurnID != "" {
 			it.TurnID = ev.TurnID
 		}
 		if ev.ItemID != "" && ev.ItemID != oldID {
-			sv.unindexRenderItemID(oldTurnID, oldID)
+			sv.UnindexRenderItemID(oldTurnID, oldID)
 			it.ID = ev.ItemID
 		}
-		sv.indexRenderItem(it)
+		sv.IndexRenderItem(it)
 		if ev.Phase != "" {
 			it.Phase = ev.Phase
 		}
@@ -602,7 +602,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 				Translated:   ev.Text,
 			}
 		}
-		it.optimistic = false
+		it.Optimistic = false
 		it.Completed = true
 		it.Status = "completed"
 		return true
@@ -610,7 +610,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 	if ev.Phase != "steer" && ev.TurnID != "" {
 		firstNonUserIdx := -1
 		hasTurnItem := false
-		for i, it := range sv.items {
+		for i, it := range sv.Items {
 			if it.TurnID != ev.TurnID {
 				continue
 			}
@@ -620,10 +620,10 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 					it.Text = ev.Text
 				}
 				copyTurnItemMeta(it, ev.Item)
-				it.optimistic = false
+				it.Optimistic = false
 				it.Completed = true
 				it.Status = "completed"
-				sv.contentSeq++
+				sv.ContentSeq++
 				return true
 			}
 			if firstNonUserIdx < 0 && (it.Kind != "user" || it.Phase == "steer") {
@@ -632,7 +632,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 		}
 		if hasTurnItem {
 			if firstNonUserIdx < 0 {
-				firstNonUserIdx = len(sv.items)
+				firstNonUserIdx = len(sv.Items)
 			}
 			ri := &agentRenderItem{
 				ID:        firstNonEmptyString(ev.ItemID, "user-"+ev.TurnID),
@@ -644,11 +644,11 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 				Status:    "completed",
 			}
 			copyTurnItemMeta(ri, ev.Item)
-			sv.items = append(sv.items, nil)
-			copy(sv.items[firstNonUserIdx+1:], sv.items[firstNonUserIdx:])
-			sv.items[firstNonUserIdx] = ri
-			sv.indexRenderItem(ri)
-			sv.contentSeq++
+			sv.Items = append(sv.Items, nil)
+			copy(sv.Items[firstNonUserIdx+1:], sv.Items[firstNonUserIdx:])
+			sv.Items[firstNonUserIdx] = ri
+			sv.IndexRenderItem(ri)
+			sv.ContentSeq++
 			return true
 		}
 	}
@@ -659,11 +659,11 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 // (such as $artideck or $artideck:artifacts) typed directly in prompt and merges them
 // into selected without duplicating already-attached skill chips.
 func agentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, selected []agentproto.SkillInput) []agentproto.SkillInput {
-	out := cloneAgentSkills(selected)
+	out := agentchat.CloneSkills(selected)
 	if len(catalog) == 0 || !strings.ContainsRune(prompt, '$') {
 		return out
 	}
-	tokens := agentScanSkillTokens(prompt, catalog)
+	tokens := agentchat.ScanSkillTokens(prompt, catalog)
 	if len(tokens) == 0 {
 		return out
 	}
@@ -673,8 +673,8 @@ func agentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, select
 		seen[key] = true
 	}
 	for _, tok := range tokens {
-		name := strings.TrimSpace(tok.name)
-		pth := strings.TrimSpace(tok.path)
+		name := strings.TrimSpace(tok.Name)
+		pth := strings.TrimSpace(tok.Path)
 		if name == "" && pth == "" {
 			continue
 		}
@@ -696,7 +696,7 @@ func agentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, select
 }
 
 func (a *app) agentResolveSubmissionSkills(blk *UIBlock, pv *agentPaneView, prompt string, selected []agentproto.SkillInput) []agentproto.SkillInput {
-	out := cloneAgentSkills(selected)
+	out := agentchat.CloneSkills(selected)
 	if a == nil || blk == nil || !strings.ContainsRune(prompt, '$') {
 		return out
 	}
@@ -728,7 +728,7 @@ func (a *app) agentIsSkillsLoading(projectID, engine string) bool {
 // picks, but typing a complete path is equally explicit and must reach the
 // provider as a mention input on submission.
 func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentproto.MentionInput) []agentproto.MentionInput {
-	out := cloneAgentMentions(mentions)
+	out := agentchat.CloneMentions(mentions)
 	if projectRoot == "" || !strings.ContainsRune(prompt, '@') {
 		return out
 	}

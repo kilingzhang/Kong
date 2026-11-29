@@ -34,7 +34,7 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	wl := a.ensureLayout()
 	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{{Kind: "user", Text: "Start here"}}
+	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{{Kind: "user", Text: "Start here"}}
 	a.prefs.Interface.ThreadDetailsOpen = true
 
 	// Wide enough that chat pane stays >= 980px (inline ThreadDetails) even with Right Panel open.

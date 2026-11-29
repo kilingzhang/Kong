@@ -365,7 +365,7 @@ func seedRichMobileApp(t *testing.T, lang string) (*app, agentproto.Project, age
 	a.switchBlockSession(blk, sess.ID)
 
 	now := time.Now()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u0", TurnID: "t0", Kind: "user", Completed: true, Status: "completed", SentAtMs: now.Add(-6 * time.Minute).UnixMilli(),
 			Text: "Can you audit the mobile navigation and composer layout across portrait and landscape?"},
 		{ID: "th0", TurnID: "t0", Kind: "thought", Completed: true, ThoughtSummary: "Checking viewport breakpoints and safe-area insets",
@@ -379,8 +379,8 @@ func seedRichMobileApp(t *testing.T, lang string) (*app, agentproto.Project, age
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Here is the complete checklist we should verify frame by frame:\n\n1. Left-edge swipe to open the sidebar drawer smoothly without jitter.\n2. Composer ergonomics above the software keyboard with comfortable touch targets.\n3. Bottom sheets with grabbers, detents, and clean safe-area padding.\n4. Secondary panes (Right Panel, Explorer, File Preview, Terminal) with clear Back navigation.\n5. Settings and Onboarding readability in both Dark and Light themes."},
 	}
-	sv.latestTurnID = "t1"
-	sv.contentSeq++
+	sv.LatestTurnID = "t1"
+	sv.ContentSeq++
 	a.agent.ensurePaneView(blk.ID).draft = "Check spacing & touch targets"
 	return a, proj, sess, blk, sv
 }
@@ -727,7 +727,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		a.compactNavA.phoneOnSessionList = false
 		a.switchBlockSession(blk, sess.ID)
 		rec.hold(12)
-		sv.pendingRequests = []agentproto.PendingRequest{{
+		sv.PendingRequests = []agentproto.PendingRequest{{
 			ID:   "req-q1",
 			Kind: agentproto.PendingRequestUserInput,
 			Questions: []agentproto.PendingQuestion{{
@@ -740,19 +740,19 @@ func TestRecordMobileUXVideos(t *testing.T) {
 				},
 			}},
 		}}
-		sv.contentSeq++
+		sv.ContentSeq++
 		rec.hold(26)
 
-		sv.pendingRequests = []agentproto.PendingRequest{{
+		sv.PendingRequests = []agentproto.PendingRequest{{
 			ID:      "req-cmd1",
 			Kind:    agentproto.PendingRequestCommandExecution,
 			Command: "./script/test.sh . && ./script/build-creation-bundle.sh --out build/darwin-arm64/Kong.app",
 			Cwd:     "/Users/dev/Kong",
 		}}
-		sv.contentSeq++
+		sv.ContentSeq++
 		rec.hold(26)
-		sv.pendingRequests = nil
-		sv.contentSeq++
+		sv.PendingRequests = nil
+		sv.ContentSeq++
 		rec.hold(10)
 
 		// 4. Activate Mobile Voice Dictation live waveform inside composer, then return to Session List to inspect Global Floating Voice Pill!
@@ -842,11 +842,11 @@ func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentproto.Pro
 		streamAns,
 	)
 
-	sv.items = items
-	sv.activeTurnID = "live-turn"
-	sv.latestTurnID = "live-turn"
-	sv.status = "running"
-	sv.contentSeq++
+	sv.Items = items
+	sv.ActiveTurnID = "live-turn"
+	sv.LatestTurnID = "live-turn"
+	sv.Status = "running"
+	sv.ContentSeq++
 
 	// Mark session running in index too so renderAgentComposer sees running == true.
 	for i := range a.agent.index.Sessions {
@@ -906,7 +906,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 				if i%10 == 0 && chunkIdx < len(enChunks) {
 					streamAns.Text += enChunks[chunkIdx]
 					chunkIdx++
-					sv.contentSeq++
+					sv.ContentSeq++
 				}
 				rec.tt.Advance(33 * time.Millisecond)
 				rec.captureFrame()
@@ -947,11 +947,11 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 			pv.compFocus.composerFocused, pv.creating.pinnedBottom, pv.composerH, pv.scroll.Y, pv.scroll.MaxY)
 
 		// Phase 5: Queue 2 multi-line follow-ups while streaming, then type a 3rd multi-line draft!
-		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+		sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-1", Prompt: "Follow-up #1: After finishing the analysis, add focused regression tests for TrackScroll auto-follow and keyboard focus stability."},
 			{ID: "q-2", Prompt: "Follow-up #2: Double-check iPhone SE (375x667) and landscape safe areas in both Dark and Light mode."},
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		pv.compFocus.composerFocused = true
 		pv.draft = "Follow-up #3: Also check how the composer behaves\nwhen two queued messages are already waiting\nand I am drafting another multi-line note."
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
@@ -1007,7 +1007,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 				if i%10 == 0 && chunkIdx < len(zhChunks) {
 					streamAns.Text += zhChunks[chunkIdx]
 					chunkIdx++
-					sv.contentSeq++
+					sv.ContentSeq++
 				}
 				rec.tt.Advance(33 * time.Millisecond)
 				rec.captureFrame()
@@ -1022,11 +1022,11 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 		streamTick(22)
 
-		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+		sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-zh-1", Prompt: "追问 1：补齐移动端无障碍标签与触摸热区回归测试，确保所有按钮至少 44pt。"},
 			{ID: "q-zh-2", Prompt: "追问 2：检查深色与浅色模式下排队摘要条和跳转胶囊的对比度。"},
 		}
-		sv.contentSeq++
+		sv.ContentSeq++
 		streamTick(26)
 		t.Logf("[07b-SE] With 2 queued turns + 4-line ZH draft + IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.scrollAnchor.lastViewportH)
 
@@ -1051,7 +1051,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 				if i%10 == 0 && chunkIdx < len(enChunks) {
 					streamAns.Text += enChunks[chunkIdx]
 					chunkIdx++
-					sv.contentSeq++
+					sv.ContentSeq++
 				}
 				rec.tt.Advance(33 * time.Millisecond)
 				rec.captureFrame()
@@ -1062,12 +1062,12 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		pv := a.agent.ensurePaneView(blk.ID)
 		pv.compFocus.composerFocused = true
 		rec.animateIME(175, 8)
-		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+		sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-land-1", Prompt: "Follow-up #1: Verify short landscape keyboard budget while streaming."},
 		}
 		pv.draft = "Drafting a follow-up in landscape mode\nwhile streaming output continues above\nand a queued turn is waiting."
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
-		sv.contentSeq++
+		sv.ContentSeq++
 		streamTick(26)
 		t.Logf("[07c-Land] With 1 queued turn + 3-line draft + landscape IME: composerH=%.1f viewportH=%.1f", pv.composerH, pv.scrollAnchor.lastViewportH)
 

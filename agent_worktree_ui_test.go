@@ -1,8 +1,8 @@
 package main
 
 import (
-	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/agentproto"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"os"
 	"testing"
 	"time"

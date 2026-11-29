@@ -96,51 +96,51 @@ func agentItemsBoundary(items []*agentRenderItem) (first, last *agentRenderItem)
 }
 
 func (sv *agentSessionView) useMetaCache() bool {
-	return sv != nil && (sv.contentSeq > 0 || len(sv.items) > 8)
+	return sv != nil && (sv.ContentSeq > 0 || len(sv.Items) > 8)
 }
 
 func (sv *agentSessionView) ensureTurnMetaCache() {
 	if sv == nil {
 		return
 	}
-	first, last := agentItemsBoundary(sv.items)
-	if sv.turnCache.turnMetaCacheSeq == sv.contentSeq &&
-		sv.turnCache.turnMetaCacheLen == len(sv.items) &&
-		sv.turnCache.turnMetaFirst == first &&
-		sv.turnCache.turnMetaLast == last &&
-		sv.turnCache.turnFirstUserPtr != nil {
+	first, last := agentItemsBoundary(sv.Items)
+	if sv.TurnCache.TurnMetaCacheSeq == sv.ContentSeq &&
+		sv.TurnCache.TurnMetaCacheLen == len(sv.Items) &&
+		sv.TurnCache.TurnMetaFirst == first &&
+		sv.TurnCache.TurnMetaLast == last &&
+		sv.TurnCache.TurnFirstUserPtr != nil {
 		return
 	}
-	sv.turnCache.turnMetaCacheSeq = sv.contentSeq
-	sv.turnCache.turnMetaCacheLen = len(sv.items)
-	sv.turnCache.turnMetaFirst = first
-	sv.turnCache.turnMetaLast = last
-	if sv.turnCache.turnFirstUserPtr == nil {
-		sv.turnCache.turnFirstUserPtr = make(map[string]*agentRenderItem, 32)
-		sv.turnCache.turnFirstUserID = make(map[string]string, 32)
-		sv.turnCache.turnStartMsCache = make(map[string]int64, 32)
-		sv.turnCache.turnStepSumMsCache = make(map[string]int64, 32)
-		sv.turnCache.turnHasSteerCache = make(map[string]bool, 8)
-		sv.turnCache.turnRelayChainCache = make(map[string][]string, 32)
-		sv.turnCache.turnRealUserCache = make(map[string]bool, 32)
+	sv.TurnCache.TurnMetaCacheSeq = sv.ContentSeq
+	sv.TurnCache.TurnMetaCacheLen = len(sv.Items)
+	sv.TurnCache.TurnMetaFirst = first
+	sv.TurnCache.TurnMetaLast = last
+	if sv.TurnCache.TurnFirstUserPtr == nil {
+		sv.TurnCache.TurnFirstUserPtr = make(map[string]*agentRenderItem, 32)
+		sv.TurnCache.TurnFirstUserID = make(map[string]string, 32)
+		sv.TurnCache.TurnStartMsCache = make(map[string]int64, 32)
+		sv.TurnCache.TurnStepSumMsCache = make(map[string]int64, 32)
+		sv.TurnCache.TurnHasSteerCache = make(map[string]bool, 8)
+		sv.TurnCache.TurnRelayChainCache = make(map[string][]string, 32)
+		sv.TurnCache.TurnRealUserCache = make(map[string]bool, 32)
 	} else {
-		clear(sv.turnCache.turnFirstUserPtr)
-		clear(sv.turnCache.turnFirstUserID)
-		clear(sv.turnCache.turnStartMsCache)
-		clear(sv.turnCache.turnStepSumMsCache)
-		clear(sv.turnCache.turnHasSteerCache)
-		clear(sv.turnCache.turnRelayChainCache)
-		clear(sv.turnCache.turnRealUserCache)
+		clear(sv.TurnCache.TurnFirstUserPtr)
+		clear(sv.TurnCache.TurnFirstUserID)
+		clear(sv.TurnCache.TurnStartMsCache)
+		clear(sv.TurnCache.TurnStepSumMsCache)
+		clear(sv.TurnCache.TurnHasSteerCache)
+		clear(sv.TurnCache.TurnRelayChainCache)
+		clear(sv.TurnCache.TurnRealUserCache)
 	}
 	var activeRootTurnID string
 	var activeChain []string
 	var activeSeen map[string]bool
 	flushChain := func() {
 		if activeRootTurnID != "" && len(activeChain) > 0 {
-			sv.turnCache.turnRelayChainCache[activeRootTurnID] = activeChain
+			sv.TurnCache.TurnRelayChainCache[activeRootTurnID] = activeChain
 		}
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.TurnID == "" {
 			if it != nil && it.Kind == "user" && it.Phase != "steer" && !isInternalSchedulerHandoffPrompt(it.Text) {
 				flushChain()
@@ -152,16 +152,16 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 		}
 		tid := it.TurnID
 		if it.Kind == "user" {
-			if _, ok := sv.turnCache.turnFirstUserPtr[tid]; !ok {
-				sv.turnCache.turnFirstUserPtr[tid] = it
-				sv.turnCache.turnFirstUserID[tid] = it.ID
+			if _, ok := sv.TurnCache.TurnFirstUserPtr[tid]; !ok {
+				sv.TurnCache.TurnFirstUserPtr[tid] = it
+				sv.TurnCache.TurnFirstUserID[tid] = it.ID
 			}
 			if it.Phase == "steer" {
-				sv.turnCache.turnHasSteerCache[tid] = true
+				sv.TurnCache.TurnHasSteerCache[tid] = true
 			}
 			if it.SentAtMs > 0 {
-				if prev, ok := sv.turnCache.turnStartMsCache[tid]; !ok || it.SentAtMs < prev {
-					sv.turnCache.turnStartMsCache[tid] = it.SentAtMs
+				if prev, ok := sv.TurnCache.TurnStartMsCache[tid]; !ok || it.SentAtMs < prev {
+					sv.TurnCache.TurnStartMsCache[tid] = it.SentAtMs
 				}
 			}
 			if isInternalSchedulerHandoffPrompt(it.Text) {
@@ -170,7 +170,7 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 					activeChain = append(activeChain, tid)
 				}
 			} else {
-				sv.turnCache.turnRealUserCache[tid] = true
+				sv.TurnCache.TurnRealUserCache[tid] = true
 				if activeRootTurnID == "" || !activeSeen[tid] {
 					flushChain()
 					activeRootTurnID = tid
@@ -187,11 +187,11 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 			}
 		}
 		if it.DurationMs > 0 {
-			sv.turnCache.turnStepSumMsCache[tid] += it.DurationMs
+			sv.TurnCache.TurnStepSumMsCache[tid] += it.DurationMs
 		}
 	}
 	flushChain()
-	sv.turnCache.turnTrailingRootID = activeRootTurnID
+	sv.TurnCache.TurnTrailingRootID = activeRootTurnID
 }
 
 // agentRelayTurnChainFor returns the user turn's TurnID followed by any
@@ -204,13 +204,13 @@ func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]stri
 	}
 	if sv.useMetaCache() {
 		sv.ensureTurnMetaCache()
-		if chain, ok := sv.turnCache.turnRelayChainCache[item.TurnID]; ok && len(chain) > 0 {
-			return chain, sv.turnCache.turnTrailingRootID == item.TurnID
+		if chain, ok := sv.TurnCache.TurnRelayChainCache[item.TurnID]; ok && len(chain) > 0 {
+			return chain, sv.TurnCache.TurnTrailingRootID == item.TurnID
 		}
 		return []string{item.TurnID}, false
 	}
 	startIdx := -1
-	for i, it := range sv.items {
+	for i, it := range sv.Items {
 		if it == nil {
 			continue
 		}
@@ -228,7 +228,7 @@ func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]stri
 	chain := []string{item.TurnID}
 	seen := map[string]bool{item.TurnID: true}
 	isTrailing := true
-	for _, it := range sv.items[startIdx+1:] {
+	for _, it := range sv.Items[startIdx+1:] {
 		if it == nil {
 			continue
 		}
@@ -265,9 +265,9 @@ func agentTurnHasRealUser(sv *agentSessionView, turnID string) bool {
 	}
 	if sv.useMetaCache() {
 		sv.ensureTurnMetaCache()
-		return sv.turnCache.turnRealUserCache[turnID]
+		return sv.TurnCache.TurnRealUserCache[turnID]
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.Kind == "user" && it.TurnID == turnID && !isInternalSchedulerHandoffPrompt(it.Text) {
 			return true
 		}
@@ -279,13 +279,13 @@ func agentSingleTurnWorkedMs(sv *agentSessionView, turnID string) int64 {
 	if sv == nil || turnID == "" {
 		return 0
 	}
-	best := sv.disclosures.turnDurationMs[turnID]
+	best := sv.Disclosures.TurnDurationMs[turnID]
 	if best <= 0 {
 		if sv.useMetaCache() {
 			sv.ensureTurnMetaCache()
-			best = sv.turnCache.turnStepSumMsCache[turnID]
+			best = sv.TurnCache.TurnStepSumMsCache[turnID]
 		} else {
-			for _, it := range sv.items {
+			for _, it := range sv.Items {
 				if it == nil || it.TurnID != turnID || it.DurationMs <= 0 {
 					continue
 				}
@@ -293,10 +293,10 @@ func agentSingleTurnWorkedMs(sv *agentSessionView, turnID string) int64 {
 			}
 		}
 	}
-	if liveMs := sv.disclosures.traceLiveElapsedMs["turn:"+turnID]; liveMs > best {
+	if liveMs := sv.Disclosures.TraceLiveElapsedMs["turn:"+turnID]; liveMs > best {
 		best = liveMs
 	}
-	if liveMs := sv.disclosures.traceLiveElapsedMs[turnID]; liveMs > best {
+	if liveMs := sv.Disclosures.TraceLiveElapsedMs[turnID]; liveMs > best {
 		best = liveMs
 	}
 	return best
@@ -316,12 +316,12 @@ func agentTurnStartMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	}
 	if sv.useMetaCache() {
 		sv.ensureTurnMetaCache()
-		if cached, ok := sv.turnCache.turnStartMsCache[item.TurnID]; ok && cached > 0 && (startMs <= 0 || cached < startMs) {
+		if cached, ok := sv.TurnCache.TurnStartMsCache[item.TurnID]; ok && cached > 0 && (startMs <= 0 || cached < startMs) {
 			return cached
 		}
 		return startMs
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Kind != "user" || it.TurnID != item.TurnID || it.SentAtMs <= 0 {
 			continue
 		}
@@ -338,19 +338,19 @@ func agentTurnWorkedMsWithSession(sv *agentSessionView, sess agentproto.Session,
 	}
 	chain, isTrailing := agentRelayTurnChainFor(sv, item)
 	running := false
-	if sv.status == "running" || (isTrailing && hasSess && sess.HasActiveWork()) {
+	if sv.Status == "running" || (isTrailing && hasSess && sess.HasActiveWork()) {
 		if item.TurnID == "" {
 			running = true
-		} else if sv.activeTurnID == "" {
+		} else if sv.ActiveTurnID == "" {
 			running = isTrailing
 		} else {
 			for _, tid := range chain {
-				if tid == sv.activeTurnID {
+				if tid == sv.ActiveTurnID {
 					running = true
 					break
 				}
 			}
-			if !running && isTrailing && !agentTurnHasRealUser(sv, sv.activeTurnID) {
+			if !running && isTrailing && !agentTurnHasRealUser(sv, sv.ActiveTurnID) {
 				running = true
 			}
 		}
@@ -409,39 +409,39 @@ func agentIsMidTurnSteer(sv *agentSessionView, item *agentRenderItem) bool {
 	if item.TurnID == "" {
 		// Optimistic guidance sent into a running turn, before the server
 		// reports its turn ID. It belongs to the turn already on screen.
-		return sv.status == "running"
+		return sv.Status == "running"
 	}
 	if sv.useMetaCache() {
 		sv.ensureTurnMetaCache()
-		firstPtr, ok := sv.turnCache.turnFirstUserPtr[item.TurnID]
+		firstPtr, ok := sv.TurnCache.TurnFirstUserPtr[item.TurnID]
 		if !ok || firstPtr == nil {
 			return false
 		}
 		if firstPtr == item {
 			return false
 		}
-		firstID := sv.turnCache.turnFirstUserID[item.TurnID]
+		firstID := sv.TurnCache.TurnFirstUserID[item.TurnID]
 		if item.ID != "" && firstID == item.ID {
 			return false
 		}
 		return true
 	}
 	idx := -1
-	for i, it := range sv.items {
+	for i, it := range sv.Items {
 		if it == item || (it != nil && item.ID != "" && it.ID == item.ID && it.Kind == "user") {
 			idx = i
 			break
 		}
 	}
 	if idx < 0 {
-		for _, it := range sv.items {
+		for _, it := range sv.Items {
 			if it != nil && it.Kind == "user" && it.TurnID == item.TurnID {
 				return true
 			}
 		}
 		return false
 	}
-	for _, it := range sv.items[:idx] {
+	for _, it := range sv.Items[:idx] {
 		if it != nil && it.Kind == "user" && it.TurnID == item.TurnID {
 			return true
 		}
@@ -458,9 +458,9 @@ func agentTurnHasMidTurnSteer(sv *agentSessionView, turnID string) bool {
 	}
 	if sv.useMetaCache() {
 		sv.ensureTurnMetaCache()
-		return sv.turnCache.turnHasSteerCache[turnID]
+		return sv.TurnCache.TurnHasSteerCache[turnID]
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.Kind == "user" && it.TurnID == turnID && it.Phase == "steer" {
 			return true
 		}
@@ -482,7 +482,7 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 		return 0
 	}
 	if item.TurnID != "" {
-		if ms := sv.disclosures.turnCompletedAtMs[item.TurnID]; ms > 0 {
+		if ms := sv.Disclosures.TurnCompletedAtMs[item.TurnID]; ms > 0 {
 			return ms
 		}
 	}
@@ -491,7 +491,7 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	}
 	if item.TurnID != "" {
 		var maxItemEnd int64
-		for _, it := range sv.items {
+		for _, it := range sv.Items {
 			if it != nil && it.TurnID == item.TurnID && it.CompletedAtMs > maxItemEnd {
 				maxItemEnd = it.CompletedAtMs
 			}
@@ -502,13 +502,13 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	}
 	startMs := item.SentAtMs
 	if item.TurnID != "" {
-		if sv.disclosures.turnStartedAtMs != nil {
-			if ts := sv.disclosures.turnStartedAtMs[item.TurnID]; ts > 0 {
+		if sv.Disclosures.TurnStartedAtMs != nil {
+			if ts := sv.Disclosures.TurnStartedAtMs[item.TurnID]; ts > 0 {
 				startMs = ts
 			}
 		}
 		if startMs <= 0 {
-			for _, it := range sv.items {
+			for _, it := range sv.Items {
 				if it != nil && it.Kind == "user" && it.TurnID == item.TurnID && it.SentAtMs > 0 {
 					startMs = it.SentAtMs
 					break
@@ -522,11 +522,11 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	if startMs <= 0 {
 		return 0
 	}
-	if d := sv.disclosures.turnDurationMs[item.TurnID]; d > 0 {
+	if d := sv.Disclosures.TurnDurationMs[item.TurnID]; d > 0 {
 		return startMs + d
 	}
 	var sum int64
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.TurnID == item.TurnID && it.DurationMs > 0 {
 			sum += it.DurationMs
 		}

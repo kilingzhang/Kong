@@ -11,7 +11,7 @@ import (
 
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/locales" 
+	"kong/locales"
 )
 
 const (
@@ -89,7 +89,7 @@ func (a *app) mobileComposerCompactResting(
 	if a.voice().VoiceIsRecording(blk.ID) {
 		return keepExpanded()
 	}
-	if sv != nil && (len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0) {
+	if sv != nil && (len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0) {
 		return keepExpanded()
 	}
 	if pv.triggerUI.composerTriggerKind != "" {
@@ -336,7 +336,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			AlignItems(ui.Center).Justify(ui.Center).
 			MaxWidth(statusMaxW).
 			Opacity(statusProg).IgnoreInput(true)
-		kit.ApplyMobileFloatingPillGlass(c, statusEl, kit.MobileFloatingPillOpts{Palette: p, Radius: pillH/2, Interactive: false, Hovered: false, Pressed: false, Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
+		kit.ApplyMobileFloatingPillGlass(c, statusEl, kit.MobileFloatingPillOpts{Palette: p, Radius: pillH / 2, Interactive: false, Hovered: false, Pressed: false, Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
 		if pv.creating.pendingChipError && !hasAuxStatus {
 			statusEl.Border(0.75, p.Danger.Alpha(0.45))
 		}

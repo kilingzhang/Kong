@@ -1,12 +1,12 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"context"
 	"encoding/json"
 	"errors"
 	"image/png"
 	"kong/internal/agentproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"

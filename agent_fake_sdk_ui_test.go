@@ -381,14 +381,14 @@ func TestFakeSDKPureUICapabilityDrivenControls(t *testing.T) {
 
 	// Seed one running background task so stop-task button gating reacts to capabilities.
 	sv := h.app.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-bg"
-	sv.items = []*agentRenderItem{{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-bg"
+	sv.Items = []*agentRenderItem{{
 		ID: "cmd-bg-1", TurnID: "t-bg", Kind: "command",
 		Command: "sleep 30", Status: "running", Background: true,
 	}}
-	sv.indexRenderItem(sv.items[0])
+	sv.IndexRenderItem(sv.Items[0])
 	h.app.invalidateAllWindows()
 	tt.Frame()
 

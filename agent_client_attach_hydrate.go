@@ -241,13 +241,13 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 }
 
 func (sv *agentSessionView) stopDetachTimer() {
-	if sv != nil && sv.hydration.detachTimer != nil {
-		sv.hydration.detachTimer.Stop()
-		sv.hydration.detachTimer = nil
+	if sv != nil && sv.Hydration.DetachTimer != nil {
+		sv.Hydration.DetachTimer.Stop()
+		sv.Hydration.DetachTimer = nil
 	}
-	if sv != nil && sv.hydration.attachDebounceTimer != nil {
-		sv.hydration.attachDebounceTimer.Stop()
-		sv.hydration.attachDebounceTimer = nil
+	if sv != nil && sv.Hydration.AttachDebounceTimer != nil {
+		sv.Hydration.AttachDebounceTimer.Stop()
+		sv.Hydration.AttachDebounceTimer = nil
 	}
 }
 
@@ -256,7 +256,7 @@ func (a *app) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID string
 		return false
 	}
 	for id, view := range a.agent.sessions {
-		if view == nil || id == excludeSessionID || !view.hydration.attachInFlight {
+		if view == nil || id == excludeSessionID || !view.Hydration.AttachInFlight {
 			continue
 		}
 		if sid, _ := splitServerEntityID(id); sid == ownerSID {
@@ -283,29 +283,29 @@ func (a *app) syncAgentAttachments() {
 				sv := a.agent.ensureSessionView(sid)
 				sv.stopDetachTimer()
 				delete(a.agent.attached, sid)
-				sv.hydration.attachSeq++
+				sv.Hydration.AttachSeq++
 			}
 		}
 		now := time.Now()
 		for sid := range desired {
 			sv := a.agent.ensureSessionView(sid)
-			sv.hydration.lastViewedAt = now
+			sv.Hydration.LastViewedAt = now
 			sv.stopDetachTimer()
 			ownerSID, _ := splitServerEntityID(sid)
 			if !a.hasControlBackendFor(ownerSID) {
 				continue
 			}
 			a.agent.attached[sid] = true
-			if !sv.hydration.hydrated || sv.hydration.needsHydrate {
+			if !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate {
 				if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
 					SessionID: sid,
 					Hydrate:   true,
 				}); err == nil {
 					a.applyAgentHydrateResult(hyd)
 				} else {
-					sv.hydration.hydrateError = true
-					sv.setTurnError(err.Error(), "", "")
-					sv.contentSeq++
+					sv.Hydration.HydrateError = true
+					sv.SetTurnError(err.Error(), "", "")
+					sv.ContentSeq++
 					a.invalidateAllWindows()
 				}
 			}
@@ -318,7 +318,7 @@ func (a *app) syncAgentAttachments() {
 			sv := a.agent.ensureSessionView(sid)
 			sv.stopDetachTimer()
 			delete(a.agent.attached, sid)
-			sv.hydration.attachSeq++
+			sv.Hydration.AttachSeq++
 			a.agentDetachSession(sid)
 		}
 	} else {
@@ -327,7 +327,7 @@ func (a *app) syncAgentAttachments() {
 				sv := a.agent.ensureSessionView(sid)
 				sv.stopDetachTimer()
 				delete(a.agent.attached, sid)
-				sv.hydration.attachSeq++
+				sv.Hydration.AttachSeq++
 				a.agentDetachSession(sid)
 			}
 		}
@@ -336,13 +336,13 @@ func (a *app) syncAgentAttachments() {
 	now := time.Now()
 	for sid := range desired {
 		sv := a.agent.ensureSessionView(sid)
-		sv.hydration.lastViewedAt = now
+		sv.Hydration.LastViewedAt = now
 		sv.stopDetachTimer()
-		if !sv.hydration.hydrated {
+		if !sv.Hydration.Hydrated {
 			a.hydrateSessionFromClientCache(sid)
 		}
 		if a.agent.attached[sid] {
-			if sv.hydration.hydrated && !sv.hydration.hydrating {
+			if sv.Hydration.Hydrated && !sv.Hydration.Hydrating {
 				a.agentScheduleAutoItemPulls(sid, sv)
 			}
 			continue
@@ -355,25 +355,25 @@ func (a *app) syncAgentAttachments() {
 			continue
 		}
 		a.agent.attached[sid] = true
-		sv.hydration.attachSeq++
-		hydrate := !sv.hydration.hydrated || sv.hydration.needsHydrate
+		sv.Hydration.AttachSeq++
+		hydrate := !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate
 		if a.winLifecycle.runtimeReady && ownerSID != localServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
 			sessionID := sid
-			seq := sv.hydration.attachSeq
+			seq := sv.Hydration.AttachSeq
 			gen := a.serverGenFor(ownerSID)
-			if !sv.hydration.hydrated {
-				sv.hydration.hydrating = true
-				sv.contentSeq++
+			if !sv.Hydration.Hydrated {
+				sv.Hydration.Hydrating = true
+				sv.ContentSeq++
 				a.invalidateAllWindows()
 			}
-			sv.hydration.attachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
+			sv.Hydration.AttachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
 				mygo.RunOnMain(func() {
 					view := a.agent.ensureSessionView(sessionID)
-					view.hydration.attachDebounceTimer = nil
-					if a.serverGenFor(ownerSID) != gen || !a.agent.attached[sessionID] || view.hydration.attachSeq != seq {
+					view.Hydration.AttachDebounceTimer = nil
+					if a.serverGenFor(ownerSID) != gen || !a.agent.attached[sessionID] || view.Hydration.AttachSeq != seq {
 						return
 					}
-					a.agentAttachSession(sessionID, !view.hydration.hydrated || view.hydration.needsHydrate)
+					a.agentAttachSession(sessionID, !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
 				})
 			})
 			continue
@@ -391,12 +391,12 @@ func (a *app) agentDetachSession(sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		return
 	}
-	sv.hydration.attachInFlight = true
-	sv.hydration.attachOp++
-	op := sv.hydration.attachOp
+	sv.Hydration.AttachInFlight = true
+	sv.Hydration.AttachOp++
+	op := sv.Hydration.AttachOp
 	gen := a.serverGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -404,15 +404,15 @@ func (a *app) agentDetachSession(sessionID string) {
 		_, _ = a.callAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
-			if view.hydration.attachOp != op {
+			if view.Hydration.AttachOp != op {
 				return
 			}
-			view.hydration.attachInFlight = false
+			view.Hydration.AttachInFlight = false
 			if a.serverGenFor(ownerSID) != gen {
 				return
 			}
 			if a.agent.attached[sessionID] {
-				a.agentAttachSession(sessionID, !view.hydration.hydrated || view.hydration.needsHydrate)
+				a.agentAttachSession(sessionID, !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
 			}
 		})
 	}()
@@ -431,31 +431,31 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		return
 	}
-	sv.hydration.attachInFlight = true
-	sv.hydration.attachOp++
-	op := sv.hydration.attachOp
-	seq := sv.hydration.attachSeq
-	hasAfterSeq := !hydrate && sv.hydration.hydrated
-	afterSeq := sv.lastSeq
+	sv.Hydration.AttachInFlight = true
+	sv.Hydration.AttachOp++
+	op := sv.Hydration.AttachOp
+	seq := sv.Hydration.AttachSeq
+	hasAfterSeq := !hydrate && sv.Hydration.Hydrated
+	afterSeq := sv.LastSeq
 	knownTurns := buildKnownTurnFingerprints(sv)
 	clearedBanner := false
-	if sv.hydration.hydrateError || sv.hydration.hydrateAttempt >= agentAttachMaxAttempts {
+	if sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt >= agentAttachMaxAttempts {
 		// A fresh attach (reselected session or manual retry) gets a full retry
 		// budget and clears any stale attach-failure banner.
-		sv.hydration.hydrateAttempt = 0
-		if sv.hydration.hydrateError {
-			sv.hydration.hydrateError = false
-			sv.clearTurnError()
-			sv.contentSeq++
+		sv.Hydration.HydrateAttempt = 0
+		if sv.Hydration.HydrateError {
+			sv.Hydration.HydrateError = false
+			sv.ClearTurnError()
+			sv.ContentSeq++
 			clearedBanner = true
 		}
 	}
-	if hydrate && !sv.hydration.hydrated {
-		sv.hydration.hydrating = true
-		sv.contentSeq++
+	if hydrate && !sv.Hydration.Hydrated {
+		sv.Hydration.Hydrating = true
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 	} else if clearedBanner {
 		a.invalidateAllWindows()
@@ -474,22 +474,22 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 		})
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
-			if view.hydration.attachOp != op {
+			if view.Hydration.AttachOp != op {
 				return
 			}
-			view.hydration.attachInFlight = false
+			view.Hydration.AttachInFlight = false
 			expectedGen := gen
 			if ownerSID != localServerID && rpcGen != 0 {
 				expectedGen = rpcGen
 			}
 			if a.serverGenFor(ownerSID) != expectedGen {
-				view.hydration.hydrating = false
+				view.Hydration.Hydrating = false
 				return
 			}
 			stillAttached := a.agent.attached[sessionID]
 			if err != nil {
 				if !stillAttached {
-					view.hydration.hydrating = false
+					view.Hydration.Hydrating = false
 					a.agentDetachSession(sessionID)
 					a.invalidateAllWindows()
 					return
@@ -497,13 +497,13 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 				a.agentAttachFailed(sessionID, hydrate, err)
 				return
 			}
-			wasHydrateError := view.hydration.hydrateError
-			view.hydration.hydrateAttempt = 0
-			view.hydration.hydrateError = false
-			view.hydration.hydrating = false
+			wasHydrateError := view.Hydration.HydrateError
+			view.Hydration.HydrateAttempt = 0
+			view.Hydration.HydrateError = false
+			view.Hydration.Hydrating = false
 			if wasHydrateError {
-				view.clearTurnError()
-				view.contentSeq++
+				view.ClearTurnError()
+				view.ContentSeq++
 			}
 			// Always cache a successfully downloaded hydrate/replay result even if
 			// the user switched away while it was in flight so switching back is instant.
@@ -512,16 +512,16 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 				a.invalidateAllWindows()
 			} else {
 				replayedAny, _ := a.applyAgentReplayedEvents(res.ReplayedEvents)
-				if hasAfterSeq && res.Replayed && res.LastSeq > view.lastSeq {
+				if hasAfterSeq && res.Replayed && res.LastSeq > view.LastSeq {
 					// One or more batched replay frames did not reach the view before
-					// the attach response. Never advance view.lastSeq across a gap;
+					// the attach response. Never advance view.LastSeq across a gap;
 					// rehydrate so missing items and turn completion recover cleanly.
 					a.shell().RecordDiag("session", "replay_gap_rehydrate", map[string]any{
 						"session_id":      sessionID,
-						"view_last_seq":   view.lastSeq,
+						"view_last_seq":   view.LastSeq,
 						"server_last_seq": res.LastSeq,
 					})
-					view.hydration.needsHydrate = true
+					view.Hydration.NeedsHydrate = true
 					if stillAttached {
 						a.agentAttachSession(sessionID, true)
 					} else {
@@ -533,7 +533,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 				if attachChanged || replayedAny || wasHydrateError {
 					a.invalidateAllWindows()
 				}
-				if replayedAny || view.lastSeq > afterSeq || attachChanged || view.cacheDirty {
+				if replayedAny || view.LastSeq > afterSeq || attachChanged || view.CacheDirty {
 					a.scheduleClientCacheSaveSession(sessionID)
 				}
 			}
@@ -541,7 +541,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 				a.agentDetachSession(sessionID)
 				return
 			}
-			if view.hydration.attachSeq != seq && (!view.hydration.hydrated || view.hydration.needsHydrate) {
+			if view.Hydration.AttachSeq != seq && (!view.Hydration.Hydrated || view.Hydration.NeedsHydrate) {
 				a.agentAttachSession(sessionID, true)
 			}
 		})
@@ -561,7 +561,7 @@ func isPermanentAgentAttachError(err error) bool {
 func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 	sv := a.agent.ensureSessionView(sessionID)
 	if _, stillAttached := a.agent.attached[sessionID]; !stillAttached {
-		sv.hydration.hydrating = false
+		sv.Hydration.Hydrating = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -570,55 +570,55 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 		// The remote host is currently disconnected or reconnecting; the composer
 		// banner already communicates host connectivity and reconnect re-attaches.
 		delete(a.agent.attached, sessionID)
-		sv.hydration.hydrating = false
-		sv.contentSeq++
+		sv.Hydration.Hydrating = false
+		sv.ContentSeq++
 		a.invalidateAllWindows()
 		return
 	}
 	if isPermanentAgentAttachError(err) {
-		sv.hydration.hydrateAttempt = agentAttachMaxAttempts
+		sv.Hydration.HydrateAttempt = agentAttachMaxAttempts
 	} else {
-		sv.hydration.hydrateAttempt++
+		sv.Hydration.HydrateAttempt++
 	}
-	if sv.hydration.hydrateAttempt >= agentAttachMaxAttempts {
-		sv.hydration.hydrating = false
-		sv.hydration.hydrateError = true
-		sv.setTurnError(a.formatAppError(err), "", "")
-		sv.contentSeq++
+	if sv.Hydration.HydrateAttempt >= agentAttachMaxAttempts {
+		sv.Hydration.Hydrating = false
+		sv.Hydration.HydrateError = true
+		sv.SetTurnError(a.formatAppError(err), "", "")
+		sv.ContentSeq++
 		a.shell().RecordDiag("session", "hydrate_failed", map[string]any{
 			"session_id": sessionID,
-			"attempts":   sv.hydration.hydrateAttempt,
-			"hydrated":   sv.hydration.hydrated,
+			"attempts":   sv.Hydration.HydrateAttempt,
+			"hydrated":   sv.Hydration.Hydrated,
 			"error":      err.Error(),
 		})
 		a.invalidateAllWindows()
 		return
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	a.invalidateAllWindows()
 	gen := a.serverGenFor(ownerSID)
-	seq := sv.hydration.attachSeq
-	delay := time.Duration(sv.hydration.hydrateAttempt) * agentAttachRetryDelay
+	seq := sv.Hydration.AttachSeq
+	delay := time.Duration(sv.Hydration.HydrateAttempt) * agentAttachRetryDelay
 	time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
 			if a.serverGenFor(ownerSID) != gen {
 				return
 			}
 			view := a.agent.ensureSessionView(sessionID)
-			if _, stillAttached := a.agent.attached[sessionID]; !stillAttached || view.hydration.attachSeq != seq {
-				view.hydration.hydrating = false
+			if _, stillAttached := a.agent.attached[sessionID]; !stillAttached || view.Hydration.AttachSeq != seq {
+				view.Hydration.Hydrating = false
 				a.invalidateAllWindows()
 				return
 			}
 			if !a.hasControlBackendFor(ownerSID) {
-				view.hydration.hydrating = false
+				view.Hydration.Hydrating = false
 				if ownerSID != localServerID {
 					delete(a.agent.attached, sessionID)
 				}
 				a.invalidateAllWindows()
 				return
 			}
-			a.agentAttachSession(sessionID, hydrate || !view.hydration.hydrated || view.hydration.needsHydrate)
+			a.agentAttachSession(sessionID, hydrate || !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
 		})
 	})
 }
@@ -630,7 +630,7 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
@@ -645,19 +645,19 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 		return
 	}
 	if a.isInlineTestGateway() {
-		sv.hydration.hydrateAttempt = 0
-		sv.hydration.hydrateError = false
-		sv.clearTurnError()
-		sv.contentSeq++
+		sv.Hydration.HydrateAttempt = 0
+		sv.Hydration.HydrateError = false
+		sv.ClearTurnError()
+		sv.ContentSeq++
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()
 		return
 	}
-	sv.hydration.hydrateAttempt = 0
-	sv.hydration.hydrateError = false
-	sv.clearTurnError()
-	sv.hydration.attachSeq++
-	sv.contentSeq++
+	sv.Hydration.HydrateAttempt = 0
+	sv.Hydration.HydrateError = false
+	sv.ClearTurnError()
+	sv.Hydration.AttachSeq++
+	sv.ContentSeq++
 	a.agent.attached[sessionID] = true
 	a.agentAttachSession(sessionID, true)
 	a.invalidateAllWindows()
@@ -671,16 +671,16 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydration.forceRefreshing {
+	if sv.Hydration.ForceRefreshing {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
 	if !a.hasControlBackendFor(ownerSID) {
-		sv.hydration.needsHydrate = true
-		sv.hydration.hydrateAttempt = 0
-		sv.hydration.hydrateError = false
-		sv.clearTurnError()
-		sv.contentSeq++
+		sv.Hydration.NeedsHydrate = true
+		sv.Hydration.HydrateAttempt = 0
+		sv.Hydration.HydrateError = false
+		sv.ClearTurnError()
+		sv.ContentSeq++
 		if ownerSID == localServerID && kit.PlatformDesktop {
 			a.connectServerAsync()
 		} else if ownerSID != localServerID {
@@ -690,17 +690,17 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		return
 	}
 	if a.isInlineTestGateway() {
-		sv.hydration.hydrateAttempt = 0
-		sv.hydration.hydrateError = false
-		sv.clearTurnError()
+		sv.Hydration.HydrateAttempt = 0
+		sv.Hydration.HydrateError = false
+		sv.ClearTurnError()
 		var hyd agentproto.HydrateResult
 		_, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &hyd)
 		if err != nil {
-			sv.hydration.hydrateError = true
-			sv.setTurnError(a.formatAppError(err), "", "")
-			sv.contentSeq++
+			sv.Hydration.HydrateError = true
+			sv.SetTurnError(a.formatAppError(err), "", "")
+			sv.ContentSeq++
 			a.invalidateAllWindows()
 			return
 		}
@@ -709,16 +709,16 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		return
 	}
 
-	sv.hydration.attachInFlight = true
-	sv.hydration.forceRefreshing = true
-	sv.hydration.attachOp++
-	sv.hydration.attachSeq++
-	op := sv.hydration.attachOp
-	sv.hydration.hydrateAttempt = 0
-	sv.hydration.hydrateError = false
-	sv.clearTurnError()
-	sv.hydration.needsHydrate = false
-	sv.contentSeq++
+	sv.Hydration.AttachInFlight = true
+	sv.Hydration.ForceRefreshing = true
+	sv.Hydration.AttachOp++
+	sv.Hydration.AttachSeq++
+	op := sv.Hydration.AttachOp
+	sv.Hydration.HydrateAttempt = 0
+	sv.Hydration.HydrateError = false
+	sv.ClearTurnError()
+	sv.Hydration.NeedsHydrate = false
+	sv.ContentSeq++
 	a.agent.attached[sessionID] = true
 	a.invalidateAllWindows()
 
@@ -738,22 +738,22 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		}
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
-			if view.hydration.attachOp != op {
+			if view.Hydration.AttachOp != op {
 				return
 			}
-			view.hydration.attachInFlight = false
-			view.hydration.forceRefreshing = false
+			view.Hydration.AttachInFlight = false
+			view.Hydration.ForceRefreshing = false
 			expectedGen := gen
 			if ownerSID != localServerID && rpcGen != 0 {
 				expectedGen = rpcGen
 			}
 			if a.serverGenFor(ownerSID) != expectedGen {
-				view.hydration.hydrating = false
+				view.Hydration.Hydrating = false
 				a.invalidateAllWindows()
 				return
 			}
 			if !a.agent.attached[sessionID] {
-				view.hydration.hydrating = false
+				view.Hydration.Hydrating = false
 				a.agentDetachSession(sessionID)
 				a.invalidateAllWindows()
 				return
@@ -762,9 +762,9 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 				a.agentAttachFailed(sessionID, true, err)
 				return
 			}
-			view.hydration.hydrateAttempt = 0
-			view.hydration.hydrateError = false
-			view.hydration.hydrating = false
+			view.Hydration.HydrateAttempt = 0
+			view.Hydration.HydrateError = false
+			view.Hydration.Hydrating = false
 			a.applyAgentHydrateResultWithMode(res, true)
 			a.invalidateAllWindows()
 		})
@@ -775,19 +775,19 @@ func (sv *agentSessionView) resetRenderCaches() {
 	if sv == nil {
 		return
 	}
-	sv.renderEpoch++
-	sv.turnCache.turnMetaCacheSeq = 0
-	sv.turnCache.cachedTurnsSeq = 0
-	sv.turnCache.cachedDisplayTurns = nil
-	sv.turnCache.cachedTurnLabels = nil
-	sv.turnCache.cachedTraceSeq = 0
-	sv.turnCache.cachedTraceSummary = nil
-	sv.turnCache.cachedTraceGroups = nil
-	clear(sv.disclosures.toolCompactHeights)
-	clear(sv.disclosures.userMsgMeasured)
-	clear(sv.disclosures.userMsgOverflow)
-	clear(sv.diagTraceSig)
-	clear(sv.diagStaleTools)
+	sv.RenderEpoch++
+	sv.TurnCache.TurnMetaCacheSeq = 0
+	sv.TurnCache.CachedTurnsSeq = 0
+	sv.TurnCache.CachedDisplayTurns = nil
+	sv.TurnCache.CachedTurnLabels = nil
+	sv.TurnCache.CachedTraceSeq = 0
+	sv.TurnCache.CachedTraceSummary = nil
+	sv.TurnCache.CachedTraceGroups = nil
+	clear(sv.Disclosures.ToolCompactHeights)
+	clear(sv.Disclosures.UserMsgMeasured)
+	clear(sv.Disclosures.UserMsgOverflow)
+	clear(sv.DiagTraceSig)
+	clear(sv.DiagStaleTools)
 }
 
 func (a *app) isSessionDisplayedInAnyPane(sessionID string) bool {
@@ -852,19 +852,19 @@ func (a *app) agentPaneHasComposerContent(blockID string) bool {
 }
 
 func (a *app) agentCanRetryTurnError(blk *UIBlock, sessionID string, sv *agentSessionView) bool {
-	if sv == nil || sv.turnError == "" || sv.hydration.hydrating {
+	if sv == nil || sv.TurnError == "" || sv.Hydration.Hydrating {
 		return false
 	}
-	if sv.hydration.hydrateError {
+	if sv.Hydration.HydrateError {
 		return true
 	}
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		return false
 	}
 	if a.winLifecycle.runtimeReady && !a.agent.attached[sessionID] {
 		return true
 	}
-	if sv.status == "running" || sv.activeTurnID != "" {
+	if sv.Status == "running" || sv.ActiveTurnID != "" {
 		return false
 	}
 	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsProviderNativeSubagent() {
@@ -889,22 +889,22 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.hydration.hydrating {
+	if sv.Hydration.Hydrating {
 		return
 	}
-	if sv.hydration.hydrateError {
-		sv.hydration.attachInFlight = false
+	if sv.Hydration.HydrateError {
+		sv.Hydration.AttachInFlight = false
 		a.agentRetryHydrateSession(sessionID)
 		return
 	}
-	if sv.hydration.attachInFlight {
+	if sv.Hydration.AttachInFlight {
 		return
 	}
 	if a.winLifecycle.runtimeReady && !a.agent.attached[sessionID] {
 		a.agentRetryHydrateSession(sessionID)
 		return
 	}
-	if sv.status == "running" || sv.activeTurnID != "" {
+	if sv.Status == "running" || sv.ActiveTurnID != "" {
 		return
 	}
 	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsProviderNativeSubagent() {
@@ -921,8 +921,8 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 			return
 		}
 		text := pv.draft
-		sv.clearTurnError()
-		sv.contentSeq++
+		sv.ClearTurnError()
+		sv.ContentSeq++
 		a.agentSubmitOrSteerMode(blockID, text, false)
 		a.invalidateAllWindows()
 		return

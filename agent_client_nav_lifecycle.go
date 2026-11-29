@@ -241,7 +241,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 		if e.TurnDiffSessionID != "" {
 			diff := ""
 			if sv := a.agent.sessions[e.TurnDiffSessionID]; sv != nil {
-				diff = sv.turnDiff
+				diff = sv.TurnDiff
 			}
 			a.explorer().OpenFilePreviewFromBlock("", e.FileProjectRoot, kit.FilePreviewTarget{
 				ServerID:          e.FileServerID,
@@ -514,10 +514,10 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 	if blockID != "" {
 		pv = a.agent.ensurePaneView(blockID)
 		pendingDraft = pv.draft
-		pendingAtts = cloneAgentStrings(pv.attachments)
-		pendingMedia = cloneAgentMedia(pv.media)
-		pendingSkills = cloneAgentSkills(pv.selectedSkills)
-		pendingMentions = cloneAgentMentions(pv.mentions)
+		pendingAtts = agentchat.CloneStrings(pv.attachments)
+		pendingMedia = agentchat.CloneMedia(pv.media)
+		pendingSkills = agentchat.CloneSkills(pv.selectedSkills)
+		pendingMentions = agentchat.CloneMentions(pv.mentions)
 		pendingOrch = pv.pendingOrchestrationID
 		pv.pendingOrchestrationID = ""
 	}
@@ -528,21 +528,21 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 	a.setRememberedNewSessionProjectID(projectID)
 	a.agentEnsureProjectRevealed(projectID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.hydration.needsHydrate = false
+	sv.Hydration.Hydrated = true
+	sv.Hydration.NeedsHydrate = false
 	ownerSID, _ := splitServerEntityID(sess.ID)
 	catchUpCreatedReplay := false
 	if alreadyAttached && a.hasControlBackendFor(ownerSID) {
 		a.agent.attached[sess.ID] = true
-		if lastSeq > sv.lastSeq && !a.isInlineTestGateway() {
+		if lastSeq > sv.LastSeq && !a.isInlineTestGateway() {
 			// Initial live events up to lastSeq have not reached sv yet;
-			// replay from sv.lastSeq instead of jumping past them.
+			// replay from sv.LastSeq instead of jumping past them.
 			catchUpCreatedReplay = true
-		} else if lastSeq > sv.lastSeq {
-			sv.lastSeq = lastSeq
+		} else if lastSeq > sv.LastSeq {
+			sv.LastSeq = lastSeq
 		}
-	} else if lastSeq > sv.lastSeq {
-		sv.lastSeq = lastSeq
+	} else if lastSeq > sv.LastSeq {
+		sv.LastSeq = lastSeq
 	}
 	if blockID != "" {
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID == "" {
@@ -580,7 +580,7 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 		a.bindActivePaneToSession(sess.ID)
 	}
 	a.syncAgentAttachments()
-	if catchUpCreatedReplay && !sv.hydration.attachInFlight {
+	if catchUpCreatedReplay && !sv.Hydration.AttachInFlight {
 		a.agentAttachSession(sess.ID, false)
 	}
 	startTurn := func() {
@@ -596,7 +596,7 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 		}
 		a.applyBoundAtomicTurnStart(sv, pv, req, startedTurnID)
 	} else if pendingOrch == orchestrationIDOrchestrator {
-		sv.orchestrator = &agentproto.OrchestratorState{
+		sv.Orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        "plan",
 			PlannerSlot:  agentproto.ProfileSlotPlanner,
@@ -651,14 +651,14 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 			}
 		}
 	}
-	sv.clearTurnError()
-	sv.hydration.hydrateError = false
-	sv.hydration.hydrateAttempt = 0
-	sv.interrupted = false
+	sv.ClearTurnError()
+	sv.Hydration.HydrateError = false
+	sv.Hydration.HydrateAttempt = 0
+	sv.Interrupted = false
 	if startedTurnID != "" {
 		hasServerUser := false
-		for _, it := range sv.items {
-			if it != nil && it.Kind == "user" && !it.optimistic {
+		for _, it := range sv.Items {
+			if it != nil && it.Kind == "user" && !it.Optimistic {
 				hasServerUser = true
 				break
 			}
@@ -672,14 +672,14 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 				optItem = a.newOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 			}
 			optItem.TurnID = startedTurnID
-			sv.items = append(sv.items, optItem)
-			sv.indexRenderItem(optItem)
-			sv.contentSeq++
+			sv.Items = append(sv.Items, optItem)
+			sv.IndexRenderItem(optItem)
+			sv.ContentSeq++
 		}
-		if sv.activeTurnID == "" && !sv.isTurnSettled(startedTurnID) && (sv.status == "" || sv.status == "running") {
-			sv.activeTurnID = startedTurnID
-			if sess, ok := a.agentFindSession(sessID); sv.status == "" && (!ok || sess.Status == "" || sess.Status == "running") {
-				sv.status = "running"
+		if sv.ActiveTurnID == "" && !sv.isTurnSettled(startedTurnID) && (sv.Status == "" || sv.Status == "running") {
+			sv.ActiveTurnID = startedTurnID
+			if sess, ok := a.agentFindSession(sessID); sv.Status == "" && (!ok || sess.Status == "" || sess.Status == "running") {
+				sv.Status = "running"
 			}
 		}
 		if pv != nil {
@@ -710,7 +710,7 @@ func claudeSettledBgTaskStopIDs(sv *agentSessionView) []string {
 		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it == nil || it.Kind != "subagent" {
 			continue
 		}
@@ -733,8 +733,8 @@ func claudeSettledBgTaskStopIDs(sv *agentSessionView) []string {
 		}
 		return it.Background || strings.Contains(strings.ToLower(it.Output), strings.ToLower(bgIDMarker))
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if !commandMayBeBgRunning(it) || it.Output == "" {
 			continue
 		}
@@ -746,8 +746,8 @@ func claudeSettledBgTaskStopIDs(sv *agentSessionView) []string {
 			}
 		}
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if commandMayBeBgRunning(it) {
 			addID(it.ID)
 		}
@@ -766,7 +766,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 	if sid != localServerID && rawSessionID != "" {
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.BackgroundTaskCount > 0 &&
 			a.providerCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
-			if sv := a.agent.sessions[sessionID]; sv == nil || sv.activeTurnID == "" {
+			if sv := a.agent.sessions[sessionID]; sv == nil || sv.ActiveTurnID == "" {
 				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)
 				remoteBgDriver = strings.TrimSpace(sess.EffectiveEngine())
 			}
@@ -806,7 +806,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 			if a.serverGenFor(sid) != gen || err == nil {
 				return
 			}
-			a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
+			a.agent.ensureSessionView(sessionID).SetTurnError(err.Error(), "", "")
 			a.showAgentActionFailure(sessionID, err.Error())
 			a.invalidateAllWindows()
 		})

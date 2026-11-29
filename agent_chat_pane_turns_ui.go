@@ -4,13 +4,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
-	worktreeui "kong/internal/ui/chat/worktree"
-	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
-	devicesui "kong/internal/ui/devices" 
+	worktreeui "kong/internal/ui/chat/worktree"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -80,8 +81,10 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 				sv = pv.creating.creatingSessionView
 			} else {
 				sv = &agentSessionView{
-					hydration: agentSessionHydrateState{
-						hydrated: true,
+					SessionCore: agentchat.SessionCore{
+						Hydration: agentSessionHydrateState{
+							Hydrated: true,
+						},
 					},
 				}
 			}
@@ -124,7 +127,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 	sessionChanged := pv.scrollAnchor.lastSessionID != sess.ID
 	if sessionChanged {
 		a.markdown().CloseInlineVideo()
-		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
+		pv.scrollAnchor.lastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
 		pv.scrollAnchor.holdScrollFrames = 0
 		pv.scrollAnchor.streamRevealFrames = 0
 		clearAgentDisclosureAnchor(pv)
@@ -139,8 +142,8 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 		if pv.scrollAnchor.streamRevealFrames > 0 {
 			pv.scrollAnchor.streamRevealFrames--
 		}
-		if pv.scrollAnchor.lastDisclosureSeq != sv.disclosures.disclosureExpandSeq {
-			pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
+		if pv.scrollAnchor.lastDisclosureSeq != sv.Disclosures.DisclosureExpandSeq {
+			pv.scrollAnchor.lastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
 			pv.creating.pinnedBottom = false
 			// Keep the clicked header stationary for about half a second when the
 			// disclosure animates. Motion Off is instant, so two frames are enough
@@ -176,9 +179,9 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 			}
 		}
 	}
-	followBottom := sessionChanged || pv.scrollAnchor.lastContentSeq != sv.contentSeq || maxYGrewWhilePinned
+	followBottom := sessionChanged || pv.scrollAnchor.lastContentSeq != sv.ContentSeq || maxYGrewWhilePinned
 	pv.scrollAnchor.disclosureAnimating = false
-	pv.creating.streamingActive = sess.Status == "running" || sv.status == "running"
+	pv.creating.streamingActive = sess.Status == "running" || sv.Status == "running"
 	activeWin := a.ensureLayout().activeWindow()
 	a.observeMobileStreamHaptics(c, sess.ID, sv, activeWin != nil && activeWin.FocusedBlockID == blk.ID)
 
@@ -224,8 +227,8 @@ func (a *app) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 				viewStatus := ""
 				hasItems := false
 				if sv != nil {
-					viewStatus = sv.status
-					hasItems = len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0
+					viewStatus = sv.Status
+					hasItems = len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0
 				}
 				a.orchestrator().RenderTopStrip(c, orchestratorui.TopStripArgs{
 					Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID, SessionID: sess.ID,
@@ -323,7 +326,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 		}
 		pv.scrollAnchor.lastMaxY = pv.scroll.MaxY
 		pv.scrollAnchor.lastSessionID = sess.ID
-		pv.scrollAnchor.lastContentSeq = sv.contentSeq
+		pv.scrollAnchor.lastContentSeq = sv.ContentSeq
 
 		showJump := !pv.creating.pinnedBottom && !holdingDisclosure && pv.scroll.MaxY > 40 && (pv.scroll.MaxY-pv.scroll.Y) > 70
 		pendingLabel := a.agentPendingOverlayLabel(c, tx, pv, sess.ID)
@@ -387,7 +390,7 @@ func (a *app) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element, rc *c
 				}
 			}
 		} else if !sessionChanged && !sc.Active() && sc.MaxY > 0 && prevMaxY > 0 &&
-			sc.Y <= 0.5 && !pv.creating.pinnedBottom && sv.truncated && !sv.olderPull.olderBusy && !sv.olderPull.olderError &&
+			sc.Y <= 0.5 && !pv.creating.pinnedBottom && sv.Truncated && !sv.OlderPull.OlderBusy && !sv.OlderPull.OlderError &&
 			!sv.olderAutoDeferred() && !a.agentOlderUnsupported(sess.ID, sv) {
 			// Scrolling to the top of a budget-truncated timeline pages the
 			// next older turns in automatically.
@@ -417,13 +420,13 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	surf := a.agentSurfaces(t, p)
 
 	isWfSess := companionui.IsWorkflowSession(sess)
-	if sess.IsSubagent() && (len(sv.items) > 0 || isWfSess) {
+	if sess.IsSubagent() && (len(sv.Items) > 0 || isWfSess) {
 		a.companion().RenderSubagentContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
-	} else if sess.IsSideChat() && len(sv.items) > 0 {
+	} else if sess.IsSideChat() && len(sv.Items) > 0 {
 		a.companion().RenderSideChatContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 	}
 	hasWorkflowScript := false
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.Source == "workflow_script" {
 			hasWorkflowScript = true
 			break
@@ -434,7 +437,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess, PaneW: rc.paneW,
 		})
 	}
-	if sv.truncated {
+	if sv.Truncated {
 		a.renderAgentHistoryEarlierControl(c, sess.ID, sv, tones, p, tx)
 	}
 	wtSetupSnap := a.worktreeUI().SetupSnapshot(sess.ID)
@@ -444,8 +447,8 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 			BlockID: blk.ID, Picker: &pv.wtPicker, Session: sess, Snap: wtSetupSnap,
 		})
 	}
-	if wtSetupSnap == nil && len(sv.items) == 0 && !isWfSess && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
-		if sv.hydration.hydrating && !sv.hydration.hydrated {
+	if wtSetupSnap == nil && len(sv.Items) == 0 && !isWfSess && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && !hasMobileOutbox {
+		if sv.Hydration.Hydrating && !sv.Hydration.Hydrated {
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 		} else {
 			emptyLabel := tx.AgentEmptySessionReady()
@@ -468,7 +471,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 				ui.Text(c, emptyLabel).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 		}
-	} else if len(sv.items) == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !hasMobileOutbox {
+	} else if len(sv.Items) == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
 		ui.Text(c, tx.AgentEmptySessionReady()).FontSize(13).TextColor(tones.Secondary)
 	}
 
@@ -479,9 +482,9 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 		clear(pv.mdLayout.seenAnswered)
 	}
 	seenAnswered := pv.mdLayout.seenAnswered
-	effectiveActiveTurnID := sv.activeTurnID
-	if effectiveActiveTurnID == "" && (sess.Status == "running" || sv.status == "running") && len(sv.items) > 0 {
-		if last := sv.items[len(sv.items)-1]; last != nil && last.Kind == "user" && last.Phase != "steer" && last.optimistic {
+	effectiveActiveTurnID := sv.ActiveTurnID
+	if effectiveActiveTurnID == "" && (sess.Status == "running" || sv.Status == "running") && len(sv.Items) > 0 {
+		if last := sv.Items[len(sv.Items)-1]; last != nil && last.Kind == "user" && last.Phase != "steer" && last.Optimistic {
 			effectiveActiveTurnID = "__pending_turn__"
 		}
 	}
@@ -490,7 +493,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	if sv != nil {
-		a.approvals().RenderAnsweredUserInputs(c, p, tones, tx, sv.disclosures.answeredUserInputs, "", seenAnswered)
+		a.approvals().RenderAnsweredUserInputs(c, p, tones, tx, sv.Disclosures.AnsweredUserInputs, "", seenAnswered)
 	}
 	a.outbox().RenderItems(c, t, outboxui.RenderOpts{
 		Palette:        p,
@@ -502,13 +505,13 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 	a.companion().RenderSideChatWaitingBanner(c, p, tx, blk.ID, sess)
 
-	if sv.interrupted && !lastAssistantInterrupted {
+	if sv.Interrupted && !lastAssistantInterrupted {
 		renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
 	}
-	if sv.hydration.retryNotice != "" && sv.turnError == "" {
+	if sv.Hydration.RetryNotice != "" && sv.TurnError == "" {
 		renderAgentSystemNotice(c, "turn-retry-"+sess.ID, formatAgentReconnectNotice(tx, sv), tones)
 	}
-	if sv.turnError != "" {
+	if sv.TurnError != "" {
 		a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
 	}
 	a.renderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
@@ -569,11 +572,11 @@ func (a *app) renderChatPaneDisplayTurns(
 		computeMinimap := pv != nil && !a.useTouchUI(c)
 		if pv != nil {
 			pv.turnMinimapY = pv.turnMinimapY[:0]
-			pv.turnMinimapLabels = sv.turnCache.cachedTurnLabels
+			pv.turnMinimapLabels = sv.TurnCache.CachedTurnLabels
 		}
 		turnsKey := "chat-turns-" + blk.ID
-		if sv.renderEpoch > 0 {
-			turnsKey += "-" + strconv.FormatUint(sv.renderEpoch, 10)
+		if sv.RenderEpoch > 0 {
+			turnsKey += "-" + strconv.FormatUint(sv.RenderEpoch, 10)
 		}
 		ui.Column(c.Key(turnsKey)).FillWidth().MinWidth(0).Gap(26).Children(func() {
 			for turnIdx, turn := range displayTurns {
@@ -604,7 +607,7 @@ func (a *app) renderChatPaneDisplayTurns(
 					}
 				}
 				rawTerminalAnswerKey := agentTerminalAnswerKey(turn)
-				latestTurnActive := isLatestTurn && (sess.HasActiveWork() || (sv.status == "running" && (sv.activeTurnID == "" || agentTurnContainsID(turn, sv.activeTurnID))))
+				latestTurnActive := isLatestTurn && (sess.HasActiveWork() || (sv.Status == "running" && (sv.ActiveTurnID == "" || agentTurnContainsID(turn, sv.ActiveTurnID))))
 				terminalAnswerKey := rawTerminalAnswerKey
 				if latestTurnActive {
 					terminalAnswerKey = ""
@@ -612,7 +615,7 @@ func (a *app) renderChatPaneDisplayTurns(
 				latestTurnHasCompletedAnswer := false
 				if latestTurnActive {
 					for _, s := range turn {
-						if s.answerItem != nil && s.answerItem.Completed && s.answerItem.Status != "running" {
+						if s.AnswerItem != nil && s.AnswerItem.Completed && s.AnswerItem.Status != "running" {
 							latestTurnHasCompletedAnswer = true
 							break
 						}
@@ -682,73 +685,73 @@ func (a *app) renderChatPaneTurnSegments(
 	for _, seg := range turn {
 		curIdx := segIdx
 		segIdx++
-		if seg.userItem != nil {
-			if seg.userItem.Source == "workflow_script" {
-				userKey := agentItemKey(seg.userItem)
+		if seg.UserItem != nil {
+			if seg.UserItem.Source == "workflow_script" {
+				userKey := agentchat.ItemKey(seg.UserItem)
 				a.companion().RenderWorkflowOpeningBlock(c, companionui.WorkflowOpeningBlockArgs{
 					Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
-					ScriptKey: "wf-script:" + userKey, ScriptText: seg.userItem.Text, PaneW: paneW,
+					ScriptKey: "wf-script:" + userKey, ScriptText: seg.UserItem.Text, PaneW: paneW,
 				})
 				continue
 			}
-			if !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
-				userKey := agentItemKey(seg.userItem)
-				if seg.userItem.detailMeta.FreshContext {
+			if !isInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
+				userKey := agentchat.ItemKey(seg.UserItem)
+				if seg.UserItem.DetailMeta.FreshContext {
 					a.renderAgentFreshSessionDivider(c, tones, tx, "fresh-ctx-"+userKey)
 				}
 				// Sent time, worked time, copy and rollback sit on their own
 				// line under the bubble, right-aligned to its trailing edge.
 				ui.Column(c.Key("user-turn-" + userKey)).FillWidth().MinWidth(0).
 					AlignItems(ui.End).Gap(2).ZIndex(2).PassThrough().Children(func() {
-					if strings.TrimSpace(seg.userItem.detailMeta.ScheduledTaskID) != "" {
-						a.renderAgentScheduledPromptCard(c, scheduledPromptCardArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, sessionID: sess.ID, projectRoot: proj.RootPath, item: seg.userItem, paneW: paneW})
+					if strings.TrimSpace(seg.UserItem.DetailMeta.ScheduledTaskID) != "" {
+						a.renderAgentScheduledPromptCard(c, scheduledPromptCardArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, sessionID: sess.ID, projectRoot: proj.RootPath, item: seg.UserItem, paneW: paneW})
 					} else {
-						a.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, projectRoot: proj.RootPath, item: seg.userItem, paneW: paneW})
+						a.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{tones: tones, p: p, tx: tx, sv: sv, blockID: blk.ID, projectRoot: proj.RootPath, item: seg.UserItem, paneW: paneW})
 					}
-					if seg.userItem.detailMeta.DetailTruncated {
-						a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sess.ID, sv: sv, item: seg.userItem, key: "user-pull-" + userKey})
+					if seg.UserItem.DetailMeta.DetailTruncated {
+						a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sess.ID, sv: sv, item: seg.UserItem, key: "user-pull-" + userKey})
 					}
-					a.renderAgentUserMetaRow(c, agentUserMetaRowArgs{tones: tones, p: p, tx: tx, blockID: blk.ID, item: seg.userItem, sv: sv, turnHovered: turnHovered})
+					a.renderAgentUserMetaRow(c, agentUserMetaRowArgs{tones: tones, p: p, tx: tx, blockID: blk.ID, item: seg.UserItem, sv: sv, turnHovered: turnHovered})
 				})
-			} else if seg.turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[seg.turnID] {
+			} else if seg.TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[seg.TurnID] {
 				if seenOmittedTurns == nil {
 					seenOmittedTurns = make(map[string]bool, 4)
 				}
-				seenOmittedTurns[seg.turnID] = true
-				if om := sv.olderPull.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
-					a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
+				seenOmittedTurns[seg.TurnID] = true
+				if om := sv.OlderPull.TurnOmitted[seg.TurnID]; om != nil && om.Count > 0 {
+					a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.TurnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 				}
 			}
 			continue
 		}
-		if seg.turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[seg.turnID] {
+		if seg.TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[seg.TurnID] {
 			if seenOmittedTurns == nil {
 				seenOmittedTurns = make(map[string]bool, 4)
 			}
-			seenOmittedTurns[seg.turnID] = true
-			if om := sv.olderPull.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
-				a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
+			seenOmittedTurns[seg.TurnID] = true
+			if om := sv.OlderPull.TurnOmitted[seg.TurnID]; om != nil && om.Count > 0 {
+				a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: seg.TurnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 			}
 		}
-		if seg.compactionItem != nil {
-			a.renderAgentCompactionNotice(c, t, p, tones, tx, pv, seg.compactionItem)
+		if seg.CompactionItem != nil {
+			a.renderAgentCompactionNotice(c, t, p, tones, tx, pv, seg.CompactionItem)
 			continue
 		}
-		if seg.notificationItem != nil {
+		if seg.NotificationItem != nil {
 			a.companion().RenderNotificationRow(c, companionui.NotificationRowArgs{
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
-				BlockID: blk.ID, Item: toCompanionRenderItem(seg.notificationItem),
+				BlockID: blk.ID, Item: toCompanionRenderItem(seg.NotificationItem),
 			})
 			continue
 		}
 		traceKey := agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
 		traceInfo := sv.cachedTraceSummaryFor(traceKey, seg, effectiveActiveTurnID)
-		if traceInfo.anyTraceRunning {
+		if traceInfo.AnyTraceRunning {
 			pv.creating.streamingActive = true
 		}
-		answerReady := agentSegmentAnswerReady(seg.answerItem)
-		if !traceInfo.show && !answerReady {
-			if seg.answerItem != nil {
+		answerReady := agentSegmentAnswerReady(seg.AnswerItem)
+		if !traceInfo.Show && !answerReady {
+			if seg.AnswerItem != nil {
 				pv.creating.streamingActive = true
 			} else {
 				a.recordAgentTurnSkippedDiag(sess.ID, sv, seg, curIdx)
@@ -756,35 +759,35 @@ func (a *app) renderChatPaneTurnSegments(
 			continue
 		}
 		replyGap := float32(7)
-		if traceInfo.show && (sv.disclosures.expandedThoughts[traceKey] || sv.disclosures.workedFor[traceKey]) && traceInfo.hasExpandableSteps {
+		if traceInfo.Show && (sv.Disclosures.ExpandedThoughts[traceKey] || sv.Disclosures.WorkedFor[traceKey]) && traceInfo.HasExpandableSteps {
 			replyGap = 10
 		}
 		ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough().Children(func() {
-			for _, it := range seg.traceItems {
+			for _, it := range seg.TraceItems {
 				if it != nil && it.Kind == agentproto.TurnItemKindAnsweredInput {
 					markAnsweredInputItemSeen(seenAnswered, it)
 				}
 			}
-			if traceInfo.show {
+			if traceInfo.Show {
 				a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
 					t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID,
 					sv: sv, projectRoot: proj.RootPath, traceKey: traceKey,
 				}, sess.ID, seg, traceInfo)
 			}
 			if answerReady {
-				lastAssistantInterrupted = seg.answerItem.Status == "interrupted"
-				ansKey := agentItemKey(seg.answerItem)
+				lastAssistantInterrupted = seg.AnswerItem.Status == "interrupted"
+				ansKey := agentchat.ItemKey(seg.AnswerItem)
 				terminalAnswer := terminalAnswerKey != "" && ansKey == terminalAnswerKey
 				reserveFooter := terminalAnswer || (rawTerminalAnswerKey != "" && ansKey == rawTerminalAnswerKey)
-				a.renderAgentAssistantItem(c, agentAssistantItemArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID, sv: sv, projectRoot: proj.RootPath, item: seg.answerItem, turnHovered: turnHovered, isLatestTurn: isLatestTurn, terminalAnswer: terminalAnswer, reserveFooter: reserveFooter})
-			} else if seg.answerItem != nil {
+				a.renderAgentAssistantItem(c, agentAssistantItemArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID, sv: sv, projectRoot: proj.RootPath, item: seg.AnswerItem, turnHovered: turnHovered, isLatestTurn: isLatestTurn, terminalAnswer: terminalAnswer, reserveFooter: reserveFooter})
+			} else if seg.AnswerItem != nil {
 				pv.creating.streamingActive = true
 			}
 		})
 	}
-	if len(turn) > 0 && turn[0].turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[turn[0].turnID] {
-		if om := sv.olderPull.turnOmitted[turn[0].turnID]; om != nil && om.Count > 0 {
-			a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: turn[0].turnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
+	if len(turn) > 0 && turn[0].TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[turn[0].TurnID] {
+		if om := sv.OlderPull.TurnOmitted[turn[0].TurnID]; om != nil && om.Count > 0 {
+			a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{sessionID: sess.ID, turnID: turn[0].TurnID, om: om, sv: sv, tones: tones, p: p, tx: tx})
 		}
 	}
 	*st.segIdx = segIdx

@@ -757,11 +757,11 @@ func (a *app) onRemoteHostAgentDisconnected(serverID string) {
 		}
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == sid {
 			sv.stopDetachTimer()
-			sv.hydration.attachOp++
-			sv.hydration.attachInFlight = false
-			sv.hydration.hydrating = false
-			if sv.hydration.hydrated {
-				sv.hydration.needsHydrate = true
+			sv.Hydration.AttachOp++
+			sv.Hydration.AttachInFlight = false
+			sv.Hydration.Hydrating = false
+			if sv.Hydration.Hydrated {
+				sv.Hydration.NeedsHydrate = true
 			}
 		}
 	}
@@ -787,15 +787,15 @@ func (a *app) prepareReattachSessionsForServer(serverID string, sameEpoch bool) 
 		ownerSID, _ := splitServerEntityID(id)
 		if ownerSID == sid {
 			view.stopDetachTimer()
-			view.hydration.attachOp++
-			view.hydration.attachInFlight = false
-			view.hydration.hydrating = false
-			if sameEpoch && view.hydration.hydrated {
-				view.hydration.needsHydrate = false
+			view.Hydration.AttachOp++
+			view.Hydration.AttachInFlight = false
+			view.Hydration.Hydrating = false
+			if sameEpoch && view.Hydration.Hydrated {
+				view.Hydration.NeedsHydrate = false
 			} else {
-				view.lastSeq = 0
-				if view.hydration.hydrated {
-					view.hydration.needsHydrate = true
+				view.LastSeq = 0
+				if view.Hydration.Hydrated {
+					view.Hydration.NeedsHydrate = true
 				}
 			}
 		}

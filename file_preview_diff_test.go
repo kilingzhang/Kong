@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"math"
 	"os"
 	"path/filepath"
@@ -297,15 +298,17 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 
 	// Verify approval fallback merges missing Diff from matching session turn item.
 	sv := &agentSessionView{
-		itemByID: map[string]*agentRenderItem{
-			"item-merge": {
-				ID:   "item-merge",
-				Kind: "file_change",
-				Changes: []agentproto.FileChangeMeta{{
-					Path: "new.go",
-					Kind: "add",
-					Diff: "package main\nfunc hi() {}\n",
-				}},
+		SessionCore: agentchat.SessionCore{
+			ItemByID: map[string]*agentRenderItem{
+				"item-merge": {
+					ID:   "item-merge",
+					Kind: "file_change",
+					Changes: []agentproto.FileChangeMeta{{
+						Path: "new.go",
+						Kind: "add",
+						Diff: "package main\nfunc hi() {}\n",
+					}},
+				},
 			},
 		},
 	}
@@ -355,7 +358,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 
 	// Expand trace group + step if collapsed and click removed-old.go in the diff card.
 	svDel := a.agent.ensureSessionView(s1.ID)
-	stepLabel := agentToolStepLabel(a.msg(), proj.RootPath, svDel.itemByID["fc-del-1"])
+	stepLabel := agentToolStepLabel(a.msg(), proj.RootPath, svDel.ItemByID["fc-del-1"])
 	if _, ok := tt.AccessByRole(ui.RoleButton, "removed-old.go"); !ok {
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && (strings.Contains(info.Name, "1 步") || strings.Contains(info.Name, "1 step")) {
@@ -533,7 +536,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 
 	diff1 := "@@ -0,0 +1,1 @@\n+first revision line\n"
 	diff2 := "@@ -0,0 +1,2 @@\n+first revision line\n+second revision line\n"
-	a.agent.ensureSessionView(s1.ID).turnDiff = diff1
+	a.agent.ensureSessionView(s1.ID).TurnDiff = diff1
 	a.agentOpenTurnDiffPreview(chatID, s1.ID, a.msg())
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)

@@ -424,10 +424,10 @@ type shortcutsHost struct {
 	a *app
 }
 
-func (h *shortcutsHost) Prefs() *prefs.Preferences                { return &h.a.prefs }
-func (h *shortcutsHost) Messages() locales.Messages               { return h.a.msg() }
-func (h *shortcutsHost) EffectiveLocale(c *ui.Context) string     { return h.a.effectiveLocale(c) }
-func (h *shortcutsHost) PreferencesChanged()                      { h.a.preferencesChanged() }
+func (h *shortcutsHost) Prefs() *prefs.Preferences            { return &h.a.prefs }
+func (h *shortcutsHost) Messages() locales.Messages           { return h.a.msg() }
+func (h *shortcutsHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
+func (h *shortcutsHost) PreferencesChanged()                  { h.a.preferencesChanged() }
 func (h *shortcutsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	return h.a.applyTheme(c)
 }
@@ -473,19 +473,27 @@ func (h *shortcutsHost) AcceptOrInstallUpdate(w *mygo.Window) {
 func (h *shortcutsHost) AcceptUpdateWhenIdle(w *mygo.Window) {
 	h.a.shell().AcceptUpdateWhenIdle(w)
 }
-func (h *shortcutsHost) ShowUpdateStatus()                      { h.a.shell().ShowUpdateStatus() }
-func (h *shortcutsHost) CreationOpenSession(v bool)             { h.a.creation.OpenSession(v) }
-func (h *shortcutsHost) CreationOpenWorkshop()                  { h.a.creation.OpenWorkshop() }
-func (h *shortcutsHost) UsageToggle()                           { h.a.usage.Toggle() }
-func (h *shortcutsHost) UsageHandleCloseShortcut() bool         { return h.a.usage.HandleCloseShortcut() }
-func (h *shortcutsHost) VersionClipboardText(fb string) string  { return h.a.shell().VersionClipboardText(fb) }
-func (h *shortcutsHost) DebugSummaryClipboardText() string      { return h.a.shell().DebugSummaryClipboardText() }
-func (h *shortcutsHost) ClientStateConfigPath() string          { return clientStateConfigPath() }
-func (h *shortcutsHost) ActionBlockedToast(title, body string)  { h.a.shell().ActionBlockedToast(title, body) }
-func (h *shortcutsHost) ContentFontSizeFloat() float64          { return h.a.contentFontSizeFloat() }
-func (h *shortcutsHost) InvalidateAllWindows()                  { h.a.invalidateAllWindows() }
-func (h *shortcutsHost) RefreshMain()                           { h.a.refreshMain() }
-func (h *shortcutsHost) CycleRightPanelSurface(delta int) bool  { return h.a.cycleFocusedRightPanelSurface(delta) }
+func (h *shortcutsHost) ShowUpdateStatus()              { h.a.shell().ShowUpdateStatus() }
+func (h *shortcutsHost) CreationOpenSession(v bool)     { h.a.creation.OpenSession(v) }
+func (h *shortcutsHost) CreationOpenWorkshop()          { h.a.creation.OpenWorkshop() }
+func (h *shortcutsHost) UsageToggle()                   { h.a.usage.Toggle() }
+func (h *shortcutsHost) UsageHandleCloseShortcut() bool { return h.a.usage.HandleCloseShortcut() }
+func (h *shortcutsHost) VersionClipboardText(fb string) string {
+	return h.a.shell().VersionClipboardText(fb)
+}
+func (h *shortcutsHost) DebugSummaryClipboardText() string {
+	return h.a.shell().DebugSummaryClipboardText()
+}
+func (h *shortcutsHost) ClientStateConfigPath() string { return clientStateConfigPath() }
+func (h *shortcutsHost) ActionBlockedToast(title, body string) {
+	h.a.shell().ActionBlockedToast(title, body)
+}
+func (h *shortcutsHost) ContentFontSizeFloat() float64 { return h.a.contentFontSizeFloat() }
+func (h *shortcutsHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
+func (h *shortcutsHost) RefreshMain()                  { h.a.refreshMain() }
+func (h *shortcutsHost) CycleRightPanelSurface(delta int) bool {
+	return h.a.cycleFocusedRightPanelSurface(delta)
+}
 func (h *shortcutsHost) HasActiveTerminalBlock() bool {
 	blk, _ := h.a.activeTerminalBlock()
 	return blk != nil
@@ -678,8 +686,10 @@ func (h *shortcutsHost) NewFloatingPane() {
 	}
 }
 
-func (h *shortcutsHost) MinimizeFocusedFloating() bool { return h.a.ensureLayout().minimizeFocusedFloating() }
-func (h *shortcutsHost) MinimizeAllFloating() bool     { return h.a.ensureLayout().minimizeAllFloating() }
+func (h *shortcutsHost) MinimizeFocusedFloating() bool {
+	return h.a.ensureLayout().minimizeFocusedFloating()
+}
+func (h *shortcutsHost) MinimizeAllFloating() bool { return h.a.ensureLayout().minimizeAllFloating() }
 func (h *shortcutsHost) ZoomFocusedPane() bool {
 	wl := h.a.ensureLayout()
 	win := wl.activeWindow()

@@ -83,9 +83,9 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run workflow check"},
 		{
 			ID: "subagent:wf-row-1", TurnID: "t1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
@@ -109,8 +109,8 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 			}},
 		},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
 
 	tt := testpreview.NewTester(t, a.view, 1280, 760)
@@ -229,18 +229,18 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			a.applyAgentIndex(snap)
 
 			coordView := a.agent.ensureSessionView(coord.ID)
-			coordView.hydration.hydrated = true
-			coordView.status = "running"
-			coordView.items = []*agentRenderItem{{
+			coordView.Hydration.Hydrated = true
+			coordView.Status = "running"
+			coordView.Items = []*agentRenderItem{{
 				ID: "wf-script-1", TurnID: "sub-turn-1", Kind: "user", Source: "workflow_script",
 				Status: "completed", Text: "const r = await spawn('CodeScanner');\nreturn r;",
 			}}
-			coordView.indexRenderItem(coordView.items[0])
+			coordView.IndexRenderItem(coordView.Items[0])
 
 			memberView := a.agent.ensureSessionView(member1.ID)
-			memberView.hydration.hydrated = true
-			memberView.status = "idle"
-			memberView.items = []*agentRenderItem{
+			memberView.Hydration.Hydrated = true
+			memberView.Status = "idle"
+			memberView.Items = []*agentRenderItem{
 				{ID: "m-u", TurnID: "t-m", Kind: "user", Text: "Scan diff hunks", Status: "completed"},
 				{ID: "m-a", TurnID: "t-m", Kind: "assistant", Text: "Found zero blockers.", Status: "completed"},
 			}
@@ -371,7 +371,7 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(root.ID)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Check DB schema"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Running workflow checks."},
 	}

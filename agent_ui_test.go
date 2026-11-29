@@ -1,9 +1,9 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/cosmos"
 	"kong/internal/kongproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -101,7 +101,7 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	if rMsg.X+rMsg.W > rightPane.X {
 		t.Fatalf("Session A message spilled into right pane: msg=%+v rightPane=%+v", rMsg, rightPane)
 	}
-	if len(a.agent.ensureSessionView(sessB.ID).items) != 0 {
+	if len(a.agent.ensureSessionView(sessB.ID).Items) != 0 {
 		t.Fatal("Session B view unexpectedly received items from Session A")
 	}
 }
@@ -769,8 +769,8 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.truncated = true
-	sv.turnError = "rate limit reached"
+	sv.Truncated = true
+	sv.TurnError = "rate limit reached"
 	tt.Frame()
 
 	if !tt.HasText("Codex CLI not found in PATH") ||
@@ -839,24 +839,24 @@ func TestAgentSessionHydrateLoadingRetryAndFailureBanner(t *testing.T) {
 	}
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = false
-	sv.hydration.hydrating = true
+	sv.Hydration.Hydrated = false
+	sv.Hydration.Hydrating = true
 	tt.Frame()
 	writePNG("hydrate-01-loading-en")
 	if !tt.HasText("Loading conversation…") {
 		t.Fatal("expected first-load loading state")
 	}
 
-	sv.hydration.hydrateAttempt = 1
+	sv.Hydration.HydrateAttempt = 1
 	tt.Frame()
 	writePNG("hydrate-02-retrying-en")
 	if !tt.HasText("Loading conversation… retrying (2/3)") {
 		t.Fatal("expected retry progress in the loading state")
 	}
 
-	sv.hydration.hydrating = false
-	sv.hydration.hydrateError = true
-	sv.turnError = "context deadline exceeded"
+	sv.Hydration.Hydrating = false
+	sv.Hydration.HydrateError = true
+	sv.TurnError = "context deadline exceeded"
 	tt.Frame()
 	writePNG("hydrate-03-failed-en")
 	if !tt.HasText("Couldn't load this conversation. Try again, or restart Kong if it keeps failing.") {
@@ -881,8 +881,8 @@ func TestAgentSessionHydrateLoadingRetryAndFailureBanner(t *testing.T) {
 
 	a.winLifecycle.runtimeReady = false
 	click(t, tt, "Retry")
-	if sv.hydration.hydrateError || sv.turnError != "" {
-		t.Fatalf("retry did not clear the failure state: hydrateError=%v turnError=%q", sv.hydration.hydrateError, sv.turnError)
+	if sv.Hydration.HydrateError || sv.TurnError != "" {
+		t.Fatalf("retry did not clear the failure state: hydrateError=%v turnError=%q", sv.Hydration.HydrateError, sv.TurnError)
 	}
 }
 
@@ -907,19 +907,19 @@ func TestAgentHydrateFailureRetriesThenSurfacesBanner(t *testing.T) {
 	timeoutErr := errors.New("context deadline exceeded")
 
 	a.agentAttachFailed(sess.ID, true, timeoutErr)
-	if sv.hydration.hydrateAttempt != 1 || sv.hydration.hydrateError || sv.turnError != "" {
-		t.Fatalf("first failure should schedule a retry: attempt=%d hydrateError=%v turnError=%q", sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.turnError)
+	if sv.Hydration.HydrateAttempt != 1 || sv.Hydration.HydrateError || sv.TurnError != "" {
+		t.Fatalf("first failure should schedule a retry: attempt=%d hydrateError=%v turnError=%q", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError)
 	}
 	a.agentAttachFailed(sess.ID, true, timeoutErr)
-	if sv.hydration.hydrateAttempt != 2 || sv.hydration.hydrateError || sv.turnError != "" {
-		t.Fatalf("second failure should still retry: attempt=%d hydrateError=%v turnError=%q", sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.turnError)
+	if sv.Hydration.HydrateAttempt != 2 || sv.Hydration.HydrateError || sv.TurnError != "" {
+		t.Fatalf("second failure should still retry: attempt=%d hydrateError=%v turnError=%q", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError)
 	}
 	a.agentAttachFailed(sess.ID, true, timeoutErr)
-	if sv.hydration.hydrateAttempt != agentAttachMaxAttempts || !sv.hydration.hydrateError || sv.hydration.hydrating {
-		t.Fatalf("last failure should surface the banner: attempt=%d hydrateError=%v hydrating=%v", sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.hydration.hydrating)
+	if sv.Hydration.HydrateAttempt != agentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
+		t.Fatalf("last failure should surface the banner: attempt=%d hydrateError=%v hydrating=%v", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.Hydration.Hydrating)
 	}
-	if sv.turnError != timeoutErr.Error() {
-		t.Fatalf("expected raw timeout error kept for diagnostics, got %q", sv.turnError)
+	if sv.TurnError != timeoutErr.Error() {
+		t.Fatalf("expected raw timeout error kept for diagnostics, got %q", sv.TurnError)
 	}
 }
 
@@ -940,48 +940,48 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 	a.applyAgentIndex(snap)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	a.agent.attached[sess.ID] = true
 
 	// Transient timeout on an already-hydrated session should retry instead of
 	// immediately surfacing a bare "context deadline exceeded" turn error.
 	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.hydration.hydrateAttempt != 1 || sv.hydration.hydrateError || sv.turnError != "" || sv.hydration.hydrating || !a.agent.attached[sess.ID] {
+	if sv.Hydration.HydrateAttempt != 1 || sv.Hydration.HydrateError || sv.TurnError != "" || sv.Hydration.Hydrating || !a.agent.attached[sess.ID] {
 		t.Fatalf("first re-attach failure should retry quietly: attempt=%d hydrateError=%v turnError=%q hydrating=%v attached=%v",
-			sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.turnError, sv.hydration.hydrating, a.agent.attached[sess.ID])
+			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, sv.Hydration.Hydrating, a.agent.attached[sess.ID])
 	}
 	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.hydration.hydrateAttempt != 2 || sv.hydration.hydrateError || sv.turnError != "" || !a.agent.attached[sess.ID] {
+	if sv.Hydration.HydrateAttempt != 2 || sv.Hydration.HydrateError || sv.TurnError != "" || !a.agent.attached[sess.ID] {
 		t.Fatalf("second re-attach failure should still retry: attempt=%d hydrateError=%v turnError=%q attached=%v",
-			sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.turnError, a.agent.attached[sess.ID])
+			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, a.agent.attached[sess.ID])
 	}
 	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.hydration.hydrateAttempt != agentAttachMaxAttempts || !sv.hydration.hydrateError || sv.hydration.hydrating {
+	if sv.Hydration.HydrateAttempt != agentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
 		t.Fatalf("final re-attach failure should show retryable banner: attempt=%d hydrateError=%v hydrating=%v",
-			sv.hydration.hydrateAttempt, sv.hydration.hydrateError, sv.hydration.hydrating)
+			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.Hydration.Hydrating)
 	}
-	if sv.turnError != context.DeadlineExceeded.Error() {
-		t.Fatalf("expected diagnostic detail %q, got %q", context.DeadlineExceeded.Error(), sv.turnError)
+	if sv.TurnError != context.DeadlineExceeded.Error() {
+		t.Fatalf("expected diagnostic detail %q, got %q", context.DeadlineExceeded.Error(), sv.TurnError)
 	}
 
 	// Permanent 404 skips retry attempts and surfaces immediately.
-	sv.hydration.hydrateAttempt = 0
-	sv.hydration.hydrateError = false
-	sv.turnError = ""
+	sv.Hydration.HydrateAttempt = 0
+	sv.Hydration.HydrateError = false
+	sv.TurnError = ""
 	a.agentAttachFailed(sess.ID, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "session not found"))
-	if !sv.hydration.hydrateError || sv.hydration.hydrateAttempt != agentAttachMaxAttempts {
-		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.hydration.hydrateAttempt, sv.hydration.hydrateError)
+	if !sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt != agentAttachMaxAttempts {
+		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError)
 	}
 
 	// Offline remote host clears attachment without polluting turnError; reconnect re-attaches.
 	remoteSessID := qualifyServerEntityID("host:remote-offline", "sess-remote-1")
 	rsv := a.agent.ensureSessionView(remoteSessID)
-	rsv.hydration.hydrated = true
+	rsv.Hydration.Hydrated = true
 	a.agent.attached[remoteSessID] = true
 	a.agentAttachFailed(remoteSessID, false, context.DeadlineExceeded)
-	if a.agent.attached[remoteSessID] || rsv.turnError != "" || rsv.hydration.hydrateError {
+	if a.agent.attached[remoteSessID] || rsv.TurnError != "" || rsv.Hydration.HydrateError {
 		t.Fatalf("offline remote attach failure should defer to host banner: attached=%v turnError=%q hydrateError=%v",
-			a.agent.attached[remoteSessID], rsv.turnError, rsv.hydration.hydrateError)
+			a.agent.attached[remoteSessID], rsv.TurnError, rsv.Hydration.HydrateError)
 	}
 }
 
@@ -1025,16 +1025,16 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Failed turn with empty composer -> Retry button resumes with Continue prompt.
-	sv.hydration.hydrated = true
-	sv.status = "error"
-	sv.turnError = "context deadline exceeded"
+	sv.Hydration.Hydrated = true
+	sv.Status = "error"
+	sv.TurnError = "context deadline exceeded"
 	tt.Frame()
 	if _, ok := tt.Find("Retry"); !ok {
 		t.Fatal("expected Retry button on failed turn error banner")
 	}
 	click(t, tt, "Retry")
-	if sv.turnError != "" {
-		t.Fatalf("expected Retry to clear turnError, got %q", sv.turnError)
+	if sv.TurnError != "" {
+		t.Fatalf("expected Retry to clear turnError, got %q", sv.TurnError)
 	}
 	var p1 string
 	select {
@@ -1048,8 +1048,8 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	}
 
 	// 2. While running, Retry button must not appear.
-	sv.status = "running"
-	sv.turnError = "transient warning"
+	sv.Status = "running"
+	sv.TurnError = "transient warning"
 	tt.Frame()
 	if _, ok := tt.Find("Retry"); ok {
 		t.Fatal("did not expect Retry button while turn is actively running")
@@ -1058,18 +1058,18 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	// 3. Failed turn start with restored composer draft -> Retry resubmits the draft.
 	closeFailTurn1()
 	h.waitForEvent(t, a, tt, "turn_completed")
-	sv.status = "error"
-	sv.activeTurnID = ""
-	sv.turnError = "context deadline exceeded"
-	a.setAgentSessionStatus(sess.ID, "error", sv.turnError)
+	sv.Status = "error"
+	sv.ActiveTurnID = ""
+	sv.TurnError = "context deadline exceeded"
+	a.setAgentSessionStatus(sess.ID, "error", sv.TurnError)
 	pv.draft = "retry my restored prompt"
 	tt.Frame()
 	if _, ok := tt.Find("Retry"); !ok {
 		t.Fatal("expected Retry button when composer has restored draft")
 	}
 	click(t, tt, "Retry")
-	if pv.draft != "" || sv.turnError != "" {
-		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.draft, sv.turnError)
+	if pv.draft != "" || sv.TurnError != "" {
+		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.draft, sv.TurnError)
 	}
 	var p2 string
 	select {
@@ -1102,11 +1102,11 @@ func TestAgentSystemNoticesCenteredBetweenDividers(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.truncated = true
-	sv.interrupted = true
-	sv.hydration.retryNotice = "Reconnecting..."
-	sv.hydration.retryAttempt = 3
-	sv.hydration.retryMax = 5
+	sv.Truncated = true
+	sv.Interrupted = true
+	sv.Hydration.RetryNotice = "Reconnecting..."
+	sv.Hydration.RetryAttempt = 3
+	sv.Hydration.RetryMax = 5
 	tt.Frame()
 
 	notices := []string{
@@ -1374,7 +1374,7 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	tt.Move(16, 16)
 	sv3 := a.agent.ensureSessionView(sess3.ID)
 	exitZero := int32(0)
-	sv3.items = []*agentRenderItem{
+	sv3.Items = []*agentRenderItem{
 		{
 			ID: "u4", TurnID: "t4", Kind: "user", Completed: true, Status: "completed",
 			Text: "Inspect codex_ui.go trace grouping and wire up the unified micro-trace rail.",
@@ -1410,11 +1410,11 @@ func TestAgentRenderArtifacts(t *testing.T) {
 			Text: "Unified the turn micro-trace so commentary and tool calls stay calm inside a single disclosure rail.",
 		},
 	}
-	sv3.disclosures.turnDurationMs["t4"] = 3800
-	sv3.disclosures.expandedThoughts["t4"] = true
-	sv3.disclosures.expandedTools["cmd4r"] = true
-	sv3.disclosures.expandedTools["fc4"] = true
-	sv3.contentSeq++
+	sv3.Disclosures.TurnDurationMs["t4"] = 3800
+	sv3.Disclosures.ExpandedThoughts["t4"] = true
+	sv3.Disclosures.ExpandedTools["cmd4r"] = true
+	sv3.Disclosures.ExpandedTools["fc4"] = true
+	sv3.ContentSeq++
 	tt.Frame()
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
@@ -1423,8 +1423,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	// 10. Glass Dark Markdown commentary + long command truncation + $ cmd divider inside expanded trace.
 	exitTwo := int32(2)
 	longCmd := "go test -v -count=1 -run TestVeryLongCommandTruncationBehaviorAcrossNarrowAndWideSplitLayouts ./internal/codexsvc/... ./internal/kongd/... -- --verbose=true --timeout=30s --extra-flag=codex-m1-polish"
-	sv3.disclosures.expandedThoughts["t4"] = false
-	sv3.items = append(sv3.items,
+	sv3.Disclosures.ExpandedThoughts["t4"] = false
+	sv3.Items = append(sv3.Items,
 		&agentRenderItem{
 			ID: "u5", TurnID: "t5", Kind: "user", Completed: true, Status: "completed",
 			Text: "Verify Markdown rendering inside trace rail and long command overflow clamping.",
@@ -1444,10 +1444,10 @@ func TestAgentRenderArtifacts(t *testing.T) {
 			Text: "Markdown inside trace rails and long command headers now stay strictly inside the column.",
 		},
 	)
-	sv3.disclosures.turnDurationMs["t5"] = 2700
-	sv3.disclosures.expandedThoughts["t5"] = true
-	sv3.disclosures.expandedTools["cmd5"] = true
-	sv3.contentSeq++
+	sv3.Disclosures.TurnDurationMs["t5"] = 2700
+	sv3.Disclosures.ExpandedThoughts["t5"] = true
+	sv3.Disclosures.ExpandedTools["cmd5"] = true
+	sv3.ContentSeq++
 	a.material = 1
 	tt.SetDark(true)
 	tt.SetSize(1100, 760)
@@ -1458,9 +1458,9 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	save(tt, "10-long-cmd-markdown-trace-dark")
 
 	// 11. History truncation and interrupted hints centered between hairlines.
-	sv3.truncated = true
-	sv3.interrupted = true
-	sv3.contentSeq++
+	sv3.Truncated = true
+	sv3.Interrupted = true
+	sv3.ContentSeq++
 	tt.Frame()
 	tt.Scroll(560, 260, 0, -4000)
 	tt.Frame()
@@ -2348,7 +2348,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	// 2. Settled turn with 240-char command (exit 2), Edited main.go at line 12, and bare duration suppression.
 	exitTwo := int32(2)
 	longCmd := "go test -run TestVeryLongName " + strings.Repeat("arg-", 52) + "tail"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "tp1", Kind: "user", Completed: true, Status: "completed", Text: "Run a polish check."},
 		{ID: "r1", TurnID: "tp1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1900, ThoughtSummary: "**Bold step**", ThoughtText: "Details inside trace"},
 		{ID: "cmd-long", TurnID: "tp1", Kind: "command", Completed: true, Status: "failed", DurationMs: 500, ExitCode: &exitTwo, Command: longCmd, Output: "FAIL detail line 1\nFAIL detail line 2"},
@@ -2363,9 +2363,9 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		{ID: "a1", TurnID: "tp1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 2400, Text: "Completed verification."},
 	}
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tp1", Status: "completed"})
-	sv.disclosures.turnDurationMs["tp1"] = 3000
-	sv.activeTurnID = ""
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["tp1"] = 3000
+	sv.ActiveTurnID = ""
+	sv.ContentSeq++
 	tt.Frame()
 
 	// No bare "2s" duration beside Copy footer when trace summary is shown.
@@ -2500,11 +2500,11 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	for i := 1; i <= 45; i++ {
 		fmt.Fprintf(&longAnswer, "%d. Scrollable summary line for jump-pill centering verification.\n", i)
 	}
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{ID: "u2", TurnID: "tp2", Kind: "user", Completed: true, Status: "completed", Text: "Show scrollable output."},
 		&agentRenderItem{ID: "a2", TurnID: "tp2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1100, Text: longAnswer.String()},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	tt.Scroll(560, 260, 0, -240)
@@ -2563,14 +2563,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	var hist strings.Builder
 	hist.WriteString("Baseline history.\n\n")
 	for i := 1; i <= 26; i++ {
 		fmt.Fprintf(&hist, "%d. Prior message line to create timeline overflow.\n", i)
 	}
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u0", TurnID: "td0", Kind: "user", Completed: true, Status: "completed", Text: "Show prior history."},
 		{ID: "a0", TurnID: "td0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 500, Text: hist.String()},
 		{ID: "u1", TurnID: "td1", Kind: "user", Completed: true, Status: "completed", Text: "Run checks and fix Add."},
@@ -2586,8 +2586,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		{ID: "cmd2", TurnID: "td1", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git status --short", Output: " M main.go"},
 		{ID: "a1", TurnID: "td1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1200, Text: "Fixed Add.\n\n1. Verified addition.\n2. Re-ran suite."},
 	}
-	sv.disclosures.turnDurationMs["td1"] = 3000
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["td1"] = 3000
+	sv.ContentSeq++
 	tt.Frame()
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
@@ -2745,14 +2745,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.Frame()
 
 	// 4. Live active streaming turn disclosure keeps its header fixed when expanded.
-	sv.activeTurnID = "td-live"
-	sv.items = append(sv.items,
+	sv.ActiveTurnID = "td-live"
+	sv.Items = append(sv.Items,
 		&agentRenderItem{ID: "lr1", TurnID: "td-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: "Inspecting live stream downward anchor"},
 		&agentRenderItem{ID: "lc1", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git diff --stat", Output: "main.go | 2 +-"},
 		&agentRenderItem{ID: "lc2", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 150, Command: "git status --short", Output: " M main.go"},
 		&agentRenderItem{ID: "lc3", TurnID: "td-live", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	liveBtnName := "Running go vet . · 3 steps"
@@ -2904,7 +2904,7 @@ func writeToolCardsTestRepoFiles(t *testing.T, repoDir string) (mainPath, svcPat
 		case 923:
 			ccBuf.WriteString("\tif svc := a.ensureLocalCodexSvc(); svc != nil {\n")
 		case 939:
-			ccBuf.WriteString("\t\ta.codex.ensureSessionView(sessionID).turnError = err.Error()\n")
+			ccBuf.WriteString("\t\ta.codex.ensureSessionView(sessionID).TurnError = err.Error()\n")
 		default:
 			fmt.Fprintf(&ccBuf, "// codex client line %d\n", i)
 		}
@@ -2994,7 +2994,7 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		"package codexsvc",
 		"...",
 		"923:\tif svc := a.ensureLocalCodexSvc(); svc != nil {",
-		"939:\t\ta.codex.ensureSessionView(sessionID).turnError = err.Error()",
+		"939:\t\ta.codex.ensureSessionView(sessionID).TurnError = err.Error()",
 		"internal/kongd/lifecycle.go:43:\tdefer resp.Body.Close()",
 		"internal/kongd/lifecycle.go:93:\tdefer lock.Close()",
 		"internal/kongd/lifecycle.go:205:\tdefer f.Close()",
@@ -3064,8 +3064,8 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		"+\t\tsvc.Ping()",
 		" \t}",
 		"@@ -936,4 +938,6 @@",
-		"-\tsv.turnError = \"\"",
-		"+\ta.codex.ensureSessionView(sessionID).turnError = err.Error()",
+		"-\tsv.TurnError = \"\"",
+		"+\ta.codex.ensureSessionView(sessionID).TurnError = err.Error()",
 		"+\ta.markDirty()",
 		"+\treturn",
 		" // end client chunk",
@@ -3232,10 +3232,10 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.SetSize(winW, winH)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = buildToolCardsQAItems(h.repoDir)
-	sv.disclosures.turnDurationMs["tc1"] = 2600
-	sv.contentSeq++
+	sv.Hydration.Hydrated = true
+	sv.Items = buildToolCardsQAItems(h.repoDir)
+	sv.Disclosures.TurnDurationMs["tc1"] = 2600
+	sv.ContentSeq++
 	tt.Frame()
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
@@ -3765,12 +3765,12 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.motion = int(kit.MotionSnappy)
 	// Expand search card + mcp card alongside plan for multi-locale assertion.
-	sv.disclosures.expandedTools["srch1"] = true
-	sv.disclosures.expandedTools["plan1"] = true
-	sv.disclosures.expandedTools["mcp1"] = true
-	delete(sv.disclosures.expandedToolFull, "srch1")
-	delete(sv.disclosures.expandedToolFull, "plan1")
-	delete(sv.disclosures.expandedToolFull, "mcp1")
+	sv.Disclosures.ExpandedTools["srch1"] = true
+	sv.Disclosures.ExpandedTools["plan1"] = true
+	sv.Disclosures.ExpandedTools["mcp1"] = true
+	delete(sv.Disclosures.ExpandedToolFull, "srch1")
+	delete(sv.Disclosures.ExpandedToolFull, "plan1")
+	delete(sv.Disclosures.ExpandedToolFull, "mcp1")
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 	for _, want := range []string{"展开其余 39 行", "44 处匹配", "任务 3/9 · Verify progressive More disclosure", "调用参数", "返回结果", "收起"} {
@@ -3848,18 +3848,18 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.SetSize(1120, 760)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	// Omit long prior history in artifact snapshots so tool cards sit cleanly centered in view.
-	sv.items = buildToolCardsQAItems(h.repoDir)[2:]
-	sv.disclosures.turnDurationMs["tc1"] = 2600
-	sv.disclosures.expandedThoughts["tc1"] = true
-	sv.disclosures.expandedTools["srch1"] = true
-	sv.contentSeq++
+	sv.Items = buildToolCardsQAItems(h.repoDir)[2:]
+	sv.Disclosures.TurnDurationMs["tc1"] = 2600
+	sv.Disclosures.ExpandedThoughts["tc1"] = true
+	sv.Disclosures.ExpandedTools["srch1"] = true
+	sv.ContentSeq++
 	tt.Frame()
 	save(tt, "tc-01-search-compact-zh-light-glass")
 
-	sv.disclosures.expandedToolFull["srch1"] = true
-	sv.contentSeq++
+	sv.Disclosures.ExpandedToolFull["srch1"] = true
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 	tt.Scroll(720, 320, 0, -240)
@@ -3887,13 +3887,13 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.Frame()
 
 	// Dark Glass: multi-file Diff sticky header + navigation badge.
-	sv.disclosures.expandedTools["srch1"] = false
-	sv.disclosures.expandedTools["fc_multi"] = true
-	sv.disclosures.expandedToolFull["fc_multi"] = true
+	sv.Disclosures.ExpandedTools["srch1"] = false
+	sv.Disclosures.ExpandedTools["fc_multi"] = true
+	sv.Disclosures.ExpandedToolFull["fc_multi"] = true
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 	tt.Scroll(720, 320, 0, 240)
@@ -3909,10 +3909,10 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	tt.SetSize(720, 480)
-	sv.disclosures.expandedTools["fc_multi"] = false
-	sv.disclosures.expandedTools["srch1"] = true
-	sv.disclosures.expandedToolFull["srch1"] = true
-	sv.contentSeq++
+	sv.Disclosures.ExpandedTools["fc_multi"] = false
+	sv.Disclosures.ExpandedTools["srch1"] = true
+	sv.Disclosures.ExpandedToolFull["srch1"] = true
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 	tt.Scroll(460, 220, 0, -480)
@@ -3928,12 +3928,12 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	sv.disclosures.expandedTools["srch1"] = false
-	sv.disclosures.expandedToolFull["srch1"] = false
-	sv.disclosures.expandedTools["read1"] = true
-	sv.disclosures.expandedTools["fc1"] = true
-	sv.disclosures.expandedTools["plan1"] = true
-	sv.contentSeq++
+	sv.Disclosures.ExpandedTools["srch1"] = false
+	sv.Disclosures.ExpandedToolFull["srch1"] = false
+	sv.Disclosures.ExpandedTools["read1"] = true
+	sv.Disclosures.ExpandedTools["fc1"] = true
+	sv.Disclosures.ExpandedTools["plan1"] = true
+	sv.ContentSeq++
 	tt.Frame()
 	save(tt, "tc-05-read-diff-plan-dark-glass")
 
@@ -3945,8 +3945,8 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.applyAgentIndex(snapUser1)
 	a.bindActivePaneToSession(sessUser1.ID)
 	svUser1 := a.agent.ensureSessionView(sessUser1.ID)
-	svUser1.hydration.hydrated = true
-	svUser1.items = []*agentRenderItem{
+	svUser1.Hydration.Hydrated = true
+	svUser1.Items = []*agentRenderItem{
 		{ID: "u_prior", TurnID: "tu0", Kind: "user", Completed: true, Status: "completed", Text: "说说你的想法"},
 		{ID: "a_prior", TurnID: "tu0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "效率工具最常被忽略的，是能让人知道什么时候可以结束。"},
 		{ID: "u_bash", TurnID: "tu1", Kind: "user", Completed: true, Status: "completed", Text: "随便调用几个 bash 我看看"},
@@ -3956,12 +3956,12 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 		{ID: "sh_git", TurnID: "tu1", Kind: "command", Completed: true, Status: "completed", DurationMs: 55, Command: "/bin/zsh -lc 'git branch --show-current'", Output: "main"},
 		{ID: "a_bash", TurnID: "tu1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1100, Text: "执行了 3 个只读命令，均成功：\n\n- `pwd`: `/Users/example/Kong`\n- `date`: `2026-11-16 01:01:20 UTC`\n- `git branch --show-current`: `main`\n\n没有修改文件。"},
 	}
-	svUser1.disclosures.turnDurationMs["tu1"] = 1100
-	svUser1.disclosures.expandedThoughts["tu1"] = true
-	svUser1.disclosures.expandedTools["sh_pwd"] = true
-	svUser1.disclosures.expandedTools["sh_date"] = true
-	svUser1.disclosures.expandedTools["sh_git"] = true
-	svUser1.contentSeq++
+	svUser1.Disclosures.TurnDurationMs["tu1"] = 1100
+	svUser1.Disclosures.ExpandedThoughts["tu1"] = true
+	svUser1.Disclosures.ExpandedTools["sh_pwd"] = true
+	svUser1.Disclosures.ExpandedTools["sh_date"] = true
+	svUser1.Disclosures.ExpandedTools["sh_git"] = true
+	svUser1.ContentSeq++
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
@@ -3984,8 +3984,8 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.applyAgentIndex(snapUser2)
 	a.bindActivePaneToSession(sessUser2.ID)
 	svUser2 := a.agent.ensureSessionView(sessUser2.ID)
-	svUser2.hydration.hydrated = true
-	svUser2.items = []*agentRenderItem{
+	svUser2.Hydration.Hydrated = true
+	svUser2.Items = []*agentRenderItem{
 		{ID: "u_ws", TurnID: "tw0", Kind: "user", Completed: true, Status: "completed", Text: "Show me today's news."},
 		{ID: "c_ws", TurnID: "tw0", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", Text: "I'll check today's news and verify the report dates and event times."},
 		{
@@ -4006,11 +4006,11 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 		},
 		{ID: "a_ws", TurnID: "tw0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 10200, Text: "Checking three source pages"},
 	}
-	svUser2.disclosures.turnDurationMs["tw0"] = 10200
-	svUser2.disclosures.expandedThoughts["tw0"] = true
-	svUser2.disclosures.expandedTools["ws_news"] = true
-	svUser2.disclosures.expandedToolFull["ws_news"] = true
-	svUser2.contentSeq++
+	svUser2.Disclosures.TurnDurationMs["tw0"] = 10200
+	svUser2.Disclosures.ExpandedThoughts["tw0"] = true
+	svUser2.Disclosures.ExpandedTools["ws_news"] = true
+	svUser2.Disclosures.ExpandedToolFull["ws_news"] = true
+	svUser2.ContentSeq++
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	tt.SetSize(980, 620)
@@ -4033,10 +4033,10 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.applyAgentIndex(snapShow)
 	a.bindActivePaneToSession(sessShow.ID)
 	svShow := a.agent.ensureSessionView(sessShow.ID)
-	svShow.hydration.hydrated = true
+	svShow.Hydration.Hydrated = true
 	mainPath := filepath.Join(h.repoDir, "main.go")
 	exitFail := int32(1)
-	svShow.items = []*agentRenderItem{
+	svShow.Items = []*agentRenderItem{
 		{ID: "th_all", TurnID: "ta1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2400, ThoughtText: "Reviewing every tool step icon and card chrome state."},
 		{ID: "sh_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 40, Command: "/bin/zsh -lc pwd", Output: "/Users/example/Kong", ApprovalOutcome: "accepted", HandlerAttribution: "user"},
 		{ID: "rd_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 50, Command: "sed -n '1,10p' main.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}}, Output: "1: package main\n2: import \"fmt\"\n3: func main() {\n4: \tfmt.Println(\"hello\")\n5: }"},
@@ -4055,7 +4055,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 			Completed:  true,
 			Status:     "completed",
 			DurationMs: 26000,
-			detailMeta: agentRenderDetailMeta{
+			DetailMeta: agentRenderDetailMeta{
 				CompactedFromTokens: 242300,
 				CompactedToTokens:   42700,
 			},
@@ -4065,16 +4065,16 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 		{ID: "run_ok", TurnID: "ta1", Kind: "command", Completed: false, Status: "running", Command: "git status"},
 		{ID: "a_all", TurnID: "ta1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 2400, Text: "All tool icons, trace rows, and card actions aligned."},
 	}
-	svShow.disclosures.turnDurationMs["ta1"] = 2400
-	svShow.disclosures.expandedThoughts["ta1"] = true
-	svShow.disclosures.expandedThoughts["ta1-1"] = true
-	svShow.disclosures.expandedTools["sh_ok"] = true
-	svShow.disclosures.expandedTools["rd_ok"] = true
-	svShow.disclosures.expandedTools["mcp_ok"] = true
-	svShow.disclosures.expandedTools["pl_ok"] = true
-	svShow.disclosures.copiedToolKey = "sh-sh_ok"
-	svShow.disclosures.copiedToolAt = tt.Now()
-	svShow.contentSeq++
+	svShow.Disclosures.TurnDurationMs["ta1"] = 2400
+	svShow.Disclosures.ExpandedThoughts["ta1"] = true
+	svShow.Disclosures.ExpandedThoughts["ta1-1"] = true
+	svShow.Disclosures.ExpandedTools["sh_ok"] = true
+	svShow.Disclosures.ExpandedTools["rd_ok"] = true
+	svShow.Disclosures.ExpandedTools["mcp_ok"] = true
+	svShow.Disclosures.ExpandedTools["pl_ok"] = true
+	svShow.Disclosures.CopiedToolKey = "sh-sh_ok"
+	svShow.Disclosures.CopiedToolAt = tt.Now()
+	svShow.ContentSeq++
 
 	renderShowcase := func(name string, dark bool, scale float32) {
 		a.setLanguage("zh-Hans")
@@ -4539,8 +4539,8 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	a.agent.ensurePaneView(blkID).pickerUI.effortOverride = "medium"
 
 	sv := a.agent.ensureSessionView(s1.ID)
-	sv.disclosures.expandedTools["fc1"] = true
-	sv.items = []*agentRenderItem{
+	sv.Disclosures.ExpandedTools["fc1"] = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit all icon sizes"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2000, ThoughtSummary: "Inspecting layout metrics.", ThoughtText: "Inspecting layout metrics."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "go test ./...", Output: "ok kong"},
@@ -4553,7 +4553,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 		},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1200, Text: "All icons calibrated cleanly."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
@@ -5610,7 +5610,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	wsOut := strings.Join([]string{
 		"Top Stories — https://news.example.com/headlines/2026-11-15",
@@ -5636,7 +5636,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 		"- Opened [Report](https://example.com/report)",
 	}, "\n")
 
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-md", TurnID: "tm1", Kind: "user", Completed: true, Status: "completed", Text: "Let me check today's news"},
 		{ID: "th-md", TurnID: "tm1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2000, ThoughtText: "Searching recent headlines and formatting results."},
 		{
@@ -5654,10 +5654,10 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 		},
 		{ID: "a-md", TurnID: "tm1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 100, Text: "Search summary complete."},
 	}
-	sv.disclosures.turnDurationMs["tm1"] = 4000
-	sv.disclosures.expandedThoughts["tm1"] = true
-	sv.disclosures.expandedTools["ws-md"] = true
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["tm1"] = 4000
+	sv.Disclosures.ExpandedThoughts["tm1"] = true
+	sv.Disclosures.ExpandedTools["ws-md"] = true
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(280 * time.Millisecond)
 	tt.Frame()
@@ -5688,7 +5688,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	}
 
 	// Compact WebSearch card stays under 240pt, renders clickable links, and shows footer button.
-	compactH := sv.disclosures.toolCompactHeights["ws-md"]
+	compactH := sv.Disclosures.ToolCompactHeights["ws-md"]
 	if compactH <= 0 || compactH >= toolcards.ScrollMaxHeight {
 		t.Fatalf("expected compact WebSearch height in (0, 240), got %.1f", compactH)
 	}
@@ -5948,7 +5948,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	tt.SetSize(winW, winH)
 	a.bindActivePaneToSession(sess.ID)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 
 	longShellInner := "go test -count=1 ./internal/codexsvc/... -run TestUnwrapShellCommandWithLongArgumentsFlag --verbose=true"
 	longWebQuery := strings.Repeat("mygo scrollable disclosure verification query ", 3) + "end"
@@ -5962,7 +5962,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		"+var extra = 3",
 	}, "\n")
 
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u_d1", TurnID: "td1", Kind: "user", Completed: true, Status: "completed", Text: "Run read-only shell checks and search news."},
 		{ID: "th_d1", TurnID: "td1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 900, ThoughtText: "Running shell checks."},
 		{ID: "sh_pwd", TurnID: "td1", Kind: "command", Completed: true, Status: "completed", DurationMs: 30, Command: "/bin/zsh -lc pwd", Output: "/Users/example/Kong"},
@@ -6000,9 +6000,9 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		},
 		{ID: "a_d1", TurnID: "td1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "Done."},
 	}
-	sv.disclosures.turnDurationMs["td1"] = 900
-	sv.disclosures.expandedThoughts["td1"] = true
-	sv.contentSeq++
+	sv.Disclosures.TurnDurationMs["td1"] = 900
+	sv.Disclosures.ExpandedThoughts["td1"] = true
+	sv.ContentSeq++
 	tt.Frame()
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
@@ -6106,8 +6106,8 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	if got := tt.Clipboard(); got != "/Users/example/Kong" {
 		t.Fatalf("expected floating Copy Output clipboard %q, got %q", "/Users/example/Kong", got)
 	}
-	if sv.disclosures.copiedToolKey != "sh-sh_pwd" {
-		t.Fatalf("expected active copiedToolKey sh-sh_pwd, got %q", sv.disclosures.copiedToolKey)
+	if sv.Disclosures.CopiedToolKey != "sh-sh_pwd" {
+		t.Fatalf("expected active copiedToolKey sh-sh_pwd, got %q", sv.Disclosures.CopiedToolKey)
 	}
 	if countExact(tt.Texts(), "checkmark") != 1 {
 		t.Fatalf("expected copied checkmark icon after click, texts=%v", tt.Texts())
@@ -6316,17 +6316,17 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "tm1"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "tm1"
 	longCmd := "cd /Users/example/dev/codesandbox/web/src && mkdir -p /tmp/meta-row-probe && npm run build --if-present"
 	sentAt := time.Now().Add(-95 * time.Second)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "tm1", Kind: "user", Completed: true, Status: "completed", Text: "Keep fixing the remaining input differences.", SentAtMs: sentAt.UnixMilli()},
 		{ID: "c1", TurnID: "tm1", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git diff --stat", Output: "main.go | 2 +-"},
 		{ID: "c2", TurnID: "tm1", Kind: "command", Completed: false, Status: "running", Command: longCmd},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	findButtonContaining := func(substr string) (ui.AccessInfo, bool) {
@@ -6411,15 +6411,15 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "tm2"
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "tm2"
 	const userText = "Hi there"
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "tm2", Kind: "user", Completed: true, Status: "completed", Text: userText, SentAtMs: time.Now().Add(-42 * time.Second).UnixMilli()},
 		{ID: "c1", TurnID: "tm2", Kind: "command", Completed: false, Status: "running", Command: "sleep 30"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	var traceBtn ui.AccessInfo
@@ -6496,18 +6496,18 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	var body strings.Builder
 	body.WriteString("Scrollable verification body.\n\n")
 	for range 36 {
 		body.WriteString(strings.Repeat("█", 60))
 		body.WriteString("\n")
 	}
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "tj1", Kind: "user", Completed: true, Status: "completed", Text: "Show long output."},
 		{ID: "a1", TurnID: "tj1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: body.String()},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	tt.Scroll(560, 260, 0, -240)

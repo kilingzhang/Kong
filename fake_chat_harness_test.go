@@ -152,7 +152,7 @@ func (h *fakeChatHarness) BindSession(tt *testpreview.Tester, sessionID string) 
 	h.t.Helper()
 	h.app.bindActivePaneToSession(sessionID)
 	tt.Frame()
-	if sv := h.app.agent.sessions[sessionID]; sv != nil && !sv.hydration.hydrated {
+	if sv := h.app.agent.sessions[sessionID]; sv != nil && !sv.Hydration.Hydrated {
 		select {
 		case <-h.attachCh:
 		case <-time.After(fakeChatTestTimeout):

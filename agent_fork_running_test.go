@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/client/agentchat"
 	"sync"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestAgentTurnCanForkExcludesOnlyActiveTurn(t *testing.T) {
-	sv := &agentSessionView{status: "running", activeTurnID: "turn-active"}
+	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Status: "running", ActiveTurnID: "turn-active"}}
 	cases := []struct {
 		name string
 		sv   *agentSessionView
@@ -98,10 +99,10 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 		t.Fatal("missing session view")
 	}
 	now := time.Now().UnixMilli()
-	sv.items = nil
+	sv.Items = nil
 	for i := 1; i <= 3; i++ {
 		turnID := fmt.Sprintf("turn-%d", i)
-		sv.items = append(sv.items,
+		sv.Items = append(sv.Items,
 			&agentRenderItem{
 				ID: fmt.Sprintf("u-%d", i), TurnID: turnID, Kind: "user",
 				Text: fmt.Sprintf("Question %d", i), Status: "completed", Completed: true,
@@ -114,10 +115,10 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 			},
 		)
 	}
-	sv.status = "running"
-	sv.activeTurnID = "turn-3"
-	sv.hydration.hydrated = true
-	sv.contentSeq++
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-3"
+	sv.Hydration.Hydrated = true
+	sv.ContentSeq++
 	tt.Frame()
 
 	forkName := tx.AgentTurnForkAction()

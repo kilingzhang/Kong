@@ -1,10 +1,10 @@
 package main
 
 import (
-	sidebarui "kong/internal/ui/chat/sidebar"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -466,7 +466,7 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 	}
 	if blk.Kind == blockKindAgentChat && isCreationPane && blk.SessionID != "" && !(showHeaderActions && leafW > 0 && leafW < 280) {
 		if leafW <= 0 || leafW >= 320 {
-			if sv := a.agent.sessions[blk.SessionID]; sv != nil && strings.TrimSpace(sv.turnDiff) != "" {
+			if sv := a.agent.sessions[blk.SessionID]; sv != nil && strings.TrimSpace(sv.TurnDiff) != "" {
 				diffLbl := tx.AgentHeaderDiffAction()
 				diffBtn := ui.ButtonBase(c.Key("turn-diff-hdr-"+blk.ID)).
 					Height(22).Padding(0, 9).Radius(11).Gap(4).
@@ -834,7 +834,7 @@ func (a *app) renderLeafSplitActions(
 		addAction(headerActionTone, "split-sidechat-"+blk.ID, agentSideChatIcon, sideChatTip, func() {
 			a.companion().StartSideChat(blk.ID, "")
 		})
-		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {
+		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
 			addAction(headerActionTone, "open-swarm-board-"+blk.ID, kit.AgentCollabIcon, tx.SwarmBoardOpenTooltip(), func() {
 				a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID)
 			})

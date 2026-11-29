@@ -94,7 +94,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID:     "u-img-preview",
 		TurnID: "turn-img-preview",
 		Kind:   "user",
@@ -202,7 +202,7 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID:     "u-img-path",
 		TurnID: "turn-img-path",
 		Kind:   "user",
@@ -255,12 +255,12 @@ func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "viewed-screenshot", TurnID: "turn-m2-1", Kind: "image_view",
 		Query: name, Status: "completed", Completed: true,
 		Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Name: name, Path: restored}},
 	})
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	thumbnail, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentPreviewFileTooltip(name))

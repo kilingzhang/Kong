@@ -186,28 +186,28 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 	if sv == nil {
 		return
 	}
-	turnID := kit.FirstNonEmptyString(req.TurnID, sv.activeTurnID)
+	turnID := kit.FirstNonEmptyString(req.TurnID, sv.ActiveTurnID)
 	qsCopy, masked := approvalsui.MaskAnsweredUserInput(req.Questions, answers)
-	if sv.disclosures.answeredUserInputs == nil {
-		sv.disclosures.answeredUserInputs = make(map[string]agentAnsweredUserInput)
+	if sv.Disclosures.AnsweredUserInputs == nil {
+		sv.Disclosures.AnsweredUserInputs = make(map[string]agentAnsweredUserInput)
 	}
-	sv.disclosures.answeredUserInputs[req.ID] = agentAnsweredUserInput{
+	sv.Disclosures.AnsweredUserInputs[req.ID] = agentAnsweredUserInput{
 		Questions: qsCopy,
 		Answers:   masked,
 		At:        now,
 		TurnID:    turnID,
 		ItemID:    req.ItemID,
 	}
-	if len(sv.disclosures.answeredUserInputs) > 64 {
+	if len(sv.Disclosures.AnsweredUserInputs) > 64 {
 		oldestID := ""
 		var oldest time.Time
-		for id, rec := range sv.disclosures.answeredUserInputs {
+		for id, rec := range sv.Disclosures.AnsweredUserInputs {
 			if oldestID == "" || rec.At.Before(oldest) {
 				oldestID = id
 				oldest = rec.At
 			}
 		}
-		delete(sv.disclosures.answeredUserInputs, oldestID)
+		delete(sv.Disclosures.AnsweredUserInputs, oldestID)
 	}
 	if turnID != "" && len(qsCopy) > 0 {
 		if itemID := agentproto.AnsweredInputTurnItemID(req.ID); itemID != "" {
@@ -227,7 +227,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 				Questions: qsCopy,
 				Answers:   masked,
 			}
-			if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+			if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
 				existing.Kind = agentproto.TurnItemKindAnsweredInput
 				existing.Status = "completed"
 				existing.Completed = true
@@ -244,21 +244,21 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 					Completed:     true,
 					AnsweredInput: cloneAgentAnsweredInputRecord(&recCopy),
 				}
-				insIdx := len(sv.items)
+				insIdx := len(sv.Items)
 				if req.ItemID != "" {
-					for i, it := range sv.items {
+					for i, it := range sv.Items {
 						if it != nil && it.ID == req.ItemID && (it.TurnID == "" || it.TurnID == turnID) {
 							insIdx = i + 1
 							break
 						}
 					}
 				}
-				sv.items = slices.Insert(sv.items, insIdx, ri)
-				sv.indexRenderItem(ri)
+				sv.Items = slices.Insert(sv.Items, insIdx, ri)
+				sv.IndexRenderItem(ri)
 			}
 		}
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 }
 
 type (
@@ -283,7 +283,7 @@ func (pv *agentPaneView) tdState() threaddetails.PaneState {
 	}
 }
 
-func (pv *agentPaneView) closeAllTDMenus() { pv.tdState().CloseAllMenus() }
+func (pv *agentPaneView) closeAllTDMenus()    { pv.tdState().CloseAllMenus() }
 func (pv *agentPaneView) anyTDMenuOpen() bool { return pv.tdState().AnyMenuOpen() }
 
 type paneWorktreePickerState = worktreeui.PickerState

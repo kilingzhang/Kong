@@ -120,17 +120,17 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 			if wasDraft {
 				draftSandbox = pv.pickerUI.sandboxOverride
 			}
-			atts := cloneAgentStrings(pv.attachments)
-			media := cloneAgentMedia(pv.media)
-			skills := cloneAgentSkills(pv.selectedSkills)
-			mentions := cloneAgentMentions(pv.mentions)
+			atts := agentchat.CloneStrings(pv.attachments)
+			media := agentchat.CloneMedia(pv.media)
+			skills := agentchat.CloneSkills(pv.selectedSkills)
+			mentions := agentchat.CloneMentions(pv.mentions)
 			reqActiveID := pv.reqDeck.reqActiveID
 			reqQuestionIdx := pv.reqDeck.reqQuestionIdx
 			reqScopeSession := pv.reqDeck.reqScopeSession
-			reqDraftAnswers := cloneAgentStringSliceMap(pv.reqDeck.reqDraftAnswers)
-			reqOtherSelected := cloneAgentBoolMap(pv.reqDeck.reqOtherSelected)
-			reqOtherText := cloneAgentStringMap(pv.reqDeck.reqOtherText)
-			reqMultiSelect := cloneAgentBoolMap(pv.reqDeck.reqMultiSelect)
+			reqDraftAnswers := agentchat.CloneStringSliceMap(pv.reqDeck.reqDraftAnswers)
+			reqOtherSelected := agentchat.CloneBoolMap(pv.reqDeck.reqOtherSelected)
+			reqOtherText := agentchat.CloneStringMap(pv.reqDeck.reqOtherText)
+			reqMultiSelect := agentchat.CloneBoolMap(pv.reqDeck.reqMultiSelect)
 			a.switchChatBlockToDraft(blk, projectID)
 			if hasCarried {
 				pv.draft = draft

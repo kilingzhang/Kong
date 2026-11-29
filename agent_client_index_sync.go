@@ -1,11 +1,11 @@
 package main
 
 import (
-	shellui "kong/internal/ui/shell"
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	shellui "kong/internal/ui/shell"
 	"math"
 	"slices"
 	"strings"
@@ -213,32 +213,32 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	}
 	for _, sess := range snap.Sessions {
 		sv := a.agent.ensureSessionView(sess.ID)
-		sv.status = sess.Status
-		prevOrc := sv.orchestrator
-		sv.orchestrator = sess.Schedulers.Orchestrator.Clone()
-		if sv.orchestrator != nil && prevOrc != nil &&
-			strings.EqualFold(sv.orchestrator.Phase, prevOrc.Phase) &&
-			len(prevOrc.ActivePlan) > len(sv.orchestrator.ActivePlan) &&
-			strings.HasPrefix(prevOrc.ActivePlan, sv.orchestrator.ActivePlan) {
-			sv.orchestrator.ActivePlan = prevOrc.ActivePlan
+		sv.Status = sess.Status
+		prevOrc := sv.Orchestrator
+		sv.Orchestrator = sess.Schedulers.Orchestrator.Clone()
+		if sv.Orchestrator != nil && prevOrc != nil &&
+			strings.EqualFold(sv.Orchestrator.Phase, prevOrc.Phase) &&
+			len(prevOrc.ActivePlan) > len(sv.Orchestrator.ActivePlan) &&
+			strings.HasPrefix(prevOrc.ActivePlan, sv.Orchestrator.ActivePlan) {
+			sv.Orchestrator.ActivePlan = prevOrc.ActivePlan
 		}
-		if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
-			sv.schedUI.orchestratorSoftGateNotice = ""
+		if sv.Orchestrator == nil || !sv.Orchestrator.Enabled || !strings.EqualFold(sv.Orchestrator.Phase, "execute") {
+			sv.Sched.OrchestratorSoftGateNotice = ""
 		}
 		if sess.Schedulers.Goal != nil {
-			sv.goal = sess.Schedulers.Goal.Clone()
+			sv.Goal = sess.Schedulers.Goal.Clone()
 		} else {
-			sv.goal = nil
+			sv.Goal = nil
 		}
-		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.schedUI.swarmBoard == nil && a.hasAttachedServerForSession(sess.ID) {
+		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(sess.ID) {
 			a.requestSwarmBoardDeltaOnce(sess.ID, sess.Schedulers.Swarm.SwarmID, 0)
 		}
 		if sess.Status != "" && !sess.HasActiveWork() {
-			sv.workingNotified = false
+			sv.WorkingNotified = false
 			a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sess.ID))
 		}
 		if sess.Status != "" && sess.Status != "running" {
-			sv.compacting = false
+			sv.Compacting = false
 			clearAgentSessionRetry(sv)
 			// The backend no longer considers this session running, so any
 			// in-flight items belong to a turn that ended without a
@@ -246,9 +246,9 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 			finalizeAgentStaleTurnItemsForSession(sv, sess)
 		}
 		if sess.LastError != "" {
-			sv.setTurnError(sess.LastError, sv.turnErrorResetAt, sess.LastErrorActionURL)
-		} else if a.agent.attached[sess.ID] && !sv.hydration.hydrateError && (sess.Status == "running" || sess.Status == "idle") {
-			sv.clearTurnError()
+			sv.SetTurnError(sess.LastError, sv.TurnErrorResetAt, sess.LastErrorActionURL)
+		} else if a.agent.attached[sess.ID] && !sv.Hydration.HydrateError && (sess.Status == "running" || sess.Status == "idle") {
+			sv.ClearTurnError()
 		}
 	}
 	a.pruneWorkspaceNavHistory()
@@ -519,14 +519,14 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		pv.pickerUI.modelPickerExpanded = false
 		pv.pickerUI.modelPickerQuery = ""
 		sv := a.agent.ensureSessionView(sessionID)
-		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
+		pv.scrollAnchor.lastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
 		pv.scrollAnchor.holdScrollFrames = 0
 		pv.scrollAnchor.disclosureAnimating = false
 		pv.resetComposerTransientState()
-		if !sv.savedPane.hasSavedPaneState {
+		if !sv.SavedPane.HasSavedPaneState {
 			a.restorePersistedSessionDraftToView(sessionID, sv)
 		}
-		if sv.savedPane.hasSavedPaneState {
+		if sv.SavedPane.HasSavedPaneState {
 			restoreAgentPaneDraftFromSession(pv, sv)
 		} else {
 			pv.clearDraftAll()

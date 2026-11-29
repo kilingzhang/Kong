@@ -689,7 +689,7 @@ func (a *app) agentSessionMatchesQuery(sess agentproto.Session, proj agentproto.
 		return true
 	}
 	if sv := a.agent.sessions[sess.ID]; sv != nil {
-		for _, item := range sv.items {
+		for _, item := range sv.Items {
 			if strings.Contains(strings.ToLower(item.Text), q) ||
 				strings.Contains(strings.ToLower(item.Command), q) ||
 				strings.Contains(strings.ToLower(item.Query), q) ||

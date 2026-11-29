@@ -1,7 +1,6 @@
 package main
 
 import (
-	companionui "kong/internal/ui/chat/companion"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
+	companionui "kong/internal/ui/chat/companion"
 	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
@@ -232,8 +232,8 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	a.setTestAgentService(h.svc)
 	a.bindActivePaneToSession(side.ID)
 	sideView := a.agent.ensureSessionView(side.ID)
-	sideView.hydration.hydrated = true
-	sideView.items = []*agentRenderItem{
+	sideView.Hydration.Hydrated = true
+	sideView.Items = []*agentRenderItem{
 		{ID: "side-question", TurnID: turnID, Kind: "user", Text: "Side question", Completed: true},
 		{ID: "side-answer", TurnID: turnID, Kind: "assistant", Text: "Side answer", Completed: true, Status: "completed"},
 	}
@@ -296,7 +296,7 @@ func TestParentChatListsSideChats(t *testing.T) {
 	// A real parent has at least one message; the row belongs to that surface,
 	// not to the empty new-session pane.
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
 	a.prefs.Interface.ThreadDetailsOpen = true
 
 	tt := testpreview.NewTester(t, a.view, 1360, 740)
@@ -426,7 +426,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	win := wl.activeWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
 		{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Look at this project"},
 	}
 	parentPane = a.agent.ensurePaneView(parentBlock.ID)
@@ -495,7 +495,7 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
 	pv := a.agent.ensurePaneView(parentBlock.ID)
 	pv.draft = "A draft for the main thread"
 	pv.attachments = []string{"parent-notes.md"}
@@ -610,7 +610,7 @@ func TestParentShowsPendingMergeBackNotice(t *testing.T) {
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
 	sv := a.agent.ensureSessionView(parent.ID)
-	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
 	index := a.agent.index
 	for i := range index.Sessions {
 		if index.Sessions[i].ID == parent.ID {
@@ -837,7 +837,7 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
 		{ID: "message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"},
 	}
 
@@ -925,8 +925,8 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
 	sv := a.agent.ensureSessionView(parent.ID)
 	optimistic := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
-	sv.items = append(sv.items, optimistic)
-	sv.indexRenderItem(optimistic)
+	sv.Items = append(sv.Items, optimistic)
+	sv.IndexRenderItem(optimistic)
 	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
 
 	item := &agentproto.TurnItem{ID: "wire-user", Kind: "user", Text: wireText}
@@ -935,8 +935,8 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 		ItemID: item.ID, Text: wireText, Item: item,
 	}
 	a.applyAgentSessionEvent(event)
-	if len(sv.items) != 1 || sv.items[0] != optimistic || optimistic.ID != item.ID || optimistic.Text != prompt {
-		t.Fatalf("live event did not reconcile the optimistic item: snapshot %+v, timeline length %d", optimistic, len(sv.items))
+	if len(sv.Items) != 1 || sv.Items[0] != optimistic || optimistic.ID != item.ID || optimistic.Text != prompt {
+		t.Fatalf("live event did not reconcile the optimistic item: snapshot %+v, timeline length %d", optimistic, len(sv.Items))
 	}
 
 	parent.SideChat.MergeBackPending = false
@@ -945,8 +945,8 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
 	event.Type = "item_completed"
 	a.applyAgentSessionEvent(event)
-	if len(sv.items) != 1 || optimistic.optimistic || !optimistic.Completed || optimistic.Text != prompt {
-		t.Fatalf("completion duplicated the user bubble or exposed merge-back context: snapshot %+v, timeline length %d", optimistic, len(sv.items))
+	if len(sv.Items) != 1 || optimistic.Optimistic || !optimistic.Completed || optimistic.Text != prompt {
+		t.Fatalf("completion duplicated the user bubble or exposed merge-back context: snapshot %+v, timeline length %d", optimistic, len(sv.Items))
 	}
 	if item.Text != wireText {
 		t.Fatal("the original event payload was modified")
@@ -1029,19 +1029,19 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 		},
 	})
 	question := a.agent.ensureSessionView("question")
-	question.pendingRequests = []agentproto.PendingRequest{{
+	question.PendingRequests = []agentproto.PendingRequest{{
 		ID: "question-request", SessionID: "question", Kind: agentproto.PendingRequestUserInput,
 		Questions: []agentproto.PendingQuestion{{ID: "question", Question: "Which cache should I use?"}},
 	}}
 	approval := a.agent.ensureSessionView("approval")
-	approval.pendingRequests = []agentproto.PendingRequest{{
+	approval.PendingRequests = []agentproto.PendingRequest{{
 		ID: "approval-request", SessionID: "approval", Kind: agentproto.PendingRequestCommandExecution, Command: "go test",
 	}}
 	wl := a.ensureLayout()
 	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	parentBlock.SessionID = "parent"
 	parent := a.agent.ensureSessionView("parent")
-	parent.items = []*agentRenderItem{{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"}}
+	parent.Items = []*agentRenderItem{{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"}}
 	tt := newTester(t, a)
 	tx := a.msg()
 	if !tt.HasText(tx.AgentSideChatsWaitingMixed(2)) || tt.HasText(tx.AgentSideChatOpenApproval()) {
@@ -1054,8 +1054,8 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 		t.Fatalf("Open question focused %+v", focused)
 	}
 
-	question.pendingRequests = nil
-	parent.pendingRequests = []agentproto.PendingRequest{{
+	question.PendingRequests = nil
+	parent.PendingRequests = []agentproto.PendingRequest{{
 		ID: "parent-request", SessionID: "parent", Kind: agentproto.PendingRequestUserInput,
 		Questions: []agentproto.PendingQuestion{{ID: "parent-question", Question: "Should I continue?"}},
 	}}
@@ -1065,7 +1065,7 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 		t.Fatal("child banner competed with the parent's pending request")
 	}
 
-	parent.pendingRequests = nil
+	parent.PendingRequests = nil
 	tt.Frame()
 	if !tt.HasText(tx.AgentSideChatWaitingApproval()) {
 		t.Fatal("missing approval banner after the parent's request cleared")
@@ -1238,7 +1238,7 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	win := wl.activeWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
 		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
 	}
 
@@ -1283,7 +1283,7 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	subPV := a.agent.ensurePaneView(subBlk.ID)
 	subPV.draft = "Unsent fleeting question"
 	a.syncComposerDraftForPane(subBlk, subPV)
-	if _, leaked := a.agent.composerDrafts.entries[agentchat.UnboundDraftKey(proj.ID)]; leaked {
+	if _, leaked := a.agent.composerDrafts.Entries[agentchat.UnboundDraftKey(proj.ID)]; leaked {
 		t.Fatal("draft fleeting side chat leaked into the project's unbound New Session draft")
 	}
 
@@ -1385,7 +1385,7 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 	win := wl.activeWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
 		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
 	}
 

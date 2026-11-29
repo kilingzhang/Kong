@@ -401,18 +401,18 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 		sv = &agentSessionView{}
 		a.agent.sessions[env.s1.ID] = sv
 	}
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.Items = []*agentRenderItem{
 		{
 			ID:        "u-sched-1",
-			uiKey:     "u-sched-1",
+			UIKey:     "u-sched-1",
 			TurnID:    "turn-sched-1",
 			Kind:      "user",
 			Text:      "检查依赖漏洞并输出简洁报告\n第二行详细说明",
 			Status:    "completed",
 			Completed: true,
-			detailMeta: agentRenderDetailMeta{
+			DetailMeta: agentRenderDetailMeta{
 				ScheduledTaskID:    boundTask.ID,
 				ScheduledTaskTitle: boundTask.Title,
 				FreshContext:       true,
@@ -420,7 +420,7 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 		},
 		{
 			ID:         "mcp-sched-1",
-			uiKey:      "mcp-sched-1",
+			UIKey:      "mcp-sched-1",
 			TurnID:     "turn-sched-1",
 			Kind:       "mcp_tool",
 			ToolServer: "kong-ctrlmcp",
@@ -429,7 +429,7 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 			Completed:  true,
 		},
 	}
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 		{
 			ID:              "qt-sched-1",
 			Prompt:          "下一轮巡检提示词",
@@ -459,12 +459,12 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 	}
 
 	// Expand the folded scheduled prompt card and verify full body becomes visible.
-	if sv.disclosures.schedPromptExpanded["u-sched-1"] {
+	if sv.Disclosures.SchedPromptExpanded["u-sched-1"] {
 		t.Fatal("expected scheduled prompt card folded by default")
 	}
 	click(t, tt, "每小时依赖巡检")
 	tt.Frame()
-	if !sv.disclosures.schedPromptExpanded["u-sched-1"] {
+	if !sv.Disclosures.SchedPromptExpanded["u-sched-1"] {
 		t.Fatal("expected clicking scheduled prompt card header to expand it")
 	}
 

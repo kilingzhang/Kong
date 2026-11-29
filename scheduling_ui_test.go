@@ -189,8 +189,8 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Slash command autocomplete includes /goal, /orchestrator (searchable via "orc"), /swarm.
@@ -257,7 +257,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	// closes popover directly, and auto-opens the dedicated Orchestrator split pane.
 	tt.ClickAt(orchRowR.X+orchRowR.W/2, orchRowR.Y+orchRowR.H/2)
 	tt.Frame()
-	if sv.orchestrator == nil || !sv.orchestrator.Enabled {
+	if sv.Orchestrator == nil || !sv.Orchestrator.Enabled {
 		t.Fatalf("expected clicking Orchestrator row to enable session orchestrator")
 	}
 	if pv.pickerUI.modelPickerOpen {
@@ -285,7 +285,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	// Switching back to a single model automatically disables Orchestrator.
 	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentproto.EngineCodex, "gpt-5.4", false)
 	tt.Frame()
-	if sv.orchestrator != nil && sv.orchestrator.Enabled {
+	if sv.Orchestrator != nil && sv.Orchestrator.Enabled {
 		t.Fatalf("expected selecting single model to disable Orchestrator")
 	}
 
@@ -293,11 +293,11 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	pv.pickerUI.modelPickerOpen = false
 	pv.pickerUI.modelListOpen = false
 	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
-	sv.orchestrator.Phase = "execute"
-	sv.orchestrator.InvocationsSinceHandoff = 4
-	sv.orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/remotehost.go`.\n- Expose live permission status via `remotehost.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
-	sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
-	sv.schedUI.schedulerEvents = []agentproto.SchedulerEventMeta{
+	sv.Orchestrator.Phase = "execute"
+	sv.Orchestrator.InvocationsSinceHandoff = 4
+	sv.Orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/remotehost.go`.\n- Expose live permission status via `remotehost.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
+	sv.Sched.OrchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+	sv.Sched.SchedulerEvents = []agentproto.SchedulerEventMeta{
 		{
 			Module: "orchestrator", EventKind: "phase_handoff",
 			FromPhase: "plan", ToPhase: "execute",
@@ -318,7 +318,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 
 	// 3. Seed strictly interleaved chronological timeline items:
 	// thought -> phase_handoff -> command -> soft_gate -> scoped_edit_promote -> failover -> assistant.
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Refactor scheduling UI cleanly"},
 		{ID: "th-1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Analyzing layout and profile slots."},
 		{
@@ -361,18 +361,18 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		},
 		{ID: "a-1", TurnID: "t1", Kind: "assistant", Completed: true, Status: "completed", Text: "Implemented native scheduling UI surfaces."},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	// Verify chronological grouping keeps thoughts/tools separate across scheduler_event.
-	groups := buildAgentTimelineGroups(sv.items[1 : len(sv.items)-1])
+	groups := buildAgentTimelineGroups(sv.Items[1 : len(sv.Items)-1])
 	if len(groups) != 6 {
 		t.Fatalf("expected 6 separate chronological groups (thought, se1, cmd, se2, se3, se4), got %d", len(groups))
 	}
-	if groups[0].kind != agentTimelineThinking || groups[1].kind != agentTimelineSchedulerEvent || groups[2].kind != agentTimelineTools || groups[3].kind != agentTimelineSchedulerEvent {
+	if groups[0].Kind != agentTimelineThinking || groups[1].Kind != agentTimelineSchedulerEvent || groups[2].Kind != agentTimelineTools || groups[3].Kind != agentTimelineSchedulerEvent {
 		t.Fatalf("unexpected group ordering: %+v", groups)
 	}
 
@@ -404,16 +404,16 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	}
 
 	// Verify active running state shows Executing, while settled idle round after completion shows Finished (not Planning).
-	sv.status = "running"
-	sv.contentSeq++
+	sv.Status = "running"
+	sv.ContentSeq++
 	tt.Frame()
 	if _, ok := tt.Find(a.msg().SchedOrcPhaseExecute()); !ok {
 		t.Fatalf("expected Executing badge while Orchestrator execute turn is running")
 	}
 
-	sv.status = "idle"
-	sv.orchestrator.Phase = "plan"
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.Orchestrator.Phase = "plan"
+	sv.ContentSeq++
 	tt.Frame()
 	if _, ok := tt.Find(a.msg().SchedOrcPhaseFinished()); !ok {
 		t.Fatalf("expected Finished badge once Orchestrator round settles to idle")
@@ -436,7 +436,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	saveSchedulingRenderSnapshot(t, tt, "03d-orchestrator-split-zh")
 
 	// Also render Tab 1 (Handoff Log) with real legacy + structured events to verify zero raw English leak & crisp 1-line milestones!
-	sv.schedUI.schedulerEvents = append(sv.schedUI.schedulerEvents, agentproto.SchedulerEventMeta{
+	sv.Sched.SchedulerEvents = append(sv.Sched.SchedulerEvents, agentproto.SchedulerEventMeta{
 		Module: "orchestrator", EventKind: "phase_handoff", ReasonCode: "execute_to_review",
 		FromPhase: "execute", ToPhase: "plan_review",
 		Title:       "Handoff to planner review",
@@ -477,18 +477,18 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	a.setLanguage("zh-Hans")
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "t-exec"
-	sv.orchestrator = &agentproto.OrchestratorState{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "t-exec"
+	sv.Orchestrator = &agentproto.OrchestratorState{
 		Enabled:      true,
 		Phase:        "execute",
 		PlannerSlot:  agentproto.ProfileSlotPlanner,
 		ExecutorSlot: agentproto.ProfileSlotExecutor,
 		ActivePlan:   "1. Fix discovery",
 	}
-	sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
-	sv.items = []*agentRenderItem{
+	sv.Sched.OrchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+	sv.Items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "t-exec", Kind: "user", Completed: true, Status: "completed", Text: "Execute the approved plan and verify your changes."},
 		{ID: "cmd-1", TurnID: "t-exec", Kind: "command", Completed: true, Status: "completed", Command: "go test ./internal/kongd"},
 		{ID: "u-steer", TurnID: "t-exec", Kind: "user", Phase: "steer", Completed: true, Status: "completed", Text: "先确认服务异常退出时的注销逻辑"},
@@ -502,7 +502,7 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 		{ID: "c-after", TurnID: "t-exec", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "收尾当前测试后交回规划者。"},
 		{ID: "cmd-2", TurnID: "t-exec", Kind: "command", Completed: false, Status: "running", Command: "go test ./internal/kongd -run TestDiscovery"},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	steerR, ok := tt.Find("先确认服务异常退出时的注销逻辑")
@@ -535,8 +535,8 @@ func TestGoalUICrossEngine(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	pv := a.agent.ensurePaneView(blkID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
 	if _, _, err := h.svc.UpdateSessionAny(sess.ID, false, func(s *agentproto.Session) bool {
 		s.Schedulers.Goal = &agentproto.GoalState{
 			Status:    "active",
@@ -548,7 +548,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed active goal on test service: %v", err)
 	}
-	sv.goal = &agentproto.GoalState{
+	sv.Goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "Complete Wave 2b native UI and pass all Stage 1 checks",
 		MaxTurns:        12,
@@ -557,7 +557,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 		UsedTokens:      84000,
 		TimeUsedSeconds: 420,
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -585,16 +585,16 @@ func TestGoalUICrossEngine(t *testing.T) {
 	// Pause -> verify Resume appears in place and paused-for-budget notice shows when budget_limited.
 	a.triggerAgentGoalPause(sess.ID, sv)
 	tt.Frame()
-	if sv.goal == nil || sv.goal.Status != "paused" {
-		t.Fatalf("expected goal status paused, got %+v", sv.goal)
+	if sv.Goal == nil || sv.Goal.Status != "paused" {
+		t.Fatalf("expected goal status paused, got %+v", sv.Goal)
 	}
 	if _, ok := tt.Find(tx.AgentGoalResumeAction()); !ok {
 		t.Fatalf("expected Resume button when goal is paused")
 	}
 
-	sv.goal.Status = "budget_limited"
-	sv.goal.UsedTurns = 12
-	sv.contentSeq++
+	sv.Goal.Status = "budget_limited"
+	sv.Goal.UsedTurns = 12
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(tx.AgentGoalPausedForBudget()); !ok {
@@ -655,7 +655,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 		},
 	})
 	a.setLanguage("zh-Hans")
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -666,8 +666,8 @@ func TestGoalUICrossEngine(t *testing.T) {
 	if _, ok := tt.Find("/goal 测试下 goal"); !ok {
 		t.Fatalf("expected hydrated Goal start prompt normalized back to /goal 测试下 goal")
 	}
-	if len(sv.schedUI.schedulerEvents) != 2 {
-		t.Fatalf("expected hydrated schedulerEvents preserved on session view, got %d", len(sv.schedUI.schedulerEvents))
+	if len(sv.Sched.SchedulerEvents) != 2 {
+		t.Fatalf("expected hydrated schedulerEvents preserved on session view, got %d", len(sv.Sched.SchedulerEvents))
 	}
 	if _, ok := tt.Find(zhTx.SchedGoalEventSetTitle()); ok {
 		t.Fatalf("expected redundant Goal activated strip not to render in timeline")
@@ -726,21 +726,21 @@ func TestGoalUICrossEngine(t *testing.T) {
 			},
 		)
 	}
-	sv.items = longItems
-	sv.schedUI.schedulerEvents = nil
-	sv.itemByID = nil
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.Items = longItems
+	sv.Sched.SchedulerEvents = nil
+	sv.ItemByID = nil
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.goal = &agentproto.GoalState{
+	sv.Goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片布局并补齐阶段回归验证",
 		UsedTurns:       5,
 		TimeUsedSeconds: 420,
 	}
-	sv.status = "running"
-	sv.activeTurnID = "long-t-10"
-	sv.contentSeq++
+	sv.Status = "running"
+	sv.ActiveTurnID = "long-t-10"
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -765,16 +765,16 @@ func TestGoalUICrossEngine(t *testing.T) {
 	}
 
 	// Clean short timeline snapshots for active state (light & dark).
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "ga-u-1", TurnID: "ga-1", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片布局并补齐阶段回归验证"},
 		{ID: "ga-cmd-1", TurnID: "ga-1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short"},
 	}
-	sv.itemByID = nil
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.ItemByID = nil
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
 	pv.creating.pinnedBottom = true
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "04d-goal-active-light-zh")
@@ -786,25 +786,25 @@ func TestGoalUICrossEngine(t *testing.T) {
 
 	tt.SetDark(false)
 	a.prefs.Interface.Scheme = 0
-	sv.status = "idle"
-	sv.activeTurnID = ""
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	a.setLanguage("en")
 	tt.Frame()
 
 	// Resume -> active, then Clear -> nil (and composerH shrinks back).
-	sv.goal.Status = "paused"
-	sv.contentSeq++
+	sv.Goal.Status = "paused"
+	sv.ContentSeq++
 	tt.Frame()
 	a.triggerAgentGoalResume("", sess.ID, sv)
 	tt.Frame()
-	if sv.goal == nil || sv.goal.Status != "active" {
+	if sv.Goal == nil || sv.Goal.Status != "active" {
 		t.Fatalf("expected goal status active after resume")
 	}
 	withGoalComposerH := pv.composerH
 	a.triggerAgentGoalClear("", sess.ID, sv)
 	tt.Frame()
 	tt.Frame()
-	if sv.goal != nil {
+	if sv.Goal != nil {
 		t.Fatalf("expected nil goal after clear")
 	}
 	if pv.composerH >= withGoalComposerH-20 {
@@ -902,30 +902,30 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	}
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "running"
-	sv.activeTurnID = "tg-v1"
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "tg-v1"
+	sv.Items = []*agentRenderItem{
 		{ID: "gv-u-1", TurnID: "tg-v1", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片样式并验证渲染"},
 		{ID: "gv-cmd-1", TurnID: "tg-v1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short", Output: ""},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.goal = &agentproto.GoalState{
+	sv.Goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片样式并验证渲染",
 		UsedTurns:       1,
 		TimeUsedSeconds: 45,
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 
 	// 1. Active pursuing state with live orbit spinner & elapsed turns/time (no fake progress bar or token budget).
 	stepFrames(35)
-	sv.goal.UsedTurns = 3
-	sv.goal.TimeUsedSeconds = 135
-	sv.contentSeq++
+	sv.Goal.UsedTurns = 3
+	sv.Goal.TimeUsedSeconds = 135
+	sv.ContentSeq++
 	stepFrames(40)
 
 	// 2. Hover & click Pause -> paused state.
@@ -933,9 +933,9 @@ func TestGoalLifecycleVideo(t *testing.T) {
 		tt.Move(pauseR.X+pauseR.W/2, pauseR.Y+pauseR.H/2)
 		stepFrames(15)
 		tt.ClickAt(pauseR.X+pauseR.W/2, pauseR.Y+pauseR.H/2)
-		sv.status = "idle"
-		sv.activeTurnID = ""
-		sv.contentSeq++
+		sv.Status = "idle"
+		sv.ActiveTurnID = ""
+		sv.ContentSeq++
 	}
 	stepFrames(50)
 
@@ -979,9 +979,9 @@ func TestGoalLifecycleVideo(t *testing.T) {
 			},
 		},
 	})
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.ContentSeq++
 	stepFrames(55)
 
 	// 5. Hover & click merged Summary row -> expand Summary + Evidence.
@@ -1006,24 +1006,24 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	}
 	stepFrames(55)
 
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "gv-dark-u-1", TurnID: "tg-dark", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片样式并验证渲染"},
 		{ID: "gv-dark-cmd-1", TurnID: "tg-dark", Kind: "command", Completed: true, Status: "completed", Command: "git status --short"},
 	}
-	sv.schedUI.schedulerEvents = nil
-	sv.itemByID = nil
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.Sched.SchedulerEvents = nil
+	sv.ItemByID = nil
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.goal = &agentproto.GoalState{
+	sv.Goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片样式并验证渲染",
 		UsedTurns:       4,
 		TimeUsedSeconds: 185,
 	}
-	sv.status = "running"
-	sv.activeTurnID = "tg-dark"
-	sv.contentSeq++
+	sv.Status = "running"
+	sv.ActiveTurnID = "tg-dark"
+	sv.ContentSeq++
 	stepFrames(55)
 
 	_ = pipeW.Close()
@@ -1118,14 +1118,14 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	tt.ClickAt(strictR.X+strictR.W/2, strictR.Y+strictR.H/2)
 	tt.Frame()
 	sv := a.agent.ensureSessionView(sess.ID)
-	if sv.schedUI.swarmBoard.Plan.Mode != "strict" {
-		t.Fatalf("expected mode=strict after click, got %q", sv.schedUI.swarmBoard.Plan.Mode)
+	if sv.swarmBoard.Plan.Mode != "strict" {
+		t.Fatalf("expected mode=strict after click, got %q", sv.swarmBoard.Plan.Mode)
 	}
 	adaptR, _ := tt.Find(tx.SwarmBoardModeAdaptive())
 	tt.ClickAt(adaptR.X+adaptR.W/2, adaptR.Y+adaptR.H/2)
 	tt.Frame()
-	if sv.schedUI.swarmBoard.Plan.Mode != "adaptive" {
-		t.Fatalf("expected mode=adaptive after click, got %q", sv.schedUI.swarmBoard.Plan.Mode)
+	if sv.swarmBoard.Plan.Mode != "adaptive" {
+		t.Fatalf("expected mode=adaptive after click, got %q", sv.swarmBoard.Plan.Mode)
 	}
 
 	// 4. Test Screenshot interactive drag comparison slider (1:1 travel, no 2x doubling).
@@ -1267,9 +1267,9 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
-	sv.goal = &agentproto.GoalState{
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	sv.Goal = &agentproto.GoalState{
 		Status:     "active",
 		Objective:  "Verify zero idle timers with Animation Style Off",
 		MaxTurns:   8,
@@ -1278,7 +1278,7 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 		UsedTokens: 32000,
 	}
 	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u-off", TurnID: "t-off", Kind: "user", Completed: true, Status: "completed", Text: "Run motion-off check"},
 		{
 			ID: "se-off", TurnID: "t-off", Kind: "scheduler_event", Completed: true, Status: "completed",
@@ -1291,8 +1291,8 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 		},
 		{ID: "a-off", TurnID: "t-off", Kind: "assistant", Completed: true, Status: "completed", Text: "Verified."},
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
 	a.applyAgentSwarmBoardDelta(sess.ID, agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-off",
@@ -1326,7 +1326,7 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
+	sv.Hydration.Hydrated = true
 	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 	tt.Frame()
 
@@ -1347,14 +1347,14 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 		Sessions: []agentproto.Session{updated},
 	})
 	tt.Frame()
-	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" {
-		t.Fatalf("expected applyAgentIndex to sync phase=execute, got %+v", sv.orchestrator)
+	if sv.Orchestrator == nil || sv.Orchestrator.Phase != "execute" {
+		t.Fatalf("expected applyAgentIndex to sync phase=execute, got %+v", sv.Orchestrator)
 	}
 
 	// 2. Updating Planner/Executor slot while active preserves live phase=execute.
 	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotExecutor)
-	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" || sv.orchestrator.PlannerSlot != agentproto.ProfileSlotVerifier {
-		t.Fatalf("expected active slot override to keep phase=execute and update planner slot, got %+v", sv.orchestrator)
+	if sv.Orchestrator == nil || sv.Orchestrator.Phase != "execute" || sv.Orchestrator.PlannerSlot != agentproto.ProfileSlotVerifier {
+		t.Fatalf("expected active slot override to keep phase=execute and update planner slot, got %+v", sv.Orchestrator)
 	}
 
 	// 3. Backend soft_gate scheduler_event sets soft-gate notice; phase_handoff -> plan_review clears it.
@@ -1370,8 +1370,8 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 			Detail:    "Finish tests then hand back to planner.",
 		},
 	})
-	if sv.schedUI.orchestratorSoftGateNotice != "Finish tests then hand back to planner." {
-		t.Fatalf("expected soft-gate notice from scheduler_event, got %q", sv.schedUI.orchestratorSoftGateNotice)
+	if sv.Sched.OrchestratorSoftGateNotice != "Finish tests then hand back to planner." {
+		t.Fatalf("expected soft-gate notice from scheduler_event, got %q", sv.Sched.OrchestratorSoftGateNotice)
 	}
 	a.applyAgentSchedulerEvent(sv, agentproto.SessionEvent{
 		Type:      "scheduler_event",
@@ -1386,19 +1386,19 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 			Title:     "Returned to planner",
 		},
 	})
-	if sv.orchestrator == nil || sv.orchestrator.Phase != "plan_review" {
-		t.Fatalf("expected phase_handoff to update phase=plan_review, got %+v", sv.orchestrator)
+	if sv.Orchestrator == nil || sv.Orchestrator.Phase != "plan_review" {
+		t.Fatalf("expected phase_handoff to update phase=plan_review, got %+v", sv.Orchestrator)
 	}
-	if sv.schedUI.orchestratorSoftGateNotice != "" {
-		t.Fatalf("expected soft-gate notice cleared on leaving execute, got %q", sv.schedUI.orchestratorSoftGateNotice)
+	if sv.Sched.OrchestratorSoftGateNotice != "" {
+		t.Fatalf("expected soft-gate notice cleared on leaving execute, got %q", sv.Sched.OrchestratorSoftGateNotice)
 	}
 
-	// 4. applyAgentHydrateResult with Orchestrator disabled clears sv.orchestrator.
+	// 4. applyAgentHydrateResult with Orchestrator disabled clears sv.Orchestrator.
 	cleared := updated
 	cleared.Schedulers.Orchestrator = nil
 	a.applyAgentHydrateResult(agentproto.HydrateResult{Session: cleared})
-	if sv.orchestrator != nil {
-		t.Fatalf("expected applyAgentHydrateResult to clear disabled orchestrator, got %+v", sv.orchestrator)
+	if sv.Orchestrator != nil {
+		t.Fatalf("expected applyAgentHydrateResult to clear disabled orchestrator, got %+v", sv.Orchestrator)
 	}
 
 	// 5. Global planner/executor ExecutionProfile edits feed availableComposerOrchestrations directly,
@@ -1481,8 +1481,8 @@ func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
 			{Seq: 2, SwarmID: "swarm-page", Sender: "worker-1", Text: "msg 2"},
 		},
 	})
-	if sv.schedUI.swarmBoard == nil || !sv.schedUI.swarmBoard.HasMore || sv.schedUI.swarmBoard.LastSeq != 2 {
-		t.Fatalf("expected first cursor page merged with HasMore=true LastSeq=2, got %+v", sv.schedUI.swarmBoard)
+	if sv.swarmBoard == nil || !sv.swarmBoard.HasMore || sv.swarmBoard.LastSeq != 2 {
+		t.Fatalf("expected first cursor page merged with HasMore=true LastSeq=2, got %+v", sv.swarmBoard)
 	}
 
 	// Second cursor page merges cleanly and clears HasMore.
@@ -1495,15 +1495,15 @@ func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
 			{Seq: 3, SwarmID: "swarm-page", Sender: "verifier", Text: "msg 3", Done: true},
 		},
 	})
-	if sv.schedUI.swarmBoard.HasMore || sv.schedUI.swarmBoard.LastSeq != 3 || len(sv.schedUI.swarmBoard.Messages) != 3 {
-		t.Fatalf("expected second cursor page merged cleanly, got HasMore=%v LastSeq=%d len=%d", sv.schedUI.swarmBoard.HasMore, sv.schedUI.swarmBoard.LastSeq, len(sv.schedUI.swarmBoard.Messages))
+	if sv.swarmBoard.HasMore || sv.swarmBoard.LastSeq != 3 || len(sv.swarmBoard.Messages) != 3 {
+		t.Fatalf("expected second cursor page merged cleanly, got HasMore=%v LastSeq=%d len=%d", sv.swarmBoard.HasMore, sv.swarmBoard.LastSeq, len(sv.swarmBoard.Messages))
 	}
 
 	// Verify single-in-flight guard blocks duplicate concurrent delta fetches.
-	sv.schedUI.swarmDeltaInFlight = true
-	sv.schedUI.swarmDeltaLastAfterSeq = 3
+	sv.Sched.SwarmDeltaInFlight = true
+	sv.Sched.SwarmDeltaLastAfterSeq = 3
 	a.requestSwarmBoardDeltaOnce("sess-page", "swarm-page", 3)
-	if sv.schedUI.swarmDeltaLastAfterSeq != 3 {
+	if sv.Sched.SwarmDeltaLastAfterSeq != 3 {
 		t.Fatalf("expected in-flight guard to keep cursor unchanged")
 	}
 }

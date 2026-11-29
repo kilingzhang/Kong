@@ -5,12 +5,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
 	companionui "kong/internal/ui/chat/companion"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
-	"kong/internal/ui/kit" 
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 
 func agentAnyItemDetailTruncated(items []*agentRenderItem) *agentRenderItem {
 	for _, it := range items {
-		if it != nil && it.detailMeta.DetailTruncated {
+		if it != nil && it.DetailMeta.DetailTruncated {
 			return it
 		}
 	}
@@ -77,7 +78,7 @@ func (a *app) renderAgentThoughtDisclosure(
 	}
 	if expanded && truncItem != nil && sessID != "" {
 		for _, it := range items {
-			if it != nil && it.detailMeta.DetailTruncated && !it.detailMeta.DetailLoading && !it.detailMeta.DetailError {
+			if it != nil && it.DetailMeta.DetailTruncated && !it.DetailMeta.DetailLoading && !it.DetailMeta.DetailError {
 				a.agentPullItemDetailDeferred(sessID, it.TurnID, it.ID)
 			}
 		}
@@ -86,7 +87,7 @@ func (a *app) renderAgentThoughtDisclosure(
 	if running {
 		activeID := ""
 		if len(items) > 0 && items[len(items)-1] != nil {
-			activeID = agentItemKey(items[len(items)-1])
+			activeID = agentchat.ItemKey(items[len(items)-1])
 		}
 		rawMs := agentLiveThinkingRawElapsedMs(c, gs, activeID, items)
 		if rawMs < 1000 {
@@ -136,11 +137,11 @@ func (a *app) renderAgentThoughtDisclosure(
 					armAgentDisclosureAnchor(pv, "thought:"+stateKey, row, disableMotion)
 					if next {
 						gs.override = 1
-						sv.disclosures.disclosureExpandSeq++
+						sv.Disclosures.DisclosureExpandSeq++
 						if truncItem != nil && sessID != "" {
 							for _, it := range items {
-								if it != nil && it.detailMeta.DetailTruncated {
-									it.detailMeta.DetailError = false
+								if it != nil && it.DetailMeta.DetailTruncated {
+									it.DetailMeta.DetailError = false
 									a.agentPullItemDetail(sessID, it.TurnID, it.ID)
 								}
 							}
@@ -222,7 +223,7 @@ func (a *app) renderAgentWorkItemsChronological(
 					}
 				}
 			}
-			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":subthink:" + agentItemKey(it), items: sub, running: subRunning, durationMs: subDur, forceOpen: forceOpen, glintProg: gp})
+			a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":subthink:" + agentchat.ItemKey(it), items: sub, running: subRunning, durationMs: subDur, forceOpen: forceOpen, glintProg: gp})
 			i = j
 			continue
 		}
@@ -235,15 +236,15 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 	t, p, tones, tx := tc.t, tc.p, tc.tones, tc.tx
 	pv, blockID, sv, projectRoot, traceKey := tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
 	mdOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: t, p: p, tones: tones, pv: pv, blockID: blockID, projectRoot: projectRoot, tx: tx})
-	switch g.kind {
+	switch g.Kind {
 	case agentTimelineText:
 		var first *agentRenderItem
 		body := ""
-		if len(g.items) > 0 && g.items[0] != nil {
-			first = g.items[0]
+		if len(g.Items) > 0 && g.Items[0] != nil {
+			first = g.Items[0]
 			body = strings.TrimSpace(a.translation().AssistantDisplayTextForRender(translationItemSnapshot(first)))
 		}
-		if body == "" && (first == nil || !first.detailMeta.DetailTruncated) {
+		if body == "" && (first == nil || !first.DetailMeta.DetailTruncated) {
 			return
 		}
 		sessID := ""
@@ -252,7 +253,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 			sessID = blk.SessionID
 			engine = a.effectivePaneEngine(blk, pv)
 		}
-		commCol := ui.Column(c.Key("timeline-text-"+g.key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
+		commCol := ui.Column(c.Key("timeline-text-"+g.Key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
 		commHovered := commCol.Hovered() || kit.UsesTouchControls(c)
 		disableMotion := a.agentMotionDisabled(c)
 		commCol.Children(func() {
@@ -266,15 +267,15 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 					a.translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
 						T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
 						CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
-						Pane: paneTr, KeyPrefix: "comm-bi-" + g.key, Item: snap,
+						Pane: paneTr, KeyPrefix: "comm-bi-" + g.Key, Item: snap,
 						RenderText: body, MdOpts: mdOpts, Trace: true,
 					})
 				} else {
 					workbench.RenderMarkdown(c, body, mdOpts, false)
 				}
 			}
-			if first != nil && first.detailMeta.DetailTruncated {
-				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: first, key: "commentary-pull-" + g.key})
+			if first != nil && first.DetailMeta.DetailTruncated {
+				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: first, key: "commentary-pull-" + g.Key})
 			}
 			if first != nil {
 				snap := translationItemSnapshot(first)
@@ -296,43 +297,43 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		})
 		return
 	case agentTimelineThinking:
-		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.key, items: g.items, running: g.running, durationMs: g.durationMs, forceOpen: forceOpen, glintProg: glintProg})
+		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.Key, items: g.Items, running: g.Running, durationMs: g.DurationMs, forceOpen: forceOpen, glintProg: glintProg})
 		return
 	case agentTimelineSubagents:
 		a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
 			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
-			GroupKey: g.key, Items: toCompanionRenderItems(g.items), ForceOpen: forceOpen,
+			GroupKey: g.Key, Items: toCompanionRenderItems(g.Items), ForceOpen: forceOpen,
 		})
 		return
 	case agentTimelineSchedulerEvent:
-		if len(g.items) > 0 && g.items[0] != nil {
-			switch g.items[0].Kind {
+		if len(g.Items) > 0 && g.Items[0] != nil {
+			switch g.Items[0].Kind {
 			case agentproto.TurnItemKindExtensionArtifact:
 				a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
 					Theme: t, Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
-					Tx: tx, BlockID: blockID, ItemKey: agentItemKey(g.items[0]),
-					Card: g.items[0].ArtifactCard, AutoOpen: g.items[0] == sv.latestArtideckReview,
-					StatusLabel: extensionsui.ArtideckReviewStatus(g.items[0].ArtifactCard, tx),
+					Tx: tx, BlockID: blockID, ItemKey: agentchat.ItemKey(g.Items[0]),
+					Card: g.Items[0].ArtifactCard, AutoOpen: g.Items[0] == sv.LatestArtideckReview,
+					StatusLabel: extensionsui.ArtideckReviewStatus(g.Items[0].ArtifactCard, tx),
 				})
 			case agentproto.TurnItemKindExtensionEvent:
 				a.subsystems.extUI.RenderEventCard(c, extensionsui.EventCardRenderOpts{
 					Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
-					Tx: tx, BlockID: blockID, ItemKey: agentItemKey(g.items[0]), Event: g.items[0].ExtensionEvent,
+					Tx: tx, BlockID: blockID, ItemKey: agentchat.ItemKey(g.Items[0]), Event: g.Items[0].ExtensionEvent,
 				})
 			default:
 				a.toolCards().RenderSchedulerEventCard(c, toolcards.SchedulerEventCardArgs{
 					T: t, P: p, Tones: tones, Tx: tx,
-					Session: &toolCardSession{a: a, sv: sv, item: g.items[0]},
-					BlockID: blockID, Item: toToolCardItem(g.items[0]),
+					Session: &toolCardSession{a: a, sv: sv, item: g.Items[0]},
+					BlockID: blockID, Item: toToolCardItem(g.Items[0]),
 				})
 			}
 		}
 		return
 	case agentTimelineAnsweredInput:
-		if len(g.items) > 0 && g.items[0] != nil && g.items[0].AnsweredInput != nil {
-			rec := g.items[0].AnsweredInput
-			cardID := kit.FirstNonEmptyString(rec.ID, strings.TrimPrefix(g.items[0].ID, "answered-input:"), g.key)
+		if len(g.Items) > 0 && g.Items[0] != nil && g.Items[0].AnsweredInput != nil {
+			rec := g.Items[0].AnsweredInput
+			cardID := kit.FirstNonEmptyString(rec.ID, strings.TrimPrefix(g.Items[0].ID, "answered-input:"), g.Key)
 			var at time.Time
 			if rec.AtMs > 0 {
 				at = time.UnixMilli(rec.AtMs)
@@ -341,14 +342,14 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 				Questions: rec.Questions,
 				Answers:   rec.Answers,
 				At:        at,
-				TurnID:    kit.FirstNonEmptyString(rec.TurnID, g.items[0].TurnID),
+				TurnID:    kit.FirstNonEmptyString(rec.TurnID, g.Items[0].TurnID),
 				ItemID:    rec.ItemID,
 			})
 		}
 		return
 	case agentTimelineTools:
-		if len(g.items) == 1 {
-			a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: g.items[0], glintProg: glintProg, showStepTimer: true})
+		if len(g.Items) == 1 {
+			a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: g.Items[0], glintProg: glintProg, showStepTimer: true})
 			return
 		}
 		a.renderAgentTimelineToolsGroup(c, tc, mdOpts, g, forceOpen, flattenTools, glintProg)
@@ -361,43 +362,43 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 	pv, blockID, sv, projectRoot, traceKey := tc.pv, tc.blockID, tc.sv, tc.projectRoot, tc.traceKey
 	disableMotion := a.agentMotionDisabled(c)
 	traceFont := a.scaledDocFont(13.5)
-	st := inspectAgentWorkGroup(g.items)
-	if (flattenTools || st.toolCount == 1) && !g.running {
-		a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.items, forceOpen, glintProg)
+	st := inspectAgentWorkGroup(g.Items)
+	if (flattenTools || st.toolCount == 1) && !g.Running {
+		a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, glintProg)
 		return
 	}
 	anyChildExpanded := false
-	for _, it := range g.items {
+	for _, it := range g.Items {
 		if it != nil && sv.isToolExpanded(it) {
 			anyChildExpanded = true
 			break
 		}
 	}
-	stateKey := traceKey + ":think:" + g.key
+	stateKey := traceKey + ":think:" + g.Key
 	gs := sv.timelineGroupState(stateKey)
 	expanded := agentResolveGroupExpanded(gs, forceOpen || anyChildExpanded)
-	label := agentToolGroupSummary(tx, projectRoot, g.items)
+	label := agentToolGroupSummary(tx, projectRoot, g.Items)
 	groupShimmer := false
 	showingLiveThought := false
 	var groupLiveMs int64
-	if g.running {
+	if g.Running {
 		switch {
 		case st.activeTool != nil:
 			if current := agentToolStepLabel(tx, projectRoot, st.activeTool); strings.TrimSpace(current) != "" {
 				label = current
 			}
 			groupShimmer = true
-			groupLiveMs = agentLiveGroupElapsedMs(c, gs, stateKey, g.items)
+			groupLiveMs = agentLiveGroupElapsedMs(c, gs, stateKey, g.Items)
 			if groupLiveMs > 0 {
-				if sv.disclosures.traceLiveElapsedMs == nil {
-					sv.disclosures.traceLiveElapsedMs = make(map[string]int64)
+				if sv.Disclosures.TraceLiveElapsedMs == nil {
+					sv.Disclosures.TraceLiveElapsedMs = make(map[string]int64)
 				}
-				if groupLiveMs > sv.disclosures.traceLiveElapsedMs[traceKey] {
-					sv.disclosures.traceLiveElapsedMs[traceKey] = groupLiveMs
+				if groupLiveMs > sv.Disclosures.TraceLiveElapsedMs[traceKey] {
+					sv.Disclosures.TraceLiveElapsedMs[traceKey] = groupLiveMs
 				}
 			}
 		case st.runningTailThought != nil:
-			rawMs := agentLiveThinkingRawElapsedMs(c, gs, agentItemKey(st.runningTailThought), []*agentRenderItem{st.runningTailThought})
+			rawMs := agentLiveThinkingRawElapsedMs(c, gs, agentchat.ItemKey(st.runningTailThought), []*agentRenderItem{st.runningTailThought})
 			if rawMs < 1000 && st.toolCount > 0 {
 				if rawMs > 0 && !c.WindowHidden() {
 					c.After(time.Duration(1000-rawMs) * time.Millisecond)
@@ -476,7 +477,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				}
 				if next {
 					gs.override = 1
-					sv.disclosures.disclosureExpandSeq++
+					sv.Disclosures.DisclosureExpandSeq++
 				} else {
 					gs.override = -1
 					if pv != nil && pv.scrollAnchor.holdScrollFrames < 2 {
@@ -487,11 +488,11 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 		})
 		if expanded || rowProg > 0.005 {
 			a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, expanded: expanded}, func() {
-				a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.items, forceOpen, 0)
+				a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.Items, forceOpen, 0)
 			})
 		} else if !expanded && rowProg <= 0.005 {
-			bg := agentBackgroundRunningItems(g.items)
-			deliv := agentGroupCollapsedDeliverableItems(g.items)
+			bg := agentBackgroundRunningItems(g.Items)
+			deliv := agentGroupCollapsedDeliverableItems(g.Items)
 			if len(bg) > 0 || len(deliv) > 0 {
 				for _, it := range bg {
 					a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tc.tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
@@ -566,7 +567,7 @@ func agentToolStepHasDetail(item *agentRenderItem) bool {
 	if item == nil {
 		return false
 	}
-	if item.detailMeta.HasDetail || item.detailMeta.DetailTruncated {
+	if item.DetailMeta.HasDetail || item.DetailMeta.DetailTruncated {
 		return true
 	}
 	if strings.TrimSpace(item.ApprovalOutcome) != "" {
@@ -737,15 +738,15 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 		totalDel += del
 	}
 
-	itemKey := agentItemKey(item)
+	itemKey := agentchat.ItemKey(item)
 	stepExpanded := sv.isToolExpanded(item)
 	stepCol := ui.Column(c.Key("trace-step-" + itemKey)).Gap(0).MinWidth(0)
 	tcItem := toToolCardItem(item)
 	var image *toolcards.ImageView
 	if item.Kind == "image_view" && hasDetail {
-		_, overridden := sv.disclosures.expandedTools[itemKey]
+		_, overridden := sv.Disclosures.ExpandedTools[itemKey]
 		if !overridden {
-			_, overridden = sv.disclosures.expandedTools[item.ID]
+			_, overridden = sv.Disclosures.ExpandedTools[item.ID]
 		}
 		image = a.toolCards().LoadImageView(stepCol, blockID, projectRoot, tcItem, !c.WindowHidden() && (!overridden || stepExpanded))
 		if !overridden && image.HasThumbnail() {
@@ -771,7 +772,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 			failed: failed, stepExpanded: stepExpanded,
 		})
 
-		if stepExpanded && item.detailMeta.DetailTruncated && !item.detailMeta.DetailLoading && !item.detailMeta.DetailError {
+		if stepExpanded && item.DetailMeta.DetailTruncated && !item.DetailMeta.DetailLoading && !item.DetailMeta.DetailError {
 			if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 				a.agentPullItemDetailDeferred(blk.SessionID, item.TurnID, item.ID)
 			}
@@ -905,14 +906,14 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 				}
 				if next {
 					sv.setToolFullExpanded(item, false)
-					delete(sv.disclosures.toolScrolls, itemKey)
+					delete(sv.toolScrolls, itemKey)
 					if item.ID != "" {
-						delete(sv.disclosures.toolScrolls, item.ID)
+						delete(sv.toolScrolls, item.ID)
 					}
-					sv.disclosures.disclosureExpandSeq++
-					if item.detailMeta.DetailTruncated {
+					sv.Disclosures.DisclosureExpandSeq++
+					if item.DetailMeta.DetailTruncated {
 						if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-							item.detailMeta.DetailError = false
+							item.DetailMeta.DetailError = false
 							a.agentPullItemDetail(blk.SessionID, item.TurnID, item.ID)
 						}
 					}

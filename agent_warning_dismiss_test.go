@@ -40,8 +40,8 @@ func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	if len(sv.warnings) != 0 {
-		t.Fatalf("dismiss should clear the rendered warning, got %v", sv.warnings)
+	if len(sv.Warnings) != 0 {
+		t.Fatalf("dismiss should clear the rendered warning, got %v", sv.Warnings)
 	}
 	hyd, err := h.svc.HydrateSession(context.Background(), sess.ID)
 	if err != nil {
@@ -57,8 +57,8 @@ func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 		"message":  refreshed,
 	})
 	tt.Frame()
-	if len(sv.warnings) != 0 {
-		t.Fatalf("dismissed warning class should not reappear after the byte count changes, got %v", sv.warnings)
+	if len(sv.Warnings) != 0 {
+		t.Fatalf("dismissed warning class should not reappear after the byte count changes, got %v", sv.Warnings)
 	}
 }
 
@@ -67,15 +67,15 @@ func TestAgentWarningDismissedEventClearsOtherSessionView(t *testing.T) {
 	const warning = "Combined user instructions use 35287 bytes, above the 32768-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files."
 	const otherSession = "sess-other-window"
 	sv := a.agent.ensureSessionView(otherSession)
-	sv.warnings = []string{warning}
+	sv.Warnings = []string{warning}
 
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "warning_dismissed",
 		SessionID:  otherSession,
 		WarningKey: agentproto.SessionWarningKey(warning),
 	})
-	if len(sv.warnings) != 0 {
-		t.Fatalf("warning_dismissed should clear the same warning class in another session view, got %v", sv.warnings)
+	if len(sv.Warnings) != 0 {
+		t.Fatalf("warning_dismissed should clear the same warning class in another session view, got %v", sv.Warnings)
 	}
 }
 
@@ -89,8 +89,8 @@ func TestHideSessionWarningsFiltersAllWarningsInDisplayLayer(t *testing.T) {
 		quotaWarning    = "Approaching quota"
 		turnErr         = "Turn failed with authentication error"
 	)
-	sv.warnings = []string{modelMismatch, serviceTier, unstableFeature, quotaWarning}
-	sv.turnError = turnErr
+	sv.Warnings = []string{modelMismatch, serviceTier, unstableFeature, quotaWarning}
+	sv.TurnError = turnErr
 	tt.Frame()
 	for _, want := range []string{modelMismatch, serviceTier, unstableFeature, quotaWarning, turnErr} {
 		if !tt.HasText(want) {
@@ -109,8 +109,8 @@ func TestHideSessionWarningsFiltersAllWarningsInDisplayLayer(t *testing.T) {
 	if !tt.HasText(turnErr) {
 		t.Fatal("error banner must remain visible when filtering warnings")
 	}
-	if len(sv.warnings) != 4 {
-		t.Fatalf("display filtering should not discard warning state, got %v", sv.warnings)
+	if len(sv.Warnings) != 4 {
+		t.Fatalf("display filtering should not discard warning state, got %v", sv.Warnings)
 	}
 
 	a.prefs.Interface.HideModelServiceTierWarnings = false

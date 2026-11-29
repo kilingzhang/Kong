@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,19 +39,19 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	sessID := sampleIDs[pixelart.LoaderMatrixRipple]
 	blk := &UIBlock{ID: "blk-trace-loader", Kind: blockKindAgentChat, SessionID: sessID}
 	a.ensureLayout().Blocks[blk.ID] = blk
-	sv := &agentSessionView{status: "running"}
+	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Status: "running"}}
 	pv := a.agent.ensurePaneView(blk.ID)
 	runningSeg := agentTurnSegment{
-		turnID:   "turn-1",
-		isActive: true,
-		traceItems: []*agentRenderItem{
+		TurnID:   "turn-1",
+		IsActive: true,
+		TraceItems: []*agentRenderItem{
 			{ID: "th-1", TurnID: "turn-1", Kind: "thought", Text: "Inspecting layout tokens", Completed: false, Status: "running"},
 		},
 	}
 	settledSeg := agentTurnSegment{
-		turnID:   "turn-1",
-		isActive: false,
-		traceItems: []*agentRenderItem{
+		TurnID:   "turn-1",
+		IsActive: false,
+		TraceItems: []*agentRenderItem{
 			{ID: "th-1", TurnID: "turn-1", Kind: "thought", Text: "Inspecting layout tokens", Completed: true, Status: "completed", DurationMs: 2400},
 		},
 	}
@@ -64,10 +65,10 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 		tones := a.agentChatTones(tTheme, p)
 		tx := a.tx(c)
 		seg := settledSeg
-		sum := agentTurnTraceSummary{show: true, traceDurMs: 2400}
+		sum := agentTurnTraceSummary{Show: true, TraceDurMs: 2400}
 		if running {
 			seg = runningSeg
-			sum = agentTurnTraceSummary{show: true, anyTraceRunning: true}
+			sum = agentTurnTraceSummary{Show: true, AnyTraceRunning: true}
 		}
 		ui.Box(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
@@ -91,7 +92,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 
 	// Settle the turn: once the completion glint finishes, idle frames must drop to zero.
 	running = false
-	sv.status = "idle"
+	sv.Status = "idle"
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()

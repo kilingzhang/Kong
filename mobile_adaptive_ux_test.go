@@ -129,16 +129,16 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 	// startup defaults to phoneOnSessionList=true (verified separately).
 	a.compactNavA.phoneOnSessionList = false
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Verify mobile layout"},
 		{ID: "c1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", Output: "ok  kong\nline 2"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Mobile and iPad layout updated cleanly."},
 	}
-	sv.disclosures.expandedThoughts["t1"] = true
-	sv.disclosures.expandedTools["c1"] = true
-	sv.latestTurnID = "t1"
-	sv.contentSeq++
+	sv.Disclosures.ExpandedThoughts["t1"] = true
+	sv.Disclosures.ExpandedTools["c1"] = true
+	sv.LatestTurnID = "t1"
+	sv.ContentSeq++
 	return a, svc, proj, sess, blk, sv
 }
 
@@ -391,9 +391,9 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 			if pv.creating.pinnedBottom {
 				t.Fatalf("mouse wheel up should unpin on mobile docked composer (Y=%.1f MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
 			}
-			last := sv.items[len(sv.items)-1]
+			last := sv.Items[len(sv.Items)-1]
 			last.Text += "\nStreaming delta 1."
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.Frame()
 			if pv.creating.pinnedBottom {
 				t.Fatal("streaming delta snapped scroll back to bottom after wheel unpin")
@@ -418,7 +418,7 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 				t.Fatal("phased small-step swipe upward should unpin")
 			}
 			last.Text += "\nStreaming delta 2."
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.Frame()
 			if pv.creating.pinnedBottom {
 				t.Fatal("streaming delta snapped back during phased swipe unpin")
@@ -765,12 +765,12 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
 	tx := a.msg()
-	sv.items = []*agentRenderItem{
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Audit landscape 852x393pt safe areas and chat layout"},
 		{ID: "c1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", Output: "ok  kong\t0.42s"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "| Surface | Portrait (393pt) | Landscape (852pt) |\n| --- | --- | --- |\n| Composer | Docked / Safe Bottom | Safe Left & Right (59pt) |\n\n```go\nfunc checkSafeArea(c *ui.Context) (float32, float32) {\n\t_, right, bottom, left := c.SafeArea()\n\treturn left + right, bottom\n}\n```\nDone."},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 
 	// 1. iPhone 16 Pro Landscape (852x393pt, @3x, Dynamic Island left=59, right=59, bottom=21).
 	a.prefs.Interface.Scheme = 1
@@ -834,9 +834,9 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 	a.subsystems.devices.RemoteHosts.EditorOpen = false
 
 	// 5. Verify docked composer jump-to-latest pill stays directly above docked composer, not mid-screen.
-	origItems := append([]*agentRenderItem(nil), sv.items...)
+	origItems := append([]*agentRenderItem(nil), sv.Items...)
 	for i := 0; i < 6; i++ {
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID:        fmt.Sprintf("extra-%d", i),
 			TurnID:    "t1",
 			Kind:      "assistant",
@@ -846,7 +846,7 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 			Text:      "Filler paragraph ensuring vertical timeline overflow so scrolled jump-to-latest positioning can be measured accurately on compact mobile viewports.",
 		})
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	ttPort.SetInsets(59, 0, 34, 0)
 	ttPort.Frame()
 	ttPort.Frame()
@@ -859,8 +859,8 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 		t.Fatalf("expected docked jump-to-latest pill above docked composer (>550 and <818), got ok=%v bounds=%+v (maxY=%v)", ok, jumpBtn.Bounds, pv.scroll.MaxY)
 	}
 	pv.creating.pinnedBottom = true
-	sv.items = origItems
-	sv.contentSeq++
+	sv.Items = origItems
+	sv.ContentSeq++
 }
 
 func TestMobileRealIOSFingerGestures(t *testing.T) {
@@ -1085,9 +1085,9 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	tt.Frame()
 
 	// 5. Chat timeline downward pan blurs focused composer.
-	origItems := append([]*agentRenderItem(nil), sv.items...)
+	origItems := append([]*agentRenderItem(nil), sv.Items...)
 	for i := 0; i < 14; i++ {
-		sv.items = append(sv.items, &agentRenderItem{
+		sv.Items = append(sv.Items, &agentRenderItem{
 			ID:        fmt.Sprintf("gesture-fill-%d", i),
 			TurnID:    "t1",
 			Kind:      "assistant",
@@ -1097,7 +1097,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 			Text:      "Timeline filler item verifying that pulling downward in an overflowing chat timeline dismisses the software keyboard cleanly.",
 		})
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e6
 	tt.Frame()
@@ -1115,8 +1115,8 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	if pv.compFocus.composerFocused {
 		t.Fatal("expected downward finger pan in chat timeline to blur focused composer")
 	}
-	sv.items = origItems
-	sv.contentSeq++
+	sv.Items = origItems
+	sv.ContentSeq++
 
 	// 6. Stacked Mobile Settings: slider protection + left-edge back + full-width non-slider back + root swipe-right close.
 	a.openSettings()
@@ -1252,7 +1252,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			pv.draft = "Line 1: checking long streaming follow-up\nLine 2: second line\nLine 3: third line\nLine 4: fourth line\nLine 5: fifth line"
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 			streamAns.Text += "Additional streaming paragraph arriving while typing.\n"
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.Frame()
 			tt.Frame()
 			tallComposerH := pv.composerH
@@ -1286,13 +1286,13 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			}
 
 			// 4. With 2 queued turns + multiline draft + IME, queue auto-collapses so live stream stays readable.
-			sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
+			sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
 				{ID: "q-1", Prompt: "Queued follow-up #1 checking compact collapsed bar."},
 				{ID: "q-2", Prompt: "Queued follow-up #2 checking stacked card layout."},
 			}
 			pv.draft = "Line 1 follow-up\nLine 2 follow-up\nLine 3 follow-up"
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
-			sv.contentSeq++
+			sv.ContentSeq++
 			for range 12 {
 				tt.Advance(30 * time.Millisecond)
 				tt.Frame()

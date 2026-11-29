@@ -474,15 +474,15 @@ type voiceHost struct {
 	a *app
 }
 
-func (h *voiceHost) RuntimeReady() bool       { return h.a != nil && h.a.winLifecycle.runtimeReady }
-func (h *voiceHost) RunOnMain(fn func())      { h.a.agentRunOnMain(fn) }
-func (h *voiceHost) InvalidateAllWindows()    { h.a.invalidateAllWindows() }
-func (h *voiceHost) StateDir() string         { return h.a.agentStateDir() }
-func (h *voiceHost) Window() *mygo.Window     { return h.a.win }
-func (h *voiceHost) IsDesktopPlatform() bool  { return h.a.isDesktopPlatform() }
-func (h *voiceHost) GlassMaterial() bool      { return h.a.material == 0 }
-func (h *voiceHost) BottomInset() float32     { return h.a.viewport.HWBottom }
-func (h *voiceHost) PreferBuiltInMic() bool   { return h.a.prefs.Interface.VoicePreferBuiltInMic }
+func (h *voiceHost) RuntimeReady() bool      { return h.a != nil && h.a.winLifecycle.runtimeReady }
+func (h *voiceHost) RunOnMain(fn func())     { h.a.agentRunOnMain(fn) }
+func (h *voiceHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
+func (h *voiceHost) StateDir() string        { return h.a.agentStateDir() }
+func (h *voiceHost) Window() *mygo.Window    { return h.a.win }
+func (h *voiceHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *voiceHost) GlassMaterial() bool     { return h.a.material == 0 }
+func (h *voiceHost) BottomInset() float32    { return h.a.viewport.HWBottom }
+func (h *voiceHost) PreferBuiltInMic() bool  { return h.a.prefs.Interface.VoicePreferBuiltInMic }
 func (h *voiceHost) UseTouchUI(c *ui.Context) bool {
 	return h.a.useTouchUI(c)
 }
@@ -490,7 +490,7 @@ func (h *voiceHost) MotionDisabled(c *ui.Context) bool {
 	return h.a.agentMotionDisabled(c)
 }
 func (h *voiceHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *voiceHost) Msg() locales.Messages               { return h.a.msg() }
+func (h *voiceHost) Msg() locales.Messages             { return h.a.msg() }
 func (h *voiceHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
 	return kit.AgentTones(h.a.agentChatTones(t, p))
 }

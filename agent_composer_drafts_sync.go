@@ -80,17 +80,17 @@ func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentproto.ComposerDra
 		AlwaysThinkingOverride:   prefs.CloneBoolPtr(d.AlwaysThinkingOverride),
 		UltracodeOverride:        prefs.CloneBoolPtr(d.UltracodeOverride),
 		ProviderInstanceOverride: d.ProviderInstanceOverride,
-		Attachments:              cloneAgentStrings(d.Attachments),
-		Media:                    cloneAgentMedia(d.Media),
-		SelectedSkills:           cloneAgentSkills(d.SelectedSkills),
-		Mentions:                 cloneAgentMentions(d.Mentions),
+		Attachments:              agentchat.CloneStrings(d.Attachments),
+		Media:                    agentchat.CloneMedia(d.Media),
+		SelectedSkills:           agentchat.CloneSkills(d.SelectedSkills),
+		Mentions:                 agentchat.CloneMentions(d.Mentions),
 		ReqActiveID:              d.ReqActiveID,
 		ReqQuestionIdx:           d.ReqQuestionIdx,
 		ReqScopeSession:          d.ReqScopeSession,
-		ReqDraftAnswers:          cloneAgentStringSliceMap(d.ReqDraftAnswers),
-		ReqOtherSelected:         cloneAgentBoolMap(d.ReqOtherSelected),
-		ReqOtherText:             cloneAgentStringMap(d.ReqOtherText),
-		ReqMultiSelect:           cloneAgentBoolMap(d.ReqMultiSelect),
+		ReqDraftAnswers:          agentchat.CloneStringSliceMap(d.ReqDraftAnswers),
+		ReqOtherSelected:         agentchat.CloneBoolMap(d.ReqOtherSelected),
+		ReqOtherText:             agentchat.CloneStringMap(d.ReqOtherText),
+		ReqMultiSelect:           agentchat.CloneBoolMap(d.ReqMultiSelect),
 		UpdatedAtMs:              d.UpdatedAtMs,
 	}
 }
@@ -117,19 +117,19 @@ func draftKeyOwnerNodeID(key string, entry agentchat.PersistedDraft) string {
 
 func (a *app) drainComposerDraftRPCMutationsLocked(st *composerDraftsState) []composerDraftRPCMutation {
 	ensureComposerDraftsLoadedLocked(st)
-	if !st.dirty && len(st.pendingKeys) == 0 {
+	if !st.Dirty && len(st.PendingKeys) == 0 {
 		return nil
 	}
-	st.dirty = false
-	if len(st.pendingKeys) == 0 {
+	st.Dirty = false
+	if len(st.PendingKeys) == 0 {
 		return nil
 	}
-	if st.inFlightKeys == nil {
-		st.inFlightKeys = make(map[string]int, len(st.pendingKeys))
+	if st.InFlightKeys == nil {
+		st.InFlightKeys = make(map[string]int, len(st.PendingKeys))
 	}
-	ops := make([]composerDraftRPCMutation, 0, len(st.pendingKeys))
-	for key, isPut := range st.pendingKeys {
-		entry := st.entries[key]
+	ops := make([]composerDraftRPCMutation, 0, len(st.PendingKeys))
+	for key, isPut := range st.PendingKeys {
+		entry := st.Entries[key]
 		op := composerDraftRPCMutation{
 			qualifiedKey: key,
 			nodeID:       draftKeyOwnerNodeID(key, entry),
@@ -139,10 +139,10 @@ func (a *app) drainComposerDraftRPCMutationsLocked(st *composerDraftsState) []co
 		if isPut {
 			op.draft = persistedToAgentsvcDraft(entry)
 		}
-		st.inFlightKeys[key]++
+		st.InFlightKeys[key]++
 		ops = append(ops, op)
 	}
-	clear(st.pendingKeys)
+	clear(st.PendingKeys)
 	return ops
 }
 
@@ -151,13 +151,13 @@ func (a *app) finishComposerDraftRPCMutation(qualifiedKey string) {
 		return
 	}
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	if n := st.inFlightKeys[qualifiedKey]; n <= 1 {
-		delete(st.inFlightKeys, qualifiedKey)
+	st.WriteMu.Lock()
+	if n := st.InFlightKeys[qualifiedKey]; n <= 1 {
+		delete(st.InFlightKeys, qualifiedKey)
 	} else {
-		st.inFlightKeys[qualifiedKey] = n - 1
+		st.InFlightKeys[qualifiedKey] = n - 1
 	}
-	st.writeMu.Unlock()
+	st.WriteMu.Unlock()
 }
 
 func (a *app) sendComposerDraftRPCMutations(ops []composerDraftRPCMutation) {
@@ -181,16 +181,16 @@ func (a *app) sendComposerDraftRPCMutations(ops []composerDraftRPCMutation) {
 
 func (a *app) drainComposerDraftRPCMutationsIfRequested() []composerDraftRPCMutation {
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	defer st.writeMu.Unlock()
-	if !st.flushRequested {
-		st.rpcRunning = false
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	if !st.FlushRequested {
+		st.RpcRunning = false
 		return nil
 	}
-	st.flushRequested = false
+	st.FlushRequested = false
 	ops := a.drainComposerDraftRPCMutationsLocked(st)
 	if len(ops) == 0 {
-		st.rpcRunning = false
+		st.RpcRunning = false
 		return nil
 	}
 	return ops
@@ -201,21 +201,21 @@ func (a *app) startComposerDraftFlushWorker() {
 		return
 	}
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	st.flushRequested = true
-	if st.rpcRunning {
-		st.writeMu.Unlock()
+	st.WriteMu.Lock()
+	st.FlushRequested = true
+	if st.RpcRunning {
+		st.WriteMu.Unlock()
 		return
 	}
 	if !a.winLifecycle.runtimeReady || a.isInlineTestGateway() {
-		st.flushRequested = false
+		st.FlushRequested = false
 		ops := a.drainComposerDraftRPCMutationsLocked(st)
-		st.writeMu.Unlock()
+		st.WriteMu.Unlock()
 		a.sendComposerDraftRPCMutations(ops)
 		return
 	}
-	st.rpcRunning = true
-	st.writeMu.Unlock()
+	st.RpcRunning = true
+	st.WriteMu.Unlock()
 	a.runAgentRPC(func() {
 		for {
 			ops := a.drainComposerDraftRPCMutationsIfRequested()
@@ -232,12 +232,12 @@ func (a *app) flushComposerDraftsAsync() {
 		return
 	}
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	if st.timer != nil {
-		st.timer.Stop()
-		st.timer = nil
+	st.WriteMu.Lock()
+	if st.Timer != nil {
+		st.Timer.Stop()
+		st.Timer = nil
 	}
-	st.writeMu.Unlock()
+	st.WriteMu.Unlock()
 	a.startComposerDraftFlushWorker()
 }
 
@@ -246,12 +246,12 @@ func (a *app) hasPendingComposerDraftMutation(key string) bool {
 		return false
 	}
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	defer st.writeMu.Unlock()
-	if _, pending := st.pendingKeys[key]; pending {
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	if _, pending := st.PendingKeys[key]; pending {
 		return true
 	}
-	return st.inFlightKeys[key] > 0
+	return st.InFlightKeys[key] > 0
 }
 
 func (a *app) isStaleComposerDraftEvent(key string, updatedAtMs int64) bool {
@@ -259,12 +259,12 @@ func (a *app) isStaleComposerDraftEvent(key string, updatedAtMs int64) bool {
 		return false
 	}
 	st := &a.agent.composerDrafts
-	st.writeMu.Lock()
-	defer st.writeMu.Unlock()
-	if localAt := st.lastLocalAtMs[key]; localAt > 0 && updatedAtMs < localAt {
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	if localAt := st.LastLocalAtMs[key]; localAt > 0 && updatedAtMs < localAt {
 		return true
 	}
-	if existing, ok := st.entries[key]; ok && existing.UpdatedAtMs > updatedAtMs {
+	if existing, ok := st.Entries[key]; ok && existing.UpdatedAtMs > updatedAtMs {
 		return true
 	}
 	return false
@@ -289,10 +289,10 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 	}
 	if ev.Action == "delete" || ev.Draft == nil {
 		st := &a.agent.composerDrafts
-		st.writeMu.Lock()
+		st.WriteMu.Lock()
 		ensureComposerDraftsLoadedLocked(st)
-		delete(st.entries, qKey)
-		st.writeMu.Unlock()
+		delete(st.Entries, qKey)
+		st.WriteMu.Unlock()
 		a.applyLiveComposerDraftToOpenPanes(qKey, agentchat.PersistedDraft{}, false)
 		return
 	}
@@ -318,7 +318,7 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry agentchat.Pers
 				applyPersistedDraftToSessionView(entry, sv)
 			} else {
 				applyPersistedDraftToSessionView(agentchat.PersistedDraft{}, sv)
-				sv.savedPane.hasSavedPaneState = false
+				sv.SavedPane.HasSavedPaneState = false
 			}
 		}
 	}

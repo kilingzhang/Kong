@@ -26,8 +26,8 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 	}
 	wideLine := strings.Repeat("segment_alpha_beta_gamma_1234567890_", 8)
 	sv := a.agent.ensureSessionView(sessID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
 	baseMs := time.Now().Add(-time.Hour).UnixMilli()
 	var items []*agentRenderItem
 	for i := range turns {
@@ -75,11 +75,11 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 			Text:      body,
 		})
 	}
-	sv.items = items
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	sv.Items = items
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	return sv, pv
@@ -158,7 +158,7 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 		}
 		tt.Frame()
 	})
-	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.items)/4, len(pv.mdLayout.turnHeights))
+	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.Items)/4, len(pv.mdLayout.turnHeights))
 	if allocs > 8000 {
 		t.Fatalf("expected steady-state scroll frame allocs <= 8000 (down from ~186000), got %.1f", allocs)
 	}
@@ -209,7 +209,7 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 				t.Fatalf("%s: mouse wheel upward should unpin from bottom (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
 			}
 			savedY := pv.scroll.Y
-			sv.contentSeq++
+			sv.ContentSeq++
 			tt.Frame()
 			if math.Abs(float64(pv.scroll.Y-savedY)) > 1 {
 				t.Fatalf("%s: contentSeq update snapped scrolled-up wheel position from %v to %v", motionName, savedY, pv.scroll.Y)
@@ -295,9 +295,9 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	sv, pv := seedLongScrollSession(t, a, sess2.ID, h.repoDir, 10)
 	// Place a wide horizontal code block inside the last turn so it's visible near bottom.
 	codeSnippet := `const wide = "` + strings.Repeat("wide_horizontal_scroll_segment_", 12) + `"`
-	lastAns := sv.items[len(sv.items)-1]
+	lastAns := sv.Items[len(sv.Items)-1]
 	lastAns.Text = "Inspect this wide snippet:\n\n```go\n" + codeSnippet + "\n```"
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
@@ -574,8 +574,8 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.status = "idle"
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
 	enBody := strings.Join([]string{
 		"1. First architectural note explains why input event loops, layout passes, and frame presentation must agree on viewport bounds across every animation tick.",
 		"2. Second detail covers markdown word-by-word reveal pacing, paragraph alignment, and line wrapping inside narrow phone screens during live translation.",
@@ -588,18 +588,18 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 		"ANCHOR_BOTTOM_LINE: Memory synchronization stays anchored after all paragraphs wrap.",
 	}, "\n\n")
 	asst := &agentRenderItem{
-		ID: "a-bi-stream", uiKey: "a-bi-stream", TurnID: "t-bi-stream",
+		ID: "a-bi-stream", UIKey: "a-bi-stream", TurnID: "t-bi-stream",
 		Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 		Text: enBody,
 	}
-	sv.items = []*agentRenderItem{
-		{ID: "u-bi-stream", uiKey: "u-bi-stream", TurnID: "t-bi-stream", Kind: "user", Completed: true, Status: "completed", Text: "Explain translation layout stability across long mobile replies."},
+	sv.Items = []*agentRenderItem{
+		{ID: "u-bi-stream", UIKey: "u-bi-stream", TurnID: "t-bi-stream", Kind: "user", Completed: true, Status: "completed", Text: "Explain translation layout stability across long mobile replies."},
 		asst,
 	}
-	for _, it := range sv.items {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.creating.pinnedBottom = true
@@ -700,20 +700,20 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	// Exceed desktop turnCol MinHeight(stageH) before streaming chunks so every wrapped line grows MaxY.
 	seedProse := strings.Repeat("Opening context exceeds the desktop active turn stage minimum height so subsequent streamed wraps grow MaxY immediately. ", 16)
 	live := &agentRenderItem{
-		ID: "a-live-stream", uiKey: "a-live-stream", TurnID: "turn-live",
+		ID: "a-live-stream", UIKey: "a-live-stream", TurnID: "turn-live",
 		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
 		Text: strings.Join([]string{seedProse, seedProse, seedProse}, "\n\n"),
 	}
-	sv.status = "running"
-	sv.activeTurnID = "turn-live"
-	sv.items = append(sv.items,
-		&agentRenderItem{ID: "u-live", uiKey: "u-live", TurnID: "turn-live", Kind: "user", Completed: true, Status: "completed", Text: "Stream a multi-line reply"},
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-live"
+	sv.Items = append(sv.Items,
+		&agentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "turn-live", Kind: "user", Completed: true, Status: "completed", Text: "Stream a multi-line reply"},
 		live,
 	)
-	for _, it := range sv.items[len(sv.items)-2:] {
-		sv.indexRenderItem(it)
+	for _, it := range sv.Items[len(sv.Items)-2:] {
+		sv.IndexRenderItem(it)
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	for range 30 {
@@ -729,7 +729,7 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	prevMaxY := pv.scroll.MaxY
 	for cIdx, ch := range chunks {
 		live.Text += ch
-		sv.contentSeq++
+		sv.ContentSeq++
 		for f := 0; f < 16; f++ {
 			if f > 0 {
 				tt.Advance(16 * time.Millisecond)
@@ -749,9 +749,9 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	}
 	live.Completed = true
 	live.Status = "completed"
-	sv.status = "idle"
-	sv.activeTurnID = ""
-	sv.contentSeq++
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.ContentSeq++
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -763,12 +763,12 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 
 func pumpRevealBurstForUnpinTest(tt *testpreview.Tester, pv *agentPaneView, sv *agentSessionView, live *agentRenderItem, line string) {
 	live.Text += line
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	if pv.scrollAnchor.streamRevealFrames == 0 {
 		// Ensure the first frame leaves buffered reveal work pending.
 		live.Text += "\n\nExtra buffered paragraph with many words to keep markdown reveal active across frames while testing input unpinning behavior."
-		sv.contentSeq++
+		sv.ContentSeq++
 		tt.Frame()
 	}
 }
@@ -798,15 +798,15 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 16)
 	live := &agentRenderItem{
-		ID: "a-unpin-stream", uiKey: "a-unpin-stream", TurnID: "turn-unpin",
+		ID: "a-unpin-stream", UIKey: "a-unpin-stream", TurnID: "turn-unpin",
 		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
 		Text: "Starting active reveal.",
 	}
-	sv.status = "running"
-	sv.activeTurnID = "turn-unpin"
-	sv.items = append(sv.items, live)
-	sv.indexRenderItem(live)
-	sv.contentSeq++
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-unpin"
+	sv.Items = append(sv.Items, live)
+	sv.IndexRenderItem(live)
+	sv.ContentSeq++
 	pv.creating.pinnedBottom = true
 	pv.scroll.Y = 1e9
 	tt.Frame()

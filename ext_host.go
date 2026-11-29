@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 
@@ -13,11 +14,11 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/locales"
 )
 
@@ -36,10 +37,10 @@ func (h *extHost) PostUIUpdate(fn func()) {
 	h.a.postHubUIUpdate(fn)
 }
 
-func (h *extHost) RunServerMain(fn func())  { h.a.runServerMain(fn) }
-func (h *extHost) InvalidateAllWindows()    { h.a.invalidateAllWindows() }
-func (h *extHost) RuntimeReady() bool       { return h.a.winLifecycle.runtimeReady }
-func (h *extHost) IsDesktopPlatform() bool  { return h.a.isDesktopPlatform() }
+func (h *extHost) RunServerMain(fn func()) { h.a.runServerMain(fn) }
+func (h *extHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
+func (h *extHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
+func (h *extHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
 func (h *extHost) UseTouchUI(c *ui.Context) bool {
 	return h.a.useTouchUI(c)
 }
@@ -61,7 +62,7 @@ func (h *extHost) SidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool)
 	return kit.SidebarChromeIconTone(h.a.material, t, p, active)
 }
 func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
-func (h *extHost) DismissCompactSidebar()            { h.a.compactNavA.compactSidebarOpen = false }
+func (h *extHost) DismissCompactSidebar()             { h.a.compactNavA.compactSidebarOpen = false }
 func (h *extHost) QueueErrorToast(title, body string) {
 	h.a.shell().QueueToast("error", title, body)
 }
@@ -143,14 +144,14 @@ func (h *extHost) UnpinChatBottom(blockID string) {
 }
 
 func (h *extHost) SessionLatestArtideckCard(sessionID string) *agentproto.ArtifactCardMeta {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil && sv.latestArtideckReview != nil {
-		return sv.latestArtideckReview.ArtifactCard
+	if sv := h.a.agent.sessions[sessionID]; sv != nil && sv.LatestArtideckReview != nil {
+		return sv.LatestArtideckReview.ArtifactCard
 	}
 	return nil
 }
 func (h *extHost) SessionHasArtideckReviews(sessionID string) bool {
 	sv := h.a.agent.sessions[sessionID]
-	return sv != nil && len(sv.artideckReviewItems) > 0
+	return sv != nil && len(sv.ArtideckReviewItems) > 0
 }
 func (h *extHost) SessionArtideckReviewCard(sessionID, kind, slug string) *agentproto.ArtifactCardMeta {
 	sv := h.a.agent.sessions[sessionID]
@@ -322,7 +323,7 @@ func translationItemSnapshot(it *agentRenderItem) translationui.ItemSnapshot {
 		return translationui.ItemSnapshot{}
 	}
 	return translationui.ItemSnapshot{
-		Key: agentItemKey(it), ID: it.ID, Kind: it.Kind, Status: it.Status,
+		Key: agentchat.ItemKey(it), ID: it.ID, Kind: it.Kind, Status: it.Status,
 		Text: it.Text, Completed: it.Completed, ExtensionOverlays: it.ExtensionOverlays,
 	}
 }
@@ -340,15 +341,15 @@ func (a *app) recordComposerTranslationSendFailure(blockID, prompt string, steer
 func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt string, steerNow bool, err error) {
 	if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 		if sv != nil {
-			sv.clearTurnError()
-			sv.contentSeq++
+			sv.ClearTurnError()
+			sv.ContentSeq++
 		}
 		a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, msg)
 		return
 	}
 	if sv != nil {
-		sv.setTurnError(a.formatAppError(err), "", "")
-		sv.contentSeq++
+		sv.SetTurnError(a.formatAppError(err), "", "")
+		sv.ContentSeq++
 	}
 }
 
@@ -464,10 +465,10 @@ type sessionOverlayTarget struct {
 
 func (t *sessionOverlayTarget) SessionID() string { return t.sessID }
 func (t *sessionOverlayTarget) FindByID(itemID string) (*map[string]*agentproto.TurnItemOverlay, bool) {
-	if target := t.sv.lookupRenderItem("", itemID); target != nil {
+	if target := t.sv.LookupRenderItem("", itemID); target != nil {
 		return &target.ExtensionOverlays, true
 	}
-	for _, it := range t.sv.items {
+	for _, it := range t.sv.Items {
 		if it != nil && it.ID == itemID {
 			return &it.ExtensionOverlays, true
 		}
@@ -475,8 +476,8 @@ func (t *sessionOverlayTarget) FindByID(itemID string) (*map[string]*agentproto.
 	return nil, false
 }
 func (t *sessionOverlayTarget) FindAndNormalizeUser(want, rawWant, orig, rawOrig string) (*map[string]*agentproto.TurnItemOverlay, bool) {
-	for i := len(t.sv.items) - 1; i >= 0; i-- {
-		it := t.sv.items[i]
+	for i := len(t.sv.Items) - 1; i >= 0; i-- {
+		it := t.sv.Items[i]
 		if it == nil || it.Kind != "user" {
 			continue
 		}
@@ -490,14 +491,14 @@ func (t *sessionOverlayTarget) FindAndNormalizeUser(want, rawWant, orig, rawOrig
 	}
 	return nil, false
 }
-func (t *sessionOverlayTarget) BumpContentSeq() { t.sv.contentSeq++ }
+func (t *sessionOverlayTarget) BumpContentSeq() { t.sv.ContentSeq++ }
 
 type translationHost struct {
 	a *app
 }
 
 func (h *translationHost) Prefs() *prefs.TranslationPluginPreferences { return &h.a.prefs.Translation }
-func (h *translationHost) PreferencesChanged()                      { h.a.preferencesChanged() }
+func (h *translationHost) PreferencesChanged()                        { h.a.preferencesChanged() }
 func (h *translationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
 	return h.a.nodeConfigFor(target)
 }
@@ -510,7 +511,7 @@ func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeCo
 func (h *translationHost) FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error)) {
 	h.a.profileSync().FetchNodeConfigAsync(target, onDone)
 }
-func (h *translationHost) RuntimeReady() bool            { return h.a.winLifecycle.runtimeReady }
+func (h *translationHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
 func (h *translationHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
 func (h *translationHost) SettingsTargetLabel(tx locales.Messages, targetID string) string {
 	return h.a.settingsTargetLabel(tx, targetID)
@@ -522,14 +523,14 @@ func (h *translationHost) TargetNodeID(sid string) string { return h.a.targetNod
 func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
 	return h.a.callNode(ctx, nodeID, method, params, out)
 }
-func (h *translationHost) NavigateSubpage(sub string)      { h.a.settings.NavigateSubpage(sub) }
-func (h *translationHost) OpenSettingsCategory(cat string) { h.a.openSettingsCategory(cat) }
-func (h *translationHost) PostHubUIUpdate(fn func())       { h.a.postHubUIUpdate(fn) }
-func (h *translationHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
-func (h *translationHost) InvalidateSettingsViews()        { h.a.invalidateSettingsViews() }
+func (h *translationHost) NavigateSubpage(sub string)        { h.a.settings.NavigateSubpage(sub) }
+func (h *translationHost) OpenSettingsCategory(cat string)   { h.a.openSettingsCategory(cat) }
+func (h *translationHost) PostHubUIUpdate(fn func())         { h.a.postHubUIUpdate(fn) }
+func (h *translationHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
+func (h *translationHost) InvalidateSettingsViews()          { h.a.invalidateSettingsViews() }
 func (h *translationHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
-func (h *translationHost) Messages() locales.Messages      { return h.a.msg() }
-func (h *translationHost) IsDesktopPlatform() bool         { return h.a.isDesktopPlatform() }
+func (h *translationHost) Messages() locales.Messages        { return h.a.msg() }
+func (h *translationHost) IsDesktopPlatform() bool           { return h.a.isDesktopPlatform() }
 func (h *translationHost) CompactDockedComposer() bool {
 	return h.a.viewport.DockedComposer && h.a.viewport.IsCompact()
 }
@@ -564,7 +565,7 @@ func (h *translationHost) ItemTextForTranslation(sessionID, itemID string) strin
 	if sv == nil {
 		return ""
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.ID == itemID {
 			return h.a.itemTextForTranslation(sessionID, sv, it)
 		}
@@ -576,13 +577,13 @@ func (h *translationHost) ApplyDirectItemOverlay(sessionID, itemID string, ov *a
 	if sv == nil || ov == nil {
 		return
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.ID == itemID {
 			if it.ExtensionOverlays == nil {
 				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}
 			it.ExtensionOverlays[translationui.PluginID] = ov.Clone()
-			sv.contentSeq++
+			sv.ContentSeq++
 			h.a.invalidateAllWindows()
 			return
 		}
@@ -593,13 +594,13 @@ func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
 	if sv == nil {
 		return
 	}
-	for _, it := range sv.items {
+	for _, it := range sv.Items {
 		if it != nil && it.ID == itemID && it.ExtensionOverlays != nil {
 			delete(it.ExtensionOverlays, translationui.PluginID)
 			if len(it.ExtensionOverlays) == 0 {
 				it.ExtensionOverlays = nil
 			}
-			sv.contentSeq++
+			sv.ContentSeq++
 			h.a.scheduleClientCacheSaveSession(sessionID)
 			h.a.invalidateAllWindows()
 			return
@@ -611,8 +612,8 @@ func (h *translationHost) UserOriginalPromptInSession(sessionID, sent string) st
 	if sv == nil {
 		return ""
 	}
-	for i := len(sv.items) - 1; i >= 0; i-- {
-		it := sv.items[i]
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
 		if it != nil && it.Kind == "user" && strings.TrimSpace(it.Text) == sent {
 			if orig := translationui.UserOriginalPromptForItem(translationItemSnapshot(it)); orig != "" {
 				return orig

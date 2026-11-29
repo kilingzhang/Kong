@@ -83,7 +83,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// 3. While streaming and pinned at bottom (no queued turns / subagents / pending ops),
 	// the composer shows the single Stop button and no redundant floating "Streaming | Stop"
 	// pill overlaps the bottom of the transcript.
-	sv.status = "running"
+	sv.Status = "running"
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
 			a.agent.index.Sessions[i].Status = "running"
@@ -123,7 +123,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 
 	// 5. With queued turns while pinned at bottom, the composer's own queue deck
 	// already shows the queued turns, so no duplicate floating "1 条排队" pill appears.
-	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "q1", Prompt: "follow up"}}
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "q1", Prompt: "follow up"}}
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	qLabel := tx.MobileFloatingQueuedCount("1")
 	if _, ok := tt.AccessByRole(ui.RoleButton, qLabel); ok {
@@ -133,7 +133,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 
 	// 6. Active subagent count + scrolled-up Jump-to-Latest renders two distinct
 	// rounded glass capsules in both Light and Dark themes.
-	sv.schedUI.queuedTurns = nil
+	sv.Sched.QueuedTurns = nil
 	a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{
 		ID:      "sub-1",
 		Status:  "running",

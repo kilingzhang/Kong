@@ -24,7 +24,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	pvInit.attachments = []string{"/tmp/demo/plan.go"}
 	a.agentSubmitPrompt(blk.ID, "Offline queued prompt 1", false)
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.status = "running"
+	sv.Status = "running"
 	a.agentSubmitOrSteerMode(blk.ID, "Offline queued prompt 2", false)
 
 	entries := a.outbox().EntriesForSession(sess.ID)
@@ -124,11 +124,11 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 		}
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.items = nil
-	sv.status = "idle"
-	sv.turnError = ""
-	sv.hydration.retryNotice = ""
-	sv.truncated = false
+	sv.Items = nil
+	sv.Status = "idle"
+	sv.TurnError = ""
+	sv.Hydration.RetryNotice = ""
+	sv.Truncated = false
 
 	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能", false)
 	if got := len(a.outbox().EntriesForSession(sess.ID)); got != 1 {

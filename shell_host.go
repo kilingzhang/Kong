@@ -70,34 +70,38 @@ type shellHost struct {
 	a *app
 }
 
-func (h *shellHost) Prefs() *prefs.Preferences                  { return &h.a.prefs }
-func (h *shellHost) Messages(c *ui.Context) locales.Messages    { return h.a.tx(c) }
-func (h *shellHost) EffectiveLocale(c *ui.Context) string       { return h.a.effectiveLocale(c) }
-func (h *shellHost) IsDesktopPlatform() bool                  { return h.a.isDesktopPlatform() }
-func (h *shellHost) UseTouchUI(c *ui.Context) bool              { return h.a.useTouchUI(c) }
-func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 { return h.a.touchControlSize(c, b) }
-func (h *shellHost) TouchHapticLight(c *ui.Context)             { h.a.touchHapticLight(c) }
-func (h *shellHost) TouchHapticMedium(c *ui.Context)            { h.a.touchHapticMedium(c) }
-func (h *shellHost) TouchHapticSelection(c *ui.Context)         { h.a.touchHapticSelection(c) }
-func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation  { return h.a.gestureNavAnim(c) }
+func (h *shellHost) Prefs() *prefs.Preferences               { return &h.a.prefs }
+func (h *shellHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *shellHost) EffectiveLocale(c *ui.Context) string    { return h.a.effectiveLocale(c) }
+func (h *shellHost) IsDesktopPlatform() bool                 { return h.a.isDesktopPlatform() }
+func (h *shellHost) UseTouchUI(c *ui.Context) bool           { return h.a.useTouchUI(c) }
+func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 {
+	return h.a.touchControlSize(c, b)
+}
+func (h *shellHost) TouchHapticLight(c *ui.Context)              { h.a.touchHapticLight(c) }
+func (h *shellHost) TouchHapticMedium(c *ui.Context)             { h.a.touchHapticMedium(c) }
+func (h *shellHost) TouchHapticSelection(c *ui.Context)          { h.a.touchHapticSelection(c) }
+func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation   { return h.a.gestureNavAnim(c) }
 func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation { return h.a.gestureSheetAnim(c) }
-func (h *shellHost) Viewport() kit.ViewportProfile              { return h.a.viewport }
+func (h *shellHost) Viewport() kit.ViewportProfile               { return h.a.viewport }
 func (h *shellHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	return h.a.updateViewportProfile(c)
 }
-func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 { return h.a.effectiveSidebarWidth(winW) }
+func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 {
+	return h.a.effectiveSidebarWidth(winW)
+}
 
-func (h *shellHost) MaterialPtr() *int                   { return &h.a.material }
-func (h *shellHost) MotionPtr() *int                     { return &h.a.motion }
-func (h *shellHost) MotionSegPtr() *int                  { return &h.a.motionSeg }
-func (h *shellHost) MotionDisabled(c *ui.Context) bool   { return h.a.agentMotionDisabled(c) }
+func (h *shellHost) MaterialPtr() *int                      { return &h.a.material }
+func (h *shellHost) MotionPtr() *int                        { return &h.a.motion }
+func (h *shellHost) MotionSegPtr() *int                     { return &h.a.motionSeg }
+func (h *shellHost) MotionDisabled(c *ui.Context) bool      { return h.a.agentMotionDisabled(c) }
 func (h *shellHost) IsMainSurfaceHidden(c *ui.Context) bool { return h.a.isMainSurfaceHidden(c) }
-func (h *shellHost) IsBackgrounded() bool                { return h.a.backgrounded }
-func (h *shellHost) MainWindowFullScreen() bool          { return h.a.winLifecycle.fullScreen }
-func (h *shellHost) IsCanary() bool                      { return h.a.subsystems.launchOpts.Canary }
-func (h *shellHost) RuntimeReady() bool                  { return h.a.winLifecycle.runtimeReady }
-func (h *shellHost) PersistSettings() bool               { return h.a.persistSettings }
-func (h *shellHost) DefaultTitleBarHeight() float32      { return defaultTitleBarHeight }
+func (h *shellHost) IsBackgrounded() bool                   { return h.a.backgrounded }
+func (h *shellHost) MainWindowFullScreen() bool             { return h.a.winLifecycle.fullScreen }
+func (h *shellHost) IsCanary() bool                         { return h.a.subsystems.launchOpts.Canary }
+func (h *shellHost) RuntimeReady() bool                     { return h.a.winLifecycle.runtimeReady }
+func (h *shellHost) PersistSettings() bool                  { return h.a.persistSettings }
+func (h *shellHost) DefaultTitleBarHeight() float32         { return defaultTitleBarHeight }
 
 func (h *shellHost) ToggleMainWindowFullScreen() {
 	if h.a.win != nil && !h.a.win.IsDestroyed() {
@@ -110,11 +114,11 @@ func (h *shellHost) ToggleMainWindowFullScreen() {
 	h.a.refreshMain()
 }
 
-func (h *shellHost) PreferencesChanged()     { h.a.preferencesChanged() }
-func (h *shellHost) SetLanguage(lang string) { h.a.setLanguage(lang) }
-func (h *shellHost) RefreshMain()            { h.a.refreshMain() }
-func (h *shellHost) OpenMainWindow()         { h.a.openMainWindow() }
-func (h *shellHost) CloseQuickPalette()      { h.a.sidebarUI().CloseQuickPalette() }
+func (h *shellHost) PreferencesChanged()           { h.a.preferencesChanged() }
+func (h *shellHost) SetLanguage(lang string)       { h.a.setLanguage(lang) }
+func (h *shellHost) RefreshMain()                  { h.a.refreshMain() }
+func (h *shellHost) OpenMainWindow()               { h.a.openMainWindow() }
+func (h *shellHost) CloseQuickPalette()            { h.a.sidebarUI().CloseQuickPalette() }
 func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
 func (h *shellHost) BindActivePaneToSession(sessionID string) {
 	h.a.bindActivePaneToSession(sessionID)
@@ -151,12 +155,16 @@ func (h *shellHost) RenderAppearanceChoice(c *ui.Context, spec shellui.Appearanc
 func (h *shellHost) ThemePaletteNoPreview(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePaletteWithPreview(dark, base, false)
 }
-func (h *shellHost) ReinstallApplicationMenu()         { mygo.App.SetMenu(h.a.applicationMenu()) }
-func (h *shellHost) ClearAppIconErrors()               { h.a.clearSettingsError(errCreateTrayIcon, errSetTrayIcon, errSetDockIcon) }
-func (h *shellHost) SetAppIconError(kind string, e error) { h.a.setSettingsError(settingsErrKind(kind), e) }
-func (h *shellHost) SparkIcon() kit.IconRef            { return agentSparkIcon }
-func (h *shellHost) FolderIcon() kit.IconRef             { return agentFolderIcon }
-func (h *shellHost) ForwardIcon() kit.IconRef            { return navForwardIcon }
+func (h *shellHost) ReinstallApplicationMenu() { mygo.App.SetMenu(h.a.applicationMenu()) }
+func (h *shellHost) ClearAppIconErrors() {
+	h.a.clearSettingsError(errCreateTrayIcon, errSetTrayIcon, errSetDockIcon)
+}
+func (h *shellHost) SetAppIconError(kind string, e error) {
+	h.a.setSettingsError(settingsErrKind(kind), e)
+}
+func (h *shellHost) SparkIcon() kit.IconRef   { return agentSparkIcon }
+func (h *shellHost) FolderIcon() kit.IconRef  { return agentFolderIcon }
+func (h *shellHost) ForwardIcon() kit.IconRef { return navForwardIcon }
 
 func (h *shellHost) BootstrapOnboardingDismissed() (bool, bool) {
 	h.a.gw.mu.RLock()
@@ -253,10 +261,14 @@ func (h *shellHost) MobileReadyStatus() shellui.MobileReadySnapshot {
 	return shellui.MobileReadySnapshot{ConnectedCount: connectedCount}
 }
 
-func (h *shellHost) OpenMobileQRScanner()                    { h.a.openMobileQRScanner() }
-func (h *shellHost) PairRemoteHostFromClipboard(text string) { h.a.subsystems.devices.PairRemoteHostFromInput(text) }
-func (h *shellHost) OpenAddRemoteHostModal()                 { h.a.subsystems.devices.OpenAddRemoteHostModal() }
-func (h *shellHost) OpenProjectPicker(targetBlockID string)  { h.a.agentOpenProjectPicker(targetBlockID) }
+func (h *shellHost) OpenMobileQRScanner() { h.a.openMobileQRScanner() }
+func (h *shellHost) PairRemoteHostFromClipboard(text string) {
+	h.a.subsystems.devices.PairRemoteHostFromInput(text)
+}
+func (h *shellHost) OpenAddRemoteHostModal() { h.a.subsystems.devices.OpenAddRemoteHostModal() }
+func (h *shellHost) OpenProjectPicker(targetBlockID string) {
+	h.a.agentOpenProjectPicker(targetBlockID)
+}
 
 func (h *shellHost) primaryOnboardingBlockID() string {
 	if wl := h.a.ensureLayout(); wl != nil {
@@ -293,8 +305,8 @@ func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
 			runningCount++
 		}
 		pc := sess.PendingCount
-		if sv := h.a.agent.sessions[sess.ID]; sv != nil && len(sv.pendingRequests) > pc {
-			pc = len(sv.pendingRequests)
+		if sv := h.a.agent.sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > pc {
+			pc = len(sv.PendingRequests)
 		}
 		if pc > 0 {
 			pendingTotal += pc
@@ -341,14 +353,14 @@ func (h *shellHost) UnhideForSettings() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()
 }
-func (h *shellHost) OpenSettings()                     { h.a.openSettings() }
-func (h *shellHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
-func (h *shellHost) RunOnMain(fn func())               { h.a.agentRunOnMain(fn) }
-func (h *shellHost) RunHubUIUpdate(fn func())          { h.a.runHubUIUpdate(fn) }
-func (h *shellHost) PaperclipIcon() kit.IconRef        { return agentPaperclipIcon }
-func (h *shellHost) DefaultAppVersion() string { return kongproto.Version }
-func (h *shellHost) CoreBuildID() string       { return CoreBuildID }
-func (h *shellHost) CurrentLocale() string     { return h.a.currentLocale() }
+func (h *shellHost) OpenSettings()              { h.a.openSettings() }
+func (h *shellHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
+func (h *shellHost) RunOnMain(fn func())        { h.a.agentRunOnMain(fn) }
+func (h *shellHost) RunHubUIUpdate(fn func())   { h.a.runHubUIUpdate(fn) }
+func (h *shellHost) PaperclipIcon() kit.IconRef { return agentPaperclipIcon }
+func (h *shellHost) DefaultAppVersion() string  { return kongproto.Version }
+func (h *shellHost) CoreBuildID() string        { return CoreBuildID }
+func (h *shellHost) CurrentLocale() string      { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)
 }
@@ -454,13 +466,13 @@ func (h *shellHost) RenderEnv() shellui.RenderEnvSnapshot {
 	}
 }
 
-func (h *shellHost) ServerStateDir() string                 { return h.a.server.cfg.StateDir }
+func (h *shellHost) ServerStateDir() string                  { return h.a.server.cfg.StateDir }
 func (h *shellHost) RecoverAfterUIUpdateDrop(dropped uint64) { h.a.recoverAfterUIUpdateDrop(dropped) }
 func (h *shellHost) ShowDevicesSettings()                    { h.a.showDevicesSettings() }
-func (h *shellHost) CreateServerPairing()           { h.a.subsystems.devices.CreateServerPairing() }
-func (h *shellHost) ConnectServerAsync()            { h.a.connectServerAsync() }
-func (h *shellHost) ConfirmStopServer()             { h.a.confirmStopServer() }
-func (h *shellHost) ConfirmRestartServer()          { h.a.confirmRestartServer() }
+func (h *shellHost) CreateServerPairing()                    { h.a.subsystems.devices.CreateServerPairing() }
+func (h *shellHost) ConnectServerAsync()                     { h.a.connectServerAsync() }
+func (h *shellHost) ConfirmStopServer()                      { h.a.confirmStopServer() }
+func (h *shellHost) ConfirmRestartServer()                   { h.a.confirmRestartServer() }
 func (h *shellHost) ServerUpdateSnapshot() shellui.ServerUpdateSnapshot {
 	s := &h.a.server
 	return shellui.ServerUpdateSnapshot{
@@ -615,7 +627,7 @@ func (a *app) hasActiveAgentTurn() bool {
 		if sid, _ := splitServerEntityID(id); sid != localServerID {
 			continue
 		}
-		if sv != nil && (sv.status == "running" || sv.activeTurnID != "" || sv.isCompacting()) {
+		if sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "" || sv.IsCompacting()) {
 			return true
 		}
 	}
@@ -663,8 +675,8 @@ func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
 func (h *mobileRuntimeHost) RecordDiag(category, event string, fields map[string]any) {
 	h.a.shell().RecordDiag(category, event, fields)
 }
-func (h *mobileRuntimeHost) RunUI(fn func())         { h.a.runHubUIUpdate(fn) }
-func (h *mobileRuntimeHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
+func (h *mobileRuntimeHost) RunUI(fn func())       { h.a.runHubUIUpdate(fn) }
+func (h *mobileRuntimeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *mobileRuntimeHost) MarkVisibleActiveSessionRead() {
 	h.a.markVisibleActiveSessionRead()
 }
@@ -752,8 +764,8 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 		}
 		sv := h.a.agent.sessions[sess.ID]
 		pendingApprovals, pendingInputs := 0, 0
-		if sv != nil && len(sv.pendingRequests) > 0 {
-			for _, req := range sv.pendingRequests {
+		if sv != nil && len(sv.PendingRequests) > 0 {
+			for _, req := range sv.PendingRequests {
 				if req.Kind == "user_input" || req.Kind == "ask_user" {
 					pendingInputs++
 				} else {
@@ -764,8 +776,8 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 			pendingApprovals = cnt
 		}
 		effStatus := sess.Status
-		if sv != nil && (sv.status == "running" || (effStatus != "running" && sv.status == "error")) {
-			effStatus = sv.status
+		if sv != nil && (sv.Status == "running" || (effStatus != "running" && sv.Status == "error")) {
+			effStatus = sv.Status
 		}
 		var turnStartedAtMs int64
 		if sess.TurnStartedAt != nil {

@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	agentForkIcon = kit.AgentForkIcon
+	agentForkIcon     = kit.AgentForkIcon
 	agentRollbackIcon = kit.IconRef{
 		Symbol: "arrow.uturn.backward",
 		Weight: sfsymbols.Medium,
@@ -26,7 +26,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentGoalIcon = kit.AgentGoalIcon
+	agentGoalIcon   = kit.AgentGoalIcon
 	agentReviewIcon = kit.IconRef{
 		Symbol: "checkmark.rectangle.stack",
 		Weight: sfsymbols.Medium,
@@ -182,7 +182,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 				return
 			}
 			if err != nil {
-				a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
+				a.agent.ensureSessionView(sessionID).SetTurnError(err.Error(), "", "")
 				a.showAgentActionFailure(sessionID, err.Error())
 				if !a.agentSessionVisible(sessionID) {
 					a.shell().QueueErrorToast(err)
@@ -197,15 +197,15 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 
 func (a *app) agentPrepareRehydrateReset(sessionID string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.items = nil
-	sv.itemByID = nil
-	sv.itemByTurnAndID = nil
-	sv.olderPull.turnOmitted = nil
-	sv.disclosures.answeredUserInputs = nil
-	sv.turnDiff = ""
+	sv.Items = nil
+	sv.ItemByID = nil
+	sv.ItemByTurnAndID = nil
+	sv.OlderPull.TurnOmitted = nil
+	sv.Disclosures.AnsweredUserInputs = nil
+	sv.TurnDiff = ""
 	a.explorer().SyncTurnDiffPreviewPanes(sessionID, "")
-	sv.promptSuggestion = nil
-	sv.latestTurnID = ""
+	sv.PromptSuggestion = nil
+	sv.LatestTurnID = ""
 }
 
 func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
@@ -227,7 +227,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 		a.invalidateAllWindows()
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.rewindInFlight++
+	sv.RewindInFlight++
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
@@ -239,14 +239,14 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 		}, &hyd)
 		a.runOnCodexBinaryMain(func() {
 			a.finishAgentPendingOp(opKey)
-			if sv := a.agent.ensureSessionView(sessionID); sv.rewindInFlight > 0 {
-				sv.rewindInFlight--
+			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
+				sv.RewindInFlight--
 			}
 			if a.serverGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
-				a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
+				a.agent.ensureSessionView(sessionID).SetTurnError(err.Error(), "", "")
 				a.invalidateAllWindows()
 				return
 			}
@@ -275,7 +275,7 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 	}
 	sid, _ := splitServerEntityID(sessionID)
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.rewindInFlight++
+	sv.RewindInFlight++
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
@@ -286,15 +286,15 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 			"before_turn_id": cleanTurn,
 		}, &hyd)
 		a.runOnCodexBinaryMain(func() {
-			if sv := a.agent.ensureSessionView(sessionID); sv.rewindInFlight > 0 {
-				sv.rewindInFlight--
+			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
+				sv.RewindInFlight--
 			}
 			if a.serverGenFor(sid) != gen {
 				done(nil)
 				return
 			}
 			if err != nil {
-				a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
+				a.agent.ensureSessionView(sessionID).SetTurnError(err.Error(), "", "")
 				a.showAgentActionFailure(sessionID, err.Error())
 				a.invalidateAllWindows()
 				done(err)
@@ -651,7 +651,7 @@ func (a *app) agentStartReview(sessionID string, opts agentproto.ReviewStartOpti
 		}
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	sv.clearTurnError()
+	sv.ClearTurnError()
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentReviewOpTimeout)
@@ -659,7 +659,7 @@ func (a *app) agentStartReview(sessionID string, opts agentproto.ReviewStartOpti
 		_, err := a.callAgentRPC(ctx, sid, "agent.review.start", opts, nil)
 		a.agentRunOnMain(func() {
 			if a.serverGenFor(sid) == gen && err != nil {
-				sv.setTurnError(err.Error(), "", "")
+				sv.SetTurnError(err.Error(), "", "")
 				a.showAgentActionFailure(sessionID, err.Error())
 				a.invalidateAllWindows()
 				done(err)
@@ -672,13 +672,13 @@ func (a *app) agentStartReview(sessionID string, opts agentproto.ReviewStartOpti
 
 func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages) {
 	sv := a.agent.sessions[sessionID]
-	if sv == nil || strings.TrimSpace(sv.turnDiff) == "" {
+	if sv == nil || strings.TrimSpace(sv.TurnDiff) == "" {
 		return
 	}
 	projectRoot := a.agentBlockProjectRoot(blockID, sessionID)
 	a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, kit.FilePreviewTarget{
 		Path:              tx.AgentTurnDiffTitle(),
-		Diff:              sv.turnDiff,
+		Diff:              sv.TurnDiff,
 		DiffKind:          "update",
 		PreferDiff:        true,
 		TurnDiffSessionID: sessionID,
@@ -691,13 +691,13 @@ func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Mes
 func (a *app) agentDismissAgentWarning(sessionID, message string) {
 	if sv := a.agent.sessions[sessionID]; sv != nil {
 		key := agentproto.SessionWarningKey(message)
-		kept := make([]string, 0, len(sv.warnings))
-		for _, existing := range sv.warnings {
+		kept := make([]string, 0, len(sv.Warnings))
+		for _, existing := range sv.Warnings {
 			if agentproto.SessionWarningKey(existing) != key {
 				kept = append(kept, existing)
 			}
 		}
-		sv.warnings = kept
+		sv.Warnings = kept
 		a.invalidateAllWindows()
 	}
 	sid, _ := splitServerEntityID(sessionID)
@@ -735,20 +735,20 @@ func (a *app) agentCompactSession(sessionID string) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
-	if sv.isCompacting() {
+	if sv.IsCompacting() {
 		return
 	}
 	noteAgentClientCompactionRequested(sv)
-	sv.compacting = true
-	sv.clearTurnError()
+	sv.Compacting = true
+	sv.ClearTurnError()
 	a.invalidateAllWindows()
 
 	finish := func(err error) {
 		if err != nil {
-			sv.compacting = false
-			sv.preCompactTokens = 0
-			sv.setTurnError(err.Error(), "", "")
-			sv.contentSeq++
+			sv.Compacting = false
+			sv.PreCompactTokens = 0
+			sv.SetTurnError(err.Error(), "", "")
+			sv.ContentSeq++
 			a.showAgentActionFailure(sessionID, err.Error())
 		}
 		a.invalidateAllWindows()

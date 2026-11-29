@@ -410,9 +410,9 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 				// Route /rollback through the same confirmation dialog as the turn Revert button.
 				if sv := a.agent.sessions[blk.SessionID]; sv != nil {
 					var lastUser *agentRenderItem
-					for i := len(sv.items) - 1; i >= 0; i-- {
-						if sv.items[i] != nil && sv.items[i].Kind == "user" {
-							lastUser = sv.items[i]
+					for i := len(sv.Items) - 1; i >= 0; i-- {
+						if sv.Items[i] != nil && sv.Items[i].Kind == "user" {
+							lastUser = sv.Items[i]
 							break
 						}
 					}

@@ -674,8 +674,8 @@ func (h *companionHost) LocalServerID() string { return localServerID }
 func (h *companionHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
-func (h *companionHost) ServerGenFor(serverID string) uint64     { return h.a.serverGenFor(serverID) }
-func (h *companionHost) EnsureServerReadyForAction(sid string)   { h.a.ensureServerReadyForAction(sid) }
+func (h *companionHost) ServerGenFor(serverID string) uint64   { return h.a.serverGenFor(serverID) }
+func (h *companionHost) EnsureServerReadyForAction(sid string) { h.a.ensureServerReadyForAction(sid) }
 func (h *companionHost) CallAgentRPC(ctx context.Context, serverID, method string, params, out any) error {
 	_, err := h.a.callAgentRPC(ctx, serverID, method, params, out)
 	return err
@@ -697,12 +697,12 @@ func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.Sessio
 		return companionui.SessionStatusSnapshot{}
 	}
 	return companionui.SessionStatusSnapshot{
-		Status:                  sv.status,
-		ActiveTurnID:            sv.activeTurnID,
-		SideChatCompletedTurnID: sv.sideChatCompletedTurnID,
-		HasItems:                len(sv.items) > 0,
-		QueuedTurnCount:         len(sv.schedUI.queuedTurns),
-		PendingRequests:         sv.pendingRequests,
+		Status:                  sv.Status,
+		ActiveTurnID:            sv.ActiveTurnID,
+		SideChatCompletedTurnID: sv.SideChatCompletedTurnID,
+		HasItems:                len(sv.Items) > 0,
+		QueuedTurnCount:         len(sv.Sched.QueuedTurns),
+		PendingRequests:         sv.PendingRequests,
 	}
 }
 func (h *companionHost) DeleteSession(sessionID string) { h.a.agentDeleteSession(sessionID) }
@@ -902,7 +902,7 @@ func (h *companionHost) RightPanelOwningSubBlock(subBlockID string) string {
 func (h *companionHost) FocusPaneComposer(blockID string) {
 	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()
 }
-func (h *companionHost) RecordWorkspaceNav()  { h.a.recordWorkspaceNav() }
+func (h *companionHost) RecordWorkspaceNav()   { h.a.recordWorkspaceNav() }
 func (h *companionHost) SyncAgentAttachments() { h.a.syncAgentAttachments() }
 func (h *companionHost) SideChatDeleteConfirm() *companionui.SideChatDeleteConfirm {
 	return &h.a.agent.mediaModals.sideChatDeleteConfirm

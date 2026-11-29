@@ -35,11 +35,11 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy target."},
 	}
-	sv.pendingRequests = []agentproto.PendingRequest{{
+	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-ask-preview",
 		SessionID: sess.ID,
 		TurnID:    "t1",
@@ -63,7 +63,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 			},
 		},
 	}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
@@ -72,14 +72,14 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 	pv.reqDeck.reqQuestionIdx = 1
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-secret.png", tt)
 
-	sv.pendingRequests = nil
-	sv.disclosures.answeredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
+	sv.PendingRequests = nil
+	sv.Disclosures.AnsweredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
 		Questions: []agentproto.PendingQuestion{
 			{ID: "q1", Question: "Select environment"},
 			{ID: "q2", Question: "Provide signing secret", IsSecret: true},
@@ -91,13 +91,13 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 		TurnID: "t1",
 		At:     time.Now(),
 	}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-answered.png", tt)
 
-	sv.items = append(sv.items,
+	sv.Items = append(sv.Items,
 		&agentRenderItem{
 			ID: "th-ask-timeline", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed",
 			DurationMs: 1200, ThoughtText: "Preparing deployment targets.",
@@ -107,15 +107,15 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 			Text: "Deployment target updated to **Staging** with your secret stored.",
 		},
 	)
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-timeline.png", tt)
 
-	sv.items = sv.items[:1]
-	sv.disclosures.answeredUserInputs = nil
-	sv.pendingRequests = []agentproto.PendingRequest{{
+	sv.Items = sv.Items[:1]
+	sv.Disclosures.AnsweredUserInputs = nil
+	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-ask-multi",
 		SessionID: sess.ID,
 		TurnID:    "t1",
@@ -140,26 +140,26 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	pv.reqDeck.reqQuestionIdx = 0
 	pv.reqDeck.reqMultiSelect = nil
 	pv.reqDeck.reqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-multi.png", tt)
 
-	sv.pendingRequests = nil
-	sv.items = append(sv.items, &agentRenderItem{
+	sv.PendingRequests = nil
+	sv.Items = append(sv.Items, &agentRenderItem{
 		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 		Text: "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan and the owner list.\n\nThird paragraph with the exact verification commands and the expected output.\n\nFourth paragraph with the monitoring dashboard links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold until expanded.",
 	})
-	sv.disclosures.expandedUserMsgs = nil
-	sv.contentSeq++
+	sv.Disclosures.ExpandedUserMsgs = nil
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	writeRender(t, dir, "ag-user-clamp.png", tt)
 
-	sv.disclosures.expandedUserMsgs = map[string]bool{"u2": true}
-	sv.contentSeq++
+	sv.Disclosures.ExpandedUserMsgs = map[string]bool{"u2": true}
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
@@ -190,8 +190,8 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check the deploy."},
 		{
 			ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
@@ -199,7 +199,7 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 			ThoughtText: "Inspecting the deployment configuration and the migration order.",
 		},
 	}
-	sv.contentSeq++
+	sv.ContentSeq++
 	tt.Frame()
 	wroteRoll := false
 	for i := 0; i < 24 && !wroteRoll; i++ {
@@ -214,9 +214,9 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 	tt.Frame()
 	writeRender(t, dir, "ag-label-roll-late.png", tt)
 
-	sv.items[1].Completed = true
-	sv.items[1].Status = "completed"
-	sv.contentSeq++
+	sv.Items[1].Completed = true
+	sv.Items[1].Status = "completed"
+	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()

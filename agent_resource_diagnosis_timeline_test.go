@@ -67,7 +67,7 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 		}
 	}
 	sv := a.agent.sessions[sess.ID]
-	raw := sv.lookupRenderItem("diagnosis", "diagnostic-answer")
+	raw := sv.LookupRenderItem("diagnosis", "diagnostic-answer")
 	if raw.Text != rawAnswer {
 		t.Fatalf("hydrated history was modified: %+v", raw)
 	}
@@ -88,7 +88,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	sv := a.agent.ensureSessionView(sessionID)
 	diagnosticEN := &agentRenderItem{ID: "diag-en", TurnID: "diagnosis", Kind: "assistant", Text: enBody, Completed: true}
 	ordinary := &agentRenderItem{ID: "ordinary", TurnID: "human-turn", Kind: "assistant", Text: enBody, Completed: true}
-	sv.items = []*agentRenderItem{diagnosticEN, ordinary}
+	sv.Items = []*agentRenderItem{diagnosticEN, ordinary}
 
 	// Linked English diagnostic answer strips the machine verdict line before translation.
 	if got := a.itemTextForTranslation(sessionID, sv, diagnosticEN); got != enFindings {
@@ -101,7 +101,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 
 	// Linked Chinese diagnostic answer strips the verdict line and naturally needs no en->zh translation.
 	diagnosticZH := &agentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
-	sv.items = []*agentRenderItem{diagnosticZH}
+	sv.Items = []*agentRenderItem{diagnosticZH}
 	a.observeCompletedTurnItemForTranslation(sessionID, agentproto.EngineCodex, sv, diagnosticZH)
 	if len(a.translation().InFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
 		t.Fatal("Chinese diagnostic reply should not trigger en->zh translation or mutate stored text")
@@ -120,9 +120,9 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 		t.Helper()
 		for _, turn := range sv.cachedDisplayTurnsFor("diagnosis", nil) {
 			for _, seg := range turn {
-				if seg.answerItem != nil && seg.answerItem.ID == "answer" {
-					if seg.answerItem.Text != want {
-						t.Fatalf("projected answer = %q, want %q", seg.answerItem.Text, want)
+				if seg.AnswerItem != nil && seg.AnswerItem.ID == "answer" {
+					if seg.AnswerItem.Text != want {
+						t.Fatalf("projected answer = %q, want %q", seg.AnswerItem.Text, want)
 					}
 					return
 				}
@@ -138,10 +138,10 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "item_completed", Phase: "final_answer", Text: rawAnswer,
 		Item: &agentproto.TurnItem{Kind: "assistant", Status: "completed"}})
 	assertAnswer(findings)
-	if got := sv.lookupRenderItem("diagnosis", "answer").Text; got != rawAnswer {
+	if got := sv.LookupRenderItem("diagnosis", "answer").Text; got != rawAnswer {
 		t.Fatalf("streamed history was modified: %q", got)
 	}
-	if got := sv.lookupRenderItem("diagnosis", "request").Text; got != prompt || !isInternalSchedulerHandoffPrompt(got) {
+	if got := sv.LookupRenderItem("diagnosis", "request").Text; got != prompt || !isInternalSchedulerHandoffPrompt(got) {
 		t.Fatalf("prompt lost from history or visible as a human message: %q", got)
 	}
 }

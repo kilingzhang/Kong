@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/daemonctl"
 	"kong/internal/redact"
 	"kong/internal/ui/kit"
@@ -311,8 +312,8 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	diagBugSess.SetActiveNativeThreadID("019a8888-1111-2222-3333-444455556666")
 	a.agent.index.Sessions = []agentproto.Session{diagBugSess}
 	sv := a.agent.ensureSessionView("sess-render-bug-1")
-	sv.hydration.hydrated = true
-	sv.items = []*agentRenderItem{
+	sv.Hydration.Hydrated = true
+	sv.Items = []*agentRenderItem{
 		{ID: "it-1", Kind: "user", Text: "TOP_SECRET_USER_PROMPT_999"},
 		{ID: "it-2", Kind: "command", Command: "cat secret.env", Output: "SECRET_TOKEN_XYZ_987"},
 		{ID: "it-3", Kind: "assistant", Text: "Here is your secret"},
@@ -406,7 +407,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	// Verify sessions.sanitized.json has both session_id, thread_id, copy_id, and item_kind_counts.
 	var sessDoc struct {
-		Count    int                  `json:"count"`
+		Count    int                                `json:"count"`
 		Sessions []shellui.DiagnosticSessionSummary `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(files["sessions.sanitized.json"]), &sessDoc); err != nil {
@@ -891,8 +892,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	tt.Frame()
 
 	sv := a.agent.ensureSessionView("sess-reconn-test")
-	if sv.turnError != "" {
-		t.Fatalf("expected transient WillRetry error NOT to populate sv.turnError, got %q", sv.turnError)
+	if sv.TurnError != "" {
+		t.Fatalf("expected transient WillRetry error NOT to populate sv.TurnError, got %q", sv.TurnError)
 	}
 	if !tt.HasText("Connection interrupted, reconnecting (3/5)…") {
 		t.Fatalf("expected localized EN reconnect banner, texts=%v", tt.Texts())
@@ -923,8 +924,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Delta:     "Recovered answer after retry.",
 	})
 	tt.Frame()
-	if tt.HasText("连接中断，正在自动重连（3/5）…") || sv.hydration.retryNotice != "" {
-		t.Fatalf("expected reconnect banner cleared once streaming delta arrives, retryNotice=%q", sv.hydration.retryNotice)
+	if tt.HasText("连接中断，正在自动重连（3/5）…") || sv.Hydration.RetryNotice != "" {
+		t.Fatalf("expected reconnect banner cleared once streaming delta arrives, retryNotice=%q", sv.Hydration.RetryNotice)
 	}
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
@@ -933,8 +934,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Status:    "completed",
 	})
 	tt.Frame()
-	if sv.turnError != "" || sv.hydration.retryNotice != "" {
-		t.Fatalf("expected clean state after recovered turn completed, turnError=%q retryNotice=%q", sv.turnError, sv.hydration.retryNotice)
+	if sv.TurnError != "" || sv.Hydration.RetryNotice != "" {
+		t.Fatalf("expected clean state after recovered turn completed, turnError=%q retryNotice=%q", sv.TurnError, sv.Hydration.RetryNotice)
 	}
 
 	// Turn 3: Reconnect 5/5 exhausts retries and fails with local proxy 502 Bad Gateway.
@@ -1009,10 +1010,10 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	enMsg := a.msg()
 	a.setLanguage("en")
 	enMsg = a.msg()
-	if got := summarizeAgentTurnError(enMsg, "unexpected status 503 Service Unavailable: upstream overloaded, url: https://api.openai.com/v1/responses"); got != "Upstream service (api.openai.com) returned 503 Service Unavailable." {
+	if got := agentchat.SummarizeTurnError(enMsg, "unexpected status 503 Service Unavailable: upstream overloaded, url: https://api.openai.com/v1/responses"); got != "Upstream service (api.openai.com) returned 503 Service Unavailable." {
 		t.Fatalf("unexpected upstream summary: %q", got)
 	}
-	if got := summarizeAgentTurnError(enMsg, "error sending request for url (http://localhost:3425/v1/responses): tcp connect error: Connection refused"); got != "Cannot connect to local proxy (localhost:3425). Check whether the local proxy is running." {
+	if got := agentchat.SummarizeTurnError(enMsg, "error sending request for url (http://localhost:3425/v1/responses): tcp connect error: Connection refused"); got != "Cannot connect to local proxy (localhost:3425). Check whether the local proxy is running." {
 		t.Fatalf("unexpected unreachable proxy summary: %q", got)
 	}
 
@@ -1041,8 +1042,8 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 			},
 		},
 	})
-	if sv.turnError != "" {
-		t.Fatalf("expected historical failed turn error NOT to resurrect after newer turn succeeded, got %q", sv.turnError)
+	if sv.TurnError != "" {
+		t.Fatalf("expected historical failed turn error NOT to resurrect after newer turn succeeded, got %q", sv.TurnError)
 	}
 }
 
