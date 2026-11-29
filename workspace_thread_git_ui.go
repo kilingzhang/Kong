@@ -51,7 +51,7 @@ func (a *app) renderTDBranchPickerHeader(
 	t, p, tones, surf, tx, blk, pv, sid, root, sum :=
 		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sid, args.root, args.sum
 	inBox := ui.Row(c.Key("ws-branch-search-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).Gap(6)
-	agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+	kit.AgentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 	inBox.Children(func() {
 		kit.SearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		in := ui.TextInputBase(c.Key("ws-branch-search-in-"+blk.ID), &pv.wsGitA.wsBranchQuery).FillWidth().MinWidth(0).

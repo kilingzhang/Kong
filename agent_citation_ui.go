@@ -636,7 +636,7 @@ func (a *app) renderAgentCitationCommentBody(
 		Label(tx.AgentCitationComment()).
 		Placeholder(tx.AgentCitationCommentPlaceholder()).
 		PlaceholderColor(tones.Tertiary)
-	agentTrayFieldSurface(input, t.Dark, p, tones, kit.TouchHover(c, input), false)
+	kit.AgentTrayFieldSurface(input, t.Dark, p, tones, kit.TouchHover(c, input), false)
 	if tooLong {
 		input.Border(1, p.Danger)
 	} else if input.Focused() {
@@ -676,7 +676,7 @@ func (a *app) renderAgentCitationCommentBody(
 		cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
 			Height(btnH).MinWidth(minBtnW).Padding(0, cancelPadX).Radius(btnRadius).Center().Shrink(0).
 			Label(tx.AgentCitationCancel())
-		agentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
+		kit.AgentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
 		kit.ApplyTouchPressScale(c, cancel, 0.95, disableMotion)
 		cancel.Children(func() {
 			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(500).TextColor(p.Text).SingleLine()

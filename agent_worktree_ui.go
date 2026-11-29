@@ -175,8 +175,8 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	a.invalidateAllWindows()
 }
 
-func renderWorktreeActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
-	btn := agentReqActionButton(c, o)
+func renderWorktreeActionButton(c *ui.Context, o kit.AgentReqButtonOpts) ui.Element {
+	btn := kit.AgentReqActionButton(c, o)
 	fg := o.Palette.Text
 	if o.Primary {
 		fg = o.Palette.AccentOnSolid
@@ -211,7 +211,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(pathfmt.ShortenHomeInText(st.worktreePath))).
 				FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				renderWorktreeActionButton(c, agentReqButtonOpts{
+				renderWorktreeActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-cancel",
 					Label: tx.AgentReqCancel(), Disabled: st.busy, DisableMotion: disableMotion,
 					OnClick: func() { st.open = false },
@@ -227,7 +227,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 						a.agentDeleteSessionWithResult(targetSID, nil)
 					}
 				}
-				renderWorktreeActionButton(c, agentReqButtonOpts{
+				renderWorktreeActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-keep",
 					Label: tx.WtOrphanDeleteKeep(), Disabled: st.busy, DisableMotion: disableMotion,
 					OnClick: func() {
@@ -237,7 +237,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 						runSessionAction(targetSID, act)
 					},
 				})
-				renderWorktreeActionButton(c, agentReqButtonOpts{
+				renderWorktreeActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf, Key: "orphan-wt-delete",
 					Label: tx.WtOrphanDeleteConfirm(), Danger: true, Disabled: st.busy, DisableMotion: disableMotion,
 					OnClick: func() {

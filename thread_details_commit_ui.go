@@ -217,7 +217,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 		})
 
 		msgBox := ui.Box(c.Key("ws-git-msg-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(9)
-		agentTrayFieldSurface(msgBox, t.Dark, p, tones, false, false)
+		kit.AgentTrayFieldSurface(msgBox, t.Dark, p, tones, false, false)
 		msgBox.Children(func() {
 			in := ui.TextAreaBase(c.Key("ws-git-msg-in-"+blk.ID), &pv.wsGitB.wsGitMsg).
 				FillWidth().MinWidth(0).Lines(3, 5).
@@ -239,7 +239,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, tx.WorkspaceGitPRTitleLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
 		prTitleBox := ui.Row(c.Key("ws-pr-title-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center)
-		agentTrayFieldSurface(prTitleBox, t.Dark, p, tones, false, false)
+		kit.AgentTrayFieldSurface(prTitleBox, t.Dark, p, tones, false, false)
 		prTitleBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-pr-title-in-"+blk.ID), &pv.wsGitB.wsPRTitle).FillWidth().MinWidth(0).
 				FontSize(12.5).TextColor(p.Text).Placeholder(tx.WorkspaceGitPRTitlePlaceholder()).
@@ -250,7 +250,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			prBaseBox := ui.Row(c.Key("ws-pr-base-box-"+blk.ID)).Grow(1).MinWidth(0).Padding(6, 9).Radius(8).AlignItems(ui.Center)
-			agentTrayFieldSurface(prBaseBox, t.Dark, p, tones, false, false)
+			kit.AgentTrayFieldSurface(prBaseBox, t.Dark, p, tones, false, false)
 			prBaseBox.Children(func() {
 				ui.TextInputBase(c.Key("ws-pr-base-in-"+blk.ID), &pv.wsGitB.wsPRBase).FillWidth().MinWidth(0).
 					FontSize(12).TextColor(p.Text).Placeholder(sum.DefaultBranch).PlaceholderColor(tones.Tertiary).
@@ -304,7 +304,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 	}
 
 	ui.Row(c).FillWidth().Justify(ui.End).Gap(8).AlignItems(ui.Center).Children(func() {
-		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Surface: surf,
 			Key: "ws-git-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
 			Disabled: pv.wsGitB.wsGitBusy, DisableMotion: disableMotion,
@@ -318,7 +318,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 		})
 
 		if onDefaultBranch && (mode == "commit" || mode == "commit_push") && selCount > 0 {
-			newBrBtn := agentReqGhostButton(c, agentReqButtonOpts{
+			newBrBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 				Palette: p, Surface: surf,
 				Key: "td-commit-new-branch-" + blk.ID, Label: tx.TdCommitOnNewBranch(),
 				Disabled: !canRun, DisableMotion: disableMotion,
@@ -333,7 +333,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 		if pv.wsGitB.wsGitBusy {
 			submitLbl = tx.WorkspaceGitRunning()
 		}
-		submitBtn := agentReqActionButton(c, agentReqButtonOpts{
+		submitBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Tones: tones, Surface: surf,
 			Key: "ws-git-submit-" + blk.ID, Label: submitLbl,
 			Primary: true, Disabled: !canRun, DisableMotion: disableMotion,

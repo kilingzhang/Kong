@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -44,13 +45,7 @@ type agentTimelineGroupState struct {
 	pinnedBottom bool
 }
 
-type agentAnsweredUserInput struct {
-	Questions []agentproto.PendingQuestion
-	Answers   map[string][]string
-	At        time.Time
-	TurnID    string
-	ItemID    string
-}
+type agentAnsweredUserInput = approvalsui.AnsweredUserInput
 
 func agentTurnItemRunning(it *agentRenderItem) bool {
 	return it != nil && (!it.Completed || it.Status == "running")

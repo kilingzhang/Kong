@@ -756,7 +756,7 @@ func (a *app) renderAgentUnifiedComposerCardContents(
 		effModel: effModel, shownEffort: shownEffort,
 		running: running, disableMotion: disableMotion,
 	}
-	a.renderAgentPendingRequestDeck(c, deckArgs)
+	a.approvals().RenderPendingRequestDeck(c, a.approvalDeckArgs(deckArgs))
 	a.renderAgentQueuedTurnsDeck(c, deckArgs)
 
 	inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).

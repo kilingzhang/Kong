@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/kit"
 )
 
@@ -227,7 +228,7 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 
 	// buildAgentUserInputAnswers omits unanswered optional keys while keeping unanswered required keys.
 	pv.reqDeck.reqDraftAnswers["q_req"] = []string{"fast"}
-	answers := buildAgentUserInputAnswers(req, pv)
+	answers := approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
 	if _, exists := answers["q_opt"]; exists {
 		t.Fatalf("expected unanswered optional key q_opt omitted from answers map, got %+v", answers)
 	}

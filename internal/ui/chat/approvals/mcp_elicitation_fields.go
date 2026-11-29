@@ -1,14 +1,23 @@
-package main
+package approvals
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"strconv"
-	"strings"
 )
 
-func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
+type mcpTextFieldOpts struct {
+	Field      agentproto.ElicitationField
+	FieldLabel string
+	Vals       []string
+	Valid      bool
+	ErrMsg     string
+}
+
+func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 	p, tones, tx, req, disableMotion :=
 		rc.Palette, rc.Tones, rc.Tx, rc.Req, rc.DisableMotion
 	rawURL := strings.TrimSpace(req.ElicitationURL)
@@ -19,7 +28,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 		Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).AlignItems(ui.Center).MinWidth(0)
 	urlRow.Children(func() {
 		kit.GlobeIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, rawURL).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).
+		ui.Text(c, rawURL).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		openBtn := ui.ButtonBase(c.Key("mcp-open-url")).Height(24).Padding(0, 8).Radius(6).
 			Gap(4).Center().Shrink(0).Label(tx.AgentReqOpenURL())
@@ -38,20 +47,20 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
 		openBtn.OnClick(func() {
-			a.agentOpenExternalURL(rawURL)
+			ctrl.host.OpenExternalURL(rawURL)
 		})
 	})
 }
 
-func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField) {
-	p, tones, tx, pv, req := rc.Palette, rc.Tones, rc.Tx, rc.Pane, rc.Req
+func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField) {
+	p, tones, tx, draft, req := rc.Palette, rc.Tones, rc.Tx, rc.Draft, rc.Req
 	fieldLabel := kit.FirstNonEmptyString(strings.TrimSpace(field.Title), field.Name)
-	vals := pv.reqDeck.reqDraftAnswers[field.Name]
-	valid, errMsg := validateAgentMcpField(tx, field, vals)
+	vals := draft.answersFor(field.Name)
+	valid, errMsg := validateMcpField(tx, field, vals)
 
 	ui.Column(c.Key("mcp-field-" + req.ID + "-" + field.Name)).FillWidth().Gap(5).MinWidth(0).Children(func() {
 		if field.Type == "boolean" {
-			a.renderAgentMcpBooleanField(c, rc, field, fieldLabel, vals)
+			ctrl.renderMcpBooleanField(c, rc, field, fieldLabel, vals)
 			return
 		}
 		ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
@@ -72,18 +81,24 @@ func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field age
 
 		switch {
 		case field.Type == "string" && len(field.Options) > 0:
-			a.renderAgentMcpOptionField(c, rc, field, vals)
+			ctrl.renderMcpOptionField(c, rc, field, vals)
 		case field.Type == "array" && len(field.Options) > 0:
-			a.renderAgentMcpArrayField(c, rc, field, vals)
+			ctrl.renderMcpArrayField(c, rc, field, vals)
 		default:
-			a.renderAgentMcpTextField(c, rc, field, fieldLabel, vals, valid, errMsg)
+			ctrl.renderMcpTextField(c, rc, mcpTextFieldOpts{
+				Field:      field,
+				FieldLabel: fieldLabel,
+				Vals:       vals,
+				Valid:      valid,
+				ErrMsg:     errMsg,
+			})
 		}
 	})
 }
 
-func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string) {
-	dark, p, tones, surf, tx, pv, req, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string) {
+	dark, p, tones, surf, tx, draft, req, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
 	checked := len(vals) > 0 && (strings.EqualFold(strings.TrimSpace(vals[0]), "true") || vals[0] == "1")
 	stateText := tx.AgentReqBoolFalse()
 	stateColor := tones.Secondary
@@ -134,20 +149,17 @@ func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, fi
 		})
 	})
 	toggleBtn.OnClick(func() {
-		if pv.reqDeck.reqDraftAnswers == nil {
-			pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-		}
 		if checked {
-			pv.reqDeck.reqDraftAnswers[field.Name] = []string{"false"}
+			draft.setAnswers(field.Name, []string{"false"})
 		} else {
-			pv.reqDeck.reqDraftAnswers[field.Name] = []string{"true"}
+			draft.setAnswers(field.Name, []string{"true"})
 		}
 	})
 }
 
-func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, vals []string) {
-	p, tones, surf, pv, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField, vals []string) {
+	p, tones, surf, draft, req, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
 	cur := ""
 	if len(vals) > 0 {
 		cur = vals[0]
@@ -180,22 +192,19 @@ func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, fie
 				ui.Text(c, choice.Label).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
 			})
 			optBtn.OnClick(func() {
-				if pv.reqDeck.reqDraftAnswers == nil {
-					pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-				}
 				if selected && !field.Required {
-					delete(pv.reqDeck.reqDraftAnswers, field.Name)
+					draft.deleteAnswers(field.Name)
 				} else {
-					pv.reqDeck.reqDraftAnswers[field.Name] = []string{choice.Value}
+					draft.setAnswers(field.Name, []string{choice.Value})
 				}
 			})
 		}
 	})
 }
 
-func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, vals []string) {
-	p, tones, surf, pv, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField, vals []string) {
+	p, tones, surf, draft, req, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
 	ui.Row(c.Key("mcp-arr-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
 		for idx, opt := range field.Options {
 			choice := opt
@@ -236,9 +245,6 @@ func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, fiel
 				ui.Text(c, choice.Label).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
 			})
 			optBtn.OnClick(func() {
-				if pv.reqDeck.reqDraftAnswers == nil {
-					pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-				}
 				selSet := make(map[string]bool, len(vals))
 				for _, v := range vals {
 					selSet[v] = true
@@ -254,15 +260,16 @@ func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, fiel
 						next = append(next, o.Value)
 					}
 				}
-				pv.reqDeck.reqDraftAnswers[field.Name] = next
+				draft.setAnswers(field.Name, next)
 			})
 		}
 	})
 }
 
-func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string, valid bool, errMsg string) {
-	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderMcpTextField(c *ui.Context, rc reqRenderCtx, opts mcpTextFieldOpts) {
+	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+	field, fieldLabel, vals, valid, errMsg := opts.Field, opts.FieldLabel, opts.Vals, opts.Valid, opts.ErrMsg
 	ph := tx.AgentReqFieldPlaceholder()
 	if field.IsSecret {
 		ph = tx.AgentReqSecretPlaceholder()
@@ -297,37 +304,31 @@ func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field
 			inputBox.Border(1, surf.ComposerFocusEdge)
 		}
 		in.OnChange(func() {
-			if pv.reqDeck.reqDraftAnswers == nil {
-				pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-			}
 			if val == "" {
-				delete(pv.reqDeck.reqDraftAnswers, field.Name)
+				draft.deleteAnswers(field.Name)
 			} else {
-				pv.reqDeck.reqDraftAnswers[field.Name] = []string{val}
+				draft.setAnswers(field.Name, []string{val})
 			}
 		})
 		in.OnSubmit(func() {
-			if pv.reqDeck.reqDraftAnswers == nil {
-				pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-			}
 			if val == "" {
-				delete(pv.reqDeck.reqDraftAnswers, field.Name)
+				draft.deleteAnswers(field.Name)
 			} else {
-				pv.reqDeck.reqDraftAnswers[field.Name] = []string{val}
+				draft.setAnswers(field.Name, []string{val})
 			}
-			if submitting || !isAgentMcpFormValid(tx, req, pv) {
+			if submitting || !isMcpFormValid(tx, req, draft) {
 				return
 			}
 			st.triggerBurst(c, disableMotion)
-			a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+			ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 				Action:             "accept",
-				Answers:            buildAgentMcpFormAnswers(req, pv),
+				Answers:            buildMcpFormAnswers(req, draft),
 				HandlerAttribution: "user",
 			})
 		})
 		in.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEscape {
-				pv.compFocus.composerHandle.Focus(c)
+				ctrl.host.FocusComposer(c, rc.BlockID)
 				return true
 			}
 			return false

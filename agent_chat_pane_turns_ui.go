@@ -466,7 +466,9 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	a.subsystems.extUI.ReconcileInlineArtideckChoice(blk.ID)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
-	a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, "", seenAnswered)
+	if sv != nil {
+		a.approvals().RenderAnsweredUserInputs(c, p, tones, tx, sv.disclosures.answeredUserInputs, "", seenAnswered)
+	}
 	a.outbox().RenderItems(c, t, outboxui.RenderOpts{
 		Palette:        p,
 		SecondaryColor: tones.Secondary,

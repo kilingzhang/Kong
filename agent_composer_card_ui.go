@@ -339,7 +339,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 			}
 		})
 	}
-	a.drawAgentApprovalSparkBurst(c, t, p, blk.ID, group, disableMotion)
+	a.approvals().DrawSparkBurst(c, t, p, blk.ID, group, disableMotion)
 	effEngine := a.effectivePaneEngine(blk, pv)
 	effSID := a.blockWorkspaceServerID(blk)
 	if proj.ID != "" && (blk == nil || blk.SessionID == "" || effSID == localServerID) {

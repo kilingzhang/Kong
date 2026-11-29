@@ -198,14 +198,14 @@ func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, status, 
 
 func (h *creationHost) StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette) {
 	tones := h.a.agentChatTones(c.Theme(), p)
-	agentTrayFieldSurface(el, dark, p, tones, false, false)
+	kit.AgentTrayFieldSurface(el, dark, p, tones, false, false)
 }
 
 func (h *creationHost) RenderPopoverActionButton(c *ui.Context, o creationui.PopoverButtonOpts) {
 	t := c.Theme()
 	tones := h.a.agentChatTones(t, o.Palette)
 	surf := h.a.agentSurfaces(t, o.Palette)
-	btn := agentReqActionButton(c, agentReqButtonOpts{
+	btn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 		Palette:       o.Palette,
 		Tones:         tones,
 		Surface:       surf,

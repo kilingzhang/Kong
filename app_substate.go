@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/cloudmesh"
 	mobileclient "kong/internal/client/mobile"
 	devicesui "kong/internal/ui/devices"
+	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/chat/gitpanel"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
@@ -103,6 +104,7 @@ type appFeatureSubsystems struct {
 	voice              *voiceui.Controller
 	devices            *devicesui.Controller
 	wireInspector      *wireinspector.Controller
+	approvals          *approvalsui.Controller
 	gitPanel           *gitpanel.Controller
 	markdown           *markdownui.Controller
 	media              *mediaui.Controller

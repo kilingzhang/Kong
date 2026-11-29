@@ -297,7 +297,7 @@ func (a *app) renderThreadDetailsScriptFields(c *ui.Context, args threadDetailsC
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Text(c, tx.WorkspaceScriptNameLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
 		nameBox := ui.Row(c.Key("ws-script-name-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-		agentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
+		kit.AgentTrayFieldSurface(nameBox, t.Dark, p, tones, false, false)
 		nameBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-script-name-in-"+blk.ID), &pv.wsGitA.wsScriptName).FillWidth().MinWidth(0).
 				FontSize(13).TextColor(p.Text).Placeholder(tx.WorkspaceScriptNamePlaceholder()).
@@ -312,7 +312,7 @@ func (a *app) renderThreadDetailsScriptFields(c *ui.Context, args threadDetailsC
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Text(c, tx.WorkspaceScriptCommandLabel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
 		cmdBox := ui.Row(c.Key("ws-script-cmd-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(8).AlignItems(ui.Center)
-		agentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
+		kit.AgentTrayFieldSurface(cmdBox, t.Dark, p, tones, false, false)
 		cmdBox.Children(func() {
 			in := ui.TextInputBase(c.Key("ws-script-cmd-in-"+blk.ID), &pv.wsGitA.wsScriptCmd).FillWidth().MinWidth(0).
 				Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
@@ -378,7 +378,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 			if pv.tdMenusB.tdScriptDeleteConfirm {
 				delLbl = tx.TdScriptDeleteConfirm(pv.wsGitA.wsScriptName)
 			}
-			delBtn := agentReqActionButton(c, agentReqButtonOpts{
+			delBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 				Palette: p, Tones: tones, Surface: surf,
 				Key: "ws-script-del-" + blk.ID, Label: delLbl,
 				Danger: true, Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
@@ -422,7 +422,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 			})
 		}
 		ui.Box(c).Grow(1)
-		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Surface: surf,
 			Key: "ws-script-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
 			Disabled: pv.wsGitA.wsScriptBusy, DisableMotion: disableMotion,
@@ -440,7 +440,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 		if isEdit {
 			saveLbl = tx.TdScriptSave()
 		}
-		saveBtn := agentReqActionButton(c, agentReqButtonOpts{
+		saveBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Tones: tones, Surface: surf,
 			Key: "ws-script-save-" + blk.ID, Label: saveLbl,
 			Primary: true, Disabled: !canSave, DisableMotion: disableMotion, OnClick: saveScript,

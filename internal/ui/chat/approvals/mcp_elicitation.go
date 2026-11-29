@@ -1,26 +1,27 @@
-package main
+package approvals
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
-	p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
+	p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	dark := c.Theme().Dark
 	if st.lastQReqID != req.ID {
 		st.lastQReqID = req.ID
-		st.lastQIdx = pv.reqDeck.reqQuestionIdx
+		st.lastQIdx = draft.questionIdx()
 		st.qSwitchAt = time.Time{}
-	} else if st.lastQIdx != pv.reqDeck.reqQuestionIdx {
-		st.lastQIdx = pv.reqDeck.reqQuestionIdx
+	} else if st.lastQIdx != draft.questionIdx() {
+		st.lastQIdx = draft.questionIdx()
 		if !disableMotion {
 			st.qSwitchAt = c.Now()
 		} else {
@@ -45,18 +46,13 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 
 	ui.Column(c.Key("req-ui-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
 		if len(req.Questions) > 0 {
-			q := req.Questions[pv.reqDeck.reqQuestionIdx]
-			if pv.reqDeck.reqDraftAnswers == nil {
-				pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-			}
-			if pv.reqDeck.reqOtherSelected == nil {
-				pv.reqDeck.reqOtherSelected = make(map[string]bool)
-			}
-			if pv.reqDeck.reqOtherText == nil {
-				pv.reqDeck.reqOtherText = make(map[string]string)
-			}
+			qIdx := draft.clampQuestionIdx(len(req.Questions))
+			q := req.Questions[qIdx]
+			draft.ensureDraftAnswers()
+			draft.ensureOtherSelected()
+			draft.ensureOtherText()
 
-			qCol := ui.Column(c.Key("req-q-panel-" + strconv.Itoa(pv.reqDeck.reqQuestionIdx))).FillWidth().Gap(7).MinWidth(0)
+			qCol := ui.Column(c.Key("req-q-panel-" + strconv.Itoa(qIdx))).FillWidth().Gap(7).MinWidth(0)
 			if qAlpha < 0.999 {
 				qCol.Opacity(qAlpha)
 			}
@@ -74,18 +70,18 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 				}
 
 				if len(q.Options) > 0 || q.IsOther {
-					a.renderAgentUserInputOptionsList(c, rc)
+					ctrl.renderUserInputOptionsList(c, rc)
 				}
 
-				if pv.reqDeck.reqOtherSelected[q.ID] || len(q.Options) == 0 {
+				if draft.otherSelected(q.ID) || len(q.Options) == 0 {
 					ph := tx.AgentReqOtherPlaceholder()
 					if q.IsSecret {
 						ph = tx.AgentReqSecretPlaceholder()
 					}
-					val := pv.reqDeck.reqOtherText[q.ID]
+					val := draft.otherText(q.ID)
 					inputBox := ui.Row(c.Key("q-other-box-"+q.ID)).FillWidth().Padding(6, 9).Radius(8).
 						AlignItems(ui.Center).MinWidth(0)
-					agentTrayFieldSurface(inputBox, dark, p, tones, false, false)
+					kit.AgentTrayFieldSurface(inputBox, dark, p, tones, false, false)
 					inputBox.Children(func() {
 						in := ui.TextInputBase(c.Key("q-other-in"), &val).
 							Bind(&st.otherInputHandle).
@@ -104,20 +100,20 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 							inputBox.Border(1, surf.ComposerFocusEdge)
 						}
 						in.OnChange(func() {
-							pv.reqDeck.reqOtherText[q.ID] = val
+							draft.setOtherText(q.ID, val)
 						})
 						in.OnSubmit(func() {
-							pv.reqDeck.reqOtherText[q.ID] = val
+							draft.setOtherText(q.ID, val)
 							if submitting {
 								return
 							}
-							if pv.reqDeck.reqQuestionIdx < len(req.Questions)-1 {
-								pv.reqDeck.reqQuestionIdx++
+							if draft.questionIdx() < len(req.Questions)-1 {
+								draft.setQuestionIdx(draft.questionIdx() + 1)
 								return
 							}
-							answers := buildAgentUserInputAnswers(req, pv)
+							answers := BuildUserInputAnswers(req, draft)
 							st.triggerBurst(c, disableMotion)
-							a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+							ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 								Action:             "accept",
 								Answers:            answers,
 								HandlerAttribution: "user",
@@ -125,7 +121,7 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 						})
 						in.OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEscape {
-								pv.compFocus.composerHandle.Focus(c)
+								ctrl.host.FocusComposer(c, rc.BlockID)
 								return true
 							}
 							return false
@@ -135,20 +131,20 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 			})
 		}
 
-		a.renderAgentUserInputFooter(c, rc)
+		ctrl.renderUserInputFooter(c, rc)
 	})
 }
 
-func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCtx) {
-	p, tones, surf, tx, pv, st, req, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCtx) {
+	p, tones, surf, tx, draft, st, req, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.Submitting, rc.DisableMotion
 	dark := c.Theme().Dark
-	q := req.Questions[pv.reqDeck.reqQuestionIdx]
-	selectedAns := pv.reqDeck.reqDraftAnswers[q.ID]
-	otherSelected := pv.reqDeck.reqOtherSelected[q.ID] || len(q.Options) == 0
+	q := req.Questions[draft.questionIdx()]
+	selectedAns := draft.answersFor(q.ID)
+	otherSelected := draft.otherSelected(q.ID) || len(q.Options) == 0
 	sc := ui.Scroll(c.Key("q-opts-scroll-"+q.ID)).FillWidth().MaxHeight(200).
 		TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
-		ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
+		ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
 	sc.Children(func() {
 		ui.Column(c.Key("req-q-opts")).FillWidth().Gap(5).MinWidth(0).Children(func() {
 			renderOptionRow := func(key string, num int, title, desc string, selected bool, onPick func()) {
@@ -158,7 +154,7 @@ func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCt
 				if selected {
 					rowBtn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.55))
 				} else {
-					agentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
+					kit.AgentTrayFieldSurface(rowBtn, dark, p, tones, rowBtn.Hovered(), rowBtn.Pressed())
 				}
 				if !submitting && rowBtn.Pressed() && !disableMotion {
 					rowBtn.Scale(0.96, 0.96)
@@ -202,19 +198,19 @@ func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCt
 					}
 				}
 				renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, descText, isSel, func() {
-					pv.reqDeck.reqOtherSelected[q.ID] = false
+					draft.setOtherSelected(q.ID, false)
 					if isSel && q.Optional {
-						pv.reqDeck.reqDraftAnswers[q.ID] = nil
+						draft.setAnswers(q.ID, nil)
 					} else {
-						pv.reqDeck.reqDraftAnswers[q.ID] = []string{choice.Label}
+						draft.setAnswers(q.ID, []string{choice.Label})
 					}
 				})
 			}
 
 			if q.IsOther && len(q.Options) > 0 {
 				renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", otherSelected, func() {
-					pv.reqDeck.reqOtherSelected[q.ID] = true
-					pv.reqDeck.reqDraftAnswers[q.ID] = nil
+					draft.setOtherSelected(q.ID, true)
+					draft.setAnswers(q.ID, nil)
 					st.wantFocusOther = true
 				})
 			}
@@ -222,17 +218,17 @@ func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCt
 	})
 }
 
-func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
-	p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderUserInputFooter(c *ui.Context, rc reqRenderCtx) {
+	p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	dark := c.Theme().Dark
 	ui.Row(c.Key("req-q-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Surface: surf,
 			Key: "q-cancel", Label: tx.AgentReqCancel(),
 			Disabled: submitting, DisableMotion: disableMotion,
 			OnClick: func() {
-				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "cancel",
 					HandlerAttribution: "user",
 				})
@@ -240,19 +236,19 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 		}).Margin(0, 0, 0, -7)
 		cancelBtn.Children(func() {
 			ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-			agentRenderKeycap(c, dark, p, tones, "Esc", false)
+			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 		})
 
 		ui.Row(c.Key("req-q-nav")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if len(req.Questions) > 1 {
-				prevDisabled := submitting || pv.reqDeck.reqQuestionIdx <= 0
-				prevBtn := agentReqActionButton(c, agentReqButtonOpts{
+				prevDisabled := submitting || draft.questionIdx() <= 0
+				prevBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: "q-prev", Label: tx.AgentReqPrev(),
 					Disabled: prevDisabled, DisableMotion: disableMotion,
 					OnClick: func() {
-						if pv.reqDeck.reqQuestionIdx > 0 {
-							pv.reqDeck.reqQuestionIdx--
+						if draft.questionIdx() > 0 {
+							draft.setQuestionIdx(draft.questionIdx() - 1)
 						}
 					},
 				})
@@ -266,14 +262,14 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 				})
 			}
 
-			if len(req.Questions) > 1 && pv.reqDeck.reqQuestionIdx < len(req.Questions)-1 {
-				nextBtn := agentReqActionButton(c, agentReqButtonOpts{
+			if len(req.Questions) > 1 && draft.questionIdx() < len(req.Questions)-1 {
+				nextBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: "q-next", Label: tx.AgentReqNext(),
 					Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						if pv.reqDeck.reqQuestionIdx < len(req.Questions)-1 {
-							pv.reqDeck.reqQuestionIdx++
+						if draft.questionIdx() < len(req.Questions)-1 {
+							draft.setQuestionIdx(draft.questionIdx() + 1)
 						}
 					},
 				})
@@ -282,14 +278,14 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 					kit.ForwardIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
 				})
 			} else {
-				subBtn := agentReqActionButton(c, agentReqButtonOpts{
+				subBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: "q-submit", Label: tx.AgentReqSubmit(),
 					Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						answers := buildAgentUserInputAnswers(req, pv)
+						answers := BuildUserInputAnswers(req, draft)
 						st.triggerBurst(c, disableMotion)
-						a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+						ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 							Action:             "accept",
 							Answers:            answers,
 							HandlerAttribution: "user",
@@ -297,13 +293,13 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 					},
 				})
 				subBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-					if st != nil && !st.anim.animatingOut {
+					if st != nil && !st.approvalAnim.animatingOut {
 						st.primaryBtnBounds = r
 					}
 				})
 				subBtn.Children(func() {
 					ui.Text(c, tx.AgentReqSubmit()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					agentRenderKeycap(c, dark, p, tones, "↩", true)
+					kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
 				})
 			}
 		})
@@ -343,34 +339,28 @@ func formatMcpRangeIntHint(tx locales.Messages, minPtr, maxPtr *int) string {
 	return formatMcpRangeFloatHint(tx, minF, maxF)
 }
 
-func seedAgentMcpFormDefaults(req agentproto.PendingRequest, pv *agentPaneView) {
-	if pv == nil || req.Kind != agentproto.PendingRequestMcpElicitation || len(req.ElicitationFields) == 0 {
+func seedMcpFormDefaults(req agentproto.PendingRequest, draft DraftState) {
+	if req.Kind != agentproto.PendingRequestMcpElicitation || len(req.ElicitationFields) == 0 {
 		return
-	}
-	if pv.reqDeck.reqDraftAnswers == nil {
-		pv.reqDeck.reqDraftAnswers = make(map[string][]string, len(req.ElicitationFields))
-	}
-	if pv.reqDeck.reqOtherSelected == nil {
-		pv.reqDeck.reqOtherSelected = make(map[string]bool)
 	}
 	seedKey := "__mcp_seeded_" + req.ID
-	if pv.reqDeck.reqOtherSelected[seedKey] {
+	if draft.otherSelected(seedKey) {
 		return
 	}
-	pv.reqDeck.reqOtherSelected[seedKey] = true
+	draft.setOtherSelected(seedKey, true)
 	for _, f := range req.ElicitationFields {
-		if existing := pv.reqDeck.reqDraftAnswers[f.Name]; len(existing) > 0 {
+		if existing := draft.answersFor(f.Name); len(existing) > 0 {
 			continue
 		}
 		if len(f.Default) > 0 {
-			pv.reqDeck.reqDraftAnswers[f.Name] = append([]string(nil), f.Default...)
+			draft.setAnswers(f.Name, append([]string(nil), f.Default...))
 		} else if f.Type == "boolean" {
-			pv.reqDeck.reqDraftAnswers[f.Name] = []string{"false"}
+			draft.setAnswers(f.Name, []string{"false"})
 		}
 	}
 }
 
-func validateAgentMcpField(tx locales.Messages, f agentproto.ElicitationField, vals []string) (bool, string) {
+func validateMcpField(tx locales.Messages, f agentproto.ElicitationField, vals []string) (bool, string) {
 	switch f.Type {
 	case "boolean":
 		if len(vals) > 0 {
@@ -457,36 +447,31 @@ func validateAgentMcpField(tx locales.Messages, f agentproto.ElicitationField, v
 	}
 }
 
-func isAgentMcpFormValid(tx locales.Messages, req agentproto.PendingRequest, pv *agentPaneView) bool {
+func isMcpFormValid(tx locales.Messages, req agentproto.PendingRequest, draft DraftState) bool {
 	if len(req.ElicitationFields) == 0 {
 		return true
 	}
-	var answers map[string][]string
-	if pv != nil {
-		answers = pv.reqDeck.reqDraftAnswers
-	}
+	seeded := draft.otherSelected("__mcp_seeded_" + req.ID)
 	for _, f := range req.ElicitationFields {
-		vals := answers[f.Name]
-		if len(vals) == 0 && len(f.Default) > 0 && (pv == nil || pv.reqDeck.reqOtherSelected == nil || !pv.reqDeck.reqOtherSelected["__mcp_seeded_"+req.ID]) {
-			vals = f.Default
-		} else if len(vals) == 0 && f.Type == "boolean" && (pv == nil || pv.reqDeck.reqOtherSelected == nil || !pv.reqDeck.reqOtherSelected["__mcp_seeded_"+req.ID]) {
-			vals = []string{"false"}
+		vals := draft.answersFor(f.Name)
+		if len(vals) == 0 && !seeded {
+			if len(f.Default) > 0 {
+				vals = f.Default
+			} else if f.Type == "boolean" {
+				vals = []string{"false"}
+			}
 		}
-		if ok, _ := validateAgentMcpField(tx, f, vals); !ok {
+		if ok, _ := validateMcpField(tx, f, vals); !ok {
 			return false
 		}
 	}
 	return true
 }
 
-func buildAgentMcpFormAnswers(req agentproto.PendingRequest, pv *agentPaneView) map[string][]string {
+func buildMcpFormAnswers(req agentproto.PendingRequest, draft DraftState) map[string][]string {
 	out := make(map[string][]string, len(req.ElicitationFields))
-	var draft map[string][]string
-	if pv != nil {
-		draft = pv.reqDeck.reqDraftAnswers
-	}
 	for _, f := range req.ElicitationFields {
-		vals := draft[f.Name]
+		vals := draft.answersFor(f.Name)
 		switch f.Type {
 		case "boolean":
 			if len(vals) == 0 {
@@ -539,34 +524,35 @@ func buildAgentMcpFormAnswers(req agentproto.PendingRequest, pv *agentPaneView) 
 	return out
 }
 
-type agentMcpCardArgs struct {
+type mcpCardArgs struct {
 	t             *ui.Theme
 	p             kit.Palette
-	tones         agentTones
+	tones         kit.AgentTones
 	tx            locales.Messages
-	blk           *UIBlock
-	pv            *agentPaneView
-	st            *agentDeckUIState
+	blockID       string
+	sessionID     string
+	draft         DraftState
+	st            *DeckState
 	req           agentproto.PendingRequest
 	queueLen      int
 	disableMotion bool
 	closing       bool
 }
 
-func (a *app) renderAgentMcpElicitationCard(c *ui.Context, args agentMcpCardArgs) {
-	t, p, tones, tx, blk, pv, st, req, queueLen, disableMotion, closing :=
-		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.st, args.req, args.queueLen, args.disableMotion, args.closing
-	surf := a.agentSurfaces(t, p)
-	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
-	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
-	rc := agentReqRenderCtx{
+func (ctrl *Controller) renderMcpElicitationCard(c *ui.Context, args mcpCardArgs) {
+	t, p, tones, tx, blockID, draft, st, req, queueLen, disableMotion, closing :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.draft, args.st, args.req, args.queueLen, args.disableMotion, args.closing
+	surf := ctrl.host.Surfaces(t, p)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, args.sessionID)
+	submitting := closing || draft.submitting() || ctrl.host.RequestInFlight(req.ID)
+	rc := reqRenderCtx{
 		Theme:         t,
 		Palette:       p,
 		Tones:         tones,
 		Surface:       surf,
 		Tx:            tx,
-		Block:         blk,
-		Pane:          pv,
+		BlockID:       blockID,
+		Draft:         draft,
 		Deck:          st,
 		Req:           req,
 		SessionID:     sessionID,
@@ -576,9 +562,9 @@ func (a *app) renderAgentMcpElicitationCard(c *ui.Context, args agentMcpCardArgs
 
 	isForm := len(req.ElicitationFields) > 0
 	if isForm {
-		seedAgentMcpFormDefaults(req, pv)
+		seedMcpFormDefaults(req, draft)
 	}
-	formValid := !isForm || isAgentMcpFormValid(tx, req, pv)
+	formValid := !isForm || isMcpFormValid(tx, req, draft)
 
 	card := ui.Column(c.Key("inline-mcp-elicit-"+req.ID)).FillWidth().MinWidth(0).
 		Padding(12, 14, 12, 14).Gap(10).Radius(16).
@@ -586,40 +572,47 @@ func (a *app) renderAgentMcpElicitationCard(c *ui.Context, args agentMcpCardArgs
 		Shadow(0, 4, 18, 0, ui.RGBA(0, 0, 0, .07)).
 		Focusable().Role(ui.RoleRegion).Label(tx.AgentReqMcpTitle())
 	card.Children(func() {
-		a.renderAgentMcpElicitationHeader(c, rc, queueLen)
+		ctrl.renderMcpElicitationHeader(c, rc, queueLen)
 		if isForm {
 			ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
 			scrollMaxH := float32(340)
 			if _, winH := c.Size(); winH > 0 {
 				scrollMaxH = min(340, max(210, winH*0.46))
 			}
-			if a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+			vp := ctrl.host.Viewport()
+			if vp.DockedComposer && vp.IsCompactOrShort() {
 				scrollMaxH = 180
-				if a.viewport.KeyboardOpen {
+				if vp.KeyboardOpen {
 					scrollMaxH = 132
 				}
 			}
 			sc := ui.Scroll(c.Key("mcp-form-scroll-"+req.ID)).FillWidth().MaxHeight(scrollMaxH).
 				TrackScroll(st.scrollForQuestions(req.ID+"-mcp")).ScrollbarAxes(false, true).
-				ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
+				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
 			sc.Children(func() {
 				ui.Column(c.Key("mcp-form-fields-"+req.ID)).FillWidth().Gap(12).Padding(2, 8, 4, 0).MinWidth(0).Children(func() {
 					for _, f := range req.ElicitationFields {
-						a.renderAgentMcpField(c, rc, f)
+						ctrl.renderMcpField(c, rc, f)
 					}
 				})
 			})
 		}
 		ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
-		a.renderAgentMcpElicitationFooter(c, rc, isForm, formValid, closing)
+		ctrl.renderMcpElicitationFooter(c, rc, isForm, formValid, closing)
 	})
 	if !closing {
-		a.bindAgentPendingRequestShortcuts(c, blk, pv, st, req, card, false)
+		ctrl.bindPendingRequestShortcuts(c, card, shortcutBindArgs{
+			BlockID:   blockID,
+			SessionID: args.sessionID,
+			Draft:     draft,
+			Deck:      st,
+			Req:       req,
+		})
 	}
 }
 
-func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCtx, queueLen int) {
-	p, tones, tx, blk, req := rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
+func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCtx, queueLen int) {
+	p, tones, tx, req := rc.Palette, rc.Tones, rc.Tx, rc.Req
 	hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
 	serverName := strings.TrimSpace(req.ServerName)
 	reason := strings.TrimSpace(req.Reason)
@@ -628,14 +621,14 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 	ui.Column(c.Key("req-mcp-hdr-block-" + req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
 		ui.Row(c.Key("req-mcp-hdr-" + req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 			ui.Row(c.Key("req-mcp-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
-				agentMcpIcon.StandardView(c, p.Accent).Shrink(0)
+				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
 				ui.Row(c.Key("req-mcp-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
-						subTitle := firstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
+						subTitle := kit.FirstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("inline-mcp-subagent-"+req.ID)).Height(20).Padding(0, 7).
@@ -648,7 +641,7 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 								ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
 							})
 							btn.OnClick(func() {
-								a.agentOpenSubagentPane(req.SubagentSessionID, blk.ID)
+								ctrl.host.OpenSubagentPane(req.SubagentSessionID, rc.BlockID)
 								c.Services().Invalidate()
 							})
 						} else {
@@ -673,19 +666,19 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 			ui.Text(c, reason).FontSize(12.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 		}
 		if rawURL != "" {
-			a.renderAgentMcpURLRow(c, rc)
+			ctrl.renderMcpURLRow(c, rc)
 		}
 	})
 }
 
-func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCtx, isForm, formValid, closing bool) {
-	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderMcpElicitationFooter(c *ui.Context, rc reqRenderCtx, isForm, formValid, closing bool) {
+	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	primaryLabel := tx.AgentReqAllowOnce()
 	if isForm {
 		primaryLabel = tx.AgentReqSubmit()
 	}
-	btnH := a.touchControlSize(c, 28)
+	btnH := ctrl.host.TouchControlSize(c, 28)
 	ui.Row(c.Key("req-mcp-actions")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		if isForm {
 			cancelBtn := ui.ButtonBase(c.Key("mcp-cancel")).Height(btnH).Padding(0, 10).Radius(8).
@@ -700,14 +693,14 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 			}
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.AgentReqCancel()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "Esc", false)
+				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 			cancelBtn.OnClick(func() {
 				if submitting {
 					return
 				}
 				kit.PlayTouchHapticLight(c)
-				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "cancel",
 					HandlerAttribution: "user",
 				})
@@ -729,14 +722,14 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					fg = p.DangerOnContainer
 				}
 				ui.Text(c, tx.AgentReqDecline()).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "Esc", false)
+				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 			decBtn.OnClick(func() {
 				if submitting {
 					return
 				}
 				kit.PlayTouchHapticWarning(c)
-				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "decline",
 					HandlerAttribution: "user",
 				})
@@ -766,7 +759,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					}
 					kit.PlayTouchHapticSelection(c)
 					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "acceptForSession",
 						HandlerAttribution: "user",
 					})
@@ -804,7 +797,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 			})
 			allowBtn.Children(func() {
 				ui.Text(c, primaryLabel).FontSize(12.5).FontWeight(600).TextColor(labelColor).SingleLine()
-				agentRenderReturnKeycap(c, dark, p, tones, enabled)
+				kit.AgentRenderReturnKeycap(c, dark, p, tones, enabled)
 			})
 			allowBtn.OnClick(func() {
 				if !enabled {
@@ -813,10 +806,10 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				kit.PlayTouchHapticSuccess(c)
 				var answers map[string][]string
 				if isForm {
-					answers = buildAgentMcpFormAnswers(req, pv)
+					answers = buildMcpFormAnswers(req, draft)
 				}
 				st.triggerBurst(c, disableMotion)
-				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "accept",
 					Answers:            answers,
 					HandlerAttribution: "user",

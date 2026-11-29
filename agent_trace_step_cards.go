@@ -181,7 +181,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceSpec, ar
 	if fieldPtr != nil {
 		inBox := kit.ApplyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
 			AlignItems(ui.Center).MinWidth(0))
-		agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+		kit.AgentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 		inBox.Children(func() {
 			in := ui.TextInputBase(c.Key(keyID), fieldPtr).FillWidth().MinWidth(0).
 				FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
@@ -218,7 +218,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceSpec, ar
 	}
 
 	ui.Row(c.Key("review-pop-actions")).FillWidth().Justify(ui.End).Gap(6).Children(func() {
-		cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
+		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Surface: surf,
 			Key: "review-start-cancel", Label: tx.AgentReqCancel(),
 			DisableMotion: disableMotion,
@@ -233,7 +233,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceSpec, ar
 		if reviewPending {
 			startLabel = tx.AgentReviewStartingAction()
 		}
-		startBtn := agentReqActionButton(c, agentReqButtonOpts{
+		startBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Tones: tones, Surface: surf,
 			Key: "review-start-submit", Label: startLabel,
 			Primary: !reviewPending, Disabled: !canStart || reviewPending,
@@ -336,170 +336,6 @@ func (a *app) visibleAgentSessionWarnings(warnings []string) []string {
 		return warnings
 	}
 	return nil
-}
-
-func buildAgentDynamicToolAnswers(pv *agentPaneView) map[string][]string {
-	if pv == nil || len(pv.reqDeck.reqDraftAnswers) == 0 {
-		return nil
-	}
-	vals := pv.reqDeck.reqDraftAnswers["output"]
-	if len(vals) == 0 || strings.TrimSpace(vals[0]) == "" {
-		return nil
-	}
-	return map[string][]string{"output": {vals[0]}}
-}
-
-func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx) {
-	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	monoFont := a.monoFontFamily()
-	isToolPermission := strings.HasPrefix(strings.TrimSpace(req.ToolName), "mcp__") || strings.TrimSpace(req.Reason) != ""
-	ui.Column(c.Key("req-dyntool-body-"+req.ID)).FillWidth().Padding(8, 14, 10, 14).Gap(8).Children(func() {
-		if strings.TrimSpace(req.ToolName) != "" {
-			ui.Row(c.Key("req-dyntool-meta-" + req.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				agentMcpIcon.StandardView(c, p.Accent).Shrink(0)
-				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			})
-		}
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-dyntool-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
-		if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
-			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
-			agentPixelBracketSurface(argsBox, dark, p, tones, false)
-			argsBox.Children(func() {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
-				}).FillWidth()
-			})
-		}
-
-		if isToolPermission {
-			if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
-				renderAgentSessionScopeWarningRow(c, p, "req-dyntool-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
-			}
-			a.renderAgentApproveDeclineFooter(c, rc, agentApproveDeclineOpts{
-				Prefix:         "dyntool",
-				SessionID:      sessionID,
-				ReqID:          req.ID,
-				AllowSession:   req.AllowSessionScope,
-				SessionWarning: req.SessionScopeWarning,
-			})
-			return
-		}
-
-		val := ""
-		if pv != nil && pv.reqDeck.reqDraftAnswers != nil {
-			if vals := pv.reqDeck.reqDraftAnswers["output"]; len(vals) > 0 {
-				val = vals[0]
-			}
-		}
-		inputBox := ui.Row(c.Key("req-dyntool-in-box-"+req.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).MinWidth(0)
-		agentTrayFieldSurface(inputBox, dark, p, tones, false, false)
-		inputBox.Children(func() {
-			in := ui.TextInputBase(c.Key("req-dyntool-out-"+req.ID), &val).FillWidth().MinWidth(0).
-				FontSize(12.5).TextColor(p.Text).
-				Placeholder(tx.AgentReqDynamicToolOutputPlaceholder()).PlaceholderColor(tones.Tertiary).
-				Label(tx.AgentReqDynamicToolTitle())
-			if in.Focused() {
-				inputBox.Border(1, surf.ComposerFocusEdge)
-			}
-			in.OnChange(func() {
-				if pv == nil {
-					return
-				}
-				if pv.reqDeck.reqDraftAnswers == nil {
-					pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-				}
-				if val == "" {
-					delete(pv.reqDeck.reqDraftAnswers, "output")
-				} else {
-					pv.reqDeck.reqDraftAnswers["output"] = []string{val}
-				}
-			})
-			in.OnSubmit(func() {
-				if submitting {
-					return
-				}
-				if pv != nil {
-					if pv.reqDeck.reqDraftAnswers == nil {
-						pv.reqDeck.reqDraftAnswers = make(map[string][]string)
-					}
-					if val == "" {
-						delete(pv.reqDeck.reqDraftAnswers, "output")
-					} else {
-						pv.reqDeck.reqDraftAnswers["output"] = []string{val}
-					}
-				}
-				st.triggerBurst(c, disableMotion)
-				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-					Action:             "accept",
-					Answers:            buildAgentDynamicToolAnswers(pv),
-					HandlerAttribution: "user",
-				})
-			})
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape && pv != nil {
-					pv.compFocus.composerHandle.Focus(c)
-					return true
-				}
-				return false
-			})
-		})
-
-		ui.Row(c.Key("req-dyntool-actions-" + req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-			decBtn := agentReqActionButton(c, agentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "dyntool-decline-" + req.ID, Label: tx.AgentReqDecline(),
-				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-						Action:             "decline",
-						HandlerAttribution: "user",
-					})
-				},
-			}).Margin(0, 0, 0, -7)
-			decBtn.Children(func() {
-				fg := tones.Secondary
-				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
-					fg = p.DangerOnContainer
-				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "Esc", false)
-			})
-
-			ui.Box(c).Grow(1).MinWidth(4)
-
-			allowBtn := agentReqActionButton(c, agentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "dyntool-allow-" + req.ID, Label: tx.AgentReqDynamicToolRunAllow(),
-				Primary: true, Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
-						Action:             "accept",
-						Answers:            buildAgentDynamicToolAnswers(pv),
-						HandlerAttribution: "user",
-					})
-				},
-			})
-			allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-				if st != nil && !st.anim.animatingOut {
-					st.primaryBtnBounds = r
-				}
-			})
-			allowBtn.Children(func() {
-				ui.Text(c, tx.AgentReqDynamicToolRunAllow()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "↩", true)
-			})
-		})
-	})
 }
 
 func agentTraceStepMonoTarget(projectRoot string, item *agentRenderItem) (string, bool) {

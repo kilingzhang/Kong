@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"kong/internal/agentproto"
+	approvalsui "kong/internal/ui/chat/approvals"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/locales"
 	"slices"
@@ -88,7 +89,7 @@ func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) 
 	out := slices.Clone(items)
 	for _, entry := range missing {
 		rec := entry.rec
-		qsCopy, masked := maskAgentAnsweredUserInput(rec.Questions, rec.Answers)
+		qsCopy, masked := approvalsui.MaskAnsweredUserInput(rec.Questions, rec.Answers)
 		var atMs int64
 		if !rec.At.IsZero() {
 			atMs = rec.At.UnixMilli()

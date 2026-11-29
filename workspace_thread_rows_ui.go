@@ -60,7 +60,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 				if len(userProjs) > 6 {
 					inBox := ui.Row(c.Key("ws-env-search-box-"+blk.ID)).FillWidth().Padding(5, 8).Radius(8).
 						Margin(0, 4, 4, 4).AlignItems(ui.Center)
-					agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
+					kit.AgentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 					inBox.Children(func() {
 						ui.TextInputBase(c.Key("ws-env-search-"+blk.ID), &pv.wsGitA.wsEnvQuery).FillWidth().MinWidth(0).
 							FontSize(12).TextColor(p.Text).Placeholder(tx.SidebarSearchPlaceholder()).PlaceholderColor(tones.Tertiary)

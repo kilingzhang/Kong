@@ -7,7 +7,11 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongrpc"
+	approvalsui "kong/internal/ui/chat/approvals"
+	"kong/internal/ui/kit"
 	"kong/locales"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -114,6 +118,146 @@ type paneReqDeckInputState struct {
 	reviewBranch        string
 	reviewCommitSHA     string
 	reviewInstructions  string
+}
+
+func (d *paneReqDeckInputState) approvalDraft() approvalsui.DraftState {
+	if d == nil {
+		return approvalsui.DraftState{}
+	}
+	return approvalsui.DraftState{
+		QuestionIdx:   &d.reqQuestionIdx,
+		ActiveID:      &d.reqActiveID,
+		ScopeSession:  &d.reqScopeSession,
+		DraftAnswers:  &d.reqDraftAnswers,
+		OtherSelected: &d.reqOtherSelected,
+		OtherText:     &d.reqOtherText,
+		MultiSelect:   &d.reqMultiSelect,
+		Submitting:    &d.reqSubmitting,
+	}
+}
+
+type agentDeckUIState struct {
+	deck             approvalsui.DeckState
+	lastGroupBounds  ui.Rect
+	dockedCardBounds ui.Rect
+	burstAt          time.Time
+}
+
+func getAgentDeckUIState(a *app, blockID string, create bool) *agentDeckUIState {
+	if a == nil {
+		return nil
+	}
+	if a.agent.approvalDecks == nil {
+		if !create {
+			return nil
+		}
+		a.agent.approvalDecks = make(map[string]*agentDeckUIState)
+	}
+	st := a.agent.approvalDecks[blockID]
+	if st == nil && create {
+		if a.layout != nil {
+			for existingID := range a.agent.approvalDecks {
+				if a.layout.Blocks[existingID] == nil {
+					delete(a.agent.approvalDecks, existingID)
+				}
+			}
+		}
+		st = &agentDeckUIState{}
+		st.deck.Init(&st.lastGroupBounds, &st.dockedCardBounds, &st.burstAt)
+		a.agent.approvalDecks[blockID] = st
+	}
+	return st
+}
+
+func markAnsweredInputItemSeen(seen map[string]bool, it *agentRenderItem) {
+	if seen == nil || it == nil {
+		return
+	}
+	if it.AnsweredInput != nil && it.AnsweredInput.ID != "" {
+		seen[it.AnsweredInput.ID] = true
+	}
+	if trimmed := strings.TrimPrefix(it.ID, "answered-input:"); trimmed != "" && trimmed != it.ID {
+		seen[trimmed] = true
+	}
+}
+
+func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRequest, answers map[string][]string, now time.Time) {
+	if sv == nil {
+		return
+	}
+	turnID := kit.FirstNonEmptyString(req.TurnID, sv.activeTurnID)
+	qsCopy, masked := approvalsui.MaskAnsweredUserInput(req.Questions, answers)
+	if sv.disclosures.answeredUserInputs == nil {
+		sv.disclosures.answeredUserInputs = make(map[string]agentAnsweredUserInput)
+	}
+	sv.disclosures.answeredUserInputs[req.ID] = agentAnsweredUserInput{
+		Questions: qsCopy,
+		Answers:   masked,
+		At:        now,
+		TurnID:    turnID,
+		ItemID:    req.ItemID,
+	}
+	if len(sv.disclosures.answeredUserInputs) > 64 {
+		oldestID := ""
+		var oldest time.Time
+		for id, rec := range sv.disclosures.answeredUserInputs {
+			if oldestID == "" || rec.At.Before(oldest) {
+				oldestID = id
+				oldest = rec.At
+			}
+		}
+		delete(sv.disclosures.answeredUserInputs, oldestID)
+	}
+	if turnID != "" && len(qsCopy) > 0 {
+		if itemID := agentproto.AnsweredInputTurnItemID(req.ID); itemID != "" {
+			atMs := now.UnixMilli()
+			if now.IsZero() || atMs <= 0 {
+				atMs = time.Now().UnixMilli()
+			}
+			startedAtMs := atMs
+			if req.CreatedAt > 0 {
+				startedAtMs = req.CreatedAt
+			}
+			recCopy := agentproto.AnsweredInputRecord{
+				ID:        req.ID,
+				TurnID:    turnID,
+				ItemID:    req.ItemID,
+				AtMs:      atMs,
+				Questions: qsCopy,
+				Answers:   masked,
+			}
+			if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+				existing.Kind = agentproto.TurnItemKindAnsweredInput
+				existing.Status = "completed"
+				existing.Completed = true
+				existing.CompletedAtMs = atMs
+				existing.AnsweredInput = cloneAgentAnsweredInputRecord(&recCopy)
+			} else {
+				ri := &agentRenderItem{
+					ID:            itemID,
+					TurnID:        turnID,
+					Kind:          agentproto.TurnItemKindAnsweredInput,
+					Status:        "completed",
+					StartedAtMs:   startedAtMs,
+					CompletedAtMs: atMs,
+					Completed:     true,
+					AnsweredInput: cloneAgentAnsweredInputRecord(&recCopy),
+				}
+				insIdx := len(sv.items)
+				if req.ItemID != "" {
+					for i, it := range sv.items {
+						if it != nil && it.ID == req.ItemID && (it.TurnID == "" || it.TurnID == turnID) {
+							insIdx = i + 1
+							break
+						}
+					}
+				}
+				sv.items = slices.Insert(sv.items, insIdx, ri)
+				sv.indexRenderItem(ri)
+			}
+		}
+	}
+	sv.contentSeq++
 }
 
 type paneWorkspaceBranchState struct {

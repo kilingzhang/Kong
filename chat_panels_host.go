@@ -12,6 +12,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
+	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/chat/gitpanel"
 	outboxui "kong/internal/ui/chat/outbox"
 	translationui "kong/internal/ui/chat/translation"
@@ -415,7 +416,7 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 	}
 	actMode := prefs.NormalizeDefaultGitAction(h.a.prefs.Interface.DefaultGitAction)
 	actLabel := h.a.gitActionLabel(tx, actMode)
-	actBtn := agentReqGhostButton(c, agentReqButtonOpts{
+	actBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 		Palette: p, Surface: surf,
 		Key: "changes-commit-" + blk.ID, Label: actLabel,
 		DisableMotion: disableMotion,
@@ -608,4 +609,189 @@ func (h *outboxHost) IsAudioPath(path string) bool       { return agentIsAudioPa
 func (h *outboxHost) FileIcon(path string) kit.IconRef   { return agentComposerFileIcon(path) }
 func (h *outboxHost) OptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, atts []string) string {
 	return agentOptimisticMediaLabel(trimmed, media, atts)
+}
+
+func (a *app) approvals() *approvalsui.Controller {
+	if a != nil && a.subsystems.approvals == nil {
+		a.subsystems.approvals = approvalsui.New(&approvalsHost{a: a})
+	}
+	if a == nil {
+		return approvalsui.New(nil)
+	}
+	return a.subsystems.approvals
+}
+
+func (a *app) approvalDeckArgs(args agentComposerDeckArgs) approvalsui.DeckRenderArgs {
+	var blockID, sessionID string
+	if args.blk != nil {
+		blockID = args.blk.ID
+		sessionID = args.blk.SessionID
+	}
+	var pending []agentproto.PendingRequest
+	if args.sv != nil {
+		pending = args.sv.pendingRequests
+	}
+	var draft approvalsui.DraftState
+	if args.pv != nil {
+		draft = args.pv.reqDeck.approvalDraft()
+	}
+	return approvalsui.DeckRenderArgs{
+		Theme:           args.t,
+		Palette:         args.p,
+		Tones:           args.tones,
+		Tx:              args.tx,
+		BlockID:         blockID,
+		SessionID:       sessionID,
+		PendingRequests: pending,
+		Draft:           draft,
+		DisableMotion:   args.disableMotion,
+	}
+}
+
+func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentproto.PendingRequest) agentproto.PendingRequest {
+	if sv == nil || req.ItemID == "" {
+		return req
+	}
+	it := sv.itemByID[req.ItemID]
+	if it == nil {
+		for i := len(sv.items) - 1; i >= 0; i-- {
+			if sv.items[i] != nil && sv.items[i].ID == req.ItemID {
+				it = sv.items[i]
+				break
+			}
+		}
+	}
+	if it == nil {
+		return req
+	}
+	return approvalsui.MergePendingRequestItemFallback(req, it.Changes, it.Command, it.Cwd)
+}
+
+type approvalsHost struct {
+	a *app
+}
+
+func (h *approvalsHost) Messages(c *ui.Context) locales.Messages        { return h.a.tx(c) }
+func (h *approvalsHost) Viewport() kit.ViewportProfile                  { return h.a.viewport }
+func (h *approvalsHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return h.a.agentSurfaces(t, p)
+}
+func (h *approvalsHost) MotionDisabled(c *ui.Context) bool              { return h.a.agentMotionDisabled(c) }
+func (h *approvalsHost) OverdriveMotion(c *ui.Context) bool             { return h.a.isOverdriveMotion(c) }
+func (h *approvalsHost) HD2DEnergyScale(c *ui.Context) float32          { return h.a.hd2dEnergyScale(c) }
+func (h *approvalsHost) Progress(el ui.Element, key string, open bool, c *ui.Context) float32 {
+	return h.a.agentProgress(el, key, open, c)
+}
+func (h *approvalsHost) MonoFontFamily() string                         { return h.a.monoFontFamily() }
+func (h *approvalsHost) ScaledDocFont(base float32) float32             { return h.a.scaledDocFont(base) }
+func (h *approvalsHost) ScaledCardMonoFont(base float32) float32        { return h.a.scaledCardMonoFont(base) }
+func (h *approvalsHost) UseTouchUI(c *ui.Context) bool                  { return h.a.useTouchUI(c) }
+func (h *approvalsHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
+	return h.a.touchControlSize(c, minPx)
+}
+func (h *approvalsHost) TouchHapticSelection(c *ui.Context)             { h.a.touchHapticSelection(c) }
+func (h *approvalsHost) TouchHapticLight(c *ui.Context)                 { h.a.touchHapticLight(c) }
+func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)               { h.a.touchHapticSuccess(c) }
+func (h *approvalsHost) FolderIcon() kit.IconRef                        { return agentFolderIcon }
+func (h *approvalsHost) ShieldReadIcon() kit.IconRef                    { return agentShieldReadIcon }
+func (h *approvalsHost) SquarePenIcon() kit.IconRef                     { return agentSquarePenIcon }
+func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef           { return agentToolFileIcon(path) }
+func (h *approvalsHost) DeckState(blockID string, create bool) *approvalsui.DeckState {
+	if st := getAgentDeckUIState(h.a, blockID, create); st != nil {
+		return &st.deck
+	}
+	return nil
+}
+func (h *approvalsHost) IsBlockFocused(blockID string) bool {
+	if h.a == nil || blockID == "" {
+		return false
+	}
+	wl := h.a.ensureLayout()
+	if wl == nil {
+		return false
+	}
+	for _, w := range wl.Windows {
+		if w != nil && w.FocusedBlockID == blockID {
+			return true
+		}
+	}
+	return false
+}
+func (h *approvalsHost) RequestInFlight(requestID string) bool {
+	return h.a != nil && h.a.agent.reqInFlight != nil && h.a.agent.reqInFlight[requestID]
+}
+func (h *approvalsHost) HasBlockingPopover(blockID string) bool {
+	if h.a == nil {
+		return false
+	}
+	if h.a.agent.paletteNav.paletteOpen {
+		return true
+	}
+	pv := h.a.agent.panes[blockID]
+	return pv != nil && (pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.workspacePopoverOpen)
+}
+func (h *approvalsHost) HasComposerDraftOrTrigger(blockID string) bool {
+	if h.a == nil {
+		return false
+	}
+	pv := h.a.agent.panes[blockID]
+	return pv != nil && (pv.triggerUI.composerTriggerKind != "" || strings.TrimSpace(pv.draft) != "")
+}
+func (h *approvalsHost) PaneProjectRoot(blockID string) string {
+	if h.a == nil || h.a.layout == nil {
+		return ""
+	}
+	proj, _ := h.a.agentPaneProject(h.a.layout.Blocks[blockID])
+	return proj.RootPath
+}
+func (h *approvalsHost) ResolvePendingRequestFallback(sessionID string, req agentproto.PendingRequest) agentproto.PendingRequest {
+	if h.a == nil {
+		return req
+	}
+	return resolveAgentPendingRequestItemFallback(h.a.agent.sessions[sessionID], req)
+}
+func (h *approvalsHost) RespondRequest(sessionID, requestID string, decision agentproto.RequestDecision) {
+	h.a.agentRespondRequest(sessionID, requestID, decision)
+}
+func (h *approvalsHost) RecordAnsweredUserInput(sessionID string, req agentproto.PendingRequest, answers map[string][]string, now time.Time) {
+	if h.a == nil {
+		return
+	}
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		agentRecordAnsweredUserInput(sv, req, answers, now)
+	}
+}
+func (h *approvalsHost) OpenSubagentPane(subagentSessionID, sourceBlockID string) {
+	h.a.agentOpenSubagentPane(subagentSessionID, sourceBlockID)
+}
+func (h *approvalsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget) {
+	h.a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
+}
+func (h *approvalsHost) ActionBlockedToast(action, detail string) {
+	h.a.shell().ActionBlockedToast(action, detail)
+}
+func (h *approvalsHost) OpenExternalURL(rawURL string) {
+	h.a.agentOpenExternalURL(rawURL)
+}
+func (h *approvalsHost) TrySideChatFromOther(tx locales.Messages, blockID, raw string, onDone func()) bool {
+	if h.a == nil || h.a.layout == nil {
+		return false
+	}
+	blk := h.a.layout.Blocks[blockID]
+	if blk == nil {
+		return false
+	}
+	if prompt, sideChat := parseAgentSideChatCommand(raw); sideChat && h.a.agentSideChatDisabledReason(tx, blk) == "" {
+		h.a.agentStartSideChatInternal(blk.ID, "", prompt, false, onDone)
+		return true
+	}
+	return false
+}
+func (h *approvalsHost) FocusComposer(c *ui.Context, blockID string) {
+	if h.a == nil {
+		return
+	}
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		pv.compFocus.composerHandle.Focus(c)
+	}
 }

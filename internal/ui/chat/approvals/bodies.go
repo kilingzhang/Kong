@@ -1,33 +1,49 @@
-package main
+package approvals
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func agentReqScrollbarStyle(tones agentTones) ui.ScrollbarStyle {
-	return ui.ScrollbarStyle{
-		TrackWidth: 8,
-		ThumbWidth: 4,
-		Radius:     2,
-		MinLength:  20,
-		Thumb:      tones.Tertiary.Alpha(0.46),
-		Hover:      tones.Secondary.Alpha(0.72),
-		Active:     tones.Secondary.Alpha(0.92),
-	}
+type reqRenderCtx struct {
+	Theme         *ui.Theme
+	Palette       kit.Palette
+	Tones         kit.AgentTones
+	Surface       kit.AgentSurfaceSpec
+	Tx            locales.Messages
+	BlockID       string
+	Draft         DraftState
+	Deck          *DeckState
+	Req           agentproto.PendingRequest
+	SessionID     string
+	Submitting    bool
+	DisableMotion bool
 }
 
-func (a *app) renderAgentPendingRequestCard(
-	c *ui.Context, rc agentReqRenderCtx, queueLen int, closing bool,
+func (rc reqRenderCtx) dark() bool {
+	return rc.Theme != nil && rc.Theme.Dark
+}
+
+type approveDeclineOpts struct {
+	Prefix         string
+	SessionID      string
+	ReqID          string
+	AllowSession   bool
+	SessionWarning string
+	RuleAction     string
+}
+
+func (ctrl *Controller) renderPendingRequestCard(
+	c *ui.Context, rc reqRenderCtx, queueLen int, closing bool,
 ) {
-	t, p, tones, tx, blk, pv, req :=
-		rc.Theme, rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Pane, rc.Req
-	surf := a.agentSurfaces(t, p)
+	t, p, tones, tx, req := rc.Theme, rc.Palette, rc.Tones, rc.Tx, rc.Req
+	surf := ctrl.host.Surfaces(t, p)
 	rc.Surface = surf
 
 	hdrTitle := tx.AgentReqCommandTitle()
@@ -53,12 +69,7 @@ func (a *app) renderAgentPendingRequestCard(
 	showQStep := false
 	qStepCur, qStepTotal := 1, 0
 	if req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0 {
-		qIdx := pv.reqDeck.reqQuestionIdx
-		if qIdx < 0 {
-			qIdx = 0
-		} else if qIdx >= len(req.Questions) {
-			qIdx = len(req.Questions) - 1
-		}
+		qIdx := rc.Draft.clampQuestionIdx(len(req.Questions))
 		activeQHeader = strings.TrimSpace(req.Questions[qIdx].Header)
 		if len(req.Questions) > 1 {
 			showQStep = true
@@ -75,8 +86,8 @@ func (a *app) renderAgentPendingRequestCard(
 		rightReserve += 68
 	}
 
-	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
-	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
+	submitting := closing || rc.Draft.submitting() || ctrl.host.RequestInFlight(req.ID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, rc.SessionID)
 	rc.Submitting = submitting
 	rc.SessionID = sessionID
 
@@ -87,7 +98,6 @@ func (a *app) renderAgentPendingRequestCard(
 	})
 
 	card.Children(func() {
-		// Header strip with crisp integer-snapped Cosmic Pixel beacon.
 		hdr := ui.Row(c.Key("req-card-hdr-"+req.ID)).FillWidth().Padding(10, 14, 5, 14).Gap(6).
 			Wrap().AlignItems(ui.Center)
 		hdr.Children(func() {
@@ -116,7 +126,7 @@ func (a *app) renderAgentPendingRequestCard(
 								ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
 							})
 							btn.OnClick(func() {
-								a.agentOpenSubagentPane(req.SubagentSessionID, blk.ID)
+								ctrl.host.OpenSubagentPane(req.SubagentSessionID, rc.BlockID)
 								c.Services().Invalidate()
 							})
 						} else {
@@ -145,35 +155,35 @@ func (a *app) renderAgentPendingRequestCard(
 
 		switch req.Kind {
 		case agentproto.PendingRequestCommandExecution:
-			a.renderAgentCommandApprovalBody(c, rc)
+			ctrl.renderCommandApprovalBody(c, rc)
 		case agentproto.PendingRequestFileChange:
-			a.renderAgentFileChangeApprovalBody(c, rc)
+			ctrl.renderFileChangeApprovalBody(c, rc)
 		case agentproto.PendingRequestPermissions:
-			a.renderAgentPermissionsApprovalBody(c, rc)
+			ctrl.renderPermissionsApprovalBody(c, rc)
 		case agentproto.PendingRequestUserInput:
-			a.renderAgentUserInputBody(c, rc)
+			ctrl.renderUserInputBody(c, rc)
 		case agentproto.PendingRequestDynamicToolCall:
-			a.renderAgentDynamicToolCallBody(c, rc)
+			ctrl.renderDynamicToolCallBody(c, rc)
 		}
 
 		ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
 	})
 }
 
-func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx) {
+func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx) {
 	dark, p, tones, tx, st, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Deck, rc.Req
-	monoFont := a.monoFontFamily()
-	monoSmall := a.scaledCardMonoFont(10.5)
-	monoReg := a.scaledCardMonoFont(11)
-	monoCode := a.scaledCardMonoFont(12)
+	monoFont := ctrl.host.MonoFontFamily()
+	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
+	monoReg := ctrl.host.ScaledCardMonoFont(11)
+	monoCode := ctrl.host.ScaledCardMonoFont(12)
 	ui.Column(c.Key("req-cmd-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
 			if kit.ApprovalTextNeedsSpecialRender(reason) {
 				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-cmd-reason-" + req.ID, Text: reason, FontSize: a.scaledDocFont(12), TextColor: tones.Secondary,
+					Key: "req-cmd-reason-" + req.ID, Text: reason, FontSize: ctrl.host.ScaledDocFont(12), TextColor: tones.Secondary,
 				}).FillWidth()
 			} else {
-				ui.Text(c, reason).FontSize(a.scaledDocFont(12)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				ui.Text(c, reason).FontSize(ctrl.host.ScaledDocFont(12)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 			}
 		}
 
@@ -182,9 +192,9 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 				if strings.TrimSpace(req.Cwd) != "" {
 					cwdRow := ui.Row(c.Key("req-cmd-cwd")).Padding(3, 7).Radius(5).Gap(5).AlignItems(ui.Center).
 						MaxWidthPercent(100).MinWidth(0)
-					agentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
+					kit.AgentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
 					cwdRow.Children(func() {
-						agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
+						ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
 							TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
@@ -210,8 +220,8 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 		if cmdText != "" {
 			sc := ui.Scroll(c.Key("cmd-scroll-"+req.ID)).FillWidth().MaxHeight(108).
 				TrackScroll(st.scrollForCommand(req.ID)).ScrollbarAxes(false, true).
-				ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
-			agentPixelBracketSurface(sc, dark, p, tones, false)
+				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
+			kit.AgentPixelBracketSurface(sc, dark, p, tones, false)
 			sc.Children(func() {
 				ui.Row(c).FillWidth().Padding(8, 10).Gap(7).AlignItems(ui.Start).MinWidth(0).Children(func() {
 					ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(700).
@@ -238,7 +248,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 			}
 			ruleRow := ui.Row(c.Key("req-cmd-rule-"+req.ID)).FillWidth().Padding(5, 8).Radius(7).Gap(6).
 				AlignItems(ui.Center).MinWidth(0)
-			agentTrayFieldSurface(ruleRow, dark, p, tones, false, false)
+			kit.AgentTrayFieldSurface(ruleRow, dark, p, tones, false, false)
 			ruleRow.Children(func() {
 				kit.AgentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, tx.AgentReqSuggestedRule(), false)
 				ui.Text(c, ruleText).Font(monoFont).FontSize(monoReg).TextColor(p.Text).
@@ -247,10 +257,10 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 		}
 
 		if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
-			renderAgentSessionScopeWarningRow(c, p, "req-cmd-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
+			renderSessionScopeWarningRow(c, p, "req-cmd-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
 		}
 
-		a.renderAgentApproveDeclineFooter(c, rc, agentApproveDeclineOpts{
+		ctrl.renderApproveDeclineFooter(c, rc, approveDeclineOpts{
 			Prefix:         "cmd",
 			SessionID:      rc.SessionID,
 			ReqID:          req.ID,
@@ -261,7 +271,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 	})
 }
 
-func renderAgentSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warning string) {
+func renderSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warning string) {
 	ui.Row(c.Key(key)).FillWidth().Padding(6, 9).Radius(7).Gap(7).AlignItems(ui.Start).MinWidth(0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 		kit.InfoIcon.StandardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
@@ -269,19 +279,19 @@ func renderAgentSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warnin
 	})
 }
 
-func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCtx, opts agentApproveDeclineOpts) {
+func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCtx, opts approveDeclineOpts) {
 	p, tones, surf, tx, st, submitting, disableMotion :=
 		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Deck, rc.Submitting, rc.DisableMotion
 	prefix, sessionID, reqID, allowSession, sessionWarning, ruleAction :=
 		opts.Prefix, opts.SessionID, opts.ReqID, opts.AllowSession, opts.SessionWarning, opts.RuleAction
 	dark := c.Theme().Dark
 	ui.Row(c.Key("req-" + prefix + "-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		decBtn := agentReqActionButton(c, agentReqButtonOpts{
+		decBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Tones: tones, Surface: surf,
 			Key: prefix + "-decline", Label: tx.AgentReqDecline(),
 			Danger: true, Disabled: submitting, DisableMotion: disableMotion,
 			OnClick: func() {
-				a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
+				ctrl.host.RespondRequest(sessionID, reqID, agentproto.RequestDecision{
 					Action:             "decline",
 					HandlerAttribution: "user",
 				})
@@ -293,19 +303,19 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 				fg = p.DangerOnContainer
 			}
 			ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-			agentRenderKeycap(c, dark, p, tones, "Esc", false)
+			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 		})
 
 		ui.Box(c).Grow(1).MinWidth(4)
 
 		ui.Row(c.Key("req-" + prefix + "-allow-group")).Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).Children(func() {
 			if allowSession && ruleAction != "" {
-				ruleBtn := agentReqActionButton(c, agentReqButtonOpts{
+				ruleBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: prefix + "-allow-rule", Label: tx.AgentReqAllowAlwaysRule(),
 					Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
+						ctrl.host.RespondRequest(sessionID, reqID, agentproto.RequestDecision{
 							Action:             ruleAction,
 							GrantScope:         "session",
 							HandlerAttribution: "user",
@@ -318,12 +328,12 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 			}
 
 			if allowSession {
-				sessBtn := agentReqActionButton(c, agentReqButtonOpts{
+				sessBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: prefix + "-allow-session", Label: tx.AgentReqAllowSession(),
 					Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
+						ctrl.host.RespondRequest(sessionID, reqID, agentproto.RequestDecision{
 							Action:             "acceptForSession",
 							GrantScope:         "session",
 							HandlerAttribution: "user",
@@ -338,316 +348,34 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 				})
 			}
 
-			allowBtn := agentReqActionButton(c, agentReqButtonOpts{
+			allowBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 				Palette: p, Tones: tones, Surface: surf,
 				Key: prefix + "-allow-once", Label: tx.AgentReqAllowOnce(),
 				Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
 					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
+					ctrl.host.RespondRequest(sessionID, reqID, agentproto.RequestDecision{
 						Action:             "accept",
 						HandlerAttribution: "user",
 					})
 				},
 			})
 			allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-				if st != nil && !st.anim.animatingOut {
+				if st != nil && !st.approvalAnim.animatingOut {
 					st.primaryBtnBounds = r
 				}
 			})
 			allowBtn.Children(func() {
 				ui.Text(c, tx.AgentReqAllowOnce()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "↩", true)
+				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
 			})
 		})
 	})
 }
 
-type agentFileChangeDiffPreview struct {
-	ch        agentproto.FileChangeSummary
-	target    kit.FilePreviewTarget
-	canOpen   bool
-	rootFound string
-	rel       string
-}
-
-func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRenderCtx) {
-	dark, p, tones, tx, blk, req :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
-	proj, _ := a.agentPaneProject(blk)
-	previewRoot := proj.RootPath
-	if previewRoot == "" {
-		previewRoot = kit.FirstNonEmptyString(req.GrantRoot, req.Cwd)
-	}
-
-	monoFont := a.monoFontFamily()
-	monoMedium := a.scaledCardMonoFont(11.5)
-	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-fc-reason-" + req.ID, Text: reason, FontSize: a.scaledDocFont(12), TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(a.scaledDocFont(12)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
-
-		if len(req.Changes) > 0 {
-			diffPrev, hasDiffPreview := a.renderAgentFileChangeList(c, rc, previewRoot)
-			if hasDiffPreview && len(req.Changes) <= 3 {
-				a.renderAgentFileChangeMicroPreview(c, rc, diffPrev)
-			}
-		} else if strings.TrimSpace(req.GrantRoot) != "" {
-			rootRow := ui.Row(c.Key("req-fc-grant-root")).FillWidth().Padding(6, 9).Radius(7).Gap(6).AlignItems(ui.Center).
-				MinWidth(0)
-			agentTrayFieldSurface(rootRow, dark, p, tones, false, false)
-			rootRow.Children(func() {
-				agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
-					TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			})
-		}
-
-		allowSession := req.AllowSessionScope
-		if allowSession && strings.TrimSpace(req.SessionScopeWarning) != "" {
-			renderAgentSessionScopeWarningRow(c, p, "req-fc-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
-		}
-		a.renderAgentApproveDeclineFooter(c, rc, agentApproveDeclineOpts{
-			Prefix:         "fc",
-			SessionID:      rc.SessionID,
-			ReqID:          req.ID,
-			AllowSession:   allowSession,
-			SessionWarning: req.SessionScopeWarning,
-		})
-	})
-}
-
-func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, previewRoot string) (agentFileChangeDiffPreview, bool) {
-	p, tones, surf, tx, blk, st, req, disableMotion :=
-		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Block, rc.Deck, rc.Req, rc.DisableMotion
-	monoFont := a.monoFontFamily()
-	monoSmall := a.scaledCardMonoFont(10.5)
-	monoMedium := a.scaledCardMonoFont(11.5)
-	var diffPrev agentFileChangeDiffPreview
-	hasDiffPreview := false
-	sc := ui.Scroll(c.Key("fc-scroll-"+req.ID)).FillWidth().MaxHeight(132).
-		TrackScroll(st.scrollForChanges(req.ID)).ScrollbarAxes(false, true).
-		ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
-	sc.Children(func() {
-		ui.Column(c.Key("req-fc-list")).FillWidth().MinWidth(0).Children(func() {
-			for i, ch := range req.Changes {
-				idx := i
-				rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
-				targetRoot := previewRoot
-				tgt, canOpen := kit.MakeFileChangePreviewTarget(ch, targetRoot)
-				if !canOpen {
-					if altRoot := kit.FirstNonEmptyString(req.GrantRoot, req.Cwd); altRoot != "" && altRoot != targetRoot {
-						if altTgt, altOK := kit.MakeFileChangePreviewTarget(ch, altRoot); altOK {
-							tgt = altTgt
-							targetRoot = altRoot
-							canOpen = true
-						}
-					}
-				}
-				rel := kit.FirstNonEmptyString(kit.RelPath(targetRoot, rawPath), rawPath)
-				if !hasDiffPreview && strings.TrimSpace(ch.Diff) != "" {
-					hasDiffPreview = true
-					diffPrev = agentFileChangeDiffPreview{
-						ch:        ch,
-						target:    tgt,
-						canOpen:   canOpen,
-						rootFound: targetRoot,
-						rel:       rel,
-					}
-				}
-				effAdd, effDel := kit.EffectiveFileChangeCounts(ch)
-				if idx > 0 {
-					ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder.Alpha(0.6))
-				}
-				row := ui.Row(c.Key("req-fc-row-"+strconv.Itoa(idx))).FillWidth().Padding(2, 0).Gap(6).
-					Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0)
-				row.Children(func() {
-					openBtn := ui.ButtonBase(c.Key("fc-file-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 24)).Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).
-						Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(130).Grow(1).Shrink(1).
-						Label(rel)
-					if canOpen {
-						if openBtn.Pressed() {
-							openBtn.Background(p.Pressed)
-						} else if kit.TouchHover(c, openBtn) {
-							openBtn.Background(surf.RowHover)
-						}
-						kit.ApplyTouchPressScale(c, openBtn, 0.98, disableMotion)
-					}
-					openBtn.OnClick(func() {
-						a.touchHapticSelection(c)
-						if canOpen {
-							a.explorer().OpenFilePreviewFromBlock(blk.ID, targetRoot, tgt)
-						} else {
-							a.shell().ActionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
-						}
-					})
-					openBtn.Children(func() {
-						switch ch.Kind {
-						case "add":
-							kit.AgentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
-						case "delete":
-							kit.AgentReqPillBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
-						default:
-							if ch.MovePath != "" {
-								kit.AgentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
-							} else {
-								kit.DiffIcon.StandardView(c, p.Info).Shrink(0)
-							}
-						}
-						agentToolFileIcon(rawPath).StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(500).TextColor(p.Text).
-							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-						if effAdd > 0 {
-							ui.Text(c, "+"+strconv.Itoa(effAdd)).Font(monoFont).FontSize(monoSmall).
-								TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
-						}
-						if effDel > 0 {
-							ui.Text(c, "-"+strconv.Itoa(effDel)).Font(monoFont).FontSize(monoSmall).
-								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
-						}
-					})
-
-					if canOpen {
-						diffBtn := ui.ButtonBase(c.Key("fc-view-diff-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 22)).Padding(0, 9).Margin(0, -7, 0, 0).Radius(7).
-							Gap(4).Center().Shrink(0).Label(tx.AgentReqViewDiff())
-						if diffBtn.Pressed() {
-							diffBtn.Background(p.Pressed)
-						} else if kit.TouchHover(c, diffBtn) {
-							diffBtn.Background(surf.RowHover)
-						}
-						kit.ApplyTouchPressScale(c, diffBtn, 0.95, disableMotion)
-						diffBtn.Children(func() {
-							ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-							kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
-						})
-						diffBtn.OnClick(func() {
-							a.touchHapticSelection(c)
-							a.explorer().OpenFilePreviewFromBlock(blk.ID, targetRoot, tgt)
-						})
-					}
-				})
-			}
-		})
-	})
-	return diffPrev, hasDiffPreview
-}
-
-func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRenderCtx, prev agentFileChangeDiffPreview) {
-	dark, p, tones, tx, blk, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
-	monoFont := a.monoFontFamily()
-	monoTiny := a.scaledCardMonoFont(10)
-	monoSmall := a.scaledCardMonoFont(10.5)
-	monoMedium := a.scaledCardMonoFont(11.5)
-	rows, _, _, _ := kit.ParseFileChangeDiffRows(agentproto.FileChangeMeta{
-		Path:     prev.ch.Path,
-		Kind:     prev.ch.Kind,
-		MovePath: prev.ch.MovePath,
-		Diff:     prev.ch.Diff,
-	})
-	var microRows []kit.DiffRow
-	totalChanged := 0
-	for _, r := range rows {
-		if r.Kind == "add" || r.Kind == "del" {
-			totalChanged++
-			if len(microRows) < 4 {
-				microRows = append(microRows, r)
-			}
-		}
-	}
-	if len(microRows) == 0 {
-		for _, r := range rows {
-			if r.Kind == "ctx" {
-				microRows = append(microRows, r)
-				if len(microRows) >= 4 {
-					break
-				}
-			}
-		}
-	}
-	if len(microRows) == 0 {
-		return
-	}
-	previewBox := ui.ButtonBase(c.Key("fc-micro-preview-"+req.ID)).FillWidth().Padding(6, 7).
-		Column().Gap(3).AlignItems(ui.Stretch).Justify(ui.Start).MinWidth(0).
-		Label(prev.rel + " — " + tx.AgentReqViewDiff())
-	hovered := previewBox.Hovered()
-	agentPixelBracketSurface(previewBox, dark, p, tones, hovered)
-	previewBox.OnClick(func() {
-		if prev.canOpen {
-			a.explorer().OpenFilePreviewFromBlock(blk.ID, prev.rootFound, prev.target)
-		} else {
-			a.shell().ActionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
-		}
-	})
-	previewBox.Children(func() {
-		ui.Column(c.Key("fc-micro-hunk-" + req.ID)).FillWidth().Gap(0).Clip().Radius(4).MinWidth(0).Children(func() {
-			for idx, r := range microRows {
-				ln := r.NewLine
-				sign := " "
-				signCol := tones.Tertiary
-				codeCol := tones.Secondary
-				rowTint := ui.Color{}
-				code := strings.TrimPrefix(r.Raw, " ")
-				switch r.Kind {
-				case "add":
-					sign = "+"
-					signCol = p.Success
-					codeCol = p.Text
-					rowTint = p.Success.Alpha(0.068)
-					code = strings.TrimPrefix(r.Raw, "+")
-				case "del":
-					ln = r.OldLine
-					sign = "-"
-					signCol = p.Danger
-					codeCol = p.Text.Mix(p.Danger, 0.25)
-					rowTint = p.Danger.Alpha(0.068)
-					code = strings.TrimPrefix(r.Raw, "-")
-				}
-				if code == "" {
-					code = " "
-				}
-				lnText := ""
-				if ln > 0 {
-					lnText = strconv.Itoa(ln)
-				}
-				lineRow := ui.Row(c.Key("fc-micro-line-"+strconv.Itoa(idx))).FillWidth().Padding(2.2, 6).Gap(5).
-					AlignItems(ui.Center).MinWidth(0)
-				if rowTint.A > 0 {
-					lineRow.Background(rowTint)
-				}
-				lineRow.Children(func() {
-					ui.Row(c).Width(16).Shrink(0).Justify(ui.End).Children(func() {
-						ui.Text(c, lnText).Font(monoFont).FontSize(monoTiny).
-							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-					})
-					ui.Row(c).Width(10).Shrink(0).Justify(ui.Center).Children(func() {
-						ui.Text(c, sign).Font(monoFont).FontSize(monoMedium).FontWeight(600).
-							TextColor(signCol).SingleLine()
-					})
-					ui.Text(c, code).Font(monoFont).FontSize(monoMedium).
-						TextColor(codeCol).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-				})
-			}
-		})
-		if overflow := totalChanged - len(microRows); overflow > 0 {
-			ui.Row(c.Key("fc-micro-more")).FillWidth().Padding(0, 6).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Box(c).Width(31).Height(1).Shrink(0)
-				ui.Text(c, "… +"+strconv.Itoa(overflow)).Font(monoFont).FontSize(monoSmall).
-					TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-			})
-		}
-	})
-}
-
-func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRenderCtx) {
-	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	renderPermChip := func(key string, ic kit.IconRef, icCol, bg, border, fg ui.Color, text string, mono bool) {
 		box := ui.Row(c.Key(key)).Padding(3, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 			Background(bg).MaxWidthPercent(100).MinWidth(0)
@@ -656,10 +384,10 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 		}
 		box.Children(func() {
 			ic.StandardView(c, icCol).Shrink(0)
-			txt := ui.Text(c, text).FontSize(a.scaledCardMonoFont(11)).FontWeight(500).TextColor(fg).
+			txt := ui.Text(c, text).FontSize(ctrl.host.ScaledCardMonoFont(11)).FontWeight(500).TextColor(fg).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if mono {
-				txt.Font(a.monoFontFamily())
+				txt.Font(ctrl.host.MonoFontFamily())
 			}
 		})
 	}
@@ -696,12 +424,12 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 		}
 
 		ui.Row(c.Key("req-perm-footer")).FillWidth().Margin(3, 0, 0, 0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-			decBtn := agentReqActionButton(c, agentReqButtonOpts{
+			decBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 				Palette: p, Tones: tones, Surface: surf,
 				Key: "perm-decline", Label: tx.AgentReqDecline(),
 				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "decline",
 						HandlerAttribution: "user",
 					})
@@ -713,7 +441,7 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 					fg = p.DangerOnContainer
 				}
 				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-				agentRenderKeycap(c, dark, p, tones, "Esc", false)
+				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
 
 			ui.Box(c).Grow(1).MinWidth(4)
@@ -721,17 +449,17 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 			ui.Row(c.Key("req-perm-allow-group")).Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).Children(func() {
 				canSessionScope := req.AllowSessionScope
 				if !canSessionScope {
-					pv.reqDeck.reqScopeSession = false
+					draft.setScopeSession(false)
 				}
 				if canSessionScope {
 					scopeGroupH := float32(26)
 					scopeBtnH := float32(22)
-					if a.useTouchUI(c) {
+					if ctrl.host.UseTouchUI(c) {
 						scopeGroupH = 40
 						scopeBtnH = 36
 					}
 					scopeGroup := ui.Row(c.Key("perm-scope-group")).Height(scopeGroupH).Padding(2).Radius(9).Gap(2).AlignItems(ui.Center).Shrink(0)
-					agentTrayFieldSurface(scopeGroup, dark, p, tones, false, false)
+					kit.AgentTrayFieldSurface(scopeGroup, dark, p, tones, false, false)
 					scopeGroup.Children(func() {
 						scopes := []struct {
 							key      string
@@ -739,8 +467,8 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 							selected bool
 							session  bool
 						}{
-							{key: "perm-scope-turn", label: tx.AgentReqScopeTurn(), selected: !pv.reqDeck.reqScopeSession, session: false},
-							{key: "perm-scope-session", label: tx.AgentReqScopeSession(), selected: pv.reqDeck.reqScopeSession, session: true},
+							{key: "perm-scope-turn", label: tx.AgentReqScopeTurn(), selected: !draft.scopeSession(), session: false},
+							{key: "perm-scope-session", label: tx.AgentReqScopeSession(), selected: draft.scopeSession(), session: true},
 						}
 						for _, sc := range scopes {
 							item := sc
@@ -768,28 +496,28 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 								ui.Text(c, item.label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 							})
 							btn.OnClick(func() {
-								a.touchHapticSelection(c)
-								pv.reqDeck.reqScopeSession = item.session
+								ctrl.host.TouchHapticSelection(c)
+								draft.setScopeSession(item.session)
 							})
 						}
 					})
 				}
 
 				allowLabel := tx.AgentReqAllowOnce()
-				if canSessionScope && pv.reqDeck.reqScopeSession {
+				if canSessionScope && draft.scopeSession() {
 					allowLabel = tx.AgentReqAllowSession()
 				}
-				allowBtn := agentReqActionButton(c, agentReqButtonOpts{
+				allowBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf,
 					Key: "perm-allow", Label: allowLabel,
 					Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
 						scope := "turn"
-						if canSessionScope && pv.reqDeck.reqScopeSession {
+						if canSessionScope && draft.scopeSession() {
 							scope = "session"
 						}
 						st.triggerBurst(c, disableMotion)
-						a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+						ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 							Action:             "accept",
 							GrantScope:         scope,
 							HandlerAttribution: "user",
@@ -797,14 +525,154 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 					},
 				})
 				allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-					if st != nil && !st.anim.animatingOut {
+					if st != nil && !st.approvalAnim.animatingOut {
 						st.primaryBtnBounds = r
 					}
 				})
 				allowBtn.Children(func() {
 					ui.Text(c, allowLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					agentRenderKeycap(c, dark, p, tones, "↩", true)
+					kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
 				})
+			})
+		})
+	})
+}
+
+func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+	monoFont := ctrl.host.MonoFontFamily()
+	isToolPermission := strings.HasPrefix(strings.TrimSpace(req.ToolName), "mcp__") || strings.TrimSpace(req.Reason) != ""
+	ui.Column(c.Key("req-dyntool-body-"+req.ID)).FillWidth().Padding(8, 14, 10, 14).Gap(8).Children(func() {
+		if strings.TrimSpace(req.ToolName) != "" {
+			ui.Row(c.Key("req-dyntool-meta-" + req.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
+				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			})
+		}
+		if reason := strings.TrimSpace(req.Reason); reason != "" {
+			if kit.ApprovalTextNeedsSpecialRender(reason) {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
+					Key: "req-dyntool-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
+				}).FillWidth()
+			} else {
+				ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+			}
+		}
+		if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
+			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
+			kit.AgentPixelBracketSurface(argsBox, dark, p, tones, false)
+			argsBox.Children(func() {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
+					Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
+				}).FillWidth()
+			})
+		}
+
+		if isToolPermission {
+			if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
+				renderSessionScopeWarningRow(c, p, "req-dyntool-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
+			}
+			ctrl.renderApproveDeclineFooter(c, rc, approveDeclineOpts{
+				Prefix:         "dyntool",
+				SessionID:      sessionID,
+				ReqID:          req.ID,
+				AllowSession:   req.AllowSessionScope,
+				SessionWarning: req.SessionScopeWarning,
+			})
+			return
+		}
+
+		val := ""
+		if vals := draft.answersFor("output"); len(vals) > 0 {
+			val = vals[0]
+		}
+		inputBox := ui.Row(c.Key("req-dyntool-in-box-"+req.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).MinWidth(0)
+		kit.AgentTrayFieldSurface(inputBox, dark, p, tones, false, false)
+		inputBox.Children(func() {
+			in := ui.TextInputBase(c.Key("req-dyntool-out-"+req.ID), &val).FillWidth().MinWidth(0).
+				FontSize(12.5).TextColor(p.Text).
+				Placeholder(tx.AgentReqDynamicToolOutputPlaceholder()).PlaceholderColor(tones.Tertiary).
+				Label(tx.AgentReqDynamicToolTitle())
+			if in.Focused() {
+				inputBox.Border(1, surf.ComposerFocusEdge)
+			}
+			in.OnChange(func() {
+				if val == "" {
+					draft.deleteAnswers("output")
+				} else {
+					draft.setAnswers("output", []string{val})
+				}
+			})
+			in.OnSubmit(func() {
+				if submitting {
+					return
+				}
+				if val == "" {
+					draft.deleteAnswers("output")
+				} else {
+					draft.setAnswers("output", []string{val})
+				}
+				st.triggerBurst(c, disableMotion)
+				ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+					Action:             "accept",
+					Answers:            BuildDynamicToolAnswers(draft),
+					HandlerAttribution: "user",
+				})
+			})
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape {
+					ctrl.host.FocusComposer(c, rc.BlockID)
+					return true
+				}
+				return false
+			})
+		})
+
+		ui.Row(c.Key("req-dyntool-actions-" + req.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+			decBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
+				Palette: p, Tones: tones, Surface: surf,
+				Key: "dyntool-decline-" + req.ID, Label: tx.AgentReqDecline(),
+				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
+				OnClick: func() {
+					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+						Action:             "decline",
+						HandlerAttribution: "user",
+					})
+				},
+			}).Margin(0, 0, 0, -7)
+			decBtn.Children(func() {
+				fg := tones.Secondary
+				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
+					fg = p.DangerOnContainer
+				}
+				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
+			})
+
+			ui.Box(c).Grow(1).MinWidth(4)
+
+			allowBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
+				Palette: p, Tones: tones, Surface: surf,
+				Key: "dyntool-allow-" + req.ID, Label: tx.AgentReqDynamicToolRunAllow(),
+				Primary: true, Disabled: submitting, DisableMotion: disableMotion,
+				OnClick: func() {
+					st.triggerBurst(c, disableMotion)
+					ctrl.host.RespondRequest(sessionID, req.ID, agentproto.RequestDecision{
+						Action:             "accept",
+						Answers:            BuildDynamicToolAnswers(draft),
+						HandlerAttribution: "user",
+					})
+				},
+			})
+			allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
+				if st != nil && !st.approvalAnim.animatingOut {
+					st.primaryBtnBounds = r
+				}
+			})
+			allowBtn.Children(func() {
+				ui.Text(c, tx.AgentReqDynamicToolRunAllow()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
 			})
 		})
 	})

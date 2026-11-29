@@ -449,7 +449,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			if sess.ID != "" {
 				sv = a.agent.ensureSessionView(sess.ID)
 			}
-			a.renderAgentDockedUserInput(c, agentComposerDeckArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sv: sv})
+			a.approvals().RenderDockedUserInput(c, a.approvalDeckArgs(agentComposerDeckArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, sv: sv}))
 			// Setup banners block the next send, so they sit just above the input
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.

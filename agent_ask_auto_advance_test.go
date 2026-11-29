@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
@@ -144,13 +145,13 @@ func TestAgentUserInputMultiSelectAnswers(t *testing.T) {
 			reqOtherText:     map[string]string{"q1": "Canary"},
 		},
 	}
-	answers := buildAgentUserInputAnswers(req, pv)
+	answers := approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
 	if !slices.Equal(answers["q1"], []string{"Staging", "Prod", "Canary"}) {
 		t.Fatalf("multi-select answers = %v", answers["q1"])
 	}
 
 	pv.reqDeck.reqMultiSelect = map[string]bool{"q1": false}
-	answers = buildAgentUserInputAnswers(req, pv)
+	answers = approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
 	if !slices.Equal(answers["q1"], []string{"Canary"}) {
 		t.Fatalf("single-select answers = %v", answers["q1"])
 	}

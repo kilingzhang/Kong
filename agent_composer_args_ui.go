@@ -165,20 +165,6 @@ type agentRunningClusterRenderState struct {
 	primaryTooltip   string
 }
 
-type agentUserInputCardArgs struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         agentTones
-	tx            locales.Messages
-	blk           *UIBlock
-	pv            *agentPaneView
-	sv            *agentSessionView
-	st            *agentDeckUIState
-	req           agentproto.PendingRequest
-	disableMotion bool
-	closing       bool
-}
-
 type agentTurnCopyOpts struct {
 	tones         agentTones
 	p             kit.Palette

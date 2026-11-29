@@ -327,7 +327,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 			if rec.AtMs > 0 {
 				at = time.UnixMilli(rec.AtMs)
 			}
-			a.renderAgentAnsweredInputCard(c, p, tones, tx, cardID, agentAnsweredUserInput{
+			a.approvals().RenderAnsweredInputCard(c, p, tones, tx, cardID, agentAnsweredUserInput{
 				Questions: rec.Questions,
 				Answers:   rec.Answers,
 				At:        at,
@@ -535,7 +535,7 @@ func (a *app) renderAgentTimelineBody(c *ui.Context, tc agentTimelineTraceCtx, s
 			}
 			sc := ui.Scroll(c.Key("timeline-scroll-"+stateKey)).FillWidth().MinWidth(0).
 				MaxHeight(maxHeight).TrackScroll(gs.scroll).
-				ScrollbarAxes(false, true).ScrollbarStyle(agentReqScrollbarStyle(tones))
+				ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(tones))
 			sc.Draw(func(_ *ui.Painter, _ ui.Rect) {
 				if follow && gs.pinnedBottom && !gs.scroll.Scrolling() && gs.scroll.MaxY > gs.scroll.Y+0.5 {
 					gs.scroll.Y = gs.scroll.MaxY
