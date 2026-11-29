@@ -270,7 +270,7 @@ func (a *app) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card ui.Color
 	}
 	a.ensureArchivedSessionsLoadedAsync(a.effectiveSettingsTarget())
 	all, filtered, groups := a.archiveSettingsCachedLists(c, tx, s.archiveFilter.archiveQuery)
-	settingsHeading(c, p, tx.ArchiveHeading(), true)
+	kit.SettingsHeading(c, p, tx.ArchiveHeading(), true)
 	if len(all) == 0 {
 		s.archiveFilter.archiveSelected = map[string]bool{}
 		a.archiveSettingsEmptyCard(c, p, card, tx, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint())
@@ -376,7 +376,7 @@ func (a *app) archiveAutoSettledRow(c *ui.Context, p kit.Palette, tx locales.Mes
 		{Value: agentproto.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
 		{Value: agentproto.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
 	}
-	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
+	kit.SettingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
 		kit.SettingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
 			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
 			a.prefs.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(curVal)
@@ -460,11 +460,11 @@ func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGro
 	const rowH = float32(52)
 	const ruleH = float32(1)
 	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(group.sessions), max(float32(280), viewH*0.5))
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if !virtual {
 			for i, sess := range group.sessions {
 				if i > 0 {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 				}
 				a.archiveSettingsRow(c, p, tx, sess)
 			}
@@ -481,7 +481,7 @@ func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGro
 		}
 		for i := first; i < last; i++ {
 			if i > first {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 			a.archiveSettingsRow(c, p, tx, group.sessions[i])
 		}
@@ -600,10 +600,10 @@ func (a *app) archiveSettingsEmptyCard(
 	title string,
 	detail string,
 ) {
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Row(c.Key("archive-settings-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 			Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentArchiveIcon.StandardView(c, p.Muted).Shrink(0)
+			kit.AgentArchiveIcon.StandardView(c, p.Muted).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(13).TextColor(p.Text)
 				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)

@@ -229,7 +229,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 			a.agent.wtPrefsA.wtSettingsDirDraft = st.cur.WorktreesDirectory
 			a.agent.wtPrefsA.wtSettingsDirInited = true
 		}
-		settingsRow(c, p, tx.WtSetDirLabel(), tx.WtSetDirDesc(), func() {
+		kit.SettingsRow(c, p, tx.WtSetDirLabel(), tx.WtSetDirDesc(), func() {
 			in := kit.SettingsTextField(c, "wt-set-dir-in", &a.agent.wtPrefsA.wtSettingsDirDraft,
 				tx.WtSetDirLabel(), tx.WtSetDirPlaceholder(), 210)
 			in.OnSubmit(func() {
@@ -238,11 +238,11 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 				a.saveWorktreeSettingsChangeForServer(st.target, next)
 			})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 	}
 
 	startRemote := resolved.NewWorktreesStartFromOrigin
-	settingsRow(c, p, tx.WtSetStartRemoteLabel(), tx.WtSetStartRemoteDesc(), func() {
+	kit.SettingsRow(c, p, tx.WtSetStartRemoteLabel(), tx.WtSetStartRemoteDesc(), func() {
 		sw := kit.SettingsSwitchKeyed(c.Key("wt-set-start-remote"), &startRemote).Label(tx.WtSetStartRemoteLabel())
 		if sw.Changed() {
 			nextVal := startRemote
@@ -258,7 +258,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		}
 	})
 
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	brMode := agentproto.NormalizeBranchNamingMode(resolved.BranchNamingMode)
 	brDesc := tx.WtSetBranchModeDesc()
 	if brMode == agentproto.BranchNamingSemantic {
@@ -269,7 +269,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		{Value: agentproto.BranchNamingStatic, Label: tx.WtSetBranchModeStatic()},
 		{Value: agentproto.BranchNamingCustom, Label: tx.WtSetBranchModeCustom()},
 	}
-	settingsRow(c, p, tx.WtSetBranchModeLabel(), brDesc, func() {
+	kit.SettingsRow(c, p, tx.WtSetBranchModeLabel(), brDesc, func() {
 		sel := kit.SettingsSelect(c.Key("wt-set-brmode"), &brMode, brOpts).
 			MinWidth(156).Label(tx.WtSetBranchModeLabel())
 		if sel.Changed() {
@@ -291,8 +291,8 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 			a.agent.wtPrefsA.wtSettingsPrefixDraft = resolved.BranchNamePrefix
 			a.agent.wtPrefsA.wtSettingsPrefixInited = true
 		}
-		settingsRule(c, p)
-		settingsRow(c, p, tx.WtSetBranchPrefixLabel(), tx.WtSetBranchPrefixDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.WtSetBranchPrefixLabel(), tx.WtSetBranchPrefixDesc(), func() {
 			in := kit.SettingsTextField(c, "wt-set-prefix-in", &a.agent.wtPrefsA.wtSettingsPrefixDraft,
 				tx.WtSetBranchPrefixLabel(), "kong/", 160)
 			in.OnSubmit(func() {
@@ -313,7 +313,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 			a.agent.wtPrefsA.wtSettingsInstrDraft = resolved.BranchNameInstructions
 			a.agent.wtPrefsA.wtSettingsInstrInited = true
 		}
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		ui.Column(c).FillWidth().Padding(9, 0).Gap(8).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(13).TextColor(p.Text)
@@ -337,7 +337,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 
 func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsViewCtx) {
 	p, tx := st.p, st.tx
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	cleanupEditable := true
 	effectiveRules := st.cur.Cleanup
 	if st.isProjectScope {
@@ -358,7 +358,7 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 			{Value: agentproto.WorktreeCleanupModeOff, Label: tx.WtSetCleanupModeOff()},
 			{Value: agentproto.WorktreeCleanupModeCustom, Label: tx.WtSetCleanupModeCustom()},
 		}
-		settingsRow(c, p, tx.WtSetCleanupModeLabel(), modeDesc, func() {
+		kit.SettingsRow(c, p, tx.WtSetCleanupModeLabel(), modeDesc, func() {
 			sel := kit.SettingsSelect(c.Key("wt-set-cmode"), &mode, modeOpts).
 				MinWidth(140).Label(tx.WtSetCleanupModeLabel())
 			if sel.Changed() {
@@ -376,7 +376,7 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 			effectiveRules = *ov.Cleanup
 		}
 		if cleanupEditable {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 		}
 	}
 
@@ -400,29 +400,29 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 	}
 
 	onDel := effectiveRules.WorktreeOnDelete
-	settingsRow(c, p, tx.WtSetRuleOnDelete(), tx.WtSetRuleOnDeleteDesc(), func() {
+	kit.SettingsRow(c, p, tx.WtSetRuleOnDelete(), tx.WtSetRuleOnDeleteDesc(), func() {
 		sw := kit.SettingsSwitchKeyed(c.Key("wt-set-on-del"), &onDel).Label(tx.WtSetRuleOnDelete())
 		if sw.Changed() {
 			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeOnDelete = onDel })
 		}
 	})
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 
 	onMerge := effectiveRules.WorktreeOnMerge
-	settingsRow(c, p, tx.WtSetRuleOnMerge(), tx.WtSetRuleOnMergeDesc(), func() {
+	kit.SettingsRow(c, p, tx.WtSetRuleOnMerge(), tx.WtSetRuleOnMergeDesc(), func() {
 		sw := kit.SettingsSwitchKeyed(c.Key("wt-set-on-merge"), &onMerge).Label(tx.WtSetRuleOnMerge())
 		if sw.Changed() {
 			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeOnMerge = onMerge })
 		}
 	})
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 
-	settingsRow(c, p, tx.WtSetRuleAfterDays(), tx.WtSetRuleAfterDaysDesc(), func() {
+	kit.SettingsRow(c, p, tx.WtSetRuleAfterDays(), tx.WtSetRuleAfterDaysDesc(), func() {
 		a.renderWorktreeRetentionControl(c, st, "wt-set-after-days", tx.WtSetRuleAfterDays(), effectiveRules.WorktreeAfterDays, func(next *int) {
 			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeAfterDays = next })
 		})
 	})
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 
 	keepVal := agentproto.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen)
 	keepDesc := tx.WtSetKeepUncommittedDesc()
@@ -437,7 +437,7 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 		{Value: agentproto.WorktreeKeepUncommittedChanges, Label: tx.WtSetKeepUncommitted()},
 		{Value: agentproto.WorktreeKeepTrackedChanges, Label: tx.WtSetKeepTracked()},
 	}
-	settingsRow(c, p, tx.WtSetKeepWhenLabel(), keepDesc, func() {
+	kit.SettingsRow(c, p, tx.WtSetKeepWhenLabel(), keepDesc, func() {
 		sel := kit.SettingsSelect(c.Key("wt-set-keep"), &keepVal, keepOpts).
 			MinWidth(156).Label(tx.WtSetKeepWhenLabel())
 		if sel.Changed() {
@@ -511,7 +511,7 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card ui.Col
 	}
 
 	ui.Column(c.Key("settings-worktrees-root")).FillWidth().Children(func() {
-		settingsHeadingRow(c, p, tx.SessionsWorktreesHeading(), func() {
+		kit.SettingsHeadingRow(c, p, tx.SessionsWorktreesHeading(), func() {
 			ui.Box(c).Grow(1)
 			if a.agent.wtPrefsB.wtLastCleanupReport != nil {
 				rep := a.agent.wtPrefsB.wtLastCleanupReport
@@ -541,7 +541,7 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card ui.Col
 			})
 		}
 
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			a.renderWorktreeBranchAndDirSection(c, st)
 			a.renderWorktreeCleanupSection(c, st)
 		})

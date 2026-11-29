@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"slices"
 	"strings"
 )
@@ -18,22 +19,22 @@ func (a *app) syncEmptySessionComposerSelection(blk *UIBlock, pv *agentPaneView,
 	a.syncComposerSelectionForProject(blk, pv, projectID, true)
 }
 
-func paneComposerProjectSelection(pv *agentPaneView) composerProjectSelection {
+func paneComposerProjectSelection(pv *agentPaneView) prefs.ComposerProjectSelection {
 	if pv == nil {
-		return composerProjectSelection{}
+		return prefs.ComposerProjectSelection{}
 	}
-	sel := composerProjectSelection{
+	sel := prefs.ComposerProjectSelection{
 		Engine:             pv.pickerUI.engineOverride,
 		Model:              pv.pickerUI.modelOverride,
 		Effort:             pv.pickerUI.effortOverride,
 		ContextWindow:      pv.pickerUI.contextWindowOverride,
-		AlwaysThinking:     cloneBoolPtr(pv.alwaysThinkingOverride),
+		AlwaysThinking:     prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
 		ProviderInstanceID: pv.providerInstanceOverride,
 	}
 	if pv.ultracodeOverride != nil {
 		sel.Ultracode = *pv.ultracodeOverride
 	}
-	return sel.normalized()
+	return sel.Normalized()
 }
 
 func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, projectID string, allowSession bool) {
@@ -59,7 +60,7 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 	}
 	if pv.composerSelProject == projectID {
 		cur := paneComposerProjectSelection(pv)
-		if cur.Engine != "" && cur.equal(pv.composerSelApplied) {
+		if cur.Engine != "" && cur.Equal(pv.composerSelApplied) {
 			if sid, _ := splitServerEntityID(projectID); sid != localServerID {
 				if inst, known := a.engineInstalledStatusForServer(sid, cur.Engine); known && !inst {
 					a.applyComposerSelectionFromProject(pv, projectID)
@@ -92,7 +93,7 @@ func (a *app) saveComposerSelectionIfChanged(pv *agentPaneView) {
 		return
 	}
 	cur := paneComposerProjectSelection(pv)
-	if cur.equal(pv.composerSelApplied) {
+	if cur.Equal(pv.composerSelApplied) {
 		return
 	}
 	a.setComposerSelectionForProjectFull(pv.composerSelProject, cur)
@@ -101,7 +102,7 @@ func (a *app) saveComposerSelectionIfChanged(pv *agentPaneView) {
 // composerSelectionSubsetOf reports whether the pane shows the stored
 // selection with some values missing (dropped by validation), and nothing the
 // user set afterwards. An empty pane value never conflicts with the store.
-func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
+func composerSelectionSubsetOf(pane, stored prefs.ComposerProjectSelection) bool {
 	differs := false
 	matches := func(p, s string) bool {
 		if p == "" {
@@ -129,7 +130,7 @@ func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
 		if stored.AlwaysThinking != nil {
 			differs = true
 		}
-	} else if !boolPtrEqual(pane.AlwaysThinking, stored.AlwaysThinking) {
+	} else if !prefs.BoolPtrEqual(pane.AlwaysThinking, stored.AlwaysThinking) {
 		return false
 	}
 	if !pane.Ultracode && stored.Ultracode {
@@ -152,7 +153,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 		pv.alwaysThinkingOverride = nil
 		pv.ultracodeOverride = nil
 		pv.providerInstanceOverride = ""
-		pv.composerSelApplied = composerProjectSelection{}
+		pv.composerSelApplied = prefs.ComposerProjectSelection{}
 		return
 	}
 	sid, _ := splitServerEntityID(projectID)
@@ -184,7 +185,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 			effort = strings.TrimSpace(sel.Effort)
 			if a.providerCapabilitiesForServer(sid, engine).SupportsPromptUltrathink {
 				ctxWindow = strings.TrimSpace(sel.ContextWindow)
-				alwaysThinking = cloneBoolPtr(sel.AlwaysThinking)
+				alwaysThinking = prefs.CloneBoolPtr(sel.AlwaysThinking)
 				if sel.Ultracode {
 					u := true
 					ultracode = &u
@@ -216,7 +217,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 					ctxWindow = strings.TrimSpace(sel.ContextWindow)
 				}
 				if sel.AlwaysThinking != nil && (!hasMod || modOpt.SupportsThinkingToggle) {
-					alwaysThinking = cloneBoolPtr(sel.AlwaysThinking)
+					alwaysThinking = prefs.CloneBoolPtr(sel.AlwaysThinking)
 				}
 				if sel.Ultracode && (!hasMod || modOpt.SupportsUltracodeMode()) {
 					u := true
@@ -234,18 +235,18 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	pv.alwaysThinkingOverride = alwaysThinking
 	pv.ultracodeOverride = ultracode
 	pv.providerInstanceOverride = providerInstanceID
-	applied := composerProjectSelection{
+	applied := prefs.ComposerProjectSelection{
 		Engine:             engine,
 		Model:              model,
 		Effort:             effort,
 		ContextWindow:      ctxWindow,
-		AlwaysThinking:     cloneBoolPtr(alwaysThinking),
+		AlwaysThinking:     prefs.CloneBoolPtr(alwaysThinking),
 		ProviderInstanceID: providerInstanceID,
 	}
 	if ultracode != nil {
 		applied.Ultracode = *ultracode
 	}
-	pv.composerSelApplied = applied.normalized()
+	pv.composerSelApplied = applied.Normalized()
 }
 
 // agentRememberComposerSelection stores the pane's engine, model, effort, and
@@ -262,7 +263,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	model := pv.pickerUI.modelOverride
 	effort := pv.pickerUI.effortOverride
 	ctxWindow := pv.pickerUI.contextWindowOverride
-	alwaysThinking := cloneBoolPtr(pv.alwaysThinkingOverride)
+	alwaysThinking := prefs.CloneBoolPtr(pv.alwaysThinkingOverride)
 	ultracode := pv.ultracodeOverride != nil && *pv.ultracodeOverride
 	providerInstanceID := pv.providerInstanceOverride
 	if blk.SessionID != "" {
@@ -289,7 +290,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 					ctxWindow = sess.UserSelection.ContextWindow
 				}
 				if alwaysThinking == nil && sess.UserSelection.AlwaysThinking != nil {
-					alwaysThinking = cloneBoolPtr(sess.UserSelection.AlwaysThinking)
+					alwaysThinking = prefs.CloneBoolPtr(sess.UserSelection.AlwaysThinking)
 				}
 				if pv.ultracodeOverride == nil {
 					ultracode = sess.UserSelection.Ultracode
@@ -308,7 +309,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	if projectID == "" {
 		return
 	}
-	fullSel := composerProjectSelection{
+	fullSel := prefs.ComposerProjectSelection{
 		Engine:             engine,
 		Model:              model,
 		Effort:             effort,
@@ -316,10 +317,10 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		AlwaysThinking:     alwaysThinking,
 		Ultracode:          ultracode,
 		ProviderInstanceID: providerInstanceID,
-	}.normalized()
+	}.Normalized()
 	if blk.SessionID == "" {
 		pv.composerSelProject = projectID
-		pv.composerSelApplied = fullSel.clone()
+		pv.composerSelApplied = fullSel.Clone()
 	} else if pv.composerSelProject == projectID {
 		// Keep the switch-time diff honest for an empty session that already
 		// carries this project's selection.

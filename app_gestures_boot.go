@@ -207,7 +207,7 @@ func (a *app) historySwipeOverlay(c *ui.Context, p kit.Palette) {
 	strip := ui.Row(c.Key("nav-swipe-overlay")).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).IgnoreInput(true)
 	icon := navForwardIcon
 	if a.agent.paletteNav.swipeDir < 0 {
-		icon = navBackIcon
+		icon = kit.NavBackIcon
 		strip.Left(10 + 12*prog)
 	} else {
 		strip.Right(10 + 12*prog)

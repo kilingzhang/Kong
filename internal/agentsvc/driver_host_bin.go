@@ -12,11 +12,11 @@ import (
 )
 
 type (
-	BinaryRemovalPlan      = binaryRemovalPlan
-	ResolvedCandidate      = resolvedCandidate
+	BinaryRemovalPlan       = binaryRemovalPlan
+	ResolvedCandidate       = resolvedCandidate
 	StreamingCLICommandOpts = streamingCLICommandOpts
-	HomebrewOwnership      = homebrewOwnership
-	BinaryAutoScheduleMode = binmgr.ScheduleMode
+	HomebrewOwnership       = homebrewOwnership
+	BinaryAutoScheduleMode  = binmgr.ScheduleMode
 )
 
 const (

@@ -35,11 +35,11 @@ import (
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
 // HookChain, and built-in Goal/Orchestrator/Swarm scheduler modules onto an *agentsvc.Service.
 type SchedulingRuntimeOptions struct {
-	KongExecutable    string
-	Drivers           map[string]agentsvc.ProviderDriver
-	Worktrees         agentsvc.WorktreeManager
-	DisableMCPHTTP    bool
-	SkipOrphanReclaim bool
+	KongExecutable         string
+	Drivers                map[string]agentsvc.ProviderDriver
+	Worktrees              agentsvc.WorktreeManager
+	DisableMCPHTTP         bool
+	SkipOrphanReclaim      bool
 	RemoteDialer           remote.ClientDialer
 	ClaudeProbe            agentproto.ClaudeProbeFunc
 	AntigravityConnFactory agentproto.AntigravityConnFactory

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,22 +20,22 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 	if len(shortcutActions) != 127 {
 		t.Fatalf("expected 127 observed actions, got %d", len(shortcutActions))
 	}
-	p := defaultShortcutPreferences()
-	p.FileBindings = []shortcutBinding{{Action: "client.settings", Key: "cmd+k"}}
-	p.set("client.sidebar.toggle", "Command+Shift+K")
-	p.set("client.settings", "shift+cmd+k")
-	if p.winner("cmd+shift+k") != "client.settings" {
+	p := prefs.DefaultShortcutPreferences()
+	p.FileBindings = []prefs.ShortcutBinding{{Action: "client.settings", Key: "cmd+k"}}
+	p.Set("client.sidebar.toggle", "Command+Shift+K")
+	p.Set("client.settings", "shift+cmd+k")
+	if shortcutWinner(p, "cmd+shift+k") != "client.settings" {
 		t.Fatal("last recorded shortcut must win")
 	}
-	got := p.sorted("command+shift+k")
+	got := shortcutSortedIn(p, "command+shift+k", "en")
 	if len(got) != 2 || got[0].ID != "client.settings" {
 		t.Fatalf("key search precedence: %#v", got)
 	}
-	p.set("client.settings", "")
-	if p.key("client.settings") != "" || p.winner("cmd+shift+k") != "client.sidebar.toggle" {
+	p.Set("client.settings", "")
+	if shortcutKey(p, "client.settings") != "" || shortcutWinner(p, "cmd+shift+k") != "client.sidebar.toggle" {
 		t.Fatal("explicit removal fell back to default or blocked another action")
 	}
-	if len(p.sorted("create workspace window")) == 0 {
+	if len(shortcutSortedIn(p, "create workspace window", "en")) == 0 {
 		t.Fatal("description search omitted the action keywords")
 	}
 	wantSupportedPane := map[string]bool{
@@ -73,13 +74,13 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 			t.Fatalf("expected %s to be supported", id)
 		}
 	}
-	if got := p.executableWinner("shift+cmd+g"); got != "client.find.previous" {
+	if got := shortcutExecutableWinner(p, "shift+cmd+g"); got != "client.find.previous" {
 		t.Fatalf("executableWinner(shift+cmd+g) = %q, want client.find.previous", got)
 	}
-	if got := p.executableWinner("cmd+]"); got != "client.navigation.forward" {
+	if got := shortcutExecutableWinner(p, "cmd+]"); got != "client.navigation.forward" {
 		t.Fatalf("executableWinner(cmd+]) = %q, want client.navigation.forward", got)
 	}
-	if got := p.executableWinner("cmd+["); got != "client.navigation.back" {
+	if got := shortcutExecutableWinner(p, "cmd+["); got != "client.navigation.back" {
 		t.Fatalf("executableWinner(cmd+[) = %q, want client.navigation.back", got)
 	}
 	wantCreation := runtime.GOOS == "darwin"
@@ -88,19 +89,19 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 	}
 }
 func TestShortcutSerializationAndLua(t *testing.T) {
-	p := defaultShortcutPreferences()
-	p.set("client.settings", "cmd+k")
-	p.set("client.window.new", "")
-	p.set("client.sidebar.toggle", "cmd+k")
+	p := prefs.DefaultShortcutPreferences()
+	p.Set("client.settings", "cmd+k")
+	p.Set("client.window.new", "")
+	p.Set("client.sidebar.toggle", "cmd+k")
 	b, err := json.Marshal(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored shortcutPreferences
+	var restored prefs.ShortcutPreferences
 	if err = json.Unmarshal(b, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if restored.winner("cmd+k") != "client.sidebar.toggle" || restored.key("client.window.new") != "" {
+	if shortcutWinner(restored, "cmd+k") != "client.sidebar.toggle" || shortcutKey(restored, "client.window.new") != "" {
 		t.Fatal("roundtrip lost precedence or removal")
 	}
 }
@@ -110,10 +111,10 @@ func TestShortcutKeys(t *testing.T) {
 			t.Fatalf("unsupported recording key %s", key)
 		}
 	}
-	if normalizeShortcut("Command+Shift+K") != "cmd+shift+k" {
+	if prefs.NormalizeShortcut("Command+Shift+K") != "cmd+shift+k" {
 		t.Fatal("modifier canonicalization")
 	}
-	if normalizeShortcut("opt+meta+k") != "alt+cmd+k" {
+	if prefs.NormalizeShortcut("opt+meta+k") != "alt+cmd+k" {
 		t.Fatal("modifier aliases")
 	}
 }
@@ -143,7 +144,7 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	}
 	tt.Key(ui.Super|ui.Shift, ui.KeyK)
 	tt.Frame()
-	if a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" || a.subsystems.shortcuts.recording != "" {
+	if shortcutKey(a.prefs.Shortcuts, "client.sidebar.toggle") != "cmd+shift+k" || a.subsystems.shortcuts.recording != "" {
 		t.Fatal("recording did not persist key")
 	}
 	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" {
@@ -163,7 +164,7 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.shortcuts.recording != "" || a.prefs.Shortcuts.key("client.sidebar.toggle") != "cmd+shift+k" {
+	if a.subsystems.shortcuts.recording != "" || shortcutKey(a.prefs.Shortcuts, "client.sidebar.toggle") != "cmd+shift+k" {
 		t.Fatal("cancel changed binding")
 	}
 	if err := tt.Click("Change the shortcut for Toggle Sidebar"); err != nil {
@@ -174,7 +175,7 @@ func TestShortcutRecordingCancelRemoveAndDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.prefs.Shortcuts.key("client.sidebar.toggle") != "" {
+	if shortcutKey(a.prefs.Shortcuts, "client.sidebar.toggle") != "" {
 		t.Fatal("remove did not disable binding")
 	}
 	// Rebuild through disappearing rows to exercise persistent widget identity.
@@ -218,7 +219,7 @@ func TestShortcutConfigurationMenu(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.persistSettings = true
-	a.prefs.Shortcuts.set("client.settings", "cmd+k")
+	a.prefs.Shortcuts.Set("client.settings", "cmd+k")
 	tt := testpreview.NewTester(t, func(c *ui.Context) { a.shortcutConfigurationMenu(c) }, 500, 300)
 	if err := tt.Click("Configuration"); err != nil {
 		t.Fatal(err)
@@ -231,7 +232,7 @@ func TestShortcutConfigurationMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.prefs.Shortcuts.Recorded) != 0 || a.prefs.Shortcuts.key("client.settings") != "cmd+," {
+	if len(a.prefs.Shortcuts.Recorded) != 0 || shortcutKey(a.prefs.Shortcuts, "client.settings") != "cmd+," {
 		t.Fatal("reset did not restore defaults")
 	}
 	p, err := readPreferences(preferencesPath())
@@ -253,12 +254,12 @@ func TestShortcutNativeMenuTracksRecordingAndConflicts(t *testing.T) {
 	if item.Accelerator != "" {
 		t.Fatal("native settings menu intercepts recording")
 	}
-	a.prefs.Shortcuts.set("client.settings", "cmd+shift+k")
+	a.prefs.Shortcuts.Set("client.settings", "cmd+shift+k")
 	a.setShortcutRecording("")
 	if item.Accelerator != "CmdOrCtrl+Shift+K" {
 		t.Fatalf("menu did not restore edited shortcut: %s", item.Accelerator)
 	}
-	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+shift+k")
+	a.prefs.Shortcuts.Set("client.sidebar.toggle", "cmd+shift+k")
 	a.syncShortcutMenu()
 	if item.Accelerator != "" {
 		t.Fatal("native menu ignored recorded conflict priority")
@@ -290,12 +291,12 @@ func TestShortcutNativeMenuAllowsRecorderAndOverrides(t *testing.T) {
 	if closeItem.Accelerator != closeDefault || quitItem.Accelerator != quitDefault {
 		t.Fatal("native accelerators were not restored")
 	}
-	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+q")
+	a.prefs.Shortcuts.Set("client.sidebar.toggle", "cmd+q")
 	a.syncShortcutMenu()
 	if quitItem.Accelerator != "" {
 		t.Fatal("native Quit masked the recorded binding")
 	}
-	a.prefs.Shortcuts.set("client.close", "cmd+shift+x")
+	a.prefs.Shortcuts.Set("client.close", "cmd+shift+x")
 	a.syncShortcutMenu()
 	if closeItem.Accelerator != "CmdOrCtrl+Shift+X" {
 		t.Fatal("native Close did not follow the new binding")
@@ -362,13 +363,13 @@ func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 }
 
 func TestShortcutDisabledLegacyBindingDoesNotMaskWorkingAction(t *testing.T) {
-	p := defaultShortcutPreferences()
-	p.set("client.settings", "cmd+k")
-	p.set("client.host.switch", "cmd+k")
-	if p.winner("cmd+k") != "client.host.switch" {
+	p := prefs.DefaultShortcutPreferences()
+	p.Set("client.settings", "cmd+k")
+	p.Set("client.host.switch", "cmd+k")
+	if shortcutWinner(p, "cmd+k") != "client.host.switch" {
 		t.Fatal("search reference priority changed")
 	}
-	if p.executableWinner("cmd+k") != "client.settings" {
+	if shortcutExecutableWinner(p, "cmd+k") != "client.settings" {
 		t.Fatal("disabled backend action masked an available shortcut")
 	}
 	a := newApp()
@@ -480,7 +481,7 @@ func TestClosePaneMenuItemFollowsBinding(t *testing.T) {
 	if item.Accelerator != "CmdOrCtrl+W" {
 		t.Fatalf("Close Pane accelerator = %q, want CmdOrCtrl+W", item.Accelerator)
 	}
-	a.prefs.Shortcuts.set("client.close", "cmd+shift+x")
+	a.prefs.Shortcuts.Set("client.close", "cmd+shift+x")
 	a.syncShortcutMenu()
 	if item.Accelerator != "CmdOrCtrl+Shift+X" {
 		t.Fatalf("Close Pane did not follow the binding: %q", item.Accelerator)

@@ -1,26 +1,27 @@
-package main
+package kit
 
 import (
-	"embed"
 	"fmt"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	kubairesources "kong/resources/kubai"
+	uiresources "kong/resources/ui"
 )
 
 // Kubai Icons copyright (c) 2026 Kubai087 and contributors, MIT licensed.
 // The source commit, renderer and colors are recorded in resources/kubai/manifest.json.
 // MyGo v0.9.0 does not render SVG filters. WebKit-generated transparent bitmaps
 // retain the official renderer output, including outer masks, shadows and highlights.
-//
-//go:embed resources/kubai/*@3x.png resources/kubai/LICENSE resources/kubai/manifest.json
-var kubaiAssets embed.FS
 
-var kubaiBitmapCache sync.Map
+var (
+	kubaiBitmapCache sync.Map
+	uiImageCache     sync.Map
+)
 
-// kubaiIcon returns a shared full-color bitmap. Render it with ui.Image, not
+// KubaiIcon returns a shared full-color bitmap. Render it with ui.Image, not
 // ui.Icon, which tints a vector mask with the surrounding text color.
-func kubaiIcon(name string) *ui.Bitmap {
+func KubaiIcon(name string) *ui.Bitmap {
 	aliases := map[string]string{
 		"gear": "settings", "general": "settings", "interface": "app-window", "workspace": "app-window", "sessions": "app-window",
 		"themes": "palette", "appearance": "palette", "shortcuts": "keyboard",
@@ -36,7 +37,7 @@ func kubaiIcon(name string) *ui.Bitmap {
 	if value, ok := kubaiBitmapCache.Load(name); ok {
 		return value.(*ui.Bitmap)
 	}
-	data, err := kubaiAssets.ReadFile("resources/kubai/" + name + "@3x.png")
+	data, err := kubairesources.Assets.ReadFile(name + "@3x.png")
 	if err != nil {
 		panic(fmt.Sprintf("Kubai icon %q is not bundled: %v", name, err))
 	}
@@ -46,4 +47,26 @@ func kubaiIcon(name string) *ui.Bitmap {
 	}
 	existing, _ := kubaiBitmapCache.LoadOrStore(name, bitmap)
 	return existing.(*ui.Bitmap)
+}
+
+// UIImage returns a cached light or dark chrome bitmap bundled in resources/ui.
+func UIImage(name string, dark bool) *ui.Bitmap {
+	appearance := "light"
+	if dark {
+		appearance = "dark"
+	}
+	path := "ui/" + name + "-" + appearance + "@2x.png"
+	if img, ok := uiImageCache.Load(path); ok {
+		return img.(*ui.Bitmap)
+	}
+	data, err := uiresources.TrafficLights.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	img, err := ui.DecodeBitmap(data)
+	if err != nil {
+		return nil
+	}
+	uiImageCache.Store(path, img)
+	return img
 }

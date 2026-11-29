@@ -208,7 +208,7 @@ func (a *app) renderPillToastCard(c *ui.Context, args pillToastCardArgs) {
 			raw = 0
 		}
 		if raw < 1 {
-			u := pillFluidEase(float32(raw))
+			u := kit.PillFluidEase(float32(raw))
 			dy := 8 * (1 - u)
 			if pos < 3 {
 				dy = -8 * (1 - u)

@@ -1,8 +1,8 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -29,17 +29,8 @@ type screensaverState struct {
 	clockOverride    string
 }
 
-func normalizeScreensaverIdle(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case "5m", "10m", "15m", "30m":
-		return strings.TrimSpace(raw)
-	default:
-		return "Off"
-	}
-}
-
 func screensaverIdleDuration(raw string) time.Duration {
-	switch normalizeScreensaverIdle(raw) {
+	switch prefs.NormalizeScreensaverIdle(raw) {
 	case "5m":
 		return 5 * time.Minute
 	case "10m":
@@ -342,12 +333,12 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.U
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		a.stopScreensaver(c.Now())
 	})
-	if mods, key, ok := parseShortcut(a.prefs.Shortcuts.key("client.screensaver")); ok && !(mods == 0 && key == ui.KeyEscape) {
+	if mods, key, ok := parseShortcut(shortcutKey(a.prefs.Shortcuts, "client.screensaver")); ok && !(mods == 0 && key == ui.KeyEscape) {
 		c.OnShortcut(mods, key, func() {
 			a.stopScreensaver(c.Now())
 		})
 	}
-	if mods, key, ok := parseShortcut(a.prefs.Shortcuts.key("client.window.fullscreen.toggle")); ok {
+	if mods, key, ok := parseShortcut(shortcutKey(a.prefs.Shortcuts, "client.window.fullscreen.toggle")); ok {
 		c.OnShortcut(mods, key, a.toggleScreensaverFullScreen)
 	}
 

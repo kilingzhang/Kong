@@ -533,7 +533,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palette, keyP
 		// Merge with default global relays toggle (only meaningful when user has personal relays)
 		if len(relays) > 0 {
 			mergeGlobal := !disableDef
-			settingsRow(c, p, tx.ServerIrohRelayMergeGlobalLabel(), tx.ServerIrohRelayMergeGlobalDetail(), func() {
+			kit.SettingsRow(c, p, tx.ServerIrohRelayMergeGlobalLabel(), tx.ServerIrohRelayMergeGlobalDetail(), func() {
 				kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-relay-merge-global"), &mergeGlobal).
 					Label(tx.ServerIrohRelayMergeGlobalLabel()).
 					Disabled(disabled).

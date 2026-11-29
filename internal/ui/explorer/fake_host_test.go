@@ -110,12 +110,12 @@ func (f *fakeHost) ReadNodeFileBytesFast(context.Context, string, string, int64,
 func (f *fakeHost) FetchNodeMediaToCache(context.Context, string, string, int64, time.Time, int64, string) (string, error) {
 	return "", nil
 }
-func (f *fakeHost) RemoteMediaStreamURL(string, string) string        { return "" }
-func (f *fakeHost) CachedFileExists(p string) bool                   { return kit.FileExistsOnDisk(p) }
-func (f *fakeHost) EvictCodeLinkStatCache(string, string) bool       { return false }
-func (f *fakeHost) InvalidateCodeLinkCachesForServer(string)         {}
-func (f *fakeHost) CacheRemoteAudioPath(string, string)              {}
-func (f *fakeHost) Block(id string) (BlockRef, bool)                 { b, ok := f.blocks[id]; return b, ok }
+func (f *fakeHost) RemoteMediaStreamURL(string, string) string { return "" }
+func (f *fakeHost) CachedFileExists(p string) bool             { return kit.FileExistsOnDisk(p) }
+func (f *fakeHost) EvictCodeLinkStatCache(string, string) bool { return false }
+func (f *fakeHost) InvalidateCodeLinkCachesForServer(string)   {}
+func (f *fakeHost) CacheRemoteAudioPath(string, string)        {}
+func (f *fakeHost) Block(id string) (BlockRef, bool)           { b, ok := f.blocks[id]; return b, ok }
 func (f *fakeHost) ExplorerBlocks() []BlockRef {
 	var out []BlockRef
 	for _, b := range f.blocks {
@@ -125,11 +125,17 @@ func (f *fakeHost) ExplorerBlocks() []BlockRef {
 	}
 	return out
 }
-func (f *fakeHost) BlockWorkspaceServerID(string) string             { return kit.LocalServerID }
-func (f *fakeHost) SelectedProjectID() string                        { return f.selectedProjectID }
-func (f *fakeHost) FindProject(id string) (agentproto.Project, bool) { p, ok := f.projects[id]; return p, ok }
-func (f *fakeHost) FindSession(id string) (agentproto.Session, bool) { s, ok := f.sessions[id]; return s, ok }
-func (f *fakeHost) RightPanelOwningSubBlock(string) string           { return "" }
+func (f *fakeHost) BlockWorkspaceServerID(string) string { return kit.LocalServerID }
+func (f *fakeHost) SelectedProjectID() string            { return f.selectedProjectID }
+func (f *fakeHost) FindProject(id string) (agentproto.Project, bool) {
+	p, ok := f.projects[id]
+	return p, ok
+}
+func (f *fakeHost) FindSession(id string) (agentproto.Session, bool) {
+	s, ok := f.sessions[id]
+	return s, ok
+}
+func (f *fakeHost) RightPanelOwningSubBlock(string) string { return "" }
 func (f *fakeHost) OpenFileInRightPanel(_ string, _ string, target kit.FilePreviewTarget) bool {
 	f.openedInRight = append(f.openedInRight, target)
 	return false
@@ -220,45 +226,45 @@ func (f *fakeHost) SetFilePreviewBlockMeta(id, sid, filePath, turnDiffSID string
 	b.TurnDiffSessionID = turnDiffSID
 	f.blocks[id] = b
 }
-func (f *fakeHost) RecordWorkspaceNav()                                  { f.navRecords++ }
-func (f *fakeHost) InvalidateAllWindows()                                { f.invalidations++ }
-func (f *fakeHost) MainWindow() *mygo.Window                             { return nil }
+func (f *fakeHost) RecordWorkspaceNav()                                              { f.navRecords++ }
+func (f *fakeHost) InvalidateAllWindows()                                            { f.invalidations++ }
+func (f *fakeHost) MainWindow() *mygo.Window                                         { return nil }
 func (f *fakeHost) OpenImagePreview(string, ui.ImageSource, int, int, int64, []byte) {}
-func (f *fakeHost) OpenVideoLightbox(VideoLightboxOpts)                  {}
-func (f *fakeHost) IsVideoLightboxPlayer(*ui.VideoPlayer) bool           { return false }
-func (f *fakeHost) ReleaseBorrowedVideoPlayer(*ui.VideoPlayer)           {}
-func (f *fakeHost) PauseInlineMarkdownVideo()                            {}
-func (f *fakeHost) ProbeAudioMeta(string) AudioMeta                      { return AudioMeta{} }
+func (f *fakeHost) OpenVideoLightbox(VideoLightboxOpts)                              {}
+func (f *fakeHost) IsVideoLightboxPlayer(*ui.VideoPlayer) bool                       { return false }
+func (f *fakeHost) ReleaseBorrowedVideoPlayer(*ui.VideoPlayer)                       {}
+func (f *fakeHost) PauseInlineMarkdownVideo()                                        {}
+func (f *fakeHost) ProbeAudioMeta(string) AudioMeta                                  { return AudioMeta{} }
 func (f *fakeHost) AudioPlaybackState(string) (bool, bool, time.Duration, time.Duration, string) {
 	return false, false, 0, 0, ""
 }
-func (f *fakeHost) ToggleAudioPlayback(string)                            {}
-func (f *fakeHost) SeekAudioPlayback(float64)                             {}
-func (f *fakeHost) StopAudioPlayback()                                    {}
-func (f *fakeHost) ScheduleAudioPlaybackRefresh(*ui.Context, bool)        {}
+func (f *fakeHost) ToggleAudioPlayback(string)                     {}
+func (f *fakeHost) SeekAudioPlayback(float64)                      {}
+func (f *fakeHost) StopAudioPlayback()                             {}
+func (f *fakeHost) ScheduleAudioPlaybackRefresh(*ui.Context, bool) {}
 func (f *fakeHost) NewMarkdownImageLoader(string, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
 func (f *fakeHost) ConfigureMarkdownRichTokens(*markdown.Options, func() ui.Services, func() locales.Messages, bool, kit.Palette) {
 }
-func (f *fakeHost) ConfigureMarkdownCodeBlock(*markdown.Options, string) {}
+func (f *fakeHost) ConfigureMarkdownCodeBlock(*markdown.Options, string)                        {}
 func (f *fakeHost) ConfigureMarkdownMediaBlock(*markdown.Options, string, string, string, bool) {}
-func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32   { return paneW }
-func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32     { return canvasW }
-func (f *fakeHost) EstimatedCanvasWidth(*ui.Context) float32            { return 800 }
-func (f *fakeHost) IsDesktopPlatform() bool                             { return true }
-func (f *fakeHost) IsCompactViewport() bool                             { return false }
-func (f *fakeHost) IsPhoneWorkspace() bool                              { return false }
-func (f *fakeHost) UseTouchUI(*ui.Context) bool                         { return false }
-func (f *fakeHost) TouchControlSize(_ *ui.Context, std float32) float32 { return std }
-func (f *fakeHost) TouchHapticSelection(*ui.Context)                    {}
-func (f *fakeHost) MotionDisabled(*ui.Context) bool                     { return !f.motionEnabled }
-func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                 { return !f.motionEnabled }
-func (f *fakeHost) Language() string                                    { return "en" }
-func (f *fakeHost) Tx(*ui.Context) locales.Messages                     { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages                               { return locales.In("en") }
-func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette      { return p }
-func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones   { return kit.PreviewTones{} }
+func (f *fakeHost) FilePreviewMarkdownMaxWidth(paneW float32) float32                           { return paneW }
+func (f *fakeHost) AgentChatColumnMaxWidth(canvasW float32) float32                             { return canvasW }
+func (f *fakeHost) EstimatedCanvasWidth(*ui.Context) float32                                    { return 800 }
+func (f *fakeHost) IsDesktopPlatform() bool                                                     { return true }
+func (f *fakeHost) IsCompactViewport() bool                                                     { return false }
+func (f *fakeHost) IsPhoneWorkspace() bool                                                      { return false }
+func (f *fakeHost) UseTouchUI(*ui.Context) bool                                                 { return false }
+func (f *fakeHost) TouchControlSize(_ *ui.Context, std float32) float32                         { return std }
+func (f *fakeHost) TouchHapticSelection(*ui.Context)                                            {}
+func (f *fakeHost) MotionDisabled(*ui.Context) bool                                             { return !f.motionEnabled }
+func (f *fakeHost) PillMotionDisabled(*ui.Context) bool                                         { return !f.motionEnabled }
+func (f *fakeHost) Language() string                                                            { return "en" }
+func (f *fakeHost) Tx(*ui.Context) locales.Messages                                             { return locales.In("en") }
+func (f *fakeHost) Msg() locales.Messages                                                       { return locales.In("en") }
+func (f *fakeHost) ThemePalette(_ bool, p kit.Palette) kit.Palette                              { return p }
+func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones                           { return kit.PreviewTones{} }
 func (f *fakeHost) CardColors(*ui.Theme, kit.Palette, kit.PreviewTones) kit.PreviewCardColors {
 	return kit.PreviewCardColors{}
 }
@@ -268,16 +274,16 @@ func (f *fakeHost) AgentSurfaces(*ui.Theme, kit.Palette) kit.AgentSurfaceSpec {
 func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) (ui.Color, bool) {
 	return ui.Transparent, false
 }
-func (f *fakeHost) UIFontFamily() string            { return f.uiFont }
-func (f *fakeHost) MonoFontFamily() string          { return f.monoFont }
-func (f *fakeHost) MonoFontFamilyPref() string      { return f.monoFont }
+func (f *fakeHost) UIFontFamily() string       { return f.uiFont }
+func (f *fakeHost) MonoFontFamily() string     { return f.monoFont }
+func (f *fakeHost) MonoFontFamilyPref() string { return f.monoFont }
 func (f *fakeHost) ContentFontSize() float32 {
 	if f.contentSize > 0 {
 		return f.contentSize
 	}
 	return 14
 }
-func (f *fakeHost) ContentFontDelta() float32       { return f.contentDelta }
+func (f *fakeHost) ContentFontDelta() float32            { return f.contentDelta }
 func (f *fakeHost) ScaledCardMonoFont(b float32) float32 { return b }
 func (f *fakeHost) ProseLineHeight() float32 {
 	if f.proseLH > 0 {

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -214,9 +215,9 @@ func (a *app) renderTranslationSideOrbPopover(
 					val   string
 					label string
 				}{
-					{translationModeBilingual, tx.ExtTransModeBilingual()},
-					{translationModeChinese, tx.ExtTransModeChinese()},
-					{translationModeEnglish, tx.ExtTransModeEnglish()},
+					{prefs.TranslationModeBilingual, tx.ExtTransModeBilingual()},
+					{prefs.TranslationModeChinese, tx.ExtTransModeChinese()},
+					{prefs.TranslationModeEnglish, tx.ExtTransModeEnglish()},
 				}
 				for _, m := range modes {
 					modeVal := m.val
@@ -233,7 +234,7 @@ func (a *app) renderTranslationSideOrbPopover(
 					})
 					seg.OnClick(func() {
 						a.prefs.Translation.ReadingMode = modeVal
-						a.prefs.Translation.normalize()
+						a.prefs.Translation.Normalize()
 						a.preferencesChanged()
 						a.invalidateAllWindows()
 					})

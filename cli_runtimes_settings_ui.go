@@ -59,7 +59,7 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p kit.Palette) bool {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.KongCliTitle()).FontSize(13).TextColor(p.Text).SingleLine()
 				if installed && st.OnPath {
-					settingsTagBadge(c, p, "PATH")
+					kit.SettingsTagBadge(c, p, "PATH")
 				}
 			})
 			ui.Text(c, desc).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
@@ -291,7 +291,7 @@ func (a *app) cliRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card ui.Colo
 	default:
 		spec = a.externalCLIRowSpec(tx, driver)
 	}
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		a.renderCLIRuntimeRow(c, p, spec)
 	})
 }
@@ -345,7 +345,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec cliRunt
 				ui.Text(c, spec.title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
 				if st.Installed {
 					if srcLabel := codexBinSourceLabel(tx, st.Source); srcLabel != "" {
-						settingsTagBadge(c, p, srcLabel)
+						kit.SettingsTagBadge(c, p, srcLabel)
 					}
 					if st.Compatibility == "legacy" {
 						codexBinBadge(c, p, tx.CodexBinCompatLegacyBadge(), p.WarningContainer, p.WarningOnContainer)
@@ -481,14 +481,14 @@ func (a *app) cliRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color
 		agyAllowManage = ast.AuthConfig.HasAPIKey || strings.TrimSpace(ast.AuthConfig.GCPProject) != ""
 	}
 
-	settingsHeadingRow(c, p, tx.AgentsMainHeading(), nil, true)
+	kit.SettingsHeadingRow(c, p, tx.AgentsMainHeading(), nil, true)
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		// Primary always-visible CLIs in fixed order: Codex -> Claude Code -> Antigravity
 		a.renderCLIRuntimeSummaryRow(c, p, a.codexCLIRowSpec(tx), "agent_codex", "", false)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.renderCLIRuntimeSummaryRow(c, p, a.externalCLIRowSpec(tx, agentproto.EngineClaude), "agent_claude", claudeHint, claudeAllowManage)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.renderCLIRuntimeSummaryRow(c, p, a.agyCLIRowSpec(tx), "agent_antigravity", agyHint, agyAllowManage)
 
 		// Secondary optional CLIs in fixed order: Pi -> OpenCode -> Grok CLI -> Cursor CLI -> Kimi CLI
@@ -496,19 +496,19 @@ func (a *app) cliRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color
 		for _, drv := range []string{agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi} {
 			spec := a.externalCLIRowSpec(tx, drv)
 			if shouldAutoShowSecondaryCLI(spec.state) {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 				a.renderCLIRuntimeRow(c, p, spec)
 			} else {
 				hiddenOptionalCount++
 				if a.agent.binExtB.extMoreExpanded {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					a.renderCLIRuntimeRow(c, p, spec)
 				}
 			}
 		}
 
 		if hiddenOptionalCount > 0 {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			toggleLabel := tx.CliRuntimesMoreShowFmt(hiddenOptionalCount)
 			if a.agent.binExtB.extMoreExpanded {
 				toggleLabel = tx.CliRuntimesMoreHide()
@@ -555,7 +555,7 @@ func (a *app) cliRuntimesUpdatePolicyRow(c *ui.Context, p kit.Palette) {
 	if intervalVal <= 0 {
 		intervalVal = agentproto.DefaultBinaryCheckIntervalHours
 	}
-	settingsRow(c, p, tx.CliRuntimesAutoLabel(), tx.CliRuntimesAutoDesc(), func() {
+	kit.SettingsRow(c, p, tx.CliRuntimesAutoLabel(), tx.CliRuntimesAutoDesc(), func() {
 		kit.SettingsSelect(c.Key("cli-runtimes-update-policy"), &policyVal, cliRuntimeUpdatePolicyOptions(tx)).
 			MinWidth(190).Label(tx.CliRuntimesAutoLabel()).OnChange(func() {
 			a.configureRuntimeUpdatePolicyForTargets(policyVal, intervalVal)

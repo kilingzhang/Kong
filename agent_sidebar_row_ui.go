@@ -105,7 +105,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 	actionIcon := agentSettleCheckIcon
 	if sess.SettledAt != nil {
 		actionLabel = tx.AgentReopenSession()
-		actionIcon = agentResetIcon
+		actionIcon = kit.AgentResetIcon
 	}
 	rc := &sidebarRowRenderCtx{
 		t: t, p: p, m: m, tx: tx,

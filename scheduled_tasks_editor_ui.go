@@ -169,7 +169,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(12).TextColor(p.Muted)
 			})
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 
 			ui.Scroll(c.Key("sched-task-editor-scroll")).TrackScroll(&st.editorUI.editorScroll).MaxHeight(maxBodyH).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Padding(12, 20, 14, 20).Gap(10).Children(func() {
@@ -181,9 +181,9 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 					}
 					projs := a.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
 					a.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					a.renderSchedEditorCadenceFields(c, p, tx)
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, tx.SchedTaskFieldEnabled()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
@@ -195,7 +195,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 				})
 			})
 
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			ui.Row(c).FillWidth().Padding(12, 20).Gap(8).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
 				kit.SettingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
 					Disabled(st.editorUI.editorSaving).OnClick(cancel)

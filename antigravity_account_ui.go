@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/locales"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ func (a *app) favoriteComposerModelRows(
 	seen := make(map[string]bool)
 
 	for _, raw := range a.favoriteModelsForServer(sid) {
-		eng, slug, ok := parseFavoriteModelEntry(raw)
+		eng, slug, ok := prefs.ParseFavoriteModelEntry(raw)
 		if !ok {
 			continue
 		}
@@ -532,12 +533,12 @@ func renderAntigravityAuthCredentialFields(
 	showLoc := needsLoc || strings.TrimSpace(st.AuthConfig.GCPLocation) != "" || strings.TrimSpace(form.gcpLocation) != ""
 
 	if showKey {
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		placeholder := tx.AgyAccountApiKeyPlaceholder()
 		if st.AuthConfig.HasAPIKey {
 			placeholder = tx.AgyAccountApiKeySavedPlaceholder()
 		}
-		settingsRow(c, p, tx.AgyAccountApiKeyTitle(), tx.AgyAccountApiKeyDesc(), func() {
+		kit.SettingsRow(c, p, tx.AgyAccountApiKeyTitle(), tx.AgyAccountApiKeyDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.SettingsTextField(c, "agy-account-api-key", &form.apiKeyDraft, tx.AgyAccountApiKeyTitle(), placeholder, 200).Password()
 				saveKeyBtn := kit.SettingsPrimaryButton(c, "agy-account-save-key", p, tx.AgyAccountSaveAction()).
@@ -576,8 +577,8 @@ func renderAntigravityAuthCredentialFields(
 	}
 
 	if showGCP {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.SettingsTextField(c, "agy-account-gcp-proj", &form.gcpProject, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectPlaceholder(), 180)
 				if !showLoc {
@@ -599,8 +600,8 @@ func renderAntigravityAuthCredentialFields(
 	}
 
 	if showLoc {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.SettingsTextField(c, "agy-account-gcp-loc", &form.gcpLocation, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationPlaceholder(), 150)
 				saveLoc := kit.SettingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
@@ -738,9 +739,9 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, ca
 	}
 	busy := form.busy || agyLoading
 
-	settingsHeading(c, p, tx.AgyAccountHeading())
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
+	kit.SettingsHeading(c, p, tx.AgyAccountHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
 			sel := kit.SettingsSelect(c.Key("agy-account-method"), &form.authMethod, methodOpts).
 				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
 			sel.OnChange(func() {
@@ -768,7 +769,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, ca
 			runTargetAgy:      runTargetAgy,
 		})
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		phase := st.AuthState.Phase
 		statusText, dotColor, waiting := antigravityAccountStatusDisplay(tx, p, st)
 		authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
@@ -796,8 +797,8 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, ca
 		})
 
 		if phase == agentproto.AntigravityAuthPhaseWaiting {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsRow(c, p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					in := kit.SettingsTextField(c, "agy-acct-callback-url", &form.callbackURL, tx.AgyAccountCallbackTitle(), tx.AgyBannerCallbackPlaceholder(), 220)
 					submitCB := func() {

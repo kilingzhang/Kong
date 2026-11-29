@@ -169,9 +169,9 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	if errNotice == "" {
 		errNotice = strings.TrimSpace(st.BuildError)
 	}
-	settingsHeading(c, p, tx.CreationDevCardTitle(), true)
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.CreationActiveRuntimeRow(), creationSlotLabel(tx, st), func() {
+	kit.SettingsHeading(c, p, tx.CreationDevCardTitle(), true)
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.CreationActiveRuntimeRow(), creationSlotLabel(tx, st), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 					kit.SettingsButton(c, "dev-revert-factory", p, tx.CreationRevertFactory()).
@@ -189,7 +189,7 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		})
 		setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
 		if setupPrompt != "" || st.SourceInstalling || st.ToolchainInstalling {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			tcDetail := setupPrompt
 			switch {
 			case st.SourceInstalling:
@@ -197,7 +197,7 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			case st.ToolchainInstalling:
 				tcDetail = tx.CreationToolchainInstalling(st.ToolchainStage, int(math.Round(float64(clamp01(float32(st.ToolchainProgress))*100))))
 			}
-			settingsRow(c, p, tx.CreationEnvRow(), tcDetail, func() {
+			kit.SettingsRow(c, p, tx.CreationEnvRow(), tcDetail, func() {
 				if st.SourceInstalling || st.ToolchainInstalling {
 					btnText := setupBtn
 					if btnText == "" {
@@ -216,14 +216,14 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 				}
 			})
 		}
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		timelineSummary := tx.CreationFeatureCountSummary(activeCount, len(st.Features))
 		if len(st.Versions) > 0 {
 			timelineSummary = tx.CreationWorkshopSettingsSummary(activeCount, len(st.Features), len(st.Versions))
 		}
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+"：")
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+": ")
-		settingsDrillRow(c, "dev-open-workshop", p, tx.CreationSubpageWorkshop(), "", timelineSummary, func() {
+		kit.SettingsDrillRow(c, "dev-open-workshop", p, tx.CreationSubpageWorkshop(), "", timelineSummary, func() {
 			a.settings.navigateSubpage("creative_workshop")
 			if a.server.connected {
 				a.refreshCreationStatus()
@@ -254,7 +254,7 @@ func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
 	if logsCleared {
 		clearLabel = "✓ " + tx.LogsClearedAction()
 	}
-	settingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
+	kit.SettingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
 				OnClick(func() { a.revealDiagnosticsFolder() })
@@ -263,8 +263,8 @@ func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
 		})
 	})
 	if a.subsystems.feedback.capture.pendingCrash != nil {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
 			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
 				OnClick(func() {
 					a.openFeedbackDialog(true, true)
@@ -286,9 +286,9 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 	if isLocal {
 		a.renderDeveloperSandboxSection(c, p, card)
 	}
-	settingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
+	kit.SettingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
 			kit.SettingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
 				Label(tx.DeveloperModeTitle()).
 				OnChange(func() {
@@ -299,7 +299,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 				})
 		})
 		if isLocal {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			bundleDesc := tx.DeveloperBundleDisabledDesc()
 			switch {
 			case a.diag.exporting:
@@ -313,7 +313,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 			if a.diag.exporting {
 				exportLabel = tx.DeveloperExportingAction()
 			}
-			settingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
+			kit.SettingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
 						kit.SettingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
@@ -328,7 +328,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 						})
 				})
 			})
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			services := c.Services()
 			now := c.Now()
 			debugCopied := !a.diag.debugCopiedUntil.IsZero() && now.Before(a.diag.debugCopiedUntil)
@@ -339,7 +339,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 			if debugCopied {
 				copyLabel = "✓ " + tx.ServerCopied()
 			}
-			settingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
+			kit.SettingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
 				kit.SettingsButton(c, "logs-copy-debug", p, copyLabel).
 					OnClick(func() {
 						services.WriteClipboard(a.debugSummaryClipboardText())
@@ -347,15 +347,15 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 					})
 			})
 		}
-		settingsRule(c, p)
-		settingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
 			kit.SettingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
 				Label(tx.LayoutGuidesTitle()).
 				OnChange(onChange)
 		})
 		if metalHUDSupported() && kit.PlatformDesktop {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
 				kit.SettingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
 					OnChange(func() {
@@ -363,8 +363,8 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 					})
 			})
 			if prefs.Developer.MetalHUD {
-				settingsRule(c, p)
-				settingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
+				kit.SettingsRule(c, p)
+				kit.SettingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
 					*hudLayoutSeg = metalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
 					a.keyedSegmented(c, "labs-hud-layout", hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
 						Label(tx.MetalHudLayoutTitle()).

@@ -127,7 +127,7 @@ Related implementation: [themes.go](themes.go), [tokens.go](internal/ui/kit/toke
 
 ## 5. Three-Tier Graphics Responsibilities and Highlight Pills
 
-Related implementation: [kubai_icons.go](kubai_icons.go), [icons.go](internal/ui/kit/icons.go), [pill_ui.go](pill_ui.go)
+Related implementation: [kubai_icons.go](internal/ui/kit/kubai_icons.go), [icons.go](internal/ui/kit/icons.go), [pill_ui.go](pill_ui.go)
 
 - **Strict three-tier icon responsibilities**:
   1. **Kubai multilayer color icons** (`resources/kubai/*@3x.png`): reserved for entry icons such as Settings sidebar categories. They must be drawn in native color with `ui.Image` and never overridden by a monochrome `ui.Icon`, so their frames, shadows, and highlight layers survive.

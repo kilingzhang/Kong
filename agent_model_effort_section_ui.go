@@ -261,7 +261,7 @@ func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCt
 		} else if isFast {
 			fastBtn.Background(p.AccentContainer)
 			fastCol = p.Accent
-			boltIcon = agentBoltIcon
+			boltIcon = kit.AgentBoltIcon
 		} else if kit.TouchHover(c, fastBtn) {
 			fastBtn.Background(surf.RowHover)
 			fastCol = tones.Secondary
@@ -293,7 +293,7 @@ func (a *app) renderModelEffortResetControl(c *ui.Context, fc *modelEffortFrameC
 		resetBtn.Background(surf.RowHover)
 		resetCol = tones.Secondary
 	}
-	resetBtn.Children(func() { agentResetIcon.StandardView(c, resetCol) })
+	resetBtn.Children(func() { kit.AgentResetIcon.StandardView(c, resetCol) })
 	resetBtn.OnClick(func() {
 		a.touchHapticSelection(c)
 		if fc.props.onReset != nil {

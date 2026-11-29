@@ -485,9 +485,9 @@ func (a *app) renderSettingsDetailHeader(c *ui.Context, sc *settingsNavRenderCtx
 					Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 				history.Children(func() {
 					disableMotion := a.pillMotionDisabled(c)
-					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-back", label: tx.SettingsBack(), icon: kit.BackIcon, disabled: s.position == 0, action: func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
+					kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.position == 0, Action: func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
 					ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-forward", label: tx.SettingsForward(), icon: kit.ForwardIcon, disabled: s.position+1 >= len(s.history), action: func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
+					kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.position+1 >= len(s.history), Action: func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
 				})
 			}
 			if s.subpage != "" {

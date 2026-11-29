@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/client/prefs"
 	"strings"
 	"time"
 	"unicode"
@@ -185,7 +186,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 		args.p, args.tones, args.tx, args.blockID, args.key, args.text, args.refs, args.item, args.sidebarPreview
 	pv := a.agent.panes[blockID]
 	var altCitations []assistantCitationMatch
-	enOnly := a.prefs.Translation.ReadingMode == translationModeEnglish
+	enOnly := a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish
 	if !sidebarPreview && item != nil {
 		if ov := a.itemTranslationOverlay(item); ov != nil && ov.OriginalText != "" {
 			altSource := item.Text
@@ -269,7 +270,7 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 	renderText := a.assistantDisplayTextForRender(item)
 	streamingChinese := false
 	if ov := a.itemTranslationOverlay(item); ov != nil &&
-		a.prefs.Translation.ReadingMode == translationModeChinese &&
+		a.prefs.Translation.ReadingMode == prefs.TranslationModeChinese &&
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
 	}

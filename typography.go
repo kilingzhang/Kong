@@ -243,7 +243,7 @@ func (a *app) renderTypographyAdvancedRows(c *ui.Context, p kit.Palette) {
 		{Value: "Songti SC", Label: "Songti SC"},
 		{Value: "__custom__", Label: tx.TerminalFontCustom()},
 	}
-	settingsRow(c, p, tx.TypographyUIFont(), tx.TypographyUIFontDesc(), func() {
+	kit.SettingsRow(c, p, tx.TypographyUIFont(), tx.TypographyUIFontDesc(), func() {
 		kit.SettingsSelect(c.Key("typo-ui-font"), &uiChoice, uiOpts).
 			Label(tx.TypographyUIFont()).Width(180).OnChange(func() {
 			if uiChoice == "__custom__" {
@@ -257,14 +257,14 @@ func (a *app) renderTypographyAdvancedRows(c *ui.Context, p kit.Palette) {
 		})
 	})
 	if uiChoice == "__custom__" {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TypographyCustomUIFont(), tx.TerminalCustomFontFamilyDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.TypographyCustomUIFont(), tx.TerminalCustomFontFamilyDesc(), func() {
 			kit.SettingsTextField(c, "typo-custom-ui-font", &f.FontFamily, tx.TypographyCustomUIFont(), "PingFang SC, Helvetica Neue", 200).
 				OnChange(onChange)
 		})
 	}
 
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 
 	monoChoice := a.monoFontChoiceValue()
 	monoOpts := []kit.SelectOption{
@@ -275,7 +275,7 @@ func (a *app) renderTypographyAdvancedRows(c *ui.Context, p kit.Palette) {
 		{Value: "JetBrains Mono", Label: "JetBrains Mono"},
 		{Value: "__custom__", Label: tx.TerminalFontCustom()},
 	}
-	settingsRow(c, p, tx.TypographyMonoFont(), tx.TypographyMonoFontDesc(), func() {
+	kit.SettingsRow(c, p, tx.TypographyMonoFont(), tx.TypographyMonoFontDesc(), func() {
 		kit.SettingsSelect(c.Key("typo-mono-font"), &monoChoice, monoOpts).
 			Label(tx.TypographyMonoFont()).Width(180).OnChange(func() {
 			if monoChoice == "__custom__" {
@@ -289,19 +289,19 @@ func (a *app) renderTypographyAdvancedRows(c *ui.Context, p kit.Palette) {
 		})
 	})
 	if monoChoice == "__custom__" {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TypographyCustomMonoFont(), tx.TerminalCustomFontFamilyDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.TypographyCustomMonoFont(), tx.TerminalCustomFontFamilyDesc(), func() {
 			kit.SettingsTextField(c, "typo-custom-mono-font", &f.MonoFontFamily, tx.TypographyCustomMonoFont(), "Fira Code, monospace", 200).
 				OnChange(onChange)
 		})
 	}
-	settingsRule(c, p)
-	settingsRow(c, p, tx.TypographyLineHeight(), tx.TypographyLineHeightDesc(), func() {
+	kit.SettingsRule(c, p)
+	kit.SettingsRow(c, p, tx.TypographyLineHeight(), tx.TypographyLineHeightDesc(), func() {
 		ui.NumberInput(c.Key("typo-line-height"), &f.LineHeight, 1.2, 2.0, 0.05).
 			Width(104).Label(tx.TypographyLineHeight()).OnChange(onChange)
 	})
 	if a.hasCustomTypography() {
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		ui.Row(c).FillWidth().Padding(8, 0).Justify(ui.End).Children(func() {
 			kit.SettingsButton(c, "typography-reset", p, tx.TypographyRestoreDefault()).OnClick(func() {
 				a.resetTypography()

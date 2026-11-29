@@ -180,8 +180,8 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p kit.Palette, ca
 	}
 
 	opts := a.ingressGatewayCandidates(tx)
-	settingsHeading(c, p, tx.GatewayIngressTitle(), first)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.GatewayIngressTitle(), first)
+	kit.SettingsCard(c, card, func() {
 		renderSummary := func() {
 			info := ui.Row(c.Key("active-ingress-gateway-info")).MinWidth(0).Gap(10).AlignItems(ui.Center)
 			if a.isDesktopPlatform() {
@@ -291,7 +291,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p kit.Palette, ca
 			})
 		}
 		if switchErr != "" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			serverErrorRow(c, "ingress-gateway-err", p, tx, switchErr, func() {
 				a.gw.mu.Lock()
 				a.gw.switchErr = ""
@@ -304,12 +304,12 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p kit.Palette, ca
 
 func (a *app) mobileKeepAliveCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
 		if st := a.mobileKeepAliveSnapshot(); st.LastError != "" && a.prefs.Network.BackgroundKeepAlive {
 			keepAliveDetail = st.LastError
 		}
-		settingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
 			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(a.preferencesChanged)
@@ -319,8 +319,8 @@ func (a *app) mobileKeepAliveCard(c *ui.Context, p kit.Palette, card ui.Color) {
 
 func (a *app) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
-	settingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
+	kit.SettingsCard(c, card, func() {
 		// iCloud Auto-Mesh status
 		cloudSt, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
 		cloudDetail := tx.ServerICloudUnsupported()
@@ -339,7 +339,7 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Co
 		if cloudErr != "" {
 			cloudDetail = cloudErr
 		}
-		settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
 			if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
 				kit.SettingsButton(c, "mobile-icloud-sync", p, tx.ServerICloudSyncNow()).
 					Disabled(cloudSyncing).
@@ -348,12 +348,12 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Co
 		})
 
 		// Cross-Network P2P (Iroh) readiness
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		p2pDetail := tx.ServerP2PDeviceReady()
 		if info, active := meshconn.SharedIrohClientStatus(); active && info.RelayURL != "" {
 			p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(info.RelayURL))
 		}
-		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
 			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 				OnClick(a.openP2PDiagnostics)
 		})
@@ -362,18 +362,18 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Co
 
 func (a *app) mobileNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
-	settingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
+	kit.SettingsCard(c, card, func() {
 		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
 		if st := a.mobileKeepAliveSnapshot(); st.LastError != "" && a.prefs.Network.BackgroundKeepAlive {
 			keepAliveDetail = st.LastError
 		}
-		settingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
 			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(a.preferencesChanged)
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.renderPersonalIrohRelaysSection(c, p, "mobile-iroh", false)
 	})
 }
@@ -648,7 +648,7 @@ func serverIdentityRow(c *ui.Context, p kit.Palette, title, detail string, badge
 	t := c.Theme()
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Border(1, t.Text.Alpha(.08)).Center().Children(func() { kit.TailnetIcon.StandardView(c, p.Muted) })
-		ui.Column(c).Grow(1).Children(func() { settingsRow(c, p, title, detail, control) })
+		ui.Column(c).Grow(1).Children(func() { kit.SettingsRow(c, p, title, detail, control) })
 	})
 }
 

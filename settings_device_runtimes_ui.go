@@ -575,8 +575,8 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 	disabled := !conn.connected || st.formState.busy
 	devLabel := a.serverLabel(serverID)
 
-	settingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
+	kit.SettingsCard(c, card, func() {
 		permRow := func(perm string, state kongproto.RemoteHostPermissionState) {
 			title := rhText("ScreenRecording")
 			if perm == string(kongproto.RemoteHostPermissionAccessibility) {
@@ -591,28 +591,28 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 			case kongproto.RemoteHostPermissionUnsupported:
 				detail = rhText("Unsupported")
 			}
-			settingsRow(c, p, title, detail, func() {
+			kit.SettingsRow(c, p, title, detail, func() {
 				if state != kongproto.RemoteHostPermissionGranted {
 					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
 				}
 			})
 		}
 		permRow(string(kongproto.RemoteHostPermissionScreenRecording), st.remoteHost.ScreenRecording)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		permRow(string(kongproto.RemoteHostPermissionAccessibility), st.remoteHost.Accessibility)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		shareDetail := rhText("NotSharing")
 		if st.remoteHost.ActiveSessions > 0 {
 			shareDetail = rhText("Sharing")
 		}
-		settingsRow(c, p, rhText("Sharing"), shareDetail, func() {
+		kit.SettingsRow(c, p, rhText("Sharing"), shareDetail, func() {
 			kit.SettingsDangerButton(c, "remote-rh-stop-all-"+serverID, p, rhText("StopSharing")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || st.remoteHost.ActiveSessions == 0).
 				OnClick(func() { a.remoteServerStopAllSharing(serverID) })
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		keepAwake := st.remoteHost.KeepAwake
-		settingsRow(c, p, rhText("KeepAwake"), rhText("KeepAwakeDetail"), func() {
+		kit.SettingsRow(c, p, rhText("KeepAwake"), rhText("KeepAwakeDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-keep-awake-"+serverID), &keepAwake).
 				Label(rhText("KeepAwake")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
@@ -621,7 +621,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 					a.remoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{KeepAwake: &v})
 				})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		autoUnlock := st.remoteHost.AutoUnlockEnabled
 		autoUnlockDetail := rhText("AutoUnlockDetail")
 		if st.remoteHost.AutoUnlockPasswordSet {
@@ -631,7 +631,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 		} else {
 			autoUnlockDetail = tx.SettingsTargetLocalMacOnly(devLabel)
 		}
-		settingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
+		kit.SettingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
 				Label(rhText("AutoUnlock")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || !st.remoteHost.AutoUnlockPasswordSet).
@@ -640,9 +640,9 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 					a.remoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
 				})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		autoLock := st.remoteHost.AutoLockOnDisconnect
-		settingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
+		kit.SettingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
 				Label(rhText("AutoLockOnDisconnect")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
@@ -652,12 +652,12 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 				})
 		})
 		if st.srvConn.remoteHostErr != "" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			serverErrorRow(c, "remote-rh-err-"+serverID, p, tx, st.srvConn.remoteHostErr, func() {
 				st.srvConn.remoteHostErr = ""
 				a.invalidateAllWindows()
 			})
 		}
 	})
-	settingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
+	kit.SettingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
 }

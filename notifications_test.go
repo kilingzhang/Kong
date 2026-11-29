@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 	"path/filepath"
@@ -53,12 +54,12 @@ func TestTerminalNotifications(t *testing.T) {
 	}
 }
 func TestStatusPreferencesAreIndependent(t *testing.T) {
-	p := defaultNotificationPreferences()
-	p.status("blocked").Enabled = false
+	p := prefs.DefaultNotificationPreferences()
+	p.Status("blocked").Enabled = false
 	if !p.Done.Enabled || !p.Error.Enabled || !p.Working.Enabled {
 		t.Fatal("status preferences share storage")
 	}
-	if p.status("unknown") != nil {
+	if p.Status("unknown") != nil {
 		t.Fatal("unknown status accepted")
 	}
 	if p.Working.System || p.Working.Sound || !p.Working.Tabs {
@@ -67,7 +68,7 @@ func TestStatusPreferencesAreIndependent(t *testing.T) {
 }
 
 func TestNotificationSoundsDefaultToSilent(t *testing.T) {
-	if defaultNotificationPreferences().Sounds {
+	if prefs.DefaultNotificationPreferences().Sounds {
 		t.Fatal("new installations should not play notification sounds before opt-in")
 	}
 }
@@ -94,21 +95,21 @@ func TestHeadlessActivityUsesMemoryWithoutNativeServices(t *testing.T) {
 }
 
 func TestStatusAliasesUseCanonicalChannels(t *testing.T) {
-	p := defaultNotificationPreferences()
+	p := prefs.DefaultNotificationPreferences()
 	for alias, target := range map[string]string{
 		"warning": "blocked",
 		"danger":  "error",
 		"success": "done",
 	} {
-		status, inAppOnly := p.activityPolicy(ActivityEvent{Status: alias})
+		status, inAppOnly := p.ActivityPolicy(alias, false)
 		if inAppOnly {
 			t.Fatalf("%s is still in-app only", alias)
 		}
-		if status != p.status(target) {
+		if status != p.Status(target) {
 			t.Fatalf("%s did not use the %s channel", alias, target)
 		}
 	}
-	if status, inAppOnly := p.activityPolicy(ActivityEvent{Status: "loading"}); !inAppOnly || status != &p.Working {
+	if status, inAppOnly := p.ActivityPolicy("loading", false); !inAppOnly || status != &p.Working {
 		t.Fatal("loading should stay an in-app Working event")
 	}
 }

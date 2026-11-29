@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,10 +30,10 @@ func stubMetalHUDSupported(t *testing.T, supported bool) {
 }
 
 func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
-	if defaultPreferences().Developer.MetalHUD {
+	if prefs.Default().Developer.MetalHUD {
 		t.Fatal("the Metal performance HUD must default off")
 	}
-	meta, ok := defaultConfigMetaRegistry.Describe("developer.metalHUD")
+	meta, ok := prefs.DefaultConfigMetaRegistry.Describe("developer.metalHUD")
 	if !ok {
 		t.Fatal("developer.metalHUD has no metadata")
 	}
@@ -44,7 +45,7 @@ func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
 	}
 	for _, query := range []string{"fps", "frame rate", "帧率", "性能浮层"} {
 		found := false
-		for _, result := range defaultConfigMetaRegistry.Search(query, 10) {
+		for _, result := range prefs.DefaultConfigMetaRegistry.Search(query, 10) {
 			if result.Key == "developer.metalHUD" {
 				found = true
 				break
@@ -167,30 +168,30 @@ func TestMetalHUDLaunchEnvironmentIsNotForcedIntoEveryBundle(t *testing.T) {
 }
 
 func TestMetalHUDLayoutPreferenceAndMapping(t *testing.T) {
-	if got := defaultPreferences().Developer.MetalHUDLayout; got != metalHUDLayoutStandard {
+	if got := prefs.Default().Developer.MetalHUDLayout; got != prefs.MetalHUDLayoutStandard {
 		t.Fatalf("default Metal HUD layout = %q, want standard", got)
 	}
 	cases := map[string]string{
-		"":         metalHUDLayoutStandard,
-		"standard": metalHUDLayoutStandard,
-		"FPS":      metalHUDLayoutFPS,
-		" fps ":    metalHUDLayoutFPS,
-		"rich":     metalHUDLayoutStandard,
+		"":         prefs.MetalHUDLayoutStandard,
+		"standard": prefs.MetalHUDLayoutStandard,
+		"FPS":      prefs.MetalHUDLayoutFPS,
+		" fps ":    prefs.MetalHUDLayoutFPS,
+		"rich":     prefs.MetalHUDLayoutStandard,
 	}
 	for input, want := range cases {
-		if got := normalizeMetalHUDLayout(input); got != want {
-			t.Fatalf("normalizeMetalHUDLayout(%q) = %q, want %q", input, got, want)
+		if got := prefs.NormalizeMetalHUDLayout(input); got != want {
+			t.Fatalf("prefs.NormalizeMetalHUDLayout(%q) = %q, want %q", input, got, want)
 		}
 	}
-	if metalHUDLayoutSegment(metalHUDLayoutFPS) != 0 || metalHUDLayoutSegment(metalHUDLayoutStandard) != 1 {
+	if metalHUDLayoutSegment(prefs.MetalHUDLayoutFPS) != 0 || metalHUDLayoutSegment(prefs.MetalHUDLayoutStandard) != 1 {
 		t.Fatal("the settings control should list the FPS-only layout first")
 	}
-	if metalHUDLayoutFromSegment(0) != metalHUDLayoutFPS || metalHUDLayoutFromSegment(1) != metalHUDLayoutStandard {
+	if metalHUDLayoutFromSegment(0) != prefs.MetalHUDLayoutFPS || metalHUDLayoutFromSegment(1) != prefs.MetalHUDLayoutStandard {
 		t.Fatal("segment mapping does not round-trip the layout")
 	}
 
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
-	p := defaultPreferences()
+	p := prefs.Default()
 	p.Developer.MetalHUDLayout = "FPS"
 	p.Developer.MetalHUDScale = 42
 	if err := writePreferences(prefsPath, p); err != nil {
@@ -200,7 +201,7 @@ func TestMetalHUDLayoutPreferenceAndMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Developer.MetalHUDLayout != metalHUDLayoutFPS {
+	if loaded.Developer.MetalHUDLayout != prefs.MetalHUDLayoutFPS {
 		t.Fatalf("persisted layout = %q, want fps", loaded.Developer.MetalHUDLayout)
 	}
 	if loaded.Developer.MetalHUDScale != 42 {
@@ -254,7 +255,7 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if !a.prefs.Developer.MetalHUD {
 		t.Fatal("clicking the switch did not turn the Metal HUD on")
 	}
-	if !a.metalPerf.metalHUDMainEnabled || a.metalPerf.metalHUDAppliedLayout != metalHUDLayoutStandard {
+	if !a.metalPerf.metalHUDMainEnabled || a.metalPerf.metalHUDAppliedLayout != prefs.MetalHUDLayoutStandard {
 		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.metalPerf.metalHUDMainEnabled, a.metalPerf.metalHUDAppliedLayout)
 	}
 	if relaunches != 0 {
@@ -272,10 +273,10 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 
 	click(t, tt, "FPS only")
 	tt.Frame()
-	if got := a.prefs.Developer.MetalHUDLayout; got != metalHUDLayoutFPS {
+	if got := a.prefs.Developer.MetalHUDLayout; got != prefs.MetalHUDLayoutFPS {
 		t.Fatalf("choosing FPS only left the layout at %q", got)
 	}
-	if a.metalPerf.metalHUDAppliedLayout != metalHUDLayoutFPS {
+	if a.metalPerf.metalHUDAppliedLayout != prefs.MetalHUDLayoutFPS {
 		t.Fatalf("FPS only should apply immediately, got layout %q", a.metalPerf.metalHUDAppliedLayout)
 	}
 	if a.metalHUDLayoutRestartPending() {
@@ -284,7 +285,7 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if tt.HasText("Restart to apply this layout") || tt.HasText("Relaunch now") {
 		t.Fatalf("unexpected relaunch prompt for live HUD: %q", tt.Texts())
 	}
-	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Developer.MetalHUDLayout != metalHUDLayoutFPS {
+	if gw.bootstrap.MeshProfile == nil || gw.bootstrap.MeshProfile.Developer.MetalHUDLayout != prefs.MetalHUDLayoutFPS {
 		t.Fatalf("the HUD layout did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
 	}
 
@@ -317,7 +318,7 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 
 	// Enable Full layout -> 218pt aligned card with GPU/CPU/Frames metrics.
 	a.prefs.Developer.MetalHUD = true
-	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutStandard
+	a.prefs.Developer.MetalHUDLayout = prefs.MetalHUDLayoutStandard
 	tt.Frame()
 	tt.Frame()
 	for _, want := range []string{"GPU time", "CPU time", "Frame interval", "Frames", "Slow / Dropped"} {
@@ -362,7 +363,7 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 	saveHUDRender("metal-hud-full-zh.png")
 
 	// Switch live to FPS only -> compact card without the detailed rows.
-	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFPS
+	a.prefs.Developer.MetalHUDLayout = prefs.MetalHUDLayoutFPS
 	tt.Frame()
 	if tt.HasText("GPU 耗时") || tt.HasText("总帧数") {
 		t.Fatalf("FPS-only card should omit detailed rows: %v", tt.Texts())
@@ -384,7 +385,7 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 	a.material = 1
 	a.motion = int(kit.MotionOff)
 	a.prefs.Developer.MetalHUD = true
-	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFPS
+	a.prefs.Developer.MetalHUDLayout = prefs.MetalHUDLayoutFPS
 	a.setTestAgentService(h.svc)
 
 	proj, snap, err := h.svc.AddProject("Kong", h.repoDir)

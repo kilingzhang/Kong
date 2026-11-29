@@ -102,19 +102,19 @@ func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, 
 	if len(firstArg) > 0 {
 		first = firstArg[0]
 	}
-	settingsHeading(c, p, tx.HistoryImportHeading(), first)
+	kit.SettingsHeading(c, p, tx.HistoryImportHeading(), first)
 	ready := a.historyImportReady(st.projectID)
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
 			sel := kit.SettingsSelect(c, &st.agent, historyImportAgentOptions(tx))
 			sel.Disabled(st.pending)
 			sel.OnChange(func() { a.historyImportSelectionChangedFor(target) })
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		projectOptions := a.historyImportProjectOptions(tx)
-		settingsRow(c, p, tx.HistoryImportProjectTitle(), tx.HistoryImportProjectDesc(), func() {
+		kit.SettingsRow(c, p, tx.HistoryImportProjectTitle(), tx.HistoryImportProjectDesc(), func() {
 			if len(projectOptions) == 0 {
-				settingsUnavailable(c, tx.HistoryImportNoProject())
+				kit.SettingsUnavailable(c, tx.HistoryImportNoProject())
 				return
 			}
 			sel := kit.SettingsSelect(c, &st.projectID, projectOptions)
@@ -132,13 +132,13 @@ func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, 
 		}
 	}
 
-	settingsHeading(c, p, tx.HistoryImportSessionsHeading(), false)
+	kit.SettingsHeading(c, p, tx.HistoryImportSessionsHeading(), false)
 	if st.projectID == "" || !ready {
 		msg := tx.HistoryImportFootnote()
 		if st.projectID != "" && !ready {
 			msg = a.historyImportUnavailableTextFor(tx, st.projectID)
 		}
-		settingsFootnote(c, p, msg)
+		kit.SettingsFootnote(c, p, msg)
 		return
 	}
 
@@ -188,12 +188,12 @@ func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, 
 		ui.Text(c, tx.HistoryImportFailed(pathfmt.ShortenHomeInText(st.errText))).
 			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
 	case st.pending:
-		settingsFootnote(c, p, tx.HistoryImportFootnote())
+		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
 	case st.completed:
 		c.After(st.doneUntil.Sub(now))
-		settingsFootnote(c, p, tx.HistoryImportDone(st.imported))
+		kit.SettingsFootnote(c, p, tx.HistoryImportDone(st.imported))
 	default:
-		settingsFootnote(c, p, tx.HistoryImportFootnote())
+		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
 	}
 }
 
@@ -276,7 +276,7 @@ func (a *app) historyImportCandidateList(
 ) {
 	switch {
 	case st.loading && len(st.candidates) == 0:
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-loading")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.HistoryImportLoading()).FontSize(13).TextColor(p.Muted)
@@ -284,7 +284,7 @@ func (a *app) historyImportCandidateList(
 		})
 		return
 	case st.loadErr != "":
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.loadErr))).
@@ -295,7 +295,7 @@ func (a *app) historyImportCandidateList(
 		})
 		return
 	case len(st.candidates) == 0:
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -307,7 +307,7 @@ func (a *app) historyImportCandidateList(
 		})
 		return
 	case len(filtered) == 0:
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-no-matches")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -328,11 +328,11 @@ func (a *app) historyImportCandidateList(
 	const rowH = float32(52)
 	const ruleH = float32(1)
 	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(filtered), max(float32(280), viewH*0.5))
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if !virtual {
 			for i, cand := range filtered {
 				if i > 0 {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 				}
 				a.historyImportCandidateRow(c, p, tx, st, cand)
 			}
@@ -349,7 +349,7 @@ func (a *app) historyImportCandidateList(
 		}
 		for i := first; i < last; i++ {
 			if i > first {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 			a.historyImportCandidateRow(c, p, tx, st, filtered[i])
 		}

@@ -118,16 +118,6 @@ type scheduledPromptCardArgs struct {
 	paneW       float32
 }
 
-type settingsHistoryBtnOpts struct {
-	key           string
-	label         string
-	icon          kit.IconRef
-	disabled      bool
-	action        func()
-	p             kit.Palette
-	disableMotion bool
-}
-
 type profileModelEffortPopoverArgs struct {
 	t     *ui.Theme
 	p     kit.Palette

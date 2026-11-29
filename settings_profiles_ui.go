@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"slices"
 	"strings"
 	"time"
@@ -351,16 +352,16 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p kit.Palette, car
 		first = firstArg[0]
 	}
 	// Built-in slots card.
-	settingsHeading(c, p, tx.SchedProfilesBuiltInHeading(), first)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.SchedProfilesBuiltInHeading(), first)
+	kit.SettingsCard(c, card, func() {
 		for i, prof := range builtIn {
 			if i > 0 {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 			a.renderExecutionProfileRow(c, p, tx, prof)
 		}
 	})
-	settingsFootnote(c, p, tx.SchedProfilesPermissionNote())
+	kit.SettingsFootnote(c, p, tx.SchedProfilesPermissionNote())
 
 	if errText := a.profileStatusErrorFor(previewSID); errText != "" {
 		ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
@@ -532,7 +533,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 		},
 		onToggleAlwaysThinking: func(nextThink *bool) {
 			next := prof.Clone()
-			next.AlwaysThinking = cloneBoolPtr(nextThink)
+			next.AlwaysThinking = prefs.CloneBoolPtr(nextThink)
 			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onToggleUltracode: func(nextUltra bool) {

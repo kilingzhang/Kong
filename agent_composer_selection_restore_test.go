@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestComposerSelectionRestoresOnFirstRender(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 
-	// Preferences from an older version can contain a project access mode.
+	// prefs.Preferences from an older version can contain a project access mode.
 	legacy := fmt.Sprintf(`{"projects":{%q:{"model":"gpt-6.1-sol","effort":"high","sandbox":"read-only"}}}`, proj.ID)
 	if err := json.Unmarshal([]byte(legacy), &a.prefs.Composer); err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap3)
-	a.prefs.Composer.Projects = map[string]composerProjectSelection{
+	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "gpt-6.1-sol", Effort: "high"},
 	}
 
@@ -253,7 +254,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	a.prefs.Composer.Projects = map[string]composerProjectSelection{
+	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "auto/deepseek-v4.1-flash"},
 	}
 
@@ -297,7 +298,7 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	a.prefs.Composer.Projects = map[string]composerProjectSelection{
+	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "gpt-6.1-sol", Effort: "high"},
 	}
 

@@ -126,7 +126,7 @@ func (a *app) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, car
 	host := a.effectiveSettingsTarget()
 	states := &a.settings.resourceProtection
 	if !a.hasControlBackendFor(host) {
-		settingsFootnote(c, p, tx.ResourceProtectionSettingsOffline())
+		kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsOffline())
 		return
 	}
 	gw := a.gateway()
@@ -140,7 +140,7 @@ func (a *app) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, car
 		states.hosts[host] = state
 		a.requestResourceProtectionSettings(host, state, nil)
 	}
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(11.5).TextColor(p.Muted).Grow(1).MinWidth(0)
 			kit.SettingsIconButton(c, "resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), kit.RefreshIcon).
@@ -148,13 +148,13 @@ func (a *app) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, car
 		})
 		if !state.loaded {
 			if state.failed {
-				settingsFootnote(c, p, tx.ResourceProtectionSettingsFailed())
+				kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsFailed())
 			} else {
-				settingsFootnote(c, p, tx.ResourceProtectionSettingsLoading())
+				kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsLoading())
 			}
 			return
 		}
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.renderResourceProtectionBudget(c, p, host, state)
 	})
 }
@@ -170,38 +170,38 @@ func (a *app) renderResourceProtectionBudget(c *ui.Context, p kit.Palette, host 
 			scopeDetail = tx.ResourceProtectionSettingsOverridden()
 		}
 	}
-	settingsRow(c, p, tx.ResourceProtectionSettingsScope(), scopeDetail, func() {
+	kit.SettingsRow(c, p, tx.ResourceProtectionSettingsScope(), scopeDetail, func() {
 		kit.SettingsSelect(c.Key("resource-protection-scope"), &state.sessionID, options).
 			Label(tx.ResourceProtectionSettingsScope()).MaxWidth(260).Disabled(state.busy).OnChange(func() {
 			state.resetDraft()
 			state.failed, state.saved = false, false
 		})
 	})
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	modes := []kit.SelectOption{
 		{Value: "off", Label: tx.ResourceProtectionSettingsOff()},
 		{Value: "observe", Label: tx.ResourceProtectionSettingsObserve()},
 		{Value: "enforce", Label: tx.ResourceProtectionSettingsEnforce()},
 	}
-	settingsRow(c, p, tx.ResourceProtectionSettingsMode(), tx.ResourceProtectionSettingsModeDetail(), func() {
+	kit.SettingsRow(c, p, tx.ResourceProtectionSettingsMode(), tx.ResourceProtectionSettingsModeDetail(), func() {
 		kit.SettingsSelect(c.Key("resource-protection-mode"), &state.draft.mode, modes).
 			Label(tx.ResourceProtectionSettingsMode()).Disabled(state.busy)
 	})
 	if state.draft.mode != "off" {
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
 			kit.SettingsTextField(c, "resource-protection-cpu/"+state.sessionID, &state.draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
 			kit.SettingsTextField(c, "resource-protection-window/"+state.sessionID, &state.draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
 			kit.SettingsTextField(c, "resource-protection-memory/"+state.sessionID, &state.draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
 		})
 	}
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	budget, valid := limits, true
 	changed := state.draft != state.committed
 	if changed {

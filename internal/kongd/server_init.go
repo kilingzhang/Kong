@@ -43,8 +43,8 @@ func (s *Server) buildAgentServiceOptions(
 		StateDir:                resolved.StateDir,
 		ServerSocketPath:        resolved.SocketPath,
 		ServerEndpoint:          resolved.Endpoint,
-		Version:               kongproto.Version,
-		CodexTransportFactory: s.deps.CodexTransportFactory,
+		Version:                 kongproto.Version,
+		CodexTransportFactory:   s.deps.CodexTransportFactory,
 		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			wireSnap := agentproto.ProjectIndexForWire(snap)
 			s.mu.Lock()

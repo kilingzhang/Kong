@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/egoist/mygo"
+	"kong/internal/client/prefs"
 	"reflect"
 	"strings"
 	"time"
@@ -290,7 +291,7 @@ func (a *app) acceptServerStatus(st kongproto.ServerStatus) {
 	}
 	for _, client := range st.Clients {
 		if client.ID == a.server.clientID {
-			a.server.prefsSync.clientSynced = serverClientPreferences{ClientLabel: client.Label, RemoteControl: client.RemoteControl}
+			a.server.prefsSync.clientSynced = prefs.ServerClientPreferences{ClientLabel: client.Label, RemoteControl: client.RemoteControl}
 			a.server.prefsSync.clientSyncedKnown = true
 			break
 		}

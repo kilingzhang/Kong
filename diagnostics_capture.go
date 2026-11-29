@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
@@ -204,7 +205,7 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 		prefsCopy.Composer.LastProjectID = redactUserPaths(prefsCopy.Composer.LastProjectID, home)
 	}
 	if len(prefsCopy.Composer.Projects) > 0 {
-		cleanMap := make(map[string]composerProjectSelection, len(prefsCopy.Composer.Projects))
+		cleanMap := make(map[string]prefs.ComposerProjectSelection, len(prefsCopy.Composer.Projects))
 		for k, v := range prefsCopy.Composer.Projects {
 			cleanMap[redactUserPaths(k, home)] = v
 		}

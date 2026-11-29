@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
 	"log"
 	"os"
@@ -690,7 +691,7 @@ type diagnosticAppSnapshot struct {
 	ServerLogPath string
 	CrashDir      string
 	ProjectRoots  []diagProjectRedaction
-	Prefs         Preferences
+	Prefs         prefs.Preferences
 	Appearance    map[string]any
 	Server        map[string]any
 	Workspace     []diagWindowSummary

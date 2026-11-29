@@ -212,8 +212,8 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 	if len(firstArg) > 0 {
 		first = firstArg[0]
 	}
-	settingsHeading(c, p, text("HostHeading"), first)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, text("HostHeading"), first)
+	kit.SettingsCard(c, card, func() {
 		row := func(perm string, state kongproto.RemoteHostPermissionState) {
 			title := text("ScreenRecording")
 			if perm == string(kongproto.RemoteHostPermissionAccessibility) {
@@ -228,7 +228,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 			case kongproto.RemoteHostPermissionUnsupported:
 				detail = text("Unsupported")
 			}
-			settingsRow(c, p, title, detail, func() {
+			kit.SettingsRow(c, p, title, detail, func() {
 				if !isLocalShell {
 					if state != kongproto.RemoteHostPermissionGranted {
 						devLabel := firstNonEmptyString(a.ingressGatewayDisplayLabel(), a.localDeviceName())
@@ -248,9 +248,9 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 			})
 		}
 		row(string(kongproto.RemoteHostPermissionScreenRecording), st.status.ScreenRecording)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		row(string(kongproto.RemoteHostPermissionAccessibility), st.status.Accessibility)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		shareDetail := text("NotSharing")
 		if st.status.ActiveSessions > 0 {
 			shareDetail = text("SharingActive")
@@ -258,15 +258,15 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 		if st.status.NeedsRestart {
 			shareDetail = text("NeedsRestart")
 		}
-		settingsRow(c, p, text("Sharing"), shareDetail, func() {
+		kit.SettingsRow(c, p, text("Sharing"), shareDetail, func() {
 			kit.SettingsDangerButton(c, "remotehost-stop-all", p, text("StopSharing")).
 				Disabled(disabled || st.status.ActiveSessions == 0).
 				OnClick(a.remoteHostStopAll)
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		keepAwake := st.status.KeepAwake
 		unlockDisabled := disabled || st.unlockBusy
-		settingsRow(c, p, text("KeepAwake"), text("KeepAwakeDetail"), func() {
+		kit.SettingsRow(c, p, text("KeepAwake"), text("KeepAwakeDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remotehost-keep-awake"), &keepAwake).
 				Disabled(unlockDisabled).
 				OnChange(func() {
@@ -274,7 +274,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 					a.remoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{KeepAwake: &v}, false)
 				})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		unlockReady := st.status.ScreenSharingEnabled || st.status.PreLoginInstalled
 		autoUnlockDetail := text("AutoUnlockDetail")
 		if st.status.AutoUnlockEnabled && st.status.AutoUnlockPasswordSet {
@@ -284,7 +284,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 				autoUnlockDetail = text("AutoUnlockNeedSharing")
 			}
 		}
-		settingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
+		kit.SettingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
 			if !st.status.AutoUnlockEnabled {
 				kit.SettingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
 					Disabled(unlockDisabled).
@@ -318,9 +318,9 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Co
 					})
 			})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		autoLock := st.status.AutoLockOnDisconnect
-		settingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {
+		kit.SettingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remotehost-auto-lock-disconnect"), &autoLock).
 				Disabled(unlockDisabled).
 				OnChange(func() {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/client/prefs"
 )
 
 import (
@@ -123,11 +124,11 @@ func TestAppIconFollowsAppliedPalette(t *testing.T) {
 		bytes.Equal(themed.dock, initial.dock) || bytes.Equal(themed.tray, initial.tray) || themed.badge == initial.badge {
 		t.Fatal("changing the applied light palette did not replace every rendition")
 	}
-	custom := cloneTheme(warm)
+	custom := prefs.CloneTheme(warm)
 	custom.ID = "custom-icon-test"
 	custom.Source.Cursor = "#16b39c"
 	custom.CSSVariables = nil
-	a.prefs.Themes.Custom = []AppTheme{custom}
+	a.prefs.Themes.Custom = []prefs.AppTheme{custom}
 	a.selectTheme(custom)
 	if got := a.currentAppIcon().palette.primary; got != ui.Hex("#16b39c") {
 		t.Fatalf("custom palette icon accent = %v", got)
@@ -155,14 +156,14 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	}
 
 	// IconLocation normalization and Menu bar only footnote in both locales under Reduce Motion.
-	p := defaultInterfacePreferences()
+	p := prefs.DefaultInterfacePreferences()
 	p.IconLocation = ""
-	p.normalize()
+	p.Normalize()
 	if p.IconLocation != "Dock and menu bar" {
 		t.Fatalf("empty IconLocation normalized to %q", p.IconLocation)
 	}
 	p.IconLocation = "Invalid"
-	p.normalize()
+	p.Normalize()
 	if p.IconLocation != "Dock and menu bar" {
 		t.Fatalf("invalid IconLocation normalized to %q", p.IconLocation)
 	}

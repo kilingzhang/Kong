@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
@@ -125,7 +126,7 @@ func sidebarEngineBrandColor(engine string, dark bool, fallback ui.Color, emphas
 	if emphasized {
 		alpha = 0.92
 	}
-	switch normalizeFavoriteAgentID(engine) {
+	switch prefs.NormalizeFavoriteAgentID(engine) {
 	case agentproto.EngineCodex, "openai":
 		if dark {
 			return ui.Hex("#7c6df0").Alpha(alpha)

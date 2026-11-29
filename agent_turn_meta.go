@@ -575,7 +575,7 @@ func styleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAc
 	if disableMotion {
 		pressScale = btn.Jump("pill-press", pressTarget)
 	} else {
-		pressScale = btn.AnimateTo("pill-press", pressTarget, pillPressAnim)
+		pressScale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 	}
 	if pressScale != 1 {
 		btn.Scale(pressScale, pressScale)

@@ -535,7 +535,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			iconCol = p.Accent
 		}
 		if args.isFast && a.modelSupportsFastForEngine(metaSID, effEngine, effModel) {
-			agentBoltIcon.StandardView(c, p.Accent).Shrink(0)
+			kit.AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 		} else {
 			engineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
 		}
@@ -652,7 +652,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 						branchEl.Shrink(1)
 					}
 					branchEl.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-						agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+						kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 						if !iconOnlyBranch {
 							ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 						}

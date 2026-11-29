@@ -49,7 +49,7 @@ type persistedExternalCLIsDoc struct {
 	UpdatePolicy       string                            `json:"update_policy,omitempty"`
 	CheckIntervalHours float64                           `json:"check_interval_hours,omitempty"`
 	Runtimes           map[string]persistedExtCLIRuntime `json:"runtimes,omitempty"`
-	ProbeCache         map[string]binmgr.ProbeRecord      `json:"probe_cache,omitempty"`
+	ProbeCache         map[string]binmgr.ProbeRecord     `json:"probe_cache,omitempty"`
 }
 
 type externalCLISpec struct {

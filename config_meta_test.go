@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,11 +11,11 @@ import (
 )
 
 func TestConfigMetadataCoversEveryPreference(t *testing.T) {
-	metas, order := defaultConfigMetaRegistry.All()
+	metas, order := prefs.DefaultConfigMetaRegistry.All()
 	if len(order) != len(metas) {
 		t.Fatalf("metadata order %d does not match map %d", len(order), len(metas))
 	}
-	for _, key := range configmeta.LeafPaths(Preferences{}) {
+	for _, key := range configmeta.LeafPaths(prefs.Preferences{}) {
 		meta, ok := metas[key]
 		if !ok {
 			t.Fatalf("missing metadata for preference %q", key)
@@ -54,7 +55,7 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 		{"interface.language", "interface"},
 	}
 	for _, tc := range cases {
-		meta, ok := defaultConfigMetaRegistry.Describe(tc.key)
+		meta, ok := prefs.DefaultConfigMetaRegistry.Describe(tc.key)
 		if !ok {
 			t.Fatalf("missing metadata for %q", tc.key)
 		}
@@ -65,7 +66,7 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 }
 
 func TestConfigCompactIndexStaysSmall(t *testing.T) {
-	raw, err := json.Marshal(defaultConfigMetaRegistry.CompactIndex())
+	raw, err := json.Marshal(prefs.DefaultConfigMetaRegistry.CompactIndex())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestConfigCompactIndexStaysSmall(t *testing.T) {
 }
 
 func TestConfigSearchDescribeAndGet(t *testing.T) {
-	results := defaultConfigMetaRegistry.Search("language", 10)
+	results := prefs.DefaultConfigMetaRegistry.Search("language", 10)
 	found := false
 	for _, meta := range results {
 		if meta.Key == "interface.language" {
@@ -87,15 +88,15 @@ func TestConfigSearchDescribeAndGet(t *testing.T) {
 		t.Fatalf("config search for language did not return interface.language: %+v", results)
 	}
 
-	meta, ok := defaultConfigMetaRegistry.Describe("interface.language")
+	meta, ok := prefs.DefaultConfigMetaRegistry.Describe("interface.language")
 	if !ok || meta.Risk != configmeta.RiskSafe || meta.Apply != configmeta.ApplyLive {
 		t.Fatalf("unexpected metadata for interface.language: ok=%v meta=%+v", ok, meta)
 	}
-	if _, ok := defaultConfigMetaRegistry.Describe("does.not.exist"); ok {
+	if _, ok := prefs.DefaultConfigMetaRegistry.Describe("does.not.exist"); ok {
 		t.Fatal("unknown config key should not resolve")
 	}
 
-	prefs := defaultPreferences()
+	prefs := prefs.Default()
 	value, ok := configmeta.ValueByKey(&prefs, "interface.language")
 	if !ok {
 		t.Fatal("expected interface.language value")
@@ -106,7 +107,7 @@ func TestConfigSearchDescribeAndGet(t *testing.T) {
 }
 
 func TestConfigCategoryLoadsOneSection(t *testing.T) {
-	entries := defaultConfigMetaRegistry.Category("interface")
+	entries := prefs.DefaultConfigMetaRegistry.Category("interface")
 	if len(entries) == 0 {
 		t.Fatal("expected interface metadata entries")
 	}
@@ -115,13 +116,13 @@ func TestConfigCategoryLoadsOneSection(t *testing.T) {
 			t.Fatalf("category loader leaked %q from %q", meta.Category, meta.Key)
 		}
 	}
-	if got := defaultConfigMetaRegistry.Category("does-not-exist"); len(got) != 0 {
+	if got := prefs.DefaultConfigMetaRegistry.Category("does-not-exist"); len(got) != 0 {
 		t.Fatalf("unknown category returned %d entries", len(got))
 	}
 }
 
 func TestConfigRelatedResolvesDependencies(t *testing.T) {
-	related, ok := defaultConfigMetaRegistry.Related("interface.glassPanes")
+	related, ok := prefs.DefaultConfigMetaRegistry.Related("interface.glassPanes")
 	if !ok {
 		t.Fatal("expected metadata for interface.glassPanes")
 	}
@@ -135,7 +136,7 @@ func TestConfigRelatedResolvesDependencies(t *testing.T) {
 }
 
 func TestConfigMetadataJSON(t *testing.T) {
-	raw, err := defaultConfigMetaRegistry.MetadataJSON()
+	raw, err := prefs.DefaultConfigMetaRegistry.MetadataJSON()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestConfigMetadataJSON(t *testing.T) {
 
 func TestWriteConfigMetaSnapshot(t *testing.T) {
 	stateDir := t.TempDir()
-	if err := defaultConfigMetaRegistry.WriteSnapshot(stateDir); err != nil {
+	if err := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(stateDir, "creation", "config-meta.json")

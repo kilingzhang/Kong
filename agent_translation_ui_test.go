@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -93,7 +94,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	// Enable plugin: floating side orb renders cleanly (zero horizontal strip above composer),
 	// and clicking/opening the orb popover reveals reading modes, scope controls, Learn, and Settings.
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	tt.Frame()
 	foundOrb := false
 	for _, txt := range tt.Texts() {
@@ -220,7 +221,7 @@ func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 
@@ -376,7 +377,7 @@ func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
 	// 5. Narrow desktop docked composer (680x720)
 	aDesk, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
 	aDesk.prefs.Translation.Enabled = true
-	aDesk.prefs.Translation.ReadingMode = translationModeBilingual
+	aDesk.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	aDesk.motion = int(kit.MotionOff)
 	txDesk := aDesk.msg()
 	ttDesk := ui.NewTesterWith(aDesk.view, 680, 720, ui.TesterOptions{
@@ -405,7 +406,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	a.prefs.Translation.LearningEnabled = true
 	a.prefs.Translation.LearningExpanded = false
 	tx := a.msg()
@@ -498,14 +499,14 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	saveTranslationPreviewPNG(t, tt, "03-timeline-expressions-expanded")
 
 	// Switch to English mode: Chinese translation block should hide.
-	a.prefs.Translation.ReadingMode = translationModeEnglish
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
 	tt.Frame()
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "我们可以提前短路返回以避免空指针解引用。") {
 		t.Fatalf("expected Chinese block hidden in English mode, texts=%v", tt.Texts())
 	}
 
 	// Switch to Chinese mode: untranslated historical item must fall back to English (never blank).
-	a.prefs.Translation.ReadingMode = translationModeChinese
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeChinese
 	tt.Frame()
 	chText := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(chText, "我们可以提前短路返回以避免空指针解引用。") {
@@ -631,7 +632,7 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	tx := a.msg()
 	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
 
@@ -705,7 +706,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	sv := a.agent.ensureSessionView(sessID)
 	var items []*agentRenderItem
@@ -879,7 +880,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	aBilingual := &agentRenderItem{
@@ -1043,7 +1044,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	// and clicking it must locate and highlight the English original subtree.
 	pv.citations.citationHighlight = assistantCitation{}
 	pv.citations.citationHighlightAlt = nil
-	a.prefs.Translation.ReadingMode = translationModeEnglish
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
 	sv.contentSeq++
 	tt.Frame()
 	enOnlyText := strings.Join(tt.Texts(), "\n")
@@ -1265,7 +1266,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	var (
 		mu         sync.Mutex
@@ -1423,7 +1424,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	// 1. Rollback / Re-edit a sent translated message restores OriginalText
 	// even when ReadingMode is English OR Translation is later turned off.
@@ -1457,7 +1458,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 
 	// Switch to English-only reading mode AND disable translation plugin:
 	// rollback/re-edit must STILL restore the user's original Chinese prompt.
-	a.prefs.Translation.ReadingMode = translationModeEnglish
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
 	a.prefs.Translation.Enabled = false
 	a.agentOpenRollbackConfirm(blkID, sv, userItem)
 	st := &a.agent.mediaModals.rollbackConfirm
@@ -1645,8 +1646,8 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p kit.Palette, card u
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	tp := &prefs.Translation
+	prefDoc := &a.prefs
+	tp := &prefDoc.Translation
 	commitTrans := func() {
 		a.preferencesChanged()
 	}
@@ -1674,13 +1675,13 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p kit.Palette, card u
 			})
 			modeSel := tp.ReadingMode
 			sel := kit.SettingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
-				{Value: translationModeBilingual, Label: tx.ExtTransModeBilingual()},
-				{Value: translationModeChinese, Label: tx.ExtTransModeChinese()},
-				{Value: translationModeEnglish, Label: tx.ExtTransModeEnglish()},
+				{Value: prefs.TranslationModeBilingual, Label: tx.ExtTransModeBilingual()},
+				{Value: prefs.TranslationModeChinese, Label: tx.ExtTransModeChinese()},
+				{Value: prefs.TranslationModeEnglish, Label: tx.ExtTransModeEnglish()},
 			})
 			sel.OnChange(func() {
 				tp.ReadingMode = modeSel
-				tp.normalize()
+				tp.Normalize()
 				commitTrans()
 				a.invalidateAllWindows()
 			})

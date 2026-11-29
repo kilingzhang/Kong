@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/prefs"
 	"strings"
 	"time"
 )
@@ -76,8 +77,8 @@ func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentproto.ComposerDra
 		EffortOverride:           d.EffortOverride,
 		SandboxOverride:          d.SandboxOverride,
 		ContextWindowOverride:    d.ContextWindowOverride,
-		AlwaysThinkingOverride:   cloneBoolPtr(d.AlwaysThinkingOverride),
-		UltracodeOverride:        cloneBoolPtr(d.UltracodeOverride),
+		AlwaysThinkingOverride:   prefs.CloneBoolPtr(d.AlwaysThinkingOverride),
+		UltracodeOverride:        prefs.CloneBoolPtr(d.UltracodeOverride),
 		ProviderInstanceOverride: d.ProviderInstanceOverride,
 		Attachments:              cloneAgentStrings(d.Attachments),
 		Media:                    cloneAgentMedia(d.Media),

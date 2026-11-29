@@ -640,23 +640,33 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	return true
 }
 
-func (r *Controller) IsOpen() bool                               { return r != nil && r.st.open }
-func (r *Controller) RecordID() string                           { return r.st.recordID }
-func (r *Controller) IsPickerOpen() bool                         { return r != nil && r.st.pickerOpen }
-func (r *Controller) IsEmbeddedAt(rpID, surfID string) bool      { return r.IsOpen() && r.st.connMeta.embeddedRPBlockID == rpID && r.st.connMeta.embeddedSurfaceID == surfID }
+func (r *Controller) IsOpen() bool       { return r != nil && r.st.open }
+func (r *Controller) RecordID() string   { return r.st.recordID }
+func (r *Controller) IsPickerOpen() bool { return r != nil && r.st.pickerOpen }
+func (r *Controller) IsEmbeddedAt(rpID, surfID string) bool {
+	return r.IsOpen() && r.st.connMeta.embeddedRPBlockID == rpID && r.st.connMeta.embeddedSurfaceID == surfID
+}
 func (r *Controller) IsEmbeddedFocused() bool {
 	return r.isEmbeddedRemoteDesktopVisible() && !r.IsPickerOpen() && r.host.IsEmbeddedTabFocused(r.st.connMeta.embeddedRPBlockID)
 }
-func (r *Controller) CanQuickOpen(blockID string) bool           { return r.canQuickOpenRemoteDesktop(blockID) }
-func (r *Controller) IsActiveForBlock(blockID string) bool       { return r.isRemoteDesktopActiveForBlock(blockID) }
-func (r *Controller) TooltipForBlock(tx locales.Messages, blockID string) string { return r.remoteDesktopTooltipForBlock(tx, blockID) }
-func (r *Controller) SessionHost(blockID string) (kongproto.HostRecord, bool) { return r.sessionRemoteDesktopHost(blockID) }
-func (r *Controller) EnabledHosts() []kongproto.HostRecord       { return r.enabledRemoteHosts() }
-func (r *Controller) OpenForBlock(blockID string)                { r.openRemoteDesktopForBlock(blockID) }
-func (r *Controller) OpenHost(rec kongproto.HostRecord)          { r.openRemoteDesktopHost(rec) }
-func (r *Controller) OpenHostEmbedded(rec kongproto.HostRecord, anchorBlockID string) string { return r.openRemoteDesktopHostEmbedded(rec, anchorBlockID) }
-func (r *Controller) PopOutToWindow()                            { r.popOutRemoteDesktopToWindow() }
-func (r *Controller) Close(notifyHost bool)                      { r.closeRemoteDesktop(notifyHost) }
+func (r *Controller) CanQuickOpen(blockID string) bool { return r.canQuickOpenRemoteDesktop(blockID) }
+func (r *Controller) IsActiveForBlock(blockID string) bool {
+	return r.isRemoteDesktopActiveForBlock(blockID)
+}
+func (r *Controller) TooltipForBlock(tx locales.Messages, blockID string) string {
+	return r.remoteDesktopTooltipForBlock(tx, blockID)
+}
+func (r *Controller) SessionHost(blockID string) (kongproto.HostRecord, bool) {
+	return r.sessionRemoteDesktopHost(blockID)
+}
+func (r *Controller) EnabledHosts() []kongproto.HostRecord { return r.enabledRemoteHosts() }
+func (r *Controller) OpenForBlock(blockID string)          { r.openRemoteDesktopForBlock(blockID) }
+func (r *Controller) OpenHost(rec kongproto.HostRecord)    { r.openRemoteDesktopHost(rec) }
+func (r *Controller) OpenHostEmbedded(rec kongproto.HostRecord, anchorBlockID string) string {
+	return r.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
+}
+func (r *Controller) PopOutToWindow()       { r.popOutRemoteDesktopToWindow() }
+func (r *Controller) Close(notifyHost bool) { r.closeRemoteDesktop(notifyHost) }
 
 // IsCoveringMainWindow reports whether an in-window overlay covers the main chat viewport.
 func (r *Controller) IsCoveringMainWindow() bool {

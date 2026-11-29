@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"sync"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	a.setTestGateway(gw)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	// 1. Before-send is a pure pass-through on the client (server owns turn transform).
 	before, err := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
@@ -135,7 +136,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	var gotForce bool
 	gw := newFakeGateway("host:mac-a")
@@ -148,7 +149,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	a.setTestGateway(gw)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	sv := a.agent.ensureSessionView("sess-align-1")
 	sv.items = []*agentRenderItem{

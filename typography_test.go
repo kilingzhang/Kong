@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"math"
 	"os"
 	"path/filepath"
@@ -60,7 +61,7 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 	f.LineHeight = 0.5
 	f.UIScale = 50
 	f.ContentMaxWidth = 500
-	f.normalize()
+	f.Normalize()
 	if f.FontFamily != "PingFang SC" || f.MonoFontFamily != "JetBrains Mono" {
 		t.Fatalf("font families not trimmed: %+v", f)
 	}
@@ -72,19 +73,19 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 	f.LineHeight = 3.5
 	f.UIScale = 112
 	f.ContentMaxWidth = 833
-	f.normalize()
+	f.Normalize()
 	if f.FontSize != 20 || f.LineHeight != 2.0 || f.UIScale != 110 || f.ContentMaxWidth != 840 {
 		t.Fatalf("step normalization failed: %+v", f)
 	}
 
 	f.ContentMaxWidth = 1600
-	f.normalize()
+	f.Normalize()
 	if f.ContentMaxWidth != 1400 {
 		t.Fatalf("upper-bound ContentMaxWidth normalization failed: %+v", f)
 	}
 
-	legacy := interfacePreferences{ContentWidth: "Wide"}
-	legacy.normalize()
+	legacy := prefs.InterfacePreferences{ContentWidth: "Wide"}
+	legacy.Normalize()
 	if legacy.ContentMaxWidth != 1040 || legacy.ContentWidth != "" {
 		t.Fatalf("legacy ContentWidth migration failed: %+v", legacy)
 	}

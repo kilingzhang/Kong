@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"math"
 	"strings"
 
@@ -8,7 +9,7 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func (a *app) activeAppTheme(dark bool) (AppTheme, bool) {
+func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
 	if a.themeEditorOpen() && a.subsystems.themes.preview && (a.subsystems.themes.draft.Appearance == "dark") == dark {
 		return a.subsystems.themes.draft, true
 	}
@@ -27,7 +28,7 @@ func parseTerminalHexOr(raw string, fallback ui.Color) ui.Color {
 	return c
 }
 
-func themeColorToUI(tc ThemeColor, fallback ui.Color) ui.Color {
+func themeColorToUI(tc prefs.ThemeColor, fallback ui.Color) ui.Color {
 	if tc.ColorSpace == "" && tc.Alpha == 0 && tc.Red == 0 && tc.Green == 0 && tc.Blue == 0 {
 		return fallback
 	}
@@ -137,7 +138,7 @@ func (a *app) resolvedTerminalThemes() (light, dark *paneTerminalTheme) {
 	}
 }
 
-func terminalFontFromConfig(tp terminalPreferences) paneTerminalFont {
+func terminalFontFromConfig(tp prefs.TerminalPreferences) paneTerminalFont {
 	size := float32(tp.FontSize)
 	if size <= 0 {
 		size = 13

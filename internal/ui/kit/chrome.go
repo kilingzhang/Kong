@@ -202,8 +202,8 @@ func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Colo
 
 var (
 	pillAppearDuration = 180 * time.Millisecond
-	pillFluidEase      = ui.CubicBezier(0.2, 0.8, 0.2, 1)
-	pillPressAnim      = ui.Animation{Duration: 150 * time.Millisecond, Ease: pillFluidEase}
+	PillFluidEase      = ui.CubicBezier(0.2, 0.8, 0.2, 1)
+	PillPressAnim      = ui.Animation{Duration: 150 * time.Millisecond, Ease: PillFluidEase}
 )
 
 func clamp01(v float32) float32 {
@@ -239,7 +239,7 @@ func StylePillControl(c *ui.Context, btn ui.Element, tone ui.Color, disabled, di
 	if disableMotion {
 		pressScale = btn.Jump("pill-press", pressTarget)
 	} else {
-		pressScale = btn.AnimateTo("pill-press", pressTarget, pillPressAnim)
+		pressScale = btn.AnimateTo("pill-press", pressTarget, PillPressAnim)
 	}
 
 	appearScale := float32(1)
@@ -247,7 +247,7 @@ func StylePillControl(c *ui.Context, btn ui.Element, tone ui.Color, disabled, di
 		born := ui.Local(btn, "pill-appear-at", func() time.Time { return c.Now() })
 		elapsed := c.Now().Sub(*born).Seconds() / pillAppearDuration.Seconds()
 		if elapsed < 1 {
-			u := pillFluidEase(clamp01(float32(elapsed)))
+			u := PillFluidEase(clamp01(float32(elapsed)))
 			appearScale = 0.86 + 0.14*u
 			btn.Opacity(u).Blur(2 * (1 - u))
 			c.AnimationFrame()

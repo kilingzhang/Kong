@@ -107,7 +107,7 @@ func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, termin
 			} else {
 				a.prefs.Terminal.FontSize += float64(z.Steps)
 			}
-			a.prefs.Terminal.normalize()
+			a.prefs.Terminal.Normalize()
 			a.preferencesChanged()
 			return true
 		},
@@ -127,7 +127,7 @@ func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, termin
 func (a *app) terminalCustomKeybinds() []terminal.Keybind {
 	var out []terminal.Keybind
 	rebind := func(actionID string, act terminal.Action, defMods ui.Modifiers, defKey ui.Key, performable bool) {
-		bound := a.prefs.Shortcuts.key(actionID)
+		bound := shortcutKey(a.prefs.Shortcuts, actionID)
 		if bound == "" {
 			return
 		}

@@ -192,10 +192,12 @@ func (h *remoteDesktopHost) TouchControlSize(c *ui.Context, desktop float32) flo
 func (h *remoteDesktopHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
 	return h.a.themePalette(dark, base)
 }
-func (h *remoteDesktopHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn) }
-func (h *remoteDesktopHost) RunHubUIUpdate(fn func())   { h.a.runHubUIUpdate(fn) }
-func (h *remoteDesktopHost) DeferInvalidate() bool      { return h.a.subsystems.uiDispatch.deferInvalidate() }
-func (h *remoteDesktopHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
+func (h *remoteDesktopHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
+func (h *remoteDesktopHost) RunHubUIUpdate(fn func())  { h.a.runHubUIUpdate(fn) }
+func (h *remoteDesktopHost) DeferInvalidate() bool {
+	return h.a.subsystems.uiDispatch.deferInvalidate()
+}
+func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.blurFocusedInputs(c) }
 func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.markVisibleActiveSessionRead() }
 func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.openSettingsCategory(id) }
@@ -383,7 +385,7 @@ func (h *remoteDesktopHost) QuickInputs() []remotedesktop.QuickInput {
 	}
 	return out
 }
-func (h *remoteDesktopHost) AddQuickInput(label, text string)     { h.a.addRDQuickInput(label, text) }
-func (h *remoteDesktopHost) RemoveQuickInput(id string)           { h.a.removeRDQuickInput(id) }
-func (h *remoteDesktopHost) IsToolbarItemHidden(id string) bool   { return h.a.isRDToolbarItemHidden(id) }
-func (h *remoteDesktopHost) ToggleToolbarItemHidden(id string)    { h.a.toggleRDToolbarItemHidden(id) }
+func (h *remoteDesktopHost) AddQuickInput(label, text string)   { h.a.addRDQuickInput(label, text) }
+func (h *remoteDesktopHost) RemoveQuickInput(id string)         { h.a.removeRDQuickInput(id) }
+func (h *remoteDesktopHost) IsToolbarItemHidden(id string) bool { return h.a.isRDToolbarItemHidden(id) }
+func (h *remoteDesktopHost) ToggleToolbarItemHidden(id string)  { h.a.toggleRDToolbarItemHidden(id) }

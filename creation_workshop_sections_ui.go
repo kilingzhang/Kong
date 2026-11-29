@@ -26,8 +26,8 @@ type creationWorkshopViewCtx struct {
 
 func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewCtx) {
 	t, p, card, tx, st, se := vc.t, vc.p, vc.card, vc.tx, vc.st, vc.se
-	settingsHeading(c, p, tx.CreationOverviewSectionTitle(), true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.CreationOverviewSectionTitle(), true)
+	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("timeline-summary-col")).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
 			ui.Column(c.Key("timeline-summary-row")).FillWidth().Gap(3).MinWidth(0).Children(func() {
 				curCollLabel := tx.CreationOverviewCurrentCollection(vc.activeItemsCount)
@@ -124,23 +124,23 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 		if st.NeedsAdaptationCount > 0 {
 			msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
 		}
-		settingsCardGap(c)
+		kit.SettingsCardGap(c)
 		a.renderAgentNoticeBanner(c, p, "warning", msg)
 	}
 	if a.creation.applyErr != "" {
-		settingsCardGap(c)
+		kit.SettingsCardGap(c)
 		a.renderAgentNoticeBanner(c, p, "error", a.creation.applyErr)
 	} else if a.creation.lastErr != "" {
-		settingsCardGap(c)
+		kit.SettingsCardGap(c)
 		a.renderAgentNoticeBanner(c, p, "error", a.creation.lastErr)
 	}
 }
 
 func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopViewCtx) {
 	p, card, tx, st, se := vc.p, vc.card, vc.tx, vc.st, vc.se
-	settingsHeading(c, p, tx.CreationItemsSectionTitle())
+	kit.SettingsHeading(c, p, tx.CreationItemsSectionTitle())
 	if len(st.Features) == 0 {
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-items-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.CreationEmptyFeaturesTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.CreationEmptyFeaturesDesc()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
@@ -150,7 +150,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 	}
 	for i, fp := range st.Features {
 		if i > 0 {
-			settingsCardGap(c)
+			kit.SettingsCardGap(c)
 		}
 		fp := fp
 		isCopied := se.copiedExportID == fp.ID && vc.now.Before(se.copiedExportUntil)
@@ -159,7 +159,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 		}
 		expanded := se.expandedDiffs[fp.ID]
 
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("creation-fp-"+fp.ID)).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
 				ui.Row(c).FillWidth().Gap(10).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
@@ -226,7 +226,7 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 	itemsExpanded := se.expandedCollectionItems[v.ID]
 	deleting := se.modals.confirmDeleteVersionID == v.ID
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("creation-ver-"+v.ID)).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
 			if se.modals.renamingVersionID == v.ID {
 				renderCreationVersionNameInputRow(c, creationVersionNameRowOpts{
@@ -348,9 +348,9 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 
 func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorkshopViewCtx) {
 	p, card, tx, st := vc.p, vc.card, vc.tx, vc.st
-	settingsHeading(c, p, tx.CreationSavedVersionsTitle())
+	kit.SettingsHeading(c, p, tx.CreationSavedVersionsTitle())
 	vanillaActive := st.ActiveSlot == "" || st.ActiveSlot == kongproto.SlotFactory
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("creation-ver-vanilla")).FillWidth().Padding(10, 0).Gap(6).MinWidth(0).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
@@ -382,9 +382,9 @@ func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorksho
 		})
 	})
 
-	settingsCardGap(c)
+	kit.SettingsCardGap(c)
 	if len(st.Versions) == 0 {
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("timeline-versions-empty")).FillWidth().Padding(18, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.CreationEmptyVersionsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.CreationEmptyVersionsDesc()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
@@ -395,7 +395,7 @@ func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorksho
 
 	for i, v := range st.Versions {
 		if i > 0 {
-			settingsCardGap(c)
+			kit.SettingsCardGap(c)
 		}
 		a.renderCreationSavedVersionCard(c, vc, v)
 	}

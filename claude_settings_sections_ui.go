@@ -437,7 +437,7 @@ func claudeAccountStatusSummary(tx locales.Messages, st agentproto.ClaudeStatus,
 func (a *app) renderClaudeAddInstanceRow(c *ui.Context, props claudeAccountSectionProps) {
 	p, tx, form := props.p, props.tx, props.form
 	t := c.Theme()
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	createInstance := func() {
 		name := strings.TrimSpace(form.newInstanceName)
 		dir := strings.TrimSpace(form.newInstanceDir)
@@ -497,7 +497,7 @@ func (a *app) renderClaudeAccountStatusRow(c *ui.Context, props claudeAccountSec
 	p, tx := props.p, props.tx
 	t := c.Theme()
 	statusSummary := claudeAccountStatusSummary(tx, st, loaded)
-	settingsRow(c, p, tx.ClaudeAccountStatusTitle(), statusSummary, func() {
+	kit.SettingsRow(c, p, tx.ClaudeAccountStatusTitle(), statusSummary, func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if st.Installed && st.AuthStatus != agentproto.ClaudeAuthStatusAuthenticated {
 				signBtn := ui.ButtonBase(c.Key("claude-settings-signin")).
@@ -561,9 +561,9 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Col
 		activeInstID = agentproto.DefaultClaudeInstanceID
 	}
 
-	settingsHeading(c, p, tx.ClaudeAccountHeading())
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.ClaudeAccountProfileTitle(), tx.ClaudeAccountProfileDesc(), func() {
+	kit.SettingsHeading(c, p, tx.ClaudeAccountHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.ClaudeAccountProfileTitle(), tx.ClaudeAccountProfileDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.SettingsSelect(c.Key("claude-settings-instance"), &form.activeInstanceID, instanceOpts).
 					MinWidth(160).Label(tx.ClaudeAccountProfileTitle()).
@@ -609,11 +609,11 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Col
 			a.renderClaudeAddInstanceRow(c, props)
 		}
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.renderClaudeAccountStatusRow(c, props, st, loaded, query)
 
 		if msg := strings.TrimSpace(st.VersionUpgradeMessage); msg != "" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			ui.Row(c.Key("claude-settings-upgrade-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
 				Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
 				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
@@ -628,7 +628,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Col
 				}
 			}
 			if len(names) > 0 {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 				ui.Row(c.Key("claude-settings-update-models-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
 					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
 					ui.Text(c, tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
@@ -641,7 +641,7 @@ func (a *app) claudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Col
 			feedback = query.err.Error()
 		}
 		if feedback != "" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			ui.Row(c).Padding(8, 0).Children(func() {
 				ui.Text(c, pathfmt.ShortenHomeInText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
 			})
@@ -676,57 +676,57 @@ func (a *app) claudeAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui
 		}, 25*time.Second, true)
 	}
 
-	settingsHeading(c, p, tx.SettingsAdvancedOptions())
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), func() {
+	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirDesc(), func() {
 			kit.SettingsTextField(c, "claude-settings-config-dir", &form.configDir,
 				tx.ClaudeAccountConfigDirTitle(), tx.ClaudeAccountConfigDirPlaceholder(), 220).
 				OnSubmit(saveCfg)
 		})
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		idleOpts := []kit.SelectOption{
 			{Value: agentproto.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
 			{Value: agentproto.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
 			{Value: agentproto.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
 			{Value: agentproto.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
 		}
-		settingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
+		kit.SettingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
 			kit.SettingsSelect(c.Key("claude-settings-idle-compact"), &form.idleCompactMode, idleOpts).
 				Width(220).Label(tx.ClaudeAccountIdleCompactTitle()).
 				Disabled(busy || !hasControlBackend).
 				OnChange(saveCfg)
 		})
 
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactDesc(), func() {
 			kit.SettingsTextField(c, "claude-settings-auto-compact", &form.autoCompactStr,
 				tx.ClaudeAccountAutoCompactTitle(), tx.ClaudeAccountAutoCompactPlaceholder(), 220).
 				OnSubmit(saveCfg)
 		})
 
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsDesc(), func() {
 			kit.SettingsTextField(c, "claude-settings-launch-args", &form.launchArgs,
 				tx.ClaudeAccountLaunchArgsTitle(), tx.ClaudeAccountLaunchArgsPlaceholder(), 220).
 				OnSubmit(saveCfg)
 		})
 
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsDesc(), func() {
 			kit.SettingsTextField(c, "claude-settings-custom-models", &form.customModels,
 				tx.ClaudeAccountCustomModelsTitle(), tx.ClaudeAccountCustomModelsPlaceholder(), 220).
 				OnSubmit(saveCfg)
 		})
 
-		settingsRule(c, p)
-		settingsRow(c, p, tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvDesc(), func() {
 			kit.SettingsTextField(c, "claude-settings-env", &form.envText,
 				tx.ClaudeAccountEnvTitle(), tx.ClaudeAccountEnvPlaceholder(), 220).
 				OnSubmit(saveCfg)
 		})
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		ui.Row(c).FillWidth().Padding(9, 0).Justify(ui.End).Children(func() {
 			kit.SettingsPrimaryButton(c, "claude-settings-advanced-save", p, tx.ClaudeAccountSaveAction()).
 				Disabled(busy || !hasControlBackend).

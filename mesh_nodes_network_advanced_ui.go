@@ -57,8 +57,8 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p kit.Palette, tx l
 	address := n.Address
 	addrDetail := serverRemoteAddressDetail(tx, s)
 	if address != "" && (len(n.LANAddresses) == 0 || address != n.LANAddresses[0]) {
-		settingsRule(c, p)
-		settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
 			label, icon := text("Copy"), kit.CopyIcon
 			if time.Now().Before(s.pairModal.copiedUntil) {
 				label, icon = text("Copied"), kit.CopiedIcon
@@ -71,8 +71,8 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p kit.Palette, tx l
 			})
 		})
 	} else if address == "" && len(n.LANAddresses) == 0 {
-		settingsRule(c, p)
-		settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
 			if s.connected && n.SignedIn && s.prefsSync.draft.Serve && (n.MagicDNSDisabled || n.Error != "") {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if n.MagicDNSDisabled && isDefaultTailscaleControlURL(s.prefsSync.draft.ControlURL) {
@@ -87,7 +87,7 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p kit.Palette, tx l
 			}
 		})
 	}
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	a.renderPersonalIrohRelaysSection(c, p, "server-iroh", m.disabled)
 }
 
@@ -96,10 +96,10 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	n := m.status.Network
 	showBuiltInFields := n.ActiveTailscaleMode != "tailscaled"
-	settingsHeading(c, p, tx.DevicesTailscaleAdvancedHeading())
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.DevicesTailscaleAdvancedHeading())
+	kit.SettingsCard(c, card, func() {
 		serveVal := n.SignedIn && m.draft.Serve
-		settingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
+		kit.SettingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("server-serve-"+m.serverID), &serveVal).
 				Label(text("Serve")).
 				Disabled(m.disabled || !n.SignedIn).
@@ -117,7 +117,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 		})
 
 		if showBuiltInFields {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			hostnameDetail := text("HostnameDetail")
 			if n.SignedIn && n.DNSName != "" {
 				assignedShort := strings.Split(n.DNSName, ".")[0]
@@ -125,7 +125,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 					hostnameDetail = tx.ServerHostnameAssignedFmt(n.DNSName)
 				}
 			}
-			settingsRow(c, p, text("Hostname"), hostnameDetail, func() {
+			kit.SettingsRow(c, p, text("Hostname"), hostnameDetail, func() {
 				field := kit.SettingsTextField(c, "server-hostname-"+m.serverID, &m.draft.Hostname, text("Hostname"), "", 240).
 					Disabled(m.disabled).
 					OnChange(m.onMarkDirty).
@@ -139,7 +139,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 			})
 		}
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		tagged := len(n.Tags) > 0 || (!n.SignedIn && strings.TrimSpace(m.draft.AdvertiseTags) != "")
 		restrictVal := !tagged && (m.draft.RestrictAccount || !m.draft.AllowTailnetMembers)
 		var restrictDetail string
@@ -153,7 +153,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 		default:
 			restrictDetail = tx.ServerRestrictAccountDetail()
 		}
-		settingsRow(c, p, text("RestrictAccount"), restrictDetail, func() {
+		kit.SettingsRow(c, p, text("RestrictAccount"), restrictDetail, func() {
 			kit.SettingsSwitchKeyed(c.Key("server-restrict-"+m.serverID), &restrictVal).
 				Label(text("RestrictAccount")).
 				Disabled(m.disabled || tagged).
@@ -166,10 +166,10 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 		})
 
 		if showBuiltInFields && m.isIngress {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			a.tailscaleMainTagsSection(c, p, tx, trackColor, m.disabled)
 
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			controlDetail := tx.ServerControlDetailSignedOut()
 			if n.SignedIn {
 				controlDetail = tx.ServerControlDetailSignedIn()
@@ -179,7 +179,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palett
 				controlDisplay = strings.TrimSpace(m.draft.ControlURL)
 				controlTooltip = controlDisplay
 			}
-			settingsRow(c, p, text("ControlServer"), controlDetail, func() {
+			kit.SettingsRow(c, p, text("ControlServer"), controlDetail, func() {
 				ui.Text(c, controlDisplay).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(260).Tooltip(controlTooltip)
 			})
 		}
@@ -194,14 +194,14 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.C
 	n := m.status.Network
 	tailscaleOn := a.targetSupportsTailscale(m.serverID) && m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off"
 
-	settingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
+	kit.SettingsCard(c, card, func() {
 		lanVal := m.draft.LANEnabled
 		lanDetail := tx.ServerLANDirectDetail()
 		if len(n.LANAddresses) > 0 {
 			lanDetail = tx.ServerLANListening(strings.Join(n.LANAddresses, ", "))
 		}
-		settingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if len(n.LANAddresses) > 0 {
 					now := c.Now()
@@ -229,7 +229,7 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.C
 			})
 		})
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		p2pVal := m.draft.P2PEnabled
 		p2pDetail := tx.ServerP2PDetail()
 		if p2pVal && m.connected {
@@ -244,7 +244,7 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.C
 				p2pDetail = tx.ServerP2PStarting()
 			}
 		}
-		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+		kit.SettingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if p2pVal && m.connected && len(n.P2PAddresses) > 0 {
 					now := c.Now()
@@ -292,9 +292,9 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.C
 			a.renderNodeIngressAddressSection(c, p, tx, m, text)
 		}
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		privDisc := m.draft.IrohDisablePublicDiscovery
-		settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
+		kit.SettingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
 			kit.SettingsSwitchKeyed(c.Key("server-iroh-private-discovery-"+m.serverID), &privDisc).
 				Label(tx.ServerIrohPrivateDiscoveryLabel()).
 				Disabled(m.disabled).

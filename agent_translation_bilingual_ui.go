@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,7 @@ type agentBilingualMarkdownArgs struct {
 }
 
 func (a *app) bilingualTranslationOverlayText(item *agentRenderItem) (zhText string, streaming bool, ok bool) {
-	if a == nil || item == nil || !a.prefs.Translation.Enabled || a.prefs.Translation.ReadingMode != translationModeBilingual {
+	if a == nil || item == nil || !a.prefs.Translation.Enabled || a.prefs.Translation.ReadingMode != prefs.TranslationModeBilingual {
 		return "", false, false
 	}
 	if !item.Completed || item.Status == "running" {

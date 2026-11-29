@@ -217,7 +217,7 @@ func (a *app) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *WorkspaceWi
 		backCol = p.Text
 	}
 	kit.ApplyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
-	backBtn.Children(func() { navBackIcon.StandardView(c, backCol) })
+	backBtn.Children(func() { kit.NavBackIcon.StandardView(c, backCol) })
 	backBtn.OnClick(func() {
 		a.touchHapticLight(c)
 		win.FocusedBlockID = primaryID
@@ -420,10 +420,10 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		} else {
 			a.compactNavB.compactDrawerCloseOffset = ui.Point{}
 		}
-		keys := a.prefs.Shortcuts.key("client.sidebar.toggle")
+		keys := shortcutKey(a.prefs.Shortcuts, "client.sidebar.toggle")
 		mods, key, haveKey := parseShortcut(keys)
 		if backdrop.OverlayShortcut(0, ui.KeyEscape) ||
-			(haveKey && a.prefs.Shortcuts.executableWinner(keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
+			(haveKey && shortcutExecutableWinner(a.prefs.Shortcuts, keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
 			a.compactNavA.compactSidebarOpen = false
 			a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
 			a.markVisibleActiveSessionRead()

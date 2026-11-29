@@ -356,8 +356,8 @@ func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx lo
 	if !m.draft.TailscaleEnabled || m.draft.TailscaleMode == "off" {
 		modeIdx = 1
 	}
-	settingsRule(c, p)
-	settingsRow(c, p, "Tailscale", "", func() {
+	kit.SettingsRule(c, p)
+	kit.SettingsRow(c, p, "Tailscale", "", func() {
 		a.keyedSegmented(c, "node-ts-mode-"+m.serverID, &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
 			Label(tx.ServerTailscaleModeLabel()).
 			MinWidth(152).Shrink(0).
@@ -378,7 +378,7 @@ func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx lo
 	if modeIdx != 0 {
 		return
 	}
-	settingsRule(c, p)
+	kit.SettingsRule(c, p)
 	enrolling := !n.SignedIn && !m.tsView.tsSigningOut && (m.tsView.tsAuthURL != "" || m.tsView.tsSigningIn || (m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off" && n.State == "starting"))
 	serverIdentityRow(c, p, m.tsView.tsStatusTitle, m.tsView.tsStatusDetail, trackColor, func() {
 		switch {
@@ -414,30 +414,30 @@ func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx lo
 func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, m deviceNodeView, text func(string) string) {
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
 	n := m.status.Network
-	settingsHeading(c, p, m.heading, true)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, m.heading, true)
+	kit.SettingsCard(c, card, func() {
 		a.renderDevicesNodeHeaderRow(c, p, tx, m, text)
 		if m.lastErr != "" && m.lastErrScope == serverErrScopeServer {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			serverErrorRow(c, "server-error-server-"+m.serverID, p, a.msg(), m.lastErr, m.clearErr)
 		}
 		if m.isLocalUnix {
 			s := &a.server
 			available := m.connected && ((s.status.Version != "" && s.status.Version != kongproto.Version) || s.status.APIRevision < kongproto.APIRevision)
 			if s.domainUpd.updatePending {
-				settingsRule(c, p)
-				settingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
+				kit.SettingsRule(c, p)
+				kit.SettingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
 					kit.SettingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(m.disabled).OnClick(a.openServerUpdatePrompt)
 				})
 			} else if available {
-				settingsRule(c, p)
-				settingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
+				kit.SettingsRule(c, p)
+				kit.SettingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
 					kit.SettingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(m.disabled).OnClick(a.confirmRestartServer)
 				})
 			}
 		}
 		if m.isIngress && (runtime.GOOS == "darwin" || runtime.GOOS == "ios") {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			cloudSt, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
 			cloudDetail := tx.ServerICloudUnsupported()
 			switch cloudSt.State {
@@ -455,7 +455,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui
 			if cloudErr != "" {
 				cloudDetail = cloudErr
 			}
-			settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
+			kit.SettingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
 				if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
 					kit.SettingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
 						Disabled(cloudSyncing).
@@ -478,7 +478,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui
 			})
 		}
 		if m.lastErr != "" && m.lastErrScope == serverErrScopeTailscale {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			serverErrorRow(c, "server-error-tailscale-"+m.serverID, p, a.msg(), m.lastErr, m.clearErr)
 		}
 		if netErr := m.status.Network.Error; netErr != "" && netErr != m.lastErr {
@@ -524,7 +524,7 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	case "network_advanced":
 		a.nodeNetworkAdvancedSubpage(c, p, card, m)
 		if !a.isDesktopPlatform() {
-			settingsCardGap(c)
+			kit.SettingsCardGap(c)
 			a.mobileKeepAliveCard(c, p, card)
 		}
 		ui.Box(c).Height(8)
@@ -534,7 +534,7 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	a.renderDevicesPrimaryNodeCard(c, p, card, tx, m, text)
 	if !m.isLocalUnix {
-		settingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(m.heading))
+		kit.SettingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(m.heading))
 	}
 
 	if m.isIngress || !a.isDesktopPlatform() {
@@ -542,23 +542,23 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		a.remoteHostsSettings(c, p, card)
 	}
 
-	settingsHeading(c, p, tx.DevicesMoreHeading())
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.DevicesMoreHeading())
+	kit.SettingsCard(c, card, func() {
 		if a.targetSupportsRemoteDesktop(m.serverID) {
-			settingsDrillRow(c, "devices-open-shared-desktop-"+m.serverID, p, tx.RemoteDesktopTitle(), tx.DevicesSharedDesktopDesc(), "", func() {
+			kit.SettingsDrillRow(c, "devices-open-shared-desktop-"+m.serverID, p, tx.RemoteDesktopTitle(), tx.DevicesSharedDesktopDesc(), "", func() {
 				a.settings.navigateSubpage("shared_desktop")
 			})
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 		}
-		settingsDrillRow(c, "devices-open-paired-"+m.serverID, p, text("PairedDevices"), "", tx.DevicesPairedCountFmt(len(m.pairView.pairedClients)), func() {
+		kit.SettingsDrillRow(c, "devices-open-paired-"+m.serverID, p, text("PairedDevices"), "", tx.DevicesPairedCountFmt(len(m.pairView.pairedClients)), func() {
 			a.settings.navigateSubpage("paired_devices")
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		advHint := tx.DevicesNetworkAdvancedHint()
 		if !a.targetSupportsTailscale(m.serverID) {
 			advHint = strings.TrimSuffix(advHint, " · Tailscale")
 		}
-		settingsDrillRow(c, "devices-open-network-advanced-"+m.serverID, p, tx.SettingsAdvancedOptions(), advHint, "", func() {
+		kit.SettingsDrillRow(c, "devices-open-network-advanced-"+m.serverID, p, tx.SettingsAdvancedOptions(), advHint, "", func() {
 			a.settings.navigateSubpage("network_advanced")
 		})
 	})
@@ -631,7 +631,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Col
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if len(m.pairView.pairedClients) == 0 {
 			ui.Row(c).FillWidth().Padding(14, 0).Children(func() {
 				ui.Text(c, tx.DevicesPairedCountFmt(0)).FontSize(12.5).TextColor(p.Muted)
@@ -641,7 +641,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Col
 		for i, dev := range m.pairView.pairedClients {
 			device := dev
 			if i > 0 {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 			lbl := a.pairedClientDisplayLabel(tx, device)
 			if m.pairView.selfPairedID != "" && device.ID == m.pairView.selfPairedID {
@@ -652,7 +652,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Col
 			if device.IsSharedICloud() {
 				actionLabel = tx.DevicesPairedReset()
 			}
-			settingsRow(c, p, lbl, sub, func() {
+			kit.SettingsRow(c, p, lbl, sub, func() {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					if a.targetSupportsRemoteDesktop(m.serverID) {
 						if m.pairView.onSetDevicePerms == nil {
@@ -687,5 +687,5 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Col
 			})
 		}
 	})
-	settingsFootnote(c, p, tx.DevicesPairedFootnote())
+	kit.SettingsFootnote(c, p, tx.DevicesPairedFootnote())
 }

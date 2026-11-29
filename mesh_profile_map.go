@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"maps"
 	"strings"
@@ -14,28 +15,8 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func normalizeAllPreferences(p *Preferences) {
-	if p == nil {
-		return
-	}
-	if p.Version == 0 {
-		p.Version = 1
-	}
-	p.Interface.normalize()
-	p.Network.normalize()
-	p.Integrations.normalize()
-	p.Updates.normalize()
-	p.Terminal.normalize()
-	p.Composer.normalize()
-	p.Usage.normalize()
-	p.Developer.normalize()
-	p.RemoteDesktop.normalize()
-	p.Archive.normalize()
-	p.Translation.normalize()
-}
-
-func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) statusNotificationPreferences {
-	return statusNotificationPreferences{
+func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) prefs.StatusNotificationPreferences {
+	return prefs.StatusNotificationPreferences{
 		Enabled:   m.Enabled,
 		Tabs:      m.Tabs,
 		System:    m.System,
@@ -45,7 +26,7 @@ func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) statusNotif
 	}
 }
 
-func prefStatusNotifToMesh(p statusNotificationPreferences) kongproto.MeshStatusNotificationConfig {
+func prefStatusNotifToMesh(p prefs.StatusNotificationPreferences) kongproto.MeshStatusNotificationConfig {
 	return kongproto.MeshStatusNotificationConfig{
 		Enabled:   p.Enabled,
 		Tabs:      p.Tabs,
@@ -56,11 +37,11 @@ func prefStatusNotifToMesh(p statusNotificationPreferences) kongproto.MeshStatus
 	}
 }
 
-func applyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConfig) {
+func applyMeshInterfaceToPrefs(dst *prefs.Preferences, src kongproto.MeshInterfaceConfig) {
 	onboardingCompleted := dst.Interface.OnboardingCompleted
 	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
 
-	dst.Interface = interfacePreferences{
+	dst.Interface = prefs.InterfacePreferences{
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
@@ -104,7 +85,7 @@ func applyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 		ScreensaverShowHUD:            src.ScreensaverShowHUD,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: cloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		AutoShowFloatingDevicePreview: prefs.CloneBoolPtr(src.AutoShowFloatingDevicePreview),
 		DefaultOpenInApp:              src.DefaultOpenInApp,
 		DefaultGitAction:              src.DefaultGitAction,
 		FollowUpBehavior:              src.FollowUpBehavior,
@@ -115,7 +96,7 @@ func applyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 	}
 }
 
-func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
+func applyMeshAuxiliaryToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
 	// Preserve machine-local ShellMode/CustomShell (sourced from NodeConfig).
 	dst.Terminal.ExitBehavior = mp.Terminal.ExitBehavior
 	dst.Terminal.FontFamily = mp.Terminal.FontFamily
@@ -145,18 +126,18 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	dst.Developer.MetalHUDLayout = mp.Developer.MetalHUDLayout
 	dst.Developer.MetalHUDScale = mp.Developer.MetalHUDScale
 
-	dst.Usage = usagePreferences{
+	dst.Usage = prefs.UsagePreferences{
 		Metric:          mp.Usage.Metric,
 		WindowDays:      mp.Usage.WindowDays,
 		BreakdownTab:    mp.Usage.BreakdownTab,
 		HiddenProviders: append([]string(nil), mp.Usage.HiddenProviders...),
 	}
 
-	qis := make([]RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
+	qis := make([]prefs.RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
 	for _, qi := range mp.RemoteDesktop.QuickInputs {
-		qis = append(qis, RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+		qis = append(qis, prefs.RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
 	}
-	dst.RemoteDesktop = remoteDesktopPreferences{
+	dst.RemoteDesktop = prefs.RemoteDesktopPreferences{
 		QuickInputs:   qis,
 		HiddenToolbar: append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
 		MaxFPS:        mp.RemoteDesktop.MaxFPS,
@@ -176,14 +157,14 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 
 	dst.Composer.LastProjectID = mp.Composer.LastProjectID
 	if len(mp.Composer.Projects) > 0 {
-		dst.Composer.Projects = make(map[string]composerProjectSelection, len(mp.Composer.Projects))
+		dst.Composer.Projects = make(map[string]prefs.ComposerProjectSelection, len(mp.Composer.Projects))
 		for pid, sel := range mp.Composer.Projects {
-			dst.Composer.Projects[pid] = composerProjectSelection{
+			dst.Composer.Projects[pid] = prefs.ComposerProjectSelection{
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
 				ContextWindow:      sel.ContextWindow,
-				AlwaysThinking:     cloneBoolPtr(sel.AlwaysThinking),
+				AlwaysThinking:     prefs.CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
 				ProviderInstanceID: sel.ProviderInstanceID,
 			}
@@ -200,17 +181,17 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 }
 
 // applyMeshProfileToPrefs projects the authoritative server-owned MeshProfile
-// onto Kong's in-memory UI Preferences struct without touching local disk.
-func applyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
+// onto Kong's in-memory UI prefs.Preferences struct without touching local disk.
+func applyMeshProfileToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
 	if dst == nil {
 		return
 	}
 	kongrpc.NormalizeMeshProfile(&mp)
 	applyMeshInterfaceToPrefs(dst, mp.Interface)
 
-	customThemes := make([]AppTheme, 0, len(mp.Themes.Custom))
+	customThemes := make([]prefs.AppTheme, 0, len(mp.Themes.Custom))
 	for _, ct := range mp.Themes.Custom {
-		var th AppTheme
+		var th prefs.AppTheme
 		if len(ct.Data) > 0 && json.Unmarshal(ct.Data, &th) == nil {
 			if th.ID == "" {
 				th.ID = ct.ID
@@ -218,7 +199,7 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 			customThemes = append(customThemes, th)
 		}
 	}
-	dst.Themes = themePreferences{
+	dst.Themes = prefs.ThemePreferences{
 		LightExtended: mp.Themes.LightExtended,
 		DarkExtended:  mp.Themes.DarkExtended,
 		LightID:       mp.Themes.LightID,
@@ -226,24 +207,24 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 		Custom:        customThemes,
 	}
 
-	var fileBindings []shortcutBinding
+	var fileBindings []prefs.ShortcutBinding
 	if len(mp.Shortcuts.FileBindings) > 0 {
-		fileBindings = make([]shortcutBinding, 0, len(mp.Shortcuts.FileBindings))
+		fileBindings = make([]prefs.ShortcutBinding, 0, len(mp.Shortcuts.FileBindings))
 		for _, fb := range mp.Shortcuts.FileBindings {
-			fileBindings = append(fileBindings, shortcutBinding{Action: fb.Action, Key: fb.Key})
+			fileBindings = append(fileBindings, prefs.ShortcutBinding{Action: fb.Action, Key: fb.Key})
 		}
 	}
 	var recorded map[string]string
 	if len(mp.Shortcuts.Recorded) > 0 {
 		recorded = maps.Clone(mp.Shortcuts.Recorded)
 	}
-	dst.Shortcuts = shortcutPreferences{
+	dst.Shortcuts = prefs.ShortcutPreferences{
 		Recorded:     recorded,
 		Order:        append([]string(nil), mp.Shortcuts.Order...),
 		FileBindings: fileBindings,
 	}
 
-	dst.Notifications = notificationPreferences{
+	dst.Notifications = prefs.NotificationPreferences{
 		Position:          mp.Notifications.Position,
 		Tabs:              mp.Notifications.Tabs,
 		System:            mp.Notifications.System,
@@ -261,10 +242,10 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	}
 
 	applyMeshAuxiliaryToPrefs(dst, mp)
-	normalizeAllPreferences(dst)
+	prefs.NormalizeAll(dst)
 }
 
-func interfacePrefsToMeshConfig(src interfacePreferences) kongproto.MeshInterfaceConfig {
+func interfacePrefsToMeshConfig(src prefs.InterfacePreferences) kongproto.MeshInterfaceConfig {
 	return kongproto.MeshInterfaceConfig{
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
@@ -307,7 +288,7 @@ func interfacePrefsToMeshConfig(src interfacePreferences) kongproto.MeshInterfac
 		ScreensaverShowHUD:            src.ScreensaverShowHUD,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: cloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		AutoShowFloatingDevicePreview: prefs.CloneBoolPtr(src.AutoShowFloatingDevicePreview),
 		DefaultOpenInApp:              src.DefaultOpenInApp,
 		DefaultGitAction:              src.DefaultGitAction,
 		FollowUpBehavior:              src.FollowUpBehavior,
@@ -318,7 +299,7 @@ func interfacePrefsToMeshConfig(src interfacePreferences) kongproto.MeshInterfac
 	}
 }
 
-func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
+func auxiliaryPrefsToMeshProfile(p prefs.Preferences, out *kongproto.MeshProfile) {
 	out.Terminal = kongproto.MeshTerminalConfig{
 		ExitBehavior: p.Terminal.ExitBehavior,
 		FontFamily:   p.Terminal.FontFamily,
@@ -390,7 +371,7 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 				Model:              sel.Model,
 				Effort:             sel.Effort,
 				ContextWindow:      sel.ContextWindow,
-				AlwaysThinking:     cloneBoolPtr(sel.AlwaysThinking),
+				AlwaysThinking:     prefs.CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
 				ProviderInstanceID: sel.ProviderInstanceID,
 			}
@@ -404,9 +385,9 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 }
 
 // prefsToMeshProfile extracts ONLY personal, machine-independent fields from
-// Preferences into a kongd.MeshProfile for config.mesh.set.
-func prefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.MeshProfile {
-	normalizeAllPreferences(&p)
+// prefs.Preferences into a kongd.MeshProfile for config.mesh.set.
+func prefsToMeshProfile(p prefs.Preferences, base kongproto.MeshProfile) kongproto.MeshProfile {
+	prefs.NormalizeAll(&p)
 	out := base
 	if out.Version == 0 {
 		out.Version = 2

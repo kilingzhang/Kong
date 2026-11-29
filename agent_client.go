@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"strings"
 	"time"
@@ -265,7 +266,7 @@ type agentPaneView struct {
 	ultracodeOverride        *bool
 	providerInstanceOverride string
 	composerSelProject       string
-	composerSelApplied       composerProjectSelection
+	composerSelApplied       prefs.ComposerProjectSelection
 	targetProjectID          string
 	projectPickerVal         string
 	cosmos                   cosmosDirectorState

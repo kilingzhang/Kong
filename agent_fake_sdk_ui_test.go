@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/client/prefs"
 	"slices"
 	"strings"
 	"sync"
@@ -507,7 +508,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.FollowUpBehavior = followUpBehaviorSteer
+	a.prefs.Interface.FollowUpBehavior = prefs.FollowUpBehaviorSteer
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	if st, err := svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {

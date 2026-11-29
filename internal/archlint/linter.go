@@ -48,8 +48,8 @@ var (
 
 	patchFileRe      = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround|(?:^|_)(?:legacy|compat|shim|deprecated)(?:_|\.go$))`)
 	engineRootFileRe = regexp.MustCompile(`(?i)^(codex|claude|antigravity|acp|pi|fake)_.*\.go$`)
-	patchSymRe  = regexp.MustCompile(`(?:M[1-9]$|M[1-9][A-Z_]|^batch\d+|Batch\d+|^group\d+|Group\d+|Phase\d+|V[2-9]$|Compat$|Shim$|Workaround$)`)
-	twinSufRe   = regexp.MustCompile(`^(.*)(V[2-9]|M[1-9]|Legacy|Old|Compat|Shim)$`)
+	patchSymRe       = regexp.MustCompile(`(?:M[1-9]$|M[1-9][A-Z_]|^batch\d+|Batch\d+|^group\d+|Group\d+|Phase\d+|V[2-9]$|Compat$|Shim$|Workaround$)`)
+	twinSufRe        = regexp.MustCompile(`^(.*)(V[2-9]|M[1-9]|Legacy|Old|Compat|Shim)$`)
 
 	generatedCommentRe = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 	osFileSuffixes     = []string{

@@ -116,7 +116,7 @@ func creationHeaderCapsuleSurface(t *ui.Theme, p kit.Palette, surf kit.AgentSurf
 		if disableMotion {
 			scale = btn.Jump("pill-press", pressTarget)
 		} else {
-			scale = btn.AnimateTo("pill-press", pressTarget, pillPressAnim)
+			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 		}
 		if scale != 1 {
 			btn.Scale(scale, scale)
@@ -196,7 +196,7 @@ func creationHeaderApplyButton(c *ui.Context, key string, p kit.Palette, label s
 		if disableMotion {
 			scale = btn.Jump("pill-press", pressTarget)
 		} else {
-			scale = btn.AnimateTo("pill-press", pressTarget, pillPressAnim)
+			scale = btn.AnimateTo("pill-press", pressTarget, kit.PillPressAnim)
 		}
 		if scale != 1 {
 			btn.Scale(scale, scale)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"strings"
 	"sync"
 	"time"
@@ -15,11 +16,6 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
-
-type serverClientPreferences struct {
-	ClientLabel   string `json:"client_label"`
-	RemoteControl bool   `json:"remote_control"`
-}
 
 type serverRuntime struct {
 	statusSeq    uint64
@@ -329,7 +325,7 @@ func (a *app) connectServerAsync() {
 			a.refreshCreationStatus()
 			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
-					if metaErr := defaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
+					if metaErr := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
 						a.recordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
 					}
 				}(resolved.StateDir)

@@ -449,7 +449,7 @@ func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrl
 			return
 		}
 		ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, tx.WorkspaceNotGitRepo()).FontSize(12.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		return
@@ -471,7 +471,7 @@ func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrl
 	branchBtn := ui.ButtonBase(c.Key("ws-row-branch-" + blk.ID)).FillWidth().Label(branchText)
 	a.styleThreadDetailsRow(c, branchBtn, p, surf, menuOpen, false)
 	branchBtn.Children(func() {
-		agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+		kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, branchText).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if sum.Ahead > 0 {
 			ui.Text(c, "↑"+strconv.Itoa(sum.Ahead)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)

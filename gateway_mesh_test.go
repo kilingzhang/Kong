@@ -3,7 +3,6 @@ package main
 import (
 	"kong/internal/kongproto"
 )
-import ()
 
 func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.SessionInfo) {
 	sid := normalizeServerID(serverID)

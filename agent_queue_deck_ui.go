@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -333,7 +334,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 	sessionID := blk.SessionID
 	qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt)
 	qDisplay := item.Prompt
-	if qOv != nil && qOv.OriginalText != "" && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode != translationModeEnglish {
+	if qOv != nil && qOv.OriginalText != "" && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode != prefs.TranslationModeEnglish {
 		qDisplay = qOv.OriginalText
 	}
 	preview := strings.Join(strings.Fields(qDisplay), " ")

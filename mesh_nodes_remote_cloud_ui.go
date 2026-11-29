@@ -253,7 +253,7 @@ func (a *app) cloudImportDialog(c *ui.Context, p kit.Palette) {
 			}
 			for _, transport := range st.pinCloud.cloudImportChoices {
 				selected := st.pinCloud.cloudImportSelections[transport]
-				settingsRow(c, p, transportBadgeText(tx, transport), "", func() {
+				kit.SettingsRow(c, p, transportBadgeText(tx, transport), "", func() {
 					kit.SettingsSwitchKeyed(c.Key("cloud-import-"+transport), &selected).
 						Label(transportBadgeText(tx, transport)).
 						OnChange(func() {
@@ -382,7 +382,7 @@ func (a *app) discoveredHostsSection(c *ui.Context, p kit.Palette, card ui.Color
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &a.subsystems.remoteHostsUI
 
-	settingsHeadingRow(c, p, tx.DiscoverHeading(), func() {
+	kit.SettingsHeadingRow(c, p, tx.DiscoverHeading(), func() {
 		ui.Box(c).Grow(1)
 		scanLabel := tx.DiscoverRefresh()
 		if st.disc.discoverLoading {
@@ -394,7 +394,7 @@ func (a *app) discoveredHostsSection(c *ui.Context, p kit.Palette, card ui.Color
 			OnClick(a.discoverRemoteHostsAsync)
 	}, false)
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if len(st.disc.discovered) == 0 {
 			msg := tx.DiscoverEmpty()
 			if st.disc.discoverLoading {
@@ -407,7 +407,7 @@ func (a *app) discoveredHostsSection(c *ui.Context, p kit.Palette, card ui.Color
 			for i, d := range st.disc.discovered {
 				item := d
 				if i > 0 {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 				}
 				epText := ""
 				if len(item.Endpoints) > 0 {
@@ -482,13 +482,13 @@ func (a *app) remoteHostsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	a.gw.mu.RUnlock()
 
 	a.renderRemoteHostsHeaderAndActions(c, p, tx, len(hosts))
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if len(hosts) == 0 {
 			a.renderRemoteHostsEmptyCard(c, p, tx)
 		} else {
 			for i, rec := range hosts {
 				if i > 0 {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 				}
 				a.renderRemoteHostRow(c, p, card, trackColor, rec)
 			}

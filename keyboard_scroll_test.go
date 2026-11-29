@@ -133,7 +133,7 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 	tt := newTester(t, a)
 	tt.Frame()
 
-	a.prefs.Shortcuts.set("client.sidebar.filter.focus", "cmd+shift+f")
+	a.prefs.Shortcuts.Set("client.sidebar.filter.focus", "cmd+shift+f")
 	tt.Key(ui.Super|ui.Shift, ui.KeyF)
 	tt.Frame()
 	tt.Type("Match Session")

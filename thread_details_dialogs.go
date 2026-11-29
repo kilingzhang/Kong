@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"strings"
 	"time"
 
@@ -159,7 +160,7 @@ func (a *app) openThreadDetailsCommitModal(blockID string, pv *agentPaneView, mo
 	}
 	pv.closeAllTDMenus()
 	pv.wsGitA.workspacePopoverOpen = false
-	pv.wsGitB.wsGitActionMode = normalizeDefaultGitAction(mode)
+	pv.wsGitB.wsGitActionMode = prefs.NormalizeDefaultGitAction(mode)
 	pv.tdLayout.tdCommitEditFiles = false
 	pv.tdLayout.tdCommitExcluded = nil
 	a.prepareWorkspaceGitActionForm(blockID, pv, sid, root, sum)
@@ -531,7 +532,7 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
 	blk, pv, sum := args.blk, args.pv, args.sum
 	disableMotion := a.agentMotionDisabled(c)
-	mode := normalizeDefaultGitAction(pv.wsGitB.wsGitActionMode)
+	mode := prefs.NormalizeDefaultGitAction(pv.wsGitB.wsGitActionMode)
 	if mode == "" {
 		mode = "commit_push"
 	}
@@ -592,7 +593,7 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 
 					ui.Row(c.Key("td-commit-branch-"+blk.ID)).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(8).
 						AlignItems(ui.Center).Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.65)).Children(func() {
-						agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+						kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 						brName := firstNonEmptyString(sum.Branch, "HEAD")
 						ui.Text(c, brName).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if onDefaultBranch {

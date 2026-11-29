@@ -327,14 +327,14 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.delivUI.deliveriesTaskTitle)).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskDeliveriesDesc()).FontSize(12).TextColor(p.Muted)
 			})
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 
 			if showFilterBar {
 				a.renderDeliveriesFilterBar(c, deliveriesFilterBarArgs{
 					t: t, p: p, tx: tx, cardColor: cardColor, searchBg: searchBg,
 					counts: counts, queryMatchCount: queryMatchCount, filteredCount: len(filtered),
 				})
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 
 			if st.delivUI.deliveriesActionErr != "" {
@@ -354,7 +354,7 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 						})
 					})
 				})
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 			}
 
 			now := time.Now()
@@ -375,11 +375,11 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 			}
 
 			if showClearConfirm || showDetailConfirm {
-				settingsRule(c, p)
+				kit.SettingsRule(c, p)
 				a.renderDeliveriesActionConfirmBar(c, p, tx, filtered, showDetailConfirm)
 			}
 
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 
 			a.renderDeliveriesDialogFooter(c, p, tx, filtered, closeDialog)
 		})
@@ -663,7 +663,7 @@ func (a *app) renderDeliveriesListView(
 
 	for i, d := range filtered {
 		if i > 0 {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 		}
 		d := d
 		fg, bg := webhookDeliveryOutcomeColors(p, d)

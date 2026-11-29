@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeChinese
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeChinese
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("repo", h.repoDir)
@@ -78,7 +79,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	const enBody = enFindings + "\n" + testResourceSafeVerdict
 	const zhFindings = "执行已停止，没有写入文件。"
 	const zhBody = zhFindings + "\n" + testResourceSafeVerdict
-	a := &app{agent: newAgentFrontendState(), prefs: defaultPreferences()}
+	a := &app{agent: newAgentFrontendState(), prefs: prefs.Default()}
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 	a.agent.index.Sessions = []agentproto.Session{{ID: sessionID, ResourceProtection: &agentproto.ResourceProtection{

@@ -70,12 +70,19 @@ func newTestController(t *testing.T) (*Controller, *fakeHost) {
 	return New(h), h
 }
 
-func (h *fakeHost) StateDir() string                             { return h.stateDir }
-func (h *fakeHost) RemoteHostsSnapshot() []kongproto.HostRecord  { return append([]kongproto.HostRecord(nil), h.hosts...) }
-func (h *fakeHost) HostConnSnapshot(id string) (HostConnInfo, bool) { c, ok := h.conns[id]; return c, ok }
-func (h *fakeHost) ClientLabel() string                          { return h.clientLabel }
-func (h *fakeHost) LocalNetSnapshot() meshconn.LocalNetSnapshot  { return meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true} }
-func (h *fakeHost) FetchICloudPeerHosts(context.Context)         {}
+func (h *fakeHost) StateDir() string { return h.stateDir }
+func (h *fakeHost) RemoteHostsSnapshot() []kongproto.HostRecord {
+	return append([]kongproto.HostRecord(nil), h.hosts...)
+}
+func (h *fakeHost) HostConnSnapshot(id string) (HostConnInfo, bool) {
+	c, ok := h.conns[id]
+	return c, ok
+}
+func (h *fakeHost) ClientLabel() string { return h.clientLabel }
+func (h *fakeHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
+	return meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true}
+}
+func (h *fakeHost) FetchICloudPeerHosts(context.Context) {}
 func (h *fakeHost) AskpassHandlerForHost(string, string) sshaskpass.PromptHandler {
 	return nil
 }
@@ -84,9 +91,11 @@ func (h *fakeHost) P2PDialFor(kongproto.HostRecord, string) func(context.Context
 }
 func (h *fakeHost) IngressHostSnapshot() IngressHostSnapshot       { return h.ingress }
 func (h *fakeHost) HostEnrichmentSnapshot() HostEnrichmentSnapshot { return h.enrichment }
-func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord)     { h.persisted = append(h.persisted, rec) }
-func (h *fakeHost) IsDesktopPlatform() bool                        { return h.desktop }
-func (h *fakeHost) PhoneWorkspace() bool                           { return h.phone }
+func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord) {
+	h.persisted = append(h.persisted, rec)
+}
+func (h *fakeHost) IsDesktopPlatform() bool { return h.desktop }
+func (h *fakeHost) PhoneWorkspace() bool    { return h.phone }
 
 func (h *fakeHost) ViewportSize(c *ui.Context) (float32, float32) {
 	if c != nil {
@@ -104,22 +113,32 @@ func (h *fakeHost) TouchControlSize(c *ui.Context, desktop float32) float32 {
 	return kit.WorkspaceControlSize(c, desktop)
 }
 func (h *fakeHost) ThemePalette(_ bool, base kit.Palette) kit.Palette { return base }
-func (h *fakeHost) PostHubUIUpdate(fn func())                          { h.hubUpdates.Add(1); if fn != nil { fn() } }
-func (h *fakeHost) RunHubUIUpdate(fn func())                           { h.hubUpdates.Add(1); if fn != nil { fn() } }
-func (h *fakeHost) DeferInvalidate() bool                              { return false }
-func (h *fakeHost) InvalidateAllWindows()                              {}
-func (h *fakeHost) BlurFocusedInputs(*ui.Context)                      {}
-func (h *fakeHost) MarkVisibleActiveSessionRead()                      {}
-func (h *fakeHost) OpenSettingsCategory(id string)                     { h.openSettingsCat = id }
-func (h *fakeHost) CloseInWindowSettings()                             {}
-func (h *fakeHost) MainWindow() *mygo.Window                           { return nil }
-func (h *fakeHost) DedicatedWindow() *mygo.Window                      { return nil }
-func (h *fakeHost) SettingsWindow() *mygo.Window                       { return nil }
-func (h *fakeHost) OpenDedicatedWindow(string) bool                    { return false }
-func (h *fakeHost) CloseDedicatedWindow()                              {}
-func (h *fakeHost) ToggleDedicatedFullScreen()                         {}
-func (h *fakeHost) IsDedicatedFullScreen() bool                        { return false }
-func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int)             {}
+func (h *fakeHost) PostHubUIUpdate(fn func()) {
+	h.hubUpdates.Add(1)
+	if fn != nil {
+		fn()
+	}
+}
+func (h *fakeHost) RunHubUIUpdate(fn func()) {
+	h.hubUpdates.Add(1)
+	if fn != nil {
+		fn()
+	}
+}
+func (h *fakeHost) DeferInvalidate() bool                  { return false }
+func (h *fakeHost) InvalidateAllWindows()                  {}
+func (h *fakeHost) BlurFocusedInputs(*ui.Context)          {}
+func (h *fakeHost) MarkVisibleActiveSessionRead()          {}
+func (h *fakeHost) OpenSettingsCategory(id string)         { h.openSettingsCat = id }
+func (h *fakeHost) CloseInWindowSettings()                 {}
+func (h *fakeHost) MainWindow() *mygo.Window               { return nil }
+func (h *fakeHost) DedicatedWindow() *mygo.Window          { return nil }
+func (h *fakeHost) SettingsWindow() *mygo.Window           { return nil }
+func (h *fakeHost) OpenDedicatedWindow(string) bool        { return false }
+func (h *fakeHost) CloseDedicatedWindow()                  {}
+func (h *fakeHost) ToggleDedicatedFullScreen()             {}
+func (h *fakeHost) IsDedicatedFullScreen() bool            { return false }
+func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int) {}
 
 func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, _, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
 	w, _ := c.Size()
@@ -131,8 +150,8 @@ func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, _, panel ui.Element, cfg Ad
 	return sheet, 360, false
 }
 
-func (h *fakeHost) WorkspaceAnchorBlockID() string         { return h.anchorBlockID }
-func (h *fakeHost) BlockServerID(blockID string) string    { return h.blockServers[blockID] }
+func (h *fakeHost) WorkspaceAnchorBlockID() string      { return h.anchorBlockID }
+func (h *fakeHost) BlockServerID(blockID string) string { return h.blockServers[blockID] }
 func (h *fakeHost) IsEmbeddedTabVisible(rpID, surfID string) bool {
 	return h.embeddedVisible && rpID != "" && rpID == h.embeddedRPID && surfID == h.embeddedSurfID
 }
@@ -162,12 +181,12 @@ func (h *fakeHost) DetachEmbeddedTab(rpID, surfID string) {
 	}
 }
 
-func (h *fakeHost) Msg() locales.Messages                { return locales.In(h.lang) }
-func (h *fakeHost) Tx(*ui.Context) locales.Messages      { return h.Msg() }
-func (h *fakeHost) EffectiveLocale(*ui.Context) string   { return h.lang }
-func (h *fakeHost) MaxFPS() int                          { return h.maxFPS }
-func (h *fakeHost) SetMaxFPS(fps int)                    { h.maxFPS = fps }
-func (h *fakeHost) QuickInputs() []QuickInput            { return append([]QuickInput(nil), h.quickInputs...) }
+func (h *fakeHost) Msg() locales.Messages              { return locales.In(h.lang) }
+func (h *fakeHost) Tx(*ui.Context) locales.Messages    { return h.Msg() }
+func (h *fakeHost) EffectiveLocale(*ui.Context) string { return h.lang }
+func (h *fakeHost) MaxFPS() int                        { return h.maxFPS }
+func (h *fakeHost) SetMaxFPS(fps int)                  { h.maxFPS = fps }
+func (h *fakeHost) QuickInputs() []QuickInput          { return append([]QuickInput(nil), h.quickInputs...) }
 func (h *fakeHost) AddQuickInput(label, text string) {
 	h.nextQuickSeq++
 	h.quickInputs = append(h.quickInputs, QuickInput{ID: fmt.Sprintf("qi-%d", h.nextQuickSeq), Label: label, Text: text})
@@ -181,8 +200,8 @@ func (h *fakeHost) RemoveQuickInput(id string) {
 	}
 	h.quickInputs = out
 }
-func (h *fakeHost) IsToolbarItemHidden(id string) bool   { return h.hiddenToolbar[id] }
-func (h *fakeHost) ToggleToolbarItemHidden(id string)    { h.hiddenToolbar[id] = !h.hiddenToolbar[id] }
+func (h *fakeHost) IsToolbarItemHidden(id string) bool { return h.hiddenToolbar[id] }
+func (h *fakeHost) ToggleToolbarItemHidden(id string)  { h.hiddenToolbar[id] = !h.hiddenToolbar[id] }
 
 type fakeRemoteSurface struct{ h uintptr }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"image/png"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,10 +94,10 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	a.prefs.Terminal.FontSize = 19
 	a.prefs.Interface.FavoriteModels = []string{"gpt-favorite"}
 	a.prefs.Themes.DarkID = "obsidian-dusk"
-	a.prefs.Themes.Custom = []AppTheme{{ID: "keep-me", Name: "Keep"}}
+	a.prefs.Themes.Custom = []prefs.AppTheme{{ID: "keep-me", Name: "Keep"}}
 	a.prefs.Notifications.Volume = .9
 	a.prefs.Updates.SkippedVersion = "9.9.9"
-	a.prefs.Shortcuts.set("client.settings", "cmd+shift+j")
+	a.prefs.Shortcuts.Set("client.settings", "cmd+shift+j")
 	a.preferencesChanged()
 	if !a.settingsDifferFromDefaults() {
 		t.Fatal("customized settings were reported as defaults")
@@ -222,7 +223,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 	a.prefs.Notifications.Sounds = true
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	saveView := func(name string, tester *testpreview.Tester) {
@@ -286,11 +287,11 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	save("dark")
 
 	// Custom purple theme (#17121f / #a855f7) matching reported settings appearance in zh-Hans
-	purple := AppTheme{
+	purple := prefs.AppTheme{
 		ID:         "custom-purple-test",
 		Name:       "Amethyst Night",
 		Appearance: "dark",
-		Source: ThemeSource{
+		Source: prefs.ThemeSource{
 			Background:          "#17121f",
 			Foreground:          "#ebe8f2",
 			Cursor:              "#a855f7",
@@ -355,8 +356,8 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.confirmModal.confirmOpen = false
 
 	// Theme editor modal
-	a.subsystems.themes.draft = cloneTheme(purple)
-	a.subsystems.themes.original = cloneTheme(purple)
+	a.subsystems.themes.draft = prefs.CloneTheme(purple)
+	a.subsystems.themes.original = prefs.CloneTheme(purple)
 	a.subsystems.themes.syncColors()
 	edTester := testpreview.NewTester(t, a.themeEditorView, 614, 704)
 	edTester.SetDark(true)

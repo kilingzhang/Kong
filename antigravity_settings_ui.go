@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -519,7 +520,7 @@ type composerModelRowItem struct {
 }
 
 func engineBrandIcon(engine string) kit.IconRef {
-	switch normalizeFavoriteAgentID(engine) {
+	switch prefs.NormalizeFavoriteAgentID(engine) {
 	case agentproto.EngineAntigravity:
 		return kit.AntigravityBrandIcon
 	case "claudecode", "claude":
@@ -540,7 +541,7 @@ func engineBrandIcon(engine string) kit.IconRef {
 }
 
 func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
-	switch normalizeFavoriteAgentID(engine) {
+	switch prefs.NormalizeFavoriteAgentID(engine) {
 	case agentproto.EngineAntigravity:
 		return tx.ComposerEngineAntigravity()
 	case "claudecode", "claude":

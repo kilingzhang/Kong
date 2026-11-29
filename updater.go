@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"math"
 	"os"
@@ -219,7 +220,7 @@ func (a *app) rescheduleAutoUpdateTimer() {
 func (a *app) updateInterval() time.Duration {
 	hours := a.prefs.Updates.IntervalHours
 	if hours <= 0 {
-		hours = defaultUpdateIntervalHours
+		hours = prefs.DefaultUpdateIntervalHours
 	}
 	hours = max(1, min(24, math.Round(hours)))
 	return time.Duration(hours * float64(time.Hour))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -330,7 +331,7 @@ func (a *app) renderThreadDetailsVisibilityPopover(c *ui.Context, args threadDet
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
 			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8)
 			visRowH := a.touchControlSize(c, 28)
-			for _, spec := range allThreadDetailsItemSpecs {
+			for _, spec := range prefs.AllThreadDetailsItemSpecs {
 				itemID := spec.ID
 				vis := a.isThreadDetailsItemVisible(itemID)
 				lbl := threadDetailsItemLabel(tx, itemID)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
@@ -32,7 +33,7 @@ func (a *app) clearFakeEngineComposerOverrides() {
 	}
 	for pid, sel := range a.prefs.Composer.Projects {
 		if agentproto.NormalizeEngine(sel.Engine) == agentproto.EngineFake {
-			a.setComposerSelectionForProjectFull(pid, composerProjectSelection{})
+			a.setComposerSelectionForProjectFull(pid, prefs.ComposerProjectSelection{})
 		}
 	}
 	if a.layout == nil {
@@ -74,9 +75,9 @@ func (a *app) renderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card u
 		desc = tx.DevSandboxActiveFmt(len(ids))
 	}
 
-	settingsHeading(c, p, tx.DevSandboxHeading(), true)
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.DevSandboxTitle(), desc, func() {
+	kit.SettingsHeading(c, p, tx.DevSandboxHeading(), true)
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.DevSandboxTitle(), desc, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if len(ids) > 0 {
 					kit.SettingsDangerButton(c, "dev-sandbox-reset", p, tx.DevSandboxResetAction()).

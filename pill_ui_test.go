@@ -365,7 +365,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 		a.settingsView(c)
 		if fireToast {
 			fireToast = false
-			c.ToastAction("Preferences saved", "Undo", func() { undone = true })
+			c.ToastAction("prefs.Preferences saved", "Undo", func() { undone = true })
 		}
 	}, 900, 620)
 	ttSettings.SetDark(false)
@@ -373,7 +373,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	ttSettings.Frame()
 	ttSettings.Advance(220 * time.Millisecond)
 	ttSettings.Frame()
-	if !ttSettings.HasText("Preferences saved") || !ttSettings.HasText("Undo") {
+	if !ttSettings.HasText("prefs.Preferences saved") || !ttSettings.HasText("Undo") {
 		t.Fatalf("expected Lenso pill inside settings ToastViewportBase, texts=%v", ttSettings.Texts())
 	}
 	savePillSnap(t, ttSettings, "pill-window-toast-settings.png")

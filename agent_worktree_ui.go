@@ -608,7 +608,7 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			iconColor, textColor = p.Accent, p.Text
 		}
 		modeBtn.Children(func() {
-			agentBranchIcon.StandardView(c, iconColor).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, iconColor).Shrink(0)
 			if !iconOnlyBranch {
 				ui.Text(c, modeLabel).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MaxWidth(180).MinWidth(0)
 				kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)

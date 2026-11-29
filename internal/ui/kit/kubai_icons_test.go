@@ -1,15 +1,17 @@
-package main
+package kit
 
 import (
 	"bytes"
 	"image/png"
 	"testing"
+
+	kubairesources "kong/resources/kubai"
 )
 
 func TestKubaiIconsRetainColorAndTransparency(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"server", "app-window", "palette", "terminal", "keyboard", "plug", "bell", "globe", "hammer", "settings", "search", "arrow-left", "arrow-right", "sidebar", "monitor", "circle-plus", "clock", "hourglass", "triangle-alert", "circle-check", "play", "circle-x", "sliders", "speaker"} {
-		data, err := kubaiAssets.ReadFile("resources/kubai/" + name + "@3x.png")
+		data, err := kubairesources.Assets.ReadFile(name + "@3x.png")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,11 +37,11 @@ func TestKubaiIconsRetainColorAndTransparency(t *testing.T) {
 		if !colored || !transparent {
 			t.Fatalf("%s: missing icon colors or transparent background", name)
 		}
-		if kubaiIcon(name) != kubaiIcon(name) {
+		if KubaiIcon(name) != KubaiIcon(name) {
 			t.Fatalf("%s bitmap is not cached", name)
 		}
 	}
-	if kubaiIcon("themes") != kubaiIcon("palette") {
+	if KubaiIcon("themes") != KubaiIcon("palette") {
 		t.Fatal("theme icon alias differs")
 	}
 }
@@ -47,7 +49,7 @@ func TestKubaiIconsRetainColorAndTransparency(t *testing.T) {
 func TestKubaiIconStatusAliases(t *testing.T) {
 	t.Parallel()
 	for alias, canonical := range map[string]string{"working": "clock", "blocked": "hourglass", "error": "triangle-alert", "done": "circle-check", "close": "circle-x", "configuration": "sliders", "sound": "speaker"} {
-		if kubaiIcon(alias) != kubaiIcon(canonical) {
+		if KubaiIcon(alias) != KubaiIcon(canonical) {
 			t.Fatalf("wrong status alias %s", alias)
 		}
 	}

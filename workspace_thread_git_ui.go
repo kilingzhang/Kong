@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -110,7 +111,7 @@ func (a *app) renderTDBranchPickerHeader(
 				prBtn.Background(surf.RowHover)
 			}
 			prBtn.Children(func() {
-				agentBranchIcon.StandardView(c, p.Accent).Shrink(0)
+				kit.AgentBranchIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, prLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
 			})
 			prBtn.OnClick(func() {
@@ -171,7 +172,7 @@ func (a *app) renderTDBranchLocalSection(
 			row.Background(surf.RowHover)
 		}
 		row.Children(func() {
-			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, item.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if isCur {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(p.Accent.Alpha(0.14)).Children(func() {
@@ -241,7 +242,7 @@ func renderTDBranchRemoteSection(
 			row.Background(surf.RowHover)
 		}
 		row.Children(func() {
-			agentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, item.Name).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
 				ui.Text(c, tx.WtBadgeRemote()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
@@ -392,7 +393,7 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 				})
 			}
 
-			curDef := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+			curDef := prefs.NormalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
 			hasDirty := sum.ChangedFiles > 0
 
 			addMenuAction("ws-gm-commit-"+blk.ID, kit.WSCommitIcon, tx.WorkspaceGitActionCommit(),
@@ -450,7 +451,7 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 	t, p, tones, surf, tx, blk, pv, sid, root, sum :=
 		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sid, args.root, args.sum
 	disableMotion := a.agentMotionDisabled(c)
-	prefMode := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+	prefMode := prefs.NormalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
 	if prefMode == "commit_push" && !sum.HasRemote {
 		prefMode = "commit"
 	}

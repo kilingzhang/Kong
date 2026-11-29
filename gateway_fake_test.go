@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"net"
 	"net/http"
 	"os"
@@ -399,8 +400,8 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 }
 
 // writePreferences is a test-only helper retained strictly for legacy unit tests
-// that serialize Preferences JSON fixtures to temporary directories.
-func writePreferences(path string, p Preferences) error {
+// that serialize prefs.Preferences JSON fixtures to temporary directories.
+func writePreferences(path string, p prefs.Preferences) error {
 	if path == "" {
 		return errors.New("preferences directory unavailable")
 	}

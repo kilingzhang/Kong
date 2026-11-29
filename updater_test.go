@@ -10,6 +10,7 @@ import (
 	"errors"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,7 +199,7 @@ func TestUpdatePreferencesNormalizationAndPersistence(t *testing.T) {
 	prefPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefPath)
 
-	def := defaultPreferences()
+	def := prefs.Default()
 	if def.Updates.Automation != "auto" || def.Updates.Channel != "stable" {
 		t.Fatalf("unexpected default update prefs: %+v", def.Updates)
 	}
@@ -220,7 +221,7 @@ func TestUpdatePreferencesNormalizationAndPersistence(t *testing.T) {
 	loaded.Updates.Channel = "PreRelease"
 	loaded.Updates.SkippedVersion = " 0.2.3 "
 	loaded.Updates.LastCheckedAt = " 2026-11-16T01:00:00Z "
-	loaded.Updates.normalize()
+	loaded.Updates.Normalize()
 	if loaded.Updates.Automation != "auto" {
 		t.Fatalf("expected invalid automation to normalize to auto, got %q", loaded.Updates.Automation)
 	}

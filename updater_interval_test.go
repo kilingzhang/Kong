@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"testing"
 	"time"
 
@@ -8,17 +9,17 @@ import (
 )
 
 func TestUpdateIntervalPreferenceNormalization(t *testing.T) {
-	p := defaultUpdatePreferences()
-	if p.IntervalHours != defaultUpdateIntervalHours {
-		t.Fatalf("default interval = %v, want %d", p.IntervalHours, defaultUpdateIntervalHours)
+	p := prefs.DefaultUpdatePreferences()
+	if p.IntervalHours != prefs.DefaultUpdateIntervalHours {
+		t.Fatalf("default interval = %v, want %d", p.IntervalHours, prefs.DefaultUpdateIntervalHours)
 	}
 
 	cases := []struct {
 		in   float64
 		want float64
 	}{
-		{in: 0, want: defaultUpdateIntervalHours},
-		{in: -3, want: defaultUpdateIntervalHours},
+		{in: 0, want: prefs.DefaultUpdateIntervalHours},
+		{in: -3, want: prefs.DefaultUpdateIntervalHours},
 		{in: 0.4, want: 1},
 		{in: 1, want: 1},
 		{in: 7.6, want: 8},
@@ -26,9 +27,9 @@ func TestUpdateIntervalPreferenceNormalization(t *testing.T) {
 		{in: 30, want: 24},
 	}
 	for _, tc := range cases {
-		p := defaultUpdatePreferences()
+		p := prefs.DefaultUpdatePreferences()
 		p.IntervalHours = tc.in
-		p.normalize()
+		p.Normalize()
 		if p.IntervalHours != tc.want {
 			t.Fatalf("normalize(%v) = %v, want %v", tc.in, p.IntervalHours, tc.want)
 		}

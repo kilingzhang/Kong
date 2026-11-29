@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
@@ -111,9 +112,9 @@ func TestInterfaceChoicesHaveVisibleEffects(t *testing.T) {
 
 func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *testing.T) {
 	for _, mode := range []string{"system", "zsh", "bash", "powershell", "cmd", "custom"} {
-		tp := defaultTerminalPreferences()
+		tp := prefs.DefaultTerminalPreferences()
 		tp.ShellMode = mode
-		tp.normalize()
+		tp.Normalize()
 		if tp.ShellMode != mode {
 			t.Fatalf("ShellMode %q reset to %q", mode, tp.ShellMode)
 		}
@@ -511,7 +512,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 }
 
 func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {
-	a.setComposerSelectionForProjectFull(projectID, composerProjectSelection{
+	a.setComposerSelectionForProjectFull(projectID, prefs.ComposerProjectSelection{
 		Engine: engine,
 		Model:  model,
 		Effort: effort,
@@ -545,8 +546,8 @@ func preferencesPath() string {
 	return filepath.Join(dir, "preferences.json")
 }
 
-func readPreferences(path string) (Preferences, error) {
-	p := defaultPreferences()
+func readPreferences(path string) (prefs.Preferences, error) {
+	p := prefs.Default()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return p, nil
@@ -555,23 +556,23 @@ func readPreferences(path string) (Preferences, error) {
 		return p, err
 	}
 	if err = json.Unmarshal(data, &p); err != nil {
-		return defaultPreferences(), fmt.Errorf("read preferences: %w", err)
+		return prefs.Default(), fmt.Errorf("read preferences: %w", err)
 	}
 	if p.Version != 1 {
-		return defaultPreferences(), fmt.Errorf("unsupported preferences version %d", p.Version)
+		return prefs.Default(), fmt.Errorf("unsupported preferences version %d", p.Version)
 	}
 	if !strings.Contains(string(data), `"runtimeUpdatePolicy"`) && p.Integrations.AutoUpdateEngines {
 		p.Integrations.RuntimeUpdatePolicy = "auto"
 	}
-	p.Interface.normalize()
-	p.Network.normalize()
-	p.Integrations.normalize()
-	p.Updates.normalize()
-	p.Terminal.normalize()
-	p.Composer.normalize()
-	p.Usage.normalize()
-	p.Developer.normalize()
-	p.Archive.normalize()
-	p.Translation.normalize()
+	p.Interface.Normalize()
+	p.Network.Normalize()
+	p.Integrations.Normalize()
+	p.Updates.Normalize()
+	p.Terminal.Normalize()
+	p.Composer.Normalize()
+	p.Usage.Normalize()
+	p.Developer.Normalize()
+	p.Archive.Normalize()
+	p.Translation.Normalize()
 	return p, nil
 }

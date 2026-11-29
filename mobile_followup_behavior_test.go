@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,14 +13,14 @@ import (
 )
 
 func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
-	p := defaultPreferences()
-	if got := p.Interface.FollowUpBehavior; got != followUpBehaviorQueue {
-		t.Fatalf("expected default follow-up behavior %q, got %q", followUpBehaviorQueue, got)
+	p := prefs.Default()
+	if got := p.Interface.FollowUpBehavior; got != prefs.FollowUpBehaviorQueue {
+		t.Fatalf("expected default follow-up behavior %q, got %q", prefs.FollowUpBehaviorQueue, got)
 	}
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "preferences.json")
-	p.Interface.FollowUpBehavior = followUpBehaviorSteer
+	p.Interface.FollowUpBehavior = prefs.FollowUpBehaviorSteer
 	if err := writePreferences(path, p); err != nil {
 		t.Fatalf("write preferences: %v", err)
 	}
@@ -27,15 +28,15 @@ func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read preferences: %v", err)
 	}
-	if loaded.Interface.FollowUpBehavior != followUpBehaviorSteer {
-		t.Fatalf("expected persisted follow-up behavior %q, got %q", followUpBehaviorSteer, loaded.Interface.FollowUpBehavior)
+	if loaded.Interface.FollowUpBehavior != prefs.FollowUpBehaviorSteer {
+		t.Fatalf("expected persisted follow-up behavior %q, got %q", prefs.FollowUpBehaviorSteer, loaded.Interface.FollowUpBehavior)
 	}
 
-	if got := normalizeFollowUpBehavior("STEER"); got != followUpBehaviorSteer {
-		t.Fatalf("expected normalizeFollowUpBehavior(STEER)=%q, got %q", followUpBehaviorSteer, got)
+	if got := prefs.NormalizeFollowUpBehavior("STEER"); got != prefs.FollowUpBehaviorSteer {
+		t.Fatalf("expected prefs.NormalizeFollowUpBehavior(STEER)=%q, got %q", prefs.FollowUpBehaviorSteer, got)
 	}
-	if got := normalizeFollowUpBehavior("bogus"); got != followUpBehaviorQueue {
-		t.Fatalf("expected invalid follow-up behavior to normalize to %q, got %q", followUpBehaviorQueue, got)
+	if got := prefs.NormalizeFollowUpBehavior("bogus"); got != prefs.FollowUpBehaviorQueue {
+		t.Fatalf("expected invalid follow-up behavior to normalize to %q, got %q", prefs.FollowUpBehaviorQueue, got)
 	}
 
 	// Desktop: Cmd/Super+Enter triggers alternate follow-up mode; plain Enter does not.
@@ -77,8 +78,8 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	pv.draft = "Adjust the test assertion"
 	pv.compFocus.composerFocused = true
 
-	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
-	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
+	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
@@ -117,7 +118,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	tt.ClickAt(steerOpt.Bounds.X+steerOpt.Bounds.W/2, steerOpt.Bounds.Y+steerOpt.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 24)
 
-	if a.followUpBehavior() != followUpBehaviorQueue {
+	if a.followUpBehavior() != prefs.FollowUpBehaviorQueue {
 		t.Fatalf("single-shot long-press override must not change global default, got %q", a.followUpBehavior())
 	}
 	if pv.draft != "" {
@@ -125,7 +126,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	}
 
 	// Switching the global preference in Workspace settings updates the send button to Steer.
-	a.prefs.Interface.FollowUpBehavior = followUpBehaviorSteer
+	a.prefs.Interface.FollowUpBehavior = prefs.FollowUpBehaviorSteer
 	pv.draft = "Now follow up with steer default"
 	tt.Frame()
 	tt.Frame()
@@ -149,7 +150,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 		t.Fatalf("click Queue choice in Workspace settings: %v", err)
 	}
 	ttSet.Frame()
-	if a.followUpBehavior() != followUpBehaviorQueue {
-		t.Fatalf("expected Workspace settings click to set %q, got %q", followUpBehaviorQueue, a.followUpBehavior())
+	if a.followUpBehavior() != prefs.FollowUpBehaviorQueue {
+		t.Fatalf("expected Workspace settings click to set %q, got %q", prefs.FollowUpBehaviorQueue, a.followUpBehavior())
 	}
 }

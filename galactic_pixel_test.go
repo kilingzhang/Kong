@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"math"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func regionDiffCount(a, b image.Image, r image.Rectangle) int {
 }
 
 func TestGalacticPixelDefaultThemesAndAccents(t *testing.T) {
-	defs := defaultThemePreferences()
+	defs := prefs.DefaultThemePreferences()
 	if defs.DarkID != "obsidian-dusk" || defs.LightID != "starlight-mist" {
 		t.Fatalf("unexpected default theme pair: %+v", defs)
 	}
@@ -58,7 +59,7 @@ func TestGalacticPixelDefaultThemesAndAccents(t *testing.T) {
 	}
 
 	// Legacy galactic-pixel-* theme IDs normalize cleanly to Starlight Mist / Obsidian Dusk.
-	if normalizeThemeID("galactic-pixel-light") != "starlight-mist" || normalizeThemeID("galactic-pixel-dark") != "obsidian-dusk" {
+	if prefs.NormalizeThemeID("galactic-pixel-light") != "starlight-mist" || prefs.NormalizeThemeID("galactic-pixel-dark") != "obsidian-dusk" {
 		t.Fatalf("legacy theme ID normalization failed")
 	}
 	a := newApp()
@@ -76,7 +77,7 @@ func TestGalacticPixelDefaultThemesAndAccents(t *testing.T) {
 	if dt, ok := a.findTheme("galactic-pixel-dark"); !ok || dt.ID != "obsidian-dusk" {
 		t.Fatalf("findTheme(galactic-pixel-dark) = (%q, %v), want (obsidian-dusk, true)", dt.ID, ok)
 	}
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 
 	if _, ok := a.findTheme("warm-clay-light"); !ok {
 		t.Fatal("warm-clay-light should remain available in bundled themes")
@@ -888,10 +889,10 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 }
 
 func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
-	// 1. Preferences persistence & normalize round-trip for motion modes 0..3 (preserving 2 == motionOff, 3 == motionOverdrive).
+	// 1. prefs.Preferences persistence & normalize round-trip for motion modes 0..3 (preserving 2 == motionOff, 3 == motionOverdrive).
 	prefPath := filepath.Join(t.TempDir(), "prefs.json")
 	for _, m := range []int{0, 1, 2, 3} {
-		prefs := defaultPreferences()
+		prefs := prefs.Default()
 		prefs.Interface.Motion = m
 		if err := writePreferences(prefPath, prefs); err != nil {
 			t.Fatalf("writePreferences(%d): %v", m, err)

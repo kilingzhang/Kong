@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"runtime"
 	"slices"
@@ -458,7 +459,7 @@ func (a *app) executeFindShortcut(op string) bool {
 	return false
 }
 
-func (s *shortcutState) matchesPrefs(p *shortcutPreferences) bool {
+func (s *shortcutState) matchesPrefs(p *prefs.ShortcutPreferences) bool {
 	if !s.cacheValid || len(s.snapRecorded) != len(p.Recorded) {
 		return false
 	}
@@ -491,8 +492,8 @@ func (a *app) ensureCompiledShortcuts(s *shortcutState) {
 	s.compiledSpecs = s.compiledSpecs[:0]
 	for _, action := range shortcutActions {
 		id := action.ID
-		key := a.prefs.Shortcuts.key(id)
-		if !shortcutSupported(id) || a.prefs.Shortcuts.executableWinner(key) != id {
+		key := shortcutKey(a.prefs.Shortcuts, id)
+		if !shortcutSupported(id) || shortcutExecutableWinner(a.prefs.Shortcuts, key) != id {
 			continue
 		}
 		mods, k, ok := parseShortcut(key)
@@ -501,8 +502,8 @@ func (a *app) ensureCompiledShortcuts(s *shortcutState) {
 		}
 		s.compiledSpecs = append(s.compiledSpecs, compiledShortcutSpec{id: id, mods: mods, key: k})
 	}
-	s.compiledExtraCmdEq = a.prefs.Shortcuts.executableWinner("cmd+=") == "" &&
-		a.prefs.Shortcuts.key("client.font.increase") == "cmd+shift+="
+	s.compiledExtraCmdEq = shortcutExecutableWinner(a.prefs.Shortcuts, "cmd+=") == "" &&
+		shortcutKey(a.prefs.Shortcuts, "client.font.increase") == "cmd+shift+="
 }
 
 func (a *app) shortcutCacheForContext(s *shortcutState, svcs ui.Services) *shortcutCtxCache {

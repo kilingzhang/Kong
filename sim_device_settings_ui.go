@@ -22,7 +22,7 @@ func (a *app) mobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
 	if hubEnabled {
 		summary = tx.ToolsMobileDevicesSummaryOn()
 	}
-	settingsDrillRow(c, "tools-open-mobile-devices", p, tx.DevSettingsHeading(), "", summary, func() {
+	kit.SettingsDrillRow(c, "tools-open-mobile-devices", p, tx.DevSettingsHeading(), "", summary, func() {
 		a.settings.navigateSubpage("mobile_devices")
 	})
 }
@@ -46,10 +46,10 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 	if len(firstArg) > 0 {
 		first = firstArg[0]
 	}
-	settingsHeading(c, p, tx.DevSettingsHeading(), first)
-	settingsCard(c, card, func() {
+	kit.SettingsHeading(c, p, tx.DevSettingsHeading(), first)
+	kit.SettingsCard(c, card, func() {
 		hubVal := hubEnabled
-		settingsRow(c, p, tx.DevHubEnableLabel(), tx.DevSettingsHubDesc(), func() {
+		kit.SettingsRow(c, p, tx.DevHubEnableLabel(), tx.DevSettingsHubDesc(), func() {
 			sw := kit.SettingsSwitchKeyed(c.Key("dev-set-hub-sw-"+previewSID), &hubVal).
 				Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
 			sw.OnChange(func() {
@@ -71,10 +71,10 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 			})
 		}
 
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 
 		agVal := st.state.AgentAccessEnabled
-		settingsRow(c, p, tx.DevAgentAccessLabel(), tx.DevSettingsAgentDesc(), func() {
+		kit.SettingsRow(c, p, tx.DevAgentAccessLabel(), tx.DevSettingsAgentDesc(), func() {
 			sw := kit.SettingsSwitchKeyed(c.Key("dev-set-agent-sw-"+previewSID), &agVal).
 				Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !hubEnabled)
 			sw.OnChange(func() {
@@ -97,7 +97,7 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 		}
 
 		if st.opErr != "" || st.updateErr != "" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			errMsg := firstNonEmptyString(st.updateErr, st.opErr)
 			ui.Box(c).FillWidth().Padding(8, 0).Children(func() {
 				ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
@@ -120,19 +120,19 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.C
 		}
 	}
 
-	settingsHeadingRow(c, p, tx.DevSourcesHeading(), func() {
+	kit.SettingsHeadingRow(c, p, tx.DevSourcesHeading(), func() {
 		ui.Box(c).Grow(1)
 		manageBtn := kit.SettingsButton(c, "dev-manage-remote-"+previewSID, p, tx.DevManageRemoteHosts())
 		manageBtn.OnClick(func() {
 			a.openSettingsCategory("devices")
 		})
 	}, first)
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		localDesc := tx.DevHostLocalDesc()
 		if localHost != nil {
 			localDesc = formatHostPlatformsSummary(tx, localHost.Platforms)
 		}
-		settingsRow(c, p, tx.DevHostLocal(), localDesc, func() {
+		kit.SettingsRow(c, p, tx.DevHostLocal(), localDesc, func() {
 			if st.state.SupportsToolInspection {
 				chk := kit.SettingsButton(c, "dev-set-check-vers-"+previewSID, p, tx.DevCheckVersions()).
 					Disabled(st.pendingOp == "check" || st.pendingOp == "list")
@@ -147,8 +147,8 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.C
 				continue
 			}
 			item := tgt
-			settingsRule(c, p)
-			settingsDrillRow(c, "dev-src-node-"+item.ID, p, item.Label, item.Subtitle, "", func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsDrillRow(c, "dev-src-node-"+item.ID, p, item.Label, item.Subtitle, "", func() {
 				a.selectSettingsTargetDevice(item.ID)
 			})
 		}

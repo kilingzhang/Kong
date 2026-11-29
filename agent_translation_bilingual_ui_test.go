@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -71,7 +72,7 @@ func TestTranslationBilingualInterleavedTimeline(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	a.prefs.Translation.LearningEnabled = true
 	a.prefs.Translation.LearningExpanded = false
 

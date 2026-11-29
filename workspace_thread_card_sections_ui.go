@@ -324,7 +324,7 @@ func (a *app) renderTDLineageSection(
 				pBtn := ui.ButtonBase(c.Key("td-lineage-parent-" + blk.ID)).FillWidth().Label(pTitle)
 				a.styleThreadDetailsRow(c, pBtn, p, surf, false, false)
 				pBtn.Children(func() {
-					agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+					kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				targetSessID := parentSess.ID

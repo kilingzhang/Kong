@@ -28,8 +28,6 @@ const (
 )
 
 var (
-	pillFluidEase = ui.CubicBezier(0.2, 0.8, 0.2, 1)
-	pillPressAnim = ui.Animation{Duration: 150 * time.Millisecond, Ease: pillFluidEase}
 	// Stiffness/Damping physical springs matching Lenso's PillMotion & PillNumber.
 	pillResizeSpring = ui.Animation{Spring: ui.SpringOptions{Stiffness: 480, Damping: 40, Precision: 0.25}}
 	pillDigitSpring  = ui.Animation{Spring: ui.SpringOptions{Stiffness: 900, Damping: 54, Precision: 0.01}}
@@ -289,7 +287,7 @@ func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p kit.Palett
 	if disableMotion {
 		scale = btn.Jump("pill-press", target)
 	} else {
-		scale = btn.AnimateTo("pill-press", target, pillPressAnim)
+		scale = btn.AnimateTo("pill-press", target, kit.PillPressAnim)
 	}
 	if scale != 1 {
 		btn.Scale(scale, scale)
@@ -385,7 +383,7 @@ func renderPillSwap(c *ui.Context, key, identity string, disableMotion bool, ren
 		return wrap
 	}
 
-	u := pillFluidEase(clamp01f(float32(raw)))
+	u := kit.PillFluidEase(clamp01f(float32(raw)))
 	c.AnimationFrame()
 	prevFn := st.prevRender
 	wrap.Children(func() {

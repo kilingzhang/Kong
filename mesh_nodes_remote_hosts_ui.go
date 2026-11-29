@@ -140,7 +140,7 @@ func (a *app) renderRemoteHostsHeaderAndActions(
 			OnClick(a.openAddRemoteHostModal)
 	}
 	if a.isDesktopPlatform() {
-		settingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
+		kit.SettingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
 			ui.Box(c).Grow(1)
 			if hostCount == 0 {
 				renderScanButton()
@@ -150,7 +150,7 @@ func (a *app) renderRemoteHostsHeaderAndActions(
 		})
 		return
 	}
-	settingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
+	kit.SettingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
 		if hostCount == 0 {
 			ui.Box(c).Grow(1)
 			renderScanButton()

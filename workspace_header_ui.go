@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -104,7 +105,7 @@ func (a *app) openAgentWorkspacePopover(c *ui.Context, blockID, subView string) 
 
 	if subView == "git_action" {
 		if pv.wsGitB.wsGitActionMode == "" {
-			pv.wsGitB.wsGitActionMode = normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+			pv.wsGitB.wsGitActionMode = prefs.NormalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
 		}
 		a.openThreadDetailsCommitModal(blockID, pv, pv.wsGitB.wsGitActionMode, sid, root, sum)
 		return
@@ -155,7 +156,7 @@ func (a *app) openAgentWorkspacePopover(c *ui.Context, blockID, subView string) 
 
 func (a *app) openAgentWorkspaceGitAction(c *ui.Context, blockID, mode string) {
 	pv := a.agent.ensurePaneView(blockID)
-	pv.wsGitB.wsGitActionMode = normalizeDefaultGitAction(mode)
+	pv.wsGitB.wsGitActionMode = prefs.NormalizeDefaultGitAction(mode)
 	a.openAgentWorkspacePopover(c, blockID, "git_action")
 }
 
@@ -289,7 +290,7 @@ func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p kit.Pale
 		{label: tx.TdShowInThreadDetails(), disabled: true},
 		{separator: true},
 	}
-	for _, spec := range allThreadDetailsItemSpecs {
+	for _, spec := range prefs.AllThreadDetailsItemSpecs {
 		itemID := spec.ID
 		vis := a.isThreadDetailsItemVisible(itemID)
 		lbl := threadDetailsItemLabel(tx, itemID)

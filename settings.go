@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
@@ -200,7 +201,7 @@ func (s *settingsState) matches(category settingsCategory, tx locales.Messages) 
 	b.WriteString(settingsCategoryTitle(tx, category.id))
 	b.WriteByte(' ')
 	b.WriteString(settingsCategoryKeywords(tx, category.id))
-	for _, loc := range supportedCatalogLocales() {
+	for _, loc := range prefs.SupportedCatalogLocales() {
 		ltx := locales.In(loc)
 		b.WriteByte(' ')
 		b.WriteString(settingsCategoryTitle(ltx, category.id))
@@ -422,7 +423,7 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 					pill.Background(p.Hover)
 				}
 				pill.Children(func() {
-					navBackIcon.StandardView(c, p.Accent)
+					kit.NavBackIcon.StandardView(c, p.Accent)
 					ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
 				})
 			})

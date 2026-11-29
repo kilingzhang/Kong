@@ -142,7 +142,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p kit.Pale
 				}
 				if branch != "" {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						agentBranchIcon.StandardView(c, sideTones.Section).Shrink(0)
+						kit.AgentBranchIcon.StandardView(c, sideTones.Section).Shrink(0)
 						ui.Text(c, branch).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/locales"
 	uiresources "kong/resources/ui"
 	"runtime"
@@ -33,23 +34,6 @@ var shortcutActions = func() []shortcutAction {
 	return actions
 }()
 
-// Recorded overrides precede file bindings and built-in defaults. An empty
-// override explicitly disables an action's default binding.
-type shortcutPreferences struct {
-	Recorded     map[string]string `json:"recorded,omitempty"`
-	Order        []string          `json:"order,omitempty"`
-	FileBindings []shortcutBinding `json:"fileBindings,omitempty"`
-}
-
-type shortcutBinding struct {
-	Action string `json:"action"`
-	Key    string `json:"key"`
-}
-
-func defaultShortcutPreferences() shortcutPreferences {
-	return shortcutPreferences{Recorded: map[string]string{}}
-}
-
 type shortcutState struct {
 	query, recording, message string
 	recorder                  ui.Handle
@@ -60,7 +44,7 @@ type shortcutState struct {
 	cacheGen           uint64
 	snapRecorded       map[string]string
 	snapOrder          []string
-	snapFileBindings   []shortcutBinding
+	snapFileBindings   []prefs.ShortcutBinding
 	compiledSpecs      []compiledShortcutSpec
 	compiledExtraCmdEq bool
 	ctxCaches          []*shortcutCtxCache
@@ -85,7 +69,7 @@ type shortcutCtxCache struct {
 	extraFn func()
 }
 
-func (p shortcutPreferences) key(id string) string {
+func shortcutKey(p prefs.ShortcutPreferences, id string) string {
 	if key, exists := p.Recorded[id]; exists {
 		return key
 	}
@@ -102,21 +86,7 @@ func (p shortcutPreferences) key(id string) string {
 	return ""
 }
 
-func (p *shortcutPreferences) set(id, key string) {
-	if p.Recorded == nil {
-		p.Recorded = map[string]string{}
-	}
-	p.Recorded[id] = key
-	next := []string{id}
-	for _, old := range p.Order {
-		if old != id {
-			next = append(next, old)
-		}
-	}
-	p.Order = next
-}
-
-func (p shortcutPreferences) priority(id string) int {
+func shortcutPriority(p prefs.ShortcutPreferences, id string) int {
 	if _, ok := p.Recorded[id]; ok {
 		for i, x := range p.Order {
 			if id == x {
@@ -180,15 +150,11 @@ func shortcutActionByID(id string) (shortcutAction, bool) {
 	return shortcutAction{}, false
 }
 
-func (p shortcutPreferences) sorted(query string) []shortcutAction {
-	return p.sortedIn(query, "en")
-}
-
-func (p shortcutPreferences) sortedIn(query, locale string) []shortcutAction {
+func shortcutSortedIn(p prefs.ShortcutPreferences, query, locale string) []shortcutAction {
 	query = strings.ToLower(strings.TrimSpace(query))
 	out := []shortcutAction{}
 	for _, a := range shortcutActions {
-		key := p.key(a.ID)
+		key := shortcutKey(p, a.ID)
 		display := shortcutDisplay(key)
 		var b strings.Builder
 		b.WriteString(a.Title)
@@ -202,7 +168,7 @@ func (p shortcutPreferences) sortedIn(query, locale string) []shortcutAction {
 		b.WriteString(key)
 		b.WriteByte(' ')
 		b.WriteString(display)
-		for _, loc := range append([]string{locale}, supportedCatalogLocales()...) {
+		for _, loc := range append([]string{locale}, prefs.SupportedCatalogLocales()...) {
 			ltx := locales.In(loc)
 			b.WriteByte(' ')
 			b.WriteString(shortcutActionTitle(loc, a))
@@ -210,55 +176,41 @@ func (p shortcutPreferences) sortedIn(query, locale string) []shortcutAction {
 			b.WriteString(shortcutCategoryTitle(ltx, a.Category))
 		}
 		text := strings.ToLower(b.String())
-		if query == "" || strings.Contains(text, query) || (strings.Contains(query, "+") && normalizeShortcut(query) == normalizeShortcut(key)) {
+		if query == "" || strings.Contains(text, query) || (strings.Contains(query, "+") && prefs.NormalizeShortcut(query) == prefs.NormalizeShortcut(key)) {
 			out = append(out, a)
 		}
 	}
 	if strings.Contains(query, "+") {
-		sort.SliceStable(out, func(i, j int) bool { return p.priority(out[i].ID) < p.priority(out[j].ID) })
+		sort.SliceStable(out, func(i, j int) bool { return shortcutPriority(p, out[i].ID) < shortcutPriority(p, out[j].ID) })
 	}
 	return out
 }
 
-func (p shortcutPreferences) winner(key string) string {
+func shortcutWinner(p prefs.ShortcutPreferences, key string) string {
 	winner := ""
 	priority := int(^uint(0) >> 1)
 	for _, a := range shortcutActions {
-		if key != "" && normalizeShortcut(p.key(a.ID)) == normalizeShortcut(key) && p.priority(a.ID) < priority {
+		if key != "" && prefs.NormalizeShortcut(shortcutKey(p, a.ID)) == prefs.NormalizeShortcut(key) && shortcutPriority(p, a.ID) < priority {
 			winner = a.ID
-			priority = p.priority(a.ID)
+			priority = shortcutPriority(p, a.ID)
 		}
 	}
 	return winner
 }
 
-// executableWinner excludes disabled backend actions while retaining their
+// shortcutExecutableWinner excludes disabled backend actions while retaining their
 // original bindings in the searchable reference inventory.
-func (p shortcutPreferences) executableWinner(key string) string {
+func shortcutExecutableWinner(p prefs.ShortcutPreferences, key string) string {
 	winner := ""
 	priority := int(^uint(0) >> 1)
 	for _, action := range shortcutActions {
-		if shortcutSupported(action.ID) && key != "" && normalizeShortcut(p.key(action.ID)) == normalizeShortcut(key) && p.priority(action.ID) < priority {
+		if shortcutSupported(action.ID) && key != "" && prefs.NormalizeShortcut(shortcutKey(p, action.ID)) == prefs.NormalizeShortcut(key) && shortcutPriority(p, action.ID) < priority {
 			winner = action.ID
-			priority = p.priority(action.ID)
+			priority = shortcutPriority(p, action.ID)
 		}
 	}
 	return winner
 }
-
-var shortcutReplacer = strings.NewReplacer(
-	"command", "cmd",
-	"control", "ctrl",
-	"option", "alt",
-	"super", "cmd",
-	"meta", "cmd",
-	"win", "cmd",
-	"opt", "alt",
-	"⌘", "cmd+",
-	"⌃", "ctrl+",
-	"⌥", "alt+",
-	"⇧", "shift+",
-)
 
 const (
 	shortcutModCtrl uint8 = 1 << iota
@@ -267,164 +219,8 @@ const (
 	shortcutModShift
 )
 
-func trimASCIIWhitespace(s string) string {
-	start := 0
-	for start < len(s) && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
-		start++
-	}
-	end := len(s)
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
-		end--
-	}
-	return s[start:end]
-}
-
-func shortcutNeedLowerOrAlias(s string) bool {
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if (b >= 'A' && b <= 'Z') || b >= 0x80 || b == ' ' || b == '\t' || b == '\n' || b == '\r' {
-			return true
-		}
-	}
-	return strings.Contains(s, "command") ||
-		strings.Contains(s, "control") ||
-		strings.Contains(s, "option") ||
-		strings.Contains(s, "super") ||
-		strings.Contains(s, "meta") ||
-		strings.Contains(s, "win") ||
-		strings.Contains(s, "opt")
-}
-
-func normalizeShortcut(s string) string {
-	s = trimASCIIWhitespace(s)
-	if s == "" {
-		return ""
-	}
-	if strings.ContainsFunc(s, func(r rune) bool { return r >= 0x80 }) {
-		s = strings.ToLower(strings.TrimSpace(s))
-		s = shortcutReplacer.Replace(s)
-	} else if shortcutNeedLowerOrAlias(s) {
-		s = strings.ToLower(strings.TrimSpace(s))
-		s = shortcutReplacer.Replace(s)
-	}
-
-	var mods uint8
-	var lastOrder uint8
-	canonical := true
-	key := ""
-	i := 0
-	for {
-		plus := strings.IndexByte(s[i:], '+')
-		var tok string
-		if plus < 0 {
-			tok = s[i:]
-		} else {
-			tok = s[i : i+plus]
-		}
-		trimmed := trimASCIIWhitespace(tok)
-		if len(trimmed) != len(tok) || trimmed == "" {
-			canonical = false
-		}
-		switch trimmed {
-		case "ctrl":
-			if key != "" || mods&shortcutModCtrl != 0 || lastOrder > 1 {
-				canonical = false
-			}
-			mods |= shortcutModCtrl
-			lastOrder = 1
-		case "alt":
-			if key != "" || mods&shortcutModAlt != 0 || lastOrder > 2 {
-				canonical = false
-			}
-			mods |= shortcutModAlt
-			lastOrder = 2
-		case "cmd":
-			if key != "" || mods&shortcutModCmd != 0 || lastOrder > 3 {
-				canonical = false
-			}
-			mods |= shortcutModCmd
-			lastOrder = 3
-		case "shift":
-			if key != "" || mods&shortcutModShift != 0 || lastOrder > 4 {
-				canonical = false
-			}
-			mods |= shortcutModShift
-			lastOrder = 4
-		case "":
-		default:
-			if key != "" {
-				canonical = false
-			}
-			key = trimmed
-		}
-		if plus < 0 {
-			break
-		}
-		i += plus + 1
-	}
-	if canonical {
-		return s
-	}
-	if mods == 0 {
-		return key
-	}
-	var buf [64]byte
-	n := 0
-	appendPart := func(part string) {
-		if n > 0 {
-			buf[n] = '+'
-			n++
-		}
-		n += copy(buf[n:], part)
-	}
-	// Stack buffer holds common shortcuts without heap building.
-	need := len(key) + 24
-	if need <= len(buf) {
-		if mods&shortcutModCtrl != 0 {
-			appendPart("ctrl")
-		}
-		if mods&shortcutModAlt != 0 {
-			appendPart("alt")
-		}
-		if mods&shortcutModCmd != 0 {
-			appendPart("cmd")
-		}
-		if mods&shortcutModShift != 0 {
-			appendPart("shift")
-		}
-		if key != "" {
-			appendPart(key)
-		}
-		return string(buf[:n])
-	}
-	var b strings.Builder
-	b.Grow(need)
-	writePart := func(part string) {
-		if b.Len() > 0 {
-			b.WriteByte('+')
-		}
-		b.WriteString(part)
-	}
-	if mods&shortcutModCtrl != 0 {
-		writePart("ctrl")
-	}
-	if mods&shortcutModAlt != 0 {
-		writePart("alt")
-	}
-	if mods&shortcutModCmd != 0 {
-		writePart("cmd")
-	}
-	if mods&shortcutModShift != 0 {
-		writePart("shift")
-	}
-	if key != "" {
-		writePart(key)
-	}
-	return b.String()
-}
-
 func shortcutDisplay(key string) string {
-	key = normalizeShortcut(key)
+	key = prefs.NormalizeShortcut(key)
 	if key == "" {
 		return ""
 	}
@@ -553,7 +349,7 @@ var shortcutKeys = func() map[string]ui.Key {
 
 func parseShortcut(key string) (ui.Modifiers, ui.Key, bool) {
 	var mods ui.Modifiers
-	parts := strings.Split(normalizeShortcut(key), "+")
+	parts := strings.Split(prefs.NormalizeShortcut(key), "+")
 	for _, part := range parts[:len(parts)-1] {
 		switch part {
 		case "cmd":
@@ -609,8 +405,8 @@ func shortcutSupported(id string) bool {
 }
 
 func (a *app) shortcutDisplayFor(id string) string {
-	key := a.prefs.Shortcuts.key(id)
-	if key == "" || a.prefs.Shortcuts.executableWinner(key) != id {
+	key := shortcutKey(a.prefs.Shortcuts, id)
+	if key == "" || shortcutExecutableWinner(a.prefs.Shortcuts, key) != id {
 		return ""
 	}
 	return shortcutDisplay(key)

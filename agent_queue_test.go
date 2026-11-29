@@ -903,7 +903,7 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	initialBlocks := len(a.ensureLayout().Blocks)
 
-	if got := a.prefs.Shortcuts.key("pane.split.auto"); got != "" {
+	if got := shortcutKey(a.prefs.Shortcuts, "pane.split.auto"); got != "" {
 		t.Fatalf("expected pane.split.auto default shortcut to be empty, got %q", got)
 	}
 

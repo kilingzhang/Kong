@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"math"
 	"testing"
 
@@ -405,7 +406,7 @@ func TestSidebarTabCloseButton(t *testing.T) {
 func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 	a.material = 0
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Tint = true

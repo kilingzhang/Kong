@@ -113,7 +113,7 @@ func (a *app) renderSettingsModelEffortPill(
 				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
 			}
 			if opts.isFast {
-				agentBoltIcon.StandardView(c, p.Accent).Shrink(0)
+				kit.AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 			}
 		})
 		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {

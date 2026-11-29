@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"io"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	uiresources "kong/resources/ui"
 	"path/filepath"
@@ -17,61 +18,17 @@ import (
 	"strings"
 )
 
-// AppTheme preserves the original theme schema, including wide-gamut values.
-type AppTheme struct {
-	ID                 string                `json:"id"`
-	Name               string                `json:"name"`
-	Appearance         string                `json:"appearance"`
-	Source             ThemeSource           `json:"source"`
-	Palette            []ThemeColor          `json:"palette"`
-	Semantic           map[string]ThemeColor `json:"semantic"`
-	CSSVariables       map[string]string     `json:"cssVariables"`
-	DisplayP3Variables map[string]string     `json:"displayP3Variables"`
-}
-
-type ThemeColor struct {
-	ColorSpace string  `json:"colorSpace"`
-	Red        float64 `json:"red"`
-	Green      float64 `json:"green"`
-	Blue       float64 `json:"blue"`
-	Alpha      float64 `json:"alpha"`
-}
-
-type ThemeSource struct {
-	Background          string                     `json:"background"`
-	Foreground          string                     `json:"foreground"`
-	Cursor              string                     `json:"cursor"`
-	CursorText          string                     `json:"cursorText"`
-	SelectionBackground string                     `json:"selectionBackground"`
-	SelectionForeground string                     `json:"selectionForeground"`
-	ANSI                []string                   `json:"ansi"`
-	PaletteGenerate     bool                       `json:"paletteGenerate"`
-	PaletteHarmonious   bool                       `json:"paletteHarmonious"`
-	PaletteBase         map[string]json.RawMessage `json:"paletteBase"`
-	PaletteOverrides    map[string]json.RawMessage `json:"paletteOverrides"`
-	DisplayP3           map[string]json.RawMessage `json:"displayP3,omitempty"`
-}
-
-// themePreferences is serializable independently of the application window state.
-type themePreferences struct {
-	LightExtended bool       `json:"lightExtended"`
-	DarkExtended  bool       `json:"darkExtended"`
-	LightID       string     `json:"lightID"`
-	DarkID        string     `json:"darkID"`
-	Custom        []AppTheme `json:"custom,omitempty"`
-}
-
-func bundledThemes() ([]AppTheme, error) {
-	var themes []AppTheme
+func bundledThemes() ([]prefs.AppTheme, error) {
+	var themes []prefs.AppTheme
 	if err := json.Unmarshal(uiresources.BundledThemesJSON, &themes); err != nil {
 		return nil, err
 	}
 	return append(defaultBuiltinThemes(), themes...), nil
 }
 
-func setThemeDerivedColor(t *AppTheme, semantic, css string, fullColor bool, c ui.Color) {
+func setThemeDerivedColor(t *prefs.AppTheme, semantic, css string, fullColor bool, c ui.Color) {
 	alpha := float64(c.A) / 255
-	t.Semantic[semantic] = ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: alpha}
+	t.Semantic[semantic] = prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: alpha}
 	rgb := fmt.Sprintf("%d %d %d", c.R, c.G, c.B)
 	if c.A < 255 {
 		t.CSSVariables[css] = fmt.Sprintf("rgb(%s / %.6f)", rgb, alpha)
@@ -83,12 +40,12 @@ func setThemeDerivedColor(t *AppTheme, semantic, css string, fullColor bool, c u
 	t.DisplayP3Variables[css] = themeP3CSS(c)
 }
 
-func defaultBuiltinThemes() []AppTheme {
-	light := AppTheme{
+func defaultBuiltinThemes() []prefs.AppTheme {
+	light := prefs.AppTheme{
 		ID:         "starlight-mist",
 		Name:       "Starlight Mist",
 		Appearance: "light",
-		Source: ThemeSource{
+		Source: prefs.ThemeSource{
 			Background:          "#f6f7fb",
 			Foreground:          "#171926",
 			Cursor:              "#cc5f43",
@@ -118,11 +75,11 @@ func defaultBuiltinThemes() []AppTheme {
 	setThemeDerivedColor(&light, "accentOnContainer", "--super-accent-on-container", false, ui.Hex("#b84e33"))
 	setThemeDerivedColor(&light, "accentOnSolid", "--super-accent-on-solid", false, ui.Hex("#ffffff"))
 
-	dark := AppTheme{
+	dark := prefs.AppTheme{
 		ID:         "obsidian-dusk",
 		Name:       "Obsidian Dusk",
 		Appearance: "dark",
-		Source: ThemeSource{
+		Source: prefs.ThemeSource{
 			Background:          "#10131e",
 			Foreground:          "#eef0f8",
 			Cursor:              "#e07a5f",
@@ -152,7 +109,7 @@ func defaultBuiltinThemes() []AppTheme {
 	setThemeDerivedColor(&dark, "accentOnContainer", "--super-accent-on-container", false, ui.Hex("#f29a80"))
 	setThemeDerivedColor(&dark, "accentOnSolid", "--super-accent-on-solid", false, ui.Hex("#ffffff"))
 
-	return []AppTheme{light, dark}
+	return []prefs.AppTheme{light, dark}
 }
 
 func normalizeThemeHex(value string) (string, error) {
@@ -171,7 +128,7 @@ func normalizeThemeHex(value string) (string, error) {
 }
 
 // importGhosttyTheme accepts Ghostty color assignments without executing config directives.
-func importGhosttyTheme(name string, data []byte) (AppTheme, error) {
+func importGhosttyTheme(name string, data []byte) (prefs.AppTheme, error) {
 	t := newImportedTheme(name)
 	count := 0
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
@@ -192,15 +149,15 @@ func importGhosttyTheme(name string, data []byte) (AppTheme, error) {
 		if key == "palette" {
 			index, color, ok := strings.Cut(value, "=")
 			if !ok {
-				return AppTheme{}, fmt.Errorf("invalid palette assignment %q", value)
+				return prefs.AppTheme{}, fmt.Errorf("invalid palette assignment %q", value)
 			}
 			n, err := strconv.Atoi(strings.TrimSpace(index))
 			if err != nil || n < 0 || n > 255 {
-				return AppTheme{}, fmt.Errorf("invalid palette index %q", index)
+				return prefs.AppTheme{}, fmt.Errorf("invalid palette index %q", index)
 			}
 			hex, err := normalizeThemeHex(color)
 			if err != nil {
-				return AppTheme{}, err
+				return prefs.AppTheme{}, err
 			}
 			if n < 16 {
 				t.Source.ANSI[n] = hex
@@ -229,30 +186,30 @@ func importGhosttyTheme(name string, data []byte) (AppTheme, error) {
 		}
 		hex, err := normalizeThemeHex(value)
 		if err != nil {
-			return AppTheme{}, err
+			return prefs.AppTheme{}, err
 		}
 		*dest = hex
 		count++
 	}
 	if err := scanner.Err(); err != nil {
-		return AppTheme{}, err
+		return prefs.AppTheme{}, err
 	}
 	if count == 0 {
-		return AppTheme{}, fmt.Errorf("no supported Ghostty colors found")
+		return prefs.AppTheme{}, fmt.Errorf("no supported Ghostty colors found")
 	}
 	finishImportedTheme(&t)
 	return t, nil
 }
 
-func newImportedTheme(name string) AppTheme {
+func newImportedTheme(name string) prefs.AppTheme {
 	name = strings.TrimSpace(strings.TrimSuffix(filepath.Base(name), filepath.Ext(name)))
 	if name == "" {
 		name = "Imported Theme"
 	}
-	return AppTheme{Name: name, Appearance: "dark", Source: ThemeSource{Background: "#000000", Foreground: "#ffffff", Cursor: "#ffffff", CursorText: "#000000", SelectionBackground: "#444444", SelectionForeground: "#ffffff", ANSI: []string{"#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0", "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff"}, PaletteGenerate: true, PaletteHarmonious: true, PaletteBase: map[string]json.RawMessage{}, PaletteOverrides: map[string]json.RawMessage{}}}
+	return prefs.AppTheme{Name: name, Appearance: "dark", Source: prefs.ThemeSource{Background: "#000000", Foreground: "#ffffff", Cursor: "#ffffff", CursorText: "#000000", SelectionBackground: "#444444", SelectionForeground: "#ffffff", ANSI: []string{"#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0", "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff"}, PaletteGenerate: true, PaletteHarmonious: true, PaletteBase: map[string]json.RawMessage{}, PaletteOverrides: map[string]json.RawMessage{}}}
 }
 
-func finishImportedTheme(t *AppTheme) {
+func finishImportedTheme(t *prefs.AppTheme) {
 	rgb, _ := strconv.ParseUint(strings.TrimPrefix(t.Source.Background, "#"), 16, 24)
 	if .2126*float64((rgb>>16)&255)+.7152*float64((rgb>>8)&255)+.0722*float64(rgb&255) > 128 {
 		t.Appearance = "light"
@@ -262,7 +219,7 @@ func finishImportedTheme(t *AppTheme) {
 }
 
 // importITermTheme reads XML plist color dictionaries. Binary plists must be converted by the native file importer.
-func importITermTheme(name string, data []byte) (AppTheme, error) {
+func importITermTheme(name string, data []byte) (prefs.AppTheme, error) {
 	dec := xml.NewDecoder(strings.NewReader(string(data)))
 	t := newImportedTheme(name)
 	count := 0
@@ -272,7 +229,7 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 			break
 		}
 		if err != nil {
-			return AppTheme{}, err
+			return prefs.AppTheme{}, err
 		}
 		start, ok := tok.(xml.StartElement)
 		if !ok || start.Name.Local != "key" {
@@ -280,7 +237,7 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 		}
 		var key string
 		if err := dec.DecodeElement(&key, &start); err != nil {
-			return AppTheme{}, err
+			return prefs.AppTheme{}, err
 		}
 		var dest *string
 		switch key {
@@ -311,11 +268,11 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 		for {
 			tok, err = dec.Token()
 			if err != nil {
-				return AppTheme{}, err
+				return prefs.AppTheme{}, err
 			}
 			if s, ok := tok.(xml.StartElement); ok {
 				if s.Name.Local != "dict" {
-					return AppTheme{}, fmt.Errorf("expected color dictionary for %s", key)
+					return prefs.AppTheme{}, fmt.Errorf("expected color dictionary for %s", key)
 				}
 				break
 			}
@@ -323,7 +280,7 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 		for {
 			tok, err = dec.Token()
 			if err != nil {
-				return AppTheme{}, err
+				return prefs.AppTheme{}, err
 			}
 			if end, ok := tok.(xml.EndElement); ok && end.Name.Local == "dict" {
 				break
@@ -334,22 +291,22 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 			}
 			var component string
 			if err := dec.DecodeElement(&component, &s); err != nil {
-				return AppTheme{}, err
+				return prefs.AppTheme{}, err
 			}
 			for {
 				tok, err = dec.Token()
 				if err != nil {
-					return AppTheme{}, err
+					return prefs.AppTheme{}, err
 				}
 				if value, ok := tok.(xml.StartElement); ok {
 					var text string
 					if err := dec.DecodeElement(&text, &value); err != nil {
-						return AppTheme{}, err
+						return prefs.AppTheme{}, err
 					}
 					if strings.HasSuffix(component, " Component") {
 						n, err := strconv.ParseFloat(text, 64)
 						if err != nil || n < 0 || n > 1 {
-							return AppTheme{}, fmt.Errorf("invalid %s", component)
+							return prefs.AppTheme{}, fmt.Errorf("invalid %s", component)
 						}
 						components[component] = n
 					}
@@ -359,14 +316,14 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 		}
 		for _, c := range []string{"Red Component", "Green Component", "Blue Component"} {
 			if _, ok := components[c]; !ok {
-				return AppTheme{}, fmt.Errorf("missing %s in %s", c, key)
+				return prefs.AppTheme{}, fmt.Errorf("missing %s in %s", c, key)
 			}
 		}
 		*dest = fmt.Sprintf("#%02x%02x%02x", int(components["Red Component"]*255+.5), int(components["Green Component"]*255+.5), int(components["Blue Component"]*255+.5))
 		count++
 	}
 	if count == 0 {
-		return AppTheme{}, fmt.Errorf("no iTerm color dictionaries found")
+		return prefs.AppTheme{}, fmt.Errorf("no iTerm color dictionaries found")
 	}
 	finishImportedTheme(&t)
 	return t, nil
@@ -396,11 +353,11 @@ type paletteCacheKey struct {
 }
 
 type themeState struct {
-	builtin      []AppTheme
+	builtin      []prefs.AppTheme
 	editor       *mygo.Window
 	inWindowOpen bool
-	draft        AppTheme
-	original     AppTheme
+	draft        prefs.AppTheme
+	original     prefs.AppTheme
 	defaultName  bool
 	preview      bool
 	showPalette  bool
@@ -414,8 +371,8 @@ type themeState struct {
 	appliedMetrics    kit.UIMetrics
 	paletteCacheKey   paletteCacheKey
 	paletteCacheVal   kit.Palette
-	sortedLightCache  []AppTheme
-	sortedDarkCache   []AppTheme
+	sortedLightCache  []prefs.AppTheme
+	sortedDarkCache   []prefs.AppTheme
 	sortedCacheGen    uint64
 	sortedCustomCount int
 }
@@ -432,7 +389,7 @@ func (a *app) invalidateThemeCache() {
 	a.subsystems.themes.sortedDarkCache = nil
 }
 
-func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
+func (a *app) sortedThemesForAppearance(dark bool) []prefs.AppTheme {
 	if a.subsystems.themes.builtin == nil {
 		a.subsystems.themes.builtin, _ = bundledThemes()
 	}
@@ -450,7 +407,7 @@ func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
 		appearance = "dark"
 		defaultID = "obsidian-dusk"
 	}
-	themes := make([]AppTheme, 0, len(a.subsystems.themes.builtin)+len(a.prefs.Themes.Custom))
+	themes := make([]prefs.AppTheme, 0, len(a.subsystems.themes.builtin)+len(a.prefs.Themes.Custom))
 	for _, th := range a.subsystems.themes.builtin {
 		if th.Appearance == appearance {
 			themes = append(themes, th)
@@ -461,7 +418,7 @@ func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
 			themes = append(themes, th)
 		}
 	}
-	slices.SortStableFunc(themes, func(a, b AppTheme) int {
+	slices.SortStableFunc(themes, func(a, b prefs.AppTheme) int {
 		if a.ID == defaultID {
 			return -1
 		}
@@ -484,23 +441,8 @@ func (a *app) themeEditorOpen() bool {
 	return a.subsystems.themes.inWindowOpen || (a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed())
 }
 
-func defaultThemePreferences() themePreferences {
-	return themePreferences{LightID: "starlight-mist", DarkID: "obsidian-dusk", LightExtended: true, DarkExtended: true}
-}
-
-func normalizeThemeID(id string) string {
-	switch id {
-	case "galactic-pixel-light":
-		return "starlight-mist"
-	case "galactic-pixel-dark":
-		return "obsidian-dusk"
-	default:
-		return id
-	}
-}
-
-func (a *app) findTheme(id string) (AppTheme, bool) {
-	id = normalizeThemeID(id)
+func (a *app) findTheme(id string) (prefs.AppTheme, bool) {
+	id = prefs.NormalizeThemeID(id)
 	if a.subsystems.themes.builtin == nil {
 		a.subsystems.themes.builtin, _ = bundledThemes()
 	}
@@ -514,34 +456,27 @@ func (a *app) findTheme(id string) (AppTheme, bool) {
 			return a.prefs.Themes.Custom[i], true
 		}
 	}
-	return AppTheme{}, false
+	return prefs.AppTheme{}, false
 }
 
-func cloneTheme(t AppTheme) AppTheme {
-	b, _ := json.Marshal(t)
-	var out AppTheme
-	_ = json.Unmarshal(b, &out)
-	return out
-}
-
-func isCustomTheme(t AppTheme) bool { return strings.HasPrefix(t.ID, "custom-") }
+func isCustomTheme(t prefs.AppTheme) bool { return strings.HasPrefix(t.ID, "custom-") }
 
 func newThemeID() string { var b [16]byte; _, _ = rand.Read(b[:]); return fmt.Sprintf("custom-%x", b) }
 
-func selectedThemeID(p themePreferences, dark bool) string {
+func selectedThemeID(p prefs.ThemePreferences, dark bool) string {
 	if dark {
 		if p.DarkID != "" {
-			return normalizeThemeID(p.DarkID)
+			return prefs.NormalizeThemeID(p.DarkID)
 		}
 		return "obsidian-dusk"
 	}
 	if p.LightID != "" {
-		return normalizeThemeID(p.LightID)
+		return prefs.NormalizeThemeID(p.LightID)
 	}
 	return "starlight-mist"
 }
 
-func (a *app) selectTheme(t AppTheme) {
+func (a *app) selectTheme(t prefs.AppTheme) {
 	if t.Appearance == "dark" {
 		a.prefs.Themes.DarkID = t.ID
 	} else {
@@ -551,7 +486,7 @@ func (a *app) selectTheme(t AppTheme) {
 }
 
 func (a *app) deleteTheme(id string) {
-	a.prefs.Themes.Custom = slices.DeleteFunc(a.prefs.Themes.Custom, func(t AppTheme) bool { return t.ID == id })
+	a.prefs.Themes.Custom = slices.DeleteFunc(a.prefs.Themes.Custom, func(t prefs.AppTheme) bool { return t.ID == id })
 	if a.prefs.Themes.LightID == id {
 		a.prefs.Themes.LightID = "starlight-mist"
 	}
@@ -577,7 +512,7 @@ func scanIntASCII(s string) (val int, rest string, ok bool) {
 	return v, s[i:], true
 }
 
-func themeCSSColor(t AppTheme, key string, fallback ui.Color) ui.Color {
+func themeCSSColor(t prefs.AppTheme, key string, fallback ui.Color) ui.Color {
 	value, ok := t.CSSVariables[key]
 	if !ok {
 		return fallback

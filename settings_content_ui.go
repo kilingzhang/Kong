@@ -98,22 +98,22 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 		ui.Box(c).Size(size, size).Radius(6).Shrink(0).Center().
 			Background(t.Text.Alpha(.055)).Border(.5, t.Text.Alpha(.085)).Children(func() {
 			if category.id == "archive" {
-				agentArchiveIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
+				kit.AgentArchiveIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
 				return
 			}
 			if category.id == "worktrees" {
-				agentBranchIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
+				kit.AgentBranchIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
 				return
 			}
-			ui.Image(c, kubaiIcon(category.id)).Size(glyph, glyph)
+			ui.Image(c, kit.KubaiIcon(category.id)).Size(glyph, glyph)
 		})
 		return
 	}
 	if category.id == "archive" || category.id == "worktrees" {
 		t := c.Theme()
-		ic := agentArchiveIcon
+		ic := kit.AgentArchiveIcon
 		if category.id == "worktrees" {
-			ic = agentBranchIcon
+			ic = kit.AgentBranchIcon
 		}
 		ui.Box(c).Size(size, size).Radius(7).Shrink(0).Center().
 			Background(t.Text.Alpha(.065)).Border(.5, t.Text.Alpha(.095)).Children(func() {
@@ -121,202 +121,16 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 		})
 		return
 	}
-	ui.Image(c, kubaiIcon(category.id)).Size(size, size).Shrink(0)
-}
-
-func settingsHistoryButton(c *ui.Context, opts settingsHistoryBtnOpts) {
-	key, label, icon, disabled, action, p, disableMotion :=
-		opts.key, opts.label, opts.icon, opts.disabled, opts.action, opts.p, opts.disableMotion
-	b := ui.ButtonBase(c.Key(key)).Size(27, 26).Shrink(0).Center().Radius(6).Label(label).Disabled(disabled)
-	if b.Hovered() && !disabled {
-		b.Background(p.Hover)
-	}
-	pressTarget := float32(1)
-	if b.Pressed() && !disabled {
-		b.Background(p.Pressed)
-		pressTarget = 0.94
-	}
-	var pressScale float32 = 1
-	if disableMotion {
-		pressScale = b.Jump("pill-press", pressTarget)
-	} else {
-		pressScale = b.AnimateTo("pill-press", pressTarget, pillPressAnim)
-	}
-	if pressScale != 1 {
-		b.Scale(pressScale, pressScale)
-	}
-	color := p.Text
-	if disabled {
-		color = p.Muted.Alpha(.45)
-	}
-	b.Children(func() { icon.StandardView(c, color) })
-	b.OnClick(action)
-}
-
-func settingsCard(c *ui.Context, color ui.Color, body func()) {
-	t := c.Theme()
-	border := t.Text.Alpha(.075)
-	if t.Dark {
-		border = t.Text.Alpha(.085)
-	}
-	if c.Preferences().HighContrast {
-		border = t.Border
-	}
-	ui.Column(c).FillWidth().Radius(13).Background(color).Border(1, border).Padding(2, 16).Children(body)
-}
-
-func settingsBleedCard(c *ui.Context, color ui.Color, body func()) {
-	t := c.Theme()
-	border := t.Text.Alpha(.075)
-	if t.Dark {
-		border = t.Text.Alpha(.085)
-	}
-	if c.Preferences().HighContrast {
-		border = t.Border
-	}
-	ui.Column(c).FillWidth().Radius(13).Clip().Background(color).Border(1, border).Padding(2, 0).Children(body)
-}
-
-func settingsCardGap(c *ui.Context) {
-	ui.Box(c).Height(13)
-}
-
-func settingsRow(c *ui.Context, p kit.Palette, title, detail string, control func()) {
-	row := ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center)
-	labelMinW := float32(0)
-	if kit.IsPhoneWorkspace(c) {
-		row.Wrap().GapX(16).GapY(8)
-		labelMinW = 176
-	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(labelMinW).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).TextColor(p.Text)
-			if detail != "" {
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
-			}
-		})
-		if control != nil {
-			control()
-		}
-	})
-}
-
-func settingsRule(c *ui.Context, p kit.Palette) {
-	color := p.Text.Alpha(.075)
-	if c.Preferences().HighContrast {
-		color = p.Border
-	}
-	ui.Box(c).Height(1).FillWidth().Shrink(0).Background(color)
-}
-
-func settingsHeading(c *ui.Context, p kit.Palette, title string, first ...bool) {
-	m := kit.Metrics(false)
-	top := m.SettingsHeadingTop
-	if len(first) > 0 && first[0] {
-		top = 0
-	}
-	ui.Text(c, title).FontSize(13).TextColor(p.Text).FontWeight(600).Margin(top, 0, m.SettingsHeadingGap, 0)
-}
-
-func settingsHeadingRow(c *ui.Context, p kit.Palette, title string, trailing func(), first ...bool) {
-	m := kit.Metrics(false)
-	top := m.SettingsHeadingTop
-	if len(first) > 0 && first[0] {
-		top = 0
-	}
-	ui.Row(c).FillWidth().Margin(top, 0, m.SettingsHeadingGap, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(13).TextColor(p.Text).FontWeight(600)
-		if trailing != nil {
-			trailing()
-		}
-	})
-}
-
-func settingsFootnote(c *ui.Context, p kit.Palette, text string) {
-	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted).Margin(8, 0, 0, 0)
-}
-
-func settingsTagBadge(c *ui.Context, p kit.Palette, label string, monoFont ...string) {
-	t := c.Theme()
-	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
-		Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
-		txt := ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-		if len(monoFont) > 0 && monoFont[0] != "" {
-			txt.Font(monoFont[0])
-		}
-	})
-}
-
-func settingsDisclosureCustomRow(c *ui.Context, key string, p kit.Palette, label string, onClick func(), body func()) {
-	minH := kit.Metrics(false).SettingsRowHeight
-	if kit.UsesTouchControls(c) {
-		minH = max(minH, 48)
-	}
-	// Inset hover pill inside settingsCard (Padding(2, 16), Radius(13)):
-	// Margin(3, -10) without FillWidth lets Column stretch expand symmetrically
-	// to 6px from the card edges, keeping 3px clearance from settingsRule
-	// hairlines, concentric 8px corners, and exact text/control alignment.
-	row := ui.ButtonBase(c.Key(key)).Label(label).AlignSelf(ui.Stretch).MinHeight(minH-6).
-		Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
-	if row.Pressed() {
-		row.Background(p.Pressed)
-	} else if kit.TouchHover(c, row) {
-		row.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
-	row.Children(func() {
-		body()
-		kit.ForwardIcon.StandardView(c, p.Muted)
-	})
-	row.OnClick(func() {
-		kit.PlayTouchHapticSelection(c)
-		if onClick != nil {
-			onClick()
-		}
-	})
-}
-
-func settingsDrillRow(c *ui.Context, key string, p kit.Palette, title, detail, summary string, onClick func()) {
-	settingsDisclosureCustomRow(c, key, p, title, onClick, func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
-			if detail != "" {
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
-			}
-		})
-		if summary != "" {
-			ui.Text(c, summary).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
-		}
-	})
+	ui.Image(c, kit.KubaiIcon(category.id)).Size(size, size).Shrink(0)
 }
 
 func (a *app) settingsAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, key, subpage, hint string) {
 	tx := a.tx(c)
-	settingsCardGap(c)
-	settingsCard(c, card, func() {
-		settingsDrillRow(c, "settings-advanced-subpage-"+key, p, tx.SettingsAdvancedOptions(), hint, "", func() {
+	kit.SettingsCardGap(c)
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsDrillRow(c, "settings-advanced-subpage-"+key, p, tx.SettingsAdvancedOptions(), hint, "", func() {
 			a.settings.navigateSubpage(subpage)
 		})
-	})
-}
-
-func settingsUnavailable(c *ui.Context, label string) {
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	h := kit.WorkspaceControlSize(c, 26)
-	padX := float32(12)
-	r := float32(7)
-	fontSize := float32(12)
-	if kit.UsesTouchControls(c) {
-		h = max(h, 38)
-		padX = 14
-		r = 9
-		fontSize = 13.5
-	}
-	b := ui.ButtonBase(c).Label(label).Height(h).MinWidth(104).Padding(0, padX).Radius(r).Center().Shrink(0).
-		Background(trackColor).Border(1, t.Text.Alpha(.09)).Disabled(true)
-	b.Children(func() {
-		ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(t.Text.Alpha(.45))
 	})
 }
 

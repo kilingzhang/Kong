@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,7 +42,7 @@ func activeScreensaverPellets(a *app) int {
 }
 
 func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
-	def := defaultPreferences()
+	def := prefs.Default()
 	if def.Interface.ScreensaverIdle != "Off" {
 		t.Fatalf("expected default ScreensaverIdle Off, got %q", def.Interface.ScreensaverIdle)
 	}
@@ -62,8 +63,8 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		{"30m", "30m", 30 * time.Minute},
 		{"99m", "Off", 0},
 	} {
-		if got := normalizeScreensaverIdle(tc.in); got != tc.want {
-			t.Fatalf("normalizeScreensaverIdle(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := prefs.NormalizeScreensaverIdle(tc.in); got != tc.want {
+			t.Fatalf("prefs.NormalizeScreensaverIdle(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 		if got := screensaverIdleDuration(tc.in); got != tc.dur {
 			t.Fatalf("screensaverIdleDuration(%q) = %v, want %v", tc.in, got, tc.dur)
@@ -72,7 +73,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 
 	// preferences.json round-trip + invalid idle normalization.
 	prefPath := filepath.Join(t.TempDir(), "preferences.json")
-	saved := defaultPreferences()
+	saved := prefs.Default()
 	saved.Interface.ScreensaverIdle = "15m"
 	saved.Interface.ScreensaverShowHUD = false
 	data, err := json.Marshal(saved)

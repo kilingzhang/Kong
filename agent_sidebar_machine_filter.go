@@ -77,7 +77,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 		back.Background(surf.RowHover)
 	}
 	back.Children(func() {
-		navBackIcon.StandardView(c, tones.Secondary).Shrink(0)
+		kit.NavBackIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
 		if filtered {
 			ui.Text(c, summary).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Accent).

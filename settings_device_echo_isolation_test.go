@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -429,7 +430,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	localCustom := newImportedTheme("Local Custom Dark")
 	localCustom.ID = "custom-local"
 	localCustom.Appearance = "dark"
-	a.prefs.Themes.Custom = []AppTheme{localCustom}
+	a.prefs.Themes.Custom = []prefs.AppTheme{localCustom}
 
 	devSt.formState.draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},

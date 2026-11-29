@@ -589,7 +589,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color
 	})
 
 	if totalAll == 0 && targetState.err == "" {
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.TdAutomateIcon.StandardView(c, p.Muted)
 				ui.Text(c, tx.SchedTaskEmptyTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
@@ -625,7 +625,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color
 
 		if multiServer {
 			heading := a.settingsTargetLabel(tx, sid)
-			settingsHeading(c, p, heading, firstSection)
+			kit.SettingsHeading(c, p, heading, firstSection)
 			firstSection = false
 		}
 		if sState.err != "" {
@@ -634,10 +634,10 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color
 		if len(filtered) == 0 {
 			continue
 		}
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			for i, task := range filtered {
 				if i > 0 {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 				}
 				a.renderScheduledTaskRow(c, p, tx, sid, task, sState.timeZone, now)
 			}
@@ -645,7 +645,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color
 	}
 
 	if totalShown == 0 {
-		settingsCard(c, card, func() {
+		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(20, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.SchedTaskNoMatchesTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskNoMatchesHint()).FontSize(12).TextColor(p.Muted)

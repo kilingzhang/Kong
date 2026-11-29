@@ -569,7 +569,7 @@ func (a *app) renderPhoneSessionListBack(c *ui.Context, p kit.Palette, blockID s
 		backCol = p.Text
 	}
 	kit.ApplyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
-	backBtn.Children(func() { navBackIcon.StandardView(c, backCol) })
+	backBtn.Children(func() { kit.NavBackIcon.StandardView(c, backCol) })
 	backBtn.OnClick(func() {
 		a.touchHapticLight(c)
 		a.compactNavA.phoneRootSkipAnim = false

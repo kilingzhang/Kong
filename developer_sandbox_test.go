@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"image/png"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -522,7 +523,7 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 	if !mp.Developer.FakeAgentSandbox {
 		t.Fatal("expected prefsToMeshProfile to carry FakeAgentSandbox")
 	}
-	roundTrip := defaultPreferences()
+	roundTrip := prefs.Default()
 	applyMeshAuxiliaryToPrefs(&roundTrip, mp)
 	if !roundTrip.Developer.FakeAgentSandbox {
 		t.Fatal("expected applyMeshAuxiliaryToPrefs to restore FakeAgentSandbox")
@@ -869,7 +870,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing.T) {
 	h := newSandboxIntegrationHarness(t, "zh-Hans")
 	a := h.app
-	a.prefs.Interface.FollowUpBehavior = followUpBehaviorSteer
+	a.prefs.Interface.FollowUpBehavior = prefs.FollowUpBehaviorSteer
 
 	wsTester := newTester(t, a)
 	wsTester.SetSize(1140, 800)

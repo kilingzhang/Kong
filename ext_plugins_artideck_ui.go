@@ -63,7 +63,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 
 	for idx, entry := range catalog {
 		if idx > 0 {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 		}
 		if entry.ID == translationPluginID {
 			a.renderTranslationSummaryRow(c, p)
@@ -88,7 +88,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 							}
 						}
 						if version != "" {
-							settingsTagBadge(c, p, "v"+version, a.monoFontFamily())
+							kit.SettingsTagBadge(c, p, "v"+version, a.monoFontFamily())
 						}
 					})
 					ui.Text(c, tx.ExtArtideckSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
@@ -181,7 +181,7 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color)
 	forceUpdateAction := busy && busyAction == extensionForceUpdateAction
 	manualUpdateCheck := busy && (busyAction == extensionCheckUpdateAction || forceUpdateAction)
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("ext-bundle-card-"+entry.ID)).FillWidth().Padding(12, 0).Gap(10).Children(func() {
 			ui.Row(c.Key("ext-bundle-hdr-" + entry.ID)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
@@ -292,7 +292,7 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color)
 		return
 	}
 
-	settingsHeading(c, p, tx.SettingsAdvancedOptions())
+	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
 	a.artideckPluginAdvancedCard(c, p, card, artideckAdvancedCardState{
 		entry:          entry,
 		installed:      installed,
@@ -319,7 +319,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, card ui.C
 	doctorPluginID := st.doctorPluginID
 	doctorChecks := st.doctorChecks
 
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("ext-adv-card-"+entry.ID)).FillWidth().Padding(10, 0).Gap(10).Children(func() {
 			curProfile := installed.Record.EffectiveSetting("", "skills_profile", "full_workflow")
 			ui.Row(c.Key("ext-prof-row-" + entry.ID)).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {

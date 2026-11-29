@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/locales"
 	"path"
 	"strconv"
@@ -76,7 +77,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 			return
 		}
 		if !gp.summary.IsRepo {
-			kit.RenderFilePreviewEmptyCard(c, p, agentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, kit.AgentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
 			return
 		}
 
@@ -250,7 +251,7 @@ func (a *app) renderGitChangesSummaryBar(c *ui.Context, rc *gitChangesRenderCtx)
 				}
 			}
 			if ownerChat != nil {
-				actMode := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
+				actMode := prefs.NormalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
 				actLabel := a.gitActionLabel(tx, actMode)
 				actBtn := agentReqGhostButton(c, agentReqButtonOpts{
 					Palette: p, Surface: surf,
@@ -287,7 +288,7 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 		}
 		kit.ApplyTouchPressScale(c, baseBtn, 0.96, disableMotion)
 		baseBtn.Children(func() {
-			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.GitChangesBasePrefix(baseDisplay)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		})
@@ -316,7 +317,7 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 						}
 						kit.ApplyTouchPressScale(c, it, 0.98, disableMotion)
 						it.Children(func() {
-							agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+							kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 							ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if active {
 								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
@@ -354,7 +355,7 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 			baseBtn.Background(surf.SegmentTrackBg)
 		}
 		baseBtn.Children(func() {
-			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+			kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.GitChangesBasePrefix(baseDisplay)).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		})

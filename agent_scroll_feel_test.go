@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"math"
 	"os"
 	"path/filepath"
@@ -558,7 +559,7 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	a.motion = int(kit.MotionNatural)
 	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	a.prefs.Translation.Enabled = true
-	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Bilingual-Stream-Scroll", h.repoDir)

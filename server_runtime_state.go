@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/transport/p2p"
 	"time"
@@ -28,8 +29,8 @@ type srvSettingsSyncState struct {
 	settingsQueued    bool
 	settingsInFlight  *kongproto.ServerSettings
 	clientQueued      bool
-	clientInFlight    *serverClientPreferences
-	clientSynced      serverClientPreferences
+	clientInFlight    *prefs.ServerClientPreferences
+	clientSynced      prefs.ServerClientPreferences
 	clientSyncedKnown bool
 }
 

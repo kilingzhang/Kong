@@ -2,7 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
-	"reflect"
+	"kong/internal/client/prefs"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,64 +13,7 @@ import (
 // than its default. Custom themes, the finished welcome guide, update checks,
 // and per-project composer memory are not settings, so they are ignored.
 func (a *app) settingsDifferFromDefaults() bool {
-	p := a.prefs
-	p.Themes.Custom = nil
-	p.Interface.OnboardingCompleted = false
-	p.Updates.SkippedVersion = ""
-	p.Updates.LastCheckedAt = ""
-	p.Composer.LastProjectID = ""
-	p.Composer.Projects = nil
-	p.Developer.LastReportedCrashKey = ""
-	p.Network.normalize()
-	if p.Network.RelaySource == "" {
-		// An unset source predates the explicit choice and behaves as off.
-		p.Network.RelaySource = relaySourceOff
-	}
-	want := defaultPreferences()
-	want.Themes.Custom = nil
-	want.Interface.OnboardingCompleted = false
-	want.Composer.LastProjectID = ""
-	want.Composer.Projects = nil
-	normalizeAllPreferences(&want)
-	want.Network.RelaySource = relaySourceOff
-	normalizeAllPreferences(&p)
-	if p.Network.RelaySource == "" {
-		p.Network.RelaySource = relaySourceOff
-	}
-	if len(p.Shortcuts.Recorded) == 0 {
-		p.Shortcuts.Recorded = nil
-	}
-	if len(p.Shortcuts.Order) == 0 {
-		p.Shortcuts.Order = nil
-	}
-	if len(p.Shortcuts.FileBindings) == 0 {
-		p.Shortcuts.FileBindings = nil
-	}
-	if len(p.RemoteDesktop.QuickInputs) == 0 {
-		p.RemoteDesktop.QuickInputs = nil
-	}
-	if len(p.RemoteDesktop.HiddenToolbar) == 0 {
-		p.RemoteDesktop.HiddenToolbar = nil
-	}
-	if len(p.Usage.HiddenProviders) == 0 {
-		p.Usage.HiddenProviders = nil
-	}
-	if len(p.Interface.FavoriteModels) == 0 {
-		p.Interface.FavoriteModels = nil
-	}
-	if len(p.Interface.ThreadDetailsItems) == 0 {
-		p.Interface.ThreadDetailsItems = nil
-	}
-	if len(p.Interface.PreferredScriptByProject) == 0 {
-		p.Interface.PreferredScriptByProject = nil
-	}
-	if len(want.Shortcuts.Recorded) == 0 {
-		want.Shortcuts.Recorded = nil
-	}
-	if len(want.RemoteDesktop.QuickInputs) == 0 {
-		want.RemoteDesktop.QuickInputs = nil
-	}
-	return !reflect.DeepEqual(p, want)
+	return prefs.DifferFromDefaults(a.prefs)
 }
 
 // advancedSettings holds Creation Mode, local logs/reset, and drill-down
@@ -101,21 +44,21 @@ func (a *app) advancedSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		c.After(s.resetConfirm.resetDoneUntil.Sub(now))
 	}
 
-	settingsHeading(c, p, tx.SystemLogsAndResetHeading(), firstSection)
+	kit.SettingsHeading(c, p, tx.SystemLogsAndResetHeading(), firstSection)
 	if target == localServerID {
 		a.renderPendingCrashBanner(c, p)
 	}
 	custom := a.settingsDifferFromDefaults()
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		if target == localServerID {
 			a.logsSummaryRows(c, p)
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 		}
-		settingsDrillRow(c, "system-open-advanced", p, tx.SystemDebugRowTitle(), tx.SystemDebugRowHint(), "", func() {
+		kit.SettingsDrillRow(c, "system-open-advanced", p, tx.SystemDebugRowTitle(), tx.SystemDebugRowHint(), "", func() {
 			a.settings.navigateSubpage("system_advanced")
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
 			btn := kit.SettingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
 				Disabled(!custom).
 				OnClick(func() {
@@ -128,7 +71,7 @@ func (a *app) advancedSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		})
 	})
 	if done {
-		settingsFootnote(c, p, "✓ "+tx.AdvancedResetDone())
+		kit.SettingsFootnote(c, p, "✓ "+tx.AdvancedResetDone())
 	}
 }
 
@@ -141,10 +84,10 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	lastProjectID := a.prefs.Composer.LastProjectID
 	projectSelections := a.prefs.Composer.Projects
 	lastReportedCrashKey := a.prefs.Developer.LastReportedCrashKey
-	integrationsChanged := a.prefs.Integrations != defaultIntegrationPreferences()
+	integrationsChanged := a.prefs.Integrations != prefs.DefaultIntegrationPreferences()
 
-	a.prefs = defaultPreferences()
-	a.prefs.Network.RelaySource = relaySourceOff
+	a.prefs = prefs.Default()
+	a.prefs.Network.RelaySource = prefs.RelaySourceOff
 	a.prefs.Network.RelayURL = ""
 	a.prefs.Themes.Custom = customThemes
 	a.prefs.Interface.OnboardingCompleted = onboarded

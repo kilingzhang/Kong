@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"net/url"
 	"os"
 	"path"
@@ -195,7 +196,7 @@ func (pv *agentPaneView) clearDraftAll() {
 	pv.alwaysThinkingOverride = nil
 	pv.ultracodeOverride = nil
 	pv.providerInstanceOverride = ""
-	pv.composerSelApplied = composerProjectSelection{}
+	pv.composerSelApplied = prefs.ComposerProjectSelection{}
 	pv.attachments = nil
 	pv.media = nil
 	pv.triggerUI.micDenied = false
@@ -217,8 +218,8 @@ func captureAgentPaneDraft(pv *agentPaneView) agentPaneDraft {
 		effortOverride:           pv.pickerUI.effortOverride,
 		sandboxOverride:          pv.pickerUI.sandboxOverride,
 		contextWindowOverride:    pv.pickerUI.contextWindowOverride,
-		alwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
-		ultracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
+		alwaysThinkingOverride:   prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
+		ultracodeOverride:        prefs.CloneBoolPtr(pv.ultracodeOverride),
 		providerInstanceOverride: pv.providerInstanceOverride,
 		scrollY:                  pv.scroll.Y,
 		pinnedBottom:             pv.creating.pinnedBottom,
@@ -247,8 +248,8 @@ func applyAgentPaneDraftToSession(sv *agentSessionView, pv *agentPaneView) {
 	sv.savedPane.savedEffortOverride = d.effortOverride
 	sv.savedPane.savedSandboxOverride = d.sandboxOverride
 	sv.savedPane.savedContextWindowOverride = d.contextWindowOverride
-	sv.savedPane.savedAlwaysThinkingOverride = cloneBoolPtr(d.alwaysThinkingOverride)
-	sv.savedPane.savedUltracodeOverride = cloneBoolPtr(d.ultracodeOverride)
+	sv.savedPane.savedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.alwaysThinkingOverride)
+	sv.savedPane.savedUltracodeOverride = prefs.CloneBoolPtr(d.ultracodeOverride)
 	sv.savedPane.savedProviderInstanceOverride = d.providerInstanceOverride
 	sv.savedPane.savedScrollY = d.scrollY
 	sv.savedPane.savedPinnedBottom = d.pinnedBottom
@@ -276,8 +277,8 @@ func restoreAgentPaneDraftFromSession(pv *agentPaneView, sv *agentSessionView) {
 	pv.pickerUI.effortOverride = sv.savedPane.savedEffortOverride
 	pv.pickerUI.sandboxOverride = sv.savedPane.savedSandboxOverride
 	pv.pickerUI.contextWindowOverride = sv.savedPane.savedContextWindowOverride
-	pv.alwaysThinkingOverride = cloneBoolPtr(sv.savedPane.savedAlwaysThinkingOverride)
-	pv.ultracodeOverride = cloneBoolPtr(sv.savedPane.savedUltracodeOverride)
+	pv.alwaysThinkingOverride = prefs.CloneBoolPtr(sv.savedPane.savedAlwaysThinkingOverride)
+	pv.ultracodeOverride = prefs.CloneBoolPtr(sv.savedPane.savedUltracodeOverride)
 	pv.providerInstanceOverride = sv.savedPane.savedProviderInstanceOverride
 	pv.creating.pinnedBottom = sv.savedPane.savedPinnedBottom
 	pv.scroll.Y = sv.savedPane.savedScrollY

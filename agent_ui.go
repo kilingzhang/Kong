@@ -157,17 +157,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentBranchIcon = kit.IconRef{
-		Symbol: "arrow.triangle.branch",
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<circle cx="5" cy="3.8" r="1.6"/>` +
-				`<circle cx="5" cy="12.2" r="1.6"/>` +
-				`<circle cx="11.2" cy="5.5" r="1.6"/>` +
-				`<path d="M5 5.4v5.2M11.2 7.1c0 2.4-6.2 1.6-6.2 3.5"/>` +
-				`</svg>`,
-		)),
-	}
 	agentShieldWriteIcon = kit.IconRef{
 		Symbol: "checkmark.shield",
 		SVG: ui.MustParseSVG([]byte(
@@ -331,15 +320,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	navBackIcon = kit.IconRef{
-		Symbol: "arrow.left",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M12.75 8H3.4M7.2 4.1L3.3 8l3.9 3.9"/>` +
-				`</svg>`,
-		)),
-	}
 	navForwardIcon = kit.IconRef{
 		Symbol: "arrow.right",
 		Weight: sfsymbols.Medium,
@@ -409,31 +389,12 @@ var (
 		)),
 	}
 
-	agentBoltIcon = kit.IconRef{
-		Symbol: "bolt.fill",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">` +
-				`<path d="M9.1 1.6L3.4 9.1h4.1l-.7 5.3 5.8-7.5H8.5l.6-5.3z"/>` +
-				`</svg>`,
-		)),
-	}
 	agentBoltOutlineIcon = kit.IconRef{
 		Symbol: "bolt",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">` +
 				`<path d="M9.1 1.9L3.7 9h3.9l-.6 5.1L12.3 7H8.4l.7-5.1z"/>` +
-				`</svg>`,
-		)),
-	}
-	agentResetIcon = kit.IconRef{
-		Symbol: "arrow.counterclockwise",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M3.1 6.5A5.2 5.2 0 1 1 3.7 11"/>` +
-				`<path d="M2.6 3.5v3.2h3.2"/>` +
 				`</svg>`,
 		)),
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"math"
 	"strings"
@@ -13,16 +14,16 @@ import (
 func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	t.Parallel()
 	a := newApp()
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 	original, ok := a.findTheme("sample-light")
 	if !ok {
 		t.Fatal("missing original")
 	}
 	original.ID = "custom-existing"
-	a.prefs.Themes.Custom = []AppTheme{cloneTheme(original)}
+	a.prefs.Themes.Custom = []prefs.AppTheme{prefs.CloneTheme(original)}
 	before, _ := json.Marshal(a.prefs.Themes)
-	a.subsystems.themes.draft = cloneTheme(a.prefs.Themes.Custom[0])
-	a.subsystems.themes.original = cloneTheme(a.subsystems.themes.draft)
+	a.subsystems.themes.draft = prefs.CloneTheme(a.prefs.Themes.Custom[0])
+	a.subsystems.themes.original = prefs.CloneTheme(a.subsystems.themes.draft)
 	a.subsystems.themes.syncColors()
 	for index, hex := range map[int]string{0: "#112233", 1: "#ddeeff", 2: "#445566", 4: "#123456", 6: "#ff0000", 21: "#999999"} {
 		a.subsystems.themes.colorText[index] = hex
@@ -61,7 +62,7 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	if string(originalJSON) != string(prefsJSON) {
 		t.Fatal("original changed")
 	}
-	a.subsystems.themes.draft = cloneTheme(a.subsystems.themes.original)
+	a.subsystems.themes.draft = prefs.CloneTheme(a.subsystems.themes.original)
 	a.subsystems.themes.syncColors()
 	after, _ = json.Marshal(a.prefs.Themes)
 	if string(before) != string(after) {
@@ -79,7 +80,7 @@ func TestManualPaletteRetainsExtendedColors(t *testing.T) {
 	t.Parallel()
 	a := newApp()
 	theme, _ := a.findTheme("sample-light")
-	a.subsystems.themes.draft = cloneTheme(theme)
+	a.subsystems.themes.draft = prefs.CloneTheme(theme)
 	a.subsystems.themes.draft.Source.PaletteGenerate = false
 	a.subsystems.themes.syncColors()
 	extended := a.subsystems.themes.draft.Palette[100]

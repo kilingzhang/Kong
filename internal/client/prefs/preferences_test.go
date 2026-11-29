@@ -1,0 +1,133 @@
+package prefs
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestPreferencesDefaultAndNormalize(t *testing.T) {
+	t.Parallel()
+	p := Default()
+	if p.Version != 1 {
+		t.Fatalf("Version = %d, want 1", p.Version)
+	}
+	if DifferFromDefaults(p) {
+		t.Fatal("default preferences reported DifferFromDefaults = true")
+	}
+
+	p.Interface.FontSize = 99
+	p.Interface.FollowUpBehavior = "STEER"
+	p.Interface.Language = "zh-cn"
+	p.Interface.ScreensaverIdle = "bogus"
+	p.Developer.MetalHUDLayout = "FPS"
+	p.Developer.MetalHUDScale = 999
+	p.Updates.IntervalHours = 0
+	p.RemoteDesktop.MaxFPS = 75
+	NormalizeAll(&p)
+
+	if p.Interface.FontSize != 20 {
+		t.Fatalf("FontSize = %v, want 20", p.Interface.FontSize)
+	}
+	if p.Interface.FollowUpBehavior != FollowUpBehaviorSteer {
+		t.Fatalf("FollowUpBehavior = %q, want %q", p.Interface.FollowUpBehavior, FollowUpBehaviorSteer)
+	}
+	if p.Interface.Language != "zh-Hans" {
+		t.Fatalf("Language = %q, want zh-Hans", p.Interface.Language)
+	}
+	if p.Interface.ScreensaverIdle != "Off" {
+		t.Fatalf("ScreensaverIdle = %q, want Off", p.Interface.ScreensaverIdle)
+	}
+	if p.Developer.MetalHUDLayout != MetalHUDLayoutFPS || p.Developer.MetalHUDScale != MetalHUDScaleMaxPercent {
+		t.Fatalf("Developer = %+v", p.Developer)
+	}
+	if p.Updates.IntervalHours != DefaultUpdateIntervalHours {
+		t.Fatalf("Updates.IntervalHours = %v", p.Updates.IntervalHours)
+	}
+	if p.RemoteDesktop.MaxFPS != 0 {
+		t.Fatalf("RemoteDesktop.MaxFPS = %d, want 0", p.RemoteDesktop.MaxFPS)
+	}
+	if !DifferFromDefaults(p) {
+		t.Fatal("modified preferences should differ from defaults")
+	}
+}
+
+func TestDifferFromDefaultsIgnoresNonSettingsState(t *testing.T) {
+	t.Parallel()
+	p := Default()
+	p.Themes.Custom = []AppTheme{{ID: "custom-1", Name: "Custom"}}
+	p.Interface.OnboardingCompleted = true
+	p.Updates.SkippedVersion = "1.2.3"
+	p.Updates.LastCheckedAt = "2026-01-01T00:00:00Z"
+	p.Composer.LastProjectID = "proj-1"
+	p.Composer.Projects = map[string]ComposerProjectSelection{
+		"proj-1": {Engine: "claude", Model: "sonnet"},
+	}
+	p.Developer.LastReportedCrashKey = "crash-1"
+	p.Network.RelaySource = ""
+	if DifferFromDefaults(p) {
+		t.Fatal("non-settings metadata should be ignored by DifferFromDefaults")
+	}
+}
+
+func TestTerminalPreferencesPreserveWindowsShellModes(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"system", "zsh", "bash", "powershell", "cmd", "custom"} {
+		tp := DefaultTerminalPreferences()
+		tp.ShellMode = mode
+		tp.Normalize()
+		if tp.ShellMode != mode {
+			t.Fatalf("ShellMode %q reset to %q", mode, tp.ShellMode)
+		}
+	}
+}
+
+func TestShortcutNormalizationAndJSON(t *testing.T) {
+	t.Parallel()
+	if got := NormalizeShortcut("Command+Shift+K"); got != "cmd+shift+k" {
+		t.Fatalf("NormalizeShortcut = %q, want cmd+shift+k", got)
+	}
+	if got := NormalizeShortcut("opt+meta+k"); got != "alt+cmd+k" {
+		t.Fatalf("NormalizeShortcut = %q, want alt+cmd+k", got)
+	}
+	p := DefaultShortcutPreferences()
+	p.Set("client.settings", "cmd+k")
+	p.Set("client.window.new", "")
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored ShortcutPreferences
+	if err := json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.Recorded["client.settings"] != "cmd+k" || restored.Recorded["client.window.new"] != "" {
+		t.Fatalf("roundtrip mismatch: %+v", restored)
+	}
+}
+
+func TestNotificationActivityPolicy(t *testing.T) {
+	t.Parallel()
+	p := DefaultNotificationPreferences()
+	if got, inApp := p.ActivityPolicy("warning", false); inApp || got != &p.Blocked {
+		t.Fatalf("warning policy mismatch: got=%+v inApp=%v", got, inApp)
+	}
+	if got, inApp := p.ActivityPolicy("loading", false); !inApp || got != &p.Working {
+		t.Fatalf("loading policy mismatch: got=%+v inApp=%v", got, inApp)
+	}
+	if got, inApp := p.ActivityPolicy("working", true); !inApp || got != &p.Working {
+		t.Fatalf("working progress policy mismatch: got=%+v inApp=%v", got, inApp)
+	}
+	if got := p.Status("unknown"); got != nil {
+		t.Fatalf("expected nil for unknown status, got %+v", got)
+	}
+}
+
+func TestThemePreferencesNormalization(t *testing.T) {
+	t.Parallel()
+	if NormalizeThemeID("galactic-pixel-light") != "starlight-mist" {
+		t.Fatal("unexpected light alias")
+	}
+	if NormalizeThemeID("galactic-pixel-dark") != "obsidian-dusk" {
+		t.Fatal("unexpected dark alias")
+	}
+}

@@ -532,7 +532,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		if archiveCommitting {
 			pillW := max(float32(56), min(revealW-24, 108))
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: agentArchiveIcon,
+				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: max(baseBtnW, revealW-16), circleW: pillW,
 				badgeScale: 1.04, alpha: revealAlpha, hidden: true,
@@ -543,7 +543,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 		archVis := 1 - fullClamp
 		if archVis > 0.04 {
 			renderAction(mobileSwipeActionBtnSpec{
-				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: agentArchiveIcon,
+				key: spec.rowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
 				circleBg: p.Danger, textCol: p.Danger,
 				width: baseBtnW * archVis, circleW: 34,
 				badgeScale: revealScale * (0.72 + 0.28*archVis), alpha: revealAlpha * archVis,

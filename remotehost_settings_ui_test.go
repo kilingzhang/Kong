@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -206,8 +207,8 @@ func TestApplyHostsListOutputPreservesSecrets(t *testing.T) {
 
 func TestRemoteDesktopPreferencesNormalize(t *testing.T) {
 	for _, tc := range []struct{ in, want int }{{60, 60}, {120, 120}, {144, 144}, {90, 0}, {-1, 0}} {
-		p := remoteDesktopPreferences{MaxFPS: tc.in}
-		p.normalize()
+		p := prefs.RemoteDesktopPreferences{MaxFPS: tc.in}
+		p.Normalize()
 		if p.MaxFPS != tc.want {
 			t.Fatalf("normalize(%d) = %d, want %d", tc.in, p.MaxFPS, tc.want)
 		}

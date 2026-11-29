@@ -210,7 +210,7 @@ func (a *app) renderPendingCrashBanner(c *ui.Context, p kit.Palette) {
 				})
 		})
 	})
-	settingsCardGap(c)
+	kit.SettingsCardGap(c)
 }
 
 func (a *app) renderFeedbackOverlay(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
@@ -391,7 +391,7 @@ func (a *app) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette, cardCol
 						Label(tx.FeedbackIncludeDiagnostics())
 				})
 				if f.capture.pendingCrash != nil {
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)

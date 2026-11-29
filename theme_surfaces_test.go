@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"math"
 	"os"
 	"path/filepath"
@@ -89,7 +90,7 @@ func TestThemeSurfacesThemeAndClassicDefaults(t *testing.T) {
 	if wlr < 0xF5 || wlg < 0xF4 || wlb < 0xEF {
 		t.Fatalf("expected Warm Clay Light Classic canvas near #FAF9F5, got #%02X%02X%02X", wlr, wlg, wlb)
 	}
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 	a.prefs.Interface.Scheme = 0
 	tt.Frame()
 

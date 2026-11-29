@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/internal/windowchrome"
 	"kong/locales"
@@ -30,45 +31,14 @@ func metalHUDSupported() bool {
 	return metalHUDSupportedHook()
 }
 
-const (
-	// metalHUDLayoutStandard draws the full performance card aligned with the
-	// remote desktop debug HUD (backend, Hz, resolution, FPS, GPU, CPU,
-	// frame interval, frame count, and slow/dropped count).
-	metalHUDLayoutStandard = "standard"
-	// metalHUDLayoutFPS draws a compact single-row FPS readout.
-	metalHUDLayoutFPS = "fps"
-
-	metalHUDScaleMinPercent         = 10
-	metalHUDScaleMaxPercent         = 100
-	metalHUDDefaultFPSScalePercent  = 10
-	metalHUDDefaultFullScalePercent = 24
-)
-
-// normalizeMetalHUDLayout maps a stored layout onto a supported value.
-func normalizeMetalHUDLayout(layout string) string {
-	if strings.ToLower(strings.TrimSpace(layout)) == metalHUDLayoutFPS {
-		return metalHUDLayoutFPS
-	}
-	return metalHUDLayoutStandard
-}
-
-// normalizeMetalHUDScale keeps an explicit persisted size inside bounds for
-// backwards compatibility with older preference files.
-func normalizeMetalHUDScale(percent int) int {
-	if percent == 0 {
-		return 0
-	}
-	return min(max(percent, metalHUDScaleMinPercent), metalHUDScaleMaxPercent)
-}
-
 func metalHUDScalePercent(layout string, configured int) int {
-	if configured >= metalHUDScaleMinPercent && configured <= metalHUDScaleMaxPercent {
+	if configured >= prefs.MetalHUDScaleMinPercent && configured <= prefs.MetalHUDScaleMaxPercent {
 		return configured
 	}
-	if normalizeMetalHUDLayout(layout) == metalHUDLayoutFPS {
-		return metalHUDDefaultFPSScalePercent
+	if prefs.NormalizeMetalHUDLayout(layout) == prefs.MetalHUDLayoutFPS {
+		return prefs.MetalHUDDefaultFPSScalePercent
 	}
-	return metalHUDDefaultFullScalePercent
+	return prefs.MetalHUDDefaultFullScalePercent
 }
 
 func metalHUDScaleValue(layout string, configured int) float64 {
@@ -76,14 +46,14 @@ func metalHUDScaleValue(layout string, configured int) float64 {
 }
 
 func metalHUDElements(layout string) string {
-	if normalizeMetalHUDLayout(layout) == metalHUDLayoutFPS {
+	if prefs.NormalizeMetalHUDLayout(layout) == prefs.MetalHUDLayoutFPS {
 		return "fps"
 	}
 	return "fps,gputime,frameinterval,frameintervalgraph"
 }
 
 func metalHUDLayoutSegment(layout string) int {
-	if normalizeMetalHUDLayout(layout) == metalHUDLayoutFPS {
+	if prefs.NormalizeMetalHUDLayout(layout) == prefs.MetalHUDLayoutFPS {
 		return 0
 	}
 	return 1
@@ -91,9 +61,9 @@ func metalHUDLayoutSegment(layout string) int {
 
 func metalHUDLayoutFromSegment(index int) string {
 	if index == 0 {
-		return metalHUDLayoutFPS
+		return prefs.MetalHUDLayoutFPS
 	}
-	return metalHUDLayoutStandard
+	return prefs.MetalHUDLayoutStandard
 }
 
 // metalHUDActiveInProcess reports whether an externally injected system
@@ -116,7 +86,7 @@ func (a *app) metalHUDWanted() bool {
 // Because Kong draws the overlay itself, layout switches take effect
 // immediately without restarting.
 func (a *app) resolveMetalHUDMainState() (bool, string, float64) {
-	layout := normalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
+	layout := prefs.NormalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
 	a.prefs.Developer.MetalHUDLayout = layout
 	if !a.metalHUDMainWindowWanted() {
 		a.metalPerf.metalHUDMainEnabled = false
@@ -246,7 +216,7 @@ func (a *app) renderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff flo
 		return
 	}
 	rawPM := c.PerfMetrics()
-	layout := normalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
+	layout := prefs.NormalizeMetalHUDLayout(a.prefs.Developer.MetalHUDLayout)
 	now := c.Now()
 	const hudSampleInterval = 200 * time.Millisecond
 	if a.metalPerf.metalHUDSampledAt.IsZero() ||
@@ -283,7 +253,7 @@ func (a *app) renderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff flo
 		fpsCol = amber
 	}
 
-	if layout == metalHUDLayoutFPS {
+	if layout == prefs.MetalHUDLayoutFPS {
 		ui.Column(c.Key("metal-debug-hud")).Absolute().Top(topOff).Right(10).MinWidth(116).
 			Padding(6, 10).Radius(9).IgnoreInput(true).
 			Background(ui.RGBA(0, 0, 0, 0.82)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).

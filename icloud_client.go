@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -477,7 +478,7 @@ func normalizeCloudEndpoints(endpoints []string) []string {
 }
 
 func (a *app) effectiveRelayURL() string {
-	if a.prefs.Network.RelaySource == relaySourceCustom {
+	if a.prefs.Network.RelaySource == prefs.RelaySourceCustom {
 		return strings.TrimSpace(a.prefs.Network.RelayURL)
 	}
 	return ""

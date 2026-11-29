@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,8 +49,8 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 		{"fr", ""},
 	}
 	for _, tc := range cases {
-		if got := normalizeLanguagePreference(tc.in); got != tc.want {
-			t.Fatalf("normalizeLanguagePreference(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := prefs.NormalizeLanguagePreference(tc.in); got != tc.want {
+			t.Fatalf("prefs.NormalizeLanguagePreference(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 
@@ -242,7 +243,7 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 		t.Fatal("expected Chinese shortcut title '切换侧栏' in Shortcuts settings")
 	}
 
-	matches := a.prefs.Shortcuts.sortedIn("切换侧栏", "zh-Hans")
+	matches := shortcutSortedIn(a.prefs.Shortcuts, "切换侧栏", "zh-Hans")
 	found := false
 	for _, action := range matches {
 		if action.ID == "client.sidebar.toggle" {
@@ -329,8 +330,8 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 
 func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a := newApp()
-	a.prefs.Shortcuts.set("client.settings", "cmd+shift+k")
-	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+shift+k")
+	a.prefs.Shortcuts.Set("client.settings", "cmd+shift+k")
+	a.prefs.Shortcuts.Set("client.sidebar.toggle", "cmd+shift+k")
 	a.subsystems.shortcuts.query = "cmd+shift+k"
 
 	a.settings.navigate(settingsCategoryIndex("general"))
@@ -347,7 +348,7 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	}
 
 	// Cross-locale search from English UI must also match Chinese action title.
-	matches := a.prefs.Shortcuts.sortedIn("切换侧栏", "en")
+	matches := shortcutSortedIn(a.prefs.Shortcuts, "切换侧栏", "en")
 	found := false
 	for _, m := range matches {
 		if m.ID == "client.sidebar.toggle" {

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
@@ -67,7 +68,7 @@ const (
 // app stores persistent model state only. UI elements are scoped to each build.
 type app struct {
 	paneStyle           int
-	prefs               Preferences
+	prefs               prefs.Preferences
 	persistSettings     bool
 	settingsError       string
 	settingsErrKind     settingsErrKind
@@ -110,7 +111,7 @@ func newApp() *app {
 	a := &app{
 		material:     1,
 		paneStyle:    1,
-		prefs:        defaultPreferences(),
+		prefs:        prefs.Default(),
 		section:      sectionWorkspace,
 		layout:       newWorkspaceLayout(),
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
@@ -210,7 +211,7 @@ func (a *app) tx(c *ui.Context) locales.Messages {
 }
 
 func (a *app) setLanguage(tag string) {
-	tag = normalizeLanguagePreference(tag)
+	tag = prefs.NormalizeLanguagePreference(tag)
 	a.prefs.Interface.Language = tag
 	a.preferencesChanged()
 	if a.winLifecycle.runtimeReady && !isGoTestProcess() {

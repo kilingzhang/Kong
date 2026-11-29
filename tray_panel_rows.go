@@ -118,7 +118,7 @@ func (a *app) bindTrayPanelShortcuts(c *ui.Context, tx locales.Messages, acts tr
 	}
 	c.OnShortcut(0, ui.KeyEnter, activateSelected)
 	c.OnShortcut(0, ui.KeySpace, activateSelected)
-	if mods, key, ok := parseShortcut(a.prefs.Shortcuts.key("client.screensaver")); ok {
+	if mods, key, ok := parseShortcut(shortcutKey(a.prefs.Shortcuts, "client.screensaver")); ok {
 		c.OnShortcut(mods, key, func() { toggleScreensaverItem(c.Services()) })
 	}
 	c.OnShortcut(ui.Super, ui.KeyComma, func() { openSettings(c.Services()) })
@@ -136,12 +136,12 @@ func (a *app) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []tr
 	if a.subsystems.screensaver.open {
 		screensaverLabel = tx.TrayExitScreensaver()
 	}
-	screensaverShortcut := shortcutDisplay(a.prefs.Shortcuts.key("client.screensaver"))
+	screensaverShortcut := shortcutDisplay(shortcutKey(a.prefs.Shortcuts, "client.screensaver"))
 	updateLabel := tx.MenuCheckUpdates()
 	if a.subsystems.updater.phase == updatePhaseReady {
 		updateLabel = tx.MenuRestartToUpdate()
 	}
-	updateShortcut := shortcutDisplay(a.prefs.Shortcuts.key("client.update.check"))
+	updateShortcut := shortcutDisplay(shortcutKey(a.prefs.Shortcuts, "client.update.check"))
 	fullSpecs := []trayMenuItemSpec{
 		{
 			key:          "tray-panel-server",

@@ -74,7 +74,7 @@ func (a *app) applyCodexBinaryState(st agentproto.ProviderBinaryState) {
 		a.agent.binCodex.binaryCustomPathDraft = st.Config.CustomBinaryPath
 	}
 
-	// Mirror synced config into Preferences when modified asynchronously or by another client.
+	// Mirror synced config into prefs.Preferences when modified asynchronously or by another client.
 	if st.Config.Mode != "" &&
 		(a.prefs.Integrations.AgentMode != st.Config.Mode ||
 			a.prefs.Integrations.CodexBinaryPath != st.Config.CustomBinaryPath ||
@@ -401,7 +401,7 @@ func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []kit.SelectOption {
 }
 
 func (a *app) cliRuntimeUpdatePreferencesChanged() {
-	a.prefs.Integrations.normalize()
+	a.prefs.Integrations.Normalize()
 	a.preferencesChanged()
 	a.syncLocalIntegrationsNodeConfig()
 
@@ -473,7 +473,7 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 		return
 	}
 	if sid == localServerID {
-		a.prefs.Integrations.normalize()
+		a.prefs.Integrations.Normalize()
 		if a.prefs.Integrations.RuntimeUpdatePolicy == agentproto.BinaryUpdatePolicyManual {
 			return
 		}

@@ -237,14 +237,14 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 	moveDownIc := kit.RDChevronDownIcon
 	settleIc := agentSettleCheckIcon
 	if sess.SettledAt != nil {
-		settleIc = agentResetIcon
+		settleIc = kit.AgentResetIcon
 	}
 	filterIc := agentListFilterIcon
 	copyMenuIc := kit.CopyIcon
 	renameIc := kit.WSEditIcon
 	regenIc := agentSparkIcon
 	forkIc := agentForkIcon
-	archiveIc := agentArchiveIcon
+	archiveIc := kit.AgentArchiveIcon
 	sessionMenuItems := []phoneActionSheetItem{{
 		label: pinLbl,
 		icon:  &pinMenuIc,
@@ -585,7 +585,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	} else {
 		reopen.Opacity(0)
 	}
-	reopen.Children(func() { agentResetIcon.StandardView(c, sideTones.Section) })
+	reopen.Children(func() { kit.AgentResetIcon.StandardView(c, sideTones.Section) })
 	reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
 }
 

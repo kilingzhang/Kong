@@ -48,14 +48,14 @@ func (a *app) maybeApplyUpdateWhenIdle() {
 }
 
 func (a *app) updatePreferencesChanged() {
-	a.prefs.Updates.normalize()
+	a.prefs.Updates.Normalize()
 	a.preferencesChanged()
 	a.rescheduleAutoUpdateTimer()
 	a.refreshUpdaterChrome()
 }
 
 func (a *app) updateChannelChanged() {
-	a.prefs.Updates.normalize()
+	a.prefs.Updates.Normalize()
 	a.prefs.Updates.SkippedVersion = ""
 	a.updateBackend().SetPrereleases(a.prefs.Updates.Channel == "beta")
 	if a.subsystems.updater.phase == updatePhaseAvailable || a.subsystems.updater.phase == updatePhaseUpToDate || a.subsystems.updater.phase == updatePhaseError {
@@ -301,7 +301,7 @@ func updateChannelOptions(tx locales.Messages) []kit.SelectOption {
 
 func (a *app) updatesSubpageSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
-	settingsHeading(c, p, tx.UpdatesHeading(), true)
+	kit.SettingsHeading(c, p, tx.UpdatesHeading(), true)
 	a.renderUpdatesSettingsCard(c, p, card, true)
 }
 
@@ -353,8 +353,8 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Co
 	tx := a.tx(c)
 	u := &a.prefs.Updates
 	commitUpdates := a.updatePreferencesChanged
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				switch a.subsystems.updater.phase {
 				case updatePhaseChecking:
@@ -402,7 +402,7 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Co
 				notesVer = a.subsystems.updater.stagedVersion
 			}
 			_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			kit.ApplyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
 				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
 				ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
@@ -413,14 +413,14 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Co
 			})
 		}
 		if includeAutomation {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
 				kit.SettingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
 					MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 			})
 		}
-		settingsRule(c, p)
-		settingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
 			kit.SettingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
 				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(a.updateChannelChanged)
 		})

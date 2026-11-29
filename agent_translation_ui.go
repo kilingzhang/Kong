@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
@@ -39,16 +40,16 @@ func translationEngineDisplayLabel(engine string) string {
 
 func translationReadingModeLabel(tx locales.Messages, mode string) string {
 	switch mode {
-	case translationModeChinese:
+	case prefs.TranslationModeChinese:
 		return tx.ExtTransModeChinese()
-	case translationModeEnglish:
+	case prefs.TranslationModeEnglish:
 		return tx.ExtTransModeEnglish()
 	default:
 		return tx.ExtTransModeBilingual()
 	}
 }
 
-func (a *app) ensureTranslationSettingsDrafts(target string, prefs *Preferences) {
+func (a *app) ensureTranslationSettingsDrafts(target string, prefs *prefs.Preferences) {
 	if prefs == nil {
 		prefs = &a.prefs
 	}
@@ -118,13 +119,13 @@ func (a *app) ensureTranslationSettingsDrafts(target string, prefs *Preferences)
 func (a *app) renderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	tp := &prefs.Translation
+	prefDoc := &a.prefs
+	tp := &prefDoc.Translation
 	isLocal := target == localServerID
 	commitTrans := func() {
 		a.preferencesChanged()
 	}
-	a.ensureTranslationSettingsDrafts(target, prefs)
+	a.ensureTranslationSettingsDrafts(target, prefDoc)
 
 	a.subsystems.translation.mu.Lock()
 	modelsLen := len(a.subsystems.translation.testProbe.models)
@@ -134,7 +135,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
-				settingsTagBadge(c, p, tx.ExtTransBuiltinBadge())
+				kit.SettingsTagBadge(c, p, tx.ExtTransBuiltinBadge())
 			})
 			ui.Text(c, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 		})
@@ -143,7 +144,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 			sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 			sw.OnChange(func() {
 				tp.Enabled = enabledVal
-				tp.normalize()
+				tp.Normalize()
 				commitTrans()
 				if isLocal && enabledVal && modelsLen == 0 && a.winLifecycle.runtimeReady {
 					a.refreshTranslationModelsAsync()
@@ -178,11 +179,11 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, _ 
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	tp := &prefs.Translation
+	prefDoc := &a.prefs
+	tp := &prefDoc.Translation
 	nc, _ := a.nodeConfigFor(target)
 	nodeTrans := nc.Translation
-	a.ensureTranslationSettingsDrafts(target, prefs)
+	a.ensureTranslationSettingsDrafts(target, prefDoc)
 
 	a.subsystems.translation.mu.Lock()
 	st := translationSettingsCardState{
@@ -217,7 +218,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, _ 
 			sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 			sw.OnChange(func() {
 				tp.Enabled = enabledVal
-				tp.normalize()
+				tp.Normalize()
 				a.preferencesChanged()
 				if enabledVal && len(st.models) == 0 && a.winLifecycle.runtimeReady && st.nodeOnline {
 					a.refreshTranslationModelsAsync()
@@ -397,8 +398,8 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	tp := &prefs.Translation
+	prefDoc := &a.prefs
+	tp := &prefDoc.Translation
 	commitTrans := func() {
 		a.preferencesChanged()
 	}
@@ -430,13 +431,13 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette
 			})
 			modeSel := tp.ReadingMode
 			sel := kit.SettingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
-				{Value: translationModeBilingual, Label: tx.ExtTransModeBilingual()},
-				{Value: translationModeChinese, Label: tx.ExtTransModeChinese()},
-				{Value: translationModeEnglish, Label: tx.ExtTransModeEnglish()},
+				{Value: prefs.TranslationModeBilingual, Label: tx.ExtTransModeBilingual()},
+				{Value: prefs.TranslationModeChinese, Label: tx.ExtTransModeChinese()},
+				{Value: prefs.TranslationModeEnglish, Label: tx.ExtTransModeEnglish()},
 			})
 			sel.OnChange(func() {
 				tp.ReadingMode = modeSel
-				tp.normalize()
+				tp.Normalize()
 				commitTrans()
 				a.invalidateAllWindows()
 			})
@@ -573,7 +574,7 @@ func (a *app) clearTranslationCacheAsync() {
 	}()
 }
 
-func translationAgentActiveInPrefs(tp *TranslationPluginPreferences, engineID string) bool {
+func translationAgentActiveInPrefs(tp *prefs.TranslationPluginPreferences, engineID string) bool {
 	if tp == nil {
 		return true
 	}
@@ -586,7 +587,7 @@ func translationAgentActiveInPrefs(tp *TranslationPluginPreferences, engineID st
 	return active
 }
 
-func translationAgentsSummaryLabel(tx locales.Messages, tp *TranslationPluginPreferences) (string, int) {
+func translationAgentsSummaryLabel(tx locales.Messages, tp *prefs.TranslationPluginPreferences) (string, int) {
 	enabledNames := make([]string, 0, len(translationAgentEngines))
 	for _, eng := range translationAgentEngines {
 		if translationAgentActiveInPrefs(tp, eng) {
@@ -606,7 +607,7 @@ func translationAgentsSummaryLabel(tx locales.Messages, tp *TranslationPluginPre
 	}
 }
 
-func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, target string, tp *TranslationPluginPreferences) {
+func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, target string, tp *prefs.TranslationPluginPreferences) {
 	_, _, _, _, selectedColor, _, segmentColor, popupColor := kit.SettingsSurfacesFor(t)
 	summary, enabledCount := translationAgentsSummaryLabel(tx, tp)
 

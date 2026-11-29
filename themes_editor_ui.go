@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -38,7 +39,7 @@ func (a *app) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Col
 	if showDark {
 		modeIdx = 1
 	}
-	settingsHeadingRow(c, p, tx.AppearanceThemeHeading(), func() {
+	kit.SettingsHeadingRow(c, p, tx.AppearanceThemeHeading(), func() {
 		ui.Box(c).Grow(1)
 		a.segmented(c.Key("themes-strip-mode"), &modeIdx, tx.SchemeLight(), tx.SchemeDark()).
 			Label(tx.AppearanceThemeHeading()).
@@ -55,7 +56,7 @@ func (a *app) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Col
 	if showDark {
 		appearance = "dark"
 	}
-	settingsBleedCard(c, card, func() {
+	kit.SettingsBleedCard(c, card, func() {
 		ui.ScrollHorizontal(c.Key("themes-"+appearance)).FillWidth().Height(120).ScrollbarAxes(false, false).Children(func() {
 			ui.Row(c).Gap(10).Padding(10, 16, 10, 16).Children(func() {
 				for _, theme := range a.sortedThemesForAppearance(showDark) {
@@ -85,8 +86,8 @@ func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card 
 		a.openThemeEditor(th)
 		a.subsystems.themes.defaultName = true
 	}
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.AppearanceCustomThemesTitle(), tx.AppearanceCustomThemesDesc(), func() {
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, tx.AppearanceCustomThemesTitle(), tx.AppearanceCustomThemesDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				kit.SettingsButton(c, "new-light", p, tx.ThemesNewLight()).OnClick(func() { openNewTheme(false) })
 				kit.SettingsButton(c, "new-dark", p, tx.ThemesNewDark()).OnClick(func() { openNewTheme(true) })
@@ -96,7 +97,7 @@ func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card 
 	})
 }
 
-func (a *app) themeTile(c *ui.Context, th AppTheme, p kit.Palette) {
+func (a *app) themeTile(c *ui.Context, th prefs.AppTheme, p kit.Palette) {
 	t := c.Theme()
 	tx := a.tx(c)
 	selected := selectedThemeID(a.prefs.Themes, th.Appearance == "dark") == th.ID
@@ -138,7 +139,7 @@ func (a *app) themeTile(c *ui.Context, th AppTheme, p kit.Palette) {
 				label: tx.ThemesDuplicate(),
 				icon:  &dupIc,
 				run: func() {
-					copy := cloneTheme(thCopy)
+					copy := prefs.CloneTheme(thCopy)
 					copy.ID = ""
 					copy.Name = tx.ThemesCopySuffix(copy.Name)
 					a.openThemeEditor(copy)
@@ -184,7 +185,7 @@ func (a *app) importThemeFile() {
 		a.themeError(err)
 		return
 	}
-	var t AppTheme
+	var t prefs.AppTheme
 	if strings.EqualFold(filepath.Ext(paths[0]), ".itermcolors") {
 		if strings.HasPrefix(string(data), "bplist") {
 			if runtime.GOOS != "darwin" {
@@ -218,7 +219,7 @@ func (a *app) themeError(err error) {
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: a.winLifecycle.settingsWin, Type: mygo.MessageError, Title: m.ThemesWindowTitle(), Message: m.ErrImportTheme(err.Error()), Buttons: []string{m.DialogOK()}})
 }
 
-func themeSourceFields(s *ThemeSource) []*string {
+func themeSourceFields(s *prefs.ThemeSource) []*string {
 	fields := []*string{&s.Background, &s.Foreground, &s.Cursor, &s.CursorText, &s.SelectionBackground, &s.SelectionForeground}
 	for i := range s.ANSI {
 		fields = append(fields, &s.ANSI[i])
@@ -236,7 +237,7 @@ func (s *themeState) syncColors() {
 	}
 }
 
-func (a *app) openThemeEditor(t AppTheme) {
+func (a *app) openThemeEditor(t prefs.AppTheme) {
 	if a.subsystems.themes.inWindowOpen {
 		a.invalidateAllWindows()
 		return
@@ -245,8 +246,8 @@ func (a *app) openThemeEditor(t AppTheme) {
 		a.subsystems.themes.editor.Focus()
 		return
 	}
-	a.subsystems.themes.draft = cloneTheme(t)
-	a.subsystems.themes.original = cloneTheme(t)
+	a.subsystems.themes.draft = prefs.CloneTheme(t)
+	a.subsystems.themes.original = prefs.CloneTheme(t)
 	a.subsystems.themes.defaultName = false
 	a.subsystems.themes.preview = false
 	a.subsystems.themes.showPalette = false
@@ -370,7 +371,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, i
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
 		ui.Scroll(c.Key("theme-editor-scroll")).Grow(1).MinHeight(0).Clip().Children(func() {
 			ui.Column(c).Padding(18, 24, 24, 24).Gap(0).Children(func() {
-				settingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
+				kit.SettingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tx.ThemeEditorPreview()).FontSize(12.5).TextColor(p.Text)
 						kit.SettingsSwitch(c.Key("theme-preview"), &s.preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
@@ -381,7 +382,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, i
 						})
 					})
 				}, true)
-				settingsCard(c, card, func() {
+				kit.SettingsCard(c, card, func() {
 					ui.Column(c).Padding(14, 0).Gap(14).Children(func() {
 						ui.Column(c).Gap(8).Children(func() {
 							ui.Text(c, tx.ThemeEditorTerminal()).FontSize(12).FontWeight(500).TextColor(p.Muted)
@@ -406,21 +407,21 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, i
 						}
 					})
 				})
-				settingsHeading(c, p, tx.ThemeEditorExtendedPalette())
-				settingsCard(c, card, func() {
-					settingsRow(c, p, tx.ThemeEditorAutoRegenerate(), tx.ThemeEditorAutoRegenerateDesc(), func() {
+				kit.SettingsHeading(c, p, tx.ThemeEditorExtendedPalette())
+				kit.SettingsCard(c, card, func() {
+					kit.SettingsRow(c, p, tx.ThemeEditorAutoRegenerate(), tx.ThemeEditorAutoRegenerateDesc(), func() {
 						kit.SettingsSwitch(c.Key("theme-auto-regen"), &s.draft.Source.PaletteGenerate).Label(tx.ThemeEditorAutoRegenerate()).OnChange(func() {
 							if s.draft.Source.PaletteGenerate {
 								regenerateThemePalette(&s.draft)
 							}
 						})
 					})
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					reverse := !s.draft.Source.PaletteHarmonious
-					settingsRow(c, p, tx.ThemeEditorReversePalette(), tx.ThemeEditorReversePaletteDesc(), func() {
+					kit.SettingsRow(c, p, tx.ThemeEditorReversePalette(), tx.ThemeEditorReversePaletteDesc(), func() {
 						kit.SettingsSwitchKeyed(c.Key("theme-reverse-palette"), &reverse).Label(tx.ThemeEditorReversePalette()).OnChange(func() { s.draft.Source.PaletteHarmonious = !reverse; regenerateThemePalette(&s.draft) })
 					})
-					settingsRule(c, p)
+					kit.SettingsRule(c, p)
 					ui.Column(c).Padding(10, 0).Gap(10).Children(func() {
 						ui.Row(c).Justify(ui.Start).Children(func() {
 							kit.SettingsButton(c, "theme-show-palette", p, tx.ThemeEditorShowPalette()).OnClick(func() { s.showPalette = !s.showPalette })
@@ -435,19 +436,19 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, i
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
 		ui.Row(c).MinHeight(54).Shrink(0).Padding(6, 20).Gap(8).Wrap().AlignItems(ui.Center).Background(sidebarBg).Children(func() {
 			kit.SettingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() {
-				s.draft = cloneTheme(s.original)
+				s.draft = prefs.CloneTheme(s.original)
 				s.syncColors()
 				a.refreshMain()
 			})
 			ui.Box(c).Grow(1)
 			kit.SettingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(a.closeThemeEditor)
 			kit.SettingsPrimaryButton(c, "theme-save-apply", p, tx.ThemeEditorSaveApply()).MinHeight(btnMinH).Disabled(!s.validDraft()).OnClick(func() {
-				saved := cloneTheme(s.draft)
+				saved := prefs.CloneTheme(s.draft)
 				saved.Name = strings.TrimSpace(saved.Name)
 				if saved.ID == "" || !isCustomTheme(saved) {
 					saved.ID = newThemeID()
 				}
-				index := slices.IndexFunc(a.prefs.Themes.Custom, func(t AppTheme) bool { return t.ID == saved.ID })
+				index := slices.IndexFunc(a.prefs.Themes.Custom, func(t prefs.AppTheme) bool { return t.ID == saved.ID })
 				if index < 0 {
 					a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, saved)
 				} else {
@@ -494,7 +495,7 @@ func (a *app) themeColorChanged(index int) {
 		regenerateThemePalette(&s.draft)
 	} else if index >= 6 && len(s.draft.Palette) == 256 {
 		c := ui.Hex(hex)
-		s.draft.Palette[index-6] = ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
+		s.draft.Palette[index-6] = prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
 	}
 	if s.preview {
 		a.refreshMain()
@@ -506,11 +507,11 @@ func (a *app) themeColorChanged(index int) {
 
 // regenerateThemePalette interpolates the edited ANSI colors into the 256-color
 // palette. Bundled palettes are preserved exactly until a source color is edited.
-func regenerateThemePalette(t *AppTheme) {
-	palette := make([]ThemeColor, 256)
-	color := func(hex string) ThemeColor {
+func regenerateThemePalette(t *prefs.AppTheme) {
+	palette := make([]prefs.ThemeColor, 256)
+	color := func(hex string) prefs.ThemeColor {
 		c := ui.Hex(hex)
-		return ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
+		return prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
 	}
 	for i, hex := range t.Source.ANSI {
 		palette[i] = color(hex)
@@ -549,7 +550,7 @@ func regenerateThemePalette(t *AppTheme) {
 	t.Palette = palette
 }
 
-func themePaletteGrid(c *ui.Context, t *AppTheme, p kit.Palette) {
+func themePaletteGrid(c *ui.Context, t *prefs.AppTheme, p kit.Palette) {
 	if len(t.Palette) != 256 {
 		regenerateThemePalette(t)
 	}
@@ -659,7 +660,7 @@ var themeDerivedTokens = []struct {
 
 // rebuildThemeDerivedColors synchronizes custom theme data using Kong's sRGB
 // mixing rules. It does not reproduce the reference app's palette-generation algorithm.
-func rebuildThemeDerivedColors(t *AppTheme) {
+func rebuildThemeDerivedColors(t *prefs.AppTheme) {
 	bg, fg, accent := ui.Hex(t.Source.Background), ui.Hex(t.Source.Foreground), ui.Hex(t.Source.Cursor)
 	colors := map[string]ui.Color{
 		"canvas": bg, "terminalBackground": bg, "surfaceSubtle": bg.Mix(fg, .02), "surfaceRaised": bg.Mix(fg, .05), "surface": bg.Mix(fg, .025),
@@ -690,13 +691,13 @@ func rebuildThemeDerivedColors(t *AppTheme) {
 	for i, hex := range t.Source.ANSI {
 		colors["terminalAnsi"+strconv.Itoa(i)] = ui.Hex(hex)
 	}
-	t.Semantic = make(map[string]ThemeColor, len(themeDerivedTokens))
+	t.Semantic = make(map[string]prefs.ThemeColor, len(themeDerivedTokens))
 	t.CSSVariables = make(map[string]string, len(themeDerivedTokens))
 	t.DisplayP3Variables = make(map[string]string, len(themeDerivedTokens))
 	for _, token := range themeDerivedTokens {
 		c := colors[token.semantic]
 		alpha := float64(c.A) / 255
-		t.Semantic[token.semantic] = ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: alpha}
+		t.Semantic[token.semantic] = prefs.ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: alpha}
 		rgb := fmt.Sprintf("%d %d %d", c.R, c.G, c.B)
 		if c.A < 255 {
 			t.CSSVariables[token.css] = fmt.Sprintf("rgb(%s / %.6f)", rgb, alpha)

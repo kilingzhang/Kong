@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
@@ -58,7 +59,7 @@ func (a *app) registerShortcuts(c *ui.Context) {
 					recID := s.recording
 					combo := strings.Join(parts, "+")
 					a.setShortcutRecording("")
-					a.prefs.Shortcuts.set(recID, combo)
+					a.prefs.Shortcuts.Set(recID, combo)
 					a.preferencesChanged()
 					a.syncShortcutMenu()
 				})
@@ -81,7 +82,7 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 	tx := a.tx(c)
 	btn := kit.SettingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), kit.SettingsIcon).
 		Tooltip(tx.ShortcutsConfigButton())
-	resetIc := agentResetIcon
+	resetIc := kit.AgentResetIcon
 	items := []phoneActionSheetItem{
 		{
 			label:       tx.ShortcutsResetRecorded(),
@@ -138,14 +139,14 @@ func (a *app) shortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		if runtime.GOOS != "darwin" {
 			intro = tx.ShortcutsIntroCtrl()
 		}
-		settingsFootnote(c, p, intro)
-		actions := a.prefs.Shortcuts.sortedIn(s.query, locale)
+		kit.SettingsFootnote(c, p, intro)
+		actions := shortcutSortedIn(a.prefs.Shortcuts, s.query, locale)
 		actions = slices.DeleteFunc(actions, func(action shortcutAction) bool {
 			return !shortcutSupported(action.ID) || action.RequiredArguments
 		})
 		if len(actions) == 0 {
-			settingsCardGap(c)
-			settingsCard(c, card, func() {
+			kit.SettingsCardGap(c)
+			kit.SettingsCard(c, card, func() {
 				ui.Row(c).Padding(24, 0).Center().Children(func() {
 					ui.Text(c, tx.ShortcutsNoMatches()).FontSize(13).TextColor(p.Muted)
 				})
@@ -158,22 +159,22 @@ func (a *app) shortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			}
 			rows := actions[start:end]
 			ui.Column(c.Key("group-" + rows[0].ID)).Gap(0).Children(func() {
-				settingsHeading(c, p, shortcutCategoryTitle(tx, rows[0].Category))
-				settingsCard(c, card, func() {
+				kit.SettingsHeading(c, p, shortcutCategoryTitle(tx, rows[0].Category))
+				kit.SettingsCard(c, card, func() {
 					for i, action := range rows {
 						if i > 0 {
-							settingsRule(c, p)
+							kit.SettingsRule(c, p)
 						}
 						a.shortcutRow(c, p, trackColor, action)
 					}
 				})
 				if rows[0].Category == "Global" {
-					settingsFootnote(c, p, tx.ShortcutsGlobalUnavailable())
+					kit.SettingsFootnote(c, p, tx.ShortcutsGlobalUnavailable())
 				}
 			})
 			start = end
 		}
-		settingsFootnote(c, p, tx.ShortcutsFooterNote())
+		kit.SettingsFootnote(c, p, tx.ShortcutsFooterNote())
 	})
 }
 
@@ -185,7 +186,7 @@ func (a *app) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Color, act
 	actionTitle := shortcutActionTitle(locale, action)
 	s := &a.subsystems.shortcuts
 	services := c.Services()
-	key := a.prefs.Shortcuts.key(action.ID)
+	key := shortcutKey(a.prefs.Shortcuts, action.ID)
 	ui.Column(c.Key(action.ID)).Children(func() {
 		ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, actionTitle).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(0)
@@ -217,7 +218,7 @@ func (a *app) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Color, act
 						Disabled(key == "").OnClick(func() {
 						actID := action.ID
 						a.setShortcutRecording("")
-						a.prefs.Shortcuts.set(actID, "")
+						a.prefs.Shortcuts.Set(actID, "")
 						a.preferencesChanged()
 						a.syncShortcutMenu()
 					})
@@ -244,7 +245,7 @@ func (a *app) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Color, act
 				}
 			}
 		})
-		if winnerID := a.prefs.Shortcuts.winner(key); key != "" && winnerID != action.ID {
+		if winnerID := shortcutWinner(a.prefs.Shortcuts, key); key != "" && winnerID != action.ID {
 			winnerTitle := winnerID
 			if wa, ok := shortcutActionByID(winnerID); ok {
 				winnerTitle = shortcutActionTitle(locale, wa)
@@ -268,14 +269,14 @@ func (a *app) shortcutMenuAccelerator(id string) string {
 	if a.subsystems.shortcuts.recording != "" {
 		return ""
 	}
-	key := a.prefs.Shortcuts.key(id)
-	if a.prefs.Shortcuts.executableWinner(key) != id {
+	key := shortcutKey(a.prefs.Shortcuts, id)
+	if shortcutExecutableWinner(a.prefs.Shortcuts, key) != id {
 		return ""
 	}
 	if _, _, ok := parseShortcut(key); !ok {
 		return ""
 	}
-	parts := strings.Split(normalizeShortcut(key), "+")
+	parts := strings.Split(prefs.NormalizeShortcut(key), "+")
 	for i, p := range parts {
 		switch p {
 		case "cmd":
@@ -347,8 +348,8 @@ func (a *app) syncShortcutMenu() {
 		if a.subsystems.shortcuts.recording != "" {
 			key = ""
 		} else {
-			normalized := normalizeShortcut(strings.ReplaceAll(strings.ToLower(key), "cmdorctrl", "cmd"))
-			if winner := a.prefs.Shortcuts.executableWinner(normalized); winner != "" && a.prefs.Shortcuts.priority(winner) < 20000 {
+			normalized := prefs.NormalizeShortcut(strings.ReplaceAll(strings.ToLower(key), "cmdorctrl", "cmd"))
+			if winner := shortcutExecutableWinner(a.prefs.Shortcuts, normalized); winner != "" && shortcutPriority(a.prefs.Shortcuts, winner) < 20000 {
 				key = ""
 			}
 		}

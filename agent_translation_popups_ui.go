@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -50,7 +51,7 @@ func (a *app) userBubbleDisplayText(item *agentRenderItem) string {
 	if ov == nil {
 		return restoreAssistantCitationsInPrompt(item.Text)
 	}
-	if a != nil && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode == translationModeEnglish {
+	if a != nil && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish {
 		return restoreAssistantCitationsInPrompt(item.Text)
 	}
 	return restoreAssistantCitationsInPrompt(ov.OriginalText)
@@ -123,7 +124,7 @@ func (a *app) renderUserTranslationSubtext(c *ui.Context, tones agentTones, tx l
 		return
 	}
 	ov := a.itemTranslationOverlay(item)
-	if ov == nil || ov.OriginalText == "" || a.prefs.Translation.ReadingMode == translationModeEnglish {
+	if ov == nil || ov.OriginalText == "" || a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish {
 		return
 	}
 	sent := stripPromptReferencesForSubtext(item.Text)
@@ -145,10 +146,10 @@ func (a *app) assistantDisplayTextForRender(item *agentRenderItem) string {
 		return item.Text
 	}
 	mode := a.prefs.Translation.ReadingMode
-	if mode == translationModeChinese && (ov.Status == "ready" || ov.Status == "translating") && strings.TrimSpace(ov.Translated) != "" {
+	if mode == prefs.TranslationModeChinese && (ov.Status == "ready" || ov.Status == "translating") && strings.TrimSpace(ov.Translated) != "" {
 		return ov.Translated
 	}
-	if a.prefs.Translation.LearningEnabled && len(ov.Phrases) > 0 && mode != translationModeChinese {
+	if a.prefs.Translation.LearningEnabled && len(ov.Phrases) > 0 && mode != prefs.TranslationModeChinese {
 		cacheKey := agentItemKey(item)
 		a.subsystems.translation.mu.Lock()
 		if ent, ok := a.subsystems.translation.highlightCache[cacheKey]; ok &&
@@ -247,7 +248,7 @@ func (a *app) renderAssistantTranslationOverlay(c *ui.Context, args assistantTra
 	}
 
 	if ov.Status == "translating" {
-		if mode != translationModeEnglish {
+		if mode != prefs.TranslationModeEnglish {
 			ui.Row(c.Key("tr-loading-"+itemKey)).FillWidth().Padding(6, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion)
 				ui.Text(c, tx.ChatTransTranslating()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Grow(1).MinWidth(0)

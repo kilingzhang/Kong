@@ -139,7 +139,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	m := a.msg()
 
 	// 1. Focus sidebar search via custom shortcut even while collapsed.
-	a.prefs.Shortcuts.set("client.sidebar.filter.focus", "cmd+shift+f")
+	a.prefs.Shortcuts.Set("client.sidebar.filter.focus", "cmd+shift+f")
 	click(t, tt, m.HideSidebar())
 	tt.Frame()
 	if !a.collapsed {

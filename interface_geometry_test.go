@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/client/prefs"
 	"math"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 func TestSettingsReferenceChromeGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Themes = defaultThemePreferences()
+	a.prefs.Themes = prefs.DefaultThemePreferences()
 	a.settings.navigate(settingsCategoryIndex("appearance"))
 	tt := ui.NewTester(a.settingsView, 893, 572)
 	back, ok := tt.Find("Back")

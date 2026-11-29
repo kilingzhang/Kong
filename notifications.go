@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/notices"
 	"kong/locales"
 	"runtime"
@@ -14,87 +15,6 @@ import (
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
-
-type statusNotificationPreferences struct {
-	Enabled   bool   `json:"enabled"`
-	Tabs      bool   `json:"tabs"`
-	System    bool   `json:"system"`
-	Dock      bool   `json:"dock"`
-	Sound     bool   `json:"sound"`
-	SoundName string `json:"soundName"`
-}
-
-//archlint:allow ARCH-STATE flat user preferences.json persistence schema
-type notificationPreferences struct {
-	Position          int                           `json:"position"`
-	Tabs              bool                          `json:"tabs"`
-	System            bool                          `json:"system"`
-	Dock              bool                          `json:"dock"`
-	Sounds            bool                          `json:"sounds"`
-	Terminal          bool                          `json:"terminal"`
-	TailscaleSignIn   bool                          `json:"tailscaleSignIn"`
-	TailscaleApproval bool                          `json:"tailscaleApproval"`
-	TailscaleFailures bool                          `json:"tailscaleFailures"`
-	Volume            float64                       `json:"volume"`
-	Working           statusNotificationPreferences `json:"working"`
-	Blocked           statusNotificationPreferences `json:"blocked"`
-	Error             statusNotificationPreferences `json:"error"`
-	Done              statusNotificationPreferences `json:"done"`
-}
-
-func defaultNotificationPreferences() notificationPreferences {
-	active := statusNotificationPreferences{true, true, true, true, true, "Attention"}
-	p := notificationPreferences{
-		Position:          5,
-		Tabs:              true,
-		System:            true,
-		Dock:              true,
-		Sounds:            false,
-		Terminal:          false,
-		TailscaleSignIn:   true,
-		TailscaleApproval: true,
-		TailscaleFailures: true,
-		Volume:            .6,
-		Blocked:           active,
-		Error:             active,
-		Done:              active,
-	}
-	p.Working = statusNotificationPreferences{Enabled: true, Tabs: true, SoundName: "Loading"}
-	p.Error.SoundName = "Error"
-	p.Done.SoundName = "Success"
-	return p
-}
-
-func notificationStatusAlias(name string) string {
-	switch name {
-	case "warning":
-		return "blocked"
-	case "danger":
-		return "error"
-	case "success":
-		return "done"
-	default:
-		return name
-	}
-}
-
-func (p *notificationPreferences) status(name string) *statusNotificationPreferences {
-	switch notificationStatusAlias(name) {
-	case "working":
-		return &p.Working
-	case "blocked":
-		return &p.Blocked
-	case "error":
-		return &p.Error
-	case "done":
-		return &p.Done
-	}
-	return nil
-}
-
-func (p notificationPreferences) soundEnabled(s *statusNotificationPreferences) bool {
-	return s != nil && s.Enabled && p.Sounds && s.Sound
-}
 
 func notificationSoundOptions(tx locales.Messages) []kit.SelectOption {
 	return []kit.SelectOption{
@@ -120,7 +40,7 @@ func notificationSoundLabel(tx locales.Messages, name string) string {
 	return name
 }
 
-func notificationStatusSummary(tx locales.Messages, n notificationPreferences, s *statusNotificationPreferences) []string {
+func notificationStatusSummary(tx locales.Messages, n prefs.NotificationPreferences, s *prefs.StatusNotificationPreferences) []string {
 	if s == nil || !s.Enabled {
 		return nil
 	}
@@ -134,7 +54,7 @@ func notificationStatusSummary(tx locales.Messages, n notificationPreferences, s
 	if runtime.GOOS == "darwin" && n.Dock && s.Dock {
 		summary = append(summary, tx.NotifSummaryDockBadge())
 	}
-	if runtime.GOOS == "darwin" && n.soundEnabled(s) {
+	if runtime.GOOS == "darwin" && n.SoundEnabled(s) {
 		summary = append(summary, tx.NotifSummarySound(notificationSoundLabel(tx, s.SoundName)))
 	}
 	return summary
@@ -319,7 +239,7 @@ func notificationPermissionMissing(state string) bool {
 	return state == "denied" || state == "not-determined"
 }
 
-func (a *app) previewNotificationSoundWith(c *ui.Context, n *notificationPreferences, name string) {
+func (a *app) previewNotificationSoundWith(c *ui.Context, n *prefs.NotificationPreferences, name string) {
 	if n == nil {
 		n = &a.prefs.Notifications
 	}
@@ -335,22 +255,11 @@ func (a *app) previewNotificationSoundWith(c *ui.Context, n *notificationPrefere
 	}
 }
 
-func (p *notificationPreferences) activityPolicy(e ActivityEvent) (s *statusNotificationPreferences, inAppOnly bool) {
-	switch e.Status {
-	case "progress", "downloading", "loading", "available", "info", "accent":
-		return &p.Working, true
-	case "working":
-		return &p.Working, e.Progress != nil
-	default:
-		return p.status(e.Status), false
-	}
-}
-
 func (a *app) HandleActivity(e ActivityEvent) {
 	e.Title = pathfmt.ShortenHomeInText(e.Title)
 	e.Body = pathfmt.ShortenHomeInText(e.Body)
 	p := a.prefs.Notifications
-	s, inAppOnly := p.activityPolicy(e)
+	s, inAppOnly := p.ActivityPolicy(e.Status, e.Progress != nil)
 	if s == nil || !s.Enabled {
 		a.ClearActivity(e.ID)
 		return
@@ -411,7 +320,7 @@ func (a *app) HandleActivity(e ActivityEvent) {
 	if a.win != nil {
 		mygo.App.SetBadgeCount(count)
 	}
-	if !inAppOnly && !sameActiveEvent && runtime.GOOS == "darwin" && p.soundEnabled(s) && (a.win != nil || a.subsystems.notices.service != nil) {
+	if !inAppOnly && !sameActiveEvent && runtime.GOOS == "darwin" && p.SoundEnabled(s) && (a.win != nil || a.subsystems.notices.service != nil) {
 		if svc, err := a.notificationService(); err == nil {
 			if err = svc.Play(s.SoundName, p.Volume); err != nil {
 				a.subsystems.notices.problem = err.Error()
@@ -488,7 +397,7 @@ func (a *app) notificationDockCountLocked() int {
 	}
 	count := 0
 	for _, e := range a.subsystems.notices.events {
-		if s := p.status(e.Status); s != nil && s.Enabled && s.Dock {
+		if s := p.Status(e.Status); s != nil && s.Enabled && s.Dock {
 			count++
 		}
 	}

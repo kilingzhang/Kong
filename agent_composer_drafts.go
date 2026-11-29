@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"strings"
 	"sync"
 	"time"
@@ -104,8 +105,8 @@ func captureComposerDraftSnapshot(key string, pv *agentPaneView) agentchat.Draft
 		EffortOverride:           pv.pickerUI.effortOverride,
 		SandboxOverride:          pv.pickerUI.sandboxOverride,
 		ContextWindowOverride:    pv.pickerUI.contextWindowOverride,
-		AlwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
-		UltracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
+		AlwaysThinkingOverride:   prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
+		UltracodeOverride:        prefs.CloneBoolPtr(pv.ultracodeOverride),
 		ProviderInstanceOverride: pv.providerInstanceOverride,
 		Attachments:              cloneAgentStrings(pv.attachments),
 		Media:                    cloneAgentMedia(pv.media),
@@ -144,15 +145,15 @@ func buildPersistedComposerDraftFromPane(key, sessionID, projectID string, pv *a
 		ReqMultiSelect:   cloneAgentBoolMap(pv.reqDeck.reqMultiSelect),
 		UpdatedAtMs:      nowMs,
 	}
-	// Unbound New Session drafts keep engine/model/effort/Claude options in composerPreferences;
+	// Unbound New Session drafts keep engine/model/effort/Claude options in prefs.ComposerPreferences;
 	// bound sessions persist explicit composer overrides alongside the draft.
 	if sessionID != "" {
 		d.EngineOverride = pv.pickerUI.engineOverride
 		d.ModelOverride = pv.pickerUI.modelOverride
 		d.EffortOverride = pv.pickerUI.effortOverride
 		d.ContextWindowOverride = pv.pickerUI.contextWindowOverride
-		d.AlwaysThinkingOverride = cloneBoolPtr(pv.alwaysThinkingOverride)
-		d.UltracodeOverride = cloneBoolPtr(pv.ultracodeOverride)
+		d.AlwaysThinkingOverride = prefs.CloneBoolPtr(pv.alwaysThinkingOverride)
+		d.UltracodeOverride = prefs.CloneBoolPtr(pv.ultracodeOverride)
 		d.ProviderInstanceOverride = pv.providerInstanceOverride
 	}
 	return d, true
@@ -164,8 +165,8 @@ func buildPersistedComposerDraftFromSessionView(sessionID string, sv *agentSessi
 	}
 	tmp := &agentPaneView{
 		draft:                    sv.savedPane.savedDraft,
-		alwaysThinkingOverride:   cloneBoolPtr(sv.savedPane.savedAlwaysThinkingOverride),
-		ultracodeOverride:        cloneBoolPtr(sv.savedPane.savedUltracodeOverride),
+		alwaysThinkingOverride:   prefs.CloneBoolPtr(sv.savedPane.savedAlwaysThinkingOverride),
+		ultracodeOverride:        prefs.CloneBoolPtr(sv.savedPane.savedUltracodeOverride),
 		providerInstanceOverride: sv.savedPane.savedProviderInstanceOverride,
 		attachments:              sv.savedPane.savedAttachments,
 		media:                    sv.savedPane.savedMedia,
@@ -203,8 +204,8 @@ func applyPersistedDraftFieldsToPane(d agentchat.PersistedDraft, pv *agentPaneVi
 		pv.pickerUI.modelOverride = d.ModelOverride
 		pv.pickerUI.effortOverride = d.EffortOverride
 		pv.pickerUI.contextWindowOverride = d.ContextWindowOverride
-		pv.alwaysThinkingOverride = cloneBoolPtr(d.AlwaysThinkingOverride)
-		pv.ultracodeOverride = cloneBoolPtr(d.UltracodeOverride)
+		pv.alwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)
+		pv.ultracodeOverride = prefs.CloneBoolPtr(d.UltracodeOverride)
 		pv.providerInstanceOverride = d.ProviderInstanceOverride
 	}
 	pv.pickerUI.sandboxOverride = d.SandboxOverride
@@ -237,8 +238,8 @@ func persistedDraftMatchesPane(key string, d agentchat.PersistedDraft, pv *agent
 		return true
 	}
 	projected := agentPaneView{
-		alwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
-		ultracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
+		alwaysThinkingOverride:   prefs.CloneBoolPtr(pv.alwaysThinkingOverride),
+		ultracodeOverride:        prefs.CloneBoolPtr(pv.ultracodeOverride),
 		providerInstanceOverride: pv.providerInstanceOverride,
 		pickerUI: paneModelPickerState{
 			engineOverride:        pv.pickerUI.engineOverride,
@@ -264,8 +265,8 @@ func applyPersistedDraftToSessionView(d agentchat.PersistedDraft, sv *agentSessi
 	sv.savedPane.savedEffortOverride = d.EffortOverride
 	sv.savedPane.savedSandboxOverride = d.SandboxOverride
 	sv.savedPane.savedContextWindowOverride = d.ContextWindowOverride
-	sv.savedPane.savedAlwaysThinkingOverride = cloneBoolPtr(d.AlwaysThinkingOverride)
-	sv.savedPane.savedUltracodeOverride = cloneBoolPtr(d.UltracodeOverride)
+	sv.savedPane.savedAlwaysThinkingOverride = prefs.CloneBoolPtr(d.AlwaysThinkingOverride)
+	sv.savedPane.savedUltracodeOverride = prefs.CloneBoolPtr(d.UltracodeOverride)
 	sv.savedPane.savedProviderInstanceOverride = d.ProviderInstanceOverride
 	sv.savedPane.savedAttachments = cloneAgentStrings(d.Attachments)
 	sv.savedPane.savedMedia = cloneAgentMedia(d.Media)

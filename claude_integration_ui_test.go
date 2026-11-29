@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -608,7 +609,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 
 	thinkOff := false
 	ultraOn := true
-	a.setComposerSelectionForProjectFull("proj-claude", composerProjectSelection{
+	a.setComposerSelectionForProjectFull("proj-claude", prefs.ComposerProjectSelection{
 		Engine:             agentproto.EngineClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
@@ -624,7 +625,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	b.applyClaudeStatus(localServerID, claudeSt)
 	sel, ok := b.composerSelectionForProject("proj-claude")
 	if !ok || sel.ContextWindow != "1m" || sel.AlwaysThinking == nil || *sel.AlwaysThinking || !sel.Ultracode || sel.ProviderInstanceID != "claude:work" {
-		t.Fatalf("reloaded composerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)
+		t.Fatalf("reloaded prefs.ComposerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)
 	}
 
 	pv := &agentPaneView{}

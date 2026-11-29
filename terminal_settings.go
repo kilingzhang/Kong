@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/prefs"
 	"runtime"
 	"strconv"
 	"strings"
@@ -63,9 +64,9 @@ func (a *app) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, f
 	}
 
 	if !first {
-		settingsHeading(c, p, tx.CatTerminal(), first)
+		kit.SettingsHeading(c, p, tx.CatTerminal(), first)
 	}
-	settingsCard(c, card, func() {
+	kit.SettingsCard(c, card, func() {
 		shellOpts := []kit.SelectOption{
 			{Value: "system", Label: tx.FollowSystem()},
 			{Value: "zsh", Label: tx.TerminalShellZsh()},
@@ -82,13 +83,13 @@ func (a *app) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, f
 			}
 			customPlaceholder = "pwsh.exe"
 		}
-		settingsRow(c, p, tx.TerminalDefaultShell(), "", func() {
+		kit.SettingsRow(c, p, tx.TerminalDefaultShell(), "", func() {
 			kit.SettingsSelect(c.Key("term-shell-mode-"+target), &shellMode, shellOpts).
 				MinWidth(180).Label(tx.TerminalDefaultShell()).OnChange(saveShell)
 		})
 		if shellMode == "custom" {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.TerminalCustomShell(), tx.TerminalCustomShellDesc(), func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsRow(c, p, tx.TerminalCustomShell(), tx.TerminalCustomShellDesc(), func() {
 				kit.SettingsTextField(c, "term-custom-shell-"+target, &customShell, tx.TerminalCustomShell(), customPlaceholder, 220).
 					OnChange(saveShell)
 			})
@@ -103,10 +104,10 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 	cursorSeg := &a.term.settingsCursor
 	onChange := a.preferencesChanged
 
-	settingsHeading(c, p, tx.ToolsTerminalAdvancedHeading(), first)
+	kit.SettingsHeading(c, p, tx.ToolsTerminalAdvancedHeading(), first)
 	a.terminalSettingsPreviewCardInline(c, p, card, tx, tp)
-	settingsCardGap(c)
-	settingsCard(c, card, func() {
+	kit.SettingsCardGap(c)
+	kit.SettingsCard(c, card, func() {
 		fontChoice := terminalFontChoiceValueFor(tp.FontFamily)
 		fontOpts := []kit.SelectOption{
 			{Value: "", Label: tx.TerminalFontMonospace()},
@@ -124,7 +125,7 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 				{Value: "__custom__", Label: tx.TerminalFontCustom()},
 			}
 		}
-		settingsRow(c, p, tx.TerminalFontFamily(), tx.TerminalFontDesc(), func() {
+		kit.SettingsRow(c, p, tx.TerminalFontFamily(), tx.TerminalFontDesc(), func() {
 			kit.SettingsSelect(c.Key("term-font-family"), &fontChoice, fontOpts).
 				Label(tx.TerminalFontFamily()).Width(180).OnChange(func() {
 				if fontChoice == "__custom__" {
@@ -142,23 +143,23 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 			})
 		})
 		if fontChoice == "__custom__" {
-			settingsRule(c, p)
-			settingsRow(c, p, tx.TerminalCustomFontFamily(), tx.TerminalCustomFontFamilyDesc(), func() {
+			kit.SettingsRule(c, p)
+			kit.SettingsRow(c, p, tx.TerminalCustomFontFamily(), tx.TerminalCustomFontFamilyDesc(), func() {
 				kit.SettingsTextField(c, "term-custom-font", &tp.FontFamily, tx.TerminalCustomFontFamily(), "Fira Code, monospace", 200).
 					OnChange(onChange)
 			})
 		}
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TerminalFontSize(), tx.TerminalFontSizeDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.TerminalFontSize(), tx.TerminalFontSizeDesc(), func() {
 			ui.NumberInput(c.Key("term-font-size"), &tp.FontSize, 9, 32, 1).
 				Width(104).Label(tx.TerminalFontSize()).OnChange(onChange)
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TerminalLineHeight(), tx.TerminalLineHeightDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.TerminalLineHeight(), tx.TerminalLineHeightDesc(), func() {
 			ui.NumberInput(c.Key("term-line-height"), &tp.LineHeight, 0.9, 2.0, 0.05).
 				Width(104).Label(tx.TerminalLineHeight()).OnChange(onChange)
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		*cursorSeg = 0
 		switch tp.CursorStyle {
 		case "bar":
@@ -166,7 +167,7 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 		case "underline":
 			*cursorSeg = 2
 		}
-		settingsRow(c, p, tx.TerminalCursor(), tx.TerminalCursorDesc(), func() {
+		kit.SettingsRow(c, p, tx.TerminalCursor(), tx.TerminalCursorDesc(), func() {
 			a.segmented(c.Key("term-cursor-style"), cursorSeg,
 				tx.TerminalCursorBlock(), tx.TerminalCursorBar(), tx.TerminalCursorUnderline()).
 				Label(tx.TerminalCursor()).MinWidth(270).
@@ -182,35 +183,35 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 					onChange()
 				})
 		})
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.switchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.selectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []kit.SelectOption{
 			{Value: "keep", Label: tx.TerminalExitKeep()},
 			{Value: "close-clean", Label: tx.TerminalExitCloseClean()},
 			{Value: "close-always", Label: tx.TerminalExitCloseAlways()},
 		})
 		if runtime.GOOS == "darwin" {
-			settingsRule(c, p)
+			kit.SettingsRule(c, p)
 			a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
 		}
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.switchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
-		settingsRule(c, p)
+		kit.SettingsRule(c, p)
 		a.selectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []kit.SelectOption{
 			{Value: "menu", Label: tx.TerminalRightClickMenu()},
 			{Value: "copy-or-paste", Label: tx.TerminalRightClickCopyOrPaste()},
 			{Value: "paste", Label: tx.TerminalRightClickPaste()},
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TerminalScrollbackMB(), tx.TerminalScrollbackDesc(), func() {
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.TerminalScrollbackMB(), tx.TerminalScrollbackDesc(), func() {
 			ui.NumberInput(c.Key("term-scrollback-mb"), &tp.ScrollbackMB, 1, 256, 5).
 				Width(104).Label(tx.TerminalScrollbackMB()).OnChange(onChange)
 		})
 	})
 }
 
-func (a *app) terminalSettingsPreviewCardInline(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, tp *terminalPreferences) {
+func (a *app) terminalSettingsPreviewCardInline(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences) {
 	a.renderTerminalSettingsPreview(c, p, card, tx, tp, false)
 }
 
@@ -245,7 +246,7 @@ func terminalFontChoiceValueFor(fontFamily string) string {
 	}
 }
 
-func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.Color, tx locales.Messages, tp *terminalPreferences, sticky bool) {
+func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences, sticky bool) {
 	light, dark := a.resolvedTerminalThemes()
 	shellDark := a.resolvedShellDark(a.targetPreviewDark(c))
 	th := light

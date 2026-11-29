@@ -29,7 +29,7 @@ func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorkt
 		lockedBtn.Background(p.Hover)
 	}
 	lockedBtn.Children(func() {
-		agentBranchIcon.StandardView(c, p.Accent).Shrink(0)
+		kit.AgentBranchIcon.StandardView(c, p.Accent).Shrink(0)
 		if !iconOnlyBranch {
 			ui.Text(c, pillLabel).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
 		}
@@ -68,7 +68,7 @@ func (a *app) renderComposerLockedBranchChip(c *ui.Context, args composerWorktre
 		btn.Shrink(1)
 	}
 	btn.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-		agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+		kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		if !args.iconOnlyBranch {
 			ui.Text(c, currentBranch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 		}
@@ -183,7 +183,7 @@ func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Elemen
 				row.Background(surf.RowHover)
 			}
 			row.Children(func() {
-				agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
+				kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
 				if sel {
 					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)

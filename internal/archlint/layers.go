@@ -40,7 +40,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
 	"internal/creation":            {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
-	"internal/ui/kit":              {"resources/ui": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true},
+	"internal/ui/kit":              {"resources/ui": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -151,7 +151,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 	switch {
 	case pkgRel == ".":
 		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
-	case pkgRel == "resources/ui" || pkgRel == "resources/brand":
+	case pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Asset Catalog", zeroKong: true, uiOnly: true}, true
 	case pkgRel == "internal/ui/kit":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true
