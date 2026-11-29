@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/antigravity"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/agentsvc/fake"
 	"kong/internal/agentsvc/sched/goal"
@@ -55,6 +56,9 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 		}
 		if _, hasCodex := svc.DriverForEngine(agentproto.EngineCodex); !hasCodex {
 			svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+		}
+		if _, hasAgy := svc.DriverForEngine(agentproto.EngineAntigravity); !hasAgy {
+			svc.RegisterDriver(antigravity.NewDriver(antigravity.Options{Service: svc}))
 		}
 		if _, hasFake := svc.DriverForEngine(agentproto.EngineFake); !hasFake {
 			var fakeAssetsDir string

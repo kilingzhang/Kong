@@ -18,15 +18,20 @@ import (
 	"kong/locales"
 )
 
-// ConfirmServerAction switches to Devices settings and opens the confirmation modal.
-func (d *Controller) ConfirmServerAction(title, detail, confirm string, action func()) {
-	d.host.ShowDevicesSettings()
+// OpenConfirmModal opens the destructive action confirmation modal without switching windows.
+func (d *Controller) OpenConfirmModal(title, detail, confirm string, action func()) {
 	d.ConfirmModal.ConfirmTitle = title
 	d.ConfirmModal.ConfirmDetail = detail
 	d.ConfirmModal.ConfirmLabel = confirm
 	d.ConfirmModal.ConfirmAction = action
 	d.ConfirmModal.ConfirmOpen = true
 	d.host.InvalidateAllWindows()
+}
+
+// ConfirmServerAction switches to Devices settings and opens the confirmation modal.
+func (d *Controller) ConfirmServerAction(title, detail, confirm string, action func()) {
+	d.host.ShowDevicesSettings()
+	d.OpenConfirmModal(title, detail, confirm, action)
 }
 
 // RenderConfirmation renders the destructive action confirmation modal when open.

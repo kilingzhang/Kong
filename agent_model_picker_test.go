@@ -190,7 +190,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 		})
 	}
 	a.agent.providerStat.daemon.Models = codexModels
-	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
+	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
 		Installed: true,
 		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
 		Models: []agentproto.ModelOption{
@@ -201,7 +201,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 			{Model: "orch-neon", DisplayName: "Orchestrator (Neon)", DefaultReasoningEffort: "high", SupportedEfforts: []string{"medium", "high"}},
 			{Model: "orch-carbon", DisplayName: "Orchestrator (Carbon)", DefaultReasoningEffort: "high", SupportedEfforts: []string{"medium", "high"}},
 		},
-	}
+	})
 
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.pickerUI.engineOverride = agentproto.EngineAntigravity

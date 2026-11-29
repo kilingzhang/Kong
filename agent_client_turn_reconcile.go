@@ -547,12 +547,16 @@ func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentproto.S
 
 func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentproto.Session) bool {
 	preserveBg := true
-	driver := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
-	if th, ok := sess.ActiveThread(); ok && strings.TrimSpace(th.Driver) != "" {
-		driver = strings.ToLower(strings.TrimSpace(th.Driver))
+	engine := agentproto.EngineForProfile(sess.UserSelection)
+	if th, ok := sess.ActiveThread(); ok {
+		if strings.TrimSpace(th.ProviderInstanceID) != "" {
+			engine = agentproto.NormalizeEngine(th.ProviderInstanceID)
+		} else if strings.TrimSpace(th.Driver) != "" {
+			engine = agentproto.NormalizeEngine(th.Driver)
+		}
 	}
 	if sess.Status == "idle" &&
-		!agentproto.DefaultCapabilitiesForEngine(driver).PreserveBackgroundOnIdle &&
+		!agentproto.DefaultCapabilitiesForEngine(engine).PreserveBackgroundOnIdle &&
 		sess.BackgroundTaskCount == 0 && !sess.BackgroundWakeupPending {
 		preserveBg = false
 	}

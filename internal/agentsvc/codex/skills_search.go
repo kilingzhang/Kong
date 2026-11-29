@@ -145,6 +145,8 @@ func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Pro
 
 // SyncExtensionSkillRoots pushes active extension skill roots to the live Codex process if changed.
 func (d *Driver) SyncExtensionSkillRoots(ctx context.Context, roots []string) {
+	d.skillRootsMu.Lock()
+	defer d.skillRootsMu.Unlock()
 	d.mu.Lock()
 	if d.procState.proc == nil || d.procState.proc.Client == nil {
 		d.mu.Unlock()

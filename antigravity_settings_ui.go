@@ -152,25 +152,19 @@ func (a *app) modelsForEngine(serverID, engine string) []agentproto.ModelOption 
 	norm := agentproto.NormalizeEngine(engine)
 	switch norm {
 	case agentproto.EngineAntigravity:
-		if models := a.antigravityModelsForServer(serverID); len(models) > 0 {
-			return models
-		}
+		return a.antigravityModelsForServer(serverID)
 	case agentproto.EngineClaude:
-		if models := a.claudeModelsForServer(serverID); len(models) > 0 {
-			return models
-		}
+		return a.claudeModelsForServer(serverID)
 	case agentproto.EngineCodex:
-		if models := a.codexModelsForServer(serverID); len(models) > 0 {
-			return models
-		}
+		return a.codexModelsForServer(serverID)
 	case agentproto.EngineFake:
 		return a.agent.providerStat.catalog.Models(serverID, norm)
 	default:
 		if models := a.externalEngineModelsForServer(serverID, norm); len(models) > 0 {
 			return models
 		}
+		return a.agent.providerStat.catalog.Models(serverID, norm)
 	}
-	return a.agent.providerStat.catalog.Models(serverID, norm)
 }
 
 func (a *app) supportedRuntimeModesForServer(serverID, engine string) []string {

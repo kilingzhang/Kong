@@ -180,7 +180,7 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 		}
 		d.svc.ClearCachedCodexModels()
 		d.svc.ResetThreadToolConfigs()
-		d.SyncExtensionSkillRoots(ctx, d.svc.CodexExtensionSkillRoots(""))
+		d.svc.SyncCodexExtensionSkillRoots(ctx, "")
 	}
 	if watch {
 		go d.watchProcess(proc)

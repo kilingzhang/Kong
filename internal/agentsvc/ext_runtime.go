@@ -99,13 +99,18 @@ type extDeliveryRateState struct {
 	dedup            map[string]time.Time
 }
 
+type skillRootsSyncGate struct {
+	mu sync.Mutex
+}
+
 type extensionSessionInbox struct {
-	mu           sync.Mutex
-	bySess       map[string][]agentproto.ExtensionInboxItem
-	rates        map[string]*extDeliveryRateState // key: pluginID + "\x00" + sessionID
-	extMu        sync.RWMutex
-	bridge       ExtensionRuntimeBridge
-	receiptWakes map[string]map[string]bool // event item ID -> wake accepted, or false while in flight
+	mu             sync.Mutex
+	bySess         map[string][]agentproto.ExtensionInboxItem
+	rates          map[string]*extDeliveryRateState // key: pluginID + "\x00" + sessionID
+	extMu          sync.RWMutex
+	skillRootsSync skillRootsSyncGate
+	bridge         ExtensionRuntimeBridge
+	receiptWakes   map[string]map[string]bool // event item ID -> wake accepted, or false while in flight
 }
 
 func newExtensionSessionInbox() *extensionSessionInbox {

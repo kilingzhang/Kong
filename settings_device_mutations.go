@@ -148,7 +148,7 @@ func (a *app) confirmRemoteDisconnectAction(serverID, transport string, customDe
 	if detail == "" {
 		detail = tx.SettingsRemoteDisconnectGuardDetail(devLabel, kit.TransportBadgeText(tx, transport))
 	}
-	a.subsystems.devices.ConfirmServerAction(tx.SettingsRemoteDisconnectGuardTitle(devLabel), detail, tx.SettingsRemoteDisconnectGuardConfirm(), apply)
+	a.subsystems.devices.OpenConfirmModal(tx.SettingsRemoteDisconnectGuardTitle(devLabel), detail, tx.SettingsRemoteDisconnectGuardConfirm(), apply)
 }
 
 func (a *app) applyRemoteServerSettings(serverID string, next kongproto.ServerSettings, confirmed bool) {

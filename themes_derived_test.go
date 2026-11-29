@@ -35,7 +35,7 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 		t.Fatal("derived schema incomplete")
 	}
 	for _, pair := range [][2]string{
-		{"background", "--super-bg"},
+		{"canvas", "--super-bg"},
 		{"content", "--super-text"},
 		{"accent", "--super-accent"},
 		{"selection", "--super-selection"},

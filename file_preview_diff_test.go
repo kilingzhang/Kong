@@ -1049,13 +1049,14 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
-	// 1. Unified composer island: tray sits directly above composer-in with anchored bottom (Delta Y <= 1.5pt).
+	// 1. Unified composer island: tray sits directly above composer-in; while a pending request is open,
+	//    composer-body uses compact vertical padding/gap (12/10 + 6 vs 26/22 + 10), shifting input bottom down by 16pt.
 	inRectOpen, okOpen := tt.Find(a.msg().AgentComposerPlaceholder())
 	trayHdrRect, okHdr := tt.Find(a.msg().AgentReqFileChangeTitle())
 	if !okOpen || !okHdr {
 		t.Fatalf("expected tray header & composer input when open, texts=%v", tt.Texts())
 	}
-	if math.Abs(float64((inRectOpen.Y+inRectOpen.H)-(inRectClosed.Y+inRectClosed.H))) > 1.5 {
+	if math.Abs(float64((inRectOpen.Y+inRectOpen.H)-(inRectClosed.Y+inRectClosed.H))-16) > 1.5 {
 		t.Fatalf("expected composer bottom anchored while attached tray open: closed=%+v open=%+v", inRectClosed, inRectOpen)
 	}
 	if trayHdrRect.Y >= inRectOpen.Y-20 {

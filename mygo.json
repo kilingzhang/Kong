@@ -33,7 +33,7 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "47",
+    "buildNumber": "48",
     "infoPlist": {
       "CFBundleShortVersionString": "0.2.41",
       "NSAppTransportSecurity": {

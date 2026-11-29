@@ -355,9 +355,9 @@ if [ -n "$NOTES_FILE" ] && { [ ! -f "$NOTES_FILE" ] || [ ! -r "$NOTES_FILE" ]; }
 fi
 
 CFG_VERSION="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
-D_VERSION="$(grep -rhE '^[[:space:]]*Version[[:space:]]+=[[:space:]]+"' internal/kongd/*.go | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+D_VERSION="$(grep -rhE '^[[:space:]]*Version[[:space:]]+=[[:space:]]+"' internal/kongproto/*.go | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
 if [ -z "$CFG_VERSION" ] || [ "$CFG_VERSION" != "$D_VERSION" ]; then
-  echo "error: version mismatch: mygo.json=$CFG_VERSION internal/kongd=$D_VERSION" >&2
+  echo "error: version mismatch: mygo.json=$CFG_VERSION internal/kongproto=$D_VERSION" >&2
   exit 1
 fi
 

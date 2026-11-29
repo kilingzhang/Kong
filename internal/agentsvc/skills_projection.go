@@ -264,6 +264,10 @@ func (s *Service) SyncCodexExtensionSkillRoots(ctx context.Context, cwd string) 
 	if !ok || syncer == nil {
 		return
 	}
+	if s.extInbox != nil {
+		s.extInbox.skillRootsSync.mu.Lock()
+		defer s.extInbox.skillRootsSync.mu.Unlock()
+	}
 	syncer.SyncExtensionSkillRoots(ctx, s.CodexExtensionSkillRoots(cwd))
 }
 

@@ -607,11 +607,8 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tt.SetInsets(47, 0, 34, 0)
 
-	blk.Kind = blockKindExplorer
-	blk.ExplorerRoot = root
-	tt.Frame()
-
 	curDir := root
+	expandedDirs := make([]string, 0, 12)
 	for d := 0; d <= 11; d++ {
 		dirName := fmt.Sprintf("d%02d", d)
 		nextDir := filepath.Join(curDir, dirName)
@@ -629,11 +626,18 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if blk.ExplorerExpanded == nil {
-			blk.ExplorerExpanded = make(map[string]bool)
-		}
-		blk.ExplorerExpanded[nextDir] = true
+		expandedDirs = append(expandedDirs, nextDir)
 		curDir = nextDir
+	}
+
+	blk.Kind = blockKindExplorer
+	blk.ExplorerRoot = root
+	tt.Frame()
+	if blk.ExplorerExpanded == nil {
+		blk.ExplorerExpanded = make(map[string]bool)
+	}
+	for _, dir := range expandedDirs {
+		blk.ExplorerExpanded[dir] = true
 	}
 
 	for range 16 {

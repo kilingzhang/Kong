@@ -84,6 +84,7 @@ type Driver struct {
 	killFn        func(pid int, sig syscall.Signal) error
 
 	mu                  sync.RWMutex
+	skillRootsMu        sync.Mutex
 	closed              bool
 	procState           driverProcState
 	catalog             driverCatalogState

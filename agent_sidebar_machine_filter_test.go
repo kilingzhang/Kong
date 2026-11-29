@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -293,7 +294,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	a, tt := env.a, env.tt
 	a.recordLocalAgentIndex(a.agent.index)
 
-	nowMs := int64(1795827570000)
+	nowMs := time.Now().UnixMilli()
 	marker := nowMs
 	seedHost := func(id, label, sessID, title string, pinned, running, settled bool) kongproto.HostRecord {
 		rec := kongproto.HostRecord{ID: id, Label: label}

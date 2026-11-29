@@ -126,7 +126,13 @@ func (h *usageHost) CallUsageRPC(ctx context.Context, hostID, method string, par
 	return hostNotConnectedError{serverID: hostID}
 }
 
-func (h *usageHost) RunAsync(fn func()) { go fn() }
+func (h *usageHost) RunAsync(fn func()) {
+	if h.a.winLifecycle.runtimeReady {
+		go fn()
+		return
+	}
+	fn()
+}
 func (h *usageHost) RunRPC(fn func())   { h.a.runAgentRPC(fn) }
 
 func (h *usageHost) PublishUI(fn func()) {
