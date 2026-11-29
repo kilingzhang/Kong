@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentMarkdownColorLiterals(t *testing.T) {
@@ -17,7 +18,7 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.collapsed = true
 	a.prefs.Notifications.Working.Enabled = false
 	a.prefs.Notifications.Done.Enabled = false

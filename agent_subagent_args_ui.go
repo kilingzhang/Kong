@@ -2,11 +2,12 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 type agentSubagentAvatarOpts struct {
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	model   string
 	engine  string
@@ -17,7 +18,7 @@ type agentSubagentAvatarOpts struct {
 
 type agentSubagentRowArgs struct {
 	t        *ui.Theme
-	p        uiPalette
+	p        kit.Palette
 	tones    agentTones
 	tx       locales.Messages
 	blockID  string
@@ -27,7 +28,7 @@ type agentSubagentRowArgs struct {
 
 type agentSubagentGroupArgs struct {
 	t         *ui.Theme
-	p         uiPalette
+	p         kit.Palette
 	tones     agentTones
 	tx        locales.Messages
 	pv        *agentPaneView

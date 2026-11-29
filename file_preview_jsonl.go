@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/previewfmt"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -16,7 +17,7 @@ type (
 
 func parseJSONLPreview(text string) *jsonlPreviewData { return previewfmt.ParseJSONL(text) }
 
-func (a *app) renderJSONLPreviewView(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, data *jsonlPreviewData, state *jsonlUIState) {
+func (a *app) renderJSONLPreviewView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, data *jsonlPreviewData, state *jsonlUIState) {
 	if state == nil {
 		return
 	}
@@ -41,7 +42,7 @@ func (a *app) renderJSONLPreviewView(c *ui.Context, p uiPalette, tx locales.Mess
 			renderFilePreviewModeSeg(c, p, "fp-jsonl-filters-"+blockID, items)
 		})
 		if len(events) == 0 {
-			a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewJSONLEmpty(), "", nil)
+			a.renderFilePreviewEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewJSONLEmpty(), "", nil)
 			return
 		}
 		state.List.Label = func(i int) string {

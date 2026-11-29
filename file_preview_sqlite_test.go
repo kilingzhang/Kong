@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/previewfmt"
+	"kong/internal/ui/kit"
 )
 
 import (
@@ -20,7 +21,7 @@ func TestSQLiteRenderHeadless(t *testing.T) {
 	tx := locales.In("en")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		a.renderSQLitePreviewView(c, sqlitePreviewViewArgs{
-			t: c.Theme(), p: uiColors(c.Theme().Dark), tx: tx,
+			t: c.Theme(), p: kit.Colors(c.Theme().Dark), tx: tx,
 			blockID: "sqlite-test", path: "test.db", data: data, state: state,
 		})
 	}, 900, 600)

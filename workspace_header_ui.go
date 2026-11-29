@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 	"strings"
@@ -29,8 +30,8 @@ func (pv *agentPaneView) anyTDMenuOpen() bool {
 	return pv.tdMenusA.tdEnvMenuOpen || pv.tdMenusA.tdOpenInMenuOpen || pv.tdMenusA.tdScriptsMenuOpen || pv.tdMenusA.tdBranchMenuOpen || pv.tdMenusA.tdGitActionsMenuOpen || pv.tdMenusA.tdVisibilityMenuOpen
 }
 
-func renderTDAnchoredPopover(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, surf agentSurfaceSpec, build func()) {
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: key, open: open, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+func renderTDAnchoredPopover(c *ui.Context, key string, anchor ui.Element, open *bool, width float32, surf kit.AgentSurfaceSpec, build func()) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if sheet {
 			ui.Scroll(c.Key(key + "-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 8, 0).Gap(4).Children(build)
@@ -241,14 +242,14 @@ func (a *app) gitActionLabel(tx locales.Messages, mode string) string {
 	}
 }
 
-func gitActionIcon(mode string) iconRef {
+func gitActionIcon(mode string) kit.IconRef {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "commit":
-		return wsCommitIcon
+		return kit.WSCommitIcon
 	case "create_pr":
-		return wsPullRequestIcon
+		return kit.WSPullRequestIcon
 	default:
-		return wsCloudUploadIcon
+		return kit.WSCloudUploadIcon
 	}
 }
 
@@ -283,7 +284,7 @@ func threadDetailsItemLabel(tx locales.Messages, id string) string {
 	}
 }
 
-func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p uiPalette, el ui.Element, key string, tx locales.Messages) {
+func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key string, tx locales.Messages) {
 	items := []phoneActionSheetItem{
 		{label: tx.TdShowInThreadDetails(), disabled: true},
 		{separator: true},
@@ -293,7 +294,7 @@ func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p uiPalett
 		vis := a.isThreadDetailsItemVisible(itemID)
 		lbl := threadDetailsItemLabel(tx, itemID)
 		desktopLbl := lbl
-		if !isPhoneWorkspace(c) {
+		if !kit.IsPhoneWorkspace(c) {
 			if vis {
 				desktopLbl = "✓ " + lbl
 			} else {
@@ -302,7 +303,7 @@ func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p uiPalett
 		}
 		items = append(items, phoneActionSheetItem{
 			label:   desktopLbl,
-			checked: vis && isPhoneWorkspace(c),
+			checked: vis && kit.IsPhoneWorkspace(c),
 			run:     func() { a.setThreadDetailsItemVisible(itemID, !vis) },
 		})
 	}
@@ -342,10 +343,10 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 
 	var menuBtn ui.Element
 	ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-		renderHdrBtn := func(key string, icon iconRef, label string, active bool, onClick func()) ui.Element {
-			size := workspaceControlSize(c, 24)
+		renderHdrBtn := func(key string, icon kit.IconRef, label string, active bool, onClick func()) ui.Element {
+			size := kit.WorkspaceControlSize(c, 24)
 			r := float32(6)
-			if usesTouchControls(c) {
+			if kit.UsesTouchControls(c) {
 				size = max(size, 38)
 				r = 8
 			}
@@ -359,12 +360,12 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 			if btn.Pressed() {
 				btn.Background(p.Pressed)
 				tone = p.Text
-			} else if touchHover(c, btn) {
+			} else if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 				tone = p.Text
 			}
-			applyTouchPressScale(c, btn, 0.92, disableMotion)
-			btn.Children(func() { icon.actionView(c, tone) })
+			kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
+			btn.Children(func() { icon.ActionView(c, tone) })
 			btn.OnClick(func() {
 				a.touchHapticSelection(c)
 				if onClick != nil {
@@ -377,12 +378,12 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 		if blk.SessionID != "" {
 			sv := a.agent.sessions[blk.SessionID]
 			refreshing := sv != nil && sv.hydration.forceRefreshing
-			renderHdrBtn("ws-hdr-refresh-"+blk.ID, refreshIcon, tx.WorkspaceForceRefreshTooltip(), refreshing, func() {
+			renderHdrBtn("ws-hdr-refresh-"+blk.ID, kit.RefreshIcon, tx.WorkspaceForceRefreshTooltip(), refreshing, func() {
 				a.agentForceRefreshSession(blk.SessionID)
 			})
 		}
 
-		menuBtn = renderHdrBtn("ws-hdr-menu-"+blk.ID, wsMenuHeaderIcon, tx.WorkspaceMenuTooltip(), detailsActive, func() {
+		menuBtn = renderHdrBtn("ws-hdr-menu-"+blk.ID, kit.WSMenuHeaderIcon, tx.WorkspaceMenuTooltip(), detailsActive, func() {
 			if inlineMode {
 				a.prefs.Interface.ThreadDetailsOpen = !a.prefs.Interface.ThreadDetailsOpen
 				if !a.prefs.Interface.ThreadDetailsOpen {
@@ -407,12 +408,12 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 		// T3 Code coordination: when RightPanel is open, [↗] [_] [|] move to the RightPanel top bar,
 		// leaving ONLY [=] on the Chat header!
 		if !rightPanelOpen {
-			renderHdrBtn("ws-hdr-term-"+blk.ID, wsTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
+			renderHdrBtn("ws-hdr-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
 				a.toggleWorkspaceTerminalSplit(blk.ID)
 			})
 
 			hiddenTabs := a.hiddenRightPanelTabCount(win, blk)
-			changesBtn := renderHdrBtn("ws-hdr-changes-"+blk.ID, wsChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), false, func() {
+			changesBtn := renderHdrBtn("ws-hdr-changes-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), false, func() {
 				a.toggleWorkspaceRightPanel(blk.ID)
 			})
 			if hiddenTabs > 0 {
@@ -424,7 +425,7 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 			}
 
 			if canClosePane {
-				renderHdrBtn("ws-hdr-close-"+blk.ID, closeIcon, tx.LayoutClosePane(), false, func() {
+				renderHdrBtn("ws-hdr-close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), false, func() {
 					wl.closeBlock(blk.ID)
 					a.syncAgentAttachments()
 					a.recordWorkspaceNav()
@@ -433,13 +434,13 @@ func (a *app) renderAgentWorkspaceHeaderActions(c *ui.Context, args workspaceHea
 		}
 	})
 
-	if !inlineMode && (pv.wsGitA.workspacePopoverOpen || isPhoneWorkspace(c)) {
+	if !inlineMode && (pv.wsGitA.workspacePopoverOpen || kit.IsPhoneWorkspace(c)) {
 		a.renderNarrowThreadDetailsPopover(c, threadDetailsCtrlArgs{t: t, p: p, tx: tx, blk: blk, pv: pv}, menuBtn)
 	}
 }
 
 func (a *app) renderAgentWorkspacePopoverSheet(
-	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, _ kit.UIMetrics, tx locales.Messages,
 	blk *UIBlock, anchor ui.Element,
 ) {
 	pv := a.agent.panes[blk.ID]
@@ -454,14 +455,14 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 	if pv == nil {
 		return
 	}
-	if !pv.wsGitA.workspacePopoverOpen && !isPhoneWorkspace(c) {
+	if !pv.wsGitA.workspacePopoverOpen && !kit.IsPhoneWorkspace(c) {
 		return
 	}
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "ws-pop-sheet-" + blk.ID, open: &pv.wsGitA.workspacePopoverOpen, title: tx.WorkspaceMenuTooltip(),
-		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "ws-pop-sheet-" + blk.ID, Open: &pv.wsGitA.workspacePopoverOpen, Title: tx.WorkspaceMenuTooltip(),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			if pv.anyTDMenuOpen() {
 				pv.closeAllTDMenus()
@@ -477,17 +478,17 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 					Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
-				applyTouchPressScale(c, visBtn, 0.92, disableMotion)
+				kit.ApplyTouchPressScale(c, visBtn, 0.92, disableMotion)
 				visBtn.Children(func() {
 					pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 					if pv.tdMenusA.tdVisibilityMenuOpen {
 						pill.Background(surf.RowSelected)
 					} else if visBtn.Pressed() {
 						pill.Background(p.Pressed)
-					} else if touchHover(c, visBtn) {
+					} else if kit.TouchHover(c, visBtn) {
 						pill.Background(surf.RowHover)
 					}
-					pill.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+					pill.Children(func() { kit.TdSlidersIcon.StandardView(c, tones.Secondary) })
 				})
 				visBtn.OnClick(func() {
 					a.touchHapticSelection(c)
@@ -495,20 +496,20 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 					pv.closeAllTDMenus()
 					pv.tdMenusA.tdVisibilityMenuOpen = next
 				})
-				if pv.tdMenusA.tdVisibilityMenuOpen || isPhoneWorkspace(c) {
+				if pv.tdMenusA.tdVisibilityMenuOpen || kit.IsPhoneWorkspace(c) {
 					a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
 				}
 				closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
 					Label(tx.LayoutClosePane())
-				applyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+				kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
 				closeBtn.Children(func() {
 					pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 					if closeBtn.Pressed() {
 						pill.Background(p.Pressed)
-					} else if touchHover(c, closeBtn) {
+					} else if kit.TouchHover(c, closeBtn) {
 						pill.Background(surf.RowHover)
 					}
-					pill.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+					pill.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 				})
 				closeBtn.OnClick(func() {
 					a.touchHapticLight(c)
@@ -557,7 +558,7 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 					} else if visBtn.Hovered() {
 						visBtn.Background(surf.RowHover)
 					}
-					visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+					visBtn.Children(func() { kit.TdSlidersIcon.StandardView(c, tones.Secondary) })
 					visBtn.OnClick(func() {
 						next := !pv.tdMenusA.tdVisibilityMenuOpen
 						pv.closeAllTDMenus()
@@ -579,7 +580,7 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 // renderResidentThreadDetailsOverlay renders the resident T3 Code ThreadDetailsCard
 // inside regular Agent Chat panes (plus any active script/commit modal dialogs).
 func (a *app) renderResidentThreadDetailsOverlay(
-	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, paneW float32,
 ) {
 	if !a.canShowThreadDetailsForBlock(blk) || pv == nil {
@@ -636,9 +637,9 @@ func dismissTransientThreadDetails(pv *agentPaneView) {
 	pv.wsGitA.workspacePopoverOpen = false
 }
 
-func (a *app) styleThreadDetailsRow(c *ui.Context, btn ui.Element, p uiPalette, surf agentSurfaceSpec, active, disabled bool) {
+func (a *app) styleThreadDetailsRow(c *ui.Context, btn ui.Element, p kit.Palette, surf kit.AgentSurfaceSpec, active, disabled bool) {
 	minH := a.touchControlSize(c, 34)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		minH = max(minH, 44)
 	}
 	btn.MinHeight(minH).Padding(6, 10).Radius(9).Gap(10).AlignItems(ui.Center)
@@ -650,10 +651,10 @@ func (a *app) styleThreadDetailsRow(c *ui.Context, btn ui.Element, p uiPalette, 
 		btn.Background(surf.RowSelected)
 	} else if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(surf.RowHover)
 	}
-	applyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
 	if btn.Clicked() {
 		a.touchHapticSelection(c)
 	}

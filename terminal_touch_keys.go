@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 const terminalMobileMinCols = 80
@@ -74,7 +75,7 @@ type terminalAccessoryItem struct {
 	onClick func()
 }
 
-func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *terminalTouchState, act terminalTouchBarActions) {
+func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p kit.Palette, st *terminalTouchState, act terminalTouchBarActions) {
 	if st == nil {
 		return
 	}
@@ -156,7 +157,7 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 	barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(50).Shrink(0).
 		TrackScroll(&st.scroll).
 		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
-	applyHorizontalScrollFadeMask(barScroll, &st.scroll)
+	kit.ApplyHorizontalScrollFadeMask(barScroll, &st.scroll)
 	barScroll.Children(func() {
 		ui.Row(c).Padding(4, 6).Gap(5).AlignItems(ui.Center).Children(func() {
 			for _, it := range items {
@@ -173,7 +174,7 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 				} else {
 					btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
 				}
-				applyTouchPressScale(c, btn, 0.93, disableMotion)
+				kit.ApplyTouchPressScale(c, btn, 0.93, disableMotion)
 				btn.Children(func() {
 					ui.Text(c, item.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
 				})
@@ -192,7 +193,7 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 	})
 }
 
-func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p uiPalette, v *terminalBlockView) {
+func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p kit.Palette, v *terminalBlockView) {
 	if v == nil || v.term == nil {
 		return
 	}

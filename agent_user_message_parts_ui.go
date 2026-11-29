@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ import (
 
 type userMessageBodyRenderCtx struct {
 	tones          agentTones
-	p              uiPalette
+	p              kit.Palette
 	tx             locales.Messages
 	sv             *agentSessionView
 	location       agentUserMessageLocation
@@ -126,10 +127,10 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 					if thumb != nil && thumb.src != nil {
 						ui.Image(c, thumb.src).Fill().Fit(ui.Cover)
 					} else if sidebarPreview {
-						agentVisionIcon.standardView(c, tones.Secondary)
+						agentVisionIcon.StandardView(c, tones.Secondary)
 					} else {
 						ui.Column(c).Fill().Center().Padding(8).Gap(4).Children(func() {
-							agentVisionIcon.standardView(c, tones.Secondary)
+							agentVisionIcon.StandardView(c, tones.Secondary)
 							ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).MaxWidth(tileW - 14).SingleLine().Ellipsis("…")
 						})
 					}
@@ -137,7 +138,7 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 						if hint := a.agentProgress(tile, "img-open-hint-"+itemKey+"-"+strconv.Itoa(idx), tile.Hovered(), c); hint > 0.01 {
 							ui.Box(c).Absolute().Right(6).Top(6).Size(22, 22).Radius(11).Center().
 								Background(ui.RGBA(0, 0, 0, 0.42)).Opacity(hint).Children(func() {
-								zoomIcon.standardView(c, ui.RGBA(255, 255, 255, 0.92))
+								kit.ZoomIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.92))
 							})
 						}
 					}
@@ -191,7 +192,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 					playIcon := agentPlayIcon
 					playLbl := tx.AgentAudioPlay()
 					if loadingRemote {
-						playIcon = statusWorkingIcon
+						playIcon = kit.StatusWorkingIcon
 						playLbl = tx.FilePreviewLoading()
 					} else if playing {
 						playIcon = agentPauseIcon
@@ -212,7 +213,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 						})
 					}
 					playBtn.Children(func() {
-						playIcon.standardView(c, p.AccentOnSolid)
+						playIcon.StandardView(c, p.AccentOnSolid)
 					})
 
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
@@ -325,7 +326,7 @@ func (a *app) renderUserMessageFileChips(c *ui.Context, mc userMessageBodyRender
 					})
 				}
 				chipBtn.Children(func() {
-					agentComposerFileIcon(src).standardView(c, tones.Secondary).Shrink(0)
+					agentComposerFileIcon(src).StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, displayName).FontSize(11).TextColor(tones.Secondary).MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 			}

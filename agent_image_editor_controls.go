@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -407,7 +408,7 @@ func imageEditorToolbarButton(c *ui.Context, opts imageEditorToolbarBtnOpts) ui.
 		opts.key, opts.label, opts.size, opts.active, opts.enabled, opts.accent, opts.action
 	btn := ui.ButtonBase(c.Key(key)).Size(size, size).Radius(8).Center().Shrink(0).
 		Label(label).Tooltip(label).Disabled(!enabled).OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		if action != nil {
 			action()
 		}
@@ -416,18 +417,18 @@ func imageEditorToolbarButton(c *ui.Context, opts imageEditorToolbarBtnOpts) ui.
 		btn.Background(accent.Alpha(0.28)).Border(0.75, accent.Alpha(0.72))
 	} else if btn.Pressed() && enabled {
 		btn.Background(ui.RGBA(255, 255, 255, 0.20))
-	} else if touchHover(c, btn) && enabled {
+	} else if kit.TouchHover(c, btn) && enabled {
 		btn.Background(ui.RGBA(255, 255, 255, 0.11))
 	}
 	if enabled {
-		applyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
+		kit.ApplyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
 	}
 	return btn
 }
 
 type imageEditorFrameCtx struct {
 	tx              locales.Messages
-	p               uiPalette
+	p               kit.Palette
 	st              *agentImageEditor
 	dispW           float32
 	dispH           float32
@@ -500,7 +501,7 @@ func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFram
 		if canUndo {
 			col = ec.white
 		}
-		imgEditUndoIcon.standardView(c, col)
+		kit.ImgEditUndoIcon.StandardView(c, col)
 	})
 
 	canRedo := len(st.redoStack) > 0 && !st.saving
@@ -518,7 +519,7 @@ func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFram
 		if canRedo {
 			col = ec.white
 		}
-		imgEditRedoIcon.standardView(c, col)
+		kit.ImgEditRedoIcon.StandardView(c, col)
 	})
 
 	canReset := st.hasEdits() && !st.saving
@@ -535,7 +536,7 @@ func (a *app) renderImageEditorHistoryButtons(c *ui.Context, ec *imageEditorFram
 		if canReset {
 			col = ec.white
 		}
-		imgEditResetIcon.standardView(c, col)
+		kit.ImgEditResetIcon.StandardView(c, col)
 	})
 }
 
@@ -606,7 +607,7 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 			if st.textFillBg {
 				col = ec.white
 			}
-			imgEditTextBgIcon.standardView(c, col)
+			kit.ImgEditTextBgIcon.StandardView(c, col)
 		})
 	}
 
@@ -617,7 +618,7 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 				key: "img-editor-text-edit", label: tx.AgentImageEdit(), size: ctrlSize, enabled: true, accent: p.Accent,
 				action: func() { a.beginEditSelectedImageAnnotation(ec, st.textEdit.selectedTextIdx) },
 			})
-			editBtn.Children(func() { wsEditIcon.standardView(c, ec.white) })
+			editBtn.Children(func() { kit.WSEditIcon.StandardView(c, ec.white) })
 		}
 		delBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
 			key: "img-editor-text-del", label: tx.AgentImageEditorTextDelete(), size: ctrlSize, enabled: true, accent: p.Accent,
@@ -627,7 +628,7 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 				}
 			},
 		})
-		delBtn.Children(func() { wsTrashIcon.standardView(c, ui.RGB(255, 110, 100)) })
+		delBtn.Children(func() { kit.WSTrashIcon.StandardView(c, ui.RGB(255, 110, 100)) })
 	}
 
 	ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
@@ -642,7 +643,7 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 			Size(ctrlSize, ctrlSize).Radius(ctrlSize * 0.5).Center().Shrink(0).
 			Label(imageEditorColorLabel(tx, cIdx)).Tooltip(imageEditorColorLabel(tx, cIdx)).
 			OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.colorIdx = cIdx
 				if st.textEdit.selectedTextIdx >= 0 && st.textEdit.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.textEdit.selectedTextIdx].Kind) && !st.textEdit.editingText {
 					st.pushUndo()
@@ -655,7 +656,7 @@ func (a *app) renderImageEditorStyleControls(c *ui.Context, ec *imageEditorFrame
 		}
 		if selected {
 			sw.Border(1.75, ec.white)
-		} else if touchHover(c, sw) {
+		} else if kit.TouchHover(c, sw) {
 			sw.Border(1, ui.RGBA(255, 255, 255, 0.45))
 		}
 		sw.Children(func() {

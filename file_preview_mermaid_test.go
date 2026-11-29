@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
@@ -173,8 +174,8 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 		},
 	}
 
-	lightPal := uiColors(false)
-	darkPal := uiColors(true)
+	lightPal := kit.Colors(false)
+	darkPal := kit.Colors(true)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dark := range []bool{false, true} {
@@ -207,14 +208,14 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 }
 
 func TestMermaidRenderInvalidFallback(t *testing.T) {
-	res := renderMermaidSVG(nil, "notADiagramType\n  foo --> bar\n", false, uiColors(false), "", "")
+	res := renderMermaidSVG(nil, "notADiagramType\n  foo --> bar\n", false, kit.Colors(false), "", "")
 	if res == nil || res.SVG != nil {
 		t.Fatalf("expected nil svg for unknown diagram type, got %+v", res)
 	}
 }
 
 func TestMermaidRenderCacheHits(t *testing.T) {
-	pal := uiColors(false)
+	pal := kit.Colors(false)
 	code := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
 	r1 := renderMermaidSVG(nil, code, false, pal, "", "")
 	r2 := renderMermaidSVG(nil, code, false, pal, "", "")

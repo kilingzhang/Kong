@@ -28,6 +28,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/client/voice"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func makeM2TestBMP(w, h int, c color.RGBA) []byte {
@@ -288,7 +289,7 @@ func m2MultimodalSeedModels(a *app) {
 func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
 	defer a.agentStopAllAudioAndRecording()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
 	tmpDir := t.TempDir()
@@ -423,7 +424,7 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	defer a.agentStopAllAudioAndRecording()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
 	var (
@@ -718,7 +719,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	defer a.agentStopAllAudioAndRecording()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	settleBootstrapTurnIdle(t, h, a, tt, sess.ID)
 	tx := a.msg()
 	m2MultimodalSeedModels(a)
@@ -948,7 +949,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 func TestAgentM2MultimodalModalityMismatchAndPickerBadges(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	defer a.agentStopAllAudioAndRecording()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 	m2MultimodalSeedModels(a)
 
@@ -1086,7 +1087,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.prefs.Interface.Material = 0
 		a.prefs.Interface.Scheme = 2
 		tt.SetDark(true)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 		settleBootstrapTurnIdle(t, h, a, tt, sess.ID)
 		m2MultimodalSeedModels(a)
@@ -1156,7 +1157,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.prefs.Interface.Material = 0
 		a.prefs.Interface.Scheme = 1
 		tt.SetDark(false)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		rec := newMockVoiceRecorder(2500)
 		a.agent.mediaModals.voiceRecorderFactory = func() voice.Recorder { return rec }
 
@@ -1179,7 +1180,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.prefs.Interface.Material = 1
 		a.prefs.Interface.Scheme = 2
 		tt.SetDark(true)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt.SetSize(1280, 760)
 
 		tmpDir := t.TempDir()
@@ -1232,7 +1233,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.prefs.Interface.Scheme = 1
 		tt.SetDark(false)
 		tt.SetSize(720, 480)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		settleBootstrapTurnIdle(t, h, a, tt, sess.ID)
 		a.setLanguage("zh-Hans")

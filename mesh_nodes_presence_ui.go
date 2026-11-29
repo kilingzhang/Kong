@@ -9,10 +9,11 @@ import (
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func remotePresenceMutedDotColor(p uiPalette) ui.Color {
+func remotePresenceMutedDotColor(p kit.Palette) ui.Color {
 	return p.Muted
 }
 
@@ -209,7 +210,7 @@ func (a *app) renderChatPaneHostOfflineStrip(c *ui.Context, rc *chatPaneRenderCt
 	renderActions := func() {
 		if hasAlt {
 			switchLabel := tx.MobileSwitchOnlineGatewayFmt(displayHostLabel(altGW.Label))
-			settingsPrimaryButton(c, key+"-switch", p, switchLabel).
+			kit.SettingsPrimaryButton(c, key+"-switch", p, switchLabel).
 				MinHeight(a.touchControlSize(c, 26)).
 				OnClick(func() {
 					a.touchHapticSelection(c)
@@ -217,7 +218,7 @@ func (a *app) renderChatPaneHostOfflineStrip(c *ui.Context, rc *chatPaneRenderCt
 				})
 		}
 		if !connecting && pres.state != kongproto.NodePresenceRestarting {
-			settingsButton(c, key+"-check", p, tx.RemoteCheckOnline()).
+			kit.SettingsButton(c, key+"-check", p, tx.RemoteCheckOnline()).
 				MinHeight(a.touchControlSize(c, 26)).
 				OnClick(func() {
 					a.touchHapticSelection(c)

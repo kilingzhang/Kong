@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func findMenuItemByID(items []*mygo.MenuItem, id string) *mygo.MenuItem {
@@ -100,7 +101,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 
 	// App menu & Tray menu entries in English and Simplified Chinese.
-	a := newEmptyFluidTestApp("en", 1, false, motionOff)
+	a := newEmptyFluidTestApp("en", 1, false, kit.MotionOff)
 	appItem := findMenuItemByID(a.applicationMenu().Items(), "screensaver")
 	if appItem == nil {
 		t.Fatal("missing screensaver item in applicationMenu")
@@ -141,7 +142,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 	a.stopScreensaver(time.Time{})
 
-	aZh := newEmptyFluidTestApp("zh-Hans", 1, false, motionOff)
+	aZh := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionOff)
 	if item := findMenuItemByID(aZh.applicationMenu().Items(), "screensaver"); item == nil || item.Label != "屏幕保护" {
 		t.Fatalf("unexpected zh-Hans app menu item: %+v", item)
 	}
@@ -218,7 +219,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	tt.Frame()
 
 	// Bilingual Settings search + ScreenSaver idle selector in General -> Advanced.
-	aSettings := newEmptyFluidTestApp("en", 1, false, motionOff)
+	aSettings := newEmptyFluidTestApp("en", 1, false, kit.MotionOff)
 	st := testpreview.NewTester(t, aSettings.settingsView, 900, 620)
 	st.Frame()
 	aSettings.settings.query = "屏保"
@@ -236,7 +237,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatalf("missing screensaver idle control in General settings: %v", st.Texts())
 	}
 
-	aSettingsZh := newEmptyFluidTestApp("zh-Hans", 1, false, motionOff)
+	aSettingsZh := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionOff)
 	stZh := testpreview.NewTester(t, aSettingsZh.settingsView, 900, 620)
 	stZh.Frame()
 	aSettingsZh.settings.query = "screensaver"
@@ -256,7 +257,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 }
 
 func TestScreensaverFluidInteractionAndExit(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.subsystems.onboarding.seedOverride = 42
 	a.subsystems.screensaver.clockOverride = "23:45"
 
@@ -348,7 +349,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 
 func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	// Default "Off" must never auto-start (use motionOff so 45m Advance runs in single hops).
-	aOff := newEmptyFluidTestApp("en", 1, true, motionOff)
+	aOff := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	ttOff := newTester(t, aOff)
 	ttOff.Frame()
 	ttOff.Advance(45 * time.Minute)
@@ -358,7 +359,7 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	}
 
 	// Backgrounded suppression.
-	aBg := newEmptyFluidTestApp("en", 1, true, motionOff)
+	aBg := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	aBg.prefs.Interface.ScreensaverIdle = "5m"
 	aBg.backgrounded = true
 	ttBg := newTester(t, aBg)
@@ -370,7 +371,7 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	}
 
 	// Onboarding suppression.
-	aOnboard := newEmptyFluidTestApp("en", 1, true, motionOff)
+	aOnboard := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	aOnboard.prefs.Interface.ScreensaverIdle = "5m"
 	aOnboard.subsystems.onboarding.open = true
 	ttOnboard := newTester(t, aOnboard)
@@ -382,7 +383,7 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	}
 
 	// "5m" resets on pointer move and triggers only after a full 5m quiet window.
-	a := newEmptyFluidTestApp("en", 1, true, motionOff)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	a.prefs.Interface.ScreensaverIdle = "5m"
 	tt := newTester(t, a)
 	tt.Frame()
@@ -431,7 +432,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 		{"en", "Workspace calm", "1 session running", "2 sessions running", "Move pointer for ripples · Click to feed · Esc to exit"},
 		{"zh-Hans", "工作区静默待命", "1 个会话运行中", "2 个会话运行中", "移动鼠标激起波纹 · 点击投喂 · 按 Esc 退出"},
 	} {
-		a := newEmptyFluidTestApp(lang.code, 1, true, motionOff)
+		a := newEmptyFluidTestApp(lang.code, 1, true, kit.MotionOff)
 		a.subsystems.onboarding.seedOverride = 42
 		a.subsystems.screensaver.clockOverride = "23:45"
 		a.startScreensaver()
@@ -460,7 +461,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 	}
 
 	// Pure mode hides clock, status, and hint cleanly.
-	aPure := newEmptyFluidTestApp("en", 1, true, motionOff)
+	aPure := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	aPure.subsystems.onboarding.seedOverride = 42
 	aPure.subsystems.screensaver.clockOverride = "23:45"
 	aPure.prefs.Interface.ScreensaverShowHUD = false
@@ -476,11 +477,11 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 	// Static pixels under MotionOff and OS ReduceMotion even with pointer moves & advance.
 	for _, tc := range []struct {
 		name         string
-		motion       motionMode
+		motion       kit.MotionMode
 		reduceMotion bool
 	}{
-		{"MotionOff", motionOff, false},
-		{"ReduceMotion", motionSnappy, true},
+		{"MotionOff", kit.MotionOff, false},
+		{"ReduceMotion", kit.MotionSnappy, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newEmptyFluidTestApp("en", 1, true, tc.motion)
@@ -537,7 +538,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 		}
 	}
 
-	aDark := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	aDark := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aDark.subsystems.screensaver.clockOverride = "23:45"
 	aDark.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running"},
@@ -546,26 +547,26 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 	save("screensaver-dark-hud-en", aDark, false, true, false)
 
-	aLight := newEmptyFluidTestApp("zh-Hans", 0, false, motionSnappy)
+	aLight := newEmptyFluidTestApp("zh-Hans", 0, false, kit.MotionSnappy)
 	aLight.subsystems.screensaver.clockOverride = "09:30"
 	save("screensaver-glass-light-zh", aLight, true, false, false)
 
-	aPure := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	aPure := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aPure.prefs.Interface.ScreensaverShowHUD = false
 	save("screensaver-pure-dark", aPure, false, true, false)
 
-	aReduced := newEmptyFluidTestApp("en", 1, true, motionOff)
+	aReduced := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	aReduced.subsystems.screensaver.clockOverride = "23:45"
 	save("screensaver-reduced-motion", aReduced, false, true, true)
 
-	aApproval := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	aApproval := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aApproval.subsystems.screensaver.clockOverride = "23:48"
 	aApproval.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running", PendingCount: 2},
 	}
 	save("screensaver-en-approval", aApproval, false, true, false)
 
-	aFed := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	aFed := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aFed.subsystems.onboarding.seedOverride = 42
 	aFed.subsystems.screensaver.clockOverride = "23:50"
 	aFed.startScreensaver()
@@ -606,7 +607,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	aCompleted := newEmptyFluidTestApp("zh-Hans", 1, false, motionSnappy)
+	aCompleted := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionSnappy)
 	aCompleted.subsystems.onboarding.seedOverride = 42
 	aCompleted.subsystems.screensaver.clockOverride = "09:42"
 	aCompleted.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
@@ -630,7 +631,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 }
 
 func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.subsystems.onboarding.seedOverride = 42
 	a.subsystems.screensaver.clockOverride = "23:45"
 	a.startScreensaver()
@@ -707,7 +708,7 @@ func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 }
 
 func TestScreensaverAquariumFreezesWithReducedMotion(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionOff)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	a.subsystems.onboarding.seedOverride = 42
 	a.subsystems.screensaver.clockOverride = "23:45"
 	a.startScreensaver()
@@ -743,7 +744,7 @@ func TestScreensaverAquariumFreezesWithReducedMotion(t *testing.T) {
 }
 
 func TestScreensaverHiddenAndMinimizedStopsFrames(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.subsystems.onboarding.seedOverride = 42
 	a.startScreensaver()
 
@@ -789,7 +790,7 @@ func TestScreensaverHiddenAndMinimizedStopsFrames(t *testing.T) {
 }
 
 func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.subsystems.onboarding.seedOverride = 42
 	a.subsystems.screensaver.clockOverride = "23:45"
 	a.agent.index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
@@ -876,7 +877,7 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 }
 
 func TestScreensaverAntiMistouchDragbarAndFullscreen(t *testing.T) {
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.subsystems.screensaver.clockOverride = "23:45"
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)

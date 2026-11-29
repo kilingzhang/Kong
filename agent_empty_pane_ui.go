@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
@@ -190,7 +191,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		a.drawAgentNewSessionCosmos(pt, box, darkTheme, p, pv, disableMotion || surfaceHidden)
 	}).Children(func() {
 		// Golden-section vertical focal composition (38.2% top / 61.8% bottom).
-		ui.Box(c).Grow(goldenMinor).MinHeight(4)
+		ui.Box(c).Grow(kit.GoldenMinor).MinHeight(4)
 
 		ui.Column(c.Key("new-sess-center-" + blk.ID)).FillWidth().MaxWidth(a.agentNewSessionMaxWidth(paneW)).MinWidth(0).Gap(13).AlignItems(ui.Center).
 			HandleInput(func(ui.InputEvent) bool { return false }).Children(func() {
@@ -230,7 +231,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		if a.translationSideOrbVisible(blk, pv) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen) {
 			bottomSpacerMinH = max(bottomSpacerMinH, orbBottom+translationSideOrbSize(c)+12-20)
 		}
-		ui.Box(c).Grow(goldenInv).MinHeight(bottomSpacerMinH)
+		ui.Box(c).Grow(kit.GoldenInv).MinHeight(bottomSpacerMinH)
 		a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: effEngine, bottomOffset: orbBottom})
 	})
 }
@@ -239,7 +240,7 @@ func (a *app) composerMetaControlHeight(c *ui.Context) float32 {
 	if a.viewport.DockedComposer && a.viewport.IsCompact() && a.viewport.KeyboardOpen {
 		return 34
 	}
-	return workspaceControlSize(c, 26)
+	return kit.WorkspaceControlSize(c, 26)
 }
 
 type agentBottomSheetOpenKey struct {
@@ -247,7 +248,7 @@ type agentBottomSheetOpenKey struct {
 	ptr *string
 }
 
-func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
+func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
 	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.canOpenInLocalHostShell(projSID)
 	projDisplay := a.projectDisplayName(tx, proj)
@@ -271,20 +272,20 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	open := ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", selected}, func() bool { return false })
 	b := ui.ButtonBase(c).
 		Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).
-		Shrink(1).MinWidth(workspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
+		Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
 		Label(projLabel).Tooltip(pathfmt.ShortenHome(proj.RootPath))
 	if b.Pressed() {
 		b.Background(p.Pressed)
 	} else if *open {
 		b.Background(surf.RowSelected)
-	} else if touchHover(c, b) {
+	} else if kit.TouchHover(c, b) {
 		b.Background(p.Hover)
 	}
-	applyTouchPressScale(c, b, 0.96, disableMotion)
+	kit.ApplyTouchPressScale(c, b, 0.96, disableMotion)
 	b.Children(func() {
-		agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
+		agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, shownText).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
-		chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	b.OnClick(func() {
 		a.touchHapticSelection(c)
@@ -292,8 +293,8 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	})
 
 	folderServices := c.Services()
-	revealIc := folderIcon
-	copyPathIc := copyIcon
+	revealIc := kit.FolderIcon
+	copyPathIc := kit.CopyIcon
 	var hdrProjItems []phoneActionSheetItem
 	if canRevealProj {
 		rootPath := proj.RootPath
@@ -365,7 +366,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 		col.Draw(func(pt *ui.Painter, box ui.Rect) {
 			a.drawEmptyProjectFluid(pt, box, darkTheme, p, &pv.emptyFluid, disableMotion, surfaceHidden)
 		}).Children(func() {
-			ui.Box(c).Grow(goldenMinor).MinHeight(0)
+			ui.Box(c).Grow(kit.GoldenMinor).MinHeight(0)
 
 			hero := ui.Column(c.Key("chat-empty-hero-"+blk.ID)).FillWidth().MaxWidth(480).MinWidth(0).Padding(13, 21).Radius(13).Gap(8).AlignItems(ui.Center)
 			if dragOver {
@@ -377,7 +378,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 			}
 			hero.Children(func() {
 				ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-					renderPixelPlanetBadge(c, 20, darkTheme, p)
+					kit.RenderPixelPlanetBadge(c, 20, darkTheme, p)
 					ui.Text(c, title).Role(ui.RoleHeading).Level(1).FontSize(m.PageTitleFont + 2).FontWeight(600).TextColor(p.Text)
 				})
 				if detail != "" {
@@ -438,7 +439,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 						}
 					}
 					btn.Children(func() {
-						agentFolderPlusIcon.standardView(c, p.Accent).Shrink(0)
+						agentFolderPlusIcon.StandardView(c, p.Accent).Shrink(0)
 						ui.Text(c, btnLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					btn.OnClick(func() {
@@ -446,10 +447,10 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 					})
 					if !a.isDesktopPlatform() && a.connectedProjectPickerServer(blk.ID) == "" {
 						services := c.Services()
-						qrBtn := settingsButton(c, "empty-scan-qr-"+blk.ID, p, tx.RemoteScanQR()).
+						qrBtn := kit.SettingsButton(c, "empty-scan-qr-"+blk.ID, p, tx.RemoteScanQR()).
 							Height(btnH).Padding(0, 14).Radius(10).
 							OnClick(a.openMobileQRScanner)
-						pasteBtn := settingsButton(c, "empty-paste-pair-"+blk.ID, p, tx.RemotePastePairing()).
+						pasteBtn := kit.SettingsButton(c, "empty-paste-pair-"+blk.ID, p, tx.RemotePastePairing()).
 							Height(btnH).Padding(0, 14).Radius(10).
 							OnClick(func() {
 								a.pairRemoteHostFromInput(services.ReadClipboard())
@@ -462,14 +463,14 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 				})
 			})
 
-			ui.Box(c).Grow(goldenInv).MinHeight(0)
+			ui.Box(c).Grow(kit.GoldenInv).MinHeight(0)
 		})
 		return
 	}
 
 	renderTitle := func(title string) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			renderPixelPlanetBadge(c, 18, c.Theme().Dark, p)
+			kit.RenderPixelPlanetBadge(c, 18, c.Theme().Dark, p)
 			ui.Text(c, title).FontSize(m.PageTitleFont).FontWeight(600).TextColor(p.Text)
 		})
 	}

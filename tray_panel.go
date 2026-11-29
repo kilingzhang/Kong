@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -386,7 +387,7 @@ func (a *app) trayPanelView(c *ui.Context) {
 		c.Root().Background(p.Canvas)
 	}
 
-	instant := a.motion == int(motionOff)
+	instant := a.motion == int(kit.MotionOff)
 	reduced := c.Preferences().ReduceMotion
 	noSpatial := instant || reduced
 

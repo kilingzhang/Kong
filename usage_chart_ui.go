@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -250,7 +251,7 @@ func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs)
 		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).IgnoreInput(true)
 	if !a.agentMotionDisabled(c) {
 		tip.Transition(ui.ElementTransition{
-			Position: true, Duration: 95 * time.Millisecond, ExitDuration: 75 * time.Millisecond, Ease: motionEaseOut,
+			Position: true, Duration: 95 * time.Millisecond, ExitDuration: 75 * time.Millisecond, Ease: kit.MotionEaseOut,
 			Enter: &ui.Motion{Scale: 0.96, Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 		})
 	}

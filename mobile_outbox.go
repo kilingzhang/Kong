@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/translate"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -451,7 +452,7 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 func (a *app) renderMobileOutboxItems(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	blk *UIBlock,
@@ -485,14 +486,14 @@ func (a *app) renderMobileOutboxItems(
 							if label == "" {
 								label = "media"
 							}
-							icon := fileImageIcon
+							icon := kit.FileImageIcon
 							if strings.HasPrefix(strings.ToLower(m.MimeType), "audio/") || agentIsAudioPath(m.Path) {
 								icon = agentAudioWaveIcon
 							}
 							ui.Row(c.Key(fmt.Sprintf("outbox-media-%s-%d", item.ID, idx))).
 								Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).
 								Background(chipBg).Border(0.5, p.Border.Alpha(0.55)).Children(func() {
-								icon.standardView(c, tones.Secondary).Shrink(0)
+								icon.StandardView(c, tones.Secondary).Shrink(0)
 								ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 							})
 						}
@@ -507,7 +508,7 @@ func (a *app) renderMobileOutboxItems(
 							ui.Row(c.Key(fmt.Sprintf("outbox-att-%s-%d", item.ID, idx))).
 								Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).
 								Background(chipBg).Border(0.5, p.Border.Alpha(0.55)).Children(func() {
-								agentComposerFileIcon(att).standardView(c, tones.Secondary).Shrink(0)
+								agentComposerFileIcon(att).StandardView(c, tones.Secondary).Shrink(0)
 								ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 							})
 						}
@@ -526,7 +527,7 @@ func (a *app) renderMobileOutboxItems(
 			ui.Row(c.Key("outbox-meta-" + item.ID)).AlignItems(ui.Center).Gap(8).Children(func() {
 				switch item.State {
 				case mobileOutboxStateSending:
-					renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+					kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
 					ui.Text(c, tx.MobileOutboxSending()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
 				case mobileOutboxStateFailed:
 					ui.Box(c).Size(6, 6).Radius(3).Background(p.Danger).Shrink(0)
@@ -537,7 +538,7 @@ func (a *app) renderMobileOutboxItems(
 					ui.Text(c, errLbl).FontSize(11.5).TextColor(p.Danger).MaxWidth(180).SingleLine().Ellipsis("…").Selectable()
 					retryBtn := ui.ButtonBase(c.Key("outbox-retry-"+item.ID)).MinHeight(a.touchControlSize(c, 24)).
 						Padding(0, 8).Radius(6).Center().Label(tx.RemoteRetry())
-					applyTouchPressScale(c, retryBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, retryBtn, 0.94, disableMotion)
 					retryBtn.Children(func() {
 						ui.Text(c, tx.RemoteRetry()).FontSize(11.5).FontWeight(600).TextColor(p.Accent).SingleLine()
 					})
@@ -548,7 +549,7 @@ func (a *app) renderMobileOutboxItems(
 					if !item.SkipTranslation && a.translationEnabledFor(item.SessionID, item.Engine) && translate.ShouldTranslateInput(item.Prompt) {
 						skipBtn := ui.ButtonBase(c.Key("outbox-skip-tr-"+item.ID)).MinHeight(a.touchControlSize(c, 24)).
 							Padding(0, 8).Radius(6).Center().Label(tx.ChatTransSkipAndSend())
-						applyTouchPressScale(c, skipBtn, 0.94, disableMotion)
+						kit.ApplyTouchPressScale(c, skipBtn, 0.94, disableMotion)
 						skipBtn.Children(func() {
 							ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 						})
@@ -571,7 +572,7 @@ func (a *app) renderMobileOutboxItems(
 				if item.State != mobileOutboxStateSending {
 					editBtn := ui.ButtonBase(c.Key("outbox-edit-"+item.ID)).MinHeight(a.touchControlSize(c, 24)).
 						Padding(0, 8).Radius(6).Center().Label(tx.MobileOutboxEdit())
-					applyTouchPressScale(c, editBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, editBtn, 0.94, disableMotion)
 					editBtn.Children(func() {
 						ui.Text(c, tx.MobileOutboxEdit()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 					})
@@ -582,7 +583,7 @@ func (a *app) renderMobileOutboxItems(
 
 					cancelBtn := ui.ButtonBase(c.Key("outbox-cancel-"+item.ID)).MinHeight(a.touchControlSize(c, 24)).
 						Padding(0, 8).Radius(6).Center().Label(tx.MobileOutboxCancel())
-					applyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
 					cancelBtn.Children(func() {
 						ui.Text(c, tx.MobileOutboxCancel()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})

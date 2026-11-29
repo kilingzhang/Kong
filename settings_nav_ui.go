@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type settingsNavRenderCtx struct {
-	p           uiPalette
-	m           UIMetrics
+	p           kit.Palette
+	m           kit.UIMetrics
 	tx          locales.Messages
 	s           *settingsState
 	nav         *settingsStackNavState
@@ -105,11 +106,11 @@ func (a *app) renderSettingsCategoryRow(c *ui.Context, args settingsCategoryRowA
 		row.Background(selected)
 	} else if interactive && row.Pressed() {
 		row.Background(p.Pressed)
-	} else if interactive && touchHover(c, row) {
+	} else if interactive && kit.TouchHover(c, row) {
 		row.Background(p.Hover)
 	}
 	if interactive {
-		applyTouchPressScale(c, row, 0.985, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, row, 0.985, a.agentMotionDisabled(c))
 	}
 	row.Children(func() {
 		settingsCategoryIcon(c, category, iconSz)
@@ -140,7 +141,7 @@ func (a *app) renderSettingsCategoryRow(c *ui.Context, args settingsCategoryRowA
 			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
 		}
 		if stacked {
-			forwardIcon.standardView(c, p.Muted.Alpha(0.7))
+			kit.ForwardIcon.StandardView(c, p.Muted.Alpha(0.7))
 		}
 	})
 	if interactive {
@@ -279,7 +280,7 @@ func (a *app) renderSettingsCategorySearchBox(c *ui.Context, sc *settingsNavRend
 	}
 	ui.Row(c).Height(a.touchControlSize(c, m.SettingsSearchHeight)).Margin(searchMarginTop, searchMarginX, 8, searchMarginX).Padding(0, searchPadX).Gap(6).AlignItems(ui.Center).Radius(searchRadius).
 		Background(search).Border(1, p.Text.Alpha(.09)).Children(func() {
-		searchIcon.standardView(c, p.Muted)
+		kit.SearchIcon.StandardView(c, p.Muted)
 		if interactive {
 			ui.TextInput(c.Key("settings-search"), &s.query).Bind(&s.searchHandle).Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).Grow(1).MinWidth(0).
 				Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(searchFontSize).OnSubmit(func() {
@@ -315,18 +316,18 @@ func (a *app) renderSettingsCategorySearchBox(c *ui.Context, sc *settingsNavRend
 				clearBtn.Transition(ui.ElementTransition{
 					Duration:     115 * time.Millisecond,
 					ExitDuration: 90 * time.Millisecond,
-					Ease:         motionEaseOut,
+					Ease:         kit.MotionEaseOut,
 					Enter:        &ui.Motion{Scale: 0.8, Opacity: 0},
 					Exit:         &ui.Motion{Scale: 0.8, Opacity: 0},
 				})
 			}
 			if clearBtn.Pressed() {
 				clearBtn.Background(p.Pressed)
-			} else if touchHover(c, clearBtn) {
+			} else if kit.TouchHover(c, clearBtn) {
 				clearBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, clearBtn, 0.92, a.agentMotionDisabled(c))
-			clearBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+			kit.ApplyTouchPressScale(c, clearBtn, 0.92, a.agentMotionDisabled(c))
+			clearBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 			clearBtn.OnClick(func() {
 				a.touchHapticLight(c)
 				s.query = ""
@@ -365,7 +366,7 @@ func (a *app) renderSettingsDetailColumn(c *ui.Context, sc *settingsNavRenderCtx
 					dx := touch.X - touch.StartX
 					dy := touch.Y - touch.StartY
 					absDY := max(dy, -dy)
-					if dx >= compactSidebarTravel && dx > 1.5*absDY {
+					if dx >= kit.CompactSidebarTravel && dx > 1.5*absDY {
 						doStackBack(true)
 						break
 					}
@@ -392,7 +393,7 @@ func (a *app) renderSettingsDetailColumn(c *ui.Context, sc *settingsNavRenderCtx
 	contentCol.Children(func() {
 		if stacked && !s.showCategories && a.useTouchUI(c) && hasSliders {
 			edgeBack := ui.Box(c.Key("settings-slider-edge-back")).Absolute().Left(0).Top(0).Bottom(0).
-				Width(gestureSettingsEdgeWidth).ZIndex(25)
+				Width(kit.GestureSettingsEdgeWidth).ZIndex(25)
 			edgeBack.Draggable(&a.compactNavB.settingsBackOffset, ui.DraggableOptions{
 				Axis: ui.Horizontal, Bounds: &ui.Rect{W: availBackW}, Rigid: true,
 				Snap: ui.Nearest(ui.Point{}, ui.Point{X: availBackW}), Animation: a.gestureNavAnim(c),
@@ -477,16 +478,16 @@ func (a *app) renderSettingsDetailHeader(c *ui.Context, sc *settingsNavRenderCtx
 		}
 		header.Children(func() {
 			if stacked {
-				settingsHeaderActionButton(c, "settings-show-categories", p, tx.SettingsCategoriesLabel()).
+				kit.SettingsHeaderActionButton(c, "settings-show-categories", p, tx.SettingsCategoriesLabel()).
 					OnClick(func() { s.showCategories = true })
 			} else {
 				history := ui.Row(c).Width(55).Height(26).AlignItems(ui.Center).Radius(7).
 					Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 				history.Children(func() {
 					disableMotion := a.pillMotionDisabled(c)
-					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-back", label: tx.SettingsBack(), icon: backIcon, disabled: s.position == 0, action: func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
+					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-back", label: tx.SettingsBack(), icon: kit.BackIcon, disabled: s.position == 0, action: func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
 					ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-forward", label: tx.SettingsForward(), icon: forwardIcon, disabled: s.position+1 >= len(s.history), action: func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
+					settingsHistoryButton(c, settingsHistoryBtnOpts{key: "history-forward", label: tx.SettingsForward(), icon: kit.ForwardIcon, disabled: s.position+1 >= len(s.history), action: func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p: p, disableMotion: disableMotion})
 				})
 			}
 			if s.subpage != "" {
@@ -496,26 +497,26 @@ func (a *app) renderSettingsDetailHeader(c *ui.Context, sc *settingsNavRenderCtx
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 					crumb := ui.ButtonBase(c.Key("settings-breadcrumb-parent-"+catID)).Label(parentTitle).
 						Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
-					if touchHover(c, crumb) {
+					if kit.TouchHover(c, crumb) {
 						crumb.Background(p.Hover)
 					}
 					crumb.Children(func() {
 						ui.Text(c, parentTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
 					})
 					crumb.OnClick(func() { s.navigate(s.selected); a.shortcutSettingsDidNavigate() })
-					forwardIcon.standardView(c, p.Muted.Alpha(.55))
+					kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
 					if parentSub != "" {
 						midTitle := s.subpageTitle(tx, parentSub)
 						mid := ui.ButtonBase(c.Key("settings-breadcrumb-sub-"+parentSub)).Label(midTitle).
 							Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
-						if touchHover(c, mid) {
+						if kit.TouchHover(c, mid) {
 							mid.Background(p.Hover)
 						}
 						mid.Children(func() {
 							ui.Text(c, midTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
 						})
 						mid.OnClick(func() { s.navigateSubpage(parentSub); a.shortcutSettingsDidNavigate() })
-						forwardIcon.standardView(c, p.Muted.Alpha(.55))
+						kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
 					}
 					ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
 				})
@@ -558,7 +559,7 @@ func (a *app) renderSettingsFloatingErrorBanner(c *ui.Context, sc *settingsNavRe
 				bar.Transition(ui.ElementTransition{
 					Duration:     175 * time.Millisecond,
 					ExitDuration: 120 * time.Millisecond,
-					Ease:         motionEaseOut,
+					Ease:         kit.MotionEaseOut,
 					Enter:        &ui.Motion{Y: -10, Scale: 0.98, Opacity: 0},
 					Exit:         &ui.Motion{Y: -8, Opacity: 0},
 				})
@@ -570,12 +571,12 @@ func (a *app) renderSettingsFloatingErrorBanner(c *ui.Context, sc *settingsNavRe
 					Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 				if dismiss.Pressed() {
 					dismiss.Background(p.Pressed)
-				} else if touchHover(c, dismiss) {
+				} else if kit.TouchHover(c, dismiss) {
 					dismiss.Background(p.Hover)
 				}
-				applyTouchPressScale(c, dismiss, 0.92, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, dismiss, 0.92, a.agentMotionDisabled(c))
 				dismiss.Children(func() {
-					closeIcon.standardView(c, p.Danger)
+					kit.CloseIcon.StandardView(c, p.Danger)
 				})
 				dismiss.OnClick(func() {
 					a.touchHapticLight(c)

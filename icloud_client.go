@@ -21,6 +21,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 type cloudPeerDiscoveryBackend interface {
@@ -103,7 +104,7 @@ func (a *app) shouldDisableRealAppleCloud() bool {
 	if a != nil {
 		stateDir = a.server.cfg.StateDir
 	}
-	return shouldDisableRealAppleCloudFor(isGoTestProcess(), creationWithE2E, platformDesktop, stateDir)
+	return shouldDisableRealAppleCloudFor(isGoTestProcess(), creationWithE2E, kit.PlatformDesktop, stateDir)
 }
 
 func (a *app) ensureAppleCloudService() cloudPeerDiscoveryBackend {
@@ -483,7 +484,7 @@ func (a *app) effectiveRelayURL() string {
 }
 
 func (a *app) syncRelaySelectionIfNeeded() {
-	if !platformDesktop || !a.server.prefsSync.draftReady {
+	if !kit.PlatformDesktop || !a.server.prefsSync.draftReady {
 		return
 	}
 	want := strings.TrimSpace(a.effectiveRelayURL())

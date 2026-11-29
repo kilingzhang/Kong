@@ -23,6 +23,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
+	"kong/internal/ui/kit"
 )
 
 func newRemoteHostUITestApp(t *testing.T) *app {
@@ -126,7 +127,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			st.softKB.modifiers = map[string]bool{}
 			tc.setup(st)
 			tt := ui.NewTester(func(c *ui.Context) {
-				a.remoteDesktopDialog(c, uiColors(false))
+				a.remoteDesktopDialog(c, kit.Colors(false))
 			}, 1000, 760)
 			tt.Frame()
 			if !tt.HasText("Studio Mac") {
@@ -150,7 +151,7 @@ func TestRemoteHostDeviceControlsShowSwitchesForAnyPairedDevice(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	device := kongproto.PairedClientSummary{ID: "pc_1", Label: "Paired iPad"}
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteHostDeviceControls(c, uiColors(false), device)
+		a.remoteHostDeviceControls(c, kit.Colors(false), device)
 	}, 420, 200)
 	tt.Frame()
 	if !tt.HasText("View") || !tt.HasText("Control") {
@@ -167,7 +168,7 @@ func TestRemoteHostDeviceControlsDesktopSwitches(t *testing.T) {
 		HostDesktopControl: false,
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteHostDeviceControls(c, uiColors(false), device)
+		a.remoteHostDeviceControls(c, kit.Colors(false), device)
 	}, 420, 200)
 	tt.Frame()
 	if !tt.HasText("View") || !tt.HasText("Control") {
@@ -262,7 +263,7 @@ func TestRemoteHostPermissionBusyDoesNotLockOtherSettingsActions(t *testing.T) {
 	a.remoteHost.loaded = true
 	a.remoteHost.status.ActiveSessions = 1
 	a.remoteHost.busyPerm = "screen_recording:guide"
-	p := uiColors(false)
+	p := kit.Colors(false)
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
 	}, 720, 420)
@@ -296,7 +297,7 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 	a.remoteHost.loaded = true
 	a.remoteHost.status.ScreenRecording = kongproto.RemoteHostPermissionDenied
 	a.remoteHost.status.Accessibility = kongproto.RemoteHostPermissionDenied
-	p := uiColors(false)
+	p := kit.Colors(false)
 	render := func() *ui.Tester {
 		return ui.NewTester(func(c *ui.Context) {
 			a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
@@ -332,7 +333,7 @@ func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 	a.setTestGateway(newFakeGateway("host:local"))
 	a.remoteHost.loaded = true
 	a.remoteHost.status.KeepAwake = true
-	p := uiColors(false)
+	p := kit.Colors(false)
 	render := func() *ui.Tester {
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
@@ -430,7 +431,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 
 	// Desktop session header keeps top chrome minimal (Remote desktop is managed in the Right Panel).
 	ttDesktop := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		tx := a.tx(c)
 		a.renderAgentWorkspaceHeaderActions(c, workspaceHeaderActionsArgs{t: c.Theme(), p: p, tx: tx, wl: wl, win: win, blk: remoteBlk, headerActionTone: p.Muted, actionGap: 6, leafW: 420})
 	}, 420, 44)
@@ -444,8 +445,8 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	rpID := a.ensureWorkspaceRightPanelOpen(remoteBlk.ID)
 	rpBlk := wl.Blocks[rpID]
 	ttRightPanel := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 420})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 420})
 	}, 420, 640)
 	ttRightPanel.Frame()
 	rdBtn, found := ttRightPanel.AccessByRole(ui.RoleButton, a.msg().RpSurfaceRemoteDesktop())
@@ -468,7 +469,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 		t.Fatalf("expected host picker to open for local session with multiple remote hosts")
 	}
 	ttPicker := ui.NewTester(func(c *ui.Context) {
-		a.remoteDesktopHostPickerDialog(c, uiColors(false))
+		a.remoteDesktopHostPickerDialog(c, kit.Colors(false))
 	}, 420, 640)
 	ttPicker.Frame()
 	for _, want := range []string{"Choose a Mac to control", "Studio Mac", "Mac mini", "Manage devices"} {
@@ -553,7 +554,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	stD.softKB.modifiers = map[string]bool{}
 
 	ttDesk := ui.NewTester(func(c *ui.Context) {
-		aDesk.remoteDesktopDesktopStage(c, uiColors(true), aDesk.tx(c), true, func() {})
+		aDesk.remoteDesktopDesktopStage(c, kit.Colors(true), aDesk.tx(c), true, func() {})
 	}, 1280, 800)
 	ttDesk.Frame()
 	for _, want := range []string{"kong-dev-remote", "Kuycon P32U", "控制中"} {
@@ -639,7 +640,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	// 1. Mobile Portrait: Letterbox-docked glass capsule bar in top black area + Virtual Cursor + Portrait Trackpad Zone + Thumb Capsule.
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.updateViewportProfile(c)
-		a.remoteDesktopDialog(c, uiColors(true))
+		a.remoteDesktopDialog(c, kit.Colors(true))
 	}, 390, 844)
 	tt.Frame()
 	for _, want := range []string{"kong-dev-remote", "右键", "触控板区域"} {
@@ -682,7 +683,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 844, 390
 	ttLand := ui.NewTester(func(c *ui.Context) {
 		a.updateViewportProfile(c)
-		a.remoteDesktopDialog(c, uiColors(true))
+		a.remoteDesktopDialog(c, kit.Colors(true))
 	}, 844, 390)
 	ttLand.Frame()
 	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-pullhandle-zh")
@@ -786,7 +787,7 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteDesktopDesktopStage(c, uiColors(true), a.tx(c), true, func() {})
+		a.remoteDesktopDesktopStage(c, kit.Colors(true), a.tx(c), true, func() {})
 	}, 1200, 760)
 	tt.Frame()
 	// Advance a second pass so any captured element from pass 1 is expired.
@@ -983,7 +984,7 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	st.menusA.mobileSheetOpen = true
 	ttMob := ui.NewTester(func(c *ui.Context) {
 		a.updateViewportProfile(c)
-		a.remoteDesktopDialog(c, uiColors(true))
+		a.remoteDesktopDialog(c, kit.Colors(true))
 	}, 393, 852)
 	ttMob.Frame()
 	for _, want := range []string{"指针大小", "1.5×", "自适应虚拟屏", "HEVC 4:4:4 锐利文字"} {
@@ -1044,8 +1045,8 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	//    - remoteDesktopDialog must NOT render as a fullscreen modal overlay while embedded.
 	//    - Embedded toolbar and pop-out button render cleanly inside the Right Panel.
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 520})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 520})
 		a.renderGlobalRemoteModals(c, p, false)
 	}, 520, 680)
 	tt.Frame()
@@ -1116,7 +1117,7 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 		t.Fatal("expected host picker dialog to open for local session with multiple hosts")
 	}
 	ttPicker := ui.NewTester(func(c *ui.Context) {
-		a.remoteDesktopHostPickerDialog(c, uiColors(false))
+		a.remoteDesktopHostPickerDialog(c, kit.Colors(false))
 	}, 460, 620)
 	ttPicker.Frame()
 	miniBtn, ok := ttPicker.AccessByRole(ui.RoleButton, "Mac mini")
@@ -1215,7 +1216,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: uiColors(true), tx: a.tx(c), embedded: true, paneW: 760})
+		a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: kit.Colors(true), tx: a.tx(c), embedded: true, paneW: 760})
 	}, 760, 620)
 	tt.Frame()
 	if !tt.HasText(a.msg().RemoteDesktopStageStarting()) {
@@ -1411,7 +1412,7 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(func(c *ui.Context) {
-		a.remoteDesktopDialog(c, uiColors(false))
+		a.remoteDesktopDialog(c, kit.Colors(false))
 	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()

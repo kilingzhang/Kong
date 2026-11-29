@@ -15,12 +15,13 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 // serverErrorRow keeps a failure inside the card whose control caused it, next
 // to the action instead of after the whole page, with a dismiss control so an
 // old error does not linger over later attempts.
-func serverErrorRow(c *ui.Context, key string, p uiPalette, tx locales.Messages, message string, onDismiss func()) {
+func serverErrorRow(c *ui.Context, key string, p kit.Palette, tx locales.Messages, message string, onDismiss func()) {
 	message = strings.TrimSpace(pathfmt.ShortenHomeInText(message))
 	if message == "" {
 		return
@@ -36,7 +37,7 @@ func serverErrorRow(c *ui.Context, key string, p uiPalette, tx locales.Messages,
 			dismiss.Background(p.Hover)
 		}
 		dismiss.Children(func() {
-			closeIcon.standardView(c, p.Danger)
+			kit.CloseIcon.StandardView(c, p.Danger)
 		})
 		dismiss.OnClick(onDismiss)
 	})
@@ -79,13 +80,13 @@ func (a *app) confirmServerAction(title, detail, confirm string, action func()) 
 	a.invalidateAllWindows()
 }
 
-func (a *app) serverConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) serverConfirmation(c *ui.Context, p kit.Palette) {
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	s := &a.server
 	cancel := func() { s.confirmModal.confirmOpen = false; s.confirmModal.confirmAction = nil }
 	ui.DialogBase(c.Key("server-confirmation"), &s.confirmModal.confirmOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
+		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
@@ -108,9 +109,9 @@ func (a *app) serverConfirmation(c *ui.Context, p uiPalette) {
 				ui.Text(c, s.confirmModal.confirmDetail).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, "server-confirm-cancel", p, locales.Catalog.Format(a.effectiveLocale(c), "serverCancel", nil)).
+				kit.SettingsButton(c, "server-confirm-cancel", p, locales.Catalog.Format(a.effectiveLocale(c), "serverCancel", nil)).
 					Bind(&s.confirmModal.confirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel).OnShortcut(0, ui.KeyEnter, cancel)
-				settingsDangerButton(c, "server-confirm-apply", p, s.confirmModal.confirmLabel).
+				kit.SettingsDangerButton(c, "server-confirm-apply", p, s.confirmModal.confirmLabel).
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					action := s.confirmModal.confirmAction
 					cancel()
@@ -130,10 +131,10 @@ func (a *app) stopPairCountdownLocked() {
 	}
 }
 
-func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card ui.Color, first bool) {
+func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, selectedColor, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	_, label, route, rttMs, connected := a.activeGatewaySummary()
 	a.gw.mu.RLock()
 	switching := a.gw.switching
@@ -189,7 +190,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 				info.FillWidth()
 			}
 			info.Children(func() {
-				renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), pulsing, a.agentMotionDisabled(c)).Shrink(0)
+				kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), pulsing, a.agentMotionDisabled(c)).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					title := label
 					if title == "" && !connected && !switching {
@@ -203,14 +204,14 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 		renderActions := func() {
 			if !connected && !switching && a.hasIngressGatewayTarget() {
 				if altOnline, hasAltOnline := a.findAlternativeOnlineMobileGateway(); hasAltOnline {
-					settingsPrimaryButton(c, "ingress-gateway-switch-online", p, tx.MobileSwitchOnlineGatewayFmt(displayHostLabel(altOnline.Label))).
+					kit.SettingsPrimaryButton(c, "ingress-gateway-switch-online", p, tx.MobileSwitchOnlineGatewayFmt(displayHostLabel(altOnline.Label))).
 						OnClick(func() {
 							a.touchHapticSelection(c)
 							a.switchIngressGatewayAsync(altOnline.ID)
 						})
 				}
 				if !a.server.connecting && ingressPres.state != kongproto.NodePresenceRestarting {
-					settingsButton(c, "ingress-gateway-retry", p, tx.RemoteRetry()).
+					kit.SettingsButton(c, "ingress-gateway-retry", p, tx.RemoteRetry()).
 						OnClick(func() {
 							a.touchHapticSelection(c)
 							a.startOrUpdateMobileHostConnector(true)
@@ -222,7 +223,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 				if switching {
 					btnLabel = tx.GatewayIngressSwitching()
 				}
-				btn := settingsButton(c, "ingress-gateway-switch", p, btnLabel).Disabled(switching)
+				btn := kit.SettingsButton(c, "ingress-gateway-switch", p, btnLabel).Disabled(switching)
 				btn.OnClick(func() {
 					a.touchHapticSelection(c)
 					a.gw.mu.Lock()
@@ -246,7 +247,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 									row.Background(selectedColor)
 								} else if row.Pressed() {
 									row.Background(p.Pressed)
-								} else if touchHover(c, row) {
+								} else if kit.TouchHover(c, row) {
 									row.Background(p.Hover)
 								}
 								row.Children(func() {
@@ -260,7 +261,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 										}
 									})
 									if item.Active {
-										copiedIcon.standardView(c, p.Accent).Shrink(0)
+										kit.CopiedIcon.StandardView(c, p.Accent).Shrink(0)
 									}
 								})
 								row.OnClick(func() {
@@ -301,7 +302,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 	})
 }
 
-func (a *app) mobileKeepAliveCard(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) mobileKeepAliveCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	settingsCard(c, card, func() {
 		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
@@ -309,14 +310,14 @@ func (a *app) mobileKeepAliveCard(c *ui.Context, p uiPalette, card ui.Color) {
 			keepAliveDetail = st.LastError
 		}
 		settingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
-			settingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
+			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(a.preferencesChanged)
 		})
 	})
 }
 
-func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	settingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
 	settingsCard(c, card, func() {
@@ -340,7 +341,7 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 		}
 		settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
 			if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
-				settingsButton(c, "mobile-icloud-sync", p, tx.ServerICloudSyncNow()).
+				kit.SettingsButton(c, "mobile-icloud-sync", p, tx.ServerICloudSyncNow()).
 					Disabled(cloudSyncing).
 					OnClick(a.triggerCloudMeshSync)
 			}
@@ -353,13 +354,13 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 			p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(info.RelayURL))
 		}
 		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
-			settingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
+			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 				OnClick(a.openP2PDiagnostics)
 		})
 	})
 }
 
-func (a *app) mobileNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) mobileNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	settingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
 	settingsCard(c, card, func() {
@@ -368,7 +369,7 @@ func (a *app) mobileNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.C
 			keepAliveDetail = st.LastError
 		}
 		settingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
-			settingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
+			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &a.prefs.Network.BackgroundKeepAlive).
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(a.preferencesChanged)
 		})
@@ -468,14 +469,14 @@ func formatSixDigitPIN(pin string) string {
 	return p
 }
 
-func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
+func (a *app) serverPairingDialog(c *ui.Context, p kit.Palette) {
 	s := &a.server
 	if !s.pairModal.pairOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	dismiss := func() {
 		a.cancelServerPairing()
@@ -503,11 +504,11 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 			if s.pairModal.pairedConfirmClient != "" {
 				ui.Column(c).FillWidth().Padding(12, 8).Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(44, 44).Radius(22).Background(p.Success.Alpha(.16)).Center().Children(func() {
-						copiedIcon.standardView(c, p.Success)
+						kit.CopiedIcon.StandardView(c, p.Success)
 					})
 					ui.Text(c, tx.PairModalSuccessTitle()).FontSize(16).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
 					ui.Text(c, tx.PairModalSuccessBody(s.pairModal.pairedConfirmClient)).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center)
-					settingsPrimaryButton(c, "pair-modal-done", p, tx.PairModalDone()).FillWidth().Height(34).OnClick(dismiss)
+					kit.SettingsPrimaryButton(c, "pair-modal-done", p, tx.PairModalDone()).FillWidth().Height(34).OnClick(dismiss)
 				})
 				return
 			}
@@ -541,7 +542,7 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 								if time.Now().Before(s.pairModal.pairCopyPINUntil) {
 									pinCopyLbl = tx.ServerCopied()
 								}
-								settingsButton(c, "pair-modal-copy-pin", p, pinCopyLbl).Height(26).OnClick(func() {
+								kit.SettingsButton(c, "pair-modal-copy-pin", p, pinCopyLbl).Height(26).OnClick(func() {
 									services.WriteClipboard(s.pairModal.pairing.PIN)
 									s.pairModal.pairCopyPINUntil = time.Now().Add(2 * time.Second)
 									a.invalidateAllWindows()
@@ -555,7 +556,7 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 						if time.Now().Before(s.pairModal.pairCopyTokenUntil) {
 							tokLabel = tx.ServerCopied()
 						}
-						settingsPrimaryButton(c, "pair-modal-copy-token", p, tokLabel).FillWidth().Height(32).OnClick(func() {
+						kit.SettingsPrimaryButton(c, "pair-modal-copy-token", p, tokLabel).FillWidth().Height(32).OnClick(func() {
 							services.WriteClipboard(s.pairModal.pairing.Code)
 							s.pairModal.pairCopyTokenUntil = time.Now().Add(2 * time.Second)
 							a.invalidateAllWindows()
@@ -568,15 +569,15 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 			} else {
 				ui.Column(c).FillWidth().Padding(18, 12).Radius(10).Background(trackColor).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.PairModalExpired()).FontSize(13).TextColor(p.Muted).TextAlign(ui.Center)
-					settingsPrimaryButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(32).OnClick(regenerate)
+					kit.SettingsPrimaryButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(32).OnClick(regenerate)
 				})
 			}
 
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 				if valid {
-					settingsButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(30).OnClick(regenerate)
+					kit.SettingsButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(30).OnClick(regenerate)
 				}
-				settingsButton(c, "server-pair-cancel", p, tx.ServerCancel()).Height(30).OnClick(dismiss)
+				kit.SettingsButton(c, "server-pair-cancel", p, tx.ServerCancel()).Height(30).OnClick(dismiss)
 			})
 		})
 	})
@@ -643,10 +644,10 @@ func (a *app) confirmRestartServer() {
 	a.confirmServerAction(tx.ServerRestartTitle(), a.serverStopDetail(), tx.ServerRestartConfirm(), a.restartServerAsync)
 }
 
-func serverIdentityRow(c *ui.Context, p uiPalette, title, detail string, badgeBg ui.Color, control func()) {
+func serverIdentityRow(c *ui.Context, p kit.Palette, title, detail string, badgeBg ui.Color, control func()) {
 	t := c.Theme()
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Border(1, t.Text.Alpha(.08)).Center().Children(func() { tailnetIcon.standardView(c, p.Muted) })
+		ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Border(1, t.Text.Alpha(.08)).Center().Children(func() { kit.TailnetIcon.StandardView(c, p.Muted) })
 		ui.Column(c).Grow(1).Children(func() { settingsRow(c, p, title, detail, control) })
 	})
 }

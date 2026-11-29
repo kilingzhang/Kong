@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestSidebarExtensionActions(t *testing.T) {
@@ -15,8 +16,8 @@ func TestSidebarExtensionActions(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.sidebarWidth = 288

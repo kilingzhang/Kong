@@ -8,6 +8,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"strconv"
@@ -260,7 +261,7 @@ func (a *app) buildRemoteDeviceNodeView(tx locales.Messages, sid string) deviceN
 	}
 }
 
-func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p uiPalette, tx locales.Messages, m deviceNodeView, text func(string) string) {
+func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
 	t := c.Theme()
 	ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 		settingsCategoryIcon(c, settingsCategories[settingsCategoryIndex("devices")], 34)
@@ -299,7 +300,7 @@ func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p uiPalette, tx locales.
 				if !m.isIngress && m.status.Version != "" {
 					subtitle += " · v" + m.status.Version
 				}
-				renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), m.stopping || m.connecting, a.agentMotionDisabled(c))
+				kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), m.stopping || m.connecting, a.agentMotionDisabled(c))
 				ui.Text(c, subtitle).FontSize(11.5).TextColor(p.Muted)
 				if m.isIngress {
 					s := &a.server
@@ -307,7 +308,7 @@ func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p uiPalette, tx locales.
 					if b.Hovered() || s.pairModal.infoOpen {
 						b.Background(t.Text.Alpha(.08))
 					}
-					b.Children(func() { infoIcon.standardView(c, p.Muted) })
+					b.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
 					infoRows := [][2]string{
 						{text("RunningVersion"), s.status.Version},
 						{text("AfterRestart"), kongproto.Version},
@@ -332,21 +333,21 @@ func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p uiPalette, tx locales.
 			})
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			settingsPrimaryButton(c, "server-pair-"+m.serverID, p, tx.ServerPairNewDevice()).
+			kit.SettingsPrimaryButton(c, "server-pair-"+m.serverID, p, tx.ServerPairNewDevice()).
 				Disabled(!m.pairView.canPair).
 				OnClick(m.pairView.onPair)
 			if m.isLocalUnix {
 				if m.connected {
-					settingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(m.disabled).OnClick(a.confirmStopServer)
+					kit.SettingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(m.disabled).OnClick(a.confirmStopServer)
 				} else {
-					settingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(m.connecting || m.stopping).OnClick(a.connectServerAsync)
+					kit.SettingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(m.connecting || m.stopping).OnClick(a.connectServerAsync)
 				}
 			}
 		})
 	})
 }
 
-func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p uiPalette, tx locales.Messages, m deviceNodeView, trackColor ui.Color, text func(string) string) {
+func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, trackColor ui.Color, text func(string) string) {
 	if !a.targetSupportsTailscale(m.serverID) {
 		return
 	}
@@ -386,32 +387,32 @@ func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p uiPalette, tx loca
 				ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(220)
 			}
 		case m.tsView.tsSigningOut:
-			settingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(true)
+			kit.SettingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(true)
 		case n.SignedIn || n.NeedsMachineAuth:
-			settingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(m.disabled).OnClick(m.tsView.onTSSignOut)
+			kit.SettingsButton(c, "server-signout-"+m.serverID, p, text("SignOut")).Disabled(m.disabled).OnClick(m.tsView.onTSSignOut)
 		case enrolling && m.tsView.onTSCancel != nil:
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if m.tsView.tsAuthURL != "" && m.tsView.onTSReopen != nil {
-					settingsPrimaryButton(c, "server-signin-reopen", p, tx.ServerTailscaleReopen()).
+					kit.SettingsPrimaryButton(c, "server-signin-reopen", p, tx.ServerTailscaleReopen()).
 						Tooltip(tx.ServerTailscaleReopenTooltip()).
 						Disabled(!m.connected || m.stopping).
 						OnClick(m.tsView.onTSReopen)
 				}
-				settingsButton(c, "server-signin-cancel", p, text("Cancel")).
+				kit.SettingsButton(c, "server-signin-cancel", p, text("Cancel")).
 					Tooltip(tx.ServerTailscaleCancelSignInTooltip()).
 					Disabled(!m.connected || m.stopping).
 					OnClick(m.tsView.onTSCancel)
 			})
 		default:
-			settingsPrimaryButton(c, "server-signin-"+m.serverID, p, tx.ServerTailscaleSignInAction()).
+			kit.SettingsPrimaryButton(c, "server-signin-"+m.serverID, p, tx.ServerTailscaleSignInAction()).
 				Disabled(m.disabled || m.tsView.tsSigningIn).
 				OnClick(m.tsView.onTSSignIn)
 		}
 	})
 }
 
-func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.Color, tx locales.Messages, m deviceNodeView, text func(string) string) {
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(c.Theme())
+func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, m deviceNodeView, text func(string) string) {
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
 	n := m.status.Network
 	settingsHeading(c, p, m.heading, true)
 	settingsCard(c, card, func() {
@@ -426,12 +427,12 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.C
 			if s.domainUpd.updatePending {
 				settingsRule(c, p)
 				settingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
-					settingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(m.disabled).OnClick(a.openServerUpdatePrompt)
+					kit.SettingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(m.disabled).OnClick(a.openServerUpdatePrompt)
 				})
 			} else if available {
 				settingsRule(c, p)
 				settingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
-					settingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(m.disabled).OnClick(a.confirmRestartServer)
+					kit.SettingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(m.disabled).OnClick(a.confirmRestartServer)
 				})
 			}
 		}
@@ -456,7 +457,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.C
 			}
 			settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
 				if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
-					settingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
+					kit.SettingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
 						Disabled(cloudSyncing).
 						OnClick(a.triggerCloudMeshSyncAndPublish)
 				}
@@ -472,7 +473,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.C
 			}
 			smallMTUText := tx.ServerSmallMTUWarning(strings.Join(mtuParts, ", "), strconv.Itoa(n.SmallMTURequired), strconv.Itoa(n.SmallMTURecommended))
 			ui.Row(c.Key("server-mtu-warning-"+m.serverID)).FillWidth().Padding(8, 0, 4, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				statusErrorIcon.standardView(c, p.Warning)
+				kit.StatusErrorIcon.StandardView(c, p.Warning)
 				ui.Text(c, smallMTUText).FontSize(11.5).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
 			})
 		}
@@ -486,7 +487,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.C
 	})
 }
 
-func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	target := a.effectiveSettingsTarget()
 	if target == localServerID && !a.isDesktopPlatform() && !a.hasControlBackendFor(localServerID) {
 		if a.settings.subpage == "network_advanced" {
@@ -625,7 +626,7 @@ func pairedClientSubtitle(tx locales.Messages, device kongproto.PairedClientSumm
 	return source + " · " + timePart
 }
 
-func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {
+func (a *app) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card ui.Color, m deviceNodeView) {
 	tx := a.tx(c)
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
@@ -661,7 +662,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color
 							ctrlVal := device.HostDesktopControl
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, rhText("AllowView")).FontSize(11.5).TextColor(p.Muted)
-								settingsSwitchKeyed(c.Key("node-paired-view-"+m.serverID+"-"+device.ID), &viewVal).
+								kit.SettingsSwitchKeyed(c.Key("node-paired-view-"+m.serverID+"-"+device.ID), &viewVal).
 									Disabled(m.disabled).
 									OnChange(func() {
 										m.pairView.onSetDevicePerms(device.ID, viewVal, ctrlVal && viewVal)
@@ -669,7 +670,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color
 							})
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, rhText("AllowControl")).FontSize(11.5).TextColor(p.Muted)
-								settingsSwitchKeyed(c.Key("node-paired-ctrl-"+m.serverID+"-"+device.ID), &ctrlVal).
+								kit.SettingsSwitchKeyed(c.Key("node-paired-ctrl-"+m.serverID+"-"+device.ID), &ctrlVal).
 									Disabled(m.disabled).
 									OnChange(func() {
 										m.pairView.onSetDevicePerms(device.ID, viewVal || ctrlVal, ctrlVal)
@@ -677,7 +678,7 @@ func (a *app) nodePairedDevicesSubpage(c *ui.Context, p uiPalette, card ui.Color
 							})
 						}
 					}
-					settingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, actionLabel).
+					kit.SettingsDangerButton(c, "server-revoke-paired-"+m.serverID+"-"+device.ID, p, actionLabel).
 						Disabled(m.disabled).
 						OnClick(func() {
 							m.pairView.onRevokePaired(device, lbl)

@@ -23,6 +23,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"kong/internal/workshopslot"
 )
 
@@ -71,7 +72,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
@@ -97,7 +98,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.setTestAgentService(svc)
 		a.applyAgentIndex(idx)
 
@@ -268,7 +269,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
@@ -648,8 +649,8 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.cfg = cfg
 	a.server.client = client
 	a.server.connected = true
@@ -1057,7 +1058,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.setTestAgentService(svc)
 		a.applyAgentIndex(idx)
 
@@ -1093,7 +1094,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.server.cfg = cfg
 		a.server.client = client
 		a.server.connected = true
@@ -1150,7 +1151,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.server.cfg = cfg
 		a.server.client = client
 		a.server.connected = true
@@ -1183,7 +1184,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.server.cfg = cfg
 		a.server.client = client
 		a.server.connected = true
@@ -1315,7 +1316,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 			SourceStage:      "downloading_source",
 			SourceProgress:   0.64,
 		}
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 		writePNG("creation-06-ondemand-downloading-zh-reduced")
@@ -1362,7 +1363,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	}
 
 	// 3. Verify Animation Style Natural vs ReduceMotion renders cleanly without leftover timers when finished.
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	a.creation.status.BuildProgress = 0.86
 	tt.Frame()
@@ -1405,7 +1406,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	}
 
 	// 5. Failure state copies error + log together even with Motion Off, and renders log viewer.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.creation.status.BuildRunning = false
 	a.creation.status.BuildProgress = 0.52
@@ -1611,7 +1612,7 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 
 	// Switch live to English + Animation Style Off / ReduceMotion.
 	a.setLanguage("en")
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	ttSettings.SetPreferences(ui.Preferences{ReduceMotion: true})
 	ttSettings.Frame()
 	if !ttSettings.HasText("Overview") ||

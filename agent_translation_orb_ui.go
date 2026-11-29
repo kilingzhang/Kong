@@ -3,12 +3,13 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 type translationSideOrbArgs struct {
 	t            *ui.Theme
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	tx           locales.Messages
 	blk          *UIBlock
@@ -19,7 +20,7 @@ type translationSideOrbArgs struct {
 
 type hoverTranslateBtnArgs struct {
 	tones         agentTones
-	p             uiPalette
+	p             kit.Palette
 	tx            locales.Messages
 	sessID        string
 	engine        string
@@ -30,7 +31,7 @@ type hoverTranslateBtnArgs struct {
 
 type assistantTranslationOverlayArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	tx      locales.Messages
 	pv      *agentPaneView
@@ -41,7 +42,7 @@ type assistantTranslationOverlayArgs struct {
 
 type translationExpressionsCardArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	tx      locales.Messages
 	pv      *agentPaneView
@@ -51,7 +52,7 @@ type translationExpressionsCardArgs struct {
 
 type selectionTranslationPopupArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
 	tx    locales.Messages
 	blk   *UIBlock
@@ -60,7 +61,7 @@ type selectionTranslationPopupArgs struct {
 
 type selectionTranslationPopupWithArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	tx      locales.Messages
 	keyID   string
@@ -82,7 +83,7 @@ func (a *app) translationSideOrbVisible(blk *UIBlock, pv *agentPaneView) bool {
 }
 
 func translationSideOrbSize(c *ui.Context) float32 {
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		return 42
 	}
 	return 36
@@ -142,13 +143,13 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, args translationSideOrbArg
 	}
 	orb.Children(func() {
 		if pv.transUI.transBusy {
-			renderPixelOrbitSpinner(c, 15, t.Dark, p, disableMotion)
+			kit.RenderPixelOrbitSpinner(c, 15, t.Dark, p, disableMotion)
 		} else {
 			fg := tones.Secondary
 			if active {
 				fg = p.Accent
 			}
-			globeIcon.standardView(c, fg)
+			kit.GlobeIcon.StandardView(c, fg)
 		}
 		if pv.transUI.transErr != "" || active {
 			dotCol := p.Accent
@@ -247,7 +248,7 @@ func (a *app) renderTranslationSideOrbPopover(
 					ui.Row(c.Key("trans-session-row-" + blk.ID)).FillWidth().MinHeight(24).Gap(10).
 						AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 						ui.Text(c, sessLbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-						toggleSw := settingsSwitchKeyed(c.Key("trans-toggle-"+blk.ID), &activeVal).
+						toggleSw := kit.SettingsSwitchKeyed(c.Key("trans-toggle-"+blk.ID), &activeVal).
 							Label(sessLbl).Shrink(0)
 						toggleSw.OnChange(func() {
 							if activeVal == a.translationAgentEnabled(effEngine) {
@@ -263,7 +264,7 @@ func (a *app) renderTranslationSideOrbPopover(
 				ui.Row(c.Key("trans-scope-agent-row-" + blk.ID)).FillWidth().MinHeight(24).Gap(10).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, agLbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					agSw := settingsSwitchKeyed(c.Key("trans-scope-agent-"+blk.ID), &agentOnVal).
+					agSw := kit.SettingsSwitchKeyed(c.Key("trans-scope-agent-"+blk.ID), &agentOnVal).
 						Label(agLbl).Shrink(0)
 					agSw.OnChange(func() {
 						a.setTranslationAgentOverride(effEngine, agentOnVal)
@@ -277,7 +278,7 @@ func (a *app) renderTranslationSideOrbPopover(
 				ui.Row(c.Key("trans-learn-row-" + blk.ID)).FillWidth().MinHeight(24).Gap(10).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, tx.ExtTransLearningLabel()).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					learnSw := settingsSwitchKeyed(c.Key("trans-learn-"+blk.ID), &learnVal).
+					learnSw := kit.SettingsSwitchKeyed(c.Key("trans-learn-"+blk.ID), &learnVal).
 						Label(tx.ExtTransLearningLabel()).Shrink(0)
 					learnSw.OnChange(func() {
 						a.prefs.Translation.LearningEnabled = learnVal
@@ -293,12 +294,12 @@ func (a *app) renderTranslationSideOrbPopover(
 				FillWidth().Height(26).Padding(0, 4).Radius(7).
 				Justify(ui.Start).AlignItems(ui.Center).Gap(6).Label(tx.ChatTransSettings())
 			setFg := tones.Secondary
-			if touchHover(c, setBtn) || setBtn.Pressed() {
+			if kit.TouchHover(c, setBtn) || setBtn.Pressed() {
 				setBtn.Background(p.SurfaceSubtle)
 				setFg = p.Text
 			}
 			setBtn.Children(func() {
-				settingsIcon.standardView(c, setFg)
+				kit.SettingsIcon.StandardView(c, setFg)
 				ui.Text(c, tx.ChatTransSettings()).FontSize(12).TextColor(setFg).SingleLine()
 			})
 			setBtn.OnClick(func() {

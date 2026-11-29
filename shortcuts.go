@@ -1,19 +1,16 @@
 package main
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
+	uiresources "kong/resources/ui"
 	"runtime"
 	"sort"
 	"strings"
 )
-
-//go:embed resources/ui/shortcuts*.json
-var shortcutResources embed.FS
 
 type shortcutAction struct {
 	ID                string `json:"id"`
@@ -25,7 +22,7 @@ type shortcutAction struct {
 }
 
 var shortcutActions = func() []shortcutAction {
-	data, err := shortcutResources.ReadFile("resources/ui/shortcuts-actions.json")
+	data, err := uiresources.Shortcuts.ReadFile("shortcuts-actions.json")
 	if err != nil {
 		panic(err)
 	}

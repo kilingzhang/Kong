@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func saveNotificationTestPNG(t *testing.T, dir, name string, tt *testpreview.Tester) {
@@ -37,8 +38,8 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("NotifyUIProj", h.repoDir)

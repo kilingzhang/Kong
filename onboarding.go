@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"math"
 	"os"
 	"runtime"
@@ -412,15 +413,15 @@ func (a *app) completeOnboarding() {
 }
 
 func (a *app) modalVisibilityProgress(root ui.Element, c *ui.Context, key string, open bool) float32 {
-	target := boolToFloat(open)
+	target := kit.BoolToFloat(open)
 	if a.agentMotionDisabled(c) {
 		return root.Jump(key, target)
 	}
-	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEaseOut}
-	switch motionMode(a.motion) {
-	case motionNatural:
+	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: kit.MotionEaseOut}
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionNatural:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	}
 	return root.AnimateTo(key, target, anim)
@@ -448,11 +449,11 @@ func (a *app) onboardingStepProgress(el ui.Element, c *ui.Context) float32 {
 	if a.agentMotionDisabled(c) {
 		return el.Jump("onboard-step-prog", target)
 	}
-	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEaseOut}
-	switch motionMode(a.motion) {
-	case motionNatural:
+	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: kit.MotionEaseOut}
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionNatural:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	}
 	return el.AnimateTo("onboard-step-prog", target, anim)
@@ -469,7 +470,7 @@ func (a *app) onboardingStageMotion(c *ui.Context, disableMotion bool) (opacity 
 	}
 	c.AnimationFrame()
 	t := float32(since / dur)
-	ease := motionEaseOut(t)
+	ease := kit.MotionEaseOut(t)
 	if a.subsystems.onboarding.stepDir != 0 {
 		dist := float32(20)
 		if a.useTouchUI(c) {
@@ -500,7 +501,7 @@ type pixelFluidSpec struct {
 	aquarium           *screensaverAquarium
 }
 
-func (a *app) drawOnboardingFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, disableMotion, surfaceHidden bool, step int) {
+func (a *app) drawOnboardingFluid(pt *ui.Painter, box ui.Rect, dark bool, p kit.Palette, disableMotion, surfaceHidden bool, step int) {
 	sanctuaryFloor := float32(0.18)
 	sanctuaryHX := min(box.W*0.30, float32(255))
 	sanctuaryHY := min(box.H*0.18, float32(108))
@@ -540,7 +541,7 @@ func (a *app) drawOnboardingFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiPa
 // drawEmptyProjectFluid paints the Step 1 pixel-matrix fluid atmosphere over the
 // empty-project pane without filling a backdrop, preserving Glass translucency,
 // Classic canvas colors, and split-pane active/inactive contrast.
-func (a *app) drawEmptyProjectFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, st *onboardingFluidState, disableMotion, surfaceHidden bool) {
+func (a *app) drawEmptyProjectFluid(pt *ui.Painter, box ui.Rect, dark bool, p kit.Palette, st *onboardingFluidState, disableMotion, surfaceHidden bool) {
 	hx := min(box.W*0.30, float32(230))
 	hy := min(box.H*0.18, float32(96))
 	floor := float32(0.14)

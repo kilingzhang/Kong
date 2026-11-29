@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderSwarmRosterBar(c *ui.Context, args swarmBoardPanelArgs) {
@@ -284,7 +285,7 @@ func (a *app) renderSwarmMessageLog(c *ui.Context, args swarmBoardPanelArgs) {
 					if sessID == "" {
 						sessID = blk.SessionID
 					}
-					moreBtn := settingsButton(c, "swarm-load-more-"+blk.ID, p, tx.SwarmBoardLoadMore())
+					moreBtn := kit.SettingsButton(c, "swarm-load-more-"+blk.ID, p, tx.SwarmBoardLoadMore())
 					moreBtn.OnClick(func() {
 						a.requestSwarmBoardDeltaOnce(sessID, vb.SwarmID, vb.LastSeq)
 					})

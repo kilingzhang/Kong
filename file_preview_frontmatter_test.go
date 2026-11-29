@@ -148,7 +148,7 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 		t.Fatal("rendered skill card did not return")
 	}
 
-	if icon := filePreviewIconForPath(skillPath); icon.symbol != "sparkles" {
+	if icon := filePreviewIconForPath(skillPath); icon.Symbol != "sparkles" {
 		t.Fatalf("SKILL.md icon = %+v", icon)
 	}
 }

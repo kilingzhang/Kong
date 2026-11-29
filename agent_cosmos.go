@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
+	"kong/internal/ui/kit"
 )
 
 type (
@@ -24,9 +25,9 @@ func newCosmosSeed(override uint64) uint64  { return cosmos.NewSeed(override) }
 func clampCosmos(v, lo, hi float32) float32 { return cosmos.Clamp(v, lo, hi) }
 func newCosmosPRNG(seed uint64) cosmosPRNG  { return cosmos.NewPRNG(seed) }
 
-func cosmosPaletteFor(dark bool, p uiPalette) cosmos.Palette {
-	def := uiColors(dark)
-	primary, secondary, tertiary := pixelAccents(dark, p)
+func cosmosPaletteFor(dark bool, p kit.Palette) cosmos.Palette {
+	def := kit.Colors(dark)
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	warn := p.Warning
 	if warn.A == 0 {
 		warn = def.Warning
@@ -56,12 +57,12 @@ func cosmosPaletteFor(dark bool, p uiPalette) cosmos.Palette {
 	}
 }
 
-func (a *app) drawAgentNewSessionCosmos(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, pv *agentPaneView, motionDisabled bool) {
+func (a *app) drawAgentNewSessionCosmos(pt *ui.Painter, box ui.Rect, dark bool, p kit.Palette, pv *agentPaneView, motionDisabled bool) {
 	speed := 1.08
-	switch motionMode(a.motion) {
-	case motionNatural:
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionNatural:
 		speed = 0.92
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		speed = 1.24
 	}
 	cosmos.Draw(pt, box, cosmosPaletteFor(dark, p), &pv.cosmos, a.agent.cosmosSeedOverride, speed, motionDisabled)

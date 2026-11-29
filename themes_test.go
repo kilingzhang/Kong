@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"image/png"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -84,7 +85,7 @@ func TestImportITermTheme(t *testing.T) {
 func TestThemeSelectionAndCustomRemoval(t *testing.T) {
 	a := newApp()
 	a.prefs.Themes = defaultThemePreferences()
-	tt := ui.NewTester(func(c *ui.Context) { a.themesSettings(c, uiColors(false), ui.Hex("#eae6ef")) }, 525, 900)
+	tt := ui.NewTester(func(c *ui.Context) { a.themesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) }, 525, 900)
 	tt.Frame()
 	if err := tt.Click("Paper Harbor theme"); err != nil {
 		t.Fatal(err)
@@ -103,8 +104,8 @@ func TestThemeSelectionAndCustomRemoval(t *testing.T) {
 	copy.Source.Background = "#102030"
 	a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, copy)
 	a.selectTheme(copy)
-	before := a.themePalette(false, uiColors(false))
-	if before.Canvas == uiColors(false).Canvas {
+	before := a.themePalette(false, kit.Colors(false))
+	if before.Canvas == kit.Colors(false).Canvas {
 		t.Fatal("theme did not affect application palette")
 	}
 	a.deleteTheme(copy.ID)
@@ -195,7 +196,7 @@ func TestThemeSelectionPreservesGlassOptics(t *testing.T) {
 	a := newApp()
 	a.prefs.Themes = defaultThemePreferences()
 	for _, dark := range []bool{false, true} {
-		baseline := uiColors(dark)
+		baseline := kit.Colors(dark)
 		actual := a.themePalette(dark, baseline)
 		if actual.ShellTint != baseline.ShellTint || actual.PaneTint != baseline.PaneTint || actual.NavigationGlassTint != baseline.NavigationGlassTint {
 			t.Fatalf("default theme changed accepted glass optics, dark=%v", dark)
@@ -221,13 +222,13 @@ func TestThemeSelectionPreservesGlassOptics(t *testing.T) {
 	}
 }
 
-func (a *app) themesSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) themesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	a.themesSections(c, p, card, true)
 }
 
-func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLight bool) {
+func (a *app) themesSections(c *ui.Context, p kit.Palette, card ui.Color, firstLight bool) {
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	tx := a.tx(c)
 	prefs := &a.prefs
 	onChange := a.preferencesChanged
@@ -275,7 +276,7 @@ func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLig
 				})
 			}
 			ui.Box(c).Grow(1)
-			settingsButton(c, "new-"+appearance, p, tx.ThemesNew()).Label(newLabel).Height(24).Radius(6).Padding(0, 10).OnClick(onNew)
+			kit.SettingsButton(c, "new-"+appearance, p, tx.ThemesNew()).Label(newLabel).Height(24).Radius(6).Padding(0, 10).OnClick(onNew)
 		}, firstLight && !dark)
 		settingsCard(c, card, func() {
 			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
@@ -287,14 +288,14 @@ func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLig
 			})
 			settingsRule(c, p)
 			settingsRow(c, p, tx.ThemesUseExtended(), "", func() {
-				settingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(onChange)
+				kit.SettingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(onChange)
 			})
 		})
 	}
 	settingsHeading(c, p, tx.ThemesImportHeading())
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.ThemesImportRowTitle(), tx.ThemesImportRowDesc(), func() {
-			settingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
+			kit.SettingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
 		})
 	})
 	_ = trackColor

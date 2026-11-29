@@ -12,6 +12,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type mobileVideoPreviewState struct {
@@ -104,7 +105,7 @@ func (fp *filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration
 }
 
 func (fp *filePreviewPane) renderPlatformVideoView(
-	a *app, c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string,
+	a *app, c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string,
 ) bool {
 	player := fp.mediaView.mobileVideo.player
 	if player == nil {
@@ -115,14 +116,14 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 		var errActions func()
 		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(st.Error), errActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(st.Error), errActions)
 		return true
 	}
 
@@ -168,7 +169,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 			ui.WebView(c, player).Fill().Radius(10)
 			if !ready {
 				ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-					statusWorkingIcon.standardView(c, ui.RGBA(255, 255, 255, .82))
+					kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, .82))
 					ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
 				})
 			} else {
@@ -179,7 +180,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 						ui.Box(c).Fill().Center().IgnoreInput(true).Children(func() {
 							ui.Box(c).Size(52, 52).Radius(26).Center().
 								Background(ui.RGBA(12, 14, 20, 0.64)).Border(1, ui.RGBA(255, 255, 255, 0.24)).Children(func() {
-								agentPlayIcon.standardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
+								agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
 							})
 						})
 					})
@@ -204,7 +205,7 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				}
 			}
 			playBtn.Children(func() {
-				playIcon.standardView(c, playFg)
+				playIcon.StandardView(c, playFg)
 			})
 			playBtn.OnClick(togglePlay)
 
@@ -257,11 +258,11 @@ func (fp *filePreviewPane) renderPlatformVideoView(
 				Label(muteLabel).Tooltip(muteLabel)
 			styleMediaToggle(p, muteBtn, muted)
 			muteBtn.Children(func() {
-				icon := speakerLoudIcon
+				icon := kit.SpeakerLoudIcon
 				if muted {
-					icon = speakerMutedIcon
+					icon = kit.SpeakerMutedIcon
 				}
-				icon.standardView(c, p.Muted)
+				icon.StandardView(c, p.Muted)
 			})
 			muteBtn.OnClick(func() {
 				fp.mediaView.videoMuted = !fp.mediaView.videoMuted

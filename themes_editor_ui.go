@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"os"
@@ -16,7 +17,7 @@ import (
 	"strings"
 )
 
-func (a *app) themesSingleStripSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	t := c.Theme()
 	tx := a.tx(c)
 	showDark := t.Dark
@@ -65,7 +66,7 @@ func (a *app) themesSingleStripSection(c *ui.Context, p uiPalette, card ui.Color
 	})
 }
 
-func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	openNewTheme := func(dark bool) {
 		appearance := "light"
@@ -87,15 +88,15 @@ func (a *app) renderCustomThemesAdvancedCard(c *ui.Context, p uiPalette, card ui
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.AppearanceCustomThemesTitle(), tx.AppearanceCustomThemesDesc(), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-				settingsButton(c, "new-light", p, tx.ThemesNewLight()).OnClick(func() { openNewTheme(false) })
-				settingsButton(c, "new-dark", p, tx.ThemesNewDark()).OnClick(func() { openNewTheme(true) })
-				settingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
+				kit.SettingsButton(c, "new-light", p, tx.ThemesNewLight()).OnClick(func() { openNewTheme(false) })
+				kit.SettingsButton(c, "new-dark", p, tx.ThemesNewDark()).OnClick(func() { openNewTheme(true) })
+				kit.SettingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
 			})
 		})
 	})
 }
 
-func (a *app) themeTile(c *ui.Context, th AppTheme, p uiPalette) {
+func (a *app) themeTile(c *ui.Context, th AppTheme, p kit.Palette) {
 	t := c.Theme()
 	tx := a.tx(c)
 	selected := selectedThemeID(a.prefs.Themes, th.Appearance == "dark") == th.ID
@@ -130,8 +131,8 @@ func (a *app) themeTile(c *ui.Context, th AppTheme, p uiPalette) {
 		b.OnClick(func() { a.selectTheme(th) })
 		thCopy := th
 		a.attachAdaptiveContextMenuLazy(c, p, b, "theme-card-actions-"+th.ID, th.Name, func() []phoneActionSheetItem {
-			dupIc := copyIcon
-			editIc := wsEditIcon
+			dupIc := kit.CopyIcon
+			editIc := kit.WSEditIcon
 			delIc := agentTrashIcon
 			themeItems := []phoneActionSheetItem{{
 				label: tx.ThemesDuplicate(),
@@ -296,7 +297,7 @@ func (a *app) renderThemeEditorDialog(c *ui.Context) {
 		return
 	}
 	t, p, m := a.applyTheme(c)
-	_, contentBg, _, _, _, _, _, _ := settingsSurfacesFor(t)
+	_, contentBg, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
 	dialog := ui.DialogBase(c.Key("theme-editor-in-window"), &a.subsystems.themes.inWindowOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .48))
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 744)
@@ -328,21 +329,21 @@ func (a *app) renderThemeEditorDialog(c *ui.Context) {
 
 func (a *app) themeEditorView(c *ui.Context) {
 	t, p, _ := a.applyTheme(c)
-	_, contentBg, _, _, _, _, _, _ := settingsSurfacesFor(t)
+	_, contentBg, _, _, _, _, _, _ := kit.SettingsSurfacesFor(t)
 	c.Root().Background(contentBg)
 	c.OnShortcut(0, ui.KeyEscape, a.closeThemeEditor)
 	a.renderThemeEditorBody(c, t, p, false)
 }
 
-func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inWindow bool) {
+func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p kit.Palette, inWindow bool) {
 	tx := a.tx(c)
 	s := &a.subsystems.themes
-	sidebarBg, _, card, searchBg, _, trackColor, _, _ := settingsSurfacesFor(t)
+	sidebarBg, _, card, searchBg, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	fieldBg := searchBg
 	if !t.Dark {
 		fieldBg = card.Mix(t.Text, .028)
 	}
-	btnMinH := workspaceControlSize(c, 0)
+	btnMinH := kit.WorkspaceControlSize(c, 0)
 	ui.Column(c).Fill().Children(func() {
 		hdrPadRight := float32(20)
 		if !inWindow && a.isDesktopPlatform() {
@@ -356,7 +357,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 		}
 		hdr.Children(func() {
 			ui.Text(c, tx.ThemeEditorNameLabel()).FontSize(13).FontWeight(500).TextColor(p.Text)
-			settingsTextField(c, "theme-name", &s.draft.Name, tx.ThemeEditorNameAcc(), "", 220).MinHeight(btnMinH).FontSize(13).OnChange(func() { s.defaultName = false })
+			kit.SettingsTextField(c, "theme-name", &s.draft.Name, tx.ThemeEditorNameAcc(), "", 220).MinHeight(btnMinH).FontSize(13).OnChange(func() { s.defaultName = false })
 			ui.Box(c).Grow(1)
 			label := tx.ThemeEditorLight()
 			if s.draft.Appearance == "dark" {
@@ -372,7 +373,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 				settingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tx.ThemeEditorPreview()).FontSize(12.5).TextColor(p.Text)
-						settingsSwitch(c.Key("theme-preview"), &s.preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
+						kit.SettingsSwitch(c.Key("theme-preview"), &s.preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
 							a.refreshMain()
 							if a.winLifecycle.settingsWin != nil {
 								a.winLifecycle.settingsWin.Invalidate()
@@ -408,7 +409,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 				settingsHeading(c, p, tx.ThemeEditorExtendedPalette())
 				settingsCard(c, card, func() {
 					settingsRow(c, p, tx.ThemeEditorAutoRegenerate(), tx.ThemeEditorAutoRegenerateDesc(), func() {
-						settingsSwitch(c.Key("theme-auto-regen"), &s.draft.Source.PaletteGenerate).Label(tx.ThemeEditorAutoRegenerate()).OnChange(func() {
+						kit.SettingsSwitch(c.Key("theme-auto-regen"), &s.draft.Source.PaletteGenerate).Label(tx.ThemeEditorAutoRegenerate()).OnChange(func() {
 							if s.draft.Source.PaletteGenerate {
 								regenerateThemePalette(&s.draft)
 							}
@@ -417,12 +418,12 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 					settingsRule(c, p)
 					reverse := !s.draft.Source.PaletteHarmonious
 					settingsRow(c, p, tx.ThemeEditorReversePalette(), tx.ThemeEditorReversePaletteDesc(), func() {
-						settingsSwitchKeyed(c.Key("theme-reverse-palette"), &reverse).Label(tx.ThemeEditorReversePalette()).OnChange(func() { s.draft.Source.PaletteHarmonious = !reverse; regenerateThemePalette(&s.draft) })
+						kit.SettingsSwitchKeyed(c.Key("theme-reverse-palette"), &reverse).Label(tx.ThemeEditorReversePalette()).OnChange(func() { s.draft.Source.PaletteHarmonious = !reverse; regenerateThemePalette(&s.draft) })
 					})
 					settingsRule(c, p)
 					ui.Column(c).Padding(10, 0).Gap(10).Children(func() {
 						ui.Row(c).Justify(ui.Start).Children(func() {
-							settingsButton(c, "theme-show-palette", p, tx.ThemeEditorShowPalette()).OnClick(func() { s.showPalette = !s.showPalette })
+							kit.SettingsButton(c, "theme-show-palette", p, tx.ThemeEditorShowPalette()).OnClick(func() { s.showPalette = !s.showPalette })
 						})
 						if s.showPalette {
 							themePaletteGrid(c, &s.draft, p)
@@ -433,14 +434,14 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 		})
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
 		ui.Row(c).MinHeight(54).Shrink(0).Padding(6, 20).Gap(8).Wrap().AlignItems(ui.Center).Background(sidebarBg).Children(func() {
-			settingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() {
+			kit.SettingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() {
 				s.draft = cloneTheme(s.original)
 				s.syncColors()
 				a.refreshMain()
 			})
 			ui.Box(c).Grow(1)
-			settingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(a.closeThemeEditor)
-			settingsPrimaryButton(c, "theme-save-apply", p, tx.ThemeEditorSaveApply()).MinHeight(btnMinH).Disabled(!s.validDraft()).OnClick(func() {
+			kit.SettingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(a.closeThemeEditor)
+			kit.SettingsPrimaryButton(c, "theme-save-apply", p, tx.ThemeEditorSaveApply()).MinHeight(btnMinH).Disabled(!s.validDraft()).OnClick(func() {
 				saved := cloneTheme(s.draft)
 				saved.Name = strings.TrimSpace(saved.Name)
 				if saved.ID == "" || !isCustomTheme(saved) {
@@ -459,7 +460,7 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 	})
 }
 
-func (a *app) themeColorField(c *ui.Context, tx locales.Messages, index int, name string, p uiPalette, fieldBg ui.Color) {
+func (a *app) themeColorField(c *ui.Context, tx locales.Messages, index int, name string, p kit.Palette, fieldBg ui.Color) {
 	t := c.Theme()
 	s := &a.subsystems.themes
 	ui.Column(c.Key(fmt.Sprint("color-", index))).Grow(1).Basis(68).MinWidth(68).Gap(5).Children(func() {
@@ -548,7 +549,7 @@ func regenerateThemePalette(t *AppTheme) {
 	t.Palette = palette
 }
 
-func themePaletteGrid(c *ui.Context, t *AppTheme, p uiPalette) {
+func themePaletteGrid(c *ui.Context, t *AppTheme, p kit.Palette) {
 	if len(t.Palette) != 256 {
 		regenerateThemePalette(t)
 	}

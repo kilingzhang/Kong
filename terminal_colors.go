@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) activeAppTheme(dark bool) (AppTheme, bool) {
@@ -78,7 +79,7 @@ func (a *app) appTerminalTheme(dark bool) *paneTerminalTheme {
 
 	rt, ok := a.activeAppTheme(dark)
 	if !ok {
-		p := uiColors(dark)
+		p := kit.Colors(dark)
 		out.Foreground = p.Text
 		out.Background = p.Canvas
 		out.Cursor = p.Accent

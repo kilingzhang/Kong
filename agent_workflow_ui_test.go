@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func saveWorkflowSnapshotPNG(t *testing.T, tt *testpreview.Tester, name string) {
@@ -39,8 +40,8 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("WfTimeline", h.repoDir)
@@ -155,8 +156,8 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.prefs.Interface.Scheme = scheme.scheme
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.setTestAgentService(h.svc)
 
 			proj, _, err := h.svc.AddProject("WfCoordinator", h.repoDir)
@@ -308,8 +309,8 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(h.svc)
 

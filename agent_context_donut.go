@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -22,8 +23,8 @@ func agentContextHasBreakdown(tu *agentproto.TokenUsageSnapshot) bool {
 	return tu.LastInputTokens > 0 || tu.LastCachedInputTokens > 0 || tu.LastOutputTokens > 0 || tu.LastReasoningOutputTokens > 0
 }
 
-func agentContextCategories(dark bool, p uiPalette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]agentContextCategory {
-	def := uiColors(dark)
+func agentContextCategories(dark bool, p kit.Palette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]agentContextCategory {
+	def := kit.Colors(dark)
 	pickCol := func(c, fallback ui.Color) ui.Color {
 		if c.A > 0 {
 			return c
@@ -265,7 +266,7 @@ func agentSegmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, floa
 type agentStippledDonutOpts struct {
 	r             ui.Rect
 	dark          bool
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	cats          [4]agentContextCategory
 	animSegs      [4][2]float32

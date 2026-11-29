@@ -14,6 +14,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func saveProjectPickerTestPNG(t *testing.T, tt *testpreview.Tester, name string) {
@@ -50,7 +51,7 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = lang
 	a.setLanguage(lang)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status.HostLabel = "dev"
 	a.setTestAgentService(svc)
@@ -316,7 +317,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
 
@@ -354,7 +355,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	ma, _, mp1, _, mblk, _ := newMobileAdaptiveTestApp(t, false)
 	ma.prefs.Interface.Language = "zh-Hans"
 	ma.setLanguage("zh-Hans")
-	ma.motion = int(motionOff)
+	ma.motion = int(kit.MotionOff)
 	mtx := ma.msg()
 	remote := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box"}
 	ma.gw.mu.Lock()

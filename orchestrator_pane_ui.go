@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -203,7 +204,7 @@ func orchestratorPhaseStageIndex(phase string) int {
 	}
 }
 
-func orchestratorPhaseTone(p uiPalette, phase string) ui.Color {
+func orchestratorPhaseTone(p kit.Palette, phase string) ui.Color {
 	switch strings.ToLower(strings.TrimSpace(phase)) {
 	case "execute":
 		return p.Success
@@ -549,7 +550,7 @@ func (a *app) renderAgentOrchestratorTopStrip(c *ui.Context, args orchestratorTo
 		openBtn.Border(0.5, p.Border)
 		openBtn.Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				agentPlanRunIcon.standardView(c, iconTone)
+				agentPlanRunIcon.StandardView(c, iconTone)
 				ui.Text(c, tx.SchedOrcOpenPaneAction()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 		})
@@ -564,7 +565,7 @@ func (a *app) renderAgentOrchestratorTopStrip(c *ui.Context, args orchestratorTo
 // It keeps the live 3-step relay header pinned at top and reuses the shared chat Markdown
 // renderer for both the active plan and handoff event details.
 type orchestratorPaneHeaderArgs struct {
-	p     uiPalette
+	p     kit.Palette
 	blkID string
 	sv    *agentSessionView
 	sess  agentproto.Session
@@ -572,13 +573,13 @@ type orchestratorPaneHeaderArgs struct {
 	st    *orchestratorPaneUIState
 }
 
-func (a *app) renderOrchestratorDisabledCard(c *ui.Context, p uiPalette, blkID, sessID string, sv *agentSessionView) {
+func (a *app) renderOrchestratorDisabledCard(c *ui.Context, p kit.Palette, blkID, sessID string, sv *agentSessionView) {
 	tx := a.msg()
 	ui.Column(c.Key("orc-pane-off-wrap-" + blkID)).Fill().Padding(16).Children(func() {
 		ui.Column(c.Key("orc-pane-off-"+blkID)).FillWidth().Padding(16).Radius(10).Gap(10).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Start).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				agentPlanRunIcon.standardView(c, p.Muted)
+				agentPlanRunIcon.StandardView(c, p.Muted)
 				ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
 			})
 			ui.Text(c, tx.SchedOrcInactiveNotice()).FontSize(12).TextColor(p.Muted)
@@ -731,7 +732,7 @@ func (a *app) renderOrchestratorPaneHeader(c *ui.Context, args orchestratorPaneH
 	})
 }
 
-func (a *app) renderOrchestratorHandoffLog(c *ui.Context, p uiPalette, blkID string, sv *agentSessionView) {
+func (a *app) renderOrchestratorHandoffLog(c *ui.Context, p kit.Palette, blkID string, sv *agentSessionView) {
 	tx := a.msg()
 	if len(sv.schedUI.schedulerEvents) == 0 {
 		ui.Box(c.Key("orc-pane-events-empty-"+blkID)).FillWidth().Padding(16).Radius(8).
@@ -781,7 +782,7 @@ func (a *app) renderOrchestratorHandoffLog(c *ui.Context, p uiPalette, blkID str
 }
 
 func (a *app) renderOrchestratorPaneBlock(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, paneW float32,
+	c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool, paneW float32,
 ) {
 	tx := a.msg()
 	sessID := blk.OwnerSessionID

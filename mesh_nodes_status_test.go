@@ -11,6 +11,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
@@ -30,8 +31,8 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	}}
 
 	view := func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
-		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		p := kit.Colors(c.Theme().Dark)
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Padding(20, 16).Children(func() {
 			a.remoteHostsSettings(c, p, card)
 		})
@@ -55,7 +56,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	if err := tt.Click("remote-mac · Ping and refresh latency"); err != nil {
 		t.Fatalf("click ping dot: %v", err)
 	}
-	assertDotColor(t, tt, dot.Bounds, uiColors(false).Success)
+	assertDotColor(t, tt, dot.Bounds, kit.Colors(false).Success)
 
 	saveSnapshot(t, tt, "remote-hosts-status-dot")
 
@@ -65,7 +66,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing ping dot button in dark theme, got %v", tt.Texts())
 	}
-	assertDotColor(t, tt, darkDot.Bounds, uiColors(true).Success)
+	assertDotColor(t, tt, darkDot.Bounds, kit.Colors(true).Success)
 	saveSnapshot(t, tt, "remote-hosts-status-dot-dark")
 	tt.SetDark(false)
 
@@ -84,7 +85,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing reconnect dot button, got %v", tt.Texts())
 	}
-	assertDotColor(t, tt, offlineDot.Bounds, uiColors(false).Muted)
+	assertDotColor(t, tt, offlineDot.Bounds, kit.Colors(false).Muted)
 	saveSnapshot(t, tt, "remote-hosts-status-dot-offline")
 
 	// Auth failure turns the dot red and shows the error message.
@@ -94,7 +95,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	if !tt.HasText("HTTP 401 unauthorized") {
 		t.Fatalf("expected auth error message visible under auth-failed host, got %v", tt.Texts())
 	}
-	assertDotColor(t, tt, offlineDot.Bounds, uiColors(false).Danger)
+	assertDotColor(t, tt, offlineDot.Bounds, kit.Colors(false).Danger)
 	saveSnapshot(t, tt, "remote-hosts-status-dot-auth-failed")
 }
 

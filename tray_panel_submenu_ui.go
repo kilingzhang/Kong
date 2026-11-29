@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) trayServerSubmenuView(c *ui.Context) {
@@ -38,7 +39,7 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 		c.Root().Background(p.Canvas)
 	}
 
-	instant := a.motion == int(motionOff)
+	instant := a.motion == int(kit.MotionOff)
 	reduced := c.Preferences().ReduceMotion
 	noSpatial := instant || reduced
 
@@ -159,15 +160,15 @@ func (a *app) traySubmenuEnterTransition(noSpatial bool) ui.ElementTransition {
 	switch {
 	case noSpatial:
 		enterTr.Duration = -1
-	case a.motion == int(motionNatural):
+	case a.motion == int(kit.MotionNatural):
 		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
-	case a.motion == int(motionOverdrive):
+	case a.motion == int(kit.MotionOverdrive):
 		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
 	default:
 		enterTr.Duration = 130 * time.Millisecond
-		enterTr.Ease = motionEaseOut
+		enterTr.Ease = kit.MotionEaseOut
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
 	}
 	return enterTr
@@ -315,7 +316,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 	}
 }
 
-func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p uiPalette, tx locales.Messages, localCopied, addressCopied bool) []trayMenuItemSpec {
+func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, localCopied, addressCopied bool) []trayMenuItemSpec {
 	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
 	running := a.server.connected && a.server.status.Running
 	localEndpoint := a.serverLocalEndpoint()
@@ -364,14 +365,14 @@ func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p uiPalette, tx local
 }
 
 func (a *app) stepTraySelectionAnim(col ui.Element, st *traySelectionState, activeIdx int, canGlide func(from, to int) bool, instant, reduced, noSpatial bool) (selPos, selAlpha float32) {
-	glideAnim := ui.Animation{Duration: 90 * time.Millisecond, Ease: motionEaseOut}
-	switch motionMode(a.motion) {
-	case motionNatural:
+	glideAnim := ui.Animation{Duration: 90 * time.Millisecond, Ease: kit.MotionEaseOut}
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionNatural:
 		glideAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0}}
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		glideAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 115 * time.Millisecond, Bounce: 0.12}}
 	}
-	fadeAnim := ui.Animation{Duration: 85 * time.Millisecond, Ease: motionEaseOut, NonMotion: true}
+	fadeAnim := ui.Animation{Duration: 85 * time.Millisecond, Ease: kit.MotionEaseOut, NonMotion: true}
 
 	switch {
 	case !st.initiated:
@@ -414,14 +415,14 @@ func applyTrayRowPress(b ui.Element, isPressed, disabled, noSpatial bool) float3
 	if disabled {
 		return 0
 	}
-	target := boolToFloat(isPressed)
+	target := kit.BoolToFloat(isPressed)
 	var pr float32
 	if noSpatial {
 		pr = b.Jump("press", target)
 	} else {
 		anim := ui.Animation{Spring: ui.SpringOptions{Duration: 150 * time.Millisecond, Bounce: 0}}
 		if isPressed {
-			anim = ui.Animation{Duration: 70 * time.Millisecond, Ease: pixelEaseOut}
+			anim = ui.Animation{Duration: 70 * time.Millisecond, Ease: kit.PixelEaseOut}
 		}
 		pr = b.AnimateTo("press", target, anim)
 	}
@@ -531,25 +532,25 @@ func trayEndpointRow(c *ui.Context, b ui.Element, o trayEndpointRowOpts) {
 				ui.Text(c, notAvail).FontSize(11).SingleLine().TextColor(muted)
 			case copied:
 				ui.Row(c).Shrink(0).Height(19).Padding(0, 7).Radius(9.5).Gap(3).AlignItems(ui.Center).Background(badgeBg).Children(func() {
-					copiedIcon.standardView(c, badgeFg)
+					kit.CopiedIcon.StandardView(c, badgeFg)
 					ui.Text(c, copiedText).FontSize(11).FontWeight(500).SingleLine().TextColor(badgeFg)
 				})
 			default:
 				ui.Text(c, value).FontSize(11).SingleLine().TruncateMiddle().MinWidth(0).Shrink(1).TextColor(muted)
-				copyIcon.standardView(c, muted)
+				kit.CopyIcon.StandardView(c, muted)
 			}
 		})
 	})
 }
 
 func (a *app) trayStatusDot(c *ui.Context, dot, halo ui.Color, busy bool, now time.Time) {
-	disableMotion := a.motion == int(motionOff) || c.Preferences().ReduceMotion
+	disableMotion := a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion
 	ui.Box(c).Size(10, 10).Center().Children(func() {
-		renderPixelStateDot(c, 8, dot, halo, busy, disableMotion)
+		kit.RenderPixelStateDot(c, 8, dot, halo, busy, disableMotion)
 	})
 }
 
-func (a *app) trayStatusDotColors(p uiPalette, selBg ui.Color) (base, hi ui.Color) {
+func (a *app) trayStatusDotColors(p kit.Palette, selBg ui.Color) (base, hi ui.Color) {
 	darkSel := relativeLuminance(selBg) < 0.35
 	white := ui.Hex("#ffffff")
 	black := ui.Hex("#000000")
@@ -609,7 +610,7 @@ func trayPanelVersionRow(c *ui.Context, fg, muted ui.Color, label, value string)
 	})
 }
 
-func trayDividerColor(dark, vibrant, highContrast bool, p uiPalette) ui.Color {
+func trayDividerColor(dark, vibrant, highContrast bool, p kit.Palette) ui.Color {
 	if highContrast {
 		return p.BorderStrong
 	}
@@ -641,7 +642,7 @@ func traySameSection(items []trayMenuItemSpec, a, b int) bool {
 	return true
 }
 
-func traySelectionColors(dark bool, p uiPalette) (bg, fg, muted ui.Color) {
+func traySelectionColors(dark bool, p kit.Palette) (bg, fg, muted ui.Color) {
 	bg = p.Selection
 	if dark {
 		fg = ui.Hex("#ffffff")

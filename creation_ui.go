@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -80,7 +81,7 @@ type creationPopoverLocal struct {
 	openedAt time.Time
 }
 
-func creationHeaderCapsuleSurface(t *ui.Theme, p uiPalette, surf agentSurfaceSpec, btn ui.Element, selected, disabled, disableMotion bool) {
+func creationHeaderCapsuleSurface(t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, selected, disabled, disableMotion bool) {
 	baseBg := t.Text.Alpha(0.055)
 	if t.Dark {
 		baseBg = t.Text.Alpha(0.08)
@@ -125,8 +126,8 @@ func creationHeaderCapsuleSurface(t *ui.Theme, p uiPalette, surf agentSurfaceSpe
 
 type creationHeaderBtnOpts struct {
 	t             *ui.Theme
-	p             uiPalette
-	surf          agentSurfaceSpec
+	p             kit.Palette
+	surf          kit.AgentSurfaceSpec
 	key           string
 	label         string
 	accentTint    bool
@@ -169,7 +170,7 @@ func creationPopoverButton(c *ui.Context, o agentReqButtonOpts) {
 	})
 }
 
-func creationHeaderApplyButton(c *ui.Context, key string, p uiPalette, label string, disabled, disableMotion bool, onClick func()) {
+func creationHeaderApplyButton(c *ui.Context, key string, p kit.Palette, label string, disabled, disableMotion bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(22).Padding(0, 10).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).
@@ -248,7 +249,7 @@ func computeCreationHeaderLayout(leafW float32, showHeaderActions, isSingleInLay
 	}
 }
 
-func (a *app) renderCreationHeaderActions(c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, hdrLayout creationHeaderLayout) {
+func (a *app) renderCreationHeaderActions(c *ui.Context, t *ui.Theme, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blk *UIBlock, hdrLayout creationHeaderLayout) {
 	if !hdrLayout.showInlineActions && !hdrLayout.showInlineTimeline {
 		return
 	}
@@ -273,7 +274,7 @@ func (a *app) renderCreationHeaderActions(c *ui.Context, t *ui.Theme, p uiPalett
 			scale := max(float32(1.0), a.hd2dEnergyScale(c)*0.95)
 			c.AnimationFrame()
 			actionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				drawHD2DShockwaveBurst(pt, r.X+r.W*0.72, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
+				kit.DrawHD2DShockwaveBurst(pt, r.X+r.W*0.72, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
 			})
 		} else {
 			a.creation.ritualBurstAt = time.Time{}
@@ -447,12 +448,12 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, args creationHeaderS
 
 	btn.Children(func() {
 		busy := a.creation.applying || st.SourceInstalling || st.ToolchainInstalling || st.BuildRunning
-		renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.30), busy, disableMotion)
+		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.30), busy, disableMotion)
 		if hdrLayout.showStatusText {
 			ui.Text(c, pillText).FontSize(max(10.5, m.CaptionFont)).FontWeight(500).
 				TextColor(textColor).MaxWidth(148).SingleLine().Ellipsis("…")
 		}
-		agentMoreChevDn.standardView(c, chevColor).Shrink(0)
+		agentMoreChevDn.StandardView(c, chevColor).Shrink(0)
 	})
 
 	btn.OnClick(func() {
@@ -468,7 +469,7 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, args creationHeaderS
 	popoverBg.A = 255
 	setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
 
-	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "creation-popover-sheet-" + blk.ID, open: &pv.reqDeck.creationPopoverOpen, title: tx.CreationBannerTitle(), sheetBg: popoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "creation-popover-sheet-" + blk.ID, Open: &pv.reqDeck.creationPopoverOpen, Title: tx.CreationBannerTitle(), SheetBg: popoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			pv.reqDeck.creationPopoverOpen = false
 		})
@@ -505,9 +506,9 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, args creationHeaderS
 
 type creationVersionNameRowOpts struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	key           string
 	draft         *string
 	handle        *ui.Handle

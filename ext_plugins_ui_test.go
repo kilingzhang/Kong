@@ -33,9 +33,10 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
-	"kong/internal/nodebridge"
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 type artideckUIFixtureFile struct {
@@ -843,7 +844,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("demo-repo", h.repoDir)
@@ -1082,7 +1083,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a := newApp()
 			a.compactNavB.platformDesktopOverride = &desktop
 			a.prefs.Interface.Language = "en"
-			a.motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
 			const serverID = "artideck-remote-test"
 			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
 			defer a.nodeBridge.CloseExtPlugin("")

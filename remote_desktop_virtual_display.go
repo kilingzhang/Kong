@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 	"path/filepath"
@@ -638,7 +639,7 @@ type rdChromePalette struct {
 	dangerBorder ui.Color
 }
 
-func remoteDesktopChrome(p uiPalette) rdChromePalette {
+func remoteDesktopChrome(p kit.Palette) rdChromePalette {
 	return rdChromePalette{
 		stageBg:      ui.Hex("#07080C"),
 		barBg:        ui.Hex("#11131B"),
@@ -805,14 +806,14 @@ func (a *app) remoteDesktopRetryConnect() {
 // Host Picker Dialog (for Local Sessions with Multiple Paired Macs)
 // ---------------------------------------------------------------------------
 
-func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
+func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 	st := a.remoteDesktopState()
 	if !st.pickerOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 	hosts := a.enabledRemoteHosts()
 
 	ui.DialogBase(c.Key("remote-desktop-picker"), &st.pickerOpen, func(backdrop, panel ui.Element) {
@@ -838,9 +839,9 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closePicker)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				wsRemoteDesktopIcon.standardView(c, p.Accent).Shrink(0)
+				kit.WSRemoteDesktopIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.RemoteDesktopPickHostTitle()).Grow(1).MinWidth(0).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
-				settingsButton(c, "rd-picker-close", p, tx.RemoteDesktopClose()).OnClick(closePicker)
+				kit.SettingsButton(c, "rd-picker-close", p, tx.RemoteDesktopClose()).OnClick(closePicker)
 			})
 			rowH := a.touchControlSize(c, 42)
 			ui.Scroll(c.Key("rd-picker-scroll")).FillWidth().MaxHeight(max(160, bodyMaxH)).Children(func() {
@@ -882,11 +883,11 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
 										ui.Text(c, sub).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
 									}
 								})
-								wsChevronRightIcon.standardView(c, p.Muted).Shrink(0)
+								kit.WSChevronRightIcon.StandardView(c, p.Muted).Shrink(0)
 							})
 						})
 						btn.OnClick(func() {
-							playTouchHapticLight(c)
+							kit.PlayTouchHapticLight(c)
 							targetBlockID := st.connMeta.pickerTargetBlockID
 							st.pickerOpen = false
 							st.connMeta.pickerTargetBlockID = ""
@@ -905,7 +906,7 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
 				})
 			})
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				settingsButton(c, "rd-picker-manage", p, tx.RemoteDesktopManageDevices()).MinHeight(a.touchControlSize(c, 30)).OnClick(func() {
+				kit.SettingsButton(c, "rd-picker-manage", p, tx.RemoteDesktopManageDevices()).MinHeight(a.touchControlSize(c, 30)).OnClick(func() {
 					st.pickerOpen = false
 					a.openSettingsCategory("devices")
 				})
@@ -926,7 +927,7 @@ func (a *app) remoteDesktopWindowView(c *ui.Context) {
 		return
 	}
 	st.syncTelemetryFlags()
-	p := a.themePalette(c.Theme().Dark, uiColors(c.Theme().Dark))
+	p := a.themePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
 	tx := a.tx(c)
 	services := c.Services()
 	st.cursorClip.readClipboard = services.ReadClipboard

@@ -7,12 +7,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 func TestAgentTimelineStatusGutter(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("zh-Hans")
 	sv := &agentSessionView{}
 	exitCode := int32(1)

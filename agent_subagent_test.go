@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHarness, *app, agentproto.Project, agentproto.Session, agentproto.Session, agentproto.Session, agentproto.Session, agentproto.Session) {
@@ -167,7 +168,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 }
 
 func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
-	h, a, _, parent, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	h, a, _, parent, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	// Settle beta too so zero background timers remain once checked.
 	_ = subBeta
 	_ = subGamma
@@ -302,10 +303,10 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 	for _, motionName := range []string{"smooth", "off"} {
 		t.Run(motionName, func(t *testing.T) {
-			m := int(motionNatural)
+			m := int(kit.MotionNatural)
 			reduce := false
 			if motionName == "off" {
-				m = int(motionOff)
+				m = int(kit.MotionOff)
 				reduce = true
 			}
 			h, a, _, parent, subAlpha, subBeta, _, _ := seedSubagentUIApp(t, m, "en")
@@ -430,7 +431,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 
 func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	dir := os.Getenv("KONG_RENDER_DIR")
-	_, a, _, parent, subAlpha, _, _, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	_, a, _, parent, subAlpha, _, _, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	tt := testpreview.NewTester(t, a.view, 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	a.bindActivePaneToSession(parent.ID)
@@ -482,7 +483,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 }
 
 func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
-	h, a, proj, parentA, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	h, a, proj, parentA, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
 
@@ -616,8 +617,8 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			a.prefs.Interface.Material = cfg.material
 			a.prefs.Interface.GlassPanes = cfg.glass
 			a.material = cfg.material
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.setTestAgentService(h.svc)
 
 			proj, _, err := h.svc.AddProject("qishui-go", h.repoDir)
@@ -863,8 +864,8 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("V2InputProj", h.repoDir)
@@ -999,8 +1000,8 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Developer.MinimalStream = true
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("TraceSpacingProj", h.repoDir)

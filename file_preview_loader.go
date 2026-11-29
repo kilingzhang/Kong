@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 var filePreviewGitCache = previewfs.NewGitCache()
@@ -109,7 +110,7 @@ func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, pa
 	}
 
 	if previewfmt.IsSQLitePath(path) || st.Kind == "sqlite" {
-		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
+		if kit.PlatformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
 			localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
 			if dlErr != nil {
 				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}, true
@@ -151,7 +152,7 @@ func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, pa
 }
 
 func (a *app) loadRemotePlistPreviewData(parentCtx context.Context, serverID, path string, st kongrpc.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
-	if !(previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop) {
+	if !(previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && kit.PlatformDesktop) {
 		return fileLoadResult{}, false
 	}
 	localPath, dlErr := a.fetchNodeMediaToCache(parentCtx, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
@@ -569,42 +570,42 @@ func isMarkdownFileExt(path string) bool {
 	return false
 }
 
-func filePreviewIconForPath(path string) iconRef {
+func filePreviewIconForPath(path string) kit.IconRef {
 	if path == "" {
-		return fileDocIcon
+		return kit.FileDocIcon
 	}
 	if strings.EqualFold(filepath.Base(path), "SKILL.md") {
-		return skillIcon
+		return kit.SkillIcon
 	}
 	switch {
 	case isVideoPreviewExt(path):
-		return fileVideoIcon
+		return kit.FileVideoIcon
 	case isAudioPreviewExt(path):
 		return agentAudioWaveIcon
 	case isImageFileExt(path):
-		return fileImageIcon
+		return kit.FileImageIcon
 	case isCSVPreviewExt(path):
-		return fileTableIcon
+		return kit.FileTableIcon
 	case isHTMLPreviewExt(path):
-		return fileHTMLIcon
+		return kit.FileHTMLIcon
 	case isPDFPreviewExt(path):
-		return filePDFIcon
+		return kit.FilePDFIcon
 	case previewfmt.IsJSONLExt(path):
-		return jsonlIcon
+		return kit.JsonlIcon
 	case previewfmt.IsNotebookExt(path):
-		return notebookIcon
+		return kit.NotebookIcon
 	case previewfmt.IsPatchExt(path):
-		return patchIcon
+		return kit.PatchIcon
 	case previewfmt.IsSQLitePath(path):
-		return sqliteIcon
+		return kit.SqliteIcon
 	case previewfmt.IsEnvPath(path):
-		return envIcon
+		return kit.EnvIcon
 	case previewfmt.IsConfigExt(path), previewfmt.IsPlistPath(path):
-		return configIcon
+		return kit.ConfigIcon
 	case !isMarkdownFileExt(path) && editor.LanguageFor(filepath.Base(path)) != nil:
-		return fileCodeIcon
+		return kit.FileCodeIcon
 	}
-	return fileDocIcon
+	return kit.FileDocIcon
 }
 
 func formatByteSize(n int64) string {
@@ -717,7 +718,7 @@ func splitDisplayPath(absPath, projectRoot string) (dirPart, basePart string) {
 	return dir, basePart
 }
 
-func appEditorTheme(t *ui.Theme, p uiPalette) *editor.Theme {
+func appEditorTheme(t *ui.Theme, p kit.Palette) *editor.Theme {
 	def := editor.DefaultTheme(t)
 	ct := *def
 	// Non-zero RGB with alpha 0 keeps editor.Theme.resolve() from filling

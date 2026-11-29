@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
@@ -19,7 +20,7 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
-		p := a.themePalette(theme.Dark, uiColors(theme.Dark))
+		p := a.themePalette(theme.Dark, kit.Colors(theme.Dark))
 		surf := a.agentSurfaces(theme, p)
 		tones := a.agentChatTones(theme, p)
 		var card agentMemoryCitationCard

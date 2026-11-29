@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -53,11 +54,11 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 	}
 
 	enOpts := languageSelectOptions(locales.In("en"))
-	if len(enOpts) != 3 || enOpts[0] != (selectOption{Value: "", Label: "Follow System"}) || enOpts[1] != (selectOption{Value: "en", Label: "English"}) || enOpts[2] != (selectOption{Value: "zh-Hans", Label: "简体中文"}) {
+	if len(enOpts) != 3 || enOpts[0] != (kit.SelectOption{Value: "", Label: "Follow System"}) || enOpts[1] != (kit.SelectOption{Value: "en", Label: "English"}) || enOpts[2] != (kit.SelectOption{Value: "zh-Hans", Label: "简体中文"}) {
 		t.Fatalf("unexpected en languageSelectOptions: %+v", enOpts)
 	}
 	zhOpts := languageSelectOptions(locales.In("zh-Hans"))
-	if len(zhOpts) != 3 || zhOpts[0] != (selectOption{Value: "", Label: "跟随系统"}) || zhOpts[1] != (selectOption{Value: "en", Label: "English"}) || zhOpts[2] != (selectOption{Value: "zh-Hans", Label: "简体中文"}) {
+	if len(zhOpts) != 3 || zhOpts[0] != (kit.SelectOption{Value: "", Label: "跟随系统"}) || zhOpts[1] != (kit.SelectOption{Value: "en", Label: "English"}) || zhOpts[2] != (kit.SelectOption{Value: "zh-Hans", Label: "简体中文"}) {
 		t.Fatalf("unexpected zh-Hans languageSelectOptions: %+v", zhOpts)
 	}
 

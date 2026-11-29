@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type extensionActionWindowKey struct {
@@ -60,7 +61,7 @@ func (a *app) openExtensionActionWindow(pluginID string, action kongrpc.Extensio
 		opts := extensionActionWindowOptions(pluginID, action)
 		opts.Content = ui.View(func(c *ui.Context) {
 			t := c.Theme()
-			p := a.themePalette(t.Dark, uiColors(t.Dark))
+			p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 			ui.Column(c).Fill().Background(p.Canvas).Children(func() {
 				a.renderExtensionPage(c, t, p, a.tx(c), s, false)
 			})

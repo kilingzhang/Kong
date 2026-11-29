@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -23,7 +24,7 @@ func agentAnyItemDetailTruncated(items []*agentRenderItem) *agentRenderItem {
 
 type agentTimelineTraceCtx struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	pv          *agentPaneView
@@ -94,7 +95,7 @@ func (a *app) renderAgentThoughtDisclosure(
 	ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var rowProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(label)
 			trackAgentDisclosureAnchor(pv, "thought:"+stateKey, row)
@@ -105,13 +106,13 @@ func (a *app) renderAgentThoughtDisclosure(
 			if hasBody {
 				if row.Pressed() {
 					row.Background(p.Pressed)
-				} else if touchHover(c, row) {
+				} else if kit.TouchHover(c, row) {
 					row.Background(p.Hover)
 				}
-				applyTouchPressScale(c, row, 0.985, disableMotion)
+				kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			}
 			row.Children(func() {
-				activeRow := hasBody && (touchHover(c, row) || row.Pressed())
+				activeRow := hasBody && (kit.TouchHover(c, row) || row.Pressed())
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
 				if running {
@@ -247,7 +248,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 			engine = a.effectivePaneEngine(blk, pv)
 		}
 		commCol := ui.Column(c.Key("timeline-text-"+g.key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
-		commHovered := commCol.Hovered() || usesTouchControls(c)
+		commHovered := commCol.Hovered() || kit.UsesTouchControls(c)
 		disableMotion := a.agentMotionDisabled(c)
 		commCol.Children(func() {
 			if body != "" {
@@ -384,7 +385,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 	ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var rowProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(accessLabel)
 			trackAgentDisclosureAnchor(pv, "group:"+stateKey, row)
@@ -394,17 +395,17 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 			}
 			if row.Pressed() {
 				row.Background(p.Pressed)
-			} else if touchHover(c, row) {
+			} else if kit.TouchHover(c, row) {
 				row.Background(p.Hover)
 			}
-			applyTouchPressScale(c, row, 0.985, disableMotion)
+			kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			row.Children(func() {
 				if !expanded && st.hasFailed && !showingLiveThought {
 					agentTraceStatusGutter(c).Children(func() {
 						ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(p.Danger)
 					})
 				}
-				activeRow := touchHover(c, row) || row.Pressed()
+				activeRow := kit.TouchHover(c, row) || row.Pressed()
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
 				if groupShimmer && !expanded {
@@ -760,15 +761,15 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 	disableMotion := a.agentMotionDisabled(c)
 	stepFont := a.scaledDocFont(13.5)
 	ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-		btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).
+		btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).
 			Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).Label(label)
 		if hasDetail {
 			if btn.Pressed() {
 				btn.Background(p.Pressed)
-			} else if touchHover(c, btn) {
+			} else if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, btn, 0.985, disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.985, disableMotion)
 		}
 		btn.Children(func() {
 			if background {
@@ -787,13 +788,13 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 				})
 			}
 
-			activeRow := (touchHover(c, btn) || btn.Pressed()) && hasDetail
+			activeRow := (kit.TouchHover(c, btn) || btn.Pressed()) && hasDetail
 			labelColor := agentTraceLabelColor(t.Dark, p, activeRow)
 			metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
 			if running && !background {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
 			} else if item.Kind == "plan" {
-				agentPlanIcon.drawView(c, 13.5, metaColor, 0, false).Shrink(0)
+				agentPlanIcon.DrawView(c, 13.5, metaColor, 0, false).Shrink(0)
 			}
 			renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
 				agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)

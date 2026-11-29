@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"sort"
@@ -147,7 +148,7 @@ func (a *app) rebuildPriceOverrideDraftRows() {
 func (a *app) renderUsageModelDialog(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	win kongproto.Window,
 	mergedAll kongproto.MergedUsage,
@@ -203,7 +204,7 @@ func (a *app) renderUsageModelDialog(
 			ui.Column(c).FillWidth().Padding(18, 20).Gap(14).Children(func() {
 				// Header
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-					usageProviderIcon(model.Provider).standardView(c, usageProviderSeriesColor(t, p, model.Provider))
+					usageProviderIcon(model.Provider).StandardView(c, usageProviderSeriesColor(t, p, model.Provider))
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, model.Model).FontSize(14.5).FontWeight(600).TextColor(p.Text).SingleLine()
 						sub := usageProviderDisplayName(model.Provider)
@@ -217,7 +218,7 @@ func (a *app) renderUsageModelDialog(
 					if closeBtn.Hovered() {
 						closeBtn.Background(p.Hover)
 					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					closeBtn.OnClick(func() { a.usage.dialogs.modelDialogOpen = false })
 				})
 
@@ -263,7 +264,7 @@ func (a *app) renderUsageModelDialog(
 						AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Shrink(0).Children(func() {
 						ui.Text(c, tx.UsageModelUnpricedNote(kongproto.FormatTokens(model.UnpricedTokens))).
 							FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
-						settingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
+						kit.SettingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
 							mID := model.Model
 							a.usage.dialogs.modelDialogOpen = false
 							a.openUsagePriceOverridesDialog(mID)
@@ -278,7 +279,7 @@ func (a *app) renderUsageModelDialog(
 func (a *app) renderUsagePriceOverridesDialog(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 ) {
 	if !a.usage.dialogs.priceDialogOpen {
@@ -322,7 +323,7 @@ func (a *app) renderUsagePriceOverridesDialog(
 					if closeBtn.Hovered() {
 						closeBtn.Background(p.Hover)
 					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					closeBtn.OnClick(func() { a.usage.dialogs.priceDialogOpen = false })
 				})
 
@@ -391,7 +392,7 @@ func (a *app) renderUsagePriceOverridesDialog(
 				// Footer buttons
 				ui.Row(c).FillWidth().Padding(8, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().Shrink(0).Children(func() {
-					settingsButton(c, "usage-price-add", p, "+ "+tx.UsagePriceAddRow()).MinHeight(btnH).
+					kit.SettingsButton(c, "usage-price-add", p, "+ "+tx.UsagePriceAddRow()).MinHeight(btnH).
 						Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
 						a.usage.dialogs.priceDialogRowSeq++
 						a.usage.dialogs.priceDialogRows = append(a.usage.dialogs.priceDialogRows, usagePriceDraftRow{
@@ -400,11 +401,11 @@ func (a *app) renderUsagePriceOverridesDialog(
 						})
 					})
 					ui.Row(c).Gap(8).Children(func() {
-						settingsButton(c, "usage-price-cancel", p, tx.UsagePriceCancel()).MinHeight(btnH).
+						kit.SettingsButton(c, "usage-price-cancel", p, tx.UsagePriceCancel()).MinHeight(btnH).
 							Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
 							a.usage.dialogs.priceDialogOpen = false
 						})
-						settingsPrimaryButton(c, "usage-price-save", p, tx.UsagePriceSave()).MinHeight(btnH).
+						kit.SettingsPrimaryButton(c, "usage-price-save", p, tx.UsagePriceSave()).MinHeight(btnH).
 							Disabled(a.usage.dialogs.priceDialogSaving).OnClick(func() {
 							a.savePriceOverrideDialog(tx)
 						})
@@ -417,7 +418,7 @@ func (a *app) renderUsagePriceOverridesDialog(
 
 func (a *app) renderPriceOverrideRow(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	idx int,
 	row *usagePriceDraftRow,
@@ -441,7 +442,7 @@ func (a *app) renderPriceOverrideRow(
 		if delBtn.Hovered() {
 			delBtn.Background(p.Hover)
 		}
-		delBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+		delBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 		delBtn.OnClick(func() {
 			a.usage.dialogs.priceDialogRows = append(a.usage.dialogs.priceDialogRows[:idx], a.usage.dialogs.priceDialogRows[idx+1:]...)
 		})
@@ -450,8 +451,8 @@ func (a *app) renderPriceOverrideRow(
 	if compact {
 		ui.Column(c.Key("row-" + row.key)).FillWidth().Padding(8).Radius(8).Background(p.SurfaceSubtle).Gap(6).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				settingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(1).MinWidth(0)
-				settingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(1).MinWidth(0).OnChange(func() {
+				kit.SettingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(1).MinWidth(0)
+				kit.SettingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(1).MinWidth(0).OnChange(func() {
 					delete(row.mixed, "alias")
 				})
 				renderDelBtn()
@@ -460,12 +461,12 @@ func (a *app) renderPriceOverrideRow(
 				ui.Text(c, tx.UsagePriceCountedAs(strings.TrimSpace(row.alias))).FontSize(11.5).TextColor(p.Muted)
 			} else {
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					settingsTextField(c, "pm-in-"+row.key, &row.input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "input") })
-					settingsTextField(c, "pm-out-"+row.key, &row.output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "output") })
+					kit.SettingsTextField(c, "pm-in-"+row.key, &row.input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "input") })
+					kit.SettingsTextField(c, "pm-out-"+row.key, &row.output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "output") })
 				})
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					settingsTextField(c, "pm-cr-"+row.key, &row.cacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "cacheRead") })
-					settingsTextField(c, "pm-cw-"+row.key, &row.cacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "cacheWrite") })
+					kit.SettingsTextField(c, "pm-cr-"+row.key, &row.cacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "cacheRead") })
+					kit.SettingsTextField(c, "pm-cw-"+row.key, &row.cacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 0).Grow(1).MinWidth(0).OnChange(func() { delete(row.mixed, "cacheWrite") })
 				})
 			}
 		})
@@ -473,8 +474,8 @@ func (a *app) renderPriceOverrideRow(
 	}
 
 	ui.Row(c.Key("row-" + row.key)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		settingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(2).MinWidth(0)
-		settingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(2).MinWidth(0).OnChange(func() {
+		kit.SettingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(2).MinWidth(0)
+		kit.SettingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(2).MinWidth(0).OnChange(func() {
 			delete(row.mixed, "alias")
 		})
 		if hasAlias {
@@ -484,13 +485,13 @@ func (a *app) renderPriceOverrideRow(
 					FontSize(11.5).TextColor(p.Muted).SingleLine()
 			})
 		} else {
-			settingsTextField(c, "pm-in-"+row.key, &row.input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 74).
+			kit.SettingsTextField(c, "pm-in-"+row.key, &row.input, tx.UsagePriceColInput(), ratePlaceholder("input", "0"), 74).
 				OnChange(func() { delete(row.mixed, "input") })
-			settingsTextField(c, "pm-out-"+row.key, &row.output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 74).
+			kit.SettingsTextField(c, "pm-out-"+row.key, &row.output, tx.UsagePriceColOutput(), ratePlaceholder("output", "0"), 74).
 				OnChange(func() { delete(row.mixed, "output") })
-			settingsTextField(c, "pm-cr-"+row.key, &row.cacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 74).
+			kit.SettingsTextField(c, "pm-cr-"+row.key, &row.cacheRead, tx.UsagePriceColCacheRead(), ratePlaceholder("cacheRead", tx.UsagePriceInputRateHint()), 74).
 				OnChange(func() { delete(row.mixed, "cacheRead") })
-			settingsTextField(c, "pm-cw-"+row.key, &row.cacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 74).
+			kit.SettingsTextField(c, "pm-cw-"+row.key, &row.cacheWrite, tx.UsagePriceColCacheWrite(), ratePlaceholder("cacheWrite", tx.UsagePriceInputRateHint()), 74).
 				OnChange(func() { delete(row.mixed, "cacheWrite") })
 		}
 		renderDelBtn()

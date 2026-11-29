@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"testing"
 	"time"
 )
@@ -9,7 +10,7 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Bubble", h.repoDir)
 	if err != nil {

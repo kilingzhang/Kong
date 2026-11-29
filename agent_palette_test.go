@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestQuickPaletteHidesSettledAndArchivedSessions(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	project := agentproto.Project{ID: "focused", Name: "Focused Project", RootPath: t.TempDir()}
 	other := agentproto.Project{ID: "other", Name: "Other Project", RootPath: t.TempDir()}
 	now := time.Now().UnixMilli()

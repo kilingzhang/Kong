@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func saveSchedulingRenderSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
@@ -97,7 +98,7 @@ func TestProfilesSettingsUI(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	// Navigate settings to "agents" -> "agent_profiles" subpage where Execution Profiles live.
@@ -182,7 +183,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	})
 	_ = h
 	tt.SetSize(1200, 780)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
@@ -468,7 +469,7 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	})
 	_ = h
 	tt.SetSize(1080, 720)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Developer.MinimalStream = true
 	a.setLanguage("zh-Hans")
 
@@ -527,7 +528,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	})
 	_ = h
 	tt.SetSize(1160, 720)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	pv := a.agent.ensurePaneView(blkID)
@@ -835,7 +836,7 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	tt.SetScale(scale)
 	tt.SetDark(false)
 	a.prefs.Interface.Scheme = 1
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setLanguage("zh-Hans")
 
 	pw := int(math.Round(float64(logicalW) * float64(scale)))
@@ -1034,7 +1035,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	})
 	_ = h
 	tt.SetSize(1280, 800)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Create two real PNG screenshots for the interactive before/after slider.
 	beforePath := filepath.Join(proj.RootPath, "before-ui.png")
@@ -1260,7 +1261,7 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	})
 	_ = h
 	tt.SetSize(1280, 800)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
@@ -1319,7 +1320,7 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	})
 	_ = h
 	tt.SetSize(1200, 760)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
@@ -1463,7 +1464,7 @@ func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Verify single-in-flight cursor-paging guard and monotonic after_seq tracking.
 	sv := a.agent.ensureSessionView("sess-page")

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/pixelart"
+	"kong/internal/ui/kit"
 )
 
 func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
@@ -32,7 +33,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	// drops to zero idle frames once settled.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	sessID := sampleIDs[pixelart.LoaderMatrixRipple]
 	blk := &UIBlock{ID: "blk-trace-loader", Kind: blockKindAgentChat, SessionID: sessID}
 	a.ensureLayout().Blocks[blk.ID] = blk
@@ -57,7 +58,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.applyTheme(c)
 		tTheme := c.Theme()
-		p := a.themePalette(true, uiColors(true))
+		p := a.themePalette(true, kit.Colors(true))
 		tTheme.Dark = true
 		tones := a.agentChatTones(tTheme, p)
 		tx := a.tx(c)
@@ -122,7 +123,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	for _, sh := range sheets {
 		appView := newApp()
 		appView.prefs.Interface.Language = "en"
-		appView.motion = int(motionSnappy)
+		appView.motion = int(kit.MotionSnappy)
 		if sh.dark {
 			appView.prefs.Themes.DarkID = sh.themeID
 		} else {
@@ -141,7 +142,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 		var curStep time.Duration
 		st := ui.NewTester(func(c *ui.Context) {
 			appView.applyTheme(c)
-			p := appView.themePalette(sh.dark, uiColors(sh.dark))
+			p := appView.themePalette(sh.dark, kit.Colors(sh.dark))
 			lblCol := agentTraceLabelColor(sh.dark, p, false)
 			ui.Column(c).Fill().Background(p.Canvas).Padding(18).Gap(12).Children(func() {
 				ui.Text(c, sh.name+" @ "+curStep.String()).FontSize(11).TextColor(p.Text.Alpha(0.55))

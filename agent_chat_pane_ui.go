@@ -5,11 +5,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
 	"math"
 	"strings"
 )
 
-func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, paneW float32) {
+func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool, paneW float32) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -86,7 +87,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 }
 
 func (a *app) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *agentPaneView, colMaxW float32) {
-	fontSz, lineHt, touchMode := a.contentFontSize(), a.proseLineHeight(), usesTouchControls(c)
+	fontSz, lineHt, touchMode := a.contentFontSize(), a.proseLineHeight(), kit.UsesTouchControls(c)
 	if !a.isDesktopPlatform() {
 		touchMode = true
 	}

@@ -11,13 +11,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("align-repo", h.repoDir)
@@ -83,7 +84,7 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("codesandbox-releasetools", h.repoDir)
@@ -169,7 +170,7 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("backfill-repo", h.repoDir)
@@ -321,7 +322,7 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("reselect-repo", h.repoDir)

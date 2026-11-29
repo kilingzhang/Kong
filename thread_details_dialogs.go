@@ -10,6 +10,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type localDevServerEntry struct {
@@ -25,20 +26,20 @@ type localServersCacheState struct {
 	servers   []localDevServerEntry
 }
 
-func projectScriptIconRef(icon string) iconRef {
+func projectScriptIconRef(icon string) kit.IconRef {
 	switch agentproto.NormalizeProjectScriptIcon(icon) {
 	case "test":
-		return scriptTestIcon
+		return kit.ScriptTestIcon
 	case "lint":
-		return scriptLintIcon
+		return kit.ScriptLintIcon
 	case "configure":
-		return scriptConfigIcon
+		return kit.ScriptConfigIcon
 	case "build":
-		return scriptBuildIcon
+		return kit.ScriptBuildIcon
 	case "debug":
-		return scriptDebugIcon
+		return kit.ScriptDebugIcon
 	default:
-		return scriptPlayIcon
+		return kit.ScriptPlayIcon
 	}
 }
 
@@ -280,7 +281,7 @@ func renderThreadDetailsScriptIconPicker(c *ui.Context, args threadDetailsCtrlAr
 					fg = p.Accent
 				}
 				icBtn.Children(func() {
-					projectScriptIconRef(choice.id).standardView(c, fg)
+					projectScriptIconRef(choice.id).StandardView(c, fg)
 				})
 				icBtn.OnClick(func() {
 					pv.tdMenusB.tdScriptIcon = choice.id
@@ -362,7 +363,7 @@ func (a *app) renderThreadDetailsScriptFields(c *ui.Context, args threadDetailsC
 	if pv.wsGitA.wsScriptErr != "" {
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
-			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitA.wsScriptErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
@@ -413,7 +414,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 				},
 			})
 			delBtn.Children(func() {
-				wsTrashIcon.standardView(c, p.Danger)
+				kit.WSTrashIcon.StandardView(c, p.Danger)
 				if pv.tdMenusB.tdScriptDeleteConfirm {
 					ui.Text(c, delLbl).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine().MaxWidth(150).Ellipsis("…")
 				}
@@ -445,7 +446,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 		})
 		saveBtn.Children(func() {
 			if pv.wsGitA.wsScriptBusy {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 			}
 			ui.Text(c, saveLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
@@ -501,7 +502,7 @@ func (a *app) renderThreadDetailsScriptModal(c *ui.Context, args threadDetailsCt
 						if closeBtn.Hovered() {
 							closeBtn.Background(p.Hover)
 						}
-						closeBtn.Children(func() { closeIcon.actionView(c, tones.Secondary) })
+						closeBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
 						closeBtn.OnClick(func() {
 							if !pv.wsGitA.wsScriptBusy {
 								pv.tdMenusB.tdScriptModalOpen = false
@@ -583,7 +584,7 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 							if closeBtn.Hovered() {
 								closeBtn.Background(p.Hover)
 							}
-							closeBtn.Children(func() { closeIcon.actionView(c, tones.Secondary) })
+							closeBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
 							closeBtn.OnClick(dismissCommit)
 						})
 						ui.Text(c, tx.TdCommitDialogSubtitle()).FontSize(12).TextColor(tones.Secondary)
@@ -591,7 +592,7 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 
 					ui.Row(c.Key("td-commit-branch-"+blk.ID)).FillWidth().Height(36).Padding(0, 10).Radius(9).Gap(8).
 						AlignItems(ui.Center).Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder.Alpha(0.65)).Children(func() {
-						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+						agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 						brName := firstNonEmptyString(sum.Branch, "HEAD")
 						ui.Text(c, brName).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if onDefaultBranch {

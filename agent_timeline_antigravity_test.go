@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
@@ -22,7 +23,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.prefs.Developer.MinimalStream = true
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
@@ -435,8 +436,8 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.prefs.Developer.MinimalStream = true
 	a.material = 1
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)

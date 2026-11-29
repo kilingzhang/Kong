@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"strconv"
@@ -39,7 +40,7 @@ func remoteDesktopMobileDockMode(viewW, viewH, safeTop, safeLeft float32, frameW
 }
 
 type rdMobileStageBodyOpts struct {
-	p             uiPalette
+	p             kit.Palette
 	ch            rdChromePalette
 	tx            locales.Messages
 	top           float32
@@ -148,7 +149,7 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 				ui.Text(c, tx.RemoteDesktopAcquire()).FontSize(14).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 			})
 			acq.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.remoteDesktopAcquireControl()
 			})
 		})
@@ -165,7 +166,7 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 			Background(ui.RGBA(17, 19, 27, 0.84)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 			Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
 			zOut := ui.ButtonBase(c.Key("rd-mobile-zoom-out")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomOut())
-			zOut.Children(func() { rdZoomOutIcon.standardView(c, ch.fgPrimary) })
+			zOut.Children(func() { kit.RDZoomOutIcon.StandardView(c, ch.fgPrimary) })
 			zOut.OnClick(func() { a.remoteDesktopStepZoom(-0.5) })
 
 			zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(34).Padding(0, 6).Center().Label(tx.RemoteDesktopResetZoom(pct))
@@ -175,7 +176,7 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 			zReset.OnClick(func() { a.remoteDesktopToggleScale() })
 
 			zIn := ui.ButtonBase(c.Key("rd-mobile-zoom-in")).Size(34, 34).Radius(17).Center().Label(tx.RemoteDesktopZoomIn()).Disabled(st.zoom >= 3.99)
-			zIn.Children(func() { rdZoomInIcon.standardView(c, ch.fgPrimary) })
+			zIn.Children(func() { kit.RDZoomInIcon.StandardView(c, ch.fgPrimary) })
 			zIn.OnClick(func() { a.remoteDesktopStepZoom(0.5) })
 		})
 	}
@@ -192,12 +193,12 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 				Background(ch.pillBg).Label(tx.RemoteDesktopRightClick())
 			rcBtn.Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					rdRightClickIcon.standardView(c, ch.fgPrimary)
+					kit.RDRightClickIcon.StandardView(c, ch.fgPrimary)
 					ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 				})
 			})
 			rcBtn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.remoteDesktopSendRightClickAtCursor()
 			})
 
@@ -211,9 +212,9 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 					tpBtn.Background(ch.accent)
 					tpFg = ui.Hex("#FFFFFF")
 				}
-				tpBtn.Children(func() { rdCursorIcon.standardView(c, tpFg) })
+				tpBtn.Children(func() { kit.RDCursorIcon.StandardView(c, tpFg) })
 				tpBtn.OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.cursorClip.trackpadMode = true
 					st.leaseInput.trackpadDrag = false
 					a.invalidateAllWindows()
@@ -227,9 +228,9 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 					dirBtn.Background(ch.accent)
 					dirFg = ui.Hex("#FFFFFF")
 				}
-				dirBtn.Children(func() { rdTouchIcon.standardView(c, dirFg) })
+				dirBtn.Children(func() { kit.RDTouchIcon.StandardView(c, dirFg) })
 				dirBtn.OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.cursorClip.trackpadMode = false
 					st.leaseInput.trackpadDrag = false
 					a.invalidateAllWindows()
@@ -239,12 +240,12 @@ func (a *app) renderRDMobileFloatingThumbControls(c *ui.Context, st *remoteDeskt
 	}
 }
 
-func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Messages, closePanel func()) {
+func (a *app) remoteDesktopMobileStage(c *ui.Context, p kit.Palette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
 	a.ensureRemoteDesktopDefaultViewMode(c)
 	ch := remoteDesktopChrome(p)
 	top, right, bottom, left := c.SafeArea()
-	imeOpen := bottom >= keyboardIMEThreshold
+	imeOpen := bottom >= kit.KeyboardIMEThreshold
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
 	isAppMode := a.remoteDesktopIsAppMode(st)
 
@@ -364,7 +365,7 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 	glassBorder := ui.RGBA(255, 255, 255, 0.17)
 	glassShadow := ui.RGBA(0, 0, 0, 0.55)
 
-	capsuleBtn := func(key string, icon iconRef, label string, active, disabled bool, onClick func()) {
+	capsuleBtn := func(key string, icon kit.IconRef, label string, active, disabled bool, onClick func()) {
 		btn := ui.ButtonBase(c.Key(key)).Size(38, 34).Radius(17).Center().Shrink(0).
 			Label(label).Disabled(disabled).AccessSelected(active)
 		fg := ch.fgPrimary
@@ -376,14 +377,14 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 		} else if btn.Pressed() {
 			btn.Background(ch.pillHover)
 		}
-		btn.Children(func() { icon.standardView(c, fg) })
+		btn.Children(func() { icon.StandardView(c, fg) })
 		btn.OnClick(onClick)
 	}
 
 	cls := ui.ButtonBase(c.Key("remote-desktop-close")).Size(40, 40).Radius(20).Center().Shrink(0).
 		Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
 		Label(tx.RemoteDesktopClose())
-	cls.Children(func() { closeIcon.standardView(c, ch.fgPrimary) })
+	cls.Children(func() { kit.CloseIcon.StandardView(c, ch.fgPrimary) })
 	cls.OnClick(closePanel)
 
 	var capBox ui.Element
@@ -398,8 +399,8 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 	}
 	capBox.Children(func() {
 		if len(st.displays) > 0 || len(st.windows) > 0 {
-			capsuleBtn("rd-mob-bar-displays", rdTargetIcon, tx.RemoteDesktopDisplays(), false, false, func() {
-				playTouchHapticSelection(c)
+			capsuleBtn("rd-mob-bar-displays", kit.RDTargetIcon, tx.RemoteDesktopDisplays(), false, false, func() {
+				kit.PlayTouchHapticSelection(c)
 				st.menusA.mobileSheetOpen = true
 				a.invalidateAllWindows()
 			})
@@ -410,8 +411,8 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 			if controlling {
 				obsTip = tx.RemoteDesktopRelease()
 			}
-			capsuleBtn("rd-mob-bar-mode", rdEyeIcon, obsTip, !controlling, st.busy || st.sessionID == "", func() {
-				playTouchHapticSelection(c)
+			capsuleBtn("rd-mob-bar-mode", kit.RDEyeIcon, obsTip, !controlling, st.busy || st.sessionID == "", func() {
+				kit.PlayTouchHapticSelection(c)
 				if controlling {
 					a.remoteDesktopReleaseControl()
 				} else {
@@ -420,20 +421,20 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 			})
 		}
 
-		scaleIcon := rdScaleActualIcon
+		scaleIcon := kit.RDScaleActualIcon
 		scaleTip := tx.RemoteDesktopActualSize()
 		if st.zoom > 1.01 {
-			scaleIcon = rdScaleFitIcon
+			scaleIcon = kit.RDScaleFitIcon
 			scaleTip = tx.RemoteDesktopFitWindow()
 		}
 		capsuleBtn("rd-mob-bar-scale", scaleIcon, scaleTip, st.zoom > 1.01, false, func() {
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			a.remoteDesktopToggleScale()
 		})
 
 		if st.target.Kind == "display" {
-			capsuleBtn("rd-mobile-keyboard", rdKeyboardIcon, tx.RemoteDesktopKeyboard(), st.softKB.keyboardOpen, !controlling, func() {
-				playTouchHapticSelection(c)
+			capsuleBtn("rd-mobile-keyboard", kit.RDKeyboardIcon, tx.RemoteDesktopKeyboard(), st.softKB.keyboardOpen, !controlling, func() {
+				kit.PlayTouchHapticSelection(c)
 				st.softKB.keyboardOpen = !st.softKB.keyboardOpen
 				if st.softKB.keyboardOpen {
 					st.menusA.mobileSheetOpen = false
@@ -456,8 +457,8 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 			})
 		}
 
-		capsuleBtn("rd-mob-bar-clip", rdClipboardIcon, tx.RemoteDesktopClipboard(), false, !controlling, func() {
-			playTouchHapticLight(c)
+		capsuleBtn("rd-mob-bar-clip", kit.RDClipboardIcon, tx.RemoteDesktopClipboard(), false, !controlling, func() {
+			kit.PlayTouchHapticLight(c)
 			a.remoteDesktopSyncClipboardToHost()
 		})
 	})
@@ -465,9 +466,9 @@ func (a *app) renderMobileSmartToolbarCapsule(c *ui.Context, args rdMobileToolba
 	more := ui.ButtonBase(c.Key("rd-mobile-more")).Size(40, 40).Radius(20).Center().Shrink(0).
 		Background(glassBg).Border(0.5, glassBorder).Shadow(0, 8, 22, 0, glassShadow).
 		Label(tx.RemoteDesktopMoreControls()).AccessSelected(st.menusA.mobileSheetOpen)
-	more.Children(func() { rdMoreIcon.standardView(c, ch.fgPrimary) })
+	more.Children(func() { kit.RDMoreIcon.StandardView(c, ch.fgPrimary) })
 	more.OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
 		a.invalidateAllWindows()
 	})
@@ -531,11 +532,11 @@ func (a *app) renderMobileSmartToolbar(c *ui.Context, args rdMobileToolbarArgs) 
 						Background(ui.RGBA(20, 23, 32, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.20)).
 						Shadow(0, 3, 10, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(dotColor)
-						rdChevronDownIcon.standardView(c, ui.RGBA(255, 255, 255, 0.85))
+						kit.RDChevronDownIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.85))
 					})
 				})
 				handle.OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.menusA.mobileToolbarExpanded = true
 					a.invalidateAllWindows()
 				})
@@ -551,9 +552,9 @@ func (a *app) renderMobileSmartToolbar(c *ui.Context, args rdMobileToolbarArgs) 
 			colBtn := ui.ButtonBase(c.Key("rd-mobile-toolbar-collapse")).Size(44, 18).Radius(9).Center().
 				Background(ui.RGBA(20, 23, 32, 0.76)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
 				Label(tx.RemoteDesktopCollapseHUD())
-			colBtn.Children(func() { rdChevronUpIcon.standardView(c, ch.fgMuted) })
+			colBtn.Children(func() { kit.RDChevronUpIcon.StandardView(c, ch.fgMuted) })
 			colBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.menusA.mobileToolbarExpanded = false
 				a.invalidateAllWindows()
 			})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -16,11 +17,11 @@ type rightPanelRenderFlags struct {
 
 type rightPanelRenderCtx struct {
 	t                *ui.Theme
-	p                uiPalette
-	m                UIMetrics
+	p                kit.Palette
+	m                kit.UIMetrics
 	tx               locales.Messages
 	tones            agentTones
-	surf             agentSurfaceSpec
+	surf             kit.AgentSurfaceSpec
 	wl               *workspaceLayout
 	win              *WorkspaceWindow
 	blk              *UIBlock
@@ -204,7 +205,7 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 			TrackScroll(&rp.tabScroll).
 			ScrollbarAxes(true, false).
 			ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
-		applyHorizontalScrollFadeMask(tabsScroll, &rp.tabScroll)
+		kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.tabScroll)
 		tabScrollSvcs := c.Services()
 		tabsScroll.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.tabScroll.MaxX <= 0.5 {
@@ -308,9 +309,9 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 					if selBtn.Pressed() && !isActive {
 						tabRow.Background(p.Pressed)
 					}
-					applyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
+					kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
 					selBtn.Children(func() {
-						tabIcon.standardView(c, tabFg).Shrink(0)
+						tabIcon.StandardView(c, tabFg).Shrink(0)
 						tabMaxW := float32(140)
 						if narrowTouchTabs {
 							if isActive {
@@ -336,17 +337,17 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 							Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
 						if closeBtn.Pressed() {
 							closeBtn.Background(p.Pressed)
-						} else if touchHover(c, closeBtn) {
+						} else if kit.TouchHover(c, closeBtn) {
 							closeBtn.Background(p.Hover)
 						}
-						applyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
-						showCloseGlyph := isActive || touchHover(c, tabRow) || touchHover(c, closeBtn) || touch
+						kit.ApplyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
+						showCloseGlyph := isActive || kit.TouchHover(c, tabRow) || kit.TouchHover(c, closeBtn) || touch
 						closeTone := tones.Tertiary
 						if !showCloseGlyph {
 							closeTone = closeTone.Alpha(0.35)
 						}
 						closeBtn.Children(func() {
-							closeIcon.standardView(c, closeTone)
+							kit.CloseIcon.StandardView(c, closeTone)
 						})
 						closeBtn.OnClick(func() {
 							a.touchHapticLight(c)
@@ -409,7 +410,7 @@ func (a *app) attachRightPanelTabContextMenu(
 	}
 	if surfItem.Kind == rpKindFile && surfItem.FilePath != "" {
 		filePath := surfItem.FilePath
-		copyIc := copyIcon
+		copyIc := kit.CopyIcon
 		tabItems = append(tabItems,
 			phoneActionSheetItem{
 				label: tx.RpTabCopyPath(),
@@ -420,7 +421,7 @@ func (a *app) attachRightPanelTabContextMenu(
 		)
 	}
 	surfID := surfItem.ID
-	closeIc := closeIcon
+	closeIc := kit.CloseIcon
 	tabItems = append(tabItems, phoneActionSheetItem{
 		label: tx.RpTabClose(),
 		icon:  &closeIc,
@@ -482,16 +483,16 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 		addFg = p.Text
 	}
 	addBtn.Children(func() {
-		newTabIcon.actionView(c, addFg)
+		kit.NewTabIcon.ActionView(c, addFg)
 	})
 	addBtn.OnClick(func() {
 		rp.addMenuOpen = !rp.addMenuOpen
 		rp.addMenuHighlightIdx = -1
 		c.Services().Invalidate()
 	})
-	if rp.addMenuOpen || isPhoneWorkspace(c) {
-		phonePopoverOrSheet(c, addBtn, phonePopoverSheetOpts{key: "rp-add-pop-" + blk.ID, open: &rp.addMenuOpen, title: tx.RpOpenASurface(),
-			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	if rp.addMenuOpen || kit.IsPhoneWorkspace(c) {
+		kit.PhonePopoverOrSheet(c, addBtn, kit.PhonePopoverSheetOpts{Key: "rp-add-pop-" + blk.ID, Open: &rp.addMenuOpen, Title: tx.RpOpenASurface(),
+			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 			renderMenuRows := func() {
 				if sheet {
 					ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
@@ -545,7 +546,7 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 							row.Background(surf.RowHover)
 						}
 						if sheet {
-							applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+							kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 						}
 					}
 					fg := p.Text
@@ -558,11 +559,11 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 						if sheet {
 							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 								Background(p.Accent.Alpha(0.11)).Children(func() {
-								item.icon.standardView(c, p.Accent)
+								item.icon.StandardView(c, p.Accent)
 							})
 							ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						} else {
-							item.icon.standardView(c, icTone).Shrink(0)
+							item.icon.StandardView(c, icTone).Shrink(0)
 							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 						if !touch && !sheet {
@@ -614,25 +615,25 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 	}
 	disableMotion := a.agentMotionDisabled(c)
 	ui.Row(c.Key("rp-topbar-right-" + blk.ID)).Shrink(0).Gap(rightGap).AlignItems(ui.Center).Children(func() {
-		renderHdrBtn := func(key string, icon iconRef, label string, active bool, run func()) {
+		renderHdrBtn := func(key string, icon kit.IconRef, label string, active bool, run func()) {
 			btn := ui.ButtonBase(c.Key(key)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
 				Label(label).Tooltip(label)
 			if active {
 				btn.Background(p.AccentContainer)
 			} else if btn.Pressed() {
 				btn.Background(p.Pressed)
-			} else if touchHover(c, btn) {
+			} else if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, btn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 			fg := headerActionTone
 			if active {
 				fg = p.Accent
-			} else if touchHover(c, btn) || btn.Pressed() {
+			} else if kit.TouchHover(c, btn) || btn.Pressed() {
 				fg = p.Text
 			}
 			btn.Children(func() {
-				icon.actionView(c, fg)
+				icon.ActionView(c, fg)
 			})
 			btn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -652,13 +653,13 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			} else if reloadBtn.Pressed() {
 				reloadBtn.Background(p.Pressed)
 				fg = p.Text
-			} else if touchHover(c, reloadBtn) {
+			} else if kit.TouchHover(c, reloadBtn) {
 				reloadBtn.Background(p.Hover)
 				fg = p.Text
 			}
-			applyTouchPressScale(c, reloadBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, reloadBtn, 0.92, disableMotion)
 			reloadBtn.Children(func() {
-				refreshIcon.actionView(c, fg)
+				kit.RefreshIcon.ActionView(c, fg)
 			})
 			reloadBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -669,10 +670,10 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 
 		if !a.compactNavA.phoneWorkspace {
 			isZoomed := win != nil && win.ZoomedBlockID == blk.ID
-			maxIcon := rpMaximizeIcon
+			maxIcon := kit.RpMaximizeIcon
 			maxTip := tx.RpMaximizeTooltip()
 			if isZoomed {
-				maxIcon = rpMinimizeIcon
+				maxIcon = kit.RpMinimizeIcon
 				maxTip = tx.RpRestoreTooltip()
 			}
 			renderHdrBtn("rp-max-"+blk.ID, maxIcon, maxTip, isZoomed, func() {
@@ -685,12 +686,12 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 				anchorID = ownerChat.ID
 			}
 			termOpen := a.findOwnedTerminalBlock(win, ownerChat) != nil
-			renderHdrBtn("rp-term-"+blk.ID, wsTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
+			renderHdrBtn("rp-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
 				a.toggleWorkspaceTerminalSplit(anchorID)
 			})
 		}
 
-		renderHdrBtn("rp-close-panel-"+blk.ID, wsChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
+		renderHdrBtn("rp-close-panel-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
 			a.toggleWorkspaceRightPanel(blk.ID)
 		})
 	})
@@ -709,7 +710,7 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 	}
 	launcherBotPad := max(float32(20), hdrHeight*0.5)
 	disableLauncherMotion := a.agentMotionDisabled(c)
-	phone := isPhoneWorkspace(c)
+	phone := kit.IsPhoneWorkspace(c)
 	hasAnyAvailable := false
 	for _, opt := range options {
 		if opt.available {
@@ -751,10 +752,10 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 						if item.available {
 							if btn.Pressed() {
 								btn.Background(p.Pressed)
-							} else if touchHover(c, btn) || isHighlighted {
+							} else if kit.TouchHover(c, btn) || isHighlighted {
 								btn.Background(surf.RowHover)
 							}
-							applyTouchPressScale(c, btn, 0.97, disableLauncherMotion)
+							kit.ApplyTouchPressScale(c, btn, 0.97, disableLauncherMotion)
 						}
 						fg := p.Text
 						icTone := tones.Secondary
@@ -766,11 +767,11 @@ func (a *app) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderC
 							if touch && item.available {
 								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 									Background(p.Accent.Alpha(0.11)).Children(func() {
-									item.icon.standardView(c, p.Accent)
+									item.icon.StandardView(c, p.Accent)
 								})
 								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							} else {
-								item.icon.standardView(c, icTone).Shrink(0)
+								item.icon.StandardView(c, icTone).Shrink(0)
 								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
 							if !touch {

@@ -8,19 +8,20 @@ import (
 	"kong/internal/client/previewfs"
 	"kong/internal/kongproto"
 	"kong/internal/transport/sshconfig"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
 )
 
-func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongproto.HostRecord, conn serverConnState) {
+func (a *app) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color, hostRec kongproto.HostRecord, conn serverConnState) {
 	tx := a.tx(c)
 	t := c.Theme()
 	st := &a.subsystems.remoteHostsUI
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
 	disableMotion := a.agentMotionDisabled(c)
 	desktop := a.isDesktopPlatform()
-	touch := usesTouchControls(c)
+	touch := kit.UsesTouchControls(c)
 
 	expanded := st.disc.routesExpanded != nil && st.disc.routesExpanded[hostRec.ID]
 	routeList, extraChannels := a.mergeRemoteHostRouteList(hostRec, conn)
@@ -94,7 +95,7 @@ func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, 
 	})
 }
 
-func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteHostsUIState) {
+func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteHostsUIState) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -106,7 +107,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx lo
 				}
 				ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
 			})
-			settingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
+			kit.SettingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
 				MinHeight(a.touchControlSize(c, 24)).Disabled(len(st.draftEndpoints) >= 8).
 				OnClick(func() {
 					st.draftEndpoints = append(st.draftEndpoints, "")
@@ -126,7 +127,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx lo
 			}
 			ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
-				settingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.draftEndpoints[epIdx],
+				kit.SettingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.draftEndpoints[epIdx],
 					tx.RemoteFieldEndpoints(), endpointExample, 0).
 					Grow(1).MinWidth(0).Font(a.monoFontFamily())
 
@@ -147,7 +148,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx lo
 					if delBtn.Hovered() {
 						delBtn.Background(p.Hover)
 					}
-					delBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					delBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					delBtn.OnClick(func() {
 						st.draftEndpoints = append(st.draftEndpoints[:epIdx], st.draftEndpoints[epIdx+1:]...)
 					})
@@ -158,7 +159,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx lo
 		if hasInsecure {
 			ui.Row(c.Key("remote-ep-insecure-warn")).FillWidth().Padding(8, 10).Radius(8).Gap(8).
 				Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
-				statusErrorIcon.standardView(c, p.Warning)
+				kit.StatusErrorIcon.StandardView(c, p.Warning)
 				warning := tx.RemoteInsecureEndpointWarning()
 				if !a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 					warning = tx.RemoteMobileInsecureEndpointWarning()
@@ -169,11 +170,11 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p uiPalette, tx lo
 	})
 }
 
-func (a *app) renderRemoteHostAuthSection(c *ui.Context, p uiPalette, tx locales.Messages, st *remoteHostsUIState) {
+func (a *app) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteHostsUIState) {
 	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
-			opts := []selectOption{
+			opts := []kit.SelectOption{
 				{Value: "", Label: tx.RemoteSSHAgentDefault()},
 			}
 			for _, ag := range st.agents {
@@ -184,13 +185,13 @@ func (a *app) renderRemoteHostAuthSection(c *ui.Context, p uiPalette, tx locales
 				if ag.KeyCount > 0 {
 					lbl = fmt.Sprintf("%s (%d)", ag.Label, ag.KeyCount)
 				}
-				opts = append(opts, selectOption{Value: ag.SocketPath, Label: lbl})
+				opts = append(opts, kit.SelectOption{Value: ag.SocketPath, Label: lbl})
 			}
-			opts = append(opts, selectOption{Value: sshAgentCustomOption, Label: tx.RemoteSSHAgentCustom()})
-			settingsSelect(c.Key("remote-editor-agent"), &st.draftAgentChoice, opts).FillWidth()
+			opts = append(opts, kit.SelectOption{Value: sshAgentCustomOption, Label: tx.RemoteSSHAgentCustom()})
+			kit.SettingsSelect(c.Key("remote-editor-agent"), &st.draftAgentChoice, opts).FillWidth()
 
 			if st.draftAgentChoice == sshAgentCustomOption {
-				settingsTextField(c, "remote-editor-custom-sock", &st.draftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
+				kit.SettingsTextField(c, "remote-editor-custom-sock", &st.draftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
 					FillWidth().Font(a.monoFontFamily())
 			}
 		})
@@ -198,19 +199,19 @@ func (a *app) renderRemoteHostAuthSection(c *ui.Context, p uiPalette, tx locales
 
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
-		settingsTextField(c, "remote-editor-token", &st.draftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
+		kit.SettingsTextField(c, "remote-editor-token", &st.draftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
 			FillWidth().Password()
 	})
 }
 
-func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
+func (a *app) remoteHostEditorDialog(c *ui.Context, p kit.Palette) {
 	st := &a.subsystems.remoteHostsUI
 	if !st.editorOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeEditor := func() {
 		st.editorOpen = false
@@ -245,12 +246,12 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 			if !a.isDesktopPlatform() && st.editingID == "" {
 				services := c.Services()
 				ui.Row(c).FillWidth().Gap(8).Shrink(0).Children(func() {
-					settingsButton(c, "remote-editor-scan-qr", p, tx.RemoteScanQR()).
+					kit.SettingsButton(c, "remote-editor-scan-qr", p, tx.RemoteScanQR()).
 						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
 						st.editorOpen = false
 						a.openMobileQRScanner()
 					})
-					settingsButton(c, "remote-editor-paste-pair", p, tx.RemotePastePairing()).
+					kit.SettingsButton(c, "remote-editor-paste-pair", p, tx.RemotePastePairing()).
 						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
 						a.pairRemoteHostFromInput(services.ReadClipboard())
 					})
@@ -265,7 +266,7 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.RemoteFieldLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						settingsTextField(c, "remote-editor-label", &st.draftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
+						kit.SettingsTextField(c, "remote-editor-label", &st.draftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
 							FillWidth().AutoFocus()
 					})
 					a.renderRemoteHostEndpointsSection(c, p, tx, st)
@@ -286,8 +287,8 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 				footerRow.Justify(ui.End)
 			}
 			footerRow.Children(func() {
-				cancelBtn := settingsButton(c, "remote-editor-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeEditor)
-				saveBtn := settingsPrimaryButton(c, "remote-editor-save", p, tx.RemoteSaveHost()).
+				cancelBtn := kit.SettingsButton(c, "remote-editor-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeEditor)
+				saveBtn := kit.SettingsPrimaryButton(c, "remote-editor-save", p, tx.RemoteSaveHost()).
 					MinHeight(btnH).Disabled(st.editorSaving || strings.TrimSpace(st.draftLabel) == "").
 					OnClick(a.saveRemoteHostDraft)
 				if sheet {
@@ -299,14 +300,14 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) remoteSSHImportDialog(c *ui.Context, p uiPalette) {
+func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 	st := &a.subsystems.remoteHostsUI
 	if !st.sshImport.importOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, cardColor, _, selectedColor, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, cardColor, _, selectedColor, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	existingEndpoints := make(map[string]bool)
 	for _, h := range a.remoteHostsSnapshot() {
@@ -348,7 +349,7 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p uiPalette) {
 
 			ui.Row(c).FillWidth().Height(a.touchControlSize(c, 28)).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(7).Shrink(0).
 				Background(cardColor).Border(1, t.Text.Alpha(.10)).Children(func() {
-				searchIcon.standardView(c, p.Muted)
+				kit.SearchIcon.StandardView(c, p.Muted)
 				ui.TextInput(c.Key("remote-ssh-import-filter"), &st.sshImport.importFilter).
 					Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).
 					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(12.5)
@@ -395,7 +396,7 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p uiPalette) {
 								box := ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Border(1, t.Text.Alpha(.22))
 								if checked || alreadyAdded {
 									box.Background(p.Accent).Border(1, p.Accent)
-									box.Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+									box.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 								}
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 									ui.Text(c, h.Alias).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
@@ -444,8 +445,8 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p uiPalette) {
 			}
 			btnH := a.touchControlSize(c, 30)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Shrink(0).Children(func() {
-				settingsButton(c, "remote-ssh-import-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeImport)
-				settingsPrimaryButton(c, "remote-ssh-import-confirm", p, tx.RemoteImportSelected(selectedCount)).
+				kit.SettingsButton(c, "remote-ssh-import-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeImport)
+				kit.SettingsPrimaryButton(c, "remote-ssh-import-confirm", p, tx.RemoteImportSelected(selectedCount)).
 					MinHeight(btnH).Disabled(selectedCount == 0 || st.sshImport.importSaving).
 					OnClick(a.importSelectedSSHHosts)
 			})

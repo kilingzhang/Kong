@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,11 +22,11 @@ import (
 
 const chatSlotPlaceholder = "__chat_slot__"
 
-var terminalClearIcon = iconRef{
-	symbol:     "eraser",
-	weight:     sfsymbols.Medium,
-	actionSize: 15,
-	svg: ui.MustParseSVG([]byte(
+var terminalClearIcon = kit.IconRef{
+	Symbol:     "eraser",
+	Weight:     sfsymbols.Medium,
+	ActionSize: 15,
+	SVG: ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 			`<path d="m7.2 3.2 5.6 5.6-4.4 4.4H4.6L2.2 10.8a1.4 1.4 0 0 1 0-2L7.2 3.2z"/>` +
 			`<path d="M5 6.4l4.6 4.6M8.4 13.2h5.1"/>` +

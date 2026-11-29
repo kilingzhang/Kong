@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,7 +15,7 @@ import (
 )
 
 func (a *app) agentOpenProjectPickerWithDone(targetBlockID string, onPicked func()) {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		sid := a.connectedProjectPickerServer(targetBlockID)
 		if sid == "" {
 			a.compactNavA.compactSidebarOpen = false
@@ -77,7 +78,7 @@ func (a *app) connectedProjectPickerServer(targetBlockID string) string {
 // folders of dropped files) and adds each unique directory, binding the first
 // valid workspace into targetBlockID.
 func (a *app) agentAddDroppedProjectPaths(targetBlockID string, paths []string) bool {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		return false
 	}
 	seen := make(map[string]struct{}, len(paths))
@@ -806,7 +807,7 @@ func (a *app) triggerShortcutNewSession() {
 			a.openRemoteProjectPicker(sid, "")
 			return
 		}
-		if a.agent.sidebarSearch.machineFilterIDs[localServerID] && platformDesktop {
+		if a.agent.sidebarSearch.machineFilterIDs[localServerID] && kit.PlatformDesktop {
 			a.agentOpenProjectPicker("")
 			return
 		}

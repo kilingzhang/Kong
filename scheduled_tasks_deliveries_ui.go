@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -38,7 +39,7 @@ func webhookDeliveryOutcomeLabel(tx locales.Messages, sum agentproto.ScheduledTa
 	}
 }
 
-func webhookDeliveryOutcomeColors(p uiPalette, sum agentproto.ScheduledTaskWebhookDeliverySummary) (fg, bg ui.Color) {
+func webhookDeliveryOutcomeColors(p kit.Palette, sum agentproto.ScheduledTaskWebhookDeliverySummary) (fg, bg ui.Color) {
 	if sum.PendingWindow {
 		return p.Accent, p.Accent.Alpha(.12)
 	}
@@ -79,7 +80,7 @@ func webhookDeliveryOutcomeLabelByKey(tx locales.Messages, key string) string {
 	return webhookDeliveryOutcomeLabel(tx, agentproto.ScheduledTaskWebhookDeliverySummary{Outcome: key})
 }
 
-func webhookDeliveryOutcomeColorsByKey(p uiPalette, key string) (fg, bg ui.Color) {
+func webhookDeliveryOutcomeColorsByKey(p kit.Palette, key string) (fg, bg ui.Color) {
 	if key == "pending_window" {
 		return p.Accent, p.Accent.Alpha(.12)
 	}
@@ -101,7 +102,7 @@ func (st *scheduledTasksSettingsState) resetDeliveriesFilters() {
 	st.delivUI.deliveriesScroll.Y = 0
 }
 
-func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.ScheduledTaskWebhookDeliverySummary, selected string) []selectOption {
+func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.ScheduledTaskWebhookDeliverySummary, selected string) []kit.SelectOption {
 	seen := make(map[string]bool, 4)
 	for _, d := range deliveries {
 		if m := strings.ToUpper(strings.TrimSpace(d.Method)); m != "" {
@@ -112,10 +113,10 @@ func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.S
 		seen[m] = true
 	}
 	preferred := []string{"POST", "GET", "PUT", "PATCH"}
-	opts := []selectOption{{Value: "", Label: tx.SchedTaskDeliveriesAllMethods()}}
+	opts := []kit.SelectOption{{Value: "", Label: tx.SchedTaskDeliveriesAllMethods()}}
 	for _, m := range preferred {
 		if seen[m] {
-			opts = append(opts, selectOption{Value: m, Label: m})
+			opts = append(opts, kit.SelectOption{Value: m, Label: m})
 			delete(seen, m)
 		}
 	}
@@ -126,7 +127,7 @@ func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.S
 		}
 		slices.Sort(extra)
 		for _, m := range extra {
-			opts = append(opts, selectOption{Value: m, Label: m})
+			opts = append(opts, kit.SelectOption{Value: m, Label: m})
 		}
 	}
 	return opts
@@ -255,10 +256,10 @@ func (a *app) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhoo
 	})
 }
 
-func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
+func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, cardColor, searchBg, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, cardColor, searchBg, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	st := &a.settings.schedTasks
 
 	closeDialog := func() {
@@ -345,11 +346,11 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
 							Label(tx.SchedTaskCancelAction()).OnClick(func() {
 							st.delivUI.deliveriesActionErr = ""
 						})
-						if touchHover(c, dismiss) {
+						if kit.TouchHover(c, dismiss) {
 							dismiss.Background(p.Danger.Alpha(.16))
 						}
 						dismiss.Children(func() {
-							closeIcon.standardView(c, p.DangerOnContainer)
+							kit.CloseIcon.StandardView(c, p.DangerOnContainer)
 						})
 					})
 				})
@@ -387,7 +388,7 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
 
 type deliveriesFilterBarArgs struct {
 	t               *ui.Theme
-	p               uiPalette
+	p               kit.Palette
 	tx              locales.Messages
 	cardColor       ui.Color
 	searchBg        ui.Color
@@ -406,9 +407,9 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 		fieldBg = cardColor.Mix(t.Text, .028)
 		borderCol = t.Text.Alpha(.18)
 	}
-	ctrlH := workspaceControlSize(c, 28)
+	ctrlH := kit.WorkspaceControlSize(c, 28)
 	fontSize := float32(12)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		ctrlH = max(ctrlH, 38)
 		fontSize = 13
 	}
@@ -420,7 +421,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 			searchBox := ui.Row(c.Key("sched-deliv-search-box")).Grow(1).MinWidth(0).Height(ctrlH).
 				Radius(7).Padding(0, 9).Gap(6).AlignItems(ui.Center).Background(fieldBg)
 			searchBox.Children(func() {
-				searchIcon.standardView(c, p.Muted).Shrink(0)
+				kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
 				in := ui.TextInput(c.Key("sched-deliv-search"), &st.delivUI.deliveriesQuery).
 					Label(tx.SchedTaskDeliveriesSearchLabel()).
 					Placeholder(tx.SchedTaskDeliveriesSearchPlaceholder()).
@@ -449,17 +450,17 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 							st.delivUI.deliveriesConfirmDeleteID = ""
 							st.delivUI.deliveriesScroll.Y = 0
 						})
-					if touchHover(c, clr) {
+					if kit.TouchHover(c, clr) {
 						clr.Background(t.Text.Alpha(.10))
 					}
 					clr.Children(func() {
-						closeIcon.standardView(c, p.Muted)
+						kit.CloseIcon.StandardView(c, p.Muted)
 					})
 				}
 			})
 
 			if len(methodOpts) > 2 {
-				settingsSelect(c.Key("sched-deliv-method-filter"), &st.delivUI.deliveriesFilterMethod, methodOpts).
+				kit.SettingsSelect(c.Key("sched-deliv-method-filter"), &st.delivUI.deliveriesFilterMethod, methodOpts).
 					Label(tx.SchedTaskDeliveriesMethodLabel()).MinWidth(106).OnChange(func() {
 					st.delivUI.deliveriesConfirmClear = false
 					st.delivUI.deliveriesConfirmDeleteID = ""
@@ -495,7 +496,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 
 		chipH := float32(24)
 		chipFont := float32(11)
-		if usesTouchControls(c) {
+		if kit.UsesTouchControls(c) {
 			chipH = 32
 			chipFont = 12
 		}
@@ -525,7 +526,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 				} else if btn.Pressed() {
 					btn.Background(p.Pressed).Border(1, t.Text.Alpha(.14))
 					fg = p.Text
-				} else if touchHover(c, btn) {
+				} else if kit.TouchHover(c, btn) {
 					btn.Background(p.Hover).Border(1, t.Text.Alpha(.14))
 					fg = p.Text
 				} else {
@@ -555,7 +556,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 	})
 }
 
-func (a *app) renderDeliveryDetailView(c *ui.Context, p uiPalette, tx locales.Messages, cardColor ui.Color, now time.Time) {
+func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, now time.Time) {
 	st := &a.settings.schedTasks
 	if st.delivUI.selectedDeliveryErr != "" {
 		ui.Text(c, st.delivUI.selectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
@@ -625,7 +626,7 @@ func (a *app) renderDeliveryDetailView(c *ui.Context, p uiPalette, tx locales.Me
 
 func (a *app) renderDeliveriesListView(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	now time.Time,
@@ -646,16 +647,16 @@ func (a *app) renderDeliveriesListView(
 	if len(filtered) == 0 {
 		ui.Column(c.Key("sched-deliv-filtered-empty")).FillWidth().Padding(16, 8).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SchedTaskDeliveriesFilteredEmpty()).FontSize(12.5).TextColor(p.Muted)
-			settingsButton(c, "sched-deliv-reset-filters", p, tx.SchedTaskDeliveriesResetFilters()).OnClick(func() {
+			kit.SettingsButton(c, "sched-deliv-reset-filters", p, tx.SchedTaskDeliveriesResetFilters()).OnClick(func() {
 				st.resetDeliveriesFilters()
 			})
 		})
 		return
 	}
 
-	delSz := workspaceControlSize(c, 26)
+	delSz := kit.WorkspaceControlSize(c, 26)
 	delRadius := float32(7)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		delSz = max(delSz, 36)
 		delRadius = 9
 	}
@@ -670,7 +671,7 @@ func (a *app) renderDeliveriesListView(
 			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 				row := ui.ButtonBase(c.Key("sched-deliv-row-"+d.ID)).Label(d.ID).
 					Grow(1).MinWidth(0).Padding(8, 6).Radius(7).Gap(8).AlignItems(ui.Center).Justify(ui.Start)
-				if touchHover(c, row) {
+				if kit.TouchHover(c, row) {
 					row.Background(p.Hover)
 				}
 				row.Children(func() {
@@ -715,15 +716,15 @@ func (a *app) renderDeliveriesListView(
 				if delBtn.Pressed() {
 					delBtn.Background(p.Danger.Alpha(.20)).Border(1, p.Danger.Alpha(.36))
 					iconColor = p.Danger
-				} else if touchHover(c, delBtn) {
+				} else if kit.TouchHover(c, delBtn) {
 					delBtn.Background(p.Danger.Alpha(.12)).Border(1, p.Danger.Alpha(.28))
 					iconColor = p.Danger
-				} else if usesTouchControls(c) {
+				} else if kit.UsesTouchControls(c) {
 					delBtn.Background(p.Text.Alpha(.04))
 				}
-				applyTouchPressScale(c, delBtn, 0.93, motionContextDisabled(c))
+				kit.ApplyTouchPressScale(c, delBtn, 0.93, kit.MotionContextDisabled(c))
 				delBtn.Children(func() {
-					wsTrashIcon.standardView(c, iconColor)
+					kit.WSTrashIcon.StandardView(c, iconColor)
 				})
 				delBtn.OnClick(func() {
 					if d.PendingWindow {
@@ -747,11 +748,11 @@ func (a *app) renderDeliveriesListView(
 					Background(p.DangerContainer).Border(1, p.Danger.Alpha(.35)).Gap(8).Children(func() {
 					ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).FontSize(12).TextColor(p.DangerOnContainer)
 					ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-						settingsButton(c, "sched-deliv-pend-cancel-"+d.ID, p, tx.SchedTaskCancelAction()).
+						kit.SettingsButton(c, "sched-deliv-pend-cancel-"+d.ID, p, tx.SchedTaskCancelAction()).
 							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 							st.delivUI.deliveriesConfirmDeleteID = ""
 						})
-						settingsDangerButton(c, "sched-deliv-pend-confirm-"+d.ID, p, tx.SchedTaskDeliveryPendingDeleteBtn()).
+						kit.SettingsDangerButton(c, "sched-deliv-pend-confirm-"+d.ID, p, tx.SchedTaskDeliveryPendingDeleteBtn()).
 							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 							a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 								ID:          st.delivUI.deliveriesTaskID,

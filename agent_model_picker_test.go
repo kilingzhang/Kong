@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	models := make([]agentproto.ModelOption, 0, 12)
@@ -175,7 +176,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	dir := os.Getenv("KONG_RENDER_DIR")
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Populate rich Codex + Antigravity model catalogs to match real mobile usage.
 	codexModels := make([]agentproto.ModelOption, 0, 8)

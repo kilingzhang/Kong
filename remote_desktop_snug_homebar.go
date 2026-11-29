@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"runtime"
@@ -56,12 +57,12 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 					b.OnClick(onClick)
 				}
 				togglePill("rd-all-mode-grid", tx.RemoteDesktopAppListGrid(), !st.appStage.appAllAZMode, func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.appStage.appAllAZMode = false
 					a.invalidateAllWindows()
 				})
 				togglePill("rd-all-mode-az", tx.RemoteDesktopAppListAZ(), st.appStage.appAllAZMode, func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.appStage.appAllAZMode = true
 					a.invalidateAllWindows()
 				})
@@ -112,7 +113,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 								})
 							})
 							rowBtn.OnClick(func() {
-								playTouchHapticLight(c)
+								kit.PlayTouchHapticLight(c)
 								a.remoteDesktopOpenRemoteApp(ap)
 							})
 						}
@@ -150,7 +151,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 							})
 						})
 						btn.OnClick(func() {
-							playTouchHapticLight(c)
+							kit.PlayTouchHapticLight(c)
 							a.remoteDesktopOpenRemoteApp(appEntry)
 						})
 					}
@@ -162,7 +163,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 
 // renderRDAppModeHomeBar renders the docked bottom HomeBarView when viewing
 // a placed Mac app window on iPhone / iPad, following Kong's active theme palette.
-func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
+func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
 	st := a.remoteDesktopState()
 	sp := rdAppModeColors(p, c.Theme().Dark)
 	_, right, bottom, left := c.SafeArea()
@@ -185,9 +186,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 		if camBtn.Pressed() || camBtn.Hovered() {
 			camBtn.Background(sp.pillBg)
 		}
-		camBtn.Children(func() { rdCameraIcon.standardView(c, sp.secondary) })
+		camBtn.Children(func() { kit.RDCameraIcon.StandardView(c, sp.secondary) })
 		camBtn.OnClick(func() {
-			playTouchHapticLight(c)
+			kit.PlayTouchHapticLight(c)
 			a.remoteDesktopTakeLosslessSnapshot()
 		})
 
@@ -201,7 +202,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(36, 3.5).Radius(2).Background(sp.homeGrabber)
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					rdChevronUpIcon.standardView(c, sp.secondary).Shrink(0)
+					kit.RDChevronUpIcon.StandardView(c, sp.secondary).Shrink(0)
 					ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(sp.label).SingleLine().MaxWidth(170).Ellipsis("…")
 				})
 			})
@@ -215,7 +216,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			case ui.InputPointerMove:
 				if st.appStage.homeBarSwipeActive && (st.appStage.homeBarSwipeStartY-ev.Y) >= 12 {
 					st.appStage.homeBarSwipeActive = false
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					a.remoteDesktopOpenAppLibrary(st)
 					a.syncRemoteDesktopNativeInteraction()
 					a.invalidateAllWindows()
@@ -225,7 +226,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			case ui.InputPointerUp:
 				if st.appStage.homeBarSwipeActive {
 					st.appStage.homeBarSwipeActive = false
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					a.remoteDesktopOpenAppLibrary(st)
 					a.syncRemoteDesktopNativeInteraction()
 					a.invalidateAllWindows()
@@ -238,7 +239,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
 		centerBtn.OnClick(func() {
 			st.appStage.homeBarSwipeActive = false
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			a.remoteDesktopOpenAppLibrary(st)
 			a.syncRemoteDesktopNativeInteraction()
 			a.invalidateAllWindows()
@@ -254,9 +255,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			} else if kbBtn.Pressed() || kbBtn.Hovered() {
 				kbBtn.Background(sp.pillBg)
 			}
-			kbBtn.Children(func() { rdKeyboardIcon.standardView(c, kbCol) })
+			kbBtn.Children(func() { kit.RDKeyboardIcon.StandardView(c, kbCol) })
 			kbBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.softKB.keyboardOpen = !st.softKB.keyboardOpen
 				if st.softKB.keyboardOpen {
 					st.menusA.mobileSheetOpen = false
@@ -282,9 +283,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			if moreBtn.Pressed() || moreBtn.Hovered() {
 				moreBtn.Background(sp.pillBg)
 			}
-			moreBtn.Children(func() { rdMoreIcon.standardView(c, sp.secondary) })
+			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
 				a.invalidateAllWindows()
 			})

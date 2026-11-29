@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"time"
 )
@@ -15,7 +16,7 @@ type usageShareSegment struct {
 	color      ui.Color
 }
 
-func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics) {
+func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	if !a.usage.open {
 		return
 	}
@@ -55,7 +56,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 	}
 
 	ui.DialogBase(c.Key("usage-modal"), &a.usage.open, func(backdrop, panel ui.Element) {
-		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
+		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		if phone {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0)
 			panel.Fill().MaxHeight(vp.WindowH).Radius(0).Clip().Background(bg)
@@ -89,7 +90,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 			backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha)).Padding(vp.SafeTop, vp.SafeRight, vp.SafeBottom, vp.SafeLeft)
 			panel.Width(panelW).Height(panelH).MaxHeight(max(240, vp.WindowH-vp.SafeTop-vp.SafeBottom-32)).Radius(16).Clip().Background(bg).
 				Border(1, p.BorderStrong).Shadow(0, 22, 56, 0, ui.RGBA(0, 0, 0, 0.36))
-			applyAdaptiveDialogMotion(c, backdrop, panel, false, false)
+			kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 		}
 		panel.Children(func() {
 			if canUsePageShortcuts {
@@ -170,14 +171,14 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 func (a *app) renderUsageTopbar(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	win kongproto.Window,
 	compact bool,
 	phone bool,
 ) {
 	showingLimits := a.prefs.Usage.Metric == "limits"
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	menuOpts := ui.PopoverMenuButtonOptions{
 		At:   ui.AnchorBottomStart,
 		Self: ui.AnchorTopStart,

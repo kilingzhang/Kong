@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -192,7 +193,7 @@ func (a *app) remoteHostSetDevicePermissions(clientID string, view, control bool
 
 // remoteHostSettingsSection renders the host screen-sharing permission and unlock
 // controls for the active ingress node whenever NodeCapabilities.SupportsRemoteDesktop is true.
-func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+func (a *app) remoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	if !a.targetSupportsRemoteDesktop(localServerID) {
 		return
 	}
@@ -236,12 +237,12 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 					return
 				}
 				if state == kongproto.RemoteHostPermissionGranted {
-					settingsButton(c, "remotehost-"+perm+"-settings", p, text("OpenSettings")).
+					kit.SettingsButton(c, "remotehost-"+perm+"-settings", p, text("OpenSettings")).
 						Disabled(permDisabled).
 						OnClick(func() { a.remoteHostPermissionAction(perm, "settings") })
 					return
 				}
-				settingsPrimaryButton(c, "remotehost-"+perm+"-authorize", p, text("Authorize")).
+				kit.SettingsPrimaryButton(c, "remotehost-"+perm+"-authorize", p, text("Authorize")).
 					Disabled(permDisabled).
 					OnClick(func() { a.remoteHostPermissionAction(perm, "request") })
 			})
@@ -258,7 +259,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 			shareDetail = text("NeedsRestart")
 		}
 		settingsRow(c, p, text("Sharing"), shareDetail, func() {
-			settingsDangerButton(c, "remotehost-stop-all", p, text("StopSharing")).
+			kit.SettingsDangerButton(c, "remotehost-stop-all", p, text("StopSharing")).
 				Disabled(disabled || st.status.ActiveSessions == 0).
 				OnClick(a.remoteHostStopAll)
 		})
@@ -266,7 +267,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 		keepAwake := st.status.KeepAwake
 		unlockDisabled := disabled || st.unlockBusy
 		settingsRow(c, p, text("KeepAwake"), text("KeepAwakeDetail"), func() {
-			settingsSwitchKeyed(c.Key("remotehost-keep-awake"), &keepAwake).
+			kit.SettingsSwitchKeyed(c.Key("remotehost-keep-awake"), &keepAwake).
 				Disabled(unlockDisabled).
 				OnChange(func() {
 					v := keepAwake
@@ -285,7 +286,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 		}
 		settingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
 			if !st.status.AutoUnlockEnabled {
-				settingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
+				kit.SettingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
 					Disabled(unlockDisabled).
 					OnClick(func() {
 						st.unlockEditing = true
@@ -296,18 +297,18 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if st.status.AutoUnlockPasswordSet && !unlockReady {
-					settingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
+					kit.SettingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
 						Disabled(disabled).
 						OnClick(a.remoteHostOpenScreenSharingSettings)
 				}
-				settingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
+				kit.SettingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
 					Disabled(unlockDisabled).
 					OnClick(func() {
 						st.unlockEditing = true
 						st.unlockPassDraft = ""
 						a.invalidateAllWindows()
 					})
-				settingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
+				kit.SettingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
 					Disabled(unlockDisabled).
 					OnClick(func() {
 						off := false
@@ -320,7 +321,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 		settingsRule(c, p)
 		autoLock := st.status.AutoLockOnDisconnect
 		settingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {
-			settingsSwitchKeyed(c.Key("remotehost-auto-lock-disconnect"), &autoLock).
+			kit.SettingsSwitchKeyed(c.Key("remotehost-auto-lock-disconnect"), &autoLock).
 				Disabled(unlockDisabled).
 				OnChange(func() {
 					v := autoLock
@@ -337,7 +338,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 	a.remoteHostUnlockPasswordModal(c, p)
 }
 
-func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
+func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p kit.Palette) {
 	st := &a.remoteHost
 	if !st.unlockEditing {
 		return
@@ -346,7 +347,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	disabled := !a.server.connected || a.server.confirmModal.busy || a.server.confirmModal.stopping || st.unlockBusy
 	closeModal := func() {
 		st.unlockEditing = false
@@ -398,14 +399,14 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 
 			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
 				ui.Text(c, text("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
-				settingsTextField(c, "remotehost-unlock-password", &st.unlockPassDraft, text("UnlockPassword"), text("UnlockPasswordPlaceholder"), 0).
+				kit.SettingsTextField(c, "remotehost-unlock-password", &st.unlockPassDraft, text("UnlockPassword"), text("UnlockPasswordPlaceholder"), 0).
 					FillWidth().Password().AutoFocus().
 					OnSubmit(submit)
 			})
 
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if st.status.AutoUnlockPasswordSet {
-					settingsButton(c, "remotehost-unlock-password-clear", p, text("UnlockPasswordClear")).
+					kit.SettingsButton(c, "remotehost-unlock-password-clear", p, text("UnlockPasswordClear")).
 						MinHeight(btnH).
 						Disabled(disabled).
 						OnClick(func() {
@@ -417,11 +418,11 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 						})
 				}
 				ui.Spacer(c)
-				settingsButton(c, "remotehost-unlock-password-cancel", p, text("UnlockPasswordCancel")).
+				kit.SettingsButton(c, "remotehost-unlock-password-cancel", p, text("UnlockPasswordCancel")).
 					MinHeight(btnH).
 					Disabled(st.unlockBusy).
 					OnClick(closeModal)
-				settingsPrimaryButton(c, "remotehost-unlock-password-save", p, submitLabel).
+				kit.SettingsPrimaryButton(c, "remotehost-unlock-password-save", p, submitLabel).
 					MinHeight(btnH).
 					Disabled(disabled || st.unlockPassDraft == "").
 					OnClick(submit)
@@ -432,7 +433,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 
 // remoteHostDeviceControls renders the per-device view/control switches for any
 // paired device.
-func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongproto.PairedClientSummary) {
+func (a *app) remoteHostDeviceControls(c *ui.Context, p kit.Palette, device kongproto.PairedClientSummary) {
 	text := func(key string) string {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}
@@ -442,7 +443,7 @@ func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongpr
 	ui.Column(c).Gap(4).Shrink(0).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, text("AllowView")).FontSize(11.5).TextColor(p.Muted)
-			settingsSwitchKeyed(c.Key("remotehost-view-"+device.ID), &view).
+			kit.SettingsSwitchKeyed(c.Key("remotehost-view-"+device.ID), &view).
 				Disabled(disabled).
 				OnChange(func() {
 					if !view {
@@ -454,7 +455,7 @@ func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongpr
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, text("AllowControl")).FontSize(11.5).TextColor(p.Muted)
-			settingsSwitchKeyed(c.Key("remotehost-control-"+device.ID), &control).
+			kit.SettingsSwitchKeyed(c.Key("remotehost-control-"+device.ID), &control).
 				Disabled(disabled).
 				OnChange(func() {
 					// Auto-enable View when Control is enabled, matching remote device settings.

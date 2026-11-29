@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 func TestComposerProjectSelectionMemory(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -205,7 +206,7 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.material = 1
 	a.prefs.Interface.Material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -267,7 +268,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 		t.Fatal(err)
 	}
 	a.setTestGateway(gw)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	host := kongproto.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
 	a.gw.hosts = []kongproto.HostRecord{host}

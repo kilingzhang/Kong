@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"strings"
 )
 
@@ -368,7 +369,7 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt.SetSize(720, 680)
 	win258k := int64(258400)
@@ -574,7 +575,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	threadID := "01a1fa52-4120-7c10-9100-abcdef123456"
 	a.agent.index.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)

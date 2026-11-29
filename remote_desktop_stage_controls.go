@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 )
 
 type rdDesktopStageArgs struct {
-	p            uiPalette
+	p            kit.Palette
 	tx           locales.Messages
 	nativeWindow bool
 	embedded     bool
@@ -79,7 +80,7 @@ func (a *app) renderRDDesktopInfoAndTarget(
 			} else if !compact && st.phase == remoteDesktopConnecting {
 				ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(11).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
 			}
-			wsChevronDownIcon.standardView(c, ch.fgMuted).Shrink(0)
+			kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
 		})
 	})
 	infoAnchor.OnClick(func() {
@@ -106,9 +107,9 @@ func (a *app) renderRDDesktopInfoAndTarget(
 		}
 		targetAnchor.Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				rdTargetIcon.standardView(c, ch.fgMuted).Shrink(0)
+				kit.RDTargetIcon.StandardView(c, ch.fgMuted).Shrink(0)
 				ui.Text(c, targetLbl).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-				wsChevronDownIcon.standardView(c, ch.fgMuted).Shrink(0)
+				kit.WSChevronDownIcon.StandardView(c, ch.fgMuted).Shrink(0)
 			})
 		})
 		targetAnchor.OnClick(func() {
@@ -132,7 +133,7 @@ func (a *app) renderRDDesktopStreamActions(
 		ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
 			Background(ch.pillBg).Border(0.5, ch.pillBorder).Children(func() {
 			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				rdEyeIcon.standardView(c, ch.fgMuted)
+				kit.RDEyeIcon.StandardView(c, ch.fgMuted)
 				ui.Text(c, tx.RemoteDesktopViewOnly()).FontSize(11.5).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
 			})
 		})
@@ -177,7 +178,7 @@ func (a *app) renderRDDesktopStreamActions(
 				if zOut.Hovered() {
 					zOut.Background(ch.pillHover)
 				}
-				zOut.Children(func() { rdZoomOutIcon.standardView(c, ch.fgPrimary) })
+				zOut.Children(func() { kit.RDZoomOutIcon.StandardView(c, ch.fgPrimary) })
 				zOut.OnClick(func() { a.remoteDesktopStepZoom(-0.25) })
 
 				zReset := ui.ButtonBase(c.Key("remote-desktop-reset-zoom")).Height(26).Padding(0, 7).Center().
@@ -187,7 +188,7 @@ func (a *app) renderRDDesktopStreamActions(
 				}
 				zReset.Children(func() {
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						rdScaleFitIcon.standardView(c, ch.fgMuted)
+						kit.RDScaleFitIcon.StandardView(c, ch.fgMuted)
 						ui.Text(c, pct+"%").FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(ch.fgPrimary).SingleLine()
 					})
 				})
@@ -197,18 +198,18 @@ func (a *app) renderRDDesktopStreamActions(
 				if zIn.Hovered() {
 					zIn.Background(ch.pillHover)
 				}
-				zIn.Children(func() { rdZoomInIcon.standardView(c, ch.fgPrimary) })
+				zIn.Children(func() { kit.RDZoomInIcon.StandardView(c, ch.fgPrimary) })
 				zIn.OnClick(func() { a.remoteDesktopStepZoom(0.25) })
 			})
 		} else {
-			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-scale-btn", ch: ch, icon: rdScaleActualIcon, tip: tx.RemoteDesktopActualSize(), onClick: func() {
+			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-scale-btn", ch: ch, icon: kit.RDScaleActualIcon, tip: tx.RemoteDesktopActualSize(), onClick: func() {
 				a.remoteDesktopToggleScale()
 			}})
 		}
 	}
 
 	if !a.isRDToolbarItemHidden("zoom_mode") {
-		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-zoom-mode-btn", ch: ch, icon: rdZoomInIcon, tip: tx.RemoteDesktopZoomMode(), active: st.viewportHUD.zoomMode, onClick: func() {
+		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-zoom-mode-btn", ch: ch, icon: kit.RDZoomInIcon, tip: tx.RemoteDesktopZoomMode(), active: st.viewportHUD.zoomMode, onClick: func() {
 			st.viewportHUD.zoomMode = !st.viewportHUD.zoomMode
 			a.syncRemoteDesktopNativeInteraction()
 			a.invalidateAllWindows()
@@ -216,7 +217,7 @@ func (a *app) renderRDDesktopStreamActions(
 	}
 
 	if !a.isRDToolbarItemHidden("pointer_lock") && runtime.GOOS == "darwin" && controlling && st.target.Kind == "display" {
-		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-pointer-lock-btn", ch: ch, icon: rdPointerLockIcon, tip: tx.RemoteDesktopPointerLock(), active: st.viewportHUD.pointerLockDesired, onClick: func() {
+		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-pointer-lock-btn", ch: ch, icon: kit.RDPointerLockIcon, tip: tx.RemoteDesktopPointerLock(), active: st.viewportHUD.pointerLockDesired, onClick: func() {
 			st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
 			if st.viewportHUD.pointerLockDesired {
 				st.viewportHUD.zoomMode = false
@@ -227,10 +228,10 @@ func (a *app) renderRDDesktopStreamActions(
 	}
 
 	if !a.isRDToolbarItemHidden("audio") && st.target.Kind == "display" {
-		auIcon := rdAudioOffIcon
+		auIcon := kit.RDAudioOffIcon
 		auTip := tx.RemoteDesktopAudioOff()
 		if st.avDisplay.audioEnabled {
-			auIcon = rdAudioOnIcon
+			auIcon = kit.RDAudioOnIcon
 			auTip = tx.RemoteDesktopAudioOn()
 		}
 		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-audio-btn", ch: ch, icon: auIcon, tip: auTip, active: st.avDisplay.audioEnabled, onClick: func() {
@@ -239,7 +240,7 @@ func (a *app) renderRDDesktopStreamActions(
 	}
 
 	if !a.isRDToolbarItemHidden("clipboard") {
-		clipAnchor = a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-clip-btn", ch: ch, icon: rdClipboardIcon, tip: tx.RemoteDesktopClipboard(), active: st.menusA.clipMenuOpen, onClick: func() {
+		clipAnchor = a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-clip-btn", ch: ch, icon: kit.RDClipboardIcon, tip: tx.RemoteDesktopClipboard(), active: st.menusA.clipMenuOpen, onClick: func() {
 			next := !st.menusA.clipMenuOpen
 			st.closeMenus()
 			st.menusA.clipMenuOpen = next
@@ -249,7 +250,7 @@ func (a *app) renderRDDesktopStreamActions(
 	}
 
 	if !a.isRDToolbarItemHidden("commands") {
-		cmdAnchor = a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-cmd-btn", ch: ch, icon: rdCommandIcon, tip: tx.RemoteDesktopCommands(), active: st.menusA.cmdMenuOpen, onClick: func() {
+		cmdAnchor = a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-cmd-btn", ch: ch, icon: kit.RDCommandIcon, tip: tx.RemoteDesktopCommands(), active: st.menusA.cmdMenuOpen, onClick: func() {
 			next := !st.menusA.cmdMenuOpen
 			st.closeMenus()
 			st.menusA.cmdMenuOpen = next
@@ -259,7 +260,7 @@ func (a *app) renderRDDesktopStreamActions(
 	}
 
 	if !a.isRDToolbarItemHidden("debug") {
-		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-debug-hud-btn", ch: ch, icon: rdGaugeIcon, tip: tx.RemoteDesktopDebugPanel(), active: st.unlockUI.showDebugHUD, onClick: func() {
+		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-debug-hud-btn", ch: ch, icon: kit.RDGaugeIcon, tip: tx.RemoteDesktopDebugPanel(), active: st.unlockUI.showDebugHUD, onClick: func() {
 			st.unlockUI.showDebugHUD = !st.unlockUI.showDebugHUD
 			if st.unlockUI.showDebugHUD && st.stream != nil {
 				s := st.stream
@@ -275,14 +276,14 @@ func (a *app) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopStageArg
 	tx := args.tx
 	if args.nativeWindow {
 		if a.remoteDesktopWorkspaceAnchorBlockID() != "" {
-			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: wsChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: func() {
+			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: kit.WSChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: func() {
 				a.dockRemoteDesktopToRightPanel()
 			}})
 		}
-		fsIcon := rdFullScreenIcon
+		fsIcon := kit.RDFullScreenIcon
 		fsTip := tx.RemoteDesktopFullScreen()
 		if a.isRemoteDesktopFullScreen() {
-			fsIcon = rdExitFullIcon
+			fsIcon = kit.RDExitFullIcon
 			fsTip = tx.RemoteDesktopExitFullScreen()
 		}
 		a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-fullscreen-btn", ch: ch, icon: fsIcon, tip: fsTip, onClick: func() {
@@ -292,9 +293,9 @@ func (a *app) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopStageArg
 	}
 	if args.embedded {
 		if args.popOut != nil {
-			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-popout-btn", ch: ch, icon: externalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), onClick: args.popOut})
+			a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-popout-btn", ch: ch, icon: kit.ExternalOpenIcon, tip: tx.RemoteDesktopPopOutWindow(), onClick: args.popOut})
 		}
 		return
 	}
-	a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "remote-desktop-close", ch: ch, icon: closeIcon, tip: tx.RemoteDesktopClose(), dangerHover: true, onClick: args.closePanel})
+	a.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "remote-desktop-close", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopClose(), dangerHover: true, onClick: args.closePanel})
 }

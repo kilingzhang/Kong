@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"strconv"
 	"strings"
 )
@@ -17,7 +18,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 	urlRow := ui.Row(c.Key("req-mcp-url-row")).FillWidth().Padding(6, 8, 6, 10).Gap(8).Radius(8).
 		Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).AlignItems(ui.Center).MinWidth(0)
 	urlRow.Children(func() {
-		globeIcon.standardView(c, tones.Secondary).Shrink(0)
+		kit.GlobeIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, rawURL).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		openBtn := ui.ButtonBase(c.Key("mcp-open-url")).Height(24).Padding(0, 8).Radius(6).
@@ -25,7 +26,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 		bg := p.Canvas.Mix(p.Text, 0.04)
 		if openBtn.Pressed() {
 			bg = p.Pressed
-		} else if touchHover(c, openBtn) {
+		} else if kit.TouchHover(c, openBtn) {
 			bg = p.Hover
 		}
 		openBtn.Background(bg).Border(0.5, tones.CardBorder)
@@ -34,7 +35,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 		}
 		openBtn.Children(func() {
 			ui.Text(c, tx.AgentReqOpenURL()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
-			externalOpenIcon.standardView(c, tones.Secondary).Shrink(0)
+			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
 		openBtn.OnClick(func() {
 			a.agentOpenExternalURL(rawURL)
@@ -104,7 +105,7 @@ func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, fi
 		toggleBtn.Background(p.Accent.Alpha(0.06)).Border(0.75, p.Accent.Alpha(0.32))
 	} else if toggleBtn.Pressed() {
 		toggleBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-	} else if touchHover(c, toggleBtn) {
+	} else if kit.TouchHover(c, toggleBtn) {
 		toggleBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
 	} else {
 		toggleBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
@@ -164,7 +165,7 @@ func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, fie
 				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
 			} else if optBtn.Pressed() {
 				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-			} else if touchHover(c, optBtn) {
+			} else if kit.TouchHover(c, optBtn) {
 				optBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
 			} else {
 				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
@@ -174,7 +175,7 @@ func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, fie
 			}
 			optBtn.Children(func() {
 				if selected {
-					checkIcon.standardView(c, p.Accent).Shrink(0)
+					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
 				ui.Text(c, choice.Label).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
 			})
@@ -214,7 +215,7 @@ func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, fiel
 				optBtn.Background(p.Accent.Alpha(0.11)).Border(1, p.Accent.Alpha(0.56))
 			} else if optBtn.Pressed() {
 				optBtn.Background(p.Pressed).Border(0.5, tones.CardBorder)
-			} else if touchHover(c, optBtn) {
+			} else if kit.TouchHover(c, optBtn) {
 				optBtn.Background(surf.RowHover).Border(0.5, tones.CardBorder)
 			} else {
 				optBtn.Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
@@ -227,7 +228,7 @@ func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, fiel
 				if selected {
 					box.Background(p.Accent)
 					box.Children(func() {
-						checkIcon.standardView(c, p.AccentOnSolid)
+						kit.CheckIcon.StandardView(c, p.AccentOnSolid)
 					})
 				} else {
 					box.Border(1, tones.Tertiary.Alpha(0.55))

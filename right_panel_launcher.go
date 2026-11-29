@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strings"
@@ -216,32 +217,32 @@ func (a *app) closeAllRightPanelSurfaces(rpID string, rp *rightPanelPane) {
 	a.invalidateAllWindows()
 }
 
-func rightPanelSurfaceIcon(kind string, filePath string) iconRef {
+func rightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
 	switch kind {
 	case rpKindBrowser:
-		return rpBrowserIcon
+		return kit.RpBrowserIcon
 	case rpKindTerminal:
-		return rpTerminalIcon
+		return kit.RpTerminalIcon
 	case rpKindFiles:
-		return rpFilesIcon
+		return kit.RpFilesIcon
 	case rpKindFile:
 		return filePreviewIconForPath(filePath)
 	case rpKindDiff:
-		return rpDiffIcon
+		return kit.RpDiffIcon
 	case rpKindPR:
-		return wsPullRequestIcon
+		return kit.WSPullRequestIcon
 	case rpKindPRs:
-		return rpLinkedPRIcon
+		return kit.RpLinkedPRIcon
 	case rpKindDevice:
-		return rpDeviceIcon
+		return kit.RpDeviceIcon
 	case rpKindRemoteDesktop:
-		return wsRemoteDesktopIcon
+		return kit.WSRemoteDesktopIcon
 	case rpKindSideChat:
-		return rpSideChatIcon
+		return kit.RpSideChatIcon
 	case rpKindWire:
-		return wireInspectorIcon
+		return kit.WireInspectorIcon
 	default:
-		return workspaceIcon
+		return kit.WorkspaceIcon
 	}
 }
 
@@ -347,7 +348,7 @@ type rpLauncherOption struct {
 	label          string
 	tooltip        string
 	shortcut       string
-	icon           iconRef
+	icon           kit.IconRef
 	available      bool
 	disabledReason string
 	run            func()
@@ -398,7 +399,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:      rpKindBrowser,
 			label:     tx.RpSurfaceBrowser(),
 			shortcut:  "B",
-			icon:      rpBrowserIcon,
+			icon:      kit.RpBrowserIcon,
 			available: a.isDesktopPlatform(),
 			run:       func() { a.openRightPanelSurface(anchorID, rpKindBrowser, "") },
 		},
@@ -406,7 +407,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindTerminal,
 			label:          tx.RpSurfaceTerminal(),
 			shortcut:       "T",
-			icon:           rpTerminalIcon,
+			icon:           kit.RpTerminalIcon,
 			available:      hasWorkspace,
 			disabledReason: tx.RpDisabledNoWorkspace(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindTerminal, "") },
@@ -415,7 +416,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindFiles,
 			label:          tx.RpSurfaceFiles(),
 			shortcut:       "F",
-			icon:           rpFilesIcon,
+			icon:           kit.RpFilesIcon,
 			available:      hasWorkspace,
 			disabledReason: tx.RpDisabledNoWorkspace(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindFiles, "") },
@@ -424,7 +425,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindDiff,
 			label:          tx.RpSurfaceDiff(),
 			shortcut:       "D",
-			icon:           rpDiffIcon,
+			icon:           kit.RpDiffIcon,
 			available:      diffAvail,
 			disabledReason: diffReason,
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindDiff, "") },
@@ -433,7 +434,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindPR,
 			label:          tx.RpSurfacePR(),
 			shortcut:       "P",
-			icon:           wsPullRequestIcon,
+			icon:           kit.WSPullRequestIcon,
 			available:      prAvail,
 			disabledReason: tx.RpDisabledNoBranchPR(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindPR, "") },
@@ -442,7 +443,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindPRs,
 			label:          tx.RpSurfaceLinkedPRs(),
 			shortcut:       "L",
-			icon:           rpLinkedPRIcon,
+			icon:           kit.RpLinkedPRIcon,
 			available:      prsAvail,
 			disabledReason: tx.RpDisabledNoLinkedPRs(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindPRs, "") },
@@ -451,7 +452,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindDevice,
 			label:          tx.RpSurfaceDevice(),
 			shortcut:       "M",
-			icon:           rpDeviceIcon,
+			icon:           kit.RpDeviceIcon,
 			available:      a.isDesktopPlatform() || (ownerChat != nil && normalizeServerID(ownerChat.ServerID) != localServerID),
 			disabledReason: tx.RpDisabledDeviceRemoteRequired(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindDevice, "") },
@@ -461,7 +462,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			label:          tx.RpSurfaceRemoteDesktop(),
 			tooltip:        rdTooltip,
 			shortcut:       "R",
-			icon:           wsRemoteDesktopIcon,
+			icon:           kit.WSRemoteDesktopIcon,
 			available:      rdAvail,
 			disabledReason: tx.RpDisabledNoRemoteHosts(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "") },
@@ -470,7 +471,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			kind:           rpKindSideChat,
 			label:          tx.RpSurfaceSideChat(),
 			shortcut:       "S",
-			icon:           rpSideChatIcon,
+			icon:           kit.RpSideChatIcon,
 			available:      sideAvail,
 			disabledReason: tx.RpDisabledSideChat(),
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindSideChat, "") },
@@ -480,7 +481,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			label:          tx.RpSurfaceWireInspector(),
 			tooltip:        tx.WireInspectorToggleTooltip(),
 			shortcut:       "W",
-			icon:           wireInspectorIcon,
+			icon:           kit.WireInspectorIcon,
 			available:      wireAvail,
 			disabledReason: wireReason,
 			run:            func() { a.openRightPanelSurface(anchorID, rpKindWire, wireSessID) },
@@ -488,7 +489,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 	}
 }
 
-func renderRightPanelKbdBadge(c *ui.Context, surf agentSurfaceSpec, tones agentTones, text string, enabled bool) {
+func renderRightPanelKbdBadge(c *ui.Context, surf kit.AgentSurfaceSpec, tones agentTones, text string, enabled bool) {
 	fg := tones.Secondary
 	bg := surf.SegmentTrackBg
 	if !enabled {

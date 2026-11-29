@@ -22,6 +22,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 type fakeUpdaterBackend struct {
@@ -595,12 +596,12 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 	t.Run("pill_toast_motion_and_reduce_motion_modes", func(t *testing.T) {
 		for _, tc := range []struct {
 			name         string
-			motion       motionMode
+			motion       kit.MotionMode
 			reduceMotion bool
 		}{
-			{name: "normal_motion", motion: motionSnappy, reduceMotion: false},
-			{name: "animation_style_off", motion: motionOff, reduceMotion: false},
-			{name: "reduce_motion", motion: motionSnappy, reduceMotion: true},
+			{name: "normal_motion", motion: kit.MotionSnappy, reduceMotion: false},
+			{name: "animation_style_off", motion: kit.MotionOff, reduceMotion: false},
+			{name: "reduce_motion", motion: kit.MotionSnappy, reduceMotion: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				a, q := setupIsolatedUpdaterApp(t)
@@ -707,12 +708,12 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 
 		for _, tc := range []struct {
 			name         string
-			motion       motionMode
+			motion       kit.MotionMode
 			reduceMotion bool
 		}{
-			{name: "normal_motion", motion: motionSnappy, reduceMotion: false},
-			{name: "animation_style_off", motion: motionOff, reduceMotion: false},
-			{name: "reduce_motion", motion: motionSnappy, reduceMotion: true},
+			{name: "normal_motion", motion: kit.MotionSnappy, reduceMotion: false},
+			{name: "animation_style_off", motion: kit.MotionOff, reduceMotion: false},
+			{name: "reduce_motion", motion: kit.MotionSnappy, reduceMotion: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				a, q := setupIsolatedUpdaterApp(t)
@@ -912,7 +913,7 @@ func TestUpdaterRenderArtifacts(t *testing.T) {
 
 	// Pill renders on main window canvas across Available, Downloading (64%), and Ready states.
 	pa, _ := setupIsolatedUpdaterApp(t)
-	pa.motion = int(motionOff)
+	pa.motion = int(kit.MotionOff)
 	pa.subsystems.updater.backend = &fakeUpdaterBackend{enabled: true}
 	pt := newTester(t, pa)
 
@@ -940,7 +941,7 @@ func TestUpdaterRenderArtifacts(t *testing.T) {
 
 	// Sidebar bottom-right update icon across Available, Downloading (64%), Ready (pill dismissed), Error, and Dark mode.
 	sa, _ := setupIsolatedUpdaterApp(t)
-	sa.motion = int(motionOff)
+	sa.motion = int(kit.MotionOff)
 	sa.subsystems.updater.backend = &fakeUpdaterBackend{enabled: true}
 	stMain := newTester(t, sa)
 

@@ -23,6 +23,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func emitM2ServerRequest(tr *testMockTransport, id any, method string, params any) (agentsvc.MockJSONRPCResponse, error) {
@@ -186,7 +187,7 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	a.prefs.Notifications.Tabs = false
 	a.prefs.Interface.Scheme = 2
 	a.prefs.Interface.Material = 0
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -856,7 +857,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	}
 
 	// Open deck under MotionOff -> 0 transition frames, settled immediately with 0 pending frames.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
 	hdrOpenOff, hasHdr := tt.Find(tx.AgentAskingQuestions(2))
@@ -889,7 +890,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	}
 
 	// Under Natural motion, verify open animates over >0 frames and then settles with 0 idle RequestFrame loops.
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
@@ -1559,7 +1560,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		sv.contentSeq++
 		tt.Frame()
 	}
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	var ringInfo ui.AccessInfo
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, tx.AgentContextTitle()) {
@@ -1668,7 +1669,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	// Animation Style: Off / ReduceMotion opens and highlights hover in 0 transition frames.
 	pv.reqDeck.contextPopoverOpen = false
 	tt.Frame()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	tt.ClickAt(ringInfo.Bounds.X+ringInfo.Bounds.W/2, ringInfo.Bounds.Y+ringInfo.Bounds.H/2)
@@ -2831,8 +2832,8 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	tt.Frame()
 
 	// 5. openaiForm secret field masking + AnimationStyle="Off" instant snap.
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	tt.Frame()
 	oaiCh := make(chan rpcResp, 1)
 	go func() {

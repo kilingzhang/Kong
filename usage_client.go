@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -697,30 +698,30 @@ func usageProviderDisplayName(p kongproto.ProviderKind) string {
 	}
 }
 
-func usageProviderIcon(p kongproto.ProviderKind) iconRef {
+func usageProviderIcon(p kongproto.ProviderKind) kit.IconRef {
 	switch p {
 	case kongproto.ProviderCodex:
-		return codexBrandIcon
+		return kit.CodexBrandIcon
 	case kongproto.ProviderClaude:
-		return claudeCodeBrandIcon
+		return kit.ClaudeCodeBrandIcon
 	case kongproto.ProviderGrok:
-		return grokBrandIcon
+		return kit.GrokBrandIcon
 	case kongproto.ProviderCursor:
-		return cursorBrandIcon
+		return kit.CursorBrandIcon
 	case kongproto.ProviderOpenCode:
-		return openCodeBrandIcon
+		return kit.OpenCodeBrandIcon
 	case kongproto.ProviderAntigravity:
-		return antigravityBrandIcon
+		return kit.AntigravityBrandIcon
 	case kongproto.ProviderPi:
-		return piBrandIcon
+		return kit.PiBrandIcon
 	case kongproto.ProviderMuse:
-		return museBrandIcon
+		return kit.MuseBrandIcon
 	default:
-		return codexBrandIcon
+		return kit.CodexBrandIcon
 	}
 }
 
-func usageProviderSeriesColor(t *ui.Theme, p uiPalette, prov kongproto.ProviderKind) ui.Color {
+func usageProviderSeriesColor(t *ui.Theme, p kit.Palette, prov kongproto.ProviderKind) ui.Color {
 	switch prov {
 	case kongproto.ProviderCodex:
 		return p.Text

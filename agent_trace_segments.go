@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type agentTimelineGroupKind int
@@ -447,7 +448,7 @@ func agentToolStepLabelParts(tx locales.Messages, projectRoot string, item *agen
 }
 
 func (a *app) renderStepInlineMetaSummary(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
 	projectRoot string, item *agentRenderItem,
 ) {
 	if item == nil {

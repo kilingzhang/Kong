@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func agentItemCopyState(c *ui.Context, sv *agentSessionView, itemID string) bool {
@@ -29,7 +30,7 @@ func agentItemCopyState(c *ui.Context, sv *agentSessionView, itemID string) bool
 }
 
 func turnFooterActionSize(c *ui.Context) (w, h float32) {
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		return 22, 30
 	}
 	return 22, 22
@@ -39,28 +40,28 @@ func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
 	tones, p, btnKey, swapKey, copyLabel, copiedLabel, textToCopy, copied, disableMotion, sv, itemID :=
 		o.tones, o.p, o.btnKey, o.swapKey, o.copyLabel, o.copiedLabel, o.textToCopy, o.copied, o.disableMotion, o.sv, o.itemID
 	label := copyLabel
-	icon := copyIcon
+	icon := kit.CopyIcon
 	iconColor := tones.Secondary
 	if copied {
 		label = copiedLabel
-		icon = copiedIcon
+		icon = kit.CopiedIcon
 		iconColor = p.Accent
 	}
 	btnW, btnH := turnFooterActionSize(c)
 	cb := ui.ButtonBase(c.Key(btnKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
 		Label(label).Tooltip(label)
 	styleTurnGhostAction(c, cb, p, copied, disableMotion)
-	if !copied && (touchHover(c, cb) || cb.Pressed()) {
+	if !copied && (kit.TouchHover(c, cb) || cb.Pressed()) {
 		iconColor = p.Text
 	}
 	cb.Children(func() {
 		renderPillSwap(c, swapKey, strconv.FormatBool(copied), disableMotion, func(ctx *ui.Context) {
-			icon.standardView(ctx, iconColor)
+			icon.StandardView(ctx, iconColor)
 		})
 	})
 	services := c.Services()
 	cb.OnClick(func() {
-		playTouchHapticSuccess(c)
+		kit.PlayTouchHapticSuccess(c)
 		services.WriteClipboard(textToCopy)
 		if sv != nil {
 			sv.disclosures.copiedItemID = itemID
@@ -106,7 +107,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 	copied := canCopy && agentItemCopyState(c, sv, itemKey)
 	disableMotion := a.pillMotionDisabled(c)
 
-	touchControls := usesTouchControls(c)
+	touchControls := kit.UsesTouchControls(c)
 	btnW, btnH := turnFooterActionSize(c)
 	metaGap := float32(4)
 	actionGap := float32(1)
@@ -173,10 +174,10 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 					}
 					rb.Children(func() {
 						if rewindThis {
-							renderPixelOrbitSpinner(c, 12.5, c.Theme().Dark, p, disableMotion)
+							kit.RenderPixelOrbitSpinner(c, 12.5, c.Theme().Dark, p, disableMotion)
 							return
 						}
-						agentRollbackIcon.standardView(c, rbColor)
+						agentRollbackIcon.StandardView(c, rbColor)
 					})
 					if !rewindThis {
 						rb.OnClick(func() {
@@ -340,7 +341,7 @@ func (a *app) agentRestoreDraft(sessionID string, restore *agentRestoreDraft) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
+func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	st := &a.agent.mediaModals.rollbackConfirm
 	if !st.open {
 		return
@@ -412,7 +413,7 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 			if st.err != "" && !rewindPending {
 				ui.Row(c.Key("codex-rollback-error")).FillWidth().Padding(7, 10).Radius(8).Gap(8).AlignItems(ui.Center).
 					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
-					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+					kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 					ui.Text(c, pathfmt.ShortenHomeInText(st.err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
@@ -421,14 +422,14 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 				ui.Box(c).Grow(1)
 				if rewindPending {
 					ui.Row(c.Key("codex-rollback-busy")).Gap(7).AlignItems(ui.Center).Shrink(0).Children(func() {
-						renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+						kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
 						ui.Text(c, tx.AgentRollingBackAction()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 					})
 					return
 				}
-				settingsButton(c, "codex-rollback-cancel", p, tx.AgentRollbackCancelAction()).
+				kit.SettingsButton(c, "codex-rollback-cancel", p, tx.AgentRollbackCancelAction()).
 					MinHeight(btnH).OnClick(closeDialog)
-				settingsDangerButton(c, "codex-rollback-confirm", p, tx.AgentRollbackConfirmAction()).
+				kit.SettingsDangerButton(c, "codex-rollback-confirm", p, tx.AgentRollbackConfirmAction()).
 					MinHeight(btnH).OnClick(confirmDialog)
 			})
 		})

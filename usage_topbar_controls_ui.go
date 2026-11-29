@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -10,7 +11,7 @@ import (
 
 type usageTopbarCtx struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tx            locales.Messages
 	popupColor    ui.Color
 	menuOpts      ui.PopoverMenuButtonOptions
@@ -49,7 +50,7 @@ func (a *app) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarCtx) {
 	}
 	hostBtn := ui.ButtonBase(c.Key("usage-host-filter")).Height(a.touchControlSize(c, 26)).
 		AlignItems(ui.Center).Label(hostLabel).Shrink(1)
-	applyTouchPressScale(c, hostBtn, 0.95, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, hostBtn, 0.95, a.agentMotionDisabled(c))
 	if phone {
 		hostBtn.Children(func() {
 			chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
@@ -60,19 +61,19 @@ func (a *app) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarCtx) {
 			}
 			chip.Children(func() {
 				ui.Text(c, hostLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-				chevronUpDown.standardView(c, p.Muted)
+				kit.ChevronUpDown.StandardView(c, p.Muted)
 			})
 		})
 	} else {
 		hostBtn.Padding(0, 10).Radius(8).Gap(5)
 		if hostBtn.Pressed() {
 			hostBtn.Background(p.Pressed)
-		} else if touchHover(c, hostBtn) {
+		} else if kit.TouchHover(c, hostBtn) {
 			hostBtn.Background(p.Hover)
 		}
 		hostBtn.Children(func() {
 			ui.Text(c, hostLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-			chevronUpDown.standardView(c, p.Muted)
+			kit.ChevronUpDown.StandardView(c, p.Muted)
 		})
 	}
 	if phone {
@@ -128,7 +129,7 @@ func (a *app) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarCtx) {
 
 func (a *app) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostSheetOpen *bool, allHosts []string, uc usageTopbarCtx) {
 	p, tx, popupColor := uc.p, uc.tx, uc.popupColor
-	phonePopoverOrSheet(c, hostBtn, phonePopoverSheetOpts{key: "usage-host-sheet", open: hostSheetOpen, title: tx.UsageAllHosts(), sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+	kit.PhonePopoverOrSheet(c, hostBtn, kit.PhonePopoverSheetOpts{Key: "usage-host-sheet", Open: hostSheetOpen, Title: tx.UsageAllHosts(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 		ui.Scroll(c.Key("usage-host-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 				allSelected := a.usage.hostData.selectedHosts == nil
@@ -139,11 +140,11 @@ func (a *app) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostS
 				} else if allSelected {
 					allRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
 				}
-				applyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
 				allRow.Children(func() {
 					ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 						if allSelected {
-							checkIcon.standardView(c, p.Accent)
+							kit.CheckIcon.StandardView(c, p.Accent)
 						}
 					})
 					ui.Text(c, tx.UsageAllHosts()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
@@ -177,11 +178,11 @@ func (a *app) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostS
 					} else if on {
 						hRow.Background(p.SurfaceSubtle)
 					}
-					applyTouchPressScale(c, hRow, 0.985, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, hRow, 0.985, a.agentMotionDisabled(c))
 					hRow.Children(func() {
 						ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 							if on {
-								checkIcon.standardView(c, p.Accent)
+								kit.CheckIcon.StandardView(c, p.Accent)
 							}
 						})
 						ui.Text(c, itemLabel).FontSize(13.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -212,10 +213,10 @@ func (a *app) renderUsageHostPhoneSheet(c *ui.Context, hostBtn ui.Element, hostS
 					if aRow.Pressed() {
 						aRow.Background(p.Pressed)
 					}
-					applyTouchPressScale(c, aRow, 0.985, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, aRow, 0.985, a.agentMotionDisabled(c))
 					aRow.Children(func() {
 						ui.Text(c, act.lbl).FontSize(13.5).TextColor(p.Text).SingleLine()
-						forwardIcon.standardView(c, p.Muted)
+						kit.ForwardIcon.StandardView(c, p.Muted)
 					})
 					aRow.OnClick(func() {
 						a.touchHapticSelection(c)
@@ -250,7 +251,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 	}
 	provBtn := ui.ButtonBase(c.Key("usage-provider-filter")).Height(a.touchControlSize(c, 26)).
 		AlignItems(ui.Center).Label(provLabel).Shrink(1)
-	applyTouchPressScale(c, provBtn, 0.95, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, provBtn, 0.95, a.agentMotionDisabled(c))
 	if phone {
 		provBtn.Children(func() {
 			chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
@@ -261,19 +262,19 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 			}
 			chip.Children(func() {
 				ui.Text(c, provLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-				chevronUpDown.standardView(c, p.Muted)
+				kit.ChevronUpDown.StandardView(c, p.Muted)
 			})
 		})
 	} else {
 		provBtn.Padding(0, 10).Radius(8).Gap(5)
 		if provBtn.Pressed() {
 			provBtn.Background(p.Pressed)
-		} else if touchHover(c, provBtn) {
+		} else if kit.TouchHover(c, provBtn) {
 			provBtn.Background(p.Hover)
 		}
 		provBtn.Children(func() {
 			ui.Text(c, provLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-			chevronUpDown.standardView(c, p.Muted)
+			kit.ChevronUpDown.StandardView(c, p.Muted)
 		})
 	}
 	if phone {
@@ -282,7 +283,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 			a.touchHapticSelection(c)
 			*provSheetOpen = !*provSheetOpen
 		})
-		phonePopoverOrSheet(c, provBtn, phonePopoverSheetOpts{key: "usage-prov-sheet", open: provSheetOpen, title: tx.UsageAllProviders(), sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, provBtn, kit.PhonePopoverSheetOpts{Key: "usage-prov-sheet", Open: provSheetOpen, Title: tx.UsageAllProviders(), SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 					allVis := visCount == len(kongproto.AllProviders)
@@ -293,11 +294,11 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 					} else if allVis {
 						allRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
 					}
-					applyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
 					allRow.Children(func() {
 						ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 							if allVis {
-								checkIcon.standardView(c, p.Accent)
+								kit.CheckIcon.StandardView(c, p.Accent)
 							}
 						})
 						ui.Text(c, tx.UsageAllProviders()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
@@ -319,11 +320,11 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 						} else if on {
 							pRow.Background(p.SurfaceSubtle)
 						}
-						applyTouchPressScale(c, pRow, 0.985, a.agentMotionDisabled(c))
+						kit.ApplyTouchPressScale(c, pRow, 0.985, a.agentMotionDisabled(c))
 						pRow.Children(func() {
 							ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 								if on {
-									checkIcon.standardView(c, p.Accent)
+									kit.CheckIcon.StandardView(c, p.Accent)
 								}
 							})
 							ui.Text(c, lbl).FontSize(14).TextColor(p.Text).SingleLine().Grow(1)
@@ -361,7 +362,7 @@ func (a *app) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) {
 			curIdx := max(0, slices.Index(daysOpts, a.prefs.Usage.WindowDays))
 			pBtn := ui.ButtonBase(c.Key("usage-period-compact")).Height(a.touchControlSize(c, 28)).
 				AlignItems(ui.Center).Label(dayLabels[curIdx])
-			applyTouchPressScale(c, pBtn, 0.95, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, pBtn, 0.95, a.agentMotionDisabled(c))
 			if phone {
 				pBtn.Children(func() {
 					chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center)
@@ -372,19 +373,19 @@ func (a *app) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) {
 					}
 					chip.Children(func() {
 						ui.Text(c, dayLabels[curIdx]).FontSize(13).TextColor(p.Text).SingleLine()
-						chevronUpDown.standardView(c, p.Muted)
+						kit.ChevronUpDown.StandardView(c, p.Muted)
 					})
 				})
 			} else {
 				pBtn.Padding(0, 10).Radius(8).Background(p.SurfaceSubtle).Border(1, p.Border).Gap(5)
 				if pBtn.Pressed() {
 					pBtn.Background(p.Pressed)
-				} else if touchHover(c, pBtn) {
+				} else if kit.TouchHover(c, pBtn) {
 					pBtn.Background(p.Hover)
 				}
 				pBtn.Children(func() {
 					ui.Text(c, dayLabels[curIdx]).FontSize(12.5).TextColor(p.Text).SingleLine()
-					chevronUpDown.standardView(c, p.Muted)
+					kit.ChevronUpDown.StandardView(c, p.Muted)
 				})
 			}
 			if phone {
@@ -393,7 +394,7 @@ func (a *app) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) {
 					a.touchHapticSelection(c)
 					*periodSheetOpen = !*periodSheetOpen
 				})
-				phonePopoverOrSheet(c, pBtn, phonePopoverSheetOpts{key: "usage-period-sheet", open: periodSheetOpen, title: dayLabels[curIdx], sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
+				kit.PhonePopoverOrSheet(c, pBtn, kit.PhonePopoverSheetOpts{Key: "usage-period-sheet", Open: periodSheetOpen, Title: dayLabels[curIdx], SheetBg: popupColor, BorderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 					ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
 						for i, d := range daysOpts {
 							d, lbl := d, dayLabels[i]
@@ -405,11 +406,11 @@ func (a *app) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) {
 							} else if sel {
 								dRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
 							}
-							applyTouchPressScale(c, dRow, 0.985, a.agentMotionDisabled(c))
+							kit.ApplyTouchPressScale(c, dRow, 0.985, a.agentMotionDisabled(c))
 							dRow.Children(func() {
 								ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 									if sel {
-										checkIcon.standardView(c, p.Accent)
+										kit.CheckIcon.StandardView(c, p.Accent)
 									}
 								})
 								txt := ui.Text(c, lbl).FontSize(14).TextColor(p.Text).Grow(1)
@@ -459,7 +460,7 @@ func (a *app) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarCtx) {
 	iconBtnSize := a.touchControlSize(c, 28)
 	refBtn := ui.ButtonBase(c.Key("usage-refresh-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 		Label(tx.UsageRefresh()).Tooltip(tx.UsageRefresh()).Disabled(a.usage.refreshing)
-	applyTouchPressScale(c, refBtn, 0.92, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, refBtn, 0.92, a.agentMotionDisabled(c))
 	if phone {
 		refBtn.Children(func() {
 			pill := ui.Box(c).Size(32, 32).Radius(16).Center()
@@ -470,23 +471,23 @@ func (a *app) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarCtx) {
 			}
 			pill.Children(func() {
 				if a.usage.refreshing {
-					renderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
 				} else {
-					refreshIcon.standardView(c, p.Muted)
+					kit.RefreshIcon.StandardView(c, p.Muted)
 				}
 			})
 		})
 	} else {
 		if refBtn.Pressed() {
 			refBtn.Background(p.Pressed)
-		} else if touchHover(c, refBtn) {
+		} else if kit.TouchHover(c, refBtn) {
 			refBtn.Background(p.Hover)
 		}
 		refBtn.Children(func() {
 			if a.usage.refreshing {
-				renderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
 			} else {
-				refreshIcon.standardView(c, p.Muted)
+				kit.RefreshIcon.StandardView(c, p.Muted)
 			}
 		})
 	}
@@ -497,7 +498,7 @@ func (a *app) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarCtx) {
 
 	closeBtn := ui.ButtonBase(c.Key("usage-close-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 		Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-	applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
 	if phone {
 		closeBtn.Children(func() {
 			pill := ui.Box(c).Size(32, 32).Radius(16).Center()
@@ -507,17 +508,17 @@ func (a *app) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarCtx) {
 				pill.Background(p.SurfaceSubtle).Border(0.75, p.Border)
 			}
 			pill.Children(func() {
-				closeIcon.standardView(c, p.Muted)
+				kit.CloseIcon.StandardView(c, p.Muted)
 			})
 		})
 	} else {
 		if closeBtn.Pressed() {
 			closeBtn.Background(p.Pressed)
-		} else if touchHover(c, closeBtn) {
+		} else if kit.TouchHover(c, closeBtn) {
 			closeBtn.Background(p.Hover)
 		}
 		closeBtn.Children(func() {
-			closeIcon.standardView(c, p.Muted)
+			kit.CloseIcon.StandardView(c, p.Muted)
 		})
 	}
 	closeBtn.OnClick(func() {

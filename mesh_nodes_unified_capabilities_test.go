@@ -10,6 +10,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
@@ -18,8 +19,8 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Simulate an iPad / mobile client connected to a macOS Kong Server ingress node.
 	mobileFlag := false
@@ -174,8 +175,8 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	noTSCaps := kongproto.NodeCapabilities{
 		OS:                  "linux",
@@ -247,7 +248,7 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"peer:office-mac": true}
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -12,8 +13,8 @@ import (
 
 type agentSidebarVirtualRowsArgs struct {
 	t               *ui.Theme
-	p               uiPalette
-	m               UIMetrics
+	p               kit.Palette
+	m               kit.UIMetrics
 	tx              locales.Messages
 	sessions        []agentproto.Session
 	activeSessionID string
@@ -81,7 +82,7 @@ func (a *app) renderAgentSidebarVirtualRows(c *ui.Context, args agentSidebarVirt
 
 func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.Element {
 	list := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(scroll)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		list.ScrollbarAxes(false, true)
 		return list
 	}
@@ -115,9 +116,9 @@ func (a *app) keepActiveSidebarRecent(activeID string, recents []agentproto.Sess
 
 type agentSidebarSectionArgs struct {
 	t               *ui.Theme
-	p               uiPalette
+	p               kit.Palette
 	sideTones       agentSidebarTones
-	m               UIMetrics
+	m               kit.UIMetrics
 	tx              locales.Messages
 	sessions        []agentproto.Session
 	activeSessionID string
@@ -408,7 +409,7 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 // height matches uiIconSize so mygo's Column layout does not pin the 16-DIP
 // symbol to the top edge and shift its center downward.
 func renderAgentDisclosureChevron(c *ui.Context, width, scale, degrees float32, color ui.Color) {
-	box := ui.Box(c).Size(width, uiIconSize).Center().Shrink(0)
+	box := ui.Box(c).Size(width, kit.UIIconSize).Center().Shrink(0)
 	if scale > 0 && scale != 1 {
 		box.Scale(scale, scale)
 	}
@@ -416,21 +417,21 @@ func renderAgentDisclosureChevron(c *ui.Context, width, scale, degrees float32, 
 		box.Rotate(degrees)
 	}
 	box.Children(func() {
-		agentChevronRight.standardView(c, color)
+		agentChevronRight.StandardView(c, color)
 	})
 }
 
 func renderAgentTraceChevron(c *ui.Context, degrees float32, color ui.Color) {
-	box := ui.Box(c).Size(11, uiIconSize).Center().Shrink(0).Scale(0.70, 0.70)
+	box := ui.Box(c).Size(11, kit.UIIconSize).Center().Shrink(0).Scale(0.70, 0.70)
 	if degrees != 0 {
 		box.Rotate(degrees)
 	}
 	box.Children(func() {
-		agentTraceChevronRight.standardView(c, color)
+		agentTraceChevronRight.StandardView(c, color)
 	})
 }
 
-func agentTraceLabelColor(dark bool, p uiPalette, active bool) ui.Color {
+func agentTraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color {
 	if active {
 		return p.Text.Alpha(0.84)
 	}
@@ -440,7 +441,7 @@ func agentTraceLabelColor(dark bool, p uiPalette, active bool) ui.Color {
 	return p.Text.Alpha(0.52)
 }
 
-func agentTraceMetaColor(dark bool, p uiPalette, active bool) ui.Color {
+func agentTraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
 	if active {
 		return p.Text.Alpha(0.68)
 	}
@@ -466,12 +467,12 @@ func (a *app) renderAgentDrawerHeader(
 		tone = p.Text
 		countTone = sideTones.Section
 		chevronTone = sideTones.Section
-	} else if touchHover(c, hdr) {
+	} else if kit.TouchHover(c, hdr) {
 		tone = p.Text
 		countTone = sideTones.Section
 		chevronTone = sideTones.Section
 	}
-	applyTouchPressScale(c, hdr, 0.98, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, hdr, 0.98, a.agentMotionDisabled(c))
 	hdr.Children(func() {
 		ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
 		ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
@@ -485,7 +486,7 @@ func (a *app) renderAgentDrawerHeader(
 	}
 }
 
-func (a *app) renderAgentShelfHeader(c *ui.Context, sideTones agentSidebarTones, m UIMetrics, key, label string) {
+func (a *app) renderAgentShelfHeader(c *ui.Context, sideTones agentSidebarTones, m kit.UIMetrics, key, label string) {
 	if a.usesPhoneSessionRoot() {
 		ui.Row(c.Key(key)).Height(28).Padding(4, 4, 2, 4).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
@@ -497,7 +498,7 @@ func (a *app) renderAgentShelfHeader(c *ui.Context, sideTones agentSidebarTones,
 	})
 }
 
-func (a *app) agentSidebarDrawer(c *ui.Context, p uiPalette, key string) ui.Element {
+func (a *app) agentSidebarDrawer(c *ui.Context, p kit.Palette, key string) ui.Element {
 	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(3, 0, 1, 0).Gap(1)
 }
 
@@ -537,9 +538,9 @@ func (a *app) renderAgentSettledDrawer(c *ui.Context, sec agentSidebarSectionArg
 	})
 }
 
-func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages) {
+func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages) {
 	phoneRoot := a.usesPhoneSessionRoot()
-	buttonSize := workspaceControlSize(c, 32)
+	buttonSize := kit.WorkspaceControlSize(c, 32)
 	btnRadius := float32(8)
 	barH := buttonSize + 10
 	padTop := float32(5)
@@ -571,16 +572,16 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
 			if appBtn.Pressed() {
 				appBtn.Background(p.Pressed)
-			} else if touchHover(c, appBtn) {
+			} else if kit.TouchHover(c, appBtn) {
 				appBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, appBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, appBtn, 0.92, disableMotion)
 			appIcon := agentMoonIcon
 			if t.Dark {
 				appIcon = agentSunIcon
 			}
 			appBtn.Children(func() {
-				appIcon.standardView(c, footerIconTone(touchHover(c, appBtn) || appBtn.Pressed()))
+				appIcon.StandardView(c, footerIconTone(kit.TouchHover(c, appBtn) || appBtn.Pressed()))
 			})
 			appBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -613,12 +614,12 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				Label(fbLabel).Tooltip(fbLabel)
 			if fbBtn.Pressed() || a.subsystems.feedback.open {
 				fbBtn.Background(p.Pressed)
-			} else if touchHover(c, fbBtn) {
+			} else if kit.TouchHover(c, fbBtn) {
 				fbBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, fbBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, fbBtn, 0.92, disableMotion)
 			fbBtn.Children(func() {
-				feedbackIcon.standardView(c, footerIconTone(touchHover(c, fbBtn) || fbBtn.Pressed() || a.subsystems.feedback.open))
+				kit.FeedbackIcon.StandardView(c, footerIconTone(kit.TouchHover(c, fbBtn) || fbBtn.Pressed() || a.subsystems.feedback.open))
 				if hasPendingCrash {
 					ui.Box(c.Key("sidebar-feedback-crash-dot")).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
 						Background(p.Warning).IgnoreInput(true)
@@ -638,12 +639,12 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				Label(tx.SidebarOpenUsage()).Tooltip(tx.SidebarOpenUsage())
 			if usageBtn.Pressed() || a.usage.open {
 				usageBtn.Background(p.Pressed)
-			} else if touchHover(c, usageBtn) {
+			} else if kit.TouchHover(c, usageBtn) {
 				usageBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, usageBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, usageBtn, 0.92, disableMotion)
 			usageBtn.Children(func() {
-				usageIcon.standardView(c, footerIconTone(touchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.open))
+				kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.open))
 			})
 			usageBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -654,12 +655,12 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 				Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
 			if cfgBtn.Pressed() {
 				cfgBtn.Background(p.Pressed)
-			} else if touchHover(c, cfgBtn) {
+			} else if kit.TouchHover(c, cfgBtn) {
 				cfgBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
 			cfgBtn.Children(func() {
-				settingsIcon.standardView(c, footerIconTone(touchHover(c, cfgBtn) || cfgBtn.Pressed()))
+				kit.SettingsIcon.StandardView(c, footerIconTone(kit.TouchHover(c, cfgBtn) || cfgBtn.Pressed()))
 			})
 			cfgBtn.OnClick(func() {
 				a.touchHapticSelection(c)

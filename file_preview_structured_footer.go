@@ -6,13 +6,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 // renderStructuredPreviewFooter draws the metadata footer of the agent
 // oriented previews, which counts their events, cells, files, keys or
 // tables instead of lines.
-func (a *app) renderStructuredPreviewFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) bool {
+func (a *app) renderStructuredPreviewFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) bool {
 	label := ""
 	count := ""
 	extra := func() {}

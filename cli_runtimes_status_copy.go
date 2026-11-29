@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func codexBinBadge(c *ui.Context, p uiPalette, label string, bg, fg ui.Color) {
+func codexBinBadge(c *ui.Context, p kit.Palette, label string, bg, fg ui.Color) {
 	_ = p
 	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
 		Background(bg).Children(func() {
@@ -46,7 +47,7 @@ func codexBinSourceLabel(tx locales.Messages, source string) string {
 	}
 }
 
-func codexBinStatusDotColor(p uiPalette, st agentproto.ProviderBinaryState) ui.Color {
+func codexBinStatusDotColor(p kit.Palette, st agentproto.ProviderBinaryState) ui.Color {
 	switch {
 	case st.ErrorKind != "" && st.ErrorKind != "cancelled" && !st.Installed:
 		return p.Danger

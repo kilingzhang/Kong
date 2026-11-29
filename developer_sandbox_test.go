@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 type sandboxIntegrationHarness struct {
@@ -99,7 +100,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 
 	a = newApp()
 	a.prefs.Interface.Language = lang
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	for _, lim := range svc.CachedDriverUsageLimits() {
 		a.applyUsageRateLimitsEvent(localServerID, lim)
@@ -618,7 +619,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsTester *testpreview.Tester, qSessID string) {
 	t.Helper()
 	a := h.app
-	hasAuto := func(opts []selectOption) bool {
+	hasAuto := func(opts []kit.SelectOption) bool {
 		for _, o := range opts {
 			if o.Value == agentproto.RuntimeModeAuto {
 				return true

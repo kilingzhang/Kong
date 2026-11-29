@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"net/url"
@@ -15,7 +16,7 @@ import (
 	"time"
 )
 
-func renderAgentHighlightedFilePath(c *ui.Context, p uiPalette, tones agentTones, path string, indices []int) {
+func renderAgentHighlightedFilePath(c *ui.Context, p kit.Palette, tones agentTones, path string, indices []int) {
 	if len(indices) == 0 {
 		ui.Text(c, path).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		return
@@ -269,7 +270,7 @@ func (a *app) handleAgentComposerDrop(c *ui.Context, blkID string, card ui.Eleme
 	return fileOver || dataOver
 }
 
-func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tx locales.Messages, session bool) {
+func renderAgentComposerDropOverlay(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, session bool) {
 	// Absolute overlays keep the composer height invariant during drag-over.
 	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(15).
 		Background(p.Accent.Alpha(0.05)).IgnoreInput(true)
@@ -280,9 +281,9 @@ func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfac
 		hint := tx.AgentDropFilesHint()
 		if session {
 			hint = tx.AgentDropSessionHint()
-			ui.Image(c, citationQuoteSVG).Size(14, 14).Shrink(0).TextColor(p.Accent)
+			ui.Image(c, kit.CitationQuoteSVG).Size(14, 14).Shrink(0).TextColor(p.Accent)
 		} else {
-			agentPaperclipIcon.standardView(c, p.Accent).Shrink(0)
+			agentPaperclipIcon.StandardView(c, p.Accent).Shrink(0)
 		}
 		ui.Text(c, hint).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 	})
@@ -306,7 +307,7 @@ func renderAgentComposerSkillChips(c *ui.Context, args agentComposerDeckArgs) {
 			} else if rm.Hovered() {
 				rm.Background(surf.RowHover)
 			}
-			rm.Children(func() { closeIcon.standardView(c, p.Accent) })
+			rm.Children(func() { kit.CloseIcon.StandardView(c, p.Accent) })
 			rm.OnClick(func() {
 				if i >= 0 && i < len(pv.selectedSkills) {
 					pv.selectedSkills = append(pv.selectedSkills[:i], pv.selectedSkills[i+1:]...)
@@ -347,7 +348,7 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 			} else {
 				ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-					agentVisionIcon.standardView(c, tones.Secondary)
+					agentVisionIcon.StandardView(c, tones.Secondary)
 				})
 			}
 			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
@@ -361,7 +362,7 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 			} else if editBtn.Hovered() {
 				editBtn.Background(surf.RowHover)
 			}
-			editBtn.Children(func() { wsEditIcon.standardView(c, tones.Secondary) })
+			editBtn.Children(func() { kit.WSEditIcon.StandardView(c, tones.Secondary) })
 			editBtn.OnClick(func() { a.openImageEditorForComposer(blk.ID, i, m, displayName) })
 		}
 		renderRemove()
@@ -389,7 +390,7 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 		Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
 		playIcon, playLbl := agentPlayIcon, tx.AgentAudioPlay()
 		if loadingRemote {
-			playIcon, playLbl = statusWorkingIcon, tx.FilePreviewLoading()
+			playIcon, playLbl = kit.StatusWorkingIcon, tx.FilePreviewLoading()
 		} else if playing {
 			playIcon, playLbl = agentPauseIcon, tx.AgentAudioStop()
 		}
@@ -404,8 +405,8 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 			}
 			playBtn.OnClick(func() { a.agentToggleAudioPlaybackForServer(sid, src) })
 		}
-		playBtn.Children(func() { playIcon.standardView(c, p.Accent) })
-		agentAudioWaveIcon.standardView(c, tones.Secondary).Shrink(0)
+		playBtn.Children(func() { playIcon.StandardView(c, p.Accent) })
+		agentAudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 		audioOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
 		lblBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
 			Height(22).Padding(0, 3).Radius(4).AlignItems(ui.Center).
@@ -451,7 +452,7 @@ func (a *app) renderAgentComposerFileChip(c *ui.Context, args agentComposerDeckA
 			openBtn.OnClick(func() { a.agentPreviewMedia(blk.ID, projectRoot, m, displayName) })
 		}
 		openBtn.Children(func() {
-			agentPaperclipIcon.standardView(c, tones.Secondary).Shrink(0)
+			agentPaperclipIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(160).SingleLine().Ellipsis("…")
 		})
 		renderRemove()
@@ -479,7 +480,7 @@ func (a *app) renderAgentComposerChips(c *ui.Context, args agentComposerDeckArgs
 				} else if rm.Hovered() {
 					rm.Background(surf.RowHover)
 				}
-				rm.Children(func() { closeIcon.standardView(c, tones.Tertiary) })
+				rm.Children(func() { kit.CloseIcon.StandardView(c, tones.Tertiary) })
 				rm.OnClick(func() { a.agentRemoveMedia(blk.ID, i) })
 			}
 			switch m.Kind {
@@ -495,7 +496,7 @@ func (a *app) renderAgentComposerChips(c *ui.Context, args agentComposerDeckArgs
 }
 
 func (a *app) renderAgentComposerVoiceAndModalityNotices(
-	c *ui.Context, p uiPalette, surf agentSurfaceSpec,
+	c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec,
 	tx locales.Messages, blk *UIBlock, pv *agentPaneView, effModel string,
 ) {
 	a.renderAgentComposerDictationError(c, p, surf, tx, blk)
@@ -510,7 +511,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		}
 		ui.Row(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
-			agentMicIcon.standardView(c, p.WarningOnContainer).Shrink(0)
+			agentMicIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
 			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
 			bannerBtnH := float32(22)
@@ -525,10 +526,10 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
 			if settingsBtn.Pressed() {
 				settingsBtn.Background(p.Warning.Alpha(0.28))
-			} else if touchHover(c, settingsBtn) {
+			} else if kit.TouchHover(c, settingsBtn) {
 				settingsBtn.Background(p.Warning.Alpha(0.24))
 			}
-			applyTouchPressScale(c, settingsBtn, 0.95, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, settingsBtn, 0.95, a.agentMotionDisabled(c))
 			settingsBtn.Children(func() {
 				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 			})
@@ -545,12 +546,12 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 				Label(tx.AgentRemoveChip()).Tooltip(tx.AgentRemoveChip())
 			if dismissBtn.Pressed() {
 				dismissBtn.Background(p.Pressed)
-			} else if touchHover(c, dismissBtn) {
+			} else if kit.TouchHover(c, dismissBtn) {
 				dismissBtn.Background(surf.RowHover)
 			}
-			applyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
 			dismissBtn.Children(func() {
-				closeIcon.standardView(c, p.WarningOnContainer)
+				kit.CloseIcon.StandardView(c, p.WarningOnContainer)
 			})
 			dismissBtn.OnClick(func() {
 				pv.triggerUI.micDenied = false
@@ -576,7 +577,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		modelLabel := a.agentModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
 		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
-			warnIcon.standardView(c, p.WarningOnContainer).Shrink(0)
+			warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)
 			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
 			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
@@ -592,10 +593,10 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 					Label(tx.AgentModalitySwitchModel()).Tooltip(tx.AgentModalitySwitchModel())
 				if switchBtn.Pressed() {
 					switchBtn.Background(p.Warning.Alpha(0.28))
-				} else if touchHover(c, switchBtn) {
+				} else if kit.TouchHover(c, switchBtn) {
 					switchBtn.Background(p.Warning.Alpha(0.24))
 				}
-				applyTouchPressScale(c, switchBtn, 0.95, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, switchBtn, 0.95, a.agentMotionDisabled(c))
 				switchBtn.Children(func() {
 					ui.Text(c, tx.AgentModalitySwitchModel()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 				})
@@ -618,12 +619,12 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		c.After(agentVoiceSampleInterval)
 	}
 	dark := c.Theme().Dark
-	primary, _, tertiary := pixelAccents(dark, p)
+	primary, _, tertiary := kit.PixelAccents(dark, p)
 	elapsed := a.agentVoiceElapsed(blk.ID, c.Now())
 	levels := a.agentVoiceLevels(blk.ID)
 
 	ui.Box(c.Key("voice-dot-"+blk.ID)).Size(8, 8).Center().Shrink(0).Children(func() {
-		renderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
+		kit.RenderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
 	})
 
 	ui.Text(c, agentFormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
@@ -669,7 +670,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 			}
 			by := float32(math.Round(float64(midY - bh*0.5)))
 			if !disableMotion && amp > 0.45 {
-				drawHD2DGlow(pt, bx+barW*0.5, midY, max(float32(8), bh*0.72), primary.Mix(p.Danger, 0.55), mapBoolFloat(dark, 0.28, 0.16))
+				kit.DrawHD2DGlow(pt, bx+barW*0.5, midY, max(float32(8), bh*0.72), primary.Mix(p.Danger, 0.55), mapBoolFloat(dark, 0.28, 0.16))
 			}
 			col := p.Danger.Mix(primary, 0.32).Alpha(0.84)
 			pt.Fill(ui.Rect{X: bx, Y: by, W: barW, H: bh}, col, 0)
@@ -684,7 +685,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	recBtnH := float32(26)
 	recBtnR := float32(7)
 	recPadX := float32(10)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		if barHeight <= 0 {
 			barHeight = 40
 		}
@@ -699,10 +700,10 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		Label(tx.AgentVoiceCancel()).Tooltip(tx.AgentVoiceCancel())
 	if cancelBtn.Pressed() {
 		cancelBtn.Background(p.Pressed)
-	} else if touchHover(c, cancelBtn) {
+	} else if kit.TouchHover(c, cancelBtn) {
 		cancelBtn.Background(surf.RowHover)
 	}
-	applyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
+	kit.ApplyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
 	cancelBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 	})
@@ -716,10 +717,10 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		Background(p.Accent).Label(tx.AgentVoiceDone()).Tooltip(tx.AgentVoiceDone())
 	if doneBtn.Pressed() {
 		doneBtn.Background(p.Accent.Alpha(0.85))
-	} else if touchHover(c, doneBtn) {
+	} else if kit.TouchHover(c, doneBtn) {
 		doneBtn.Background(p.Accent.Alpha(0.92))
 	}
-	applyTouchPressScale(c, doneBtn, 0.95, disableMotion)
+	kit.ApplyTouchPressScale(c, doneBtn, 0.95, disableMotion)
 	doneBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 	})

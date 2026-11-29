@@ -9,6 +9,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 // historyImportResultTTL keeps a finished import's result visible long enough
@@ -59,10 +60,10 @@ func isSupportedHistoryImportAgent(agentID string) bool {
 	return false
 }
 
-func historyImportAgentOptions(tx locales.Messages) []selectOption {
-	opts := make([]selectOption, 0, len(historyImportAgents))
+func historyImportAgentOptions(tx locales.Messages) []kit.SelectOption {
+	opts := make([]kit.SelectOption, 0, len(historyImportAgents))
 	for _, agent := range historyImportAgents {
-		opts = append(opts, selectOption{Value: agent.id, Label: agent.label(tx)})
+		opts = append(opts, kit.SelectOption{Value: agent.id, Label: agent.label(tx)})
 	}
 	return opts
 }
@@ -88,7 +89,7 @@ func (a *app) historyImportStateFor(serverID string) *historyImportState {
 }
 
 // historyImportSection renders the import panel on the Sessions -> Import History subpage.
-func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	st := a.historyImportStateFor(target)
@@ -105,7 +106,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 	ready := a.historyImportReady(st.projectID)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
-			sel := settingsSelect(c, &st.agent, historyImportAgentOptions(tx))
+			sel := kit.SettingsSelect(c, &st.agent, historyImportAgentOptions(tx))
 			sel.Disabled(st.pending)
 			sel.OnChange(func() { a.historyImportSelectionChangedFor(target) })
 		})
@@ -116,7 +117,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 				settingsUnavailable(c, tx.HistoryImportNoProject())
 				return
 			}
-			sel := settingsSelect(c, &st.projectID, projectOptions)
+			sel := kit.SettingsSelect(c, &st.projectID, projectOptions)
 			sel.Disabled(st.pending)
 			sel.OnChange(func() { a.historyImportSelectionChangedFor(target) })
 		})
@@ -158,11 +159,11 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 	if len(st.candidates) > 0 {
 		ui.Row(c.Key("history-import-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).
 			Margin(0, 0, 10, 0).Children(func() {
-			searchIcon.standardView(c, p.Muted).Shrink(0)
-			settingsTextField(c, "history-import-search", &st.query,
+			kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
+			kit.SettingsTextField(c, "history-import-search", &st.query,
 				tx.HistoryImportSearchLabel(), tx.HistoryImportSearchPlaceholder(), 0).Grow(1)
 			if st.query != "" {
-				clear := settingsIconButton(c, "history-import-search-clear", p, tx.HistoryImportClearSearch(), closeIcon)
+				clear := kit.SettingsIconButton(c, "history-import-search-clear", p, tx.HistoryImportClearSearch(), kit.CloseIcon)
 				clear.OnClick(func() {
 					st.query = ""
 					st.selected = map[string]bool{}
@@ -197,7 +198,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color, fi
 }
 
 type historyImportActionsArgs struct {
-	p           uiPalette
+	p           kit.Palette
 	tx          locales.Messages
 	target      string
 	st          *historyImportState
@@ -237,13 +238,13 @@ func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsAr
 		}
 		ui.Box(c).Grow(1)
 		if len(selectedIDs) > 0 && !st.pending {
-			settingsButton(c, "history-import-clear-selection", p, tx.HistoryImportClearSelection()).
+			kit.SettingsButton(c, "history-import-clear-selection", p, tx.HistoryImportClearSelection()).
 				OnClick(func() {
 					st.selected = map[string]bool{}
 					a.invalidateAllWindows()
 				})
 		}
-		refBtn := settingsIconButton(c, "history-import-refresh", p, tx.HistoryImportRefresh(), refreshIcon).
+		refBtn := kit.SettingsIconButton(c, "history-import-refresh", p, tx.HistoryImportRefresh(), kit.RefreshIcon).
 			Tooltip(tx.HistoryImportRefresh())
 		if st.loading || st.pending {
 			refBtn.Disabled(true).Opacity(0.5)
@@ -256,7 +257,7 @@ func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsAr
 		} else if len(selectedIDs) > 0 {
 			label = tx.HistoryImportActionSelected(len(selectedIDs))
 		}
-		btn := settingsPrimaryButton(c, "history-import-run", p, label)
+		btn := kit.SettingsPrimaryButton(c, "history-import-run", p, label)
 		if st.pending || st.loading || !ready || len(selectedIDs) == 0 {
 			btn.Disabled(true).Opacity(0.5)
 			return
@@ -267,7 +268,7 @@ func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsAr
 
 func (a *app) historyImportCandidateList(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	card ui.Color,
 	tx locales.Messages,
 	st *historyImportState,
@@ -276,7 +277,7 @@ func (a *app) historyImportCandidateList(
 	switch {
 	case st.loading && len(st.candidates) == 0:
 		settingsCard(c, card, func() {
-			ui.Row(c.Key("history-import-loading")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
+			ui.Row(c.Key("history-import-loading")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.HistoryImportLoading()).FontSize(13).TextColor(p.Muted)
 			})
@@ -284,18 +285,18 @@ func (a *app) historyImportCandidateList(
 		return
 	case st.loadErr != "":
 		settingsCard(c, card, func() {
-			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
+			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.loadErr))).
 					FontSize(12.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
-				settingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
+				kit.SettingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
 					OnClick(func() { a.historyImportLoadFor(a.effectiveSettingsTarget()) })
 			})
 		})
 		return
 	case len(st.candidates) == 0:
 		settingsCard(c, card, func() {
-			ui.Row(c.Key("history-import-empty")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
+			ui.Row(c.Key("history-import-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, tx.HistoryImportEmptyTitle()).FontSize(13).TextColor(p.Text)
@@ -307,7 +308,7 @@ func (a *app) historyImportCandidateList(
 		return
 	case len(filtered) == 0:
 		settingsCard(c, card, func() {
-			ui.Row(c.Key("history-import-no-matches")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
+			ui.Row(c.Key("history-import-no-matches")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, tx.HistoryImportNoMatchesTitle()).FontSize(13).TextColor(p.Text)
@@ -360,7 +361,7 @@ func (a *app) historyImportCandidateList(
 
 func (a *app) historyImportCandidateRow(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	st *historyImportState,
 	cand agentproto.ExternalThreadCandidate,
@@ -400,7 +401,7 @@ func (a *app) historyImportCandidateRow(
 
 		body := ui.ButtonBase(c.Key("history-import-toggle-"+cand.ThreadID)).Label(title).
 			Grow(1).MinWidth(0).Radius(6).Padding(2, 4)
-		if !st.pending && touchHover(c, body) {
+		if !st.pending && kit.TouchHover(c, body) {
 			body.Background(t.Text.Alpha(.035))
 		}
 		if st.pending {
@@ -480,15 +481,15 @@ func historyImportImportable(proj agentproto.Project) bool {
 	return !proj.IsCreation() && proj.ArchivedAt == nil
 }
 
-func (a *app) historyImportProjectOptions(tx locales.Messages) []selectOption {
+func (a *app) historyImportProjectOptions(tx locales.Messages) []kit.SelectOption {
 	target := a.effectiveSettingsTarget()
 	projects := a.projectsOnServer(target)
-	opts := make([]selectOption, 0, len(projects))
+	opts := make([]kit.SelectOption, 0, len(projects))
 	for _, proj := range projects {
 		if !historyImportImportable(proj) {
 			continue
 		}
-		opts = append(opts, selectOption{Value: proj.ID, Label: a.projectDisplayName(tx, proj)})
+		opts = append(opts, kit.SelectOption{Value: proj.ID, Label: a.projectDisplayName(tx, proj)})
 	}
 	return opts
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -28,7 +29,7 @@ func (a *app) renderAgentSideChatHeader(c *ui.Context, args agentCompanionHeader
 		badge := ui.Box(c.Key("sidechat-badge-"+blk.ID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		if !disableMotion {
-			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: motionEaseOut})
+			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		badge.Children(func() {
 			label := tx.AgentSideChatFleeting()
@@ -61,7 +62,7 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 	narrow := leafW > 0 && leafW < 360
 	disableMotion := a.agentMotionDisabled(c)
 	btnSize := float32(24)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		btnSize = 38
 	}
 	actionGap := float32(4)
@@ -75,12 +76,12 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 				Label(parentTitle).Tooltip(tx.AgentSideChatParentHint() + " · " + parentTitle)
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
-			} else if touchHover(c, parentBtn) {
+			} else if kit.TouchHover(c, parentBtn) {
 				parentBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, parentBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, parentBtn, 0.92, disableMotion)
 			parentBtn.Children(func() {
-				externalOpenIcon.actionView(c, headerActionTone)
+				kit.ExternalOpenIcon.ActionView(c, headerActionTone)
 			})
 			parentBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -98,17 +99,17 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 			if !promoteDisabled {
 				if promote.Pressed() {
 					promote.Background(p.Pressed)
-				} else if touchHover(c, promote) {
+				} else if kit.TouchHover(c, promote) {
 					promote.Background(p.Hover)
 				}
-				applyTouchPressScale(c, promote, 0.92, disableMotion)
+				kit.ApplyTouchPressScale(c, promote, 0.92, disableMotion)
 			}
 			promote.Children(func() {
 				color := headerActionTone
 				if promoteDisabled {
 					color = tones.Tertiary.Alpha(0.55)
 				}
-				agentForkIcon.actionView(c, color)
+				agentForkIcon.ActionView(c, color)
 			})
 			promote.OnClick(func() {
 				if promoteDisabled {
@@ -143,17 +144,17 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 		if bringBackReason == "" {
 			if bringBack.Pressed() {
 				bringBack.Background(p.Pressed)
-			} else if touchHover(c, bringBack) {
+			} else if kit.TouchHover(c, bringBack) {
 				bringBack.Background(p.Hover)
 			}
-			applyTouchPressScale(c, bringBack, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, bringBack, 0.92, disableMotion)
 		}
 		bringBack.Children(func() {
 			color := headerActionTone
 			if bringBackReason != "" {
 				color = tones.Tertiary.Alpha(0.55)
 			}
-			addIcon.actionView(c, color)
+			kit.AddIcon.ActionView(c, color)
 		})
 		bringBack.OnClick(func() {
 			if bringBackReason != "" {
@@ -168,16 +169,16 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 			Label(tx.AgentSideChatDelete()).Tooltip(tx.AgentSideChatDelete())
 		if del.Pressed() {
 			del.Background(p.Danger.Alpha(0.16))
-		} else if touchHover(c, del) {
+		} else if kit.TouchHover(c, del) {
 			del.Background(p.Danger.Alpha(0.10))
 		}
-		applyTouchPressScale(c, del, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, del, 0.92, disableMotion)
 		del.Children(func() {
 			delTone := headerActionTone
-			if touchHover(c, del) || del.Pressed() {
+			if kit.TouchHover(c, del) || del.Pressed() {
 				delTone = p.Danger
 			}
-			agentTrashIcon.actionView(c, delTone)
+			agentTrashIcon.ActionView(c, delTone)
 		})
 		del.OnClick(func() {
 			a.touchHapticWarning(c)
@@ -200,13 +201,13 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 		})
 
 		if showUnzoom {
-			leafAction(c, p, headerActionTone, "zoom-"+blk.ID, unzoomIcon, tx.LayoutUnzoom(), func() {
+			leafAction(c, p, headerActionTone, "zoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
 				wl.toggleZoom(blk.ID)
 			})
 		}
 
 		if showClose {
-			leafAction(c, p, headerActionTone, "sidechat-close-"+blk.ID, closeIcon, tx.MenuClosePane(), func() {
+			leafAction(c, p, headerActionTone, "sidechat-close-"+blk.ID, kit.CloseIcon, tx.MenuClosePane(), func() {
 				if a.closeSideChatPaneBlock(blk) {
 					a.recordWorkspaceNav()
 				}
@@ -218,7 +219,7 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 // renderCodexSideChatContextBanner shows T3's "Context from <parent>" system
 // line centered at the top of a side chat's timeline and navigates back to the
 // parent on click.
-func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
+func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
@@ -233,11 +234,11 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 	row := ui.Row(c.Key("sidechat-context-from-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
-		agentSideChatIcon.standardView(c, tones.Tertiary).Shrink(0)
+		agentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		ui.Text(c, tx.AgentSideChatContextFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			btnH := float32(22)
-			if usesTouchControls(c) {
+			if kit.UsesTouchControls(c) {
 				btnH = 34
 			}
 			parentBtn := ui.ButtonBase(c.Key("sidechat-context-open-"+blk.ID)).
@@ -245,10 +246,10 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 				Label(parentTitle).Tooltip(tx.AgentSideChatParentHint())
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
-			} else if touchHover(c, parentBtn) {
+			} else if kit.TouchHover(c, parentBtn) {
 				parentBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, parentBtn, 0.96, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, parentBtn, 0.96, a.agentMotionDisabled(c))
 			parentBtn.Children(func() {
 				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
@@ -265,7 +266,7 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 
 // renderCodexSideChatWaitingBanner surfaces side chats waiting on approvals or
 // questions at the end of the parent timeline, matching T3's childInputNowItem.
-func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
+func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p kit.Palette, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if sess.IsSideChat() || a.agentSideChatPendingRequestKind(sess) != "" {
 		return
 	}
@@ -308,13 +309,13 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 		AlignItems(ui.Center).Radius(10).
 		Background(p.InfoContainer.Alpha(0.72)).Border(0.5, p.Info.Alpha(0.30))
 	bar.Children(func() {
-		infoIcon.standardView(c, p.Info).Shrink(0)
+		kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, titleText).FontSize(12).FontWeight(500).
 				TextColor(p.InfoOnContainer).SingleLine().Ellipsis("…")
 			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
 				linkH := float32(20)
-				if usesTouchControls(c) {
+				if kit.UsesTouchControls(c) {
 					linkH = 32
 				}
 				for _, chat := range waiting {
@@ -324,10 +325,10 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 						AlignItems(ui.Center).Label(title).Tooltip(title)
 					if link.Pressed() {
 						link.Background(p.Pressed)
-					} else if touchHover(c, link) {
+					} else if kit.TouchHover(c, link) {
 						link.Background(p.Hover)
 					}
-					applyTouchPressScale(c, link, 0.96, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, link, 0.96, a.agentMotionDisabled(c))
 					link.Children(func() {
 						ui.Text(c, title).FontSize(11.5).TextColor(p.InfoOnContainer).SingleLine().Ellipsis("…")
 					})
@@ -339,7 +340,7 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 			})
 		})
 		openBtnH := float32(24)
-		if usesTouchControls(c) {
+		if kit.UsesTouchControls(c) {
 			openBtnH = 36
 		}
 		openBtn := ui.ButtonBase(c.Key("sidechat-waiting-open-"+blk.ID)).
@@ -347,10 +348,10 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 			Label(actionLabel)
 		if openBtn.Pressed() {
 			openBtn.Background(p.Pressed)
-		} else if touchHover(c, openBtn) {
+		} else if kit.TouchHover(c, openBtn) {
 			openBtn.Background(p.Hover)
 		}
-		applyTouchPressScale(c, openBtn, 0.95, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, openBtn, 0.95, a.agentMotionDisabled(c))
 		openBtn.Children(func() {
 			ui.Text(c, actionLabel).FontSize(11.5).FontWeight(500).TextColor(p.InfoOnContainer).SingleLine()
 		})
@@ -364,7 +365,7 @@ func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx lo
 
 // codexSideChatDeleteOverlay confirms permanent side-chat deletion before
 // clearing its history, matching T3's confirmThreadDelete guard.
-func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
+func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	state := &a.agent.mediaModals.sideChatDeleteConfirm
 	if !state.open {
 		return
@@ -405,9 +406,9 @@ func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette
 			ui.Text(c, tx.AgentSideChatDeleteConfirmTitle(state.title)).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 			ui.Text(c, tx.AgentSideChatDeleteConfirmBody()).FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				settingsButton(c, "sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).
+				kit.SettingsButton(c, "sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).
 					MinHeight(btnH).OnClick(closeDialog)
-				settingsDangerButton(c, "sidechat-delete-confirm-btn", p, tx.AgentSideChatDeleteConfirmAction()).
+				kit.SettingsDangerButton(c, "sidechat-delete-confirm-btn", p, tx.AgentSideChatDeleteConfirmAction()).
 					MinHeight(btnH).OnClick(confirmDialog)
 			})
 		})
@@ -416,7 +417,7 @@ func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette
 
 // renderCodexMergeBackNotice tells the parent that a side chat's delta rides
 // its next message.
-func (a *app) renderAgentMergeBackNotice(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
+func (a *app) renderAgentMergeBackNotice(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if sess.SideChat == nil || !sess.SideChat.MergeBackPending {
 		return
 	}

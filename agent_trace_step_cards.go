@@ -12,10 +12,11 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func renderSessionActionPopoverFrame(
-	c *ui.Context, t *ui.Theme, surf agentSurfaceSpec, panel ui.Element,
+	c *ui.Context, t *ui.Theme, surf kit.AgentSurfaceSpec, panel ui.Element,
 	width float32, title string, anchor ui.Element,
 ) {
 	shadowCol := ui.RGBA(0, 0, 0, 0.16)
@@ -42,12 +43,12 @@ func (a *app) renderAgentReviewPopover(
 	c *ui.Context, args agentComposerDeckArgs, anchor ui.Element,
 ) {
 	t, p, tx, pv, sess := args.t, args.p, args.tx, args.pv, args.sess
-	if pv == nil || (!pv.reqDeck.reviewPopoverOpen && !isPhoneWorkspace(c)) {
+	if pv == nil || (!pv.reqDeck.reviewPopoverOpen && !kit.IsPhoneWorkspace(c)) {
 		return
 	}
 	surf := a.agentSurfaces(t, p)
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "review-sheet-" + sess.ID, open: &pv.reqDeck.reviewPopoverOpen, title: tx.AgentReviewTitle(),
-		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "review-sheet-" + sess.ID, Open: &pv.reqDeck.reviewPopoverOpen, Title: tx.AgentReviewTitle(),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			pv.reqDeck.reviewPopoverOpen = false
 		})
@@ -55,7 +56,7 @@ func (a *app) renderAgentReviewPopover(
 			renderSessionActionPopoverFrame(c, t, surf, panel, 360, tx.AgentReviewTitle(), anchor)
 		}
 		ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			agentReviewIcon.standardView(c, p.Accent).Shrink(0)
+			agentReviewIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 		})
 		a.renderAgentReviewTargetChips(c, surf, args, sheet)
@@ -63,7 +64,7 @@ func (a *app) renderAgentReviewPopover(
 	})
 }
 
-func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf agentSurfaceSpec, args agentComposerDeckArgs, sheet bool) {
+func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentSurfaceSpec, args agentComposerDeckArgs, sheet bool) {
 	p, tones, tx, pv := args.p, args.tones, args.tx, args.pv
 	disableMotion := a.agentMotionDisabled(c)
 	targets := []struct {
@@ -91,12 +92,12 @@ func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf agentSurfaceSpec,
 				btn.Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38))
 			} else if btn.Pressed() {
 				btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
-			} else if touchHover(c, btn) {
+			} else if kit.TouchHover(c, btn) {
 				btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
 			} else {
 				btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 			}
-			applyTouchPressScale(c, btn, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 			fg := tones.Secondary
 			if selected {
 				fg = p.Accent
@@ -113,7 +114,7 @@ func (a *app) renderAgentReviewTargetChips(c *ui.Context, surf agentSurfaceSpec,
 	})
 }
 
-func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args agentComposerDeckArgs) {
+func (a *app) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceSpec, args agentComposerDeckArgs) {
 	t, p, tones, m, tx, pv, sess := args.t, args.p, args.tones, args.m, args.tx, args.pv, args.sess
 	disableMotion := a.agentMotionDisabled(c)
 	reviewKey := agentPendingOpKey(agentPendingReview, sess.ID)
@@ -178,7 +179,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 		fieldPtr, ph, keyID = &pv.reqDeck.reviewInstructions, tx.AgentReviewPromptPlaceholder(), "review-custom-in"
 	}
 	if fieldPtr != nil {
-		inBox := applyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
+		inBox := kit.ApplyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
 			AlignItems(ui.Center).MinWidth(0))
 		agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 		inBox.Children(func() {
@@ -211,7 +212,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 	if pv.reqDeck.reviewError != "" && !reviewPending {
 		ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
-			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Text(c, pathfmt.ShortenHomeInText(pv.reqDeck.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
@@ -240,7 +241,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 		})
 		startBtn.Children(func() {
 			if reviewPending {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 				ui.Text(c, startLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				return
 			}
@@ -250,7 +251,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 }
 
 func (a *app) renderAgentSessionNoticesBar(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, surf kit.AgentSurfaceSpec, tx locales.Messages,
 	sv *agentSessionView, sess agentproto.Session,
 ) {
 	if sv == nil {
@@ -266,7 +267,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				AlignItems(ui.Center).MinWidth(0).
 				Background(p.InfoContainer.Alpha(0.75)).Border(0.5, p.Info.Alpha(0.28))
 			bar.Children(func() {
-				infoIcon.standardView(c, p.Info).Shrink(0)
+				kit.InfoIcon.StandardView(c, p.Info).Shrink(0)
 				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
 					TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
 				dismissSz := float32(20)
@@ -277,12 +278,12 @@ func (a *app) renderAgentSessionNoticesBar(
 					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
 				if cls.Pressed() {
 					cls.Background(p.Pressed)
-				} else if touchHover(c, cls) {
+				} else if kit.TouchHover(c, cls) {
 					cls.Background(p.Hover)
 				}
-				applyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
 				cls.Children(func() {
-					closeIcon.standardView(c, p.InfoOnContainer)
+					kit.CloseIcon.StandardView(c, p.InfoOnContainer)
 				})
 				cls.OnClick(func() {
 					a.touchHapticLight(c)
@@ -301,7 +302,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				AlignItems(ui.Center).MinWidth(0).
 				Background(p.WarningContainer.Alpha(0.72)).Border(0.5, p.Warning.Alpha(0.30))
 			bar.Children(func() {
-				statusErrorIcon.standardView(c, p.Warning).Shrink(0)
+				kit.StatusErrorIcon.StandardView(c, p.Warning).Shrink(0)
 				ui.Text(c, msg).FontSize(12).FontWeight(500).
 					TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
 				dismissSz := float32(20)
@@ -312,12 +313,12 @@ func (a *app) renderAgentSessionNoticesBar(
 					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
 				if cls.Pressed() {
 					cls.Background(p.Pressed)
-				} else if touchHover(c, cls) {
+				} else if kit.TouchHover(c, cls) {
 					cls.Background(p.Hover)
 				}
-				applyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
 				cls.Children(func() {
-					closeIcon.standardView(c, p.WarningOnContainer)
+					kit.CloseIcon.StandardView(c, p.WarningOnContainer)
 				})
 				cls.OnClick(func() {
 					a.touchHapticLight(c)
@@ -356,7 +357,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 	ui.Column(c.Key("req-dyntool-body-"+req.ID)).FillWidth().Padding(8, 14, 10, 14).Gap(8).Children(func() {
 		if strings.TrimSpace(req.ToolName) != "" {
 			ui.Row(c.Key("req-dyntool-meta-" + req.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				agentMcpIcon.standardView(c, p.Accent).Shrink(0)
+				agentMcpIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
@@ -599,7 +600,7 @@ func agentTraceStepPreviewTarget(projectRoot string, item *agentRenderItem) (fil
 }
 
 type agentTraceCardRenderCtx struct {
-	palette     uiPalette
+	palette     kit.Palette
 	tones       agentTones
 	cardPalette agentCardPalette
 	tx          locales.Messages
@@ -685,7 +686,7 @@ func (a *app) prepareAgentTraceStepCard(
 						btn.Background(p.Hover)
 					}
 					btn.Children(func() {
-						agentVisionIcon.standardView(c, tones.Secondary).Shrink(0)
+						agentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, rel).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 					btn.OnClick(func() {

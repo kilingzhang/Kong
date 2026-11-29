@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 type testMockTransport struct {
@@ -462,7 +463,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("missing circular Send button")
 	}
 	// Verify press with ReduceMotion / Animation Style Off skips Scale gently and submits.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	tt.ClickAt(sendBtn.Bounds.X+sendBtn.Bounds.W/2, sendBtn.Bounds.Y+sendBtn.Bounds.H/2)
 
@@ -645,7 +646,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.FastMode = true
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{

@@ -6,13 +6,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 // renderCodexForkContextBanner shows a "Forked from <source>" system line at
 // the top of a forked session's timeline. The source title is clickable and
 // takes the user back to the session this one was forked from.
-func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
+func (a *app) renderAgentForkContextBanner(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	sourceID := strings.TrimSpace(sess.Lineage.ForkedFromID)
 	if sourceID == "" {
 		return
@@ -27,7 +28,7 @@ func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones age
 	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
 		ui.Row(c.Key(key + "-center")).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-			agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
+			agentForkIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, tx.AgentForkedFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			if !hasSource {
 				ui.Text(c, tx.AgentForkedFromMissing()).FontSize(11.5).TextColor(tones.Tertiary).

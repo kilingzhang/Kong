@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
-func (a *app) notificationOverlay(c *ui.Context, p uiPalette) {
+func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	a.subsystems.notices.mu.Lock()
 	var ev ActivityEvent
@@ -256,7 +257,7 @@ func (a *app) startPillDemoWorkflow() {
 	})
 }
 
-func (a *app) generalNotificationsMainSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) generalNotificationsMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	n := &a.prefs.Notifications
 	commitNotif := a.notificationPreferencesChanged
@@ -273,16 +274,16 @@ func (a *app) generalNotificationsMainSection(c *ui.Context, p uiPalette, card u
 		settingsRow(c, p, tx.NotifShowSystem(), systemDetail, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if runtime.GOOS == "darwin" && notificationPermissionMissing(a.subsystems.notices.permission) {
-					settingsButton(c, "notif-permission", p, notificationPermissionActionLabel(tx, a.subsystems.notices.permission)).
+					kit.SettingsButton(c, "notif-permission", p, notificationPermissionActionLabel(tx, a.subsystems.notices.permission)).
 						OnClick(func() { a.runNotificationPermissionAction(c) })
 				}
-				settingsSwitch(c.Key("notif-system"), &n.System).Label(tx.NotifShowSystem()).OnChange(commitNotif)
+				kit.SettingsSwitch(c.Key("notif-system"), &n.System).Label(tx.NotifShowSystem()).OnChange(commitNotif)
 			})
 		})
 		if runtime.GOOS == "darwin" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.NotifPlaySounds(), "", func() {
-				settingsSwitch(c.Key("notif-sounds"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
+				kit.SettingsSwitch(c.Key("notif-sounds"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
 			})
 		}
 		settingsRule(c, p)
@@ -299,7 +300,7 @@ func (a *app) generalNotificationsMainSection(c *ui.Context, p uiPalette, card u
 	}
 }
 
-func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Color, statusName string) {
+func (a *app) notificationStatusSubpage(c *ui.Context, p kit.Palette, card ui.Color, statusName string) {
 	tx := a.tx(c)
 	n := &a.prefs.Notifications
 	status := n.status(statusName)
@@ -309,7 +310,7 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 	commitNotif := a.notificationPreferencesChanged
 	toggle := func(key, title, detail string, value *bool, disabled bool) {
 		settingsRow(c, p, title, detail, func() {
-			settingsSwitch(c.Key(key), value).Label(title).Disabled(disabled).OnChange(commitNotif)
+			kit.SettingsSwitch(c.Key(key), value).Label(title).Disabled(disabled).OnChange(commitNotif)
 		})
 	}
 	detail := notifStatusDesc(tx, statusName)
@@ -350,7 +351,7 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 				soundDetail = tx.NotifSoundNeedsMaster()
 			}
 			settingsRow(c, p, tx.NotifPlaySound(), soundDetail, func() {
-				settingsSwitch(c.Key("status-sound"), &status.Sound).
+				kit.SettingsSwitch(c.Key("status-sound"), &status.Sound).
 					Label(tx.NotifPlaySound()).
 					Disabled(!status.Enabled || !n.Sounds).
 					OnChange(func() {
@@ -364,7 +365,7 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 			soundControlsEnabled := n.soundEnabled(status)
 			settingsRow(c, p, tx.NotifSound(), tx.NotifSoundDesc(), func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					settingsSelect(c.Key("notif-sound-select"), &status.SoundName, notificationSoundOptions(tx)).
+					kit.SettingsSelect(c.Key("notif-sound-select"), &status.SoundName, notificationSoundOptions(tx)).
 						Label(tx.NotifSound()).
 						MinWidth(130).
 						Disabled(!soundControlsEnabled).
@@ -372,7 +373,7 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 							commitNotif()
 							a.previewNotificationSoundWith(c, n, status.SoundName)
 						})
-					settingsIconButton(c, "preview-sound", p, tx.NotifSoundPlay(), playIcon).
+					kit.SettingsIconButton(c, "preview-sound", p, tx.NotifSoundPlay(), kit.PlayIcon).
 						Tooltip(tx.NotifSoundPlay()).
 						Disabled(!soundControlsEnabled).
 						OnClick(func() { a.previewNotificationSoundWith(c, n, status.SoundName) })
@@ -382,10 +383,10 @@ func (a *app) notificationStatusSubpage(c *ui.Context, p uiPalette, card ui.Colo
 	}
 }
 
-func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) generalNotificationsSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, segmentColor, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, segmentColor, _ := kit.SettingsSurfacesFor(t)
 	n := &a.prefs.Notifications
 	commitNotif := a.notificationPreferencesChanged
 
@@ -399,7 +400,7 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 		}
 		settingsRow(c, p, tx.NotifPosition(), positionDetail, func() {
 			gridW, gridH, cellW, cellH, cellR := float32(118), float32(74), float32(31), float32(18), float32(4)
-			if usesTouchControls(c) {
+			if kit.UsesTouchControls(c) {
 				gridW, gridH, cellW, cellH, cellR = 160, 88, 44, 32, 6
 			}
 			ui.Column(c).Width(gridW).Height(gridH).Padding(6).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.14)).Justify(ui.SpaceBetween).Children(func() {
@@ -411,17 +412,17 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 							b := ui.ButtonBase(c.Key("notif-pos-" + string(rune('0'+i)))).Label(label).Width(cellW).Height(cellH).Radius(cellR).Center().Disabled(!n.Tabs)
 							if i == n.Position {
 								b.Background(p.Accent).Border(1, p.Accent)
-								b.Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+								b.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 							} else {
 								cellBg := segmentColor
 								if b.Pressed() {
 									cellBg = cellBg.Mix(t.Text, .14)
-								} else if touchHover(c, b) {
+								} else if kit.TouchHover(c, b) {
 									cellBg = cellBg.Mix(t.Text, .08)
 								}
 								b.Background(cellBg).Border(1, t.Text.Alpha(.12))
 							}
-							applyTouchPressScale(c, b, 0.92, a.agentMotionDisabled(c))
+							kit.ApplyTouchPressScale(c, b, 0.92, a.agentMotionDisabled(c))
 							b.OnClick(func() {
 								a.touchHapticSelection(c)
 								n.Position = i
@@ -444,16 +445,16 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.NotifShowInTabs(), "", func() {
-			settingsSwitch(c.Key("notif-tabs"), &n.Tabs).Label(tx.NotifShowInTabs()).OnChange(commitNotif)
+			kit.SettingsSwitch(c.Key("notif-tabs"), &n.Tabs).Label(tx.NotifShowInTabs()).OnChange(commitNotif)
 		})
 		if runtime.GOOS == "darwin" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.NotifBadgeDock(), "", func() {
-				settingsSwitch(c.Key("notif-dock"), &n.Dock).Label(tx.NotifBadgeDock()).OnChange(commitNotif)
+				kit.SettingsSwitch(c.Key("notif-dock"), &n.Dock).Label(tx.NotifBadgeDock()).OnChange(commitNotif)
 			})
 			settingsRule(c, p)
 			settingsRow(c, p, tx.NotifSystemPermission(), notifPermissionText(tx, a.subsystems.notices.permission, a.subsystems.notices.permissionErr), func() {
-				settingsButton(c, "notif-permission-sub", p, notificationPermissionActionLabel(tx, a.subsystems.notices.permission)).
+				kit.SettingsButton(c, "notif-permission-sub", p, notificationPermissionActionLabel(tx, a.subsystems.notices.permission)).
 					OnClick(func() { a.runNotificationPermissionAction(c) })
 			})
 		}
@@ -464,7 +465,7 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 		settingsHeading(c, p, tx.NotifSound())
 		settingsCard(c, card, func() {
 			settingsRow(c, p, tx.NotifPlaySounds(), "", func() {
-				settingsSwitch(c.Key("notif-sounds-sub"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
+				kit.SettingsSwitch(c.Key("notif-sounds-sub"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
 			})
 			settingsRule(c, p)
 			volume := max(0.0, min(1.0, n.Volume))
@@ -475,14 +476,14 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 			}
 			settingsRow(c, p, tx.NotifSoundVolume(), volumeDetail, func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-					speakerQuietIcon.standardView(c, speakerColor)
+					kit.SpeakerQuietIcon.StandardView(c, speakerColor)
 					ui.Slider(c.Key("notif-volume"), &n.Volume, 0, 1).
 						Width(160).
 						Label(tx.NotifSoundVolume()).
 						Disabled(!n.Sounds).
 						OnChange(commitNotif)
-					speakerLoudIcon.standardView(c, speakerColor)
-					settingsIconButton(c, "preview-volume-sound", p, tx.NotifSoundVolumePlay(), playIcon).
+					kit.SpeakerLoudIcon.StandardView(c, speakerColor)
+					kit.SettingsIconButton(c, "preview-volume-sound", p, tx.NotifSoundVolumePlay(), kit.PlayIcon).
 						Tooltip(tx.NotifSoundVolumePlay()).
 						Disabled(!n.Sounds).
 						OnClick(func() { a.previewNotificationSoundWith(c, n, "Attention") })
@@ -524,7 +525,7 @@ func (a *app) generalNotificationsSubpage(c *ui.Context, p uiPalette, card ui.Co
 	}
 }
 
-func (a *app) generalNotificationsAdvancedSectionWithFirst(c *ui.Context, p uiPalette, card ui.Color, first bool) {
+func (a *app) generalNotificationsAdvancedSectionWithFirst(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	tx := a.tx(c)
 	prefs := &a.prefs
 	n := &prefs.Notifications
@@ -559,7 +560,7 @@ func (a *app) generalNotificationsAdvancedSectionWithFirst(c *ui.Context, p uiPa
 			terminalDetail = tx.NotifTerminalNeedsDone()
 		}
 		settingsRow(c, p, tx.NotifTerminal(), terminalDetail, func() {
-			settingsSwitch(c.Key("notif-terminal"), &n.Terminal).Label(tx.NotifTerminal()).Disabled(!n.Done.Enabled).OnChange(commitNotif)
+			kit.SettingsSwitch(c.Key("notif-terminal"), &n.Terminal).Label(tx.NotifTerminal()).Disabled(!n.Done.Enabled).OnChange(commitNotif)
 		})
 		settingsRule(c, p)
 		tsEnabled := n.TailscaleSignIn || n.TailscaleApproval || n.TailscaleFailures
@@ -569,7 +570,7 @@ func (a *app) generalNotificationsAdvancedSectionWithFirst(c *ui.Context, p uiPa
 			tsDetail = tx.NotifTailscaleUsesStatuses()
 		}
 		settingsRow(c, p, tx.NotifTailscaleAlerts(), tsDetail, func() {
-			settingsSwitchKeyed(c.Key("notif-ts-alerts"), &tsEnabled).
+			kit.SettingsSwitchKeyed(c.Key("notif-ts-alerts"), &tsEnabled).
 				Label(tx.NotifTailscaleAlerts()).
 				Disabled(tsDisabled).
 				OnChange(func() {

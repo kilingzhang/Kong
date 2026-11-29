@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
@@ -132,7 +133,7 @@ func agentUserBubbleMaxLines(fontSize, lineHeight float32) int {
 	return max(3, min(8, int((9*fontSize)/(fontSize*lineHeight))))
 }
 
-func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, item *agentRenderItem, expanded bool) {
+func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p kit.Palette, tx locales.Messages, sv *agentSessionView, item *agentRenderItem, expanded bool) {
 	itemKey := agentItemKey(item)
 	label := tx.AgentMessageShowMore()
 	if expanded {
@@ -146,13 +147,13 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 		Gap(4).AlignItems(ui.Center).Justify(ui.Start).Label(label)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
-	applyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
 	btn.Children(func() {
 		color := tones.Secondary
-		if touchHover(c, btn) || btn.Pressed() {
+		if kit.TouchHover(c, btn) || btn.Pressed() {
 			color = p.Text
 		}
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(color).SingleLine()
@@ -215,7 +216,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 	if showSendToQueue && !disableMotion && !c.Instant() && !local.steerAppearedAt.IsZero() {
 		raw := now.Sub(local.steerAppearedAt).Seconds() / 0.14
 		if raw >= 0 && raw < 1 {
-			u := pixelEaseOut(float32(raw))
+			u := kit.PixelEaseOut(float32(raw))
 			alpha = 0.72 + 0.28*u
 			scale = 0.94 + 0.06*u
 			c.AnimationFrame()
@@ -228,7 +229,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 		stopPressedScale = 0.96
 	}
 	if actionSize <= 0 {
-		actionSize = workspaceControlSize(c, 30)
+		actionSize = kit.WorkspaceControlSize(c, 30)
 	}
 	if a.useTouchUI(c) {
 		a.renderAgentTouchRunningActions(c, args, agentRunningClusterRenderState{
@@ -257,7 +258,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 			SendInset:      true,
 			SendLabel:      primaryLabel,
 			SendTooltip:    primaryTooltip + agentComposerSubmitHint(c),
-			SendIcon:       func(c *ui.Context, col ui.Color) { primaryIcon.standardView(c, col) },
+			SendIcon:       func(c *ui.Context, col ui.Color) { primaryIcon.StandardView(c, col) },
 
 			StopBackground: p.DangerContainer,
 			StopBorder:     p.Danger,
@@ -266,7 +267,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 			StopForeground: p.DangerOnContainer,
 			StopLabel:      tx.AgentStop(),
 			StopTooltip:    tx.AgentStop() + " (Esc)",
-			StopIcon:       func(c *ui.Context, col ui.Color) { agentStopIcon.standardView(c, col) },
+			StopIcon:       func(c *ui.Context, col ui.Color) { agentStopIcon.StandardView(c, col) },
 		},
 		SendScale:        scale,
 		SendPressedScale: sendPressedScale,
@@ -314,7 +315,7 @@ func (a *app) renderAgentTouchRunningActions(
 				stopCircle.Background(p.Danger.Alpha(0.18))
 			}
 			stopCircle.Children(func() {
-				agentStopIcon.standardView(c, p.DangerOnContainer)
+				agentStopIcon.StandardView(c, p.DangerOnContainer)
 			})
 		})
 		stopBtn.OnClick(func() {
@@ -336,13 +337,13 @@ func (a *app) renderAgentTouchRunningActions(
 				if st.sendPressedScale > 0 {
 					queueBtn.Scale(st.sendPressedScale, st.sendPressedScale)
 				}
-			} else if touchHover(c, queueBtn) {
+			} else if kit.TouchHover(c, queueBtn) {
 				queueBtn.Background(p.Accent.Alpha(0.92))
 			} else if st.scale != 1 {
 				queueBtn.Scale(st.scale, st.scale)
 			}
 			queueBtn.Children(func() {
-				primaryIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+				primaryIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
 				ui.Text(c, st.primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			queueBtn.OnClick(func() {

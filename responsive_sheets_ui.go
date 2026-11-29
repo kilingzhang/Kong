@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"math"
 	"time"
 )
@@ -11,7 +12,7 @@ func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW
 		return
 	}
 	touch := touches[0]
-	if touch.StartX < 0 || touch.StartX > compactSidebarEdge {
+	if touch.StartX < 0 || touch.StartX > kit.CompactSidebarEdge {
 		return
 	}
 	dx := touch.X - touch.StartX
@@ -21,10 +22,10 @@ func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW
 	case ui.TouchBegan:
 		a.compactNavA.compactTouchStartAt = c.Now()
 	case ui.TouchEnded:
-		vel := swipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
+		vel := kit.SwipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
 		a.compactNavA.compactTouchStartAt = time.Time{}
-		fastFlick := dx >= 28 && vel >= compactSwipeVelocityMin && dx > 1.5*absDY
-		if (dx >= compactSidebarTravel && dx > 1.5*absDY) || fastFlick {
+		fastFlick := dx >= 28 && vel >= kit.CompactSwipeVelocityMin && dx > 1.5*absDY
+		if (dx >= kit.CompactSidebarTravel && dx > 1.5*absDY) || fastFlick {
 			a.touchHapticLight(c)
 			a.compactNavA.phoneRootSkipAnim = false
 			a.returnToPhoneSessionList(c)
@@ -42,7 +43,7 @@ type phoneRootNavState struct {
 	primed     bool
 }
 
-func (a *app) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barHeight float32) ui.Element {
+func (a *app) renderPhoneSessionListPage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	page := ui.Column(c.Key("phone-session-list-page")).Absolute().Fill().Clip()
 	page.Children(func() {
 		a.sidebar(c, t, p, m, max(barHeight, 54))
@@ -201,7 +202,7 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 	})
 }
 
-func (a *app) renderPhonePaneBack(c *ui.Context, p uiPalette, win *WorkspaceWindow, primaryID, blockID string) {
+func (a *app) renderPhonePaneBack(c *ui.Context, p kit.Palette, win *WorkspaceWindow, primaryID, blockID string) {
 	tx := a.tx(c)
 	backSize := a.touchControlSize(c, 28)
 	backBtn := ui.ButtonBase(c.Key("phone-pane-back-"+blockID)).
@@ -211,12 +212,12 @@ func (a *app) renderPhonePaneBack(c *ui.Context, p uiPalette, win *WorkspaceWind
 	if backBtn.Pressed() {
 		backBtn.Background(p.Pressed)
 		backCol = p.Text
-	} else if touchHover(c, backBtn) {
+	} else if kit.TouchHover(c, backBtn) {
 		backBtn.Background(p.Hover)
 		backCol = p.Text
 	}
-	applyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
-	backBtn.Children(func() { navBackIcon.standardView(c, backCol) })
+	kit.ApplyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
+	backBtn.Children(func() { navBackIcon.StandardView(c, backCol) })
 	backBtn.OnClick(func() {
 		a.touchHapticLight(c)
 		win.FocusedBlockID = primaryID
@@ -231,7 +232,7 @@ func (a *app) renderPhonePaneBack(c *ui.Context, p uiPalette, win *WorkspaceWind
 	})
 }
 
-func (a *app) renderPhoneCompactChromeBack(c *ui.Context, p uiPalette) bool {
+func (a *app) renderPhoneCompactChromeBack(c *ui.Context, p kit.Palette) bool {
 	if !a.compactNavA.phoneWorkspace {
 		return false
 	}
@@ -272,7 +273,7 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 	top, right, bottom, left := c.SafeArea()
 	sheetMode := vp.IsCompactOrShort()
 	if sheetMode {
-		imeOpen := vp.KeyboardOpen || bottom >= keyboardIMEThreshold
+		imeOpen := vp.KeyboardOpen || bottom >= kit.KeyboardIMEThreshold
 		backdropBottom := float32(0)
 		if imeOpen {
 			backdropBottom = bottom
@@ -288,7 +289,7 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 		if !imeOpen {
 			extraBottom = bottom
 		}
-		applyAdaptiveDialogMotion(c, backdrop, panel, true, false)
+		kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, true, false)
 		return true, max(float32(140), maxH-128-extraBottom)
 	}
 	sidePad := float32(16)
@@ -303,7 +304,7 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 		targetW = min(maxDesktopW, availW)
 	}
 	panel.Width(targetW).MaxHeight(availH)
-	applyAdaptiveDialogMotion(c, backdrop, panel, false, false)
+	kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 	return false, max(float32(160), availH-136)
 }
 
@@ -325,7 +326,7 @@ func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts ada
 		vp = a.updateViewportProfile(c)
 	}
 	_, _, bottom, _ := c.SafeArea()
-	imeOpen := vp.KeyboardOpen || bottom >= keyboardIMEThreshold
+	imeOpen := vp.KeyboardOpen || bottom >= kit.KeyboardIMEThreshold
 	extraBottom := float32(0)
 	if !imeOpen && bottom > 0 {
 		extraBottom = bottom
@@ -333,262 +334,15 @@ func (a *app) styleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts ada
 	effectiveTop := max(float32(22), topPad)
 	panel.Radius(20, 20, 0, 0).
 		Padding(effectiveTop, horizPad, bottomPad+extraBottom, horizPad)
-	drawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderColor)
+	kit.DrawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderColor)
 }
 
-type adaptiveSheetDragKey struct{ key string }
-
-type adaptiveSheetDragState struct {
-	offset     ui.Point
-	expanded   bool
-	prevOpen   bool
-	shown      bool
-	opened     bool
-	lastPanelH float32
-}
-
-func phoneSheetActive(c *ui.Context, key string) bool {
-	if c == nil || !isPhoneWorkspace(c) || motionContextDisabled(c) {
-		return false
-	}
-	st := ui.Local(c.Root(), adaptiveSheetDragKey{key}, func() adaptiveSheetDragState {
-		return adaptiveSheetDragState{}
-	})
-	return st.shown
-}
-
-// phonePopoverOrSheet presents build as a viewport-clamped popover on larger
-// screens and as a true iOS-grade spring bottom sheet with velocity-preserving
-// drag-to-dismiss, detent expansion, and synchronized scrim fade on compact or
-// short screens.
-type phoneSheetOverlayFrame struct {
-	born     bool
-	closedY  float32
-	dragOpts ui.DraggableOptions
-}
-
-func phonePopoverOrSheet(c *ui.Context, anchor ui.Element, opts phonePopoverSheetOpts, build func(panel ui.Element, sheet bool)) {
-	key, open, onOpenSheet := opts.key, opts.open, opts.onOpenSheet
-	if !isPhoneWorkspace(c) {
-		winW, winH := c.Size()
-		top, right, bottom, left := c.SafeArea()
-		ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-			panel.MaxWidth(max(240, winW-left-right-24)).
-				MaxHeight(max(220, winH-top-bottom-28))
-			applyAttachedPopoverMotion(c, panel)
-			build(panel, false)
-		})
-		return
-	}
-	st := ui.Local(c.Root(), adaptiveSheetDragKey{key}, func() adaptiveSheetDragState {
-		return adaptiveSheetDragState{}
-	})
-	isOpen := open != nil && *open
-	disableMotion := motionContextDisabled(c)
-	if !isOpen {
-		if !st.shown {
-			st.offset = ui.Point{}
-			st.prevOpen = false
-			st.opened = false
-			return
-		}
-		if disableMotion {
-			st.shown = false
-			st.opened = false
-			st.prevOpen = false
-			st.offset = ui.Point{}
-			c.Invalidate()
-			return
-		}
-	}
-	_, winH := c.Size()
-	panelH := st.lastPanelH
-	if panelH < 180 {
-		panelH = min(max(float32(240), winH*0.52), 420)
-	}
-	closedY := max(gestureSheetDismissDist*1.5, panelH+24)
-
-	born := false
-	if isOpen && !st.prevOpen {
-		st.prevOpen = true
-		if onOpenSheet != nil {
-			onOpenSheet()
-		}
-		if !st.shown {
-			born = true
-			st.shown = true
-			if disableMotion {
-				st.opened = true
-				st.offset = ui.Point{}
-			} else {
-				st.opened = false
-				st.offset = ui.Point{Y: closedY}
-			}
-		} else {
-			// Reopened mid-dismiss: catch the sheet smoothly back to rest.
-			st.opened = true
-			st.offset = ui.Point{}
-		}
-	} else if !isOpen && st.prevOpen {
-		st.prevOpen = false
-		st.opened = false
-		st.offset = ui.Point{Y: closedY}
-	}
-
-	bounds := ui.Rect{Y: -72, H: closedY + 72}
-	if st.expanded {
-		bounds = ui.Rect{Y: -20, H: closedY + 20}
-	}
-	dragOpts := ui.DraggableOptions{
-		Axis:      ui.Vertical,
-		Bounds:    &bounds,
-		Animation: mobileSheetAnim(c),
-		Snap: func(pt ui.Point) ui.Point {
-			if pt.Y <= -gestureSheetExpandThreshold && !st.expanded {
-				st.expanded = true
-				playTouchHapticSelection(c)
-				c.Invalidate()
-				return ui.Point{}
-			}
-			if pt.Y >= gestureSheetDismissDist*0.5 {
-				return ui.Point{Y: closedY}
-			}
-			return ui.Point{}
-		},
-	}
-
-	renderPhoneSheetOverlay(c, opts, st, phoneSheetOverlayFrame{born: born, closedY: closedY, dragOpts: dragOpts}, build)
-}
-
-func renderPhoneSheetOverlay(c *ui.Context, opts phonePopoverSheetOpts, st *adaptiveSheetDragState, frame phoneSheetOverlayFrame, build func(panel ui.Element, sheet bool)) {
-	key, open, title, sheetBg, borderCol := opts.key, opts.open, opts.title, opts.sheetBg, opts.borderCol
-	born, closedY, dragOpts := frame.born, frame.closedY, frame.dragOpts
-	isOpen := open != nil && *open
-	disableMotion := motionContextDisabled(c)
-	top, right, bottom, left := c.SafeArea()
-	maxPct := float32(82)
-	if st.expanded || bottom >= keyboardIMEThreshold {
-		maxPct = 92
-	}
-
-	ui.Overlay(c, func() {
-		imeOpen := bottom >= keyboardIMEThreshold
-		backdropBottom := float32(0)
-		panelPadBottom := max(float32(14), bottom+8)
-		if imeOpen {
-			backdropBottom = bottom
-			panelPadBottom = 12
-		}
-		backdrop := ui.Box(c.Key(key+"-backdrop")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-			Modal().IgnoreInput(!isOpen).
-			AlignItems(ui.Stretch).Justify(ui.End).
-			Padding(max(24, top+12), right, backdropBottom, left)
-		if isOpen && (backdrop.Clicked() || backdrop.OverlayShortcut(0, ui.KeyEscape)) {
-			*open = false
-			st.prevOpen = false
-			st.opened = false
-			playTouchHapticLight(c)
-			if disableMotion {
-				st.shown = false
-				st.offset = ui.Point{}
-				c.Invalidate()
-				return
-			}
-			st.offset = ui.Point{Y: closedY}
-			isOpen = false
-		}
-		var panel ui.Element
-		backdrop.Children(func() {
-			bg := sheetBg
-			bg.A = 255
-			panel = ui.Column(c.Key(key)).FillWidth().MaxHeightPercent(maxPct).
-				Padding(4, 14, panelPadBottom, 14).Gap(8).
-				Radius(20, 20, 0, 0).Clip().
-				Shadow(0, -8, 28, 0, ui.RGBA(0, 0, 0, 0.28)).
-				Role(ui.RoleDialog).Label(title).IgnoreInput(!isOpen)
-			applyMobileSheetGlass(c, panel, bg)
-			// Absorb clicks inside the sheet so they don't dismiss the backdrop.
-			panel.Clicked()
-			if !born && isOpen && !st.opened {
-				st.opened = true
-				st.offset = ui.Point{}
-			}
-			panel.Draggable(&st.offset, dragOpts)
-			if h := panel.LayoutBounds().H; h > 80 {
-				st.lastPanelH = h
-			}
-			drawSheetCrystalRim(panel, c.Theme().Dark, c.Preferences().HighContrast, borderCol)
-
-			switch {
-			case born && !disableMotion:
-				c.AnimationFrame()
-			case !isOpen:
-				st.offset = ui.Point{Y: closedY}
-				st.opened = false
-			case !panel.Dragging() && st.offset.Y >= closedY*0.5:
-				*open = false
-				st.prevOpen = false
-				st.opened = false
-				playTouchHapticLight(c)
-				if disableMotion {
-					st.shown = false
-					st.offset = ui.Point{}
-					backdrop.Background(ui.RGBA(0, 0, 0, 0))
-					panel.Opacity(0)
-					c.Invalidate()
-					return
-				}
-				isOpen = false
-			}
-
-			shown := panel.DragOffset()
-			dragFrac := max(float32(0), min(float32(1), shown.Y/max(float32(1), closedY)))
-			backdrop.Background(ui.RGBA(0, 0, 0, 0.44*(1-dragFrac)))
-			if shown.Y < -0.5 {
-				up := -shown.Y
-				// Keep the bottom edge glued to the keyboard/screen floor while stretching upward.
-				panel.Translate(0, up)
-				stretchedPct := min(float32(94), maxPct+(up/72)*12)
-				panel.MaxHeightPercent(stretchedPct)
-			}
-			if !isOpen && !born && (!panel.Transitioning() || shown.Y >= closedY-2) {
-				st.shown = false
-				st.opened = false
-				st.offset = ui.Point{}
-				c.Invalidate()
-				return
-			}
-			panel.Children(func() {
-				grab := ui.ButtonBase(c.Key(key + "-grabber")).FillWidth().Height(22).
-					Center().Shrink(0).TabStop(false).FocusRing(false).Label(title)
-				grab.OnClick(func() {
-					st.expanded = !st.expanded
-					playTouchHapticSelection(c)
-				})
-				grabW := float32(36)
-				grabCol := borderCol.Alpha(0.85)
-				if panel.Dragging() || grab.Pressed() {
-					grabW = 44
-					grabCol = c.Theme().Text.Alpha(0.42)
-				}
-				if !disableMotion {
-					grabW = grab.AnimateTo("sheet-grab-w", grabW, ui.Animation{Duration: 140 * time.Millisecond, Ease: pixelEaseOut})
-				}
-				grab.Children(func() {
-					ui.Box(c).Size(grabW, 4.5).Radius(2.25).Background(grabCol)
-				})
-				build(panel, true)
-			})
-		})
-	})
-}
-
-func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, shell ui.Element, windowW, barHeight float32) {
+func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, shell ui.Element, windowW, barHeight float32) {
 	if a.usesPhoneSessionRoot() {
 		return
 	}
-	target := boolToFloat(a.compactNavA.compactSidebarOpen)
-	mode := motionMode(a.motion)
+	target := kit.BoolToFloat(a.compactNavA.compactSidebarOpen)
+	mode := kit.MotionMode(a.motion)
 	vp := a.viewport
 	top, left, bottom := vp.SafeTop, vp.SafeLeft, vp.HWBottom
 	drawerWidth := a.compactDrawerWidth(c, windowW)
@@ -596,10 +350,10 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 	var progress float32
 	if a.compactNavA.compactDrawerDragMode != compactDrawerDragIdle {
 		progress = shell.Jump("compact-drawer", a.compactNavA.compactDrawerDragProgress)
-	} else if mode == motionOff || c.Preferences().ReduceMotion {
+	} else if mode == kit.MotionOff || c.Preferences().ReduceMotion {
 		progress = shell.Jump("compact-drawer", target)
 	} else {
-		progress = shell.AnimateTo("compact-drawer", target, sidebarAnimation(mode))
+		progress = shell.AnimateTo("compact-drawer", target, kit.SidebarAnimation(mode))
 	}
 	if progress <= 0.001 && !a.compactNavA.compactSidebarOpen && a.compactNavA.compactDrawerDragMode == compactDrawerDragIdle {
 		return
@@ -614,7 +368,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		backdrop := ui.Box(c.Key("compact-sidebar-overlay")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
 			Background(ui.RGBA(0, 0, 0, 0.44*progress)).Modal().Clip()
 		if a.compactNavA.compactSidebarOpen {
-			if a.isDesktopPlatform() && !a.compactNavB.touchInputActive && !usesTouchControls(c) {
+			if a.isDesktopPlatform() && !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
 				backdrop.HandleInput(func(ev ui.InputEvent) bool {
 					return a.handleCompactSidebarTrackpadCloseWithContext(c, ev)
 				})
@@ -634,7 +388,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				backdropDragging = backdrop.Dragging()
 				closeX = backdrop.DragOffset().X
 				backdrop.Translate(-closeX, 0)
-				disableMotion := mode == motionOff || c.Preferences().ReduceMotion || c.Instant()
+				disableMotion := mode == kit.MotionOff || c.Preferences().ReduceMotion || c.Instant()
 				if !backdropDragging && a.compactNavB.compactDrawerCloseOffset.X <= -sheetWidth*0.5 &&
 					(disableMotion || !backdrop.Transitioning() || closeX <= -sheetWidth*0.92) {
 					a.compactNavA.compactSidebarOpen = false
@@ -737,7 +491,7 @@ func agentComposerAlternateSubmitKey(k ui.TextKey, touchControls bool) bool {
 }
 
 func agentComposerSubmitHint(c *ui.Context) string {
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		return " (⌘↩)"
 	}
 	return " (↩)"

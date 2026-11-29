@@ -6,6 +6,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/redact"
+	"kong/internal/ui/kit"
 )
 
 import (
@@ -524,7 +525,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	}
 
 	// Live switch to zh-Hans and test Animation Style: Off / Reduce Motion + error re-translation.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	ttSettings.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.diag.saveDialog = func(mygo.SaveDialogOptions) (string, error) {
 		return "", errors.New("disk full")
@@ -1015,7 +1016,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	// Turn 3: Reconnect 5/5 exhausts retries and fails with local proxy 502 Bad Gateway.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",

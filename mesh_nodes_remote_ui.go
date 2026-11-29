@@ -15,6 +15,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 const sshAgentCustomOption = "__custom__"
@@ -598,7 +599,7 @@ func transportBadgeText(tx locales.Messages, kind string) string {
 
 type remoteStatusDotOpts struct {
 	key           string
-	p             uiPalette
+	p             kit.Palette
 	color         ui.Color
 	size          float32
 	pulsing       bool

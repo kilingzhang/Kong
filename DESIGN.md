@@ -18,7 +18,7 @@ Three boundaries divide responsibilities across areas:
 
 ## 2. Interface Skeleton, Geometry, and Two-Tier Materials
 
-Related implementation: [design_tokens.go](design_tokens.go), [interface.go](interface.go), [settings.go](settings.go)
+Related implementation: [tokens.go](internal/ui/kit/tokens.go), [interface.go](interface.go), [settings.go](settings.go)
 
 ### 2.1 Core Dimensions (`UIMetrics` and Settings Panels)
 
@@ -57,7 +57,7 @@ In both light and dark modes, the main workspace always keeps three levels: **th
 
 ### 2.4 Global Golden Ratio (φ ≈ 1.618) and the Fibonacci Ladder
 
-- **Golden-ratio constant system**: [design_tokens.go](design_tokens.go) defines `goldenPhi = 1.618034` (φ), `goldenInv = 0.618034` (φ⁻¹), `goldenMinor = 0.381966` (φ⁻²), `goldenThird = 0.236068` (φ⁻³), `goldenFourth = 0.145898` (φ⁻⁴), and `goldenSplitPct = 61.8034`.
+- **Golden-ratio constant system**: [tokens.go](internal/ui/kit/tokens.go) defines `goldenPhi = 1.618034` (φ), `goldenInv = 0.618034` (φ⁻¹), `goldenMinor = 0.381966` (φ⁻²), `goldenThird = 0.236068` (φ⁻³), `goldenFourth = 0.145898` (φ⁻⁴), and `goldenSplitPct = 61.8034`.
 - **Golden ratio for splits and floating surfaces**:
   - Terminal companion splits (`Split with Terminal`) and file preview splits default to **61.8% main conversation : 38.2% auxiliary panel**. `Customize panes` in Settings offers a default golden-ratio toggle for new splits (`GoldenSplits`) and an `Apply 61.8 : 38.2` button. The `pane.golden_ratio` shortcut (`⌃⌥G`) cycles between `61.8 : 38.2`, `38.2 : 61.8`, and `50 : 50`.
   - New floating panels default to `0.618 × 0.618` of the available size, starting at `φ⁻⁴ ≈ 14.6%` from the top.
@@ -73,7 +73,7 @@ In both light and dark modes, the main workspace always keeps three levels: **th
 
 ## 3. Default Cosmic Pixel Framework
 
-Related implementation: [pixel_sprites.go](pixel_sprites.go), [agent_cosmos.go](agent_cosmos.go), [onboarding.go](onboarding.go), [screensaver.go](screensaver.go), [tray.go](tray.go), [script/build-kong-icons.py](script/build-kong-icons.py)
+Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [agent_cosmos.go](agent_cosmos.go), [onboarding.go](onboarding.go), [screensaver.go](screensaver.go), [tray.go](tray.go), [script/build-kong-icons.py](script/build-kong-icons.py)
 
 Every pixel element is built from grid-aligned, right-angled square blocks around one brand motif: **"an eclipse-notched star ring + an escaping satellite at the upper right + diagonal trail sparks"**.
 
@@ -103,7 +103,7 @@ Every pixel element is built from grid-aligned, right-angled square blocks aroun
 
 ### 3.3 HD-2D Modern Optical Pixels and Arcade Overload Feedback
 
-Related implementation: [pixel_sprites.go](pixel_sprites.go), [agent_effort_slider.go](agent_effort_slider.go), [agent_approvals_ui.go](agent_approvals_ui.go), [agent_ui.go](agent_ui.go), [creation_ui.go](creation_ui.go)
+Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [agent_effort_slider.go](agent_effort_slider.go), [agent_approvals_ui.go](agent_approvals_ui.go), [agent_ui.go](agent_ui.go), [creation_ui.go](creation_ui.go)
 
 1. **Optical crystal rims and engraved lines (`applyHD2DCrystalRim`, `drawHD2DPixelLattice`)**: interactive pills, the composer bay, the slash-command popover, and onboarding cards carry fine, sharp optical highlight ridges along their top edges. When the composer is focused or hovered during a drag, corner pixel brackets and two-tone soft corner glows light up (with zero timers while focused at rest).
 2. **Checkerboard pixel-dither progress bars (`renderHD2DDitherProgressBar`)**: the context usage popover, update downloads, and Creation Mode build and transfer bars share a `2×2` Bayer pixel-dither fill, a `2px` bright leading edge, and a soft optical leading bloom (stronger at high load, `≥ 75%`).
@@ -113,7 +113,7 @@ Related implementation: [pixel_sprites.go](pixel_sprites.go), [agent_effort_slid
 
 ## 4. Pure Color Theme System and Three-Color Linkage
 
-Related implementation: [themes.go](themes.go), [design_tokens.go](design_tokens.go)
+Related implementation: [themes.go](themes.go), [tokens.go](internal/ui/kit/tokens.go)
 
 - **Pure color naming**: built-in and custom themes express color atmosphere only. Theme names must not contain visual-framework words such as `"Pixel"` or `"Galactic"`.
   - **Default light `Starlight Mist` (`starlight-mist`)**: canvas `#f6f7fb`, sidebar `#eef0f7`, floating surface white `#ffffff`, body `#171926`, primary coral red `#cc5f43`, and default pixel accents `#7c4dff` (violet) and `#2589bd` (gemstone teal).
@@ -127,7 +127,7 @@ Related implementation: [themes.go](themes.go), [design_tokens.go](design_tokens
 
 ## 5. Three-Tier Graphics Responsibilities and Highlight Pills
 
-Related implementation: [kubai_icons.go](kubai_icons.go), [icons.go](icons.go), [pill_ui.go](pill_ui.go)
+Related implementation: [kubai_icons.go](kubai_icons.go), [icons.go](internal/ui/kit/icons.go), [pill_ui.go](pill_ui.go)
 
 - **Strict three-tier icon responsibilities**:
   1. **Kubai multilayer color icons** (`resources/kubai/*@3x.png`): reserved for entry icons such as Settings sidebar categories. They must be drawn in native color with `ui.Image` and never overridden by a monochrome `ui.Icon`, so their frames, shadows, and highlight layers survive.
@@ -140,7 +140,7 @@ Related implementation: [kubai_icons.go](kubai_icons.go), [icons.go](icons.go), 
 
 ## 6. Motion Rhythm, Bilingual Constraints, and Performance Red Lines
 
-Related implementation: [design_tokens.go](design_tokens.go), [settings_controls.go](settings_controls.go), [agent_ui.go](agent_ui.go)
+Related implementation: [tokens.go](internal/ui/kit/tokens.go), [settings_controls.go](settings_controls.go), [agent_ui.go](agent_ui.go)
 
 - **Four global animation styles**:
   - **`Snappy` (fast, default)**: uses the crisp ease-out curve `pixelEaseOut = cubic-bezier(0.23, 1, 0.32, 1)`. Sidebar and onboarding steps run `220ms`, popovers and bubbles `170–180ms`, and switch thumb travel `140ms` (`60ms` ease-out press scale, `250ms` damped spring release). Peak interactions use restrained HD-2D optical glow and pixel sparks.

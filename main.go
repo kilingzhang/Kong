@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 )
@@ -92,7 +93,7 @@ type app struct {
 	collapsed           bool
 	compactNavA         appCompactPhoneState
 	compactNavB         appCompactOffsetsState
-	viewport            ViewportProfile
+	viewport            kit.ViewportProfile
 	sidebarWidth        float32
 	sidebarDrag         appSidebarDragState
 	agent               agentFrontendState
@@ -112,7 +113,7 @@ func newApp() *app {
 		prefs:        defaultPreferences(),
 		section:      sectionWorkspace,
 		layout:       newWorkspaceLayout(),
-		sidebarWidth: uiMetrics(false).SidebarWidth,
+		sidebarWidth: kit.Metrics(false).SidebarWidth,
 		settings:     newSettingsState(),
 		gw:           newGatewayRuntime(),
 		agent:        newAgentFrontendState(),
@@ -293,7 +294,7 @@ func (a *app) refreshLocalizedChrome() {
 		a.subsystems.themes.draft.Name = m.ThemesUntitled()
 	}
 	if a.winLifecycle.runtimeReady {
-		if platformDesktop {
+		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
 			a.syncTrayMenu()
 			a.syncUpdateActivityPill()
@@ -315,9 +316,9 @@ func (a *app) refreshLocalizedChrome() {
 	}
 }
 
-func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
-	setMotionContext(c, motionMode(a.motion))
-	if a.motion == int(motionOff) {
+func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	kit.SetMotionContext(c, kit.MotionMode(a.motion))
+	if a.motion == int(kit.MotionOff) {
 		c.DisableAnimations()
 	}
 	cur := c.Theme()
@@ -355,8 +356,8 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	}
 	t := *cur
 	t.Dark = dark
-	p := a.themePalette(t.Dark, uiColors(t.Dark))
-	m := uiMetrics(a.density == 1)
+	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
+	m := kit.Metrics(a.density == 1)
 	t.Background = p.Canvas
 	t.Surface = p.Pane
 	t.Text = p.Text
@@ -397,7 +398,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	return resolved, p, m
 }
 
-func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p uiPalette) {
+func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette) {
 	desktopPlatform := a.isDesktopPlatform()
 	f := &a.prefs.Interface
 	prefs := c.Preferences()
@@ -433,7 +434,7 @@ func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme,
 	}
 }
 
-func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p uiPalette, vp ViewportProfile, contentW float32) {
+func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette, vp kit.ViewportProfile, contentW float32) {
 	f := &a.prefs.Interface
 	safeTop, safeRight, safeBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	hasSafeInsets := safeTop > 0 || safeRight > 0 || safeBottom > 0 || safeLeft > 0
@@ -442,7 +443,7 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p uiPalette, 
 	}
 	if !a.compactNavA.compactWorkspace && f.Layout != 0 {
 		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
-			(f.ToolbarBehavior != "Show on hover" || effectiveNoHover(c) || a.subsystems.layoutGuides.sidebar.Bounds(c).W > 0)
+			(f.ToolbarBehavior != "Show on hover" || kit.EffectiveNoHover(c) || a.subsystems.layoutGuides.sidebar.Bounds(c).W > 0)
 		if shown {
 			sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
 			if sidebarSurface.A > 0 {
@@ -491,7 +492,7 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p uiPalette, 
 func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW float32) {
 	desktopPlatform := a.isDesktopPlatform()
 	if !a.compactNavA.compactWorkspace {
-		if !a.compactNavB.touchInputActive && !usesTouchControls(c) {
+		if !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
 				return a.handleSidebarGestureWithContext(c, ev)
 			})
@@ -508,7 +509,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 			a.compactNavB.phoneRootPopOffset = ui.Point{}
 		}
 	} else if !a.compactNavA.compactSidebarOpen {
-		if desktopPlatform && !a.compactNavB.touchInputActive && !usesTouchControls(c) {
+		if desktopPlatform && !a.compactNavB.touchInputActive && !kit.UsesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
 				return a.handleCompactSidebarTrackpadSwipeWithContext(c, ev)
 			})
@@ -535,7 +536,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 	}
 }
 
-func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Theme, p uiPalette, m UIMetrics) {
+func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	vp := a.viewport
 	bar := c.TitleBar()
 	if !a.isDesktopPlatform() {
@@ -599,7 +600,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 	a.renderCompactSidebar(c, t, p, m, shell, vp.WindowW, h)
 }
 
-func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h float32) {
+func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32) {
 	a.renderPlatformSettings(c, p)
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
@@ -702,7 +703,7 @@ func (a *app) view(c *ui.Context) {
 		if !desktopPlatform && !c.Vibrancy() {
 			shell.Radius(m.WindowRadius)
 		} else if !prefs.ReduceTransparency {
-			shell.Radius(m.WindowRadius).Background(shellGlassBackdrop(t.Dark, p, a.prefs.Interface.Tint))
+			shell.Radius(m.WindowRadius).Background(kit.ShellGlassBackdrop(t.Dark, p, a.prefs.Interface.Tint))
 		} else if prefs.HighContrast {
 			shell.Radius(m.WindowRadius).Border(1, t.Border)
 		}

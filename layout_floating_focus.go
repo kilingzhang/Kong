@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -198,7 +199,7 @@ func (wl *workspaceLayout) toggleFloatFocusedPane() (string, *UIBlock) {
 		win.Layers = append(win.Layers, &WindowLayer{
 			ID:     wl.allocID("float"),
 			Kind:   layerKindFloating,
-			Bounds: [4]float32{0.30 - offset, goldenFourth + offset, goldenInv, goldenInv},
+			Bounds: [4]float32{0.30 - offset, kit.GoldenFourth + offset, kit.GoldenInv, kit.GoldenInv},
 			Layout: &SplitNode{ID: wl.allocID("leaf"), BlockID: focusedID},
 		})
 		win.FocusedBlockID = focusedID
@@ -470,17 +471,17 @@ func (a *app) ensureLayout() *workspaceLayout {
 	return a.layout
 }
 
-func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, iconRef) {
+func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, kit.IconRef) {
 	if w != nil {
 		wl := a.ensureLayout()
 		if blk := wl.Blocks[w.FocusedBlockID]; blk != nil {
 			if blk.Kind == blockKindTerminal {
-				return a.terminalBlockTitle(tx, blk), terminalIcon
+				return a.terminalBlockTitle(tx, blk), kit.TerminalIcon
 			}
 			if blk.SessionID != "" {
 				if sess, ok := a.agentFindSession(blk.SessionID); ok {
 					if title := strings.TrimSpace(sess.Title); title != "" {
-						return title, terminalIcon
+						return title, kit.TerminalIcon
 					}
 				}
 			}
@@ -492,7 +493,7 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ic
 				if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID != "" {
 					if sess, ok := a.agentFindSession(blk.SessionID); ok {
 						if title := strings.TrimSpace(sess.Title); title != "" {
-							return title, terminalIcon
+							return title, kit.TerminalIcon
 						}
 					}
 				}
@@ -503,37 +504,37 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ic
 			collectLeafBlockIDs(layer.Layout, &ids)
 			for _, id := range ids {
 				if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindTerminal {
-					return a.terminalBlockTitle(tx, blk), terminalIcon
+					return a.terminalBlockTitle(tx, blk), kit.TerminalIcon
 				}
 			}
 		}
 		if blk := wl.Blocks[w.FocusedBlockID]; blk != nil && blk.Kind == blockKindFilePreview && blk.FilePath != "" {
 			return filepath.Base(blk.FilePath), a.blockIcon(blk)
 		}
-		return tx.LayoutTabPrefix(w.Index), workspaceIcon
+		return tx.LayoutTabPrefix(w.Index), kit.WorkspaceIcon
 	}
-	return tx.AgentPaneTitle(), workspaceIcon
+	return tx.AgentPaneTitle(), kit.WorkspaceIcon
 }
 
 // leafAction is the icon-only control in a pane header. the reference app keeps these
 // quiet until hover, so the header reads as a title rather than a toolbar.
-func leafAction(c *ui.Context, p uiPalette, tone ui.Color, key string, icon iconRef, label string, action func()) {
+func leafAction(c *ui.Context, p kit.Palette, tone ui.Color, key string, icon kit.IconRef, label string, action func()) {
 	size := float32(24)
 	radius := float32(6)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		size = 40
 		radius = 8
 	}
 	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(label).Tooltip(label)
 	if b.Pressed() {
 		b.Background(p.Pressed)
-	} else if touchHover(c, b) {
+	} else if kit.TouchHover(c, b) {
 		b.Background(p.Hover)
 	}
-	applyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
-	b.Children(func() { icon.actionView(c, tone) })
+	kit.ApplyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
+	b.Children(func() { icon.ActionView(c, tone) })
 	b.OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		if action != nil {
 			action()
 		}

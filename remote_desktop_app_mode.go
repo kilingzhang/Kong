@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -49,7 +50,7 @@ type rdAppModePalette struct {
 	monogramTheme []ui.Color
 }
 
-func rdAppModeColors(p uiPalette, dark bool) rdAppModePalette {
+func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
 	shadow := ui.RGBA(0, 0, 0, 0.10)
 	homeBarBg := p.SurfaceSubtle.Alpha(0.96)
 	homeGrabber := p.Tertiary.Alpha(0.55)
@@ -102,7 +103,7 @@ func (a *app) remoteDesktopDefaultViewMode(c *ui.Context) string {
 	if a.isDesktopPlatform() {
 		return rdViewModeDesktop
 	}
-	if c != nil && isPhoneWorkspace(c) {
+	if c != nil && kit.IsPhoneWorkspace(c) {
 		return rdViewModeApp
 	}
 	if c == nil && a.compactNavA.phoneWorkspace {

@@ -8,6 +8,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type patchPreviewData struct {
@@ -187,7 +188,7 @@ func patchHunkLabel(raw string) string {
 	return raw
 }
 
-func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string, data *patchPreviewData, state *patchUIState) {
+func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, data *patchPreviewData, state *patchUIState) {
 	if data == nil || len(data.Files) == 0 {
 		a.renderFilePreviewEmptyCard(c, p, tx, agentDiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
 		return
@@ -214,7 +215,7 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 				b.Background(p.AccentContainer)
 				tone = p.AccentOnContainer
 			}
-			b.Children(func() { wrapLinesIcon.actionView(c, tone) })
+			b.Children(func() { kit.WrapLinesIcon.ActionView(c, tone) })
 			b.OnClick(func() { state.SoftWrap = !state.SoftWrap; services.Invalidate() })
 		})
 		if len(data.Files) > 1 {

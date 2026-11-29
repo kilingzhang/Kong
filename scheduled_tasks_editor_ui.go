@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -28,14 +29,14 @@ func scheduledTaskResolvedCwd(st *scheduledTasksSettingsState, projs []agentprot
 }
 
 func (a *app) renderScheduledTaskModelAndRuntimeRow(
-	c *ui.Context, p uiPalette, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tx locales.Messages,
 	st *scheduledTasksSettingsState,
 	projs []agentproto.Project, controlsDisabled bool,
 ) {
 	d := &st.editorUI.draft
 	t := c.Theme()
 	tones := a.agentChatTones(t, p)
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
 	effEngine := agentproto.NormalizeEngine(d.engine)
 	effModel := strings.TrimSpace(d.model)
 	modelName := tx.AgentModelDefault()
@@ -111,18 +112,18 @@ func (a *app) renderScheduledTaskModelAndRuntimeRow(
 					Disabled(controlsDisabled)
 				if controlsDisabled {
 					sandbox.Opacity(0.55)
-				} else if !sandbox.Pressed() && !touchHover(c, sandbox) {
-					sandbox.Background(settingsButtonFill(t, segmentColor, false, false))
+				} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
+					sandbox.Background(kit.SettingsButtonFill(t, segmentColor, false, false))
 				}
 			})
 		})
 	})
 }
 
-func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
+func (a *app) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	st := &a.settings.schedTasks
 	d := &st.editorUI.draft
 
@@ -188,7 +189,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 							ui.Text(c, tx.SchedTaskFieldEnabled()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
 							ui.Text(c, tx.SchedTaskFieldEnabledDesc()).FontSize(11.5).TextColor(p.Muted)
 						})
-						settingsSwitchKeyed(c.Key("sched-ed-enabled"), &d.enabled).
+						kit.SettingsSwitchKeyed(c.Key("sched-ed-enabled"), &d.enabled).
 							Label(tx.SchedTaskFieldEnabled()).Disabled(st.editorUI.editorSaving)
 					})
 				})
@@ -196,7 +197,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 
 			settingsRule(c, p)
 			ui.Row(c).FillWidth().Padding(12, 20).Gap(8).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
-				settingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
+				kit.SettingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
 					Disabled(st.editorUI.editorSaving).OnClick(cancel)
 				saveLabel := tx.SchedTaskCreateAction()
 				if d.editingID != "" {
@@ -205,7 +206,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 				if st.editorUI.editorSaving {
 					saveLabel = tx.SchedTaskSavingAction()
 				}
-				settingsPrimaryButton(c, "sched-ed-save", p, saveLabel).
+				kit.SettingsPrimaryButton(c, "sched-ed-save", p, saveLabel).
 					Disabled(st.editorUI.editorSaving).OnClick(func() {
 					a.submitScheduledTaskEditor(tx)
 				})
@@ -214,7 +215,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) schedEditorField(c *ui.Context, p uiPalette, label string, content func()) {
+func (a *app) schedEditorField(c *ui.Context, p kit.Palette, label string, content func()) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
 		content()
@@ -297,7 +298,7 @@ func (a *app) renderScheduledTaskModelEffortPopover(c *ui.Context, anchor ui.Ele
 	}
 }
 
-func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.Messages, d *scheduledTaskDraft, disabled bool) {
+func (a *app) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx locales.Messages, d *scheduledTaskDraft, disabled bool) {
 	st := &a.settings.schedTasks
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		// Endpoint URL + Copy + Rotate
@@ -312,7 +313,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				readOnly := addr
-				settingsTextField(c, "sched-ed-wh-url", &readOnly, tx.SchedTaskWebhookURL(), "", 0).
+				kit.SettingsTextField(c, "sched-ed-wh-url", &readOnly, tx.SchedTaskWebhookURL(), "", 0).
 					Grow(1).MinWidth(0).Disabled(true)
 				copied := time.Now().Before(d.webhookCopiedEnd)
 				copyLabel := tx.SchedTaskWebhookCopyAction()
@@ -320,12 +321,12 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 					copyLabel = tx.SchedTaskWebhookCopiedAction()
 				}
 				services := c.Services()
-				settingsButton(c, "sched-ed-wh-copy", p, copyLabel).OnClick(func() {
+				kit.SettingsButton(c, "sched-ed-wh-copy", p, copyLabel).OnClick(func() {
 					services.WriteClipboard(addr)
 					d.webhookCopiedEnd = time.Now().Add(2 * time.Second)
 				})
 				if d.editingID != "" {
-					settingsButton(c, "sched-ed-wh-rotate", p, tx.SchedTaskWebhookRotateAction()).
+					kit.SettingsButton(c, "sched-ed-wh-rotate", p, tx.SchedTaskWebhookRotateAction()).
 						Disabled(disabled).OnClick(func() {
 						st.rotateServerID = d.serverID
 						st.rotateTaskID = d.editingID
@@ -340,7 +341,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 
 		// Max delivery age
 		a.schedEditorField(c, p, tx.SchedTaskWebhookMaxAge(), func() {
-			settingsTextField(c, "sched-ed-wh-max-age", &d.maxAgeMinutes, tx.SchedTaskWebhookMaxAge(), tx.SchedTaskWebhookMaxAgePlaceholder(), 0).
+			kit.SettingsTextField(c, "sched-ed-wh-max-age", &d.maxAgeMinutes, tx.SchedTaskWebhookMaxAge(), tx.SchedTaskWebhookMaxAgePlaceholder(), 0).
 				FillWidth().Disabled(disabled)
 		})
 
@@ -351,12 +352,12 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 					ui.Text(c, tx.SchedTaskWebhookFilters()).FontSize(12).FontWeight(500).TextColor(p.Text)
 					ui.Text(c, tx.SchedTaskWebhookFiltersHint()).FontSize(11).TextColor(p.Muted)
 				})
-				settingsButton(c, "sched-ed-wh-add-filter", p, tx.SchedTaskWebhookAddFilter()).
+				kit.SettingsButton(c, "sched-ed-wh-add-filter", p, tx.SchedTaskWebhookAddFilter()).
 					Disabled(disabled || len(d.filters) >= agentproto.MaxWebhookFilters).OnClick(func() {
 					d.filters = append(d.filters, webhookFilterDraft{op: agentproto.WebhookFilterOpEquals})
 				})
 			})
-			opOpts := []selectOption{
+			opOpts := []kit.SelectOption{
 				{Value: agentproto.WebhookFilterOpEquals, Label: tx.SchedTaskWebhookFilterOpEquals()},
 				{Value: agentproto.WebhookFilterOpNotEquals, Label: tx.SchedTaskWebhookFilterOpNotEquals()},
 				{Value: agentproto.WebhookFilterOpStartsWith, Label: tx.SchedTaskWebhookFilterOpStartsWith()},
@@ -367,15 +368,15 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 			for i := range d.filters {
 				i := i
 				ui.Row(c.Key(fmt.Sprintf("sched-ed-wh-filter-%d", i))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					settingsTextField(c, fmt.Sprintf("sched-ed-wh-fpath-%d", i), &d.filters[i].path, "Path", tx.SchedTaskWebhookFilterPathPlaceholder(), 0).
+					kit.SettingsTextField(c, fmt.Sprintf("sched-ed-wh-fpath-%d", i), &d.filters[i].path, "Path", tx.SchedTaskWebhookFilterPathPlaceholder(), 0).
 						Grow(1).MinWidth(100).Disabled(disabled)
-					settingsSelect(c.Key(fmt.Sprintf("sched-ed-wh-fop-%d", i)), &d.filters[i].op, opOpts).
+					kit.SettingsSelect(c.Key(fmt.Sprintf("sched-ed-wh-fop-%d", i)), &d.filters[i].op, opOpts).
 						Label("Op").MinWidth(108).Disabled(disabled)
 					if d.filters[i].op != agentproto.WebhookFilterOpExists {
-						settingsTextField(c, fmt.Sprintf("sched-ed-wh-fval-%d", i), &d.filters[i].value, "Value", tx.SchedTaskWebhookFilterValuePlaceholder(), 0).
+						kit.SettingsTextField(c, fmt.Sprintf("sched-ed-wh-fval-%d", i), &d.filters[i].value, "Value", tx.SchedTaskWebhookFilterValuePlaceholder(), 0).
 							Grow(1).MinWidth(90).Disabled(disabled)
 					}
-					settingsIconButton(c, fmt.Sprintf("sched-ed-wh-frem-%d", i), p, tx.SchedTaskWebhookRemoveFilter(), closeIcon).
+					kit.SettingsIconButton(c, fmt.Sprintf("sched-ed-wh-frem-%d", i), p, tx.SchedTaskWebhookRemoveFilter(), kit.CloseIcon).
 						Disabled(disabled).OnClick(func() {
 						removeIdx = i
 					})
@@ -388,20 +389,20 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 
 		// Replay key & Coalesce key / window
 		a.schedEditorField(c, p, tx.SchedTaskWebhookReplayKey(), func() {
-			settingsTextField(c, "sched-ed-wh-replay", &d.replayKey, tx.SchedTaskWebhookReplayKey(), "{{headers.x-delivery-id}}", 0).
+			kit.SettingsTextField(c, "sched-ed-wh-replay", &d.replayKey, tx.SchedTaskWebhookReplayKey(), "{{headers.x-delivery-id}}", 0).
 				FillWidth().Disabled(disabled)
 			ui.Text(c, tx.SchedTaskWebhookReplayKeyHint()).FontSize(11).TextColor(p.Muted)
 		})
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				a.schedEditorField(c, p, tx.SchedTaskWebhookCoalesceKey(), func() {
-					settingsTextField(c, "sched-ed-wh-coalesce-key", &d.coalesceKey, tx.SchedTaskWebhookCoalesceKey(), "{{body.id}}", 0).
+					kit.SettingsTextField(c, "sched-ed-wh-coalesce-key", &d.coalesceKey, tx.SchedTaskWebhookCoalesceKey(), "{{body.id}}", 0).
 						FillWidth().Disabled(disabled)
 				})
 			})
 			ui.Column(c).Width(180).Shrink(0).Children(func() {
 				a.schedEditorField(c, p, tx.SchedTaskWebhookCoalesceWindow(), func() {
-					settingsTextField(c, "sched-ed-wh-coalesce-win", &d.coalesceWindow, tx.SchedTaskWebhookCoalesceWindow(), "120", 0).
+					kit.SettingsTextField(c, "sched-ed-wh-coalesce-win", &d.coalesceWindow, tx.SchedTaskWebhookCoalesceWindow(), "120", 0).
 						FillWidth().Disabled(disabled)
 				})
 			})
@@ -414,24 +415,24 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 				ui.Text(c, tx.SchedTaskWebhookRequireSig()).FontSize(12).FontWeight(500).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskWebhookRequireSigDesc()).FontSize(11).TextColor(p.Muted)
 			})
-			settingsSwitchKeyed(c.Key("sched-ed-wh-sig"), &d.sigEnabled).
+			kit.SettingsSwitchKeyed(c.Key("sched-ed-wh-sig"), &d.sigEnabled).
 				Label(tx.SchedTaskWebhookRequireSig()).Disabled(disabled)
 		})
 		if d.sigEnabled {
-			encOpts := []selectOption{
+			encOpts := []kit.SelectOption{
 				{Value: "hex", Label: "hex"},
 				{Value: "base64", Label: "base64"},
 			}
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 					a.schedEditorField(c, p, tx.SchedTaskWebhookSigHeader(), func() {
-						settingsTextField(c, "sched-ed-wh-sig-hdr", &d.sigHeader, tx.SchedTaskWebhookSigHeader(), "x-hub-signature-256", 0).
+						kit.SettingsTextField(c, "sched-ed-wh-sig-hdr", &d.sigHeader, tx.SchedTaskWebhookSigHeader(), "x-hub-signature-256", 0).
 							FillWidth().Disabled(disabled)
 					})
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 					a.schedEditorField(c, p, tx.SchedTaskWebhookSigPrefix(), func() {
-						settingsTextField(c, "sched-ed-wh-sig-pfx", &d.sigPrefix, tx.SchedTaskWebhookSigPrefix(), "sha256=", 0).
+						kit.SettingsTextField(c, "sched-ed-wh-sig-pfx", &d.sigPrefix, tx.SchedTaskWebhookSigPrefix(), "sha256=", 0).
 							FillWidth().Disabled(disabled)
 					})
 				})
@@ -439,7 +440,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				ui.Column(c).Width(130).Shrink(0).Children(func() {
 					a.schedEditorField(c, p, tx.SchedTaskWebhookSigEncoding(), func() {
-						settingsSelect(c.Key("sched-ed-wh-sig-enc"), &d.sigEncoding, encOpts).
+						kit.SettingsSelect(c.Key("sched-ed-wh-sig-enc"), &d.sigEncoding, encOpts).
 							Label(tx.SchedTaskWebhookSigEncoding()).FillWidth().Disabled(disabled)
 					})
 				})
@@ -449,7 +450,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 						secPlaceholder = tx.SchedTaskWebhookSigSecretUnchanged()
 					}
 					a.schedEditorField(c, p, tx.SchedTaskWebhookSigSecret(), func() {
-						settingsTextField(c, "sched-ed-wh-sig-sec", &d.sigSecret, tx.SchedTaskWebhookSigSecret(), secPlaceholder, 0).
+						kit.SettingsTextField(c, "sched-ed-wh-sig-sec", &d.sigSecret, tx.SchedTaskWebhookSigSecret(), secPlaceholder, 0).
 							Password().FillWidth().Disabled(disabled)
 					})
 				})

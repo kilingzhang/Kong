@@ -16,6 +16,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestCompactSidebarOverlay(t *testing.T) {
@@ -51,7 +52,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 		t.Fatalf("expected the compact workspace to occupy the full width, got %+v", before)
 	}
 	open, ok := tt.AccessByRole(ui.RoleButton, tx.ShowSidebar())
-	if !ok || open.Bounds.W < minTouchTarget || open.Bounds.H < minTouchTarget {
+	if !ok || open.Bounds.W < kit.MinTouchTarget || open.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected a reachable touch-sized drawer toggle, got %+v", open)
 	}
 	if err := tt.Click(tx.ShowSidebar()); err != nil {
@@ -84,7 +85,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 		t.Fatalf("session selection did not close the drawer and activate the session: open=%v, session=%q", a.compactNavA.compactSidebarOpen, got)
 	}
 	overflow, ok := tt.Find(tx.LayoutPaneActions())
-	if !ok || overflow.W < minTouchTarget || overflow.H < minTouchTarget {
+	if !ok || overflow.W < kit.MinTouchTarget || overflow.H < kit.MinTouchTarget {
 		t.Fatalf("expected a touch-sized pane actions menu, got %+v", overflow)
 	}
 	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
@@ -110,9 +111,9 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if !a.compactNavA.compactSidebarOpen {
 		t.Fatal("a narrow desktop window did not open the drawer with a left-edge trackpad swipe")
 	}
-	tt.SetSize(compactWorkspaceWidth, 780)
+	tt.SetSize(kit.CompactWorkspaceWidth, 780)
 	tt.Frame()
-	if a.compactNavA.compactWorkspace || workspace.W >= compactWorkspaceWidth {
+	if a.compactNavA.compactWorkspace || workspace.W >= kit.CompactWorkspaceWidth {
 		t.Fatalf("wide window did not restore the docked sidebar: workspace=%+v", workspace)
 	}
 }
@@ -147,7 +148,7 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 		t.Fatalf("plain Return should insert a newline, draft=%q, submissions=%q", got, submissions)
 	}
 	send, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
-	if !ok || send.Bounds.W < minTouchTarget || send.Bounds.H < minTouchTarget {
+	if !ok || send.Bounds.W < kit.MinTouchTarget || send.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected a touch-sized send button, got %+v", send)
 	}
 	tt.Key(ui.Super, ui.KeyEnter)
@@ -408,7 +409,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected phone file preview to occupy full 390pt width, got %+v", previewBounds)
 	}
 	backBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
-	if !ok || backBtn.Bounds.W < minTouchTarget || backBtn.Bounds.H < minTouchTarget {
+	if !ok || backBtn.Bounds.W < kit.MinTouchTarget || backBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt Back button on secondary phone pane, got ok=%v %+v", ok, backBtn)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-file-preview-390x844", tt)
@@ -527,7 +528,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	ttSettings := ui.NewTesterWith(func(c *ui.Context) {
 		tTheme, p, m := a.applyTheme(c)
 		_ = tTheme
-		_, content, _, _, _, _, _, _ := appSettingsSurfaces(c.Theme().Dark, p)
+		_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 		top, right, bottom, left := c.SafeArea()
 		ui.Column(c).Fill().Background(content).Padding(top, right, bottom, left).Children(func() {
 			a.renderSettingsContent(c, p, m, true, true)

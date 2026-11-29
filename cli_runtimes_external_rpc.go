@@ -10,6 +10,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) ensureExtCLIMaps() {
@@ -656,7 +657,7 @@ func (a *app) confirmAntigravityBinaryUninstall() {
 
 type cliRuntimeRowSpec struct {
 	keyPrefix          string
-	icon               iconRef
+	icon               kit.IconRef
 	title              string
 	state              agentproto.ProviderBinaryState
 	reqBusy            bool

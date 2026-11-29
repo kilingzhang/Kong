@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ type remoteHostRowStatusMeta struct {
 
 func (a *app) resolveRemoteHostRowStatus(
 	tx locales.Messages,
-	p uiPalette,
+	p kit.Palette,
 	hostRec kongproto.HostRecord,
 	conn serverConnState,
 ) remoteHostRowStatusMeta {
@@ -91,7 +92,7 @@ func (a *app) resolveRemoteHostRowStatus(
 
 func (a *app) renderRemoteHostsHeaderAndActions(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	hostCount int,
 ) {
@@ -104,8 +105,8 @@ func (a *app) renderRemoteHostsHeaderAndActions(
 		if st.disc.discoverLoading {
 			scanLabel = tx.DiscoverScanning()
 		}
-		settingsButton(c, "discover-scan-btn", p, scanLabel).
-			MinHeight(workspaceControlSize(c, 28)).
+		kit.SettingsButton(c, "discover-scan-btn", p, scanLabel).
+			MinHeight(kit.WorkspaceControlSize(c, 28)).
 			Disabled(st.disc.discoverLoading || a.remoteHostStore() == nil).
 			OnClick(a.discoverRemoteHostsAsync)
 	}
@@ -116,25 +117,25 @@ func (a *app) renderRemoteHostsHeaderAndActions(
 		services := c.Services()
 		renderScanButton()
 		if supportsSSH {
-			settingsButton(c, "remote-ssh-import-btn", p, tx.RemoteImportConfig()).
-				MinHeight(workspaceControlSize(c, 30)).
+			kit.SettingsButton(c, "remote-ssh-import-btn", p, tx.RemoteImportConfig()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
 				Disabled(!hasTargetBackend).
 				OnClick(a.openSSHConfigImportModal)
 		}
-		settingsButton(c, "remote-paste-pairing-hdr", p, tx.RemotePastePairing()).
-			MinHeight(workspaceControlSize(c, 30)).
+		kit.SettingsButton(c, "remote-paste-pairing-hdr", p, tx.RemotePastePairing()).
+			MinHeight(kit.WorkspaceControlSize(c, 30)).
 			Disabled(!canPairOrAdd).
 			OnClick(func() {
 				a.pairRemoteHostFromInput(services.ReadClipboard())
 			})
 		if !a.isDesktopPlatform() {
-			settingsButton(c, "remote-scan-qr-hdr", p, tx.RemoteScanQR()).
-				MinHeight(workspaceControlSize(c, 30)).
+			kit.SettingsButton(c, "remote-scan-qr-hdr", p, tx.RemoteScanQR()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
 				Disabled(!canPairOrAdd).
 				OnClick(a.openMobileQRScanner)
 		}
-		settingsPrimaryButton(c, "remote-add-host-btn", p, tx.RemoteAddHost()).
-			MinHeight(workspaceControlSize(c, 30)).
+		kit.SettingsPrimaryButton(c, "remote-add-host-btn", p, tx.RemoteAddHost()).
+			MinHeight(kit.WorkspaceControlSize(c, 30)).
 			Disabled(!canPairOrAdd).
 			OnClick(a.openAddRemoteHostModal)
 	}
@@ -160,7 +161,7 @@ func (a *app) renderRemoteHostsHeaderAndActions(
 	}
 }
 
-func (a *app) renderRemoteHostsEmptyCard(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) renderRemoteHostsEmptyCard(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	supportsSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
 	hasTargetBackend := a.hasControlBackendFor(a.effectiveSettingsTarget())
 	canPairOrAdd := a.remoteHostStore() != nil || !a.isDesktopPlatform()
@@ -173,21 +174,21 @@ func (a *app) renderRemoteHostsEmptyCard(c *ui.Context, p uiPalette, tx locales.
 		if !a.isDesktopPlatform() {
 			btnH := a.touchControlSize(c, 40)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				settingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
+				kit.SettingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
 					FillWidth().MinHeight(btnH).
 					Disabled(!canPairOrAdd).OnClick(a.openMobileQRScanner)
 				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
+					kit.SettingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
 						Grow(1).MinWidth(0).MinHeight(btnH).
 						Disabled(!canPairOrAdd).OnClick(func() {
 						a.pairRemoteHostFromInput(services.ReadClipboard())
 					})
-					settingsButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
+					kit.SettingsButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
 						Grow(1).MinWidth(0).MinHeight(btnH).
 						Disabled(!canPairOrAdd).OnClick(a.openAddRemoteHostModal)
 				})
 				if supportsSSH {
-					settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
+					kit.SettingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
 						FillWidth().MinHeight(btnH).
 						Disabled(!hasTargetBackend).OnClick(a.openSSHConfigImportModal)
 				}
@@ -195,16 +196,16 @@ func (a *app) renderRemoteHostsEmptyCard(c *ui.Context, p uiPalette, tx locales.
 			return
 		}
 		ui.Row(c).Wrap().Gap(8).Children(func() {
-			settingsPrimaryButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
-				MinHeight(workspaceControlSize(c, 30)).
+			kit.SettingsPrimaryButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
 				Disabled(a.remoteHostStore() == nil).OnClick(a.openAddRemoteHostModal)
-			settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
-				MinHeight(workspaceControlSize(c, 30)).
+			kit.SettingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
 				Disabled(a.remoteHostStore() == nil).OnClick(func() {
 				a.pairRemoteHostFromInput(services.ReadClipboard())
 			})
 			if supportsSSH {
-				settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
+				kit.SettingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
 					Disabled(!hasTargetBackend).OnClick(a.openSSHConfigImportModal)
 			}
 		})
@@ -213,7 +214,7 @@ func (a *app) renderRemoteHostsEmptyCard(c *ui.Context, p uiPalette, tx locales.
 
 func (a *app) renderRemoteHostRow(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	card ui.Color,
 	trackColor ui.Color,
 	hostRec kongproto.HostRecord,
@@ -311,15 +312,15 @@ func (a *app) renderRemoteHostRow(
 			}
 			actions.Children(func() {
 				if conn.installing {
-					settingsPrimaryButton(c, "remote-install-"+hostRec.ID, p, tx.RemoteInstallServer()).
+					kit.SettingsPrimaryButton(c, "remote-install-"+hostRec.ID, p, tx.RemoteInstallServer()).
 						Disabled(conn.installing).
 						OnClick(func() { a.installRemoteServerOverSSH(hostRec.ID, nil) })
 				}
 				if conn.connected {
-					settingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
+					kit.SettingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
 						Tooltip(tx.SettingsRemoteConfigureAction()).
 						OnClick(func() { a.openDeviceSettingsForHost(hostRec.ID, "devices") })
-					settingsIconButton(c, "remote-open-folder-"+hostRec.ID, p, tx.RemoteOpenFolder(), folderIcon).
+					kit.SettingsIconButton(c, "remote-open-folder-"+hostRec.ID, p, tx.RemoteOpenFolder(), kit.FolderIcon).
 						Tooltip(tx.RemoteOpenFolder()).
 						OnClick(func() {
 							a.openRemoteFolderPicker(hostRec.ID, func(sid, chosenPath string) {
@@ -327,30 +328,30 @@ func (a *app) renderRemoteHostRow(
 							})
 						})
 					if (conn.status.Capabilities == nil && hostRec.Card == nil) || a.targetSupportsRemoteDesktop(hostRec.ID) {
-						settingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
+						kit.SettingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
 							Tooltip(tx.RemoteDesktopOpen()).
 							OnClick(func() { a.openRemoteDesktopHost(hostRec) })
 					}
 				}
 				switch {
 				case hostRec.Disabled:
-					settingsButton(c, "remote-enable-"+hostRec.ID, p, tx.RemoteConnect()).
+					kit.SettingsButton(c, "remote-enable-"+hostRec.ID, p, tx.RemoteConnect()).
 						OnClick(func() { a.toggleRemoteHostDisabled(hostRec, false) })
 				case conn.connected || conn.connecting:
-					settingsButton(c, "remote-disconnect-"+hostRec.ID, p, tx.RemoteDisconnect()).
+					kit.SettingsButton(c, "remote-disconnect-"+hostRec.ID, p, tx.RemoteDisconnect()).
 						OnClick(func() { a.toggleRemoteHostDisabled(hostRec, true) })
 				default:
-					settingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
+					kit.SettingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
 						OnClick(func() { a.retryRemoteHostAsync(hostRec.ID) })
 				}
 				if hostRec.RegistryManaged {
-					settingsButton(c, "remote-methods-"+hostRec.ID, p, tx.RemoteConnectionMethods()).
+					kit.SettingsButton(c, "remote-methods-"+hostRec.ID, p, tx.RemoteConnectionMethods()).
 						OnClick(func() { a.openCloudMethodEditor(hostRec) })
 				} else {
-					settingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
+					kit.SettingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
 						OnClick(func() { a.openEditRemoteHostModal(hostRec) })
 				}
-				settingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
+				kit.SettingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
 					OnClick(func() {
 						a.server.confirmModal.confirmTitle = tx.RemoteRemoveConfirmTitle(displayHostLabel(hostRec.Label))
 						a.server.confirmModal.confirmDetail = tx.RemoteRemoveConfirmDetail()

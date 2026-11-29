@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 )
@@ -636,7 +637,7 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 	if !a.hasControlBackendFor(ownerSID) {
 		// Keep the banner until the connection is back and hydration can
 		// actually run again; reconnect re-attaches automatically.
-		if ownerSID == localServerID && platformDesktop {
+		if ownerSID == localServerID && kit.PlatformDesktop {
 			a.connectServerAsync()
 		} else if ownerSID != localServerID {
 			a.connectRemoteHostAsync(ownerSID)
@@ -680,7 +681,7 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		sv.hydration.hydrateError = false
 		sv.clearTurnError()
 		sv.contentSeq++
-		if ownerSID == localServerID && platformDesktop {
+		if ownerSID == localServerID && kit.PlatformDesktop {
 			a.connectServerAsync()
 		} else if ownerSID != localServerID {
 			a.connectRemoteHostAsync(ownerSID)

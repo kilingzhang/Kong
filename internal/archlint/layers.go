@@ -19,12 +19,13 @@ const (
 )
 
 type pkgRole struct {
-	layer    archLayer
-	name     string
-	zeroKong bool // true for kongproto / locales: 0 internal kong/* imports allowed
-	uiOnly   bool // true for L0 UI primitive leaves (may import mygo/ui, UI-entry only)
-	isCLI    bool // true for CLI entrypoints (isolated from L3-Client & mygo/ui)
-	isDaemon bool // true for internal/kongd itself
+	layer       archLayer
+	name        string
+	zeroKong    bool // true for kongproto / locales: 0 internal kong/* imports allowed
+	uiOnly      bool // true for L0 UI primitive leaves (may import mygo/ui, UI-entry only)
+	isCLI       bool // true for CLI entrypoints (isolated from L3-Client & mygo/ui)
+	isDaemon    bool // true for internal/kongd itself
+	isUIFeature bool // true for L4 internal/ui/* feature packages (isolated from siblings)
 }
 
 var foundationAllowedEdges = map[string]map[string]bool{
@@ -39,6 +40,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
 	"internal/creation":            {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
+	"internal/ui/kit":              {"resources/ui": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/kongproto": true, "internal/agentproto": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -149,6 +151,12 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 	switch {
 	case pkgRel == ".":
 		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
+	case pkgRel == "resources/ui" || pkgRel == "resources/brand":
+		return pkgRole{layer: layerFoundation, name: "L0 UI Asset Catalog", zeroKong: true, uiOnly: true}, true
+	case pkgRel == "internal/ui/kit":
+		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true
+	case strings.HasPrefix(pkgRel, "internal/ui/"):
+		return pkgRole{layer: layerEntry, name: "L4 UI Feature", uiOnly: true, isUIFeature: true}, true
 	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/"):
 		return pkgRole{layer: layerEntry, name: "L4 CLI Entrypoint", isCLI: true}, true
 	case foundationZeroLeaves[pkgRel]:
@@ -469,6 +477,10 @@ func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 	if dst.layer == layerDriver {
 		return fmt.Sprintf("L4 UI 入口（main）禁止跨层直连服务端驱动 %s", dstPkg),
 			"UI 严禁直接导入具体引擎/工作树驱动实现（internal/agentsvc/*），请通过 L1 模型与 gateway.Client RPC 交互。", true
+	}
+	if src.isUIFeature && dst.isUIFeature && !strings.HasPrefix(dstPkg, srcPkg+"/") {
+		return fmt.Sprintf("L4 UI 特性包横向隔离：%s 禁止导入兄弟特性包 %s", srcPkg, dstPkg),
+			fmt.Sprintf("各 internal/ui/* 特性包必须保持独立并通过 Port 接口与主壳通信，公共组件请下沉至 internal/ui/kit，移除对 %s 的导入。", dstPkg), true
 	}
 	if dstPkg == "internal/agentinspect" || dstPkg == "internal/remotehostsvc" || dstPkg == "internal/serverui" {
 		return fmt.Sprintf("L4 UI 入口（main）禁止导入服务端/CLI 宿主包 %s", dstPkg),

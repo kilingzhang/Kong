@@ -6,6 +6,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 import (
@@ -118,7 +119,7 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	a.prefs.Interface.Language = lang
 	a.prefs.Interface.Scheme = 1
 	a.material = 0
-	a.motion = int(motionOff) // deterministic 1-frame settle unless explicitly testing motion
+	a.motion = int(kit.MotionOff) // deterministic 1-frame settle unless explicitly testing motion
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -788,7 +789,7 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	// 1. Entrance animation with motionSnappy settles cleanly and motionOff/ReduceMotion finishes at frame 0.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
@@ -802,7 +803,7 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 		t.Fatal("expected entranceAt to clear after 140ms transition")
 	}
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(proj.RootPath, "README.md")})
 	tt.Frame()
 	if fp.mdView.mdPreviewMode != true {
@@ -844,7 +845,7 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 			tt.SetDark(dark)
 			tt.Frame()
 
-			p := a.themePalette(dark, uiColors(dark))
+			p := a.themePalette(dark, kit.Colors(dark))
 			theme := &ui.Theme{Dark: dark}
 			edTheme := appEditorTheme(theme, p)
 			if edTheme.Background.A != 0 || edTheme.Background.R == 0 {
@@ -954,7 +955,7 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	}
 
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.server.connected = true

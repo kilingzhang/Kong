@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -32,7 +33,7 @@ func TestSystemNotificationRowsExplainMissingPermission(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.subsystems.notices.permission = "not-determined"
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsMainSection(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsMainSection(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 900)
 	tt.Frame()
 	if !tt.HasText(a.msg().NotifSystemNeedsPermission()) {
@@ -325,7 +326,7 @@ func TestTerminalNotificationsFollowDoneStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Done.Enabled = false
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 	terminal, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTerminal())
@@ -344,7 +345,7 @@ func TestTailscaleAlertsFollowTheirStatuses(t *testing.T) {
 	a.prefs.Notifications.Blocked.Enabled = false
 	a.prefs.Notifications.Error.Enabled = false
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 	tsSwitch, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTailscaleAlerts())
@@ -421,7 +422,7 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 	}
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 

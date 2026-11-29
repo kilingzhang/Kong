@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
@@ -23,8 +24,8 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	a.material = material
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 	d := false
 	a.compactNavB.platformDesktopOverride = &d
 

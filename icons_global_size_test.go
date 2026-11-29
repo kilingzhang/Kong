@@ -2,49 +2,68 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
 // TestIconsDrawAtOneGlobalSize guards the app-wide icon standard: every
-// functional icon draws through iconRef.standardView, which uses uiIconSize
+// functional icon draws through IconRef.StandardView, which uses UIIconSize
 // (16 DIP) with natural optical sizing, so the sidebar footer's appearance,
-// creation, and settings glyphs match every other surface. icons.go is
-// exempt because it defines those methods and the terminal tab badge's
+// creation, and settings glyphs match every other surface. internal/ui/kit/icons.go
+// is exempt because it defines those methods and the terminal tab badge's
 // glyph, which is etched into its fixed plate rather than standing alone.
 func TestIconsDrawAtOneGlobalSize(t *testing.T) {
-	literal := regexp.MustCompile(`\.(?:view|naturalView)\((?:c|ctx), [0-9]`)
-	natural := regexp.MustCompile(`\.naturalView\(`)
+	literal := regexp.MustCompile(`\.(?:view|View|naturalView|NaturalView)\((?:c|ctx), [0-9]`)
+	natural := regexp.MustCompile(`\.(?:naturalView|NaturalView)\(`)
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
+	var files []string
+	if entries, err := os.ReadDir("."); err != nil {
 		t.Fatal(err)
+	} else {
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+				files = append(files, name)
+			}
+		}
+	}
+	if _, err := os.Stat("internal/ui"); err == nil {
+		if err := filepath.WalkDir("internal/ui", func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel := filepath.ToSlash(path)
+			if d.IsDir() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || rel == "internal/ui/kit/icons.go" {
+				return nil
+			}
+			files = append(files, rel)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	standardCalls := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "icons.go" {
-			continue
-		}
-		data, err := os.ReadFile(name)
+	for _, rel := range files {
+		data, err := os.ReadFile(rel)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			if literal.MatchString(line) {
-				t.Errorf("%s:%d draws an icon at a literal size; use standardView so every icon shares uiIconSize:\n  %s", name, i+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d draws an icon at a literal size; use StandardView so every icon shares UIIconSize:\n  %s", rel, i+1, strings.TrimSpace(line))
 			}
 			if natural.MatchString(line) {
-				t.Errorf("%s:%d bypasses the standard with naturalView; use standardView:\n  %s", name, i+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d bypasses the standard with NaturalView; use StandardView:\n  %s", rel, i+1, strings.TrimSpace(line))
 			}
-			if strings.Contains(line, ".standardView(") {
+			if strings.Contains(line, ".StandardView(") {
 				standardCalls++
 			}
 		}
 	}
 	if standardCalls == 0 {
-		t.Fatal("no standardView icon draws found; the global icon standard is not wired")
+		t.Fatal("no StandardView icon draws found; the global icon standard is not wired")
 	}
 }
 

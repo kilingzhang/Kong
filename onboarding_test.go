@@ -17,6 +17,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func imageDiffCount(a, b image.Image) int {
@@ -243,7 +244,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.startOnboarding(false)
 	tt := newTester(t, a)
 
@@ -304,14 +305,14 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 		t.Fatalf("Material Glass not applied, got %d", a.material)
 	}
 	click(t, tt, "Natural")
-	if motionMode(a.motion) != motionNatural {
+	if kit.MotionMode(a.motion) != kit.MotionNatural {
 		t.Fatalf("Motion Natural not applied, got %d", a.motion)
 	}
 	click(t, tt, "Snappy")
-	if motionMode(a.motion) != motionSnappy {
+	if kit.MotionMode(a.motion) != kit.MotionSnappy {
 		t.Fatalf("Motion Snappy not applied, got %d", a.motion)
 	}
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Back button and step dot jump.
 	click(t, tt, "Back")
@@ -409,7 +410,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.startOnboarding(false)
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -454,7 +455,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	}
 
 	// 5. Animation Style: Off strictly freezes pixel matrix & uses instant Jump transitions.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.reopenOnboarding()
 	tt.Frame()
 	off0 := tt.Image()
@@ -471,7 +472,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	}
 
 	// 6. OS ReduceMotion also freezes fluid matrix & uses instant Jump transitions.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.startOnboarding(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -483,7 +484,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 		t.Fatalf("expected zero frame drift under ReduceMotion, got %d changed pixels", diff)
 	}
 	// 7. Hidden window freezes onboarding fluid flowTime cleanly and resumes on show.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.startOnboarding(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	tt.Frame()

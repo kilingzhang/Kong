@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -10,8 +11,8 @@ import (
 
 type agentSidebarSessionRowSpec struct {
 	t                 *ui.Theme
-	p                 uiPalette
-	m                 UIMetrics
+	p                 kit.Palette
+	m                 kit.UIMetrics
 	tx                locales.Messages
 	sess              agentproto.Session
 	active            bool
@@ -99,7 +100,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 
 	titleLineH := max(float32(18), m.FontSize+5)
 	metaLineH := max(float32(15), m.FontSize+2)
-	pinH := min(workspaceControlSize(c, 16), titleLineH)
+	pinH := min(kit.WorkspaceControlSize(c, 16), titleLineH)
 	actionLabel := tx.AgentSettleSession()
 	actionIcon := agentSettleCheckIcon
 	if sess.SettledAt != nil {
@@ -115,7 +116,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 		actionLabel: actionLabel, actionIcon: actionIcon, statusTone: statusTone,
 		sessRowH: sessRowH, sessRadius: sessRadius, monogramSize: monogramSize, monogramRadius: monogramRadius,
 		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH,
-		reopenSize:   min(sessRowH, workspaceControlSize(c, 20)),
+		reopenSize:   min(sessRowH, kit.WorkspaceControlSize(c, 20)),
 		pendingCount: pendingCount, recentPosition: recentPosition,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot, compact: compact,

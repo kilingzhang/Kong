@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -494,7 +495,7 @@ func (v *mdVirtualDoc) findAnchorChunk(anchor string) int {
 // scrollable subtree (which forces MyGo's paintGroup to allocate an offscreen
 // Canvas, disable culling, walk the full subtree 5x, and run an extra Metal
 // render pass on every scroll frame).
-func (a *app) renderInactivePaneFadeScrim(c *ui.Context, t *ui.Theme, p uiPalette) {
+func (a *app) renderInactivePaneFadeScrim(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	_, _, inactive, _ := a.mainSurfaces(t, p)
 	base := inactive
 	if base.A < 255 {
@@ -504,7 +505,7 @@ func (a *app) renderInactivePaneFadeScrim(c *ui.Context, t *ui.Theme, p uiPalett
 			// Match the light glass inactive surface tone instead of bright
 			// opaque p.Canvas, so the scrim dims foreground content without
 			// lifting the glass pane above the sidebar or exaggerating split seams.
-			base = shellGlassBackdrop(false, p, a.prefs.Interface.Tint).Mix(p.Text, 0.10)
+			base = kit.ShellGlassBackdrop(false, p, a.prefs.Interface.Tint).Mix(p.Text, 0.10)
 		}
 	}
 	// Compositing base at 0.32 alpha over content yields 0.68*content + 0.32*base,
@@ -514,7 +515,7 @@ func (a *app) renderInactivePaneFadeScrim(c *ui.Context, t *ui.Theme, p uiPalett
 
 type filePreviewViewArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tx      locales.Messages
 	blockID string
 	fp      *filePreviewPane

@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 )
 
 func TestPersonalIrohRelaysLifecycle(t *testing.T) {
@@ -60,8 +61,8 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available"}

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
@@ -74,7 +75,7 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 			parentTitle string
 			iconWidth   float32
 		}{
-			{name: "sidechat", sessionID: side.ID, label: tx.AgentSideChatContextFrom(), parentTitle: parent.Title, iconWidth: uiIconSize},
+			{name: "sidechat", sessionID: side.ID, label: tx.AgentSideChatContextFrom(), parentTitle: parent.Title, iconWidth: kit.UIIconSize},
 			{name: "subagent", sessionID: sub.ID, label: tx.AgentSubagentSpawnedBy(), parentTitle: parent.Title, iconWidth: 13},
 		} {
 			blk.SessionID = tc.sessionID

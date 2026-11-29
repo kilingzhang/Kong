@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -169,10 +170,10 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 					fBtn.Background(p.Hover)
 				}
 				fBtn.Children(func() {
-					agentToolFileIcon(firstNonEmpty(rawPath, rel)).standardView(c, tones.Secondary).Shrink(0)
+					agentToolFileIcon(firstNonEmpty(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-					externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
 				fBtn.OnClick(func() {
 					a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
@@ -295,7 +296,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 				ic = agentFolderIcon
 			}
 			draw := func() {
-				ic.standardView(c, tones.Secondary).Shrink(0)
+				ic.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, entry).Font(monoFont).FontSize(codeFont).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			}
 			if canOpen {
@@ -429,7 +430,7 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 				if strings.TrimSpace(copyPayload) != "" {
 					copied := agentToolCopyActive(c, sv, copyKey)
 					copyWrap := ui.Box(c.Key("sh-copy-wrap-" + item.ID)).Shrink(0)
-					if usesTouchControls(c) || cardHovered || hdr.Hovered() || copyWrap.Hovered() || copied {
+					if kit.UsesTouchControls(c) || cardHovered || hdr.Hovered() || copyWrap.Hovered() || copied {
 						copyWrap.Opacity(1)
 					} else {
 						copyWrap.Opacity(0)

@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"time"
@@ -430,7 +431,7 @@ func (a *app) remoteDesktopFinishAppCrop() {
 }
 
 type rdSnugOverlayArgs struct {
-	p          uiPalette
+	p          kit.Palette
 	ch         rdChromePalette
 	tx         locales.Messages
 	st         *remoteDesktopState
@@ -472,7 +473,7 @@ func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayAr
 			})
 		})
 		thumbBtn.OnClick(func() {
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			st.appShot.appShotGen++ // stop 5s auto-expire while cropping
 			st.appShot.appShotCropping = true
 			st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
@@ -605,7 +606,7 @@ func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 				ui.Text(c, tx.RemoteDesktopAppConfirmCancel()).FontSize(15).FontWeight(500).TextColor(white).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				st.appShot.appShotCropping = false
 				st.appShot.appShotGen++
 				a.remoteDesktopScheduleShotExpire(st.gen, st.appShot.appShotGen, 5*time.Second)
@@ -620,7 +621,7 @@ func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 				ui.Text(c, tx.RemoteDesktopAppSnapshotCropDone()).FontSize(15).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			doneBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.remoteDesktopFinishAppCrop()
 			})
 		})

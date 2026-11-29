@@ -6,7 +6,7 @@ To prevent specifications from drifting away from code or bloating into unmainta
 
 1. **Top-Level Living Documents (update in the same change whenever active product scope, visual tokens, or repository rules change)**:
    - [PRODUCT.md](../../PRODUCT.md): product positioning, core scenarios, and user-facing scope.
-   - [DESIGN.md](../../DESIGN.md): active window geometry, type scale, color themes, icon tiers, and motion rules (checked against [design_tokens.go](../../design_tokens.go) by `doc_hygiene_test.go`).
+   - [DESIGN.md](../../DESIGN.md): active window geometry, type scale, color themes, icon tiers, and motion rules (checked against [internal/ui/kit/tokens.go](../../internal/ui/kit/tokens.go) by `doc_hygiene_test.go`).
    - [AGENTS.md](../../AGENTS.md): core runtime/resource invariants, scoped verification commands, and macOS install flow.
    - [docs/specs/README.md](README.md) *(this file)*: domain ownership map and active vs. superseded spec registry.
 2. **Undated Living Domain Specs (`docs/specs/<domain>.md`, `Status: Active`, capped at `<= 160` lines)**:

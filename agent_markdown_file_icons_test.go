@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
@@ -17,7 +18,7 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.collapsed = true
 	a.prefs.Notifications.Working.Enabled = false
 	a.prefs.Notifications.Done.Enabled = false
@@ -34,7 +35,7 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	// Verify file link icon + color helpers directly across common languages and web URLs.
-	p := a.themePalette(false, uiColors(false))
+	p := a.themePalette(false, kit.Colors(false))
 	for _, sample := range []string{
 		filepath.Join(h.repoDir, "Orchestrator.ts"),
 		filepath.Join(h.repoDir, "history_paging.go"),

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -11,9 +12,9 @@ import (
 
 type deviceToolsDrawerCtx struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
-	surf       agentSurfaceSpec
+	surf       kit.AgentSurfaceSpec
 	tx         locales.Messages
 	activeSurf *rightPanelSurface
 	sid        string
@@ -53,7 +54,7 @@ func (dc *deviceToolsDrawerCtx) toggleRow(c *ui.Context, key, lbl string, val bo
 	v := val
 	ui.Row(c.Key("dev-togrow-" + dc.activeSurf.ID + "-" + key)).FillWidth().MinHeight(28).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, lbl).FontSize(12).TextColor(dc.p.Text).Grow(1).SingleLine().Ellipsis("…")
-		sw := settingsSwitchKeyed(c.Key("dev-tog-"+dc.activeSurf.ID+"-"+key), &v).Label(lbl).Disabled(dc.busy)
+		sw := kit.SettingsSwitchKeyed(c.Key("dev-tog-"+dc.activeSurf.ID+"-"+key), &v).Label(lbl).Disabled(dc.busy)
 		sw.OnChange(func() { onChange(v) })
 	})
 }
@@ -250,7 +251,7 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 		axVal := activeSurf.devView.DeviceAxOverlay
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.DevAxOverlayLabel()).FontSize(12).TextColor(p.Text).Grow(1)
-			sw := settingsSwitchKeyed(c.Key("dev-ax-sw-"+activeSurf.ID), &axVal).Label(tx.DevAxOverlayLabel())
+			sw := kit.SettingsSwitchKeyed(c.Key("dev-ax-sw-"+activeSurf.ID), &axVal).Label(tx.DevAxOverlayLabel())
 			sw.OnChange(func() {
 				activeSurf.devView.DeviceAxOverlay = axVal
 				a.evalDeviceWebView(activeSurf.devView.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setAxOverlay(%v)", axVal))
@@ -433,9 +434,9 @@ func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDraw
 			Gap(5).AlignItems(ui.Center).Justify(ui.Start).Label(tx.DevSectionEventLog())
 		evBtn.Children(func() {
 			if activeSurf.devMenus.DeviceEventLogOpen {
-				wsChevronDownIcon.actionView(c, tones.Secondary)
+				kit.WSChevronDownIcon.ActionView(c, tones.Secondary)
 			} else {
-				wsChevronRightIcon.actionView(c, tones.Secondary)
+				kit.WSChevronRightIcon.ActionView(c, tones.Secondary)
 			}
 			ui.Text(c, tx.DevSectionEventLog()).FontSize(11).FontWeight(600).TextColor(tones.Secondary)
 		})

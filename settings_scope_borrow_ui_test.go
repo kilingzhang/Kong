@@ -12,13 +12,14 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 
 	var mu sync.Mutex
@@ -124,8 +125,8 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	a.gw.mu.Unlock()
 
 	mobileView := func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
-		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		p := kit.Colors(c.Theme().Dark)
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Padding(16).Children(func() {
 			a.renderActiveIngressGatewaySection(c, p, card, true)
 		})

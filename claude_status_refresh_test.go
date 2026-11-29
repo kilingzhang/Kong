@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
@@ -46,9 +47,9 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	var refreshLabel string
 	tt := ui.NewTester(func(c *ui.Context) {
 		refreshLabel = a.tx(c).ClaudeAccountRefreshAction()
-		_, card, _, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Children(func() {
-			a.claudeAccountMainSection(c, uiColors(c.Theme().Dark), card)
+			a.claudeAccountMainSection(c, kit.Colors(c.Theme().Dark), card)
 		})
 	}, 980, 900)
 	waitForQuery := func() {

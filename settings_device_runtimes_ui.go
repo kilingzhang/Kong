@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -426,7 +427,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 
 // --- Target Switcher UI Components ---
 
-func settingsTargetDotColor(p uiPalette, target settingsDeviceTarget) ui.Color {
+func settingsTargetDotColor(p kit.Palette, target settingsDeviceTarget) ui.Color {
 	switch {
 	case target.Connected:
 		return p.Success
@@ -437,9 +438,9 @@ func settingsTargetDotColor(p uiPalette, target settingsDeviceTarget) ui.Color {
 	}
 }
 
-func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	t := c.Theme()
-	_, _, cardColor, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, cardColor, _, selectedColor, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	targets := a.settingsDeviceTargets(tx)
 	if len(targets) == 0 {
 		return
@@ -470,7 +471,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 	if len(targets) > 1 {
 		if pill.Pressed() {
 			pill.Background(p.Pressed)
-		} else if touchHover(c, pill) {
+		} else if kit.TouchHover(c, pill) {
 			pill.Background(p.Hover)
 		}
 		pill.OnClick(func() {
@@ -483,7 +484,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 		ui.Box(c).Size(6, 6).Radius(3).Background(settingsTargetDotColor(p, active)).Shrink(0)
 		ui.Text(c, active.Label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().MaxWidth(pillMaxTextW).Ellipsis("…")
 		if len(targets) > 1 {
-			chevronUpDown.standardView(c, p.Muted).Shrink(0)
+			kit.ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
 		}
 	})
 
@@ -500,7 +501,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 						row.Background(selectedColor)
 					} else if row.Pressed() {
 						row.Background(p.Pressed)
-					} else if touchHover(c, row) {
+					} else if kit.TouchHover(c, row) {
 						row.Background(p.Hover)
 					}
 					row.Children(func() {
@@ -515,7 +516,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 							}
 						})
 						if isSel {
-							copiedIcon.standardView(c, p.Accent).Shrink(0)
+							kit.CopiedIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 					row.OnClick(func() {
@@ -533,7 +534,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p uiPalette, tx loca
 	}
 }
 
-func (a *app) renderSettingsTargetBanner(c *ui.Context, p uiPalette, card ui.Color, tx locales.Messages) {
+func (a *app) renderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
 	catID := ""
 	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) {
 		catID = settingsCategories[a.settings.selected].id
@@ -551,7 +552,7 @@ func (a *app) renderSettingsTargetBanner(c *ui.Context, p uiPalette, card ui.Col
 				Radius(10).Background(p.Warning.Alpha(.08)).Border(1, p.Warning.Alpha(.28)).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
 				ui.Text(c, tx.SettingsTargetOfflineBanner(devName)).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0)
-				settingsButton(c, "settings-remote-banner-retry", p, tx.RemoteRetry()).
+				kit.SettingsButton(c, "settings-remote-banner-retry", p, tx.RemoteRetry()).
 					OnClick(func() { a.retryRemoteHostAsync(target) })
 			})
 		}
@@ -562,7 +563,7 @@ func (a *app) renderSettingsTargetBanner(c *ui.Context, p uiPalette, card ui.Col
 
 // renderRemoteNodeSharedDesktopSubpage renders remote host screen-sharing permissions
 // and unlock controls for a non-ingress peer node.
-func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, card ui.Color, serverID string) {
+func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
 	tx := a.tx(c)
 	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
 
@@ -605,14 +606,14 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 			shareDetail = rhText("Sharing")
 		}
 		settingsRow(c, p, rhText("Sharing"), shareDetail, func() {
-			settingsDangerButton(c, "remote-rh-stop-all-"+serverID, p, rhText("StopSharing")).
+			kit.SettingsDangerButton(c, "remote-rh-stop-all-"+serverID, p, rhText("StopSharing")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || st.remoteHost.ActiveSessions == 0).
 				OnClick(func() { a.remoteServerStopAllSharing(serverID) })
 		})
 		settingsRule(c, p)
 		keepAwake := st.remoteHost.KeepAwake
 		settingsRow(c, p, rhText("KeepAwake"), rhText("KeepAwakeDetail"), func() {
-			settingsSwitchKeyed(c.Key("remote-rh-keep-awake-"+serverID), &keepAwake).
+			kit.SettingsSwitchKeyed(c.Key("remote-rh-keep-awake-"+serverID), &keepAwake).
 				Label(rhText("KeepAwake")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {
@@ -631,7 +632,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 			autoUnlockDetail = tx.SettingsTargetLocalMacOnly(devLabel)
 		}
 		settingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
-			settingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
+			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
 				Label(rhText("AutoUnlock")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || !st.remoteHost.AutoUnlockPasswordSet).
 				OnChange(func() {
@@ -642,7 +643,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 		settingsRule(c, p)
 		autoLock := st.remoteHost.AutoLockOnDisconnect
 		settingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
-			settingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
+			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
 				Label(rhText("AutoLockOnDisconnect")).
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {

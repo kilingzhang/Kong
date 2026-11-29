@@ -4,16 +4,17 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 type agentComposerDeckArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
-	m             UIMetrics
+	m             kit.UIMetrics
 	blk           *UIBlock
 	blockID       string
 	pv            *agentPaneView
@@ -31,7 +32,7 @@ type agentComposerDeckArgs struct {
 
 type agentCitationCardArgs struct {
 	t                 *ui.Theme
-	p                 uiPalette
+	p                 kit.Palette
 	tones             agentTones
 	tx                locales.Messages
 	blockID           string
@@ -51,13 +52,13 @@ type agentCitationCardArgs struct {
 
 type agentEffortSliderArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	blk           *UIBlock
 	s             *agentEffortSliderState
-	opts          []selectOption
+	opts          []kit.SelectOption
 	recIdx        int
 	maxIdx        int
 	disableMotion bool
@@ -75,14 +76,14 @@ type effortPaintOpts struct {
 	g             float32
 	secs          float64
 	dark          bool
-	pal           uiPalette
+	pal           kit.Palette
 	disableMotion bool
 }
 
 type agentMemoryCiteArgs struct {
 	t           *ui.Theme
-	p           uiPalette
-	surf        agentSurfaceSpec
+	p           kit.Palette
+	surf        kit.AgentSurfaceSpec
 	tones       agentTones
 	tx          locales.Messages
 	blockID     string
@@ -130,7 +131,7 @@ type agentTurnEnqueueReq struct {
 
 type agentUserMsgBodyArgs struct {
 	tones          agentTones
-	p              uiPalette
+	p              kit.Palette
 	tx             locales.Messages
 	sv             *agentSessionView
 	location       agentUserMessageLocation
@@ -139,7 +140,7 @@ type agentUserMsgBodyArgs struct {
 }
 
 type agentRunningClusterArgs struct {
-	p             uiPalette
+	p             kit.Palette
 	tx            locales.Messages
 	blk           *UIBlock
 	pv            *agentPaneView
@@ -165,7 +166,7 @@ type agentRunningClusterRenderState struct {
 
 type agentUserInputCardArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -179,7 +180,7 @@ type agentUserInputCardArgs struct {
 
 type agentTurnCopyOpts struct {
 	tones         agentTones
-	p             uiPalette
+	p             kit.Palette
 	btnKey        string
 	swapKey       string
 	copyLabel     string
@@ -193,15 +194,15 @@ type agentTurnCopyOpts struct {
 
 type agentRollbackViewArgs struct {
 	t        *ui.Theme
-	p        uiPalette
+	p        kit.Palette
 	tones    agentTones
-	surf     agentSurfaceSpec
+	surf     kit.AgentSurfaceSpec
 	listMaxH float32
 }
 
 type agentMinimalTraceArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	pv            *agentPaneView
@@ -228,7 +229,7 @@ type agentMinimalWorkRenderArgs struct {
 type swarmMemberSpriteOpts struct {
 	size          float32
 	dark          bool
-	p             uiPalette
+	p             kit.Palette
 	role          string
 	archetype     string
 	status        string
@@ -237,7 +238,7 @@ type swarmMemberSpriteOpts struct {
 
 type swarmBoardPanelArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -251,7 +252,7 @@ type swarmBoardPanelArgs struct {
 
 type citationToolbarArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
 	tx    locales.Messages
 	blk   *UIBlock
@@ -260,7 +261,7 @@ type citationToolbarArgs struct {
 
 type panelSelectionOverlayArgs struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
 	tx         locales.Messages
 	blk        *UIBlock
@@ -279,7 +280,7 @@ type agentMarkdownLinkArgs struct {
 
 type agentMarkdownOptsArgs struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	ct          agentCardPalette
 	pv          *agentPaneView
@@ -290,7 +291,7 @@ type agentMarkdownOptsArgs struct {
 
 type agentUserBubbleBoxArgs struct {
 	tones       agentTones
-	p           uiPalette
+	p           kit.Palette
 	tx          locales.Messages
 	sv          *agentSessionView
 	blockID     string
@@ -300,7 +301,7 @@ type agentUserBubbleBoxArgs struct {
 }
 
 type agentTurnMinimapArgs struct {
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	tx      locales.Messages
 	blockID string
@@ -311,9 +312,9 @@ type agentTurnMinimapArgs struct {
 
 type agentNewSessionPaneArgs struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
-	m          UIMetrics
+	m          kit.UIMetrics
 	tx         locales.Messages
 	blk        *UIBlock
 	pv         *agentPaneView
@@ -326,8 +327,8 @@ type agentNewSessionPaneArgs struct {
 type agentEmptyPaneArgs struct {
 	t     *ui.Theme
 	tones agentTones
-	p     uiPalette
-	m     UIMetrics
+	p     kit.Palette
+	m     kit.UIMetrics
 	tx    locales.Messages
 	blk   *UIBlock
 	pv    *agentPaneView
@@ -345,7 +346,7 @@ type imageEditorToolbarBtnOpts struct {
 
 type agentUserMetaRowArgs struct {
 	tones       agentTones
-	p           uiPalette
+	p           kit.Palette
 	tx          locales.Messages
 	blockID     string
 	item        *agentRenderItem
@@ -355,7 +356,7 @@ type agentUserMetaRowArgs struct {
 
 type projectMonogramOpts struct {
 	dark     bool
-	p        uiPalette
+	p        kit.Palette
 	name     string
 	size     float32
 	radius   float32
@@ -364,7 +365,7 @@ type projectMonogramOpts struct {
 }
 
 type agentCompanionHeaderArgs struct {
-	p                uiPalette
+	p                kit.Palette
 	tones            agentTones
 	tx               locales.Messages
 	wl               *workspaceLayout
@@ -378,7 +379,7 @@ type agentCompanionHeaderArgs struct {
 
 type agentComposerSkillPreviewArgs struct {
 	t         *ui.Theme
-	p         uiPalette
+	p         kit.Palette
 	tones     agentTones
 	tx        locales.Messages
 	blk       *UIBlock
@@ -390,7 +391,7 @@ type agentComposerSkillPreviewArgs struct {
 }
 
 type agentStopTaskButtonOpts struct {
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	keyPrefix     string
@@ -404,7 +405,7 @@ type agentStopTaskButtonOpts struct {
 
 type agentComposerPaneArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
 	tx    locales.Messages
 	blk   *UIBlock
@@ -415,7 +416,7 @@ type agentComposerPaneArgs struct {
 
 type agentSchedulerEventCardArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	tx      locales.Messages
 	sv      *agentSessionView
@@ -425,7 +426,7 @@ type agentSchedulerEventCardArgs struct {
 
 type agentToolCardArgs struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	traceMdOpts *markdown.Options
@@ -439,7 +440,7 @@ type agentToolCardArgs struct {
 
 type agentTraceToolStepArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	traceMdOpts   *markdown.Options
@@ -458,13 +459,13 @@ type agentTurnOmittedArgs struct {
 	om        *agentTurnOmittedState
 	sv        *agentSessionView
 	tones     agentTones
-	p         uiPalette
+	p         kit.Palette
 	tx        locales.Messages
 }
 
 type agentItemPullStatusArgs struct {
 	t         *ui.Theme
-	p         uiPalette
+	p         kit.Palette
 	tones     agentTones
 	tx        locales.Messages
 	sessionID string
@@ -475,9 +476,9 @@ type agentItemPullStatusArgs struct {
 
 type worktreeSetupCardArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
-	surf  agentSurfaceSpec
+	surf  kit.AgentSurfaceSpec
 	tx    locales.Messages
 	blk   *UIBlock
 	pv    *agentPaneView

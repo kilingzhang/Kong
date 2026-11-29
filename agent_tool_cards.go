@@ -8,6 +8,7 @@ import (
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -27,38 +28,38 @@ const (
 )
 
 var (
-	agentTerminalIcon = iconRef{
-		symbol: "terminal",
-		weight: sfsymbols.Regular,
-		svg: ui.MustParseSVG([]byte(
+	agentTerminalIcon = kit.IconRef{
+		Symbol: "terminal",
+		Weight: sfsymbols.Regular,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<rect x="2" y="2.75" width="12" height="10.5" rx="2.2"/>` +
 				`<path d="M5 6.1L7.3 8 5 9.9M8.3 9.9h2.7"/>` +
 				`</svg>`,
 		)),
 	}
-	agentMcpIcon = iconRef{
-		symbol: "puzzlepiece.extension",
-		weight: sfsymbols.Regular,
-		svg: ui.MustParseSVG([]byte(
+	agentMcpIcon = kit.IconRef{
+		Symbol: "puzzlepiece.extension",
+		Weight: sfsymbols.Regular,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M4.2 3.2h2.2a1.4 1.4 0 1 1 2.8 0h2.2a1.1 1.1 0 0 1 1.1 1.1v2.2a1.4 1.4 0 1 1 0 2.8v2.2a1.1 1.1 0 0 1-1.1 1.1H9.2a1.4 1.4 0 1 1-2.8 0H4.2a1.1 1.1 0 0 1-1.1-1.1V4.3a1.1 1.1 0 0 1 1.1-1.1z"/>` +
 				`</svg>`,
 		)),
 	}
-	agentPlanIcon = iconRef{
-		symbol: "checklist",
-		weight: sfsymbols.Regular,
-		svg: ui.MustParseSVG([]byte(
+	agentPlanIcon = kit.IconRef{
+		Symbol: "checklist",
+		Weight: sfsymbols.Regular,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M3 5.2l1.3 1.3 2.3-2.5M8.5 5.2h4.5M3 10.6l1.3 1.3 2.3-2.5M8.5 10.6h4.5"/>` +
 				`</svg>`,
 		)),
 	}
-	agentCollabIcon = iconRef{
-		symbol: "person.2",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentCollabIcon = kit.IconRef{
+		Symbol: "person.2",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<circle cx="6" cy="5.5" r="2.1"/>` +
 				`<path d="M2.3 12.6c.4-2 2-3.2 3.7-3.2s3.3 1.2 3.7 3.2"/>` +
@@ -68,38 +69,38 @@ var (
 		)),
 	}
 	agentDiffIcon   = agentSquarePenIcon
-	agentMoreChevDn = iconRef{
-		symbol: "chevron.down",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentMoreChevDn = kit.IconRef{
+		Symbol: "chevron.down",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M3.8 6L8 10.2 12.2 6"/>` +
 				`</svg>`,
 		)),
 	}
-	agentMoreChevUp = iconRef{
-		symbol: "chevron.up",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentMoreChevUp = kit.IconRef{
+		Symbol: "chevron.up",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M3.8 10.2L8 6l4.2 4.2"/>` +
 				`</svg>`,
 		)),
 	}
-	agentPlanRunIcon = iconRef{
-		symbol: "arrow.trianglehead.2.clockwise",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentPlanRunIcon = kit.IconRef{
+		Symbol: "arrow.trianglehead.2.clockwise",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M12.5 5.4A5 5 0 0 0 3.7 5.2M3.5 10.6a5 5 0 0 0 8.8.2"/>` +
 				`<path d="M10.4 5.5h2.3V3.2M5.6 10.5H3.3v2.3"/>` +
 				`</svg>`,
 		)),
 	}
-	agentCompactIcon = iconRef{
-		symbol: "arrow.down.right.and.arrow.up.left",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentCompactIcon = kit.IconRef{
+		Symbol: "arrow.down.right.and.arrow.up.left",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M3 3l3.6 3.6M6.6 3.6v3H3.6M13 13L9.4 9.4M9.4 12.4v-3h3"/>` +
 				`</svg>`,
@@ -123,7 +124,7 @@ type agentCardPalette struct {
 	HunkBg      ui.Color
 }
 
-func (a *app) agentCardColors(t *ui.Theme, p uiPalette, tones agentTones) agentCardPalette {
+func (a *app) agentCardColors(t *ui.Theme, p kit.Palette, tones agentTones) agentCardPalette {
 	opaque := func(col ui.Color) ui.Color {
 		col.A = 255
 		return col
@@ -214,14 +215,14 @@ func (a *app) agentCardColors(t *ui.Theme, p uiPalette, tones agentTones) agentC
 	}
 }
 
-func agentToolFileIcon(path string) iconRef {
+func agentToolFileIcon(path string) kit.IconRef {
 	if agentproto.IsAudioAttachmentExt(path) {
 		return agentAudioWaveIcon
 	}
 	if isImageFileExt(path) {
 		return agentVisionIcon
 	}
-	return fileDocIcon
+	return kit.FileDocIcon
 }
 
 // renderCodexToolCard renders a specialized, Reference-styled tool card with
@@ -258,7 +259,7 @@ func agentToolCopyAction(key, tooltip, payload string) (agentToolCardAction, boo
 }
 
 type toolCardFloatActionsOpts struct {
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	ct           agentCardPalette
 	sv           *agentSessionView
@@ -286,7 +287,7 @@ func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
 	}
 	actsRow := ui.Row(c.Key("tool-float-acts-" + itemID)).Padding(1).Gap(1).Radius(6).
 		AlignItems(ui.Center).Absolute().Top(3).Right(rightInset).ZIndex(5)
-	touch := usesTouchControls(c)
+	touch := kit.UsesTouchControls(c)
 	btnSize := float32(22)
 	if touch {
 		btnSize = 36
@@ -298,7 +299,7 @@ func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
 	}
 	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep).
 		Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA))
-	if motionContextDisabled(c) {
+	if kit.MotionContextDisabled(c) {
 		if showActs {
 			actsRow.Opacity(1)
 		} else {
@@ -309,7 +310,7 @@ func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
 		if showActs {
 			pose = ui.Pose{Fade: 0, Y: 0}
 		}
-		actsRow.AnimatePose(pose, motionMicroAnim(motionContextMode(c)))
+		actsRow.AnimatePose(pose, kit.MotionMicroAnim(kit.MotionContextMode(c)))
 	}
 	actsRow.Children(func() {
 		for _, act := range actions {
@@ -321,18 +322,18 @@ func renderToolCardFloatingActions(c *ui.Context, o toolCardFloatActionsOpts) {
 				if btn.Pressed() {
 					btn.Background(p.Pressed)
 					openCol = p.Text
-				} else if touchHover(c, btn) {
+				} else if kit.TouchHover(c, btn) {
 					btn.Background(p.Hover)
 					openCol = p.Text
 				}
-				applyTouchPressScale(c, btn, 0.90, motionContextDisabled(c))
+				kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
 				btn.Children(func() {
-					externalOpenIcon.standardView(c, openCol)
+					kit.ExternalOpenIcon.StandardView(c, openCol)
 				})
 				if act.onOpen != nil {
 					onOpen := act.onOpen
 					btn.OnClick(func() {
-						playTouchHapticSelection(c)
+						kit.PlayTouchHapticSelection(c)
 						onOpen()
 					})
 				}
@@ -452,7 +453,7 @@ func (a *app) renderAgentToolCard(c *ui.Context, args agentToolCardArgs) {
 			default:
 				moreLabel = tx.AgentToolShowMore()
 			}
-			moreBtn := ui.ButtonBase(c.Key("tool-more-btn-"+itemKey)).Height(workspaceControlSize(c, 26)).FillWidth().Padding(0, 10).
+			moreBtn := ui.ButtonBase(c.Key("tool-more-btn-"+itemKey)).Height(kit.WorkspaceControlSize(c, 26)).FillWidth().Padding(0, 10).
 				Gap(5).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).Label(moreLabel)
 			if moreBtn.Pressed() {
 				moreBtn.Background(p.Pressed)
@@ -466,7 +467,7 @@ func (a *app) renderAgentToolCard(c *ui.Context, args agentToolCardArgs) {
 				if full {
 					chev = agentMoreChevUp
 				}
-				chev.standardView(c, tones.Secondary).Shrink(0)
+				chev.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, moreLabel).FontSize(11).FontWeight(500).TextColor(tones.Secondary).
 					FontFeatures("tnum").SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -586,36 +587,36 @@ func agentToolCopyActive(c *ui.Context, sv *agentSessionView, copyKey string) bo
 	return false
 }
 
-func renderToolCardCopyButton(c *ui.Context, p uiPalette, tones agentTones, sv *agentSessionView, copyKey, tooltip, payload string) {
+func renderToolCardCopyButton(c *ui.Context, p kit.Palette, tones agentTones, sv *agentSessionView, copyKey, tooltip, payload string) {
 	if strings.TrimSpace(payload) == "" {
 		return
 	}
 	services := c.Services()
 	copied := agentToolCopyActive(c, sv, copyKey)
 	btnSize := float32(22)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		btnSize = 36
 	}
 	btn := ui.ButtonBase(c.Key("tool-copy-"+copyKey)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
 		Label(tooltip).Tooltip(tooltip)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
-	applyTouchPressScale(c, btn, 0.90, motionContextDisabled(c))
-	ic := copyIcon
+	kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
+	ic := kit.CopyIcon
 	col := tones.Secondary
 	if copied {
-		ic = copiedIcon
+		ic = kit.CopiedIcon
 		col = p.Success
-	} else if touchHover(c, btn) || btn.Pressed() {
+	} else if kit.TouchHover(c, btn) || btn.Pressed() {
 		col = p.Text
 	}
-	btn.Children(func() { applyIconSwapTransition(c, ic.standardView(c, col)) })
+	btn.Children(func() { kit.ApplyIconSwapTransition(c, ic.StandardView(c, col)) })
 	now := c.Now()
 	btn.OnClick(func() {
-		playTouchHapticSuccess(c)
+		kit.PlayTouchHapticSuccess(c)
 		services.WriteClipboard(payload)
 		sv.disclosures.copiedToolKey = copyKey
 		sv.disclosures.copiedToolAt = now
@@ -658,7 +659,7 @@ func agentToolItemHasDetailsBelow(item *agentRenderItem) bool {
 }
 
 func renderAgentToolOutcomeRow(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages, item *agentRenderItem,
+	c *ui.Context, p kit.Palette, tones agentTones, ct agentCardPalette, tx locales.Messages, item *agentRenderItem,
 ) {
 	if item == nil {
 		return
@@ -672,7 +673,7 @@ func renderAgentToolOutcomeRow(
 		bg      ui.Color
 		border  ui.Color
 		fg      ui.Color
-		ic      iconRef
+		ic      kit.IconRef
 		icColor ui.Color
 	)
 	switch outcome {
@@ -681,55 +682,55 @@ func renderAgentToolOutcomeRow(
 		bg = p.SuccessContainer
 		border = p.Success.Alpha(0.28)
 		fg = p.SuccessOnContainer
-		ic = statusDoneIcon
+		ic = kit.StatusDoneIcon
 		icColor = p.Success
 	case "acceptedForSession":
 		label = tx.AgentReqOutcomeAcceptedSession()
 		bg = p.SuccessContainer
 		border = p.Success.Alpha(0.28)
 		fg = p.SuccessOnContainer
-		ic = statusDoneIcon
+		ic = kit.StatusDoneIcon
 		icColor = p.Success
 	case "acceptedWithRule":
 		label = tx.AgentReqOutcomeAcceptedRule()
 		bg = p.SuccessContainer
 		border = p.Success.Alpha(0.28)
 		fg = p.SuccessOnContainer
-		ic = statusDoneIcon
+		ic = kit.StatusDoneIcon
 		icColor = p.Success
 	case "declined":
 		label = tx.AgentReqOutcomeDeclined()
 		bg = p.WarningContainer
 		border = p.Warning.Alpha(0.30)
 		fg = p.WarningOnContainer
-		ic = statusBlockedIcon
+		ic = kit.StatusBlockedIcon
 		icColor = p.Warning
 	case "cancelled":
 		label = tx.AgentReqOutcomeCancelled()
 		bg = ct.BadgeBg
 		border = ct.BadgeBorder
 		fg = tones.Secondary
-		ic = closeIcon
+		ic = kit.CloseIcon
 		icColor = tones.Secondary
 	case "answered":
 		label = tx.AgentReqOutcomeAnswered()
 		bg = p.AccentContainer
 		border = p.Accent.Alpha(0.28)
 		fg = p.AccentOnContainer
-		ic = statusDoneIcon
+		ic = kit.StatusDoneIcon
 		icColor = p.Accent
 	default:
 		label = outcome
 		bg = ct.BadgeBg
 		border = ct.BadgeBorder
 		fg = tones.Secondary
-		ic = infoIcon
+		ic = kit.InfoIcon
 		icColor = tones.Secondary
 	}
 
 	ui.Row(c.Key("tool-outcome-row-"+item.ID)).FillWidth().Padding(4, 8).Gap(6).
 		AlignItems(ui.Center).Background(ct.SubHeaderBg).MinWidth(0).Children(func() {
-		ic.standardView(c, icColor).Shrink(0)
+		ic.StandardView(c, icColor).Shrink(0)
 		renderToolCardBadge(c, bg, border, fg, label, false)
 		switch item.HandlerAttribution {
 		case "dispatcher":

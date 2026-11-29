@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
 	"sort"
@@ -80,8 +81,8 @@ func (a *app) openUsageLimitSourcesDialog(hostID string) {
 }
 
 type usageSourceCardOpts struct {
-	p      uiPalette
-	specs  agentSurfaceSpec
+	p      kit.Palette
+	specs  kit.AgentSurfaceSpec
 	tx     locales.Messages
 	hostID string
 	id     string
@@ -89,7 +90,7 @@ type usageSourceCardOpts struct {
 	btnH   float32
 }
 
-func (a *app) renderUsageLimitSourcesHostPills(c *ui.Context, p uiPalette, allHosts []string, hostID string) {
+func (a *app) renderUsageLimitSourcesHostPills(c *ui.Context, p kit.Palette, allHosts []string, hostID string) {
 	ui.Row(c).FillWidth().Gap(6).Wrap().Shrink(0).Children(func() {
 		for _, sid := range allHosts {
 			selected := sid == hostID
@@ -163,7 +164,7 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 				if !srcCopy.Enabled {
 					toggleLabel = tx.UsageHubsEnable()
 				}
-				settingsButton(c, "usage-hub-toggle-"+idCopy, p, toggleLabel).
+				kit.SettingsButton(c, "usage-hub-toggle-"+idCopy, p, toggleLabel).
 					MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 					updated := srcCopy
 					updated.Enabled = !updated.Enabled
@@ -172,7 +173,7 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 						idCopy: &updated,
 					}, false)
 				})
-				settingsButton(c, "usage-hub-rm-"+idCopy, p, tx.UsageHubsRemoveBtn()).
+				kit.SettingsButton(c, "usage-hub-rm-"+idCopy, p, tx.UsageHubsRemoveBtn()).
 					MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 					a.usage.dialogs.hubsErr = ""
 					if a.usage.dialogs.hubsConfirmRemoveID == idCopy {
@@ -192,11 +193,11 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 				ui.Text(c, tx.UsageHubsRemoveDesc()).
 					FontSize(11.5).TextColor(p.DangerOnContainer)
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					settingsButton(c, "usage-hub-rm-cancel-"+idCopy, p, tx.UsagePriceCancel()).
+					kit.SettingsButton(c, "usage-hub-rm-cancel-"+idCopy, p, tx.UsagePriceCancel()).
 						MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 						a.usage.dialogs.hubsConfirmRemoveID = ""
 					})
-					settingsDangerButton(c, "usage-hub-rm-confirm-"+idCopy, p, tx.UsageHubsRemoveConfirmBtn()).
+					kit.SettingsDangerButton(c, "usage-hub-rm-confirm-"+idCopy, p, tx.UsageHubsRemoveConfirmBtn()).
 						MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 						a.saveLimitSourcesPatch(hostID, map[string]*kongproto.LimitSourceConfig{
 							idCopy: nil,
@@ -208,24 +209,24 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 	})
 }
 
-func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p uiPalette, tx locales.Messages, hostID string, limitSources map[string]kongproto.LimitSourceConfig, btnH float32) {
+func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p kit.Palette, tx locales.Messages, hostID string, limitSources map[string]kongproto.LimitSourceConfig, btnH float32) {
 	ui.Column(c).FillWidth().Padding(13, 14).Radius(10).
 		Background(p.SurfaceRaised).Border(1, p.Border).Gap(10).Children(func() {
 		ui.Text(c, tx.UsageHubsAddTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, tx.UsageHubsAddURL()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-			settingsTextField(c, "usage-hub-url", &a.usage.dialogs.hubsAddURL, tx.UsageHubsAddURL(), "https://hub.example.com", 0).FillWidth()
+			kit.SettingsTextField(c, "usage-hub-url", &a.usage.dialogs.hubsAddURL, tx.UsageHubsAddURL(), "https://hub.example.com", 0).FillWidth()
 		})
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, tx.UsageHubsAddKey()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-			settingsTextField(c, "usage-hub-key", &a.usage.dialogs.hubsAddKey, tx.UsageHubsAddKey(), "••••••••", 0).FillWidth().Password()
+			kit.SettingsTextField(c, "usage-hub-key", &a.usage.dialogs.hubsAddKey, tx.UsageHubsAddKey(), "••••••••", 0).FillWidth().Password()
 		})
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
 			ui.Text(c, tx.UsageHubsAddLabel()).FontSize(11.5).FontWeight(500).TextColor(p.Muted)
-			settingsTextField(c, "usage-hub-label", &a.usage.dialogs.hubsAddLabel, tx.UsageHubsAddLabel(), tx.UsageHubsAddLabelHint(), 0).FillWidth()
+			kit.SettingsTextField(c, "usage-hub-label", &a.usage.dialogs.hubsAddLabel, tx.UsageHubsAddLabel(), tx.UsageHubsAddLabelHint(), 0).FillWidth()
 		})
 		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			settingsPrimaryButton(c, "usage-hub-add-btn", p, tx.UsageHubsAddBtn()).
+			kit.SettingsPrimaryButton(c, "usage-hub-add-btn", p, tx.UsageHubsAddBtn()).
 				MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 				rawURL := strings.TrimSpace(a.usage.dialogs.hubsAddURL)
 				rawKey := strings.TrimSpace(a.usage.dialogs.hubsAddKey)
@@ -258,7 +259,7 @@ func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p uiPalette, tx local
 func (a *app) renderUsageLimitSourcesDialog(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 ) {
 	if !a.usage.dialogs.hubsDialogOpen {
@@ -301,7 +302,7 @@ func (a *app) renderUsageLimitSourcesDialog(
 					if closeBtn.Hovered() {
 						closeBtn.Background(p.Hover)
 					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					closeBtn.OnClick(func() { a.usage.dialogs.hubsDialogOpen = false })
 				})
 
@@ -355,7 +356,7 @@ func (a *app) renderUsageLimitSourcesDialog(
 				// Footer
 				ui.Row(c).FillWidth().Padding(8, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 					AlignItems(ui.Center).Justify(ui.End).Shrink(0).Children(func() {
-					settingsButton(c, "usage-hubs-done", p, tx.UsageClose()).
+					kit.SettingsButton(c, "usage-hubs-done", p, tx.UsageClose()).
 						MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
 						a.usage.dialogs.hubsDialogOpen = false
 					})
@@ -449,7 +450,7 @@ func (a *app) openUsageRedeemDialog(
 func (a *app) renderUsageRedeemDialog(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 ) {
 	if !a.usage.hostData.redeemDialogOpen {
@@ -488,7 +489,7 @@ func (a *app) renderUsageRedeemDialog(
 					if closeBtn.Hovered() {
 						closeBtn.Background(p.Hover)
 					}
-					closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					closeBtn.OnClick(func() { a.usage.hostData.redeemDialogOpen = false })
 				})
 
@@ -499,11 +500,11 @@ func (a *app) renderUsageRedeemDialog(
 				ui.Text(c, desc).FontSize(12.5).TextColor(p.Muted)
 
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					settingsButton(c, "usage-redeem-cancel", p, tx.UsagePriceCancel()).
+					kit.SettingsButton(c, "usage-redeem-cancel", p, tx.UsagePriceCancel()).
 						MinHeight(btnH).Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 						a.usage.hostData.redeemDialogOpen = false
 					})
-					settingsPrimaryButton(c, "usage-redeem-confirm", p, tx.UsageLimitsRedeemConfirmBtn()).
+					kit.SettingsPrimaryButton(c, "usage-redeem-confirm", p, tx.UsageLimitsRedeemConfirmBtn()).
 						MinHeight(btnH).Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 						a.confirmUsageRedeem()
 					})

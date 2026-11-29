@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"time"
@@ -13,27 +13,27 @@ import (
 // light, and dark modes with zero idle frame cost at rest.
 
 var (
-	motionEaseOut     = pixelEaseOut
+	MotionEaseOut     = PixelEaseOut
 	motionEaseSharp   = ui.CubicBezier(0.19, 1, 0.22, 1)
-	motionEaseBackOut = ui.CubicBezier(0.34, 1.56, 0.64, 1)
+	MotionEaseBackOut = ui.CubicBezier(0.34, 1.56, 0.64, 1)
 
 	// motionInstantDrag is used for DraggableOptions.Animation when motion is
 	// disabled. Never pass zero ui.Animation{}, which MyGo interprets as Smooth's
 	// 500ms default spring.
-	motionInstantDrag = ui.Animation{Duration: time.Nanosecond}
+	MotionInstantDrag = ui.Animation{Duration: time.Nanosecond}
 )
 
 type motionContextKey struct{}
 
 type motionContextState struct {
 	set  bool
-	mode motionMode
+	mode MotionMode
 }
 
 // setMotionContext publishes the active Kong motionMode onto the window root
 // once per frame (from applyTheme) so stateless widget helpers can honor
 // Animation Style: Off / Snappy / Natural / Overdrive alongside ReduceMotion.
-func setMotionContext(c *ui.Context, mode motionMode) {
+func SetMotionContext(c *ui.Context, mode MotionMode) {
 	if c == nil {
 		return
 	}
@@ -42,131 +42,131 @@ func setMotionContext(c *ui.Context, mode motionMode) {
 	st.mode = mode
 }
 
-func motionContextMode(c *ui.Context) motionMode {
+func MotionContextMode(c *ui.Context) MotionMode {
 	if c == nil {
-		return motionSnappy
+		return MotionSnappy
 	}
 	st := ui.Local(c.Root(), motionContextKey{}, func() motionContextState { return motionContextState{} })
 	if !st.set {
-		return motionSnappy
+		return MotionSnappy
 	}
 	return st.mode
 }
 
-func motionContextDisabled(c *ui.Context) bool {
+func MotionContextDisabled(c *ui.Context) bool {
 	if c == nil {
 		return true
 	}
 	if c.Instant() || c.Preferences().ReduceMotion {
 		return true
 	}
-	return motionContextMode(c) == motionOff
+	return MotionContextMode(c) == MotionOff
 }
 
-func motionPressDownAnim(mode motionMode) ui.Animation {
+func MotionPressDownAnim(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
-		return ui.Animation{Duration: 80 * time.Millisecond, Ease: motionEaseOut}
-	case motionOverdrive:
-		return ui.Animation{Duration: 55 * time.Millisecond, Ease: motionEaseOut}
+	case MotionNatural:
+		return ui.Animation{Duration: 80 * time.Millisecond, Ease: MotionEaseOut}
+	case MotionOverdrive:
+		return ui.Animation{Duration: 55 * time.Millisecond, Ease: MotionEaseOut}
 	default:
-		return ui.Animation{Duration: 65 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 65 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionPressReleaseAnim(mode motionMode) ui.Animation {
+func MotionPressReleaseAnim(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.08, Precision: 0.002}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 185 * time.Millisecond, Bounce: 0.18, Precision: 0.002}}
 	default:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.06, Precision: 0.002}}
 	}
 }
 
-func motionMicroAnim(mode motionMode) ui.Animation {
+func MotionMicroAnim(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
-		return ui.Animation{Duration: 150 * time.Millisecond, Ease: motionEaseOut}
-	case motionOverdrive:
-		return ui.Animation{Duration: 105 * time.Millisecond, Ease: motionEaseOut}
+	case MotionNatural:
+		return ui.Animation{Duration: 150 * time.Millisecond, Ease: MotionEaseOut}
+	case MotionOverdrive:
+		return ui.Animation{Duration: 105 * time.Millisecond, Ease: MotionEaseOut}
 	default:
-		return ui.Animation{Duration: 120 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 120 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionControlAnim(mode motionMode) ui.Animation {
+func MotionControlAnim(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 245 * time.Millisecond, Bounce: 0.04, Precision: 0.001}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.20, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 175 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 175 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionPopoverAnim(mode motionMode) ui.Animation {
+func MotionPopoverAnim(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.05, Precision: 0.001}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 175 * time.Millisecond, Bounce: 0.14, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 160 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 160 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionDisclosureAnimForMode(mode motionMode) ui.Animation {
+func MotionDisclosureAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 175 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 170 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 170 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionScrollGlideAnimForMode(mode motionMode) ui.Animation {
+func MotionScrollGlideAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 290 * time.Millisecond, Bounce: 0, Precision: 0.25}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04, Precision: 0.25}}
 	default:
-		return ui.Animation{Duration: 180 * time.Millisecond, Ease: motionEaseOut}
+		return ui.Animation{Duration: 180 * time.Millisecond, Ease: MotionEaseOut}
 	}
 }
 
-func motionDragSettleAnimForMode(mode motionMode) ui.Animation {
+func MotionDragSettleAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 270 * time.Millisecond, Bounce: 0.04, Precision: 0.25}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond, Bounce: 0.14, Precision: 0.25}}
 	default:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.02, Precision: 0.25}}
 	}
 }
 
-func motionSheetAnimForMode(mode motionMode) ui.Animation {
+func MotionSheetAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.04, Precision: 0.25}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 275 * time.Millisecond, Bounce: 0.12, Precision: 0.25}}
 	default:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.02, Precision: 0.25}}
 	}
 }
 
-func motionNavPushAnimForMode(mode motionMode) ui.Animation {
+func MotionNavPushAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
-	case motionNatural:
+	case MotionNatural:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 305 * time.Millisecond, Bounce: 0, Precision: 0.25}}
-	case motionOverdrive:
+	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 270 * time.Millisecond, Bounce: 0.06, Precision: 0.25}}
 	default:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 235 * time.Millisecond, Bounce: 0, Precision: 0.25}}
@@ -176,7 +176,7 @@ func motionNavPushAnimForMode(mode motionMode) ui.Animation {
 // adaptiveDialogScrimAlpha returns balanced modal backdrop scrim opacity for
 // Light and Dark modes so dialogs read crisply without muddying Light mode or
 // under-contrasting Dark mode.
-func adaptiveDialogScrimAlpha(dark bool) float32 {
+func AdaptiveDialogScrimAlpha(dark bool) float32 {
 	if dark {
 		return 0.54
 	}
@@ -187,8 +187,8 @@ func adaptiveDialogScrimAlpha(dark bool) float32 {
 // tactile compression on pointer-down and a damped spring recovery on release
 // across BOTH macOS desktop and touch viewports, while keeping zero map lookups,
 // zero transform overhead, and zero animation frames at rest.
-func applyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touchScale float32, disableMotion bool) {
-	if c == nil || disableMotion || motionContextDisabled(c) {
+func ApplyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touchScale float32, disableMotion bool) {
+	if c == nil || disableMotion || MotionContextDisabled(c) {
 		return
 	}
 	pressed := el.Pressed()
@@ -205,15 +205,15 @@ func applyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touc
 		}
 	}
 	pressedScale := desktopScale
-	if usesTouchControls(c) {
+	if UsesTouchControls(c) {
 		pressedScale = touchScale
 	}
 	if pressedScale <= 0 || pressedScale >= 1 {
 		pressedScale = 0.97
 	}
-	mode := motionContextMode(c)
+	mode := MotionContextMode(c)
 	target := float32(1)
-	anim := motionPressReleaseAnim(mode)
+	anim := MotionPressReleaseAnim(mode)
 	if pressed {
 		_, wasActive := (*active)[id]
 		if *active == nil {
@@ -226,7 +226,7 @@ func applyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touc
 			el.Jump("touch-press-scale", 1)
 		}
 		target = pressedScale
-		anim = motionPressDownAnim(mode)
+		anim = MotionPressDownAnim(mode)
 	}
 	sc := el.AnimateTo("touch-press-scale", target, anim)
 	if sc < 0.9995 || sc > 1.0005 {
@@ -239,7 +239,7 @@ func applyInteractivePressScale(c *ui.Context, el ui.Element, desktopScale, touc
 // desktopPressScaleFromTouch derives a restrained macOS mouse-down scale from a
 // touch press scale so existing touch-tuned call sites automatically feel crisp
 // and never rubbery on desktop pointers.
-func desktopPressScaleFromTouch(touchScale float32) float32 {
+func DesktopPressScaleFromTouch(touchScale float32) float32 {
 	if touchScale <= 0 || touchScale >= 1 {
 		return 0.975
 	}
@@ -251,16 +251,16 @@ func desktopPressScaleFromTouch(touchScale float32) float32 {
 // applyAttachedPopoverMotion gives anchored popovers origin-aware scale+fade
 // enter animations using the unified motion language without intercepting
 // multi-stage dynamic popover sizing or layout bounds.
-func applyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
+func ApplyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 	if c == nil {
 		return
 	}
 	panel.AttachedOrigin()
-	if motionContextDisabled(c) {
+	if MotionContextDisabled(c) {
 		return
 	}
-	mode := motionContextMode(c)
-	anim := motionPopoverAnim(mode)
+	mode := MotionContextMode(c)
+	anim := MotionPopoverAnim(mode)
 	inited := ui.Local(panel, "attached-pop-init", func() bool { return false })
 	if !*inited {
 		*inited = true
@@ -277,11 +277,11 @@ func applyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 // backdrops and panels: centered fade+scale on desktop and slide-down exit on
 // phone sheets (skipped when drag-dismissed so drag velocity handoff never
 // double-animates).
-func applyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element, sheet bool, dismissedByDrag bool) {
+func ApplyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element, sheet bool, dismissedByDrag bool) {
 	if c == nil {
 		return
 	}
-	if motionContextDisabled(c) {
+	if MotionContextDisabled(c) {
 		backdrop.Transition(ui.ElementTransition{Duration: -1})
 		panel.Transition(ui.ElementTransition{Duration: -1})
 		return
@@ -293,29 +293,29 @@ func applyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element, sheet 
 		backdrop.Transition(ui.ElementTransition{
 			Duration:     160 * time.Millisecond,
 			ExitDuration: 150 * time.Millisecond,
-			Ease:         motionEaseOut,
+			Ease:         MotionEaseOut,
 			Exit:         &ui.Motion{Opacity: 0},
 		})
 		panel.Transition(ui.ElementTransition{
 			ExitDuration: 185 * time.Millisecond,
-			ExitEase:     motionEaseOut,
+			ExitEase:     MotionEaseOut,
 			Exit:         &ui.Motion{YPercent: 100},
 		})
 		return
 	}
-	mode := motionContextMode(c)
-	enterAnim := motionPopoverAnim(mode)
+	mode := MotionContextMode(c)
+	enterAnim := MotionPopoverAnim(mode)
 	backdrop.Transition(ui.ElementTransition{
 		Duration:     150 * time.Millisecond,
 		ExitDuration: 110 * time.Millisecond,
-		Ease:         motionEaseOut,
+		Ease:         MotionEaseOut,
 		Enter:        &ui.Motion{Opacity: 0.01},
 		Exit:         &ui.Motion{Opacity: 0},
 	})
 	panel.Transition(ui.ElementTransition{
 		Animation:    &enterAnim,
 		ExitDuration: 120 * time.Millisecond,
-		ExitEase:     motionEaseOut,
+		ExitEase:     MotionEaseOut,
 		Enter:        &ui.Motion{Scale: 0.97, Opacity: 0.01},
 		Exit:         &ui.Motion{Scale: 0.97, Opacity: 0},
 	})
@@ -323,15 +323,15 @@ func applyAdaptiveDialogMotion(c *ui.Context, backdrop, panel ui.Element, sheet 
 
 // applyCollapseTransition smoothly reveals and collapses inline banners,
 // disclosures, and secondary form rows without abrupt layout snaps.
-func applyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
-	if c == nil || motionContextDisabled(c) {
+func ApplyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
 		return el
 	}
-	anim := motionDisclosureAnimForMode(motionContextMode(c))
+	anim := MotionDisclosureAnimForMode(MotionContextMode(c))
 	return el.Transition(ui.ElementTransition{
 		Animation:    &anim,
 		ExitDuration: 125 * time.Millisecond,
-		ExitEase:     motionEaseOut,
+		ExitEase:     MotionEaseOut,
 		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
 		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
 	})
@@ -339,21 +339,21 @@ func applyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
 
 // applyIconSwapTransition applies MyGo's paint-only SF-Symbol-style replace
 // transition when motion is enabled.
-func applyIconSwapTransition(c *ui.Context, iconEl ui.Element) ui.Element {
-	if c == nil || motionContextDisabled(c) {
+func ApplyIconSwapTransition(c *ui.Context, iconEl ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
 		return iconEl
 	}
-	anim := motionMicroAnim(motionContextMode(c))
+	anim := MotionMicroAnim(MotionContextMode(c))
 	return iconEl.ContentTransition(ui.ContentTransition{Animation: &anim})
 }
 
 // applyNumericRollTransition applies MyGo's paint-only odometer numeric roll
 // when motion is enabled (zero layout/rebuild cost, degrades gracefully).
-func applyNumericRollTransition(c *ui.Context, textEl ui.Element, down bool) ui.Element {
-	if c == nil || motionContextDisabled(c) {
+func ApplyNumericRollTransition(c *ui.Context, textEl ui.Element, down bool) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
 		return textEl
 	}
-	anim := motionControlAnim(motionContextMode(c))
+	anim := MotionControlAnim(MotionContextMode(c))
 	return textEl.ContentTransition(ui.ContentTransition{
 		Numeric:   true,
 		Down:      down,

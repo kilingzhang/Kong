@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func stubMetalHUDLoaded(t *testing.T, loaded bool) {
@@ -229,9 +230,9 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1200)
 	tt.SetDark(false)
@@ -304,9 +305,9 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt := newTester(t, a)
 	tt.Frame()
@@ -335,7 +336,7 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 	if backendLbl.X < 850 {
 		t.Fatalf("expected HUD card anchored near right edge, got backendLbl=%+v", backendLbl)
 	}
-	wantTop := metalHUDTopOffset(defaultTitleBarHeight, uiMetrics(false).PaneHeaderHeight, false)
+	wantTop := metalHUDTopOffset(defaultTitleBarHeight, kit.Metrics(false).PaneHeaderHeight, false)
 	if backendLbl.Y < wantTop {
 		t.Fatalf("expected HUD card below top-right action bars (Y >= %.1f), got backendLbl=%+v", wantTop, backendLbl)
 	}
@@ -379,9 +380,9 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Developer.MetalHUD = true
 	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFPS
 	a.setTestAgentService(h.svc)

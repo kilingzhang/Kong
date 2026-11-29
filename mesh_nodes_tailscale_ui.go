@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
 	"strings"
@@ -99,7 +100,7 @@ func tailscaleTagsMatch(a, b []string) bool {
 }
 
 type tailscaleTagControlOpts struct {
-	p            uiPalette
+	p            kit.Palette
 	trackColor   ui.Color
 	tx           locales.Messages
 	keyPrefix    string
@@ -129,7 +130,7 @@ func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) 
 					if rm.Hovered() {
 						rm.Background(t.Text.Alpha(.10))
 					}
-					rm.Children(func() { closeIcon.standardView(c, o.p.Muted) })
+					rm.Children(func() { kit.CloseIcon.StandardView(c, o.p.Muted) })
 					rm.OnClick(func() { o.onRemove(tagVal) })
 				}
 			})
@@ -139,7 +140,7 @@ func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) 
 
 func (a *app) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpts) {
 	ui.Row(c.Key(o.keyPrefix + "-input-row")).Gap(6).AlignItems(ui.Center).Children(func() {
-		in := settingsTextField(c, o.keyPrefix+"-input", o.input, o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
+		in := kit.SettingsTextField(c, o.keyPrefix+"-input", o.input, o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
 			Font(a.monoFontFamily()).Disabled(o.disabled).
 			OnChange(func() {
 				if o.onAutoCommit != nil {
@@ -154,7 +155,7 @@ func (a *app) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpt
 		if o.fieldWidth <= 0 {
 			in.Grow(1).MinWidth(0)
 		}
-		settingsButton(c, o.keyPrefix+"-add", o.p, o.tx.ServerTagAdd()).
+		kit.SettingsButton(c, o.keyPrefix+"-add", o.p, o.tx.ServerTagAdd()).
 			Height(28).
 			Disabled(o.disabled || strings.TrimSpace(*o.input) == "").
 			OnClick(func() {
@@ -203,7 +204,7 @@ func (a *app) removeMainTailscaleTag(tag string) {
 	a.applyServerSettings()
 }
 
-func (a *app) tailscaleMainTagsSection(c *ui.Context, p uiPalette, tx locales.Messages, trackColor ui.Color, disabled bool) {
+func (a *app) tailscaleMainTagsSection(c *ui.Context, p kit.Palette, tx locales.Messages, trackColor ui.Color, disabled bool) {
 	s := &a.server
 	n := s.status.Network
 	tagsDetail := tx.ServerTagsDetailSignedOut()
@@ -602,14 +603,14 @@ func (a *app) tailnetSignInErrorText(tx locales.Messages) string {
 	}
 }
 
-func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
+func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
 	s := &a.server
 	if !s.tsSignIn.signInOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeSheet := func() {
 		s.tsSignIn.signInOpen = false
@@ -649,7 +650,7 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
 					// 1. Hostname
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.ServerSignInHostnameLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						settingsTextField(c, "tailnet-signin-hostname", &s.tsSignIn.signInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
+						kit.SettingsTextField(c, "tailnet-signin-hostname", &s.tsSignIn.signInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
 							FillWidth().AutoFocus().
 							OnChange(func() {
 								if s.tsSignIn.signInErrKind == "hostname" {
@@ -688,7 +689,7 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
 					// 3. Control server (optional)
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.ServerSignInControlLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						settingsTextField(c, "tailnet-signin-control", &s.tsSignIn.signInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
+						kit.SettingsTextField(c, "tailnet-signin-control", &s.tsSignIn.signInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
 							FillWidth().Font(a.monoFontFamily()).
 							OnChange(func() {
 								if s.tsSignIn.signInErrKind == "control" {
@@ -719,7 +720,7 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
 					} else {
 						ui.Column(c).FillWidth().Gap(5).Children(func() {
 							ui.Text(c, tx.ServerAuthKey()).FontSize(12).FontWeight(500).TextColor(p.Text)
-							settingsTextField(c, "tailnet-signin-authkey", &s.tsSignIn.signInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
+							kit.SettingsTextField(c, "tailnet-signin-authkey", &s.tsSignIn.signInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
 								FillWidth().Password().
 								OnSubmit(a.submitTailnetSignIn)
 							ui.Text(c, tx.ServerAuthKeyDetail()).FontSize(11).TextColor(p.Muted)
@@ -736,8 +737,8 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p uiPalette) {
 			})
 
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Shrink(0).Children(func() {
-				settingsButton(c, "tailnet-signin-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeSheet)
-				settingsPrimaryButton(c, "tailnet-signin-submit", p, tx.ServerSignIn()).
+				kit.SettingsButton(c, "tailnet-signin-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeSheet)
+				kit.SettingsPrimaryButton(c, "tailnet-signin-submit", p, tx.ServerSignIn()).
 					MinHeight(btnH).
 					Disabled(s.confirmModal.busy || strings.TrimSpace(s.tsSignIn.signInHostname) == "").
 					OnClick(a.submitTailnetSignIn)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/mobilevoice"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 	"path/filepath"
@@ -507,7 +508,7 @@ func (a *app) agentVoiceErrorMessage(tx locales.Messages, code agentVoiceErrorCo
 // renderAgentComposerDictationError renders a compact, actionable inline error banner
 // inside the composer card whenever voice dictation failed or lacked permissions.
 func (a *app) renderAgentComposerDictationError(
-	c *ui.Context, p uiPalette, surf agentSurfaceSpec,
+	c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec,
 	tx locales.Messages, blk *UIBlock,
 ) {
 	if a == nil || blk == nil || !a.agentVoiceHasError(blk.ID) {
@@ -517,7 +518,7 @@ func (a *app) renderAgentComposerDictationError(
 	action := a.agent.mediaModals.voice.errorAction
 	ui.Row(c.Key("voice-dictation-err-"+blk.ID)).FillWidth().Padding(6, 10).Radius(10).Gap(8).AlignItems(ui.Center).
 		Background(p.DangerContainer).Border(0.5, p.Danger.Alpha(0.32)).Children(func() {
-		agentMicIcon.standardView(c, p.DangerOnContainer).Shrink(0)
+		agentMicIcon.StandardView(c, p.DangerOnContainer).Shrink(0)
 		ui.Text(c, msg).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 
 		errBtnH := float32(24)
@@ -536,7 +537,7 @@ func (a *app) renderAgentComposerDictationError(
 			if retryBtn.Pressed() {
 				retryBtn.Background(p.Danger.Alpha(0.28))
 			}
-			applyTouchPressScale(c, retryBtn, 0.94, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, retryBtn, 0.94, a.agentMotionDisabled(c))
 			retryBtn.Children(func() {
 				ui.Text(c, tx.AgentRetryAction()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
@@ -552,7 +553,7 @@ func (a *app) renderAgentComposerDictationError(
 			if setBtn.Pressed() {
 				setBtn.Background(p.Danger.Alpha(0.28))
 			}
-			applyTouchPressScale(c, setBtn, 0.94, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, setBtn, 0.94, a.agentMotionDisabled(c))
 			setBtn.Children(func() {
 				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
@@ -566,12 +567,12 @@ func (a *app) renderAgentComposerDictationError(
 		dismissBtn := ui.ButtonBase(c.Key("voice-err-dismiss-"+blk.ID)).
 			Size(errDismissSz, errDismissSz).Radius(errDismissSz / 2).Center().Shrink(0).
 			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
-		if dismissBtn.Pressed() || touchHover(c, dismissBtn) {
+		if dismissBtn.Pressed() || kit.TouchHover(c, dismissBtn) {
 			dismissBtn.Background(surf.RowHover)
 		}
-		applyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
 		dismissBtn.Children(func() {
-			closeIcon.standardView(c, p.DangerOnContainer)
+			kit.CloseIcon.StandardView(c, p.DangerOnContainer)
 		})
 		dismissBtn.OnClick(func() {
 			a.touchHapticLight(c)

@@ -7,10 +7,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func (a *app) mobileDevicesSummaryRow(c *ui.Context, p uiPalette) {
+func (a *app) mobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 	a.ensureDeviceStateLoaded(previewSID, false)
@@ -26,7 +27,7 @@ func (a *app) mobileDevicesSummaryRow(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 	a.ensureDeviceStateLoaded(previewSID, false)
@@ -49,7 +50,7 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 	settingsCard(c, card, func() {
 		hubVal := hubEnabled
 		settingsRow(c, p, tx.DevHubEnableLabel(), tx.DevSettingsHubDesc(), func() {
-			sw := settingsSwitchKeyed(c.Key("dev-set-hub-sw-"+previewSID), &hubVal).
+			sw := kit.SettingsSwitchKeyed(c.Key("dev-set-hub-sw-"+previewSID), &hubVal).
 				Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
 			sw.OnChange(func() {
 				v := hubVal
@@ -74,7 +75,7 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 
 		agVal := st.state.AgentAccessEnabled
 		settingsRow(c, p, tx.DevAgentAccessLabel(), tx.DevSettingsAgentDesc(), func() {
-			sw := settingsSwitchKeyed(c.Key("dev-set-agent-sw-"+previewSID), &agVal).
+			sw := kit.SettingsSwitchKeyed(c.Key("dev-set-agent-sw-"+previewSID), &agVal).
 				Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !hubEnabled)
 			sw.OnChange(func() {
 				v := agVal
@@ -105,7 +106,7 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 	})
 }
 
-func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Color, first bool) {
+func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 	a.ensureDeviceStateLoaded(previewSID, false)
@@ -121,7 +122,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 
 	settingsHeadingRow(c, p, tx.DevSourcesHeading(), func() {
 		ui.Box(c).Grow(1)
-		manageBtn := settingsButton(c, "dev-manage-remote-"+previewSID, p, tx.DevManageRemoteHosts())
+		manageBtn := kit.SettingsButton(c, "dev-manage-remote-"+previewSID, p, tx.DevManageRemoteHosts())
 		manageBtn.OnClick(func() {
 			a.openSettingsCategory("devices")
 		})
@@ -133,7 +134,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 		}
 		settingsRow(c, p, tx.DevHostLocal(), localDesc, func() {
 			if st.state.SupportsToolInspection {
-				chk := settingsButton(c, "dev-set-check-vers-"+previewSID, p, tx.DevCheckVersions()).
+				chk := kit.SettingsButton(c, "dev-set-check-vers-"+previewSID, p, tx.DevCheckVersions()).
 					Disabled(st.pendingOp == "check" || st.pendingOp == "list")
 				chk.OnClick(func() {
 					a.refreshDeviceListAsync(previewSID, kongproto.ListInput{InspectOnly: true})
@@ -155,7 +156,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 }
 
 type deviceToolVerSubrowOpts struct {
-	p        uiPalette
+	p        kit.Palette
 	tx       locales.Messages
 	serverID string
 	toolKey  string
@@ -194,7 +195,7 @@ func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrow
 			if updating {
 				lbl = tx.DevUpdating()
 			}
-			updBtn := settingsButton(c, "dev-upd-"+toolKey+"-"+serverID, p, lbl).Disabled(updating)
+			updBtn := kit.SettingsButton(c, "dev-upd-"+toolKey+"-"+serverID, p, lbl).Disabled(updating)
 			updBtn.OnClick(func() {
 				a.refreshDeviceListAsync(serverID, kongproto.ListInput{UpdateTool: toolKey})
 			})

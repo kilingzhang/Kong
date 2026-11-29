@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -66,16 +67,16 @@ func (a *app) mobileComposerCompactResting(
 	if pv.compFocus.composerFocused || a.viewport.KeyboardOpen || pv.compFocus.composerExpanded ||
 		pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.reviewPopoverOpen || pv.skillCard.open ||
 		*ui.Local(c.Root(), phoneActionSheetOpenKey{key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
-		phoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
 		*ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false }) ||
-		phoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
-		phoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||
-		phoneSheetActive(c, "model-effort-sheet-"+blk.ID) ||
-		phoneSheetActive(c, "context-ring-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "model-effort-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "context-ring-sheet-"+blk.ID) ||
 		*ui.Local(c.Root(), agentBottomSheetOpenKey{"sandbox-sheet", &pv.pickerUI.sandboxOverride}, func() bool { return false }) ||
-		phoneSheetActive(c, fmt.Sprintf("sandbox-sheet-%p", &pv.pickerUI.sandboxOverride)) ||
+		kit.PhoneSheetActive(c, fmt.Sprintf("sandbox-sheet-%p", &pv.pickerUI.sandboxOverride)) ||
 		*ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", &pv.projectPickerVal}, func() bool { return false }) ||
-		phoneSheetActive(c, fmt.Sprintf("bottom-proj-sheet-%p", &pv.projectPickerVal)) {
+		kit.PhoneSheetActive(c, fmt.Sprintf("bottom-proj-sheet-%p", &pv.projectPickerVal)) {
 		return keepExpanded()
 	}
 	if strings.TrimSpace(pv.draft) != "" {
@@ -120,12 +121,12 @@ func (a *app) mobileComposerMorphProgress(c *ui.Context, host ui.Element, compac
 	if disableMotion || c.Instant() {
 		return host.Jump("mobile-composer-morph", target)
 	}
-	mode := motionMode(a.motion)
-	anim := ui.Animation{Duration: mobileComposerMorphDuration, Ease: motionEaseOut}
+	mode := kit.MotionMode(a.motion)
+	anim := ui.Animation{Duration: mobileComposerMorphDuration, Ease: kit.MotionEaseOut}
 	switch mode {
-	case motionNatural:
+	case kit.MotionNatural:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14, Precision: 0.001}}
 	}
 	return host.AnimateTo("mobile-composer-morph", target, anim)
@@ -138,7 +139,7 @@ func (a *app) applyMobileComposerCardChrome(
 	c *ui.Context,
 	t *ui.Theme,
 	card ui.Element,
-	surf agentSurfaceSpec,
+	surf kit.AgentSurfaceSpec,
 	tones agentTones,
 	morph float32,
 ) float32 {
@@ -233,7 +234,7 @@ func (a *app) mobileFloatingBottomClearance(
 // Metal and never leaves rectangular shadow artifacts.
 type mobileFloatingStatusArgs struct {
 	t            *ui.Theme
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	tx           locales.Messages
 	blk          *UIBlock
@@ -340,7 +341,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			}
 			hasPrev := false
 			if chipLabel != "" || (!hasAuxStatus && pv.creating.pendingChipLabel != "") {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
 				ui.Text(c, pv.creating.pendingChipLabel).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 				hasPrev = true
 			}
@@ -367,7 +368,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			Opacity(jumpProg).IgnoreInput(!showJump).KeepFocus().
 			Label(tx.AgentJumpToLatest())
 		if !disableMotion {
-			jp.Transition(ui.ElementTransition{Width: true, Duration: 190 * time.Millisecond, Ease: motionEaseOut})
+			jp.Transition(ui.ElementTransition{Width: true, Duration: 190 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		if liveStreamPill {
 			jp.Height(jumpHitH).MinWidth(jumpHitH).Padding(0, 14).Radius(jumpHitH / 2).Gap(7)
@@ -375,14 +376,14 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			jp.Size(jumpHitH, jumpHitH).Radius(jumpHitH / 2)
 		}
 		a.applyMobileFloatingPillGlass(c, jp, p, jumpHitH/2, true, jp.Hovered(), jp.Pressed())
-		applyTouchPressScale(c, jp, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, jp, 0.92, disableMotion)
 		jp.Children(func() {
 			if liveStreamPill {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
 				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
 			}
 			ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
-				agentChevronRight.standardView(c, p.Text)
+				agentChevronRight.StandardView(c, p.Text)
 			})
 		})
 		glideAnim := a.agentScrollGlideAnim()

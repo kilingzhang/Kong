@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/speech"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -68,7 +69,7 @@ func TestTranslationBilingualInterleavedTimeline(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 	a.prefs.Translation.LearningEnabled = true
@@ -209,7 +210,7 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	a.setTestGateway(gw)
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.LearningEnabled = false
 

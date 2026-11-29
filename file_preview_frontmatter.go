@@ -11,6 +11,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/client/previewfs"
+	"kong/internal/ui/kit"
 )
 
 // markdownFrontMatter is the YAML header of a Markdown file, as agent
@@ -327,7 +328,7 @@ func (fp *filePreviewPane) markdownPreviewText() string {
 
 // renderMarkdownFrontMatterCard draws a skill or page header above the
 // Markdown body: its name, description, usage hint and short settings.
-func (a *app) renderMarkdownFrontMatterCard(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
+func (a *app) renderMarkdownFrontMatterCard(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
 	badge := tx.FilePreviewFrontMatterLabel()
 	if fm.IsSkill {
 		badge = tx.FilePreviewSkillLabel()
@@ -339,7 +340,7 @@ func (a *app) renderMarkdownFrontMatterCard(c *ui.Context, p uiPalette, tx local
 			ui.Box(c).Size(38, 38).Radius(10).Center().Shrink(0).
 				Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).
 				Children(func() {
-					skillIcon.standardView(c, p.AccentOnContainer)
+					kit.SkillIcon.StandardView(c, p.AccentOnContainer)
 				})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, fm.Title).FontSize(16).FontWeight(600).TextColor(p.Text)

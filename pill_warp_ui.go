@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"math"
 	"time"
 )
@@ -71,11 +72,11 @@ func pillWarpHueColor(hue uint8, primary, secondary, tertiary, warning ui.Color)
 
 // renderPillPixelKongIcon draws the crisp 7x7 square-pixel Kong Eclipsed Ring
 // emblem used inside Galactic New Session glass pill buttons.
-func renderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool, p uiPalette, st *pillWarpState, disableMotion bool) ui.Element {
-	primary, secondary, tertiary := pixelAccents(dark, p)
+func renderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool, p kit.Palette, st *pillWarpState, disableMotion bool) ui.Element {
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	warning := p.Warning
 	if warning.A == 0 {
-		warning = uiColors(dark).Warning
+		warning = kit.Colors(dark).Warning
 	}
 	return ui.Box(c).Size(boxSize, boxSize).Shrink(0).IgnoreInput(true).AccessHidden(true).Draw(func(pt *ui.Painter, box ui.Rect) {
 		var rows = [7]string{
@@ -145,7 +146,7 @@ func renderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 // constellation, while hover/press wakes rightward discrete-pixel warp streaks,
 // cursor parallax, and an optical crystal specular glint painted over the cosmos.
 type pillWarpDrawCfg struct {
-	p             uiPalette
+	p             kit.Palette
 	faceBase      ui.Color
 	primary       ui.Color
 	secondary     ui.Color
@@ -156,21 +157,21 @@ type pillWarpDrawCfg struct {
 	hasRightBadge bool
 }
 
-func (a *app) attachPillStarshipWarp(btn ui.Element, c *ui.Context, p uiPalette, radius float32, hasRightBadge, disableMotion bool) *pillWarpState {
+func (a *app) attachPillStarshipWarp(btn ui.Element, c *ui.Context, p kit.Palette, radius float32, hasRightBadge, disableMotion bool) *pillWarpState {
 	t := c.Theme()
 	dark := t.Dark
 	glass := a.material == 0 && !c.Preferences().ReduceTransparency
-	primary, secondary, tertiary := pixelAccents(dark, p)
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	warning := p.Warning
 	if warning.A == 0 {
-		warning = uiColors(dark).Warning
+		warning = kit.Colors(dark).Warning
 	}
 	cfg := pillWarpDrawCfg{
 		p: p, faceBase: pillSurfaceBaseFace(t, p, glass, false),
 		primary: primary, secondary: secondary, tertiary: tertiary, warning: warning,
 		radius: radius, dark: dark, hasRightBadge: hasRightBadge,
 	}
-	mode := motionMode(a.motion)
+	mode := kit.MotionMode(a.motion)
 
 	st := ui.Local(btn, "pill-warp", newPillWarpState)
 	if !st.initialized {
@@ -227,7 +228,7 @@ func syncPillWarpPointerState(btn ui.Element, st *pillWarpState, highContrast, d
 	st.hovered, st.pressed, st.wasPressed = hovered, pressed, pressed
 }
 
-func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *pillWarpState, mode motionMode, disableMotion bool) {
+func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *pillWarpState, mode kit.MotionMode, disableMotion bool) {
 	now := pt.Now()
 	if !disableMotion {
 		var dt float64
@@ -289,11 +290,11 @@ func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *pillWarpState, mode mot
 			if st.energy > 0.005 || boost > 0.005 {
 				mScale := float32(1.0)
 				switch mode {
-				case motionNatural:
+				case kit.MotionNatural:
 					mScale = 0.85
-				case motionSnappy:
+				case kit.MotionSnappy:
 					mScale = 1.08
-				case motionOverdrive:
+				case kit.MotionOverdrive:
 					mScale = 1.28
 				}
 				accel := boost * (0.35 + 0.65*boost)

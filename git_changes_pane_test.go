@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitChangesPane) {
@@ -116,9 +117,9 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	const paneH = 760
 	var fileH, stackH, stackY float32
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, float32(paneW))
+			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, float32(paneW))
 		})
 		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
 		sb := gp.splitDrag.stackHandle.Bounds(c)
@@ -275,9 +276,9 @@ func TestGitChangesSideBySideLayoutIntact(t *testing.T) {
 	a, blk, gp := setupGitChangesTestApp(t, 10)
 	var fileRect ui.Rect
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, 840)
+			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, 840)
 		})
 		fileRect = gp.splitDrag.filePaneHandle.Bounds(c)
 	}, 840, 640)
@@ -303,9 +304,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 	a, blk, gp := setupGitChangesTestApp(t, 2)
 	var fileH float32
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, 420)
+			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, 420)
 		})
 		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
 	}, 420, 640)
@@ -333,9 +334,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 	a1, blk1, gp1 := setupGitChangesTestApp(t, 1)
 	var fileH1 float32
 	tt1 := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a1.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk1, false, 420)
+			a1.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk1, false, 420)
 		})
 		fileH1 = gp1.splitDrag.filePaneHandle.Bounds(c).H
 	}, 420, 640)
@@ -359,10 +360,10 @@ func TestGitChangesBaseBranchSelectPopupScrolls(t *testing.T) {
 
 	const winW, paneW, paneH = 900, 420, 640
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			ui.Box(c).Width(paneW).FillHeight().Children(func() {
-				a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, paneW)
+				a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, paneW)
 			})
 		})
 	}, winW, paneH)

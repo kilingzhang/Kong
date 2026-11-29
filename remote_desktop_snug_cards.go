@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 							})
 						})
 						rowBtn.OnClick(func() {
-							playTouchHapticLight(c)
+							kit.PlayTouchHapticLight(c)
 							st.appLib.appSearch = ""
 							a.remoteDesktopOpenRemoteApp(ap)
 						})
@@ -105,7 +106,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 							})
 						})
 						rowBtn.OnClick(func() {
-							playTouchHapticLight(c)
+							kit.PlayTouchHapticLight(c)
 							st.appLib.appSearch = ""
 							a.remoteDesktopFocusAppWindow(win)
 						})
@@ -243,7 +244,7 @@ func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs
 				// Snug TouchHomeView.sideRow(installed:): running app selects to inspect
 				// its windows in the right detail pane; non-running app opens directly.
 				rowBtn.OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					if isRunningGrp {
 						st.appLib.appSelectedKey = runGrp.key
 						st.appLib.appConfirmKind = ""
@@ -342,12 +343,12 @@ func (a *app) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, 
 			ui.Text(c, tx.RemoteDesktopAppLibraryTitle()).Grow(1).MinWidth(0).FontSize(18).FontWeight(700).TextColor(sp.label).SingleLine()
 			refBtn := ui.ButtonBase(c.Key("rd-app-refresh")).Size(28, 28).Radius(14).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppRefresh()).Disabled(st.appLib.appsLoading)
-			refBtn.Children(func() { refreshIcon.standardView(c, sp.secondary) })
+			refBtn.Children(func() { kit.RefreshIcon.StandardView(c, sp.secondary) })
 			refBtn.OnClick(func() { a.remoteDesktopRefreshAppLibrary() })
 
 			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(28, 28).Radius(14).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose())
-			closeBtn.Children(func() { closeIcon.standardView(c, sp.secondary) })
+			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
 			closeBtn.OnClick(func() { a.closeRemoteDesktop(true) })
 		})
 
@@ -392,7 +393,7 @@ func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArg
 
 			moreBtn := ui.ButtonBase(c.Key("rd-app-mobile-more")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls())
-			moreBtn.Children(func() { rdMoreIcon.standardView(c, sp.secondary) })
+			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
 				st.menusA.mobileSheetOpen = true
 				a.invalidateAllWindows()
@@ -498,7 +499,7 @@ func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
 			ui.Text(c, confirmLbl).FontSize(12).FontWeight(600).TextColor(sp.tintOnSolid).SingleLine()
 		})
 		okBtn.OnClick(func() {
-			playTouchHapticLight(c)
+			kit.PlayTouchHapticLight(c)
 			onConfirm()
 		})
 	})
@@ -522,7 +523,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 				ui.Text(c, "A−").FontSize(13).FontWeight(600).TextColor(zOutCol).SingleLine()
 			})
 			zOut.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_out")
 			})
 
@@ -544,7 +545,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 				ui.Text(c, "A+").FontSize(13).FontWeight(600).TextColor(zInCol).SingleLine()
 			})
 			zIn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_in")
 			})
 		}
@@ -557,7 +558,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 			ui.Text(c, tx.RemoteDesktopAppPutBack()).FontSize(12).FontWeight(600).TextColor(sp.tintOnBg).SingleLine()
 		})
 		putBack.OnClick(func() {
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			a.remoteDesktopRunWindowAction(w.PID, w.ID, "put_back")
 		})
 	})
@@ -606,7 +607,7 @@ func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx loca
 				})
 			})
 			mainBtn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				if isOnScreen {
 					a.remoteDesktopReturnToPlaced()
 				} else {
@@ -627,10 +628,10 @@ func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx loca
 					if confirmingClose {
 						icCol = sp.dangerOnBg
 					}
-					closeIcon.standardView(c, icCol)
+					kit.CloseIcon.StandardView(c, icCol)
 				})
 				cls.OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					if confirmingClose {
 						st.appLib.appConfirmKind = ""
 						st.appLib.appConfirmKey = ""
@@ -694,7 +695,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 				})
 			})
 			headBtn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				if len(grp.windows) > 0 {
 					a.remoteDesktopFocusAppWindow(grp.windows[0])
 				} else {
@@ -715,7 +716,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 					ui.Text(c, tx.RemoteDesktopAppForceQuit()).FontSize(11.5).FontWeight(600).TextColor(sp.tintOnSolid).SingleLine()
 				})
 				fqBtn.OnClick(func() {
-					playTouchHapticLight(c)
+					kit.PlayTouchHapticLight(c)
 					a.remoteDesktopRunWindowAction(grp.pid, 0, "force_quit")
 				})
 			} else if !isQuitting {
@@ -725,7 +726,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 					ui.Text(c, tx.RemoteDesktopAppNewWindow()).FontSize(11.5).FontWeight(500).TextColor(sp.label).SingleLine()
 				})
 				newBtn.OnClick(func() {
-					playTouchHapticLight(c)
+					kit.PlayTouchHapticLight(c)
 					a.remoteDesktopNewAppWindow(grp)
 				})
 
@@ -736,7 +737,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 						ui.Text(c, tx.RemoteDesktopAppQuit()).FontSize(11.5).FontWeight(600).TextColor(sp.dangerOnBg).SingleLine()
 					})
 					quitBtn.OnClick(func() {
-						playTouchHapticSelection(c)
+						kit.PlayTouchHapticSelection(c)
 						if confirmingQuit {
 							st.appLib.appConfirmKind = ""
 							st.appLib.appConfirmKey = ""

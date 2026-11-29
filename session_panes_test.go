@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
+	"kong/internal/ui/kit"
 )
 
 // TestSplitPanesFollowSessionSwitch covers the tab rule: auxiliary splits a
@@ -152,7 +153,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 		t.Fatalf("expected floating layer restored, got %d layers", len(win.Layers))
 	}
 	root := win.Layers[0].Layout
-	if root == nil || root.Direction != "horizontal" || root.Percent != goldenSplitPct {
+	if root == nil || root.Direction != "horizontal" || root.Percent != kit.GoldenSplitPct {
 		t.Fatalf("expected restored golden-ratio chat/preview split, got %+v", root)
 	}
 }

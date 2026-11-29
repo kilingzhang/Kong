@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func saveTypographyRenderArtifact(t *testing.T, tt *testpreview.Tester, name string) {
@@ -235,7 +236,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	repoDir := t.TempDir()
 	sampleFile := filepath.Join(repoDir, "sample.go")
@@ -485,7 +486,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	// 2. Animation Style: Off and Reduce Motion immediate trace expansion.
 	a.prefs.Interface.FontSize = 18
 	a.prefs.Interface.UIScale = 120
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.preferencesChanged()
 	tt.Frame()
 
@@ -496,7 +497,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	}
 
 	// Test TrackScroll 3-input unpinning & re-pinning under Zoom=1.20 & FontSize=18.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.preferencesChanged()
 	tt.Frame()
 
@@ -606,7 +607,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.FontSize = 17
 	a.prefs.Interface.ContentMaxWidth = 840
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	repoDir := t.TempDir()
 	sampleFile := filepath.Join(repoDir, "late-night.txt")
@@ -729,7 +730,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 
 	// 4. 3-input TrackScroll auto-follow & ReduceMotion under 1600x760 default 840pt layout.
 	tt.SetSize(1600, 760)
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.preferencesChanged()
 	tt.Frame()
 
@@ -998,7 +999,7 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 	tt.Move(50, 50)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Move(a1Box.X+40, a1Box.Y+a1Box.H/2)
 	tt.Frame()
 	if tt.FramePending() {
@@ -1011,7 +1012,7 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 
 	tt.Move(50, 50)
 	tt.Frame()
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Move(a1Box.X+40, a1Box.Y+a1Box.H/2)
 	tt.Frame()

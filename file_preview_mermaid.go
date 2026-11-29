@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/previewfmt"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -25,7 +26,7 @@ type (
 	mermaidRendered = previewfmt.MermaidRendered
 )
 
-func mermaidPaletteFrom(p uiPalette) previewfmt.MermaidPalette {
+func mermaidPaletteFrom(p kit.Palette) previewfmt.MermaidPalette {
 	return previewfmt.MermaidPalette{
 		Canvas:         p.Canvas,
 		SurfaceSubtle:  p.SurfaceSubtle,
@@ -43,15 +44,15 @@ func mermaidPaletteFrom(p uiPalette) previewfmt.MermaidPalette {
 	}
 }
 
-func mermaidDiagramBg(dark bool, p uiPalette) ui.Color {
+func mermaidDiagramBg(dark bool, p kit.Palette) ui.Color {
 	return previewfmt.MermaidDiagramBg(dark, mermaidPaletteFrom(p))
 }
 
-func mermaidThemeKeyFor(dark bool, p uiPalette, uiFont, monoFont string) mermaidThemeKey {
+func mermaidThemeKeyFor(dark bool, p kit.Palette, uiFont, monoFont string) mermaidThemeKey {
 	return previewfmt.MermaidThemeFor(dark, mermaidPaletteFrom(p), uiFont, monoFont)
 }
 
-func renderMermaidSVG(c *ui.Context, code string, dark bool, p uiPalette, uiFont, monoFont string) *mermaidRendered {
+func renderMermaidSVG(c *ui.Context, code string, dark bool, p kit.Palette, uiFont, monoFont string) *mermaidRendered {
 	return previewfmt.RenderMermaidSVG(c, code, mermaidThemeKeyFor(dark, p, uiFont, monoFont))
 }
 
@@ -155,7 +156,7 @@ func (a *app) renderMermaidDiagramBody(c *ui.Context, res *mermaidRendered, opts
 	}
 }
 
-func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlockView) {
+func (a *app) renderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView) {
 	tx := a.tx(c)
 	if b.Open {
 		markdown.DefaultCodeBlock(c, b)
@@ -213,7 +214,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 			Padding(5, 10).AlignItems(ui.Center).Gap(6).
 			Background(p.SurfaceSubtle)
 		header.Children(func() {
-			diagramIcon.standardView(c, p.Accent)
+			kit.DiagramIcon.StandardView(c, p.Accent)
 			ui.Text(c, "Mermaid").FontSize(11).FontWeight(600).TextColor(p.Text.Alpha(0.84)).SingleLine().Unselectable()
 			if typeLabel != "" {
 				ui.Text(c, "· "+typeLabel).FontSize(10.5).TextColor(p.Tertiary).SingleLine().Unselectable()
@@ -236,7 +237,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 			if !showSource {
 				zoomTip := tx.AgentImagePreviewZoomIn()
 				zoomBtn := mermaidHeaderActionButton(c, keyPrefix+"-zoom", zoomTip, zoomTip, p, openLightbox)
-				zoomBtn.Children(func() { zoomIcon.standardView(c, p.Muted) })
+				zoomBtn.Children(func() { kit.ZoomIcon.StandardView(c, p.Muted) })
 			}
 
 			b.CopyButton(c)
@@ -256,7 +257,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 	})
 }
 
-func mermaidHeaderActionButton(c *ui.Context, key, label, tooltip string, p uiPalette, onClick func()) ui.Element {
+func mermaidHeaderActionButton(c *ui.Context, key, label, tooltip string, p kit.Palette, onClick func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).
 		Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 		Label(label).Tooltip(tooltip).TextColor(p.Muted)

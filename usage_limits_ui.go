@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -60,7 +61,7 @@ func usageWindowTitle(w kongproto.PoolWindow, tx locales.Messages) string {
 	}
 }
 
-func usagePaceTextAndColor(pace kongproto.PaceInfo, p uiPalette, tx locales.Messages) (string, ui.Color) {
+func usagePaceTextAndColor(pace kongproto.PaceInfo, p kit.Palette, tx locales.Messages) (string, ui.Color) {
 	switch pace.Direction {
 	case kongproto.PaceAhead:
 		return tx.UsageLimitsPaceAhead(), p.Warning
@@ -71,7 +72,7 @@ func usagePaceTextAndColor(pace kongproto.PaceInfo, p uiPalette, tx locales.Mess
 	}
 }
 
-func usageCreditsBadgeColors(p uiPalette, depleted bool) (bg, fg ui.Color) {
+func usageCreditsBadgeColors(p kit.Palette, depleted bool) (bg, fg ui.Color) {
 	if depleted {
 		return p.DangerContainer, p.DangerOnContainer
 	}
@@ -115,7 +116,7 @@ func usageFormatPlanLabel(plan string) string {
 
 type usagePoolRenderCtx struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tx      locales.Messages
 	prov    kongproto.ProviderKind
 	win     kongproto.PoolWindow
@@ -125,7 +126,7 @@ type usagePoolRenderCtx struct {
 
 func (a *app) renderUsageLimitsEmptyState(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	antigravityAuthUnavailable bool,
 	onlyAPIKey bool,
@@ -134,7 +135,7 @@ func (a *app) renderUsageLimitsEmptyState(
 	card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
 		Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
 	card.Children(func() {
-		usageIcon.standardView(c, p.Muted)
+		kit.UsageIcon.StandardView(c, p.Muted)
 		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 		body := tx.UsageLimitsEmptyBody()
 		if antigravityAuthUnavailable {
@@ -144,10 +145,10 @@ func (a *app) renderUsageLimitsEmptyState(
 		}
 		ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			settingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
+			kit.SettingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
 				a.selectUsageMetric("cost")
 			})
-			settingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
+			kit.SettingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
 				a.openUsageLimitSourcesDialog("")
 			})
 		})
@@ -162,29 +163,29 @@ func (a *app) renderUsageLimitsEmptyState(
 	}
 }
 
-func (a *app) renderUsageLimitsRedeemBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	if a.usage.hostData.redeemErr != "" {
-		applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
+		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 			ui.Text(c, a.usage.hostData.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 			cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if cls.Hovered() {
 				cls.Background(p.Hover)
 			}
-			cls.Children(func() { closeIcon.standardView(c, p.DangerOnContainer) })
+			cls.Children(func() { kit.CloseIcon.StandardView(c, p.DangerOnContainer) })
 			cls.OnClick(func() { a.usage.hostData.redeemErr = "" })
 		})
 		return
 	}
 	if a.usage.hostData.redeemStatus != "" {
-		applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
+		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 			ui.Text(c, a.usage.hostData.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 			cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if cls.Hovered() {
 				cls.Background(p.Hover)
 			}
-			cls.Children(func() { closeIcon.standardView(c, p.AccentOnContainer) })
+			cls.Children(func() { kit.CloseIcon.StandardView(c, p.AccentOnContainer) })
 			cls.OnClick(func() { a.usage.hostData.redeemStatus = "" })
 		})
 	}
@@ -193,7 +194,7 @@ func (a *app) renderUsageLimitsRedeemBanner(c *ui.Context, p uiPalette, tx local
 func (a *app) renderUsageLimitsSection(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	compact bool,
 ) {
@@ -250,7 +251,7 @@ func (a *app) renderUsageLimitsSection(
 	if !hasWindows && loading {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
-				renderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
 			})
 			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
 		})
@@ -276,7 +277,7 @@ func (a *app) renderUsageLimitsSection(
 			provColor := usageProviderSeriesColor(t, p, prov)
 			ui.Column(c.Key("pool-" + string(prov))).FillWidth().Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					usageProviderIcon(prov).standardView(c, provColor)
+					usageProviderIcon(prov).StandardView(c, provColor)
 					ui.Text(c, usageProviderDisplayName(prov)).FontSize(14).FontWeight(600).TextColor(p.Text)
 					ui.Box(c).Grow(1)
 					if pool.HasCredits && (len(pool.Accounts) > 1 || len(pool.Windows) == 0) {
@@ -300,7 +301,7 @@ func (a *app) renderUsageLimitsSection(
 						}
 						btn.Children(func() {
 							ui.Text(c, tx.UsageManageChatGPT()).FontSize(11.5).TextColor(p.Muted).SingleLine()
-							externalOpenIcon.standardView(c, p.Muted)
+							kit.ExternalOpenIcon.StandardView(c, p.Muted)
 						})
 						btn.OnClick(func() { services.OpenURL("https://chatgpt.com/#settings/Usage") })
 					}
@@ -340,7 +341,7 @@ func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCoun
 			}
 			remStr := fmt.Sprintf("%d", win.RemainingPercent)
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				applyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+				kit.ApplyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if win.Pace.Valid {
@@ -509,8 +510,8 @@ func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRende
 func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string) {
 	t, p, tx, prov, win, now := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now
 	specs := a.agentSurfaces(t, p)
-	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "usage-limit-sheet-" + segKey, open: &a.usage.limitPopoverOpen, title: usageWindowTitle(win, tx),
-		sheetBg: specs.PopoverBg, borderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "usage-limit-sheet-" + segKey, Open: &a.usage.limitPopoverOpen, Title: usageWindowTitle(win, tx),
+		SheetBg: specs.PopoverBg, BorderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			panel.Width(286).Padding(12, 14).Gap(8).Radius(10).
 				Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
@@ -603,7 +604,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 									redeemHost = segCopy.ServerID
 								}
 								btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
-								settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
+								kit.SettingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
 									FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 									a.usage.limitPopoverOpen = false
 									a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
@@ -618,7 +619,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 							redeemHost = segCopy.ServerID
 						}
 						ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
-							settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
+							kit.SettingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
 								FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
 								a.usage.limitPopoverOpen = false
 								a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
@@ -691,7 +692,7 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongpr
 	if a.agentMotionDisabled(c) {
 		animRemFrac = btn.Jump("fill-frac", targetRemFrac)
 	} else {
-		animRemFrac = btn.AnimateTo("fill-frac", targetRemFrac, motionControlAnim(motionMode(a.motion)))
+		animRemFrac = btn.AnimateTo("fill-frac", targetRemFrac, kit.MotionControlAnim(kit.MotionMode(a.motion)))
 	}
 
 	btn.Draw(func(pt *ui.Painter, r ui.Rect) {

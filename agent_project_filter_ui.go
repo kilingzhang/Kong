@@ -3,15 +3,16 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 )
 
 type agentProjectFilterPopoverArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
-	m     UIMetrics
+	m     kit.UIMetrics
 	tx    locales.Messages
 }
 
@@ -20,8 +21,8 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
-	phonePopoverOrSheet(c, triggerAnchor, phonePopoverSheetOpts{key: "sidebar-project-filter-sheet", open: &a.agent.sidebarSearch.projectFilterOpen, title: tx.SidebarProjectFilter(),
-		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, triggerAnchor, kit.PhonePopoverSheetOpts{Key: "sidebar-project-filter-sheet", Open: &a.agent.sidebarSearch.projectFilterOpen, Title: tx.SidebarProjectFilter(),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		a.styleDesktopProjectFilterPanel(c, t, surf, tx, panel, layoutAnchor, sheet)
 		if !a.agent.sidebarSearch.projectFilterOpen && !sheet {
 			return
@@ -87,7 +88,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 	})
 }
 
-func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, activeSessionID string) {
+func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages, activeSessionID string) {
 	sideTones := a.agentSidebarTextTones(t, p)
 	matches := a.agentMatchingSessions(a.agent.searchQuery)
 	if len(matches) == 0 {
@@ -178,14 +179,14 @@ func sidebarSessionStatusColors(dark bool) sidebarSessionColors {
 	}
 }
 
-func sidebarStatusSpritePalette(color ui.Color) uiPalette {
-	return uiPalette{Accent: color, PixelSecondary: color, PixelTertiary: color}
+func sidebarStatusSpritePalette(color ui.Color) kit.Palette {
+	return kit.Palette{Accent: color, PixelSecondary: color, PixelTertiary: color}
 }
 
-func agentSessionCardHeight(m UIMetrics) float32 {
+func agentSessionCardHeight(m kit.UIMetrics) float32 {
 	return max(42, m.FontSize*2+16)
 }
 
-func agentSettledRowHeight(c *ui.Context, m UIMetrics) float32 {
-	return workspaceControlSize(c, max(24, m.FontSize+11))
+func agentSettledRowHeight(c *ui.Context, m kit.UIMetrics) float32 {
+	return kit.WorkspaceControlSize(c, max(24, m.FontSize+11))
 }

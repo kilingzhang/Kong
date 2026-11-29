@@ -8,13 +8,14 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type threadDetailsCommitModalArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
-	surf  agentSurfaceSpec
+	surf  kit.AgentSurfaceSpec
 	tx    locales.Messages
 	blk   *UIBlock
 	pv    *agentPaneView
@@ -152,7 +153,7 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 							row.Children(func() {
 								chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
 								if included {
-									chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+									chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 								} else {
 									chk.Border(1, surf.PopoverBorder)
 								}
@@ -203,9 +204,9 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 			}
 			genBtn.Children(func() {
 				if pv.wsGitB.wsGitMsgGenLoading {
-					renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+					kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
 				} else {
-					agentSparkIcon.standardView(c, p.Accent)
+					agentSparkIcon.StandardView(c, p.Accent)
 				}
 				ui.Text(c, tx.WorkspaceGitGenerateMessage()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 			})
@@ -260,7 +261,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 			draftBtn.Children(func() {
 				box := ui.Box(c).Size(14, 14).Radius(4).Center()
 				if pv.wsGitB.wsPRDraft {
-					box.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+					box.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 				} else {
 					box.Border(1, surf.PopoverBorder)
 				}
@@ -287,7 +288,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 	if pv.wsGitB.wsGitErr != "" {
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
-			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitB.wsGitErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
@@ -340,7 +341,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 		})
 		submitBtn.Children(func() {
 			if pv.wsGitB.wsGitBusy {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 			}
 			ui.Text(c, submitLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})

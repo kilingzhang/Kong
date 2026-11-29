@@ -10,6 +10,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type agentProjectPickerProps struct {
@@ -52,9 +53,9 @@ type projectPickerAction struct {
 
 type projectPickerRenderCtx struct {
 	t                 *ui.Theme
-	p                 uiPalette
+	p                 kit.Palette
 	tones             agentTones
-	surf              agentSurfaceSpec
+	surf              kit.AgentSurfaceSpec
 	tx                locales.Messages
 	props             agentProjectPickerProps
 	st                *agentProjectPickerState
@@ -194,7 +195,7 @@ func projectPickerFooterAction(tx locales.Messages, hosts []agentProjectPickerHo
 }
 
 func (a *app) renderAgentProjectPickerPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
 	anchor ui.Element, props agentProjectPickerProps,
 ) {
 	if props.open == nil {
@@ -219,7 +220,7 @@ func (a *app) renderAgentProjectPickerPopover(
 	}
 
 	surf := a.agentSurfaces(t, p)
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: props.keyID, open: props.open, title: props.sheetTitle, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: props.onOpenSheet}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: props.keyID, Open: props.open, Title: props.sheetTitle, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: props.onOpenSheet}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() { *props.open = false })
 		hosts, total := a.collectProjectPickerHosts()
 		if st.scopeServerID != "" {
@@ -445,9 +446,9 @@ func (a *app) renderProjectPickerMobileSheet(c *ui.Context, fc *projectPickerRen
 			} else {
 				btn.Background(fc.p.SurfaceSubtle)
 			}
-			applyTouchPressScale(c, btn, 0.98, fc.disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.98, fc.disableMotion)
 			btn.Children(func() {
-				agentFolderPlusIcon.standardView(c, fc.p.Accent).Shrink(0)
+				agentFolderPlusIcon.StandardView(c, fc.p.Accent).Shrink(0)
 				ui.Text(c, lbl).FontSize(13.5).FontWeight(500).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			btn.OnClick(func() { a.selectProjectPickerValue(c, fc, val) })
@@ -478,11 +479,11 @@ func (a *app) renderProjectPickerMachineRail(c *ui.Context, fc *projectPickerRen
 			allIconCol, allTxtCol = p.Accent, p.Text
 		} else if allBtn.Pressed() {
 			allBtn.Background(p.Pressed)
-		} else if touchHover(c, allBtn) {
+		} else if kit.TouchHover(c, allBtn) {
 			allBtn.Background(surf.RowHover)
 		}
 		allBtn.Children(func() {
-			agentFolderIcon.standardView(c, allIconCol).Shrink(0)
+			agentFolderIcon.StandardView(c, allIconCol).Shrink(0)
 			lbl := ui.Text(c, tx.ProjectPickerAll()).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(allTxtCol)
 			if allActive {
 				lbl.FontWeight(600)
@@ -520,14 +521,14 @@ func (a *app) renderProjectPickerMachineRail(c *ui.Context, fc *projectPickerRen
 						iconCol, txtCol = p.Accent, p.Text
 					} else if hostBtn.Pressed() {
 						hostBtn.Background(p.Pressed)
-					} else if touchHover(c, hostBtn) {
+					} else if kit.TouchHover(c, hostBtn) {
 						hostBtn.Background(surf.RowHover)
 					}
 					if !host.connected {
 						hostBtn.Opacity(0.55)
 					}
 					hostBtn.Children(func() {
-						sidebarMachineIcon.standardView(c, iconCol).Shrink(0)
+						sidebarMachineIcon.StandardView(c, iconCol).Shrink(0)
 						lbl := ui.Text(c, host.label).FontSize(12).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(txtCol)
 						if selected {
 							lbl.FontWeight(600)
@@ -557,7 +558,7 @@ func (a *app) renderProjectPickerMachinePills(c *ui.Context, fc *projectPickerRe
 	q := strings.TrimSpace(st.query)
 	scrollSt := ui.Local(c.Root(), "proj-picker-pills-st-"+keyID, func() ui.ScrollState { return ui.ScrollState{} })
 	sc := ui.ScrollHorizontal(c.Key("proj-picker-pills-"+keyID)).FillWidth().TrackScroll(scrollSt).ScrollbarAxes(false, false)
-	applyHorizontalScrollFadeMask(sc, scrollSt)
+	kit.ApplyHorizontalScrollFadeMask(sc, scrollSt)
 	pillH := float32(26)
 	pillR := float32(13)
 	fontSz := float32(11.5)
@@ -584,7 +585,7 @@ func (a *app) renderProjectPickerMachinePills(c *ui.Context, fc *projectPickerRe
 				if !connected {
 					pill.Opacity(0.55)
 				}
-				applyTouchPressScale(c, pill, 0.96, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, pill, 0.96, fc.disableMotion)
 				pill.Children(func() {
 					if activeHost && !active {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
@@ -629,7 +630,7 @@ func (a *app) renderProjectPickerSearchBar(c *ui.Context, fc *projectPickerRende
 			searchRow.BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder)
 		}
 		searchRow.Children(func() {
-			agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
+			agentSearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			in := ui.TextInputBase(c.Key("proj-picker-search-"+keyID), &st.query).
 				Grow(1).MinWidth(0).Height(rowH - 4).
 				FontSize(fontSize).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
@@ -671,10 +672,10 @@ func (a *app) renderProjectPickerSearchBar(c *ui.Context, fc *projectPickerRende
 					Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
 				if clr.Pressed() {
 					clr.Background(p.Pressed)
-				} else if !touch && touchHover(c, clr) {
+				} else if !touch && kit.TouchHover(c, clr) {
 					clr.Background(surf.RowHover)
 				}
-				clr.Children(func() { closeIcon.standardView(c, tones.Tertiary) })
+				clr.Children(func() { kit.CloseIcon.StandardView(c, tones.Tertiary) })
 				clr.OnClick(func() {
 					a.touchHapticLight(c)
 					st.query = ""
@@ -786,7 +787,7 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 	}
 
 	showGroupHeaders := groupByHost && (st.scopeServerID == "" || q != "")
-	rowH := workspaceControlSize(c, 30)
+	rowH := kit.WorkspaceControlSize(c, 30)
 	monogramSz := float32(18)
 	monogramRad := float32(4.5)
 	monogramFont := float32(9.5)
@@ -835,12 +836,12 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 					if quickBtn.Pressed() {
 						quickBtn.Background(p.Pressed)
 						iconCol = p.Accent
-					} else if touchHover(c, quickBtn) {
+					} else if kit.TouchHover(c, quickBtn) {
 						quickBtn.Background(surf.RowHover)
 						iconCol = p.Accent
 					}
-					applyTouchPressScale(c, quickBtn, 0.92, fc.disableMotion)
-					quickBtn.Children(func() { agentFolderPlusIcon.standardView(c, iconCol) })
+					kit.ApplyTouchPressScale(c, quickBtn, 0.92, fc.disableMotion)
+					quickBtn.Children(func() { agentFolderPlusIcon.StandardView(c, iconCol) })
 					quickBtn.OnClick(func() { a.selectProjectPickerValue(c, fc, val) })
 				}
 			})
@@ -878,10 +879,10 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 				if fc.sheet {
 					row.Border(0.5, p.Accent.Alpha(0.28))
 				}
-			case touchHover(c, row) || isHighlighted:
+			case kit.TouchHover(c, row) || isHighlighted:
 				row.Background(surf.RowHover)
 			}
-			applyTouchPressScale(c, row, 0.985, fc.disableMotion)
+			kit.ApplyTouchPressScale(c, row, 0.985, fc.disableMotion)
 			row.Children(func() {
 				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: proj.Name, size: monogramSz, radius: monogramRad, fontSize: monogramFont})
 				lbl := ui.Text(c, projLabel).FontSize(labelFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(p.Text)
@@ -889,10 +890,10 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 					lbl.FontWeight(600)
 				}
 				if proj.PinnedAt != nil {
-					agentPinFillIcon.standardView(c, tones.Tertiary).Shrink(0)
+					agentPinFillIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				}
 				if isActive {
-					agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+					agentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
 			})
 			row.OnClick(func() { a.selectProjectPickerValue(c, fc, proj.ID) })
@@ -908,7 +909,7 @@ func (a *app) renderProjectPickerFooter(c *ui.Context, fc *projectPickerRenderCt
 	}
 	ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder).Shrink(0)
 	ui.Box(c).FillWidth().Padding(5, 6).Shrink(0).Children(func() {
-		rowH := workspaceControlSize(c, 30)
+		rowH := kit.WorkspaceControlSize(c, 30)
 		if !ok {
 			ui.Row(c.Key("proj-picker-footer-offline-"+fc.props.keyID)).FillWidth().Height(rowH).Padding(0, 8).
 				AlignItems(ui.Center).Children(func() {
@@ -924,13 +925,13 @@ func (a *app) renderProjectPickerFooter(c *ui.Context, fc *projectPickerRenderCt
 		case btn.Pressed():
 			btn.Background(p.Pressed)
 			txtCol = p.Text
-		case touchHover(c, btn):
+		case kit.TouchHover(c, btn):
 			btn.Background(surf.RowHover)
 			txtCol = p.Text
 		}
-		applyTouchPressScale(c, btn, 0.985, fc.disableMotion)
+		kit.ApplyTouchPressScale(c, btn, 0.985, fc.disableMotion)
 		btn.Children(func() {
-			agentFolderPlusIcon.standardView(c, p.Accent).Shrink(0)
+			agentFolderPlusIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, lbl).FontSize(12.5).FontWeight(500).TextColor(txtCol).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		btn.OnClick(func() { a.selectProjectPickerValue(c, fc, val) })

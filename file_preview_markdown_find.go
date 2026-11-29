@@ -6,22 +6,23 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-func (a *app) renderFilePreviewEmptyCard(c *ui.Context, p uiPalette, tx locales.Messages, icon iconRef, title, body string, actions func()) {
+func (a *app) renderFilePreviewEmptyCard(c *ui.Context, p kit.Palette, tx locales.Messages, icon kit.IconRef, title, body string, actions func()) {
 	ui.Column(c).Fill().Padding(24).Center().Children(func() {
 		ui.Column(c).MaxWidth(420).MinWidth(0).Padding(20).Gap(10).Radius(12).
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Center).Selectable().Children(func() {
 			ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.SurfaceRaised).Border(0.5, p.Border).
 				DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					_, _, tertiary := pixelAccents(c.Theme().Dark, p)
-					drawPixelCornerBrackets(pt, ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, 4, 1.5, tertiary.Alpha(0.55))
+					_, _, tertiary := kit.PixelAccents(c.Theme().Dark, p)
+					kit.DrawPixelCornerBrackets(pt, ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, 4, 1.5, tertiary.Alpha(0.55))
 				}).Children(func() {
-				icon.standardView(c, p.Muted)
+				icon.StandardView(c, p.Muted)
 			})
 			ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
 			if body != "" {
@@ -34,7 +35,7 @@ func (a *app) renderFilePreviewEmptyCard(c *ui.Context, p uiPalette, tx locales.
 	})
 }
 
-func (a *app) renderPreviewShellButton(c *ui.Context, p uiPalette, key string, icon iconRef, label string, onClick func()) {
+func (a *app) renderPreviewShellButton(c *ui.Context, p kit.Palette, key string, icon kit.IconRef, label string, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 11).Radius(6).Gap(6).Center().
 		Background(p.SurfaceRaised).Border(0.5, p.BorderStrong).Label(label)
 	if btn.Pressed() {
@@ -43,7 +44,7 @@ func (a *app) renderPreviewShellButton(c *ui.Context, p uiPalette, key string, i
 		btn.Background(p.Hover)
 	}
 	btn.Children(func() {
-		icon.standardView(c, p.Text)
+		icon.StandardView(c, p.Text)
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 	})
 	btn.OnClick(onClick)
@@ -98,7 +99,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, a 
 		slot, keySlot = &fp.mdView.mdOptsLightPlain, &fp.mdView.mdOptsLightPlainKey
 	}
 	isCompact := a.viewport.IsCompact()
-	pal := a.themePalette(t.Dark, uiColors(t.Dark))
+	pal := a.themePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.agentChatTones(t, pal)
 	remoteFS := a.usesGatewayFS(fp.serverID)
 	connected := a.hasControlBackendFor(fp.serverID)
@@ -253,7 +254,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, a 
 // Reference-Styled Editor Overlay Bars (Find & Go-To-Line)
 // ============================================================================
 
-func renderEditorFindBar(c *ui.Context, p uiPalette, tx locales.Messages, bar ui.Element, f *editor.FindBar) {
+func renderEditorFindBar(c *ui.Context, p kit.Palette, tx locales.Messages, bar ui.Element, f *editor.FindBar) {
 	bar.Padding(6, 8).Gap(6).Radius(9).Background(p.SurfaceRaised).Border(1, p.BorderStrong).
 		Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, .20))
 	bar.Children(func() {
@@ -301,13 +302,13 @@ func renderEditorFindBar(c *ui.Context, p uiPalette, tx locales.Messages, bar ui
 			if closeBtn.Hovered() {
 				closeBtn.Background(p.Hover)
 			}
-			closeBtn.Children(func() { closeIcon.standardView(c, p.Muted) })
+			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 			closeBtn.OnClick(f.Close)
 		})
 	})
 }
 
-func renderEditorGoToLine(c *ui.Context, p uiPalette, tx locales.Messages, bar ui.Element, g *editor.GoToLineBar) {
+func renderEditorGoToLine(c *ui.Context, p kit.Palette, tx locales.Messages, bar ui.Element, g *editor.GoToLineBar) {
 	bar.Row().Gap(8).AlignItems(ui.Center).Padding(6, 10).Radius(9).
 		Background(p.SurfaceRaised).Border(1, p.BorderStrong).
 		Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, .20))

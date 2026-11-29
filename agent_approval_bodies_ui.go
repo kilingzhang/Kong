@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func agentReqScrollbarStyle(tones agentTones) ui.ScrollbarStyle {
@@ -82,7 +83,7 @@ func (a *app) renderAgentPendingRequestCard(
 	card := ui.Column(c.Key("req-card-" + req.ID)).FillWidth().MinWidth(0).
 		Focusable().Role(ui.RoleRegion).Label(hdrTitle)
 	card.Draw(func(pt *ui.Painter, r ui.Rect) {
-		drawTrayPixelBackgroundAndHeader(pt, r, trayBg, 34, rightReserve, t.Dark, p)
+		kit.DrawTrayPixelBackgroundAndHeader(pt, r, trayBg, 34, rightReserve, t.Dark, p)
 	})
 
 	card.Children(func() {
@@ -91,7 +92,7 @@ func (a *app) renderAgentPendingRequestCard(
 			Wrap().AlignItems(ui.Center)
 		hdr.Children(func() {
 			ui.Row(c.Key("req-card-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
-				renderPixelPendingBeacon(c, 14, t.Dark, p)
+				kit.RenderPixelPendingBeacon(c, 14, t.Dark, p)
 				ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -183,7 +184,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 						MaxWidthPercent(100).MinWidth(0)
 					agentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
 					cwdRow.Children(func() {
-						agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
+						agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
 							TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
@@ -197,7 +198,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 					}
 					ui.Row(c.Key("req-cmd-net")).Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
 						Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).Children(func() {
-						globeIcon.standardView(c, p.AccentOnContainer).Shrink(0)
+						kit.GlobeIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
 						ui.Text(c, netLabel).Font(monoFont).FontSize(monoSmall).FontWeight(500).
 							TextColor(p.AccentOnContainer).SingleLine()
 					})
@@ -260,10 +261,10 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 	})
 }
 
-func renderAgentSessionScopeWarningRow(c *ui.Context, p uiPalette, key, warning string) {
+func renderAgentSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warning string) {
 	ui.Row(c.Key(key)).FillWidth().Padding(6, 9).Radius(7).Gap(7).AlignItems(ui.Start).MinWidth(0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
-		infoIcon.standardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
+		kit.InfoIcon.StandardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
 		ui.Text(c, warning).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 	})
 }
@@ -402,7 +403,7 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 				MinWidth(0)
 			agentTrayFieldSurface(rootRow, dark, p, tones, false, false)
 			rootRow.Children(func() {
-				agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
+				agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
 					TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -473,10 +474,10 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 					if canOpen {
 						if openBtn.Pressed() {
 							openBtn.Background(p.Pressed)
-						} else if touchHover(c, openBtn) {
+						} else if kit.TouchHover(c, openBtn) {
 							openBtn.Background(surf.RowHover)
 						}
-						applyTouchPressScale(c, openBtn, 0.98, disableMotion)
+						kit.ApplyTouchPressScale(c, openBtn, 0.98, disableMotion)
 					}
 					openBtn.OnClick(func() {
 						a.touchHapticSelection(c)
@@ -496,10 +497,10 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 							if ch.MovePath != "" {
 								agentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 							} else {
-								agentDiffIcon.standardView(c, p.Info).Shrink(0)
+								agentDiffIcon.StandardView(c, p.Info).Shrink(0)
 							}
 						}
-						agentToolFileIcon(rawPath).standardView(c, tones.Secondary).Shrink(0)
+						agentToolFileIcon(rawPath).StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, rel).Font(monoFont).FontSize(monoMedium).FontWeight(500).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 						if effAdd > 0 {
@@ -517,13 +518,13 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 							Gap(4).Center().Shrink(0).Label(tx.AgentReqViewDiff())
 						if diffBtn.Pressed() {
 							diffBtn.Background(p.Pressed)
-						} else if touchHover(c, diffBtn) {
+						} else if kit.TouchHover(c, diffBtn) {
 							diffBtn.Background(surf.RowHover)
 						}
-						applyTouchPressScale(c, diffBtn, 0.95, disableMotion)
+						kit.ApplyTouchPressScale(c, diffBtn, 0.95, disableMotion)
 						diffBtn.Children(func() {
 							ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-							externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						})
 						diffBtn.OnClick(func() {
 							a.touchHapticSelection(c)
@@ -647,14 +648,14 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRenderCtx) {
 	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
-	renderPermChip := func(key string, ic iconRef, icCol, bg, border, fg ui.Color, text string, mono bool) {
+	renderPermChip := func(key string, ic kit.IconRef, icCol, bg, border, fg ui.Color, text string, mono bool) {
 		box := ui.Row(c.Key(key)).Padding(3, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 			Background(bg).MaxWidthPercent(100).MinWidth(0)
 		if border.A > 0 {
 			box.Border(0.5, border)
 		}
 		box.Children(func() {
-			ic.standardView(c, icCol).Shrink(0)
+			ic.StandardView(c, icCol).Shrink(0)
 			txt := ui.Text(c, text).FontSize(a.scaledCardMonoFont(11)).FontWeight(500).TextColor(fg).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if mono {
@@ -679,16 +680,16 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 			if len(pm.ReadRoots) > 0 || len(pm.WriteRoots) > 0 || len(pm.NetworkHosts) > 0 || len(pm.MacOSSummary) > 0 {
 				ui.Row(c.Key("req-perm-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					for i, root := range pm.ReadRoots {
-						renderPermChip("perm-r-"+strconv.Itoa(i), fileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
+						renderPermChip("perm-r-"+strconv.Itoa(i), kit.FileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, root := range pm.WriteRoots {
 						renderPermChip("perm-w-"+strconv.Itoa(i), agentDiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, host := range pm.NetworkHosts {
-						renderPermChip("perm-n-"+strconv.Itoa(i), globeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)
+						renderPermChip("perm-n-"+strconv.Itoa(i), kit.GlobeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)
 					}
 					for i, note := range pm.MacOSSummary {
-						renderPermChip("perm-m-"+strconv.Itoa(i), infoIcon, tones.Secondary, surf.SegmentTrackBg, tones.CardBorder, p.Text, note, false)
+						renderPermChip("perm-m-"+strconv.Itoa(i), kit.InfoIcon, tones.Secondary, surf.SegmentTrackBg, tones.CardBorder, p.Text, note, false)
 					}
 				})
 			}
@@ -753,11 +754,11 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 								}
 							} else if btn.Pressed() {
 								btn.Background(p.Pressed)
-							} else if touchHover(c, btn) {
+							} else if kit.TouchHover(c, btn) {
 								btn.Background(surf.RowHover)
 							}
 							if !submitting {
-								applyTouchPressScale(c, btn, 0.95, disableMotion)
+								kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 							}
 							btn.Children(func() {
 								fg := tones.Secondary

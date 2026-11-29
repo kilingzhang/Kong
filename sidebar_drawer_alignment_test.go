@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 type drawerGlyphSegment struct {
@@ -100,8 +101,8 @@ func TestSidebarDrawerHeaderAlignmentAndSymmetry(t *testing.T) {
 			a.prefs.Interface.Scheme = cfg.scheme
 			a.prefs.Interface.Material = cfg.material
 			a.material = cfg.material
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.setTestAgentService(h.svc)
 			a.agent.providerStat.daemonLoaded = true
 			a.applyAgentIndex(h.svc.Index())

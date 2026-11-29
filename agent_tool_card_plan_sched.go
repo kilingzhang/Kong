@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -44,10 +45,10 @@ func (a *app) prepareAgentImageViewCard(c *ui.Context, args agentToolCardPrepArg
 					btn.Background(p.Hover)
 				}
 				btn.Children(func() {
-					agentVisionIcon.standardView(c, tones.Secondary).Shrink(0)
+					agentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, rel).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-					externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
 				btn.OnClick(openSplit)
 			})
@@ -298,7 +299,7 @@ func agentPlanStepLabel(tx locales.Messages, item *agentRenderItem) string {
 }
 
 func (a *app) prepareAgentPlanCard(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages,
 	cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
 	itemKey := agentItemKey(item)
@@ -369,7 +370,7 @@ func (a *app) prepareAgentPlanCard(
 					ui.Box(c).Size(15, 17).Center().Shrink(0).Children(func() {
 						switch st.state {
 						case "done":
-							agentSettleCheckIcon.standardView(c, p.Success.Mix(tones.Secondary, 0.15))
+							agentSettleCheckIcon.StandardView(c, p.Success.Mix(tones.Secondary, 0.15))
 						case "doing":
 							ui.Box(c).Size(10, 10).Radius(5).Border(1.3, p.Accent).Center().Children(func() {
 								ui.Box(c).Size(4, 4).Radius(2).Background(p.Accent)
@@ -401,7 +402,7 @@ func (a *app) prepareAgentPlanCard(
 // ---- Collab / Subagent Card ----
 
 func (a *app) prepareAgentCollabCard(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, ct agentCardPalette, tx locales.Messages,
 	cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
 	itemKey := agentItemKey(item)
@@ -659,7 +660,7 @@ type schedCardRenderState struct {
 	cardBg                ui.Color
 	cardBorder            ui.Color
 	titleColor            ui.Color
-	goalIcon              iconRef
+	goalIcon              kit.IconRef
 	isProviderSwitch      bool
 	isGoalEvent           bool
 	hasStructuredComplete bool
@@ -761,7 +762,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 		cardBorder = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.25, 0.18))
 	case "goal_completed":
 		isGoalEvent = true
-		goalIcon = statusDoneIcon
+		goalIcon = kit.StatusDoneIcon
 		accentColor = p.Success
 		cardBg = p.Success.Alpha(mapBoolFloat(t.Dark, 0.085, 0.055))
 		cardBorder = p.Success.Alpha(mapBoolFloat(t.Dark, 0.28, 0.22))
@@ -844,9 +845,9 @@ func (a *app) renderAgentSchedulerEventCardBody(c *ui.Context, args agentSchedul
 			hdr.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 					if isProviderSwitch && switchToEngine != "" {
-						engineBrandIcon(switchToEngine).drawView(c, 12, tones.Secondary, 0, false).Shrink(0)
+						engineBrandIcon(switchToEngine).DrawView(c, 12, tones.Secondary, 0, false).Shrink(0)
 					} else if isGoalEvent {
-						goalIcon.standardView(c, accentColor).Shrink(0)
+						goalIcon.StandardView(c, accentColor).Shrink(0)
 					} else {
 						ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
 					}
@@ -867,9 +868,9 @@ func (a *app) renderAgentSchedulerEventCardBody(c *ui.Context, args agentSchedul
 					}
 					if hasDetails {
 						if expanded {
-							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						} else {
-							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						}
 					}
 				})

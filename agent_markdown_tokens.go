@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -19,7 +20,7 @@ func (a *app) configureMarkdownRichTokens(
 	getServices func() ui.Services,
 	getTx func() locales.Messages,
 	dark bool,
-	p uiPalette,
+	p kit.Palette,
 ) {
 	if opts == nil {
 		return
@@ -40,7 +41,7 @@ func (a *app) configureMarkdownRichTokens(
 	}
 	opts.TokenPreview = func(c *ui.Context, tok markdown.InlineToken) func(tip ui.Element) {
 		curDark := c.Theme().Dark
-		curP := a.themePalette(curDark, uiColors(curDark))
+		curP := a.themePalette(curDark, kit.Colors(curDark))
 		tones := a.agentChatTones(c.Theme(), curP)
 		tx := a.tx(c)
 		return func(tip ui.Element) {
@@ -120,7 +121,7 @@ func (a *app) renderMarkdownTokenTooltip(
 	c *ui.Context,
 	tip ui.Element,
 	dark bool,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	tok markdown.InlineToken,
@@ -147,7 +148,7 @@ func (a *app) renderColorTokenTooltipBody(
 	c *ui.Context,
 	tip ui.Element,
 	dark bool,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	tok markdown.InlineToken,
@@ -236,7 +237,7 @@ func (a *app) renderGradientTokenTooltipBody(
 	c *ui.Context,
 	tip ui.Element,
 	dark bool,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	tok markdown.InlineToken,
@@ -343,7 +344,7 @@ func formatMarkdownRelativeTime(now, target time.Time, tx locales.Messages) stri
 func (a *app) renderTimestampTokenTooltipBody(
 	c *ui.Context,
 	tip ui.Element,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	tok markdown.InlineToken,
@@ -383,7 +384,7 @@ func (a *app) renderTimestampTokenTooltipBody(
 func (a *app) renderCronTokenTooltipBody(
 	c *ui.Context,
 	tip ui.Element,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	tok markdown.InlineToken,

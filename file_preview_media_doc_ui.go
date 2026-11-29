@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 // ============================================================================
@@ -165,14 +166,14 @@ func (a *app) renderFilePreviewCSVView(c *ui.Context, args filePreviewViewArgs) 
 		var csvActions func()
 		if a.canOpenInLocalHostShell(fp.serverID) {
 			csvActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-open-csv-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				a.renderPreviewShellButton(c, p, "fp-open-csv-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, fileTableIcon, tx.FilePreviewCSVEmpty(), "", csvActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileTableIcon, tx.FilePreviewCSVEmpty(), "", csvActions)
 		return
 	}
 
@@ -197,7 +198,7 @@ func (a *app) renderFilePreviewCSVView(c *ui.Context, args filePreviewViewArgs) 
 	}
 	columns := fp.csvTableColumns(tx, paneW)
 	if len(columns) <= 1 {
-		a.renderFilePreviewEmptyCard(c, p, tx, fileTableIcon, tx.FilePreviewCSVEmpty(), "", nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileTableIcon, tx.FilePreviewCSVEmpty(), "", nil)
 		return
 	}
 
@@ -256,20 +257,20 @@ func formatMediaClock(d time.Duration) string {
 func (a *app) renderFilePreviewVideoUnavailable(c *ui.Context, args filePreviewViewArgs, displayName string) {
 	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
 	desc := fmt.Sprintf("%s (%s)", displayName, formatByteSize(fp.fileSize))
-	title, icon := tx.FilePreviewVideoTitle(), fileVideoIcon
+	title, icon := tx.FilePreviewVideoTitle(), kit.FileVideoIcon
 	if fp.mediaView.videoErr != "" {
-		title, icon = tx.FilePreviewVideoError(), statusErrorIcon
+		title, icon = tx.FilePreviewVideoError(), kit.StatusErrorIcon
 		desc = fp.mediaView.videoErr
 	}
 	var videoActions func()
 	if a.canOpenInLocalHostShell(fp.serverID) {
 		videoActions = func() {
-			a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+			a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 				if a.winLifecycle.runtimeReady {
 					go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
 				}
 			})
-			a.renderPreviewShellButton(c, p, "fp-reveal-video-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
+			a.renderPreviewShellButton(c, p, "fp-reveal-video-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
 				if a.winLifecycle.runtimeReady {
 					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 				}
@@ -311,7 +312,7 @@ func (a *app) renderFilePreviewVideoControls(c *ui.Context, args filePreviewView
 				playBtn.Background(p.Accent.Alpha(0.92))
 			}
 		}
-		playBtn.Children(func() { playIcon.standardView(c, playFg) })
+		playBtn.Children(func() { playIcon.StandardView(c, playFg) })
 		playBtn.OnClick(func() {
 			if !ready {
 				return
@@ -374,11 +375,11 @@ func (a *app) renderFilePreviewVideoControls(c *ui.Context, args filePreviewView
 			Label(muteLabel).Tooltip(muteLabel)
 		styleMediaToggle(p, muteBtn, muted)
 		muteBtn.Children(func() {
-			icon := speakerLoudIcon
+			icon := kit.SpeakerLoudIcon
 			if muted {
-				icon = speakerMutedIcon
+				icon = kit.SpeakerMutedIcon
 			}
-			icon.standardView(c, p.Muted)
+			icon.StandardView(c, p.Muted)
 		})
 		muteBtn.OnClick(func() {
 			fp.mediaView.videoMuted = !player.Muted()
@@ -388,7 +389,7 @@ func (a *app) renderFilePreviewVideoControls(c *ui.Context, args filePreviewView
 		loopBtn := ui.ButtonBase(c.Key("fp-video-loop-"+blockID)).Size(28, 28).Radius(6).Center().Shrink(0).
 			Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
 		styleMediaToggle(p, loopBtn, loop)
-		loopBtn.Children(func() { loopIcon.standardView(c, p.Muted) })
+		loopBtn.Children(func() { kit.LoopIcon.StandardView(c, p.Muted) })
 		loopBtn.OnClick(func() {
 			fp.mediaView.videoLoop = !player.Loop()
 			player.SetLoop(fp.mediaView.videoLoop)
@@ -401,7 +402,7 @@ func (a *app) renderFilePreviewVideoControls(c *ui.Context, args filePreviewView
 		} else if fsBtn.Hovered() {
 			fsBtn.Background(p.Hover)
 		}
-		fsBtn.Children(func() { rdFullScreenIcon.standardView(c, p.Muted) })
+		fsBtn.Children(func() { kit.RDFullScreenIcon.StandardView(c, p.Muted) })
 		fsBtn.OnClick(openLightbox)
 	})
 }
@@ -421,14 +422,14 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs
 		var errActions func()
 		if a.canOpenInLocalHostShell(fp.serverID) {
 			errActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				a.renderPreviewShellButton(c, p, "fp-open-video-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.videoSourcePath())
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(playErr.Error()), errActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.FilePreviewVideoTitle(), tx.FilePreviewVideoError()+"\n\n"+pathfmt.ShortenHomeInText(playErr.Error()), errActions)
 		return
 	}
 
@@ -461,12 +462,12 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs
 			}
 			if inLightbox {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {
-					rdFullScreenIcon.standardView(c, ui.RGBA(255, 255, 255, .72))
+					kit.RDFullScreenIcon.StandardView(c, ui.RGBA(255, 255, 255, .72))
 					ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, .72)).SingleLine()
 				})
 			} else if !ready || buffering {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {
-					statusWorkingIcon.standardView(c, ui.RGBA(255, 255, 255, .82))
+					kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, .82))
 					label := tx.FilePreviewVideoLoading()
 					if buffering {
 						label = tx.FilePreviewVideoBuffering()
@@ -479,7 +480,7 @@ func (a *app) renderFilePreviewVideoView(c *ui.Context, args filePreviewViewArgs
 	})
 }
 
-func styleMediaToggle(p uiPalette, btn ui.Element, active bool) {
+func styleMediaToggle(p kit.Palette, btn ui.Element, active bool) {
 	if active {
 		btn.Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28))
 	} else if btn.Pressed() {
@@ -493,26 +494,26 @@ func styleMediaToggle(p uiPalette, btn ui.Element, active bool) {
 // HTML / PDF Document View
 // ============================================================================
 
-func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
 		if fp.kind == fileKindPDF || fp.richView.docErr != "" {
 			desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), formatByteSize(fp.fileSize))
 			if fp.richView.docErr != "" {
 				desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), formatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
 			}
-			icon := fileHTMLIcon
+			icon := kit.FileHTMLIcon
 			if fp.kind == fileKindPDF {
-				icon = filePDFIcon
+				icon = kit.FilePDFIcon
 			}
 			var docActions func()
 			if a.canOpenInLocalHostShell(fp.serverID) {
 				docActions = func() {
-					a.renderPreviewShellButton(c, p, "fp-open-doc-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+					a.renderPreviewShellButton(c, p, "fp-open-doc-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 						if a.winLifecycle.runtimeReady {
 							go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.mediaSourcePath())
 						}
 					})
-					a.renderPreviewShellButton(c, p, "fp-reveal-doc-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
+					a.renderPreviewShellButton(c, p, "fp-reveal-doc-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
 						if a.winLifecycle.runtimeReady {
 							go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 						}
@@ -533,7 +534,7 @@ func (a *app) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p uiPalette, 
 		if fp.richView.docErr != "" {
 			ui.Row(c.Key("fp-doc-err-"+blockID)).FillWidth().Height(26).Shrink(0).Padding(0, 10).Gap(8).
 				Radius(6).Background(p.DangerContainer).Children(func() {
-				statusErrorIcon.standardView(c, p.DangerOnContainer)
+				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
 				ui.Text(c, pathfmt.ShortenHomeInText(fp.richView.docErr)).FontSize(11).TextColor(p.DangerOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Selectable()
 			})
 		}

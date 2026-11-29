@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"math"
 	"strings"
 	"testing"
@@ -68,7 +69,7 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	}
 	a.prefs.Themes.Custom[0] = draft
 	a.prefs.Themes.LightID = draft.ID
-	applied := a.themePalette(false, uiColors(false))
+	applied := a.themePalette(false, kit.Colors(false))
 	if applied.Selection != ui.Hex("#123456") {
 		t.Fatal("edited selection color did not reach application text selection")
 	}

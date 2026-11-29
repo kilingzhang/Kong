@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 // newSkillPreviewHarness prepares a draft composer whose project exposes one
@@ -20,7 +21,7 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{

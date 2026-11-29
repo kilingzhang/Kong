@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -12,9 +13,9 @@ import (
 )
 
 type tdCardRenderCtx struct {
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
-	surf         agentSurfaceSpec
+	surf         kit.AgentSurfaceSpec
 	tx           locales.Messages
 	blk          *UIBlock
 	pv           *agentPaneView
@@ -75,7 +76,7 @@ func (a *app) renderTDServersSection(c *ui.Context, tc *tdCardRenderCtx, servers
 						stopBtn.Background(surf.RowHover)
 					}
 					stopBtn.Children(func() {
-						tdStopIcon.standardView(c, p.Danger)
+						kit.TdStopIcon.StandardView(c, p.Danger)
 					})
 					stopBtn.OnClick(func() {
 						a.stopWorkspaceDevServer(blk, entry.PID)
@@ -111,7 +112,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 						mgrBtn.Background(surf.RowHover)
 					}
 					mgrBtn.Children(func() {
-						tdAutomateIcon.standardView(c, tones.Secondary)
+						kit.TdAutomateIcon.StandardView(c, tones.Secondary)
 					})
 					targetSrv := schedSrvID
 					mgrBtn.OnClick(func() {
@@ -124,10 +125,10 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 				orcRow := ui.ButtonBase(c.Key("td-auto-orc-" + blk.ID)).FillWidth().Label(tx.SchedOrcPaneTitle())
 				a.styleThreadDetailsRow(c, orcRow, p, surf, false, false)
 				orcRow.Children(func() {
-					tdAutomateIcon.standardView(c, p.Accent).Shrink(0)
+					kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
 					ui.Text(c, tx.SchedOrcPaneTitle()+" · "+orchestratorSessionStatusLabel(tx, sv, sess, orcState)).
 						FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
 				orcRow.OnClick(func() {
 					dismissTransientThreadDetails(pv)
@@ -137,7 +138,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 			if goalState != nil {
 				goalRow := ui.Row(c.Key("td-auto-goal-"+blk.ID)).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center)
 				goalRow.Children(func() {
-					tdAutomateIcon.standardView(c, p.Success).Shrink(0)
+					kit.TdAutomateIcon.StandardView(c, p.Success).Shrink(0)
 					ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 				})
 			}
@@ -182,7 +183,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							editBtn.Background(surf.RowHover)
 						}
 						editBtn.Children(func() {
-							wsEditIcon.standardView(c, tones.Secondary)
+							kit.WSEditIcon.StandardView(c, tones.Secondary)
 						})
 						targetSrv := schedSrvID
 						editBtn.OnClick(func() {
@@ -198,7 +199,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 								runBtn.Background(surf.RowHover)
 							}
 							runBtn.Children(func() {
-								wsPlayOutlineIcon.standardView(c, tones.Secondary)
+								kit.WSPlayOutlineIcon.StandardView(c, tones.Secondary)
 							})
 							runBtn.OnClick(func() {
 								st.busyTaskKeys[taskKey] = true
@@ -213,7 +214,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							})
 						}
 						enabledVal := task.Enabled
-						sw := settingsSwitchKeyed(c.Key("td-auto-sched-sw-"+blk.ID+"-"+task.ID), &enabledVal).
+						sw := kit.SettingsSwitchKeyed(c.Key("td-auto-sched-sw-"+blk.ID+"-"+task.ID), &enabledVal).
 							Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
 						sw.OnChange(func() {
 							next := enabledVal
@@ -291,7 +292,7 @@ func (a *app) renderTDLineageSection(
 			moreBtn := ui.ButtonBase(c.Key(key)).FillWidth().Label(lbl)
 			a.styleThreadDetailsRow(c, moreBtn, p, surf, false, false)
 			moreBtn.Children(func() {
-				newTabIcon.standardView(c, tones.Tertiary).Shrink(0)
+				kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 			moreBtn.OnClick(func() {
@@ -323,7 +324,7 @@ func (a *app) renderTDLineageSection(
 				pBtn := ui.ButtonBase(c.Key("td-lineage-parent-" + blk.ID)).FillWidth().Label(pTitle)
 				a.styleThreadDetailsRow(c, pBtn, p, surf, false, false)
 				pBtn.Children(func() {
-					agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+					agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 				targetSessID := parentSess.ID
@@ -351,7 +352,7 @@ func (a *app) renderTDLineageSection(
 					FillWidth().Label(tx.TdLineagePreviousAgents())
 				a.styleThreadDetailsRow(c, prevHdr, p, surf, false, false)
 				prevHdr.Children(func() {
-					agentCollabIcon.standardView(c, tones.Secondary).Shrink(0)
+					agentCollabIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, tx.TdLineagePreviousAgents()).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					if prevFailedCount > 0 {
@@ -371,7 +372,7 @@ func (a *app) renderTDLineageSection(
 						chevAngle = 90
 					}
 					ui.Box(c).Size(12, 12).Center().Rotate(chevAngle).Shrink(0).Children(func() {
-						wsChevronRightIcon.standardView(c, tones.Tertiary)
+						kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
 					})
 				})
 				prevHdr.OnClick(func() {
@@ -422,7 +423,7 @@ func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub ag
 	subBtn.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
 		ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+		kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	subBtn.OnClick(func() {
 		dismissTransientThreadDetails(pv)
@@ -460,7 +461,7 @@ func (a *app) renderTDSideChatsSection(c *ui.Context, tc *tdCardRenderCtx, sideC
 					if addSC.Hovered() {
 						addSC.Background(surf.RowHover)
 					}
-					addSC.Children(func() { newTabIcon.standardView(c, tones.Secondary) })
+					addSC.Children(func() { kit.NewTabIcon.StandardView(c, tones.Secondary) })
 					addSC.OnClick(func() {
 						dismissTransientThreadDetails(pv)
 						a.openRightPanelSurface(blk.ID, rpKindSideChat, "")
@@ -479,7 +480,7 @@ func (a *app) renderTDSideChatsSection(c *ui.Context, tc *tdCardRenderCtx, sideC
 						scBtn := ui.ButtonBase(c.Key("td-sc-row-" + blk.ID + "-" + scSess.ID)).FillWidth().Label(scTitle)
 						a.styleThreadDetailsRow(c, scBtn, p, surf, false, false)
 						scBtn.Children(func() {
-							rpSideChatIcon.standardView(c, tones.Secondary).Shrink(0)
+							kit.RpSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
 							ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						scBtn.OnClick(func() {
@@ -503,7 +504,7 @@ func (a *app) renderTDSideChatsSection(c *ui.Context, tc *tdCardRenderCtx, sideC
 					moreBtn := ui.ButtonBase(c.Key("td-sc-more-" + blk.ID)).FillWidth().Label(lbl)
 					a.styleThreadDetailsRow(c, moreBtn, p, surf, false, false)
 					moreBtn.Children(func() {
-						newTabIcon.standardView(c, tones.Tertiary).Shrink(0)
+						kit.NewTabIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 					moreBtn.OnClick(func() {

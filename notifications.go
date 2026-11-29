@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type statusNotificationPreferences struct {
@@ -95,8 +96,8 @@ func (p notificationPreferences) soundEnabled(s *statusNotificationPreferences) 
 	return s != nil && s.Enabled && p.Sounds && s.Sound
 }
 
-func notificationSoundOptions(tx locales.Messages) []selectOption {
-	return []selectOption{
+func notificationSoundOptions(tx locales.Messages) []kit.SelectOption {
+	return []kit.SelectOption{
 		{Value: "Attention", Label: tx.NotifSoundAttention()},
 		{Value: "Warning", Label: tx.NotifSoundWarning()},
 		{Value: "Error", Label: tx.NotifSoundError()},
@@ -139,28 +140,28 @@ func notificationStatusSummary(tx locales.Messages, n notificationPreferences, s
 	return summary
 }
 
-func notificationSoundPreviewButton(c *ui.Context, p uiPalette, key, label, accessibility string, disabled bool) ui.Element {
+func notificationSoundPreviewButton(c *ui.Context, p kit.Palette, key, label, accessibility string, disabled bool) ui.Element {
 	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
 	foreground := p.Text
 	if disabled {
 		foreground = p.Muted.Alpha(.45)
 	}
-	h := workspaceControlSize(c, 26)
+	h := kit.WorkspaceControlSize(c, 26)
 	r := float32(7)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		h = max(h, 38)
 		r = 9
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(accessibility).Height(h).Padding(0, 10).Radius(r).
 		Gap(6).Center().Shrink(0).Disabled(disabled)
-	b.Background(settingsButtonFill(t, segmentColor, touchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
-	applyTouchPressScale(c, b, 0.95, c.Preferences().ReduceMotion)
+	b.Background(kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	kit.ApplyTouchPressScale(c, b, 0.95, c.Preferences().ReduceMotion)
 	if b.Clicked() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 	}
 	b.Children(func() {
-		playIcon.standardView(c, foreground)
+		kit.PlayIcon.StandardView(c, foreground)
 		ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(foreground)
 	})
 	return b

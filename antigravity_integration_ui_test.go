@@ -21,6 +21,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/antigravity"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func maybeWriteRenderSnapshot(t *testing.T, name string, tt *testpreview.Tester) {
@@ -37,7 +38,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -492,7 +493,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	a.agent.providerStat.antigravityLoaded = true
 	a.agent.providerStat.antigravity = st
@@ -676,7 +677,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	var qMu sync.Mutex
 	var mainQ []func()

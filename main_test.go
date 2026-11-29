@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func newTester(t *testing.T, a *app) *testpreview.Tester {
@@ -100,7 +101,7 @@ func TestNavigationPreservesState(t *testing.T) {
 }
 
 func TestSidebarRapidRetarget(t *testing.T) {
-	for _, mode := range []motionMode{motionSnappy, motionNatural, motionOff} {
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 		t.Run([]string{"snappy", "natural", "off"}[mode], func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
@@ -130,9 +131,9 @@ func TestSidebarRapidRetarget(t *testing.T) {
 
 func TestMotionRetargetPositionAndReducedMotion(t *testing.T) {
 	var value, target float32 = 1, 1
-	mode := motionSnappy
+	mode := kit.MotionSnappy
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		value = sidebarProgress(ui.Box(c.Key("motion")), target, mode, c.Preferences().ReduceMotion)
+		value = kit.SidebarProgress(ui.Box(c.Key("motion")), target, mode, c.Preferences().ReduceMotion)
 	}, 100, 100)
 	tt.Frame()
 	target = 0
@@ -153,13 +154,13 @@ func TestMotionRetargetPositionAndReducedMotion(t *testing.T) {
 		t.Fatal("retarget did not settle")
 	}
 	target = 0
-	mode = motionOff
+	mode = kit.MotionOff
 	tt.Frame()
 	if value != 0 {
 		t.Fatal("Off did not jump")
 	}
 	target = 1
-	mode = motionNatural
+	mode = kit.MotionNatural
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	if value != 1 {
@@ -179,7 +180,7 @@ func TestSidebarResizeAndKeyboard(t *testing.T) {
 	tt.Press(x, y)
 	tt.Move(x+50, y)
 	tt.Release(x+50, y)
-	if a.sidebarWidth != uiMetrics(false).SidebarWidth+50 {
+	if a.sidebarWidth != kit.Metrics(false).SidebarWidth+50 {
 		t.Fatalf("drag width=%v", a.sidebarWidth)
 	}
 	tt.Key(0, ui.KeyLeft)
@@ -364,13 +365,13 @@ func TestCollapsedPaneRetainsSymmetricOuterInsets(t *testing.T) {
 		260 * time.Millisecond,
 	}
 	for _, layout := range []int{1, 2} {
-		for _, mode := range []motionMode{motionSnappy, motionNatural, motionOff} {
+		for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.prefs.Interface.Layout = layout
 			a.motion = int(mode)
 			tt := newTester(t, a)
-			gap := uiMetrics(false).PaneGap
+			gap := kit.Metrics(false).PaneGap
 			check := func(settled bool) {
 				t.Helper()
 				r, ok := tt.Find("Content Pane")
@@ -386,7 +387,7 @@ func TestCollapsedPaneRetainsSymmetricOuterInsets(t *testing.T) {
 				}
 			}
 			click(t, tt, "Hide Sidebar")
-			if mode == motionOff {
+			if mode == kit.MotionOff {
 				check(true)
 			} else {
 				for _, d := range checkpoints {
@@ -397,7 +398,7 @@ func TestCollapsedPaneRetainsSymmetricOuterInsets(t *testing.T) {
 				check(true)
 			}
 			click(t, tt, "Show Sidebar")
-			if mode == motionOff {
+			if mode == kit.MotionOff {
 				check(false)
 			} else {
 				for _, d := range checkpoints {
@@ -417,7 +418,7 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.density = density
-			a.motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
 			tt := newTester(t, a)
 			windowedPane, ok := tt.Find("Content Pane")
 			if !ok {
@@ -510,13 +511,13 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 	t.Run("expanded-and-collapsed-alignment", func(t *testing.T) {
 		a := setupApp(t)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt := newTester(t, a)
 		m := a.msg()
 
 		// Expanded left sidebar: toggle aligns vertically with pane header controls,
 		// and the single-row sidebar header keeps Search beside the 28x28 New chat icon button.
-		for _, w := range []float32{220, uiMetrics(false).SidebarWidth, 380} {
+		for _, w := range []float32{220, kit.Metrics(false).SidebarWidth, 380} {
 			a.sidebarWidth = w
 			tt.Frame()
 			toggle, ok := tt.Find(m.HideSidebar())
@@ -562,7 +563,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 		// Collapsed left sidebar: toggle clears traffic lights & [KO] badge and
 		// shares exact vertical ink centerline with [KO] badge and pane header.
-		a.sidebarWidth = uiMetrics(false).SidebarWidth
+		a.sidebarWidth = kit.Metrics(false).SidebarWidth
 		tt.Frame()
 		click(t, tt, m.HideSidebar())
 		toggle, ok := tt.Find(m.ShowSidebar())
@@ -643,7 +644,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		tt.SetSize(960, 520)
 		m := a.msg()
 
-		for _, mode := range []motionMode{motionSnappy, motionNatural, motionOff} {
+		for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 			a.collapsed = false
 			a.motion = int(mode)
 			tt.SetPreferences(ui.Preferences{})
@@ -677,7 +678,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 			}
 
 			click(t, tt, m.HideSidebar())
-			if mode == motionOff {
+			if mode == kit.MotionOff {
 				if tg, ok := tt.Find(m.ShowSidebar()); !ok || tg.X != 84 {
 					t.Fatalf("motionOff did not jump immediately to collapsed X=84: %+v", tg)
 				}
@@ -691,8 +692,8 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 			assertFrame()
 
 			click(t, tt, m.ShowSidebar())
-			if mode == motionOff {
-				wantExpandedX := uiMetrics(false).SidebarWidth - 36
+			if mode == kit.MotionOff {
+				wantExpandedX := kit.Metrics(false).SidebarWidth - 36
 				if tg, ok := tt.Find(m.HideSidebar()); !ok || tg.X != wantExpandedX {
 					t.Fatalf("motionOff did not jump immediately to expanded X=%.0f: %+v", wantExpandedX, tg)
 				}
@@ -708,7 +709,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 		// OS ReduceMotion must jump immediately even when app motion is Natural.
 		a.collapsed = false
-		a.motion = int(motionNatural)
+		a.motion = int(kit.MotionNatural)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
 		click(t, tt, m.HideSidebar())
@@ -719,7 +720,7 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 
 	t.Run("above-and-right-layouts", func(t *testing.T) {
 		a := setupApp(t)
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		tt := newTester(t, a)
 		tt.SetSize(960, 520)
 		m := a.msg()

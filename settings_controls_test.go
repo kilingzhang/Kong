@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestSettingsControlsKeyboardDisabledAndIdentity(t *testing.T) {
@@ -17,7 +18,7 @@ func TestSettingsControlsKeyboardDisabledAndIdentity(t *testing.T) {
 				settingsSegmented(c, &other, "Extra", "Other").Label("Extra control")
 			}
 			settingsSegmented(c, &selected, "First", "Second", "Third").Label("Choice").Disabled(disabled)
-			settingsSwitch(c, &on).Label("Enabled").Disabled(disabled)
+			kit.SettingsSwitch(c, &on).Label("Enabled").Disabled(disabled)
 		})
 	}, 420, 200)
 	tt.Key(0, ui.KeyTab)
@@ -138,7 +139,7 @@ func TestSettingsSwitchCapsuleAndContinuousReversal(t *testing.T) {
 	on := false
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Padding(12).AlignItems(ui.Start).Children(func() {
-			settingsSwitch(c, &on).Label("Switch")
+			kit.SettingsSwitch(c, &on).Label("Switch")
 		})
 	}, 100, 60)
 	r, _ := tt.Find("Switch")
@@ -191,8 +192,8 @@ func TestSettingsSwitchPressMorph(t *testing.T) {
 	on, referenceOn := false, true
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Padding(12).AlignItems(ui.Start).Children(func() {
-			settingsSwitch(c, &on).Label("Switch")
-			settingsSwitch(c, &referenceOn).Label("Reference")
+			kit.SettingsSwitch(c, &on).Label("Switch")
+			kit.SettingsSwitch(c, &referenceOn).Label("Reference")
 		})
 	}, 100, 100)
 	r, _ := tt.Find("Switch")
@@ -287,5 +288,5 @@ func settingsSegmented(c *ui.Context, value *int, labels ...string) ui.Element {
 }
 
 func settingsSegmentedAnim(c *ui.Context, anim ui.Animation, value *int, labels ...string) ui.Element {
-	return settingsSegmentedCustom(c, value, anim, 10, value, labels...)
+	return kit.SettingsSegmentedCustom(c, value, anim, 10, value, labels...)
 }

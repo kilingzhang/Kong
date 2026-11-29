@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
@@ -61,7 +62,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
 	a.compactNavA.phoneOnSessionList = false
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 
 	// Mark the active session running and put a draft in the composer.
@@ -136,7 +137,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	a.settings.selected = settingsCategoryIndex("sessions")
 	a.settings.subpage = ""
 	ttSet := ui.NewTesterWith(func(c *ui.Context) {
-		p := a.themePalette(c.Theme().Dark, uiColors(c.Theme().Dark))
+		p := a.themePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
 		ui.Scroll(c.Key("test-ws-settings")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Children(func() {
 				a.sessionsSettings(c, p, p.SurfaceRaised)

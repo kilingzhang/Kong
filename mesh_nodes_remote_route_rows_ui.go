@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 type remoteRoutesToggleBarArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tx            locales.Messages
 	hostID        string
 	toggleLbl     string
@@ -26,7 +27,7 @@ type remoteRoutesToggleBarArgs struct {
 
 type remoteHostRoutesCtx struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tx            locales.Messages
 	hostRec       kongproto.HostRecord
 	segmentColor  ui.Color
@@ -98,21 +99,21 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 			AlignItems(ui.Center).Justify(ui.Start).
 			Label(toggleLbl).Expanded(expanded).
 			OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				if st.disc.routesExpanded == nil {
 					st.disc.routesExpanded = make(map[string]bool)
 				}
 				st.disc.routesExpanded[hostRec.ID] = !st.disc.routesExpanded[hostRec.ID]
 				a.invalidateAllWindows()
 			})
-		hovered := touchHover(c, routeBtn)
+		hovered := kit.TouchHover(c, routeBtn)
 		switch {
 		case routeBtn.Pressed():
 			routeBtn.Background(p.Pressed)
 		case hovered:
 			routeBtn.Background(p.Hover)
 		}
-		applyInteractivePressScale(c, routeBtn, 0.97, 0.95, disableMotion)
+		kit.ApplyInteractivePressScale(c, routeBtn, 0.97, 0.95, disableMotion)
 
 		targetDeg := float32(0)
 		if expanded {
@@ -145,10 +146,10 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 				Height(toggleH).Padding(0, 8).Margin(0, -8, 0, 0).Radius(6).Shrink(0).Center().
 				Label(allLbl).Disabled(anyProbing).
 				OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					a.pingAllEndpointsAsync(hostRec.ID)
 				})
-			allHovered := !anyProbing && touchHover(c, allBtn)
+			allHovered := !anyProbing && kit.TouchHover(c, allBtn)
 			if anyProbing {
 				if !allProbing {
 					allBtn.Opacity(0.45)
@@ -160,12 +161,12 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 				case allHovered:
 					allBtn.Background(p.Hover)
 				}
-				applyInteractivePressScale(c, allBtn, 0.96, 0.95, disableMotion)
+				kit.ApplyInteractivePressScale(c, allBtn, 0.96, 0.95, disableMotion)
 			}
 			allBtn.Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					if allProbing {
-						renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+						kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
 					}
 					fg := p.Muted
 					if allHovered {
@@ -186,7 +187,7 @@ func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoute
 		mb := ui.ButtonBase(c.Key(key)).Size(actH, actH).Radius(6).Center().Shrink(0).
 			Label(label).Tooltip(label).Disabled(disabled).
 			OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.moveHostEndpoint(hostRec, idxCopy, delta)
 			})
 		iconCol := p.Muted
@@ -197,11 +198,11 @@ func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoute
 			case mb.Pressed():
 				mb.Background(p.Pressed)
 				iconCol = p.Text
-			case touchHover(c, mb):
+			case kit.TouchHover(c, mb):
 				mb.Background(p.Hover)
 				iconCol = p.Text
 			}
-			applyInteractivePressScale(c, mb, 0.94, 0.92, disableMotion)
+			kit.ApplyInteractivePressScale(c, mb, 0.94, 0.92, disableMotion)
 		}
 		mb.Children(func() {
 			renderAgentDisclosureChevron(c, 11, 0.78, deg, iconCol)
@@ -230,7 +231,7 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 		Size(actH, actH).Radius(6).Center().Shrink(0).
 		Label(copyLbl).Tooltip(copyLbl).
 		OnClick(func() {
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			services.WriteClipboard(route.Endpoint)
 			*copiedUntil = c.Now().Add(2 * time.Second)
 			a.invalidateAllWindows()
@@ -241,16 +242,16 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 	} else if copyBtn.Pressed() {
 		copyBtn.Background(p.Pressed)
 		copyCol = p.Text
-	} else if touchHover(c, copyBtn) {
+	} else if kit.TouchHover(c, copyBtn) {
 		copyBtn.Background(p.Hover)
 		copyCol = p.Text
 	}
-	applyInteractivePressScale(c, copyBtn, 0.94, 0.92, disableMotion)
+	kit.ApplyInteractivePressScale(c, copyBtn, 0.94, 0.92, disableMotion)
 	copyBtn.Children(func() {
 		if isCopied {
-			copiedIcon.standardView(c, copyCol)
+			kit.CopiedIcon.StandardView(c, copyCol)
 		} else {
-			copyIcon.standardView(c, copyCol)
+			kit.CopyIcon.StandardView(c, copyCol)
 		}
 	})
 
@@ -262,20 +263,20 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 		Height(actH).Padding(0, 9).Radius(6).Center().Shrink(0).
 		Label(testLbl).Disabled(route.Probing).
 		OnClick(func() {
-			playTouchHapticSelection(c)
+			kit.PlayTouchHapticSelection(c)
 			a.pingSingleEndpointAsync(hostRec.ID, idxCopy)
 		})
-	testHovered := !route.Probing && touchHover(c, testBtn)
+	testHovered := !route.Probing && kit.TouchHover(c, testBtn)
 	testPressed := !route.Probing && testBtn.Pressed()
-	testBtn.Background(settingsButtonFill(t, segmentColor, testHovered, testPressed)).
+	testBtn.Background(kit.SettingsButtonFill(t, segmentColor, testHovered, testPressed)).
 		Border(1, t.Text.Alpha(.11))
 	if !route.Probing {
-		applyInteractivePressScale(c, testBtn, 0.96, 0.95, disableMotion)
+		kit.ApplyInteractivePressScale(c, testBtn, 0.96, 0.95, disableMotion)
 	}
 	testBtn.Children(func() {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 			if route.Probing {
-				renderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
 				ui.Text(c, testLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
 			} else {
 				ui.Text(c, testLbl).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()

@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creationPopoverRenderCtx) {
@@ -141,7 +142,7 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 	})
 }
 
-func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	if a.settings.subpage == "creative_workshop" {
 		a.creationWorkshopSubpage(c, p, card)
@@ -173,13 +174,13 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.CreationActiveRuntimeRow(), creationSlotLabel(tx, st), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
-					settingsButton(c, "dev-revert-factory", p, tx.CreationRevertFactory()).
+					kit.SettingsButton(c, "dev-revert-factory", p, tx.CreationRevertFactory()).
 						Disabled(a.creation.applying).
 						OnClick(func() {
 							a.revertToFactoryBuild()
 						})
 				}
-				settingsPrimaryButton(c, "dev-open-creation", p, tx.CreationSidebarAction()).
+				kit.SettingsPrimaryButton(c, "dev-open-creation", p, tx.CreationSidebarAction()).
 					Disabled(a.creation.opening).
 					OnClick(func() {
 						a.openCreationSession(false)
@@ -202,9 +203,9 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					if btnText == "" {
 						btnText = tx.CreationToolchainSetupAction()
 					}
-					settingsButton(c, "dev-setup-tc", p, btnText).Disabled(true)
+					kit.SettingsButton(c, "dev-setup-tc", p, btnText).Disabled(true)
 				} else {
-					settingsButton(c, "dev-setup-tc", p, setupBtn).
+					kit.SettingsButton(c, "dev-setup-tc", p, setupBtn).
 						OnClick(func() {
 							if sourceOnly {
 								a.setupCreationSource()
@@ -241,7 +242,7 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 // logsSummaryRows renders compact local logs and pending crash rows inside
 // the System & Creation main Logs & System card.
-func (a *app) logsSummaryRows(c *ui.Context, p uiPalette) {
+func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	now := c.Now()
 	usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
@@ -255,16 +256,16 @@ func (a *app) logsSummaryRows(c *ui.Context, p uiPalette) {
 	}
 	settingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			settingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
+			kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
 				OnClick(func() { a.revealDiagnosticsFolder() })
-			settingsButton(c, "logs-clear", p, clearLabel).
+			kit.SettingsButton(c, "logs-clear", p, clearLabel).
 				OnClick(func() { a.clearDiagnosticLogs() })
 		})
 	})
 	if a.subsystems.feedback.capture.pendingCrash != nil {
 		settingsRule(c, p)
 		settingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
-			settingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
+			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
 				OnClick(func() {
 					a.openFeedbackDialog(true, true)
 				})
@@ -274,7 +275,7 @@ func (a *app) logsSummaryRows(c *ui.Context, p uiPalette) {
 
 // systemDebugAdvancedSection renders low-frequency diagnostics & developer
 // inspection tools inside System & Creation -> Advanced.
-func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	prefs := &a.prefs
@@ -288,7 +289,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 	settingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
-			settingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
+			kit.SettingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
 				Label(tx.DeveloperModeTitle()).
 				OnChange(func() {
 					onChange()
@@ -315,12 +316,12 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 			settingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
-						settingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
+						kit.SettingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
 							OnClick(func() {
 								a.revealLastDiagnosticBundle()
 							})
 					}
-					settingsButton(c, "logs-export-bundle", p, exportLabel).
+					kit.SettingsButton(c, "logs-export-bundle", p, exportLabel).
 						Disabled(!a.prefs.Developer.Enabled || a.diag.exporting).
 						OnClick(func() {
 							a.exportDiagnosticsInteractive()
@@ -339,7 +340,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 				copyLabel = "✓ " + tx.ServerCopied()
 			}
 			settingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
-				settingsButton(c, "logs-copy-debug", p, copyLabel).
+				kit.SettingsButton(c, "logs-copy-debug", p, copyLabel).
 					OnClick(func() {
 						services.WriteClipboard(a.debugSummaryClipboardText())
 						a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
@@ -348,14 +349,14 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
+			kit.SettingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
 				Label(tx.LayoutGuidesTitle()).
 				OnChange(onChange)
 		})
-		if metalHUDSupported() && platformDesktop {
+		if metalHUDSupported() && kit.PlatformDesktop {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
-				settingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
+				kit.SettingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
 					OnChange(func() {
 						a.metalHUDSettingChanged()
@@ -378,7 +379,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 	})
 }
 
-func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) creationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	t := c.Theme()
 	tx := a.tx(c)
 	st := a.effectiveCreationStatus()
@@ -400,7 +401,7 @@ func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color)
 	a.renderCreationCollectionsSection(c, vc)
 }
 
-func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, files []kongproto.FileDelta) {
+func renderCreationDiffViewer(c *ui.Context, a *app, p kit.Palette, key string, files []kongproto.FileDelta) {
 	monoFont := a.monoFontFamily()
 	pathFont := a.scaledCardMonoFont(11)
 	diffFont := a.scaledCardMonoFont(10.5)
@@ -423,7 +424,7 @@ func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, fi
 	})
 }
 
-func creationFeatureBadge(c *ui.Context, p uiPalette, tx locales.Messages, fp kongproto.FeaturePatch) {
+func creationFeatureBadge(c *ui.Context, p kit.Palette, tx locales.Messages, fp kongproto.FeaturePatch) {
 	switch fp.Status {
 	case kongproto.FeatureStatusUpstreamed:
 		ver := fp.UpstreamedInVersion
@@ -444,7 +445,7 @@ func creationFeatureBadge(c *ui.Context, p uiPalette, tx locales.Messages, fp ko
 	}
 }
 
-func creationBadge(c *ui.Context, p uiPalette, status, text string) {
+func creationBadge(c *ui.Context, p kit.Palette, status, text string) {
 	bg, fg := p.Hover, p.Muted
 	switch status {
 	case "info":
@@ -462,8 +463,8 @@ func creationBadge(c *ui.Context, p uiPalette, status, text string) {
 	})
 }
 
-func creationProgressBar(c *ui.Context, p uiPalette, progress float64, disableMotion bool) {
-	renderHD2DDitherProgressBar(c, "creation-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(float32(progress)), Dark: c.Theme().Dark, DisableMotion: disableMotion})
+func creationProgressBar(c *ui.Context, p kit.Palette, progress float64, disableMotion bool) {
+	kit.RenderHD2DDitherProgressBar(c, "creation-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(float32(progress)), Dark: c.Theme().Dark, DisableMotion: disableMotion})
 }
 
 func firstNeedsAdaptFeatureID(features []kongproto.FeaturePatch) string {

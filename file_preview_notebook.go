@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/previewfmt"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -27,7 +28,7 @@ func parseNotebookPreview(text string) *notebookPreviewData { return previewfmt.
 
 type notebookPreviewViewArgs struct {
 	t        *ui.Theme
-	p        uiPalette
+	p        kit.Palette
 	tx       locales.Messages
 	blockID  string
 	serverID string
@@ -40,7 +41,7 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, args notebookPreviewViewA
 	t, p, tx, blockID, serverID, path, data, state :=
 		args.t, args.p, args.tx, args.blockID, args.serverID, args.path, args.data, args.state
 	if data == nil || len(data.Cells) == 0 {
-		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
 		return
 	}
 	if state == nil {
@@ -116,7 +117,7 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, args notebookPreviewViewA
 	})
 }
 
-func (a *app) renderNotebookCode(c *ui.Context, t *ui.Theme, p uiPalette, source, language string) {
+func (a *app) renderNotebookCode(c *ui.Context, t *ui.Theme, p kit.Palette, source, language string) {
 	extension := map[string]string{"python": "py", "javascript": "js", "typescript": "ts", "julia": "jl", "ruby": "rb", "rust": "rs", "bash": "sh", "shell": "sh"}[strings.ToLower(language)]
 	if extension == "" {
 		extension = strings.ToLower(language)

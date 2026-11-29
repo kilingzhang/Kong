@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
 	controlling := st.leaseID != "" && st.target.Kind == "display"
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-clip-sheet", open: &st.menusA.clipMenuOpen, title: tx.RemoteDesktopClipboard(), sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-clip-sheet", Open: &st.menusA.clipMenuOpen, Title: tx.RemoteDesktopClipboard(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
 			ui.Text(c, tx.RemoteDesktopClipboard()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 
@@ -81,7 +82,7 @@ func (a *app) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalette, labe
 	btn.OnClick(onClick)
 }
 
-func (a *app) renderDesktopMainStage(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
+func (a *app) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
 	switch st.phase {
 	case remoteDesktopConnecting:
@@ -105,7 +106,7 @@ func (a *app) renderDesktopMainStage(c *ui.Context, p uiPalette, ch rdChromePale
 	}
 }
 
-func (a *app) renderRDConnectingStage(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
+func (a *app) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
 	stageMsg := tx.RemoteDesktopStageConnecting()
 	if st.client != nil {
@@ -115,8 +116,8 @@ func (a *app) renderRDConnectingStage(c *ui.Context, p uiPalette, ch rdChromePal
 		ui.Column(c).MaxWidth(360).FillWidth().Padding(24, 24).Gap(14).Radius(16).
 			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Center).
 			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
-			darkP := uiColors(true)
-			renderPixelOrbitSpinner(c, 26, true, darkP, a.agentMotionDisabled(c))
+			darkP := kit.Colors(true)
+			kit.RenderPixelOrbitSpinner(c, 26, true, darkP, a.agentMotionDisabled(c))
 			ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				title := st.label
 				if title == "" {
@@ -140,7 +141,7 @@ func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.
 			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
 			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Selectable().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				wsRemoteDesktopIcon.standardView(c, ch.accent).Shrink(0)
+				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
 			})
 			if detail != "" {
@@ -179,7 +180,7 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 		if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					renderPixelOrbitSpinner(c, 22, true, uiColors(true), a.agentMotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), a.agentMotionDisabled(c))
 					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
 				})
 			})
@@ -198,7 +199,7 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 				return
 			}
 			ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				renderPixelOrbitSpinner(c, 22, true, uiColors(true), a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), a.agentMotionDisabled(c))
 				ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
 			})
 		})
@@ -211,7 +212,7 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 			Background(ui.RGBA(0, 0, 0, 0.55)).Center().Children(func() {
 			ui.Row(c).Padding(10, 16).Gap(10).Radius(14).AlignItems(ui.Center).
 				Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.pillBorder).Children(func() {
-				renderPixelOrbitSpinner(c, 16, true, uiColors(true), a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 16, true, kit.Colors(true), a.agentMotionDisabled(c))
 				ui.Text(c, tx.RemoteDesktopSwitching()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
@@ -311,7 +312,7 @@ func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remote
 					Background(ui.RGBA(255, 255, 255, 0.025)).Border(0.5, ui.RGBA(255, 255, 255, 0.08)).
 					Center().Padding(12).Children(func() {
 					ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						rdCursorIcon.standardView(c, ui.RGBA(243, 245, 250, 0.24))
+						kit.RDCursorIcon.StandardView(c, ui.RGBA(243, 245, 250, 0.24))
 						ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(11).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
 					})
 				})
@@ -329,7 +330,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 				ui.Row(c).Padding(12, 20).Gap(10).Radius(16).AlignItems(ui.Center).
 					Background(ui.RGBA(17, 19, 27, 0.92)).Border(1, ch.accent.Alpha(0.65)).
 					Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.6)).Children(func() {
-					rdDropFileIcon.standardView(c, ch.accent).Shrink(0)
+					kit.RDDropFileIcon.StandardView(c, ch.accent).Shrink(0)
 					ui.Text(c, tx.RemoteDesktopDropOverlay()).FontSize(13.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine()
 				})
 			})
@@ -347,7 +348,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 			ui.Box(c).Padding(7, 14).Radius(16).
 				Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 				Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-				ui.Text(c, platformCmdKeyText(tx.RemoteDesktopPointerLockHint(), tx.RemoteDesktopPointerLockHintCtrlAlt())).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				ui.Text(c, kit.PlatformCmdKeyText(tx.RemoteDesktopPointerLockHint(), tx.RemoteDesktopPointerLockHintCtrlAlt())).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
 	}
@@ -375,7 +376,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 			if dis.Hovered() {
 				dis.Background(ch.pillHover)
 			}
-			dis.Children(func() { closeIcon.standardView(c, ch.fgMuted) })
+			dis.Children(func() { kit.CloseIcon.StandardView(c, ch.fgMuted) })
 			dis.OnClick(func() {
 				st.detail = ""
 				a.invalidateAllWindows()
@@ -384,7 +385,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 	}
 }
 
-func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
+func (a *app) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
 	st := a.remoteDesktopState()
 	a.syncRemoteDesktopNativeInteraction()
 	surface := ui.Box(c.Key("remote-desktop-surface")).

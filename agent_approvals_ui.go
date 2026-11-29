@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -137,7 +138,7 @@ func (st *agentDeckUIState) triggerBurst(c *ui.Context, disableMotion bool) {
 }
 
 func (a *app) drawAgentApprovalSparkBurst(
-	c *ui.Context, t *ui.Theme, p uiPalette, blockID string, group ui.Element, disableMotion bool,
+	c *ui.Context, t *ui.Theme, p kit.Palette, blockID string, group ui.Element, disableMotion bool,
 ) {
 	st := getAgentDeckUIState(a, blockID, false)
 	if st == nil || st.burstAt.IsZero() {
@@ -152,12 +153,12 @@ func (a *app) drawAgentApprovalSparkBurst(
 		st.burstAt = time.Time{}
 		return
 	}
-	primary, _, tertiary := pixelAccents(t.Dark, p)
+	primary, _, tertiary := kit.PixelAccents(t.Dark, p)
 	shakeAmp := float32(1.0)
 	if a.isOverdriveMotion(c) {
 		shakeAmp = 1.55
 	}
-	if dx, dy, active := hd2dMicroShakeOffset(c.Now(), st.burstAt, shakeAmp, disableMotion); active {
+	if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), st.burstAt, shakeAmp, disableMotion); active {
 		group.Translate(dx, dy)
 	}
 	dxFromRight := st.burstDXFromRight
@@ -169,7 +170,7 @@ func (a *app) drawAgentApprovalSparkBurst(
 			beamProg := float32(raw / 0.75)
 			sx := r.X + beamProg*r.W
 			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * mapBoolFloat(t.Dark, 0.85, 0.65)
-			drawHD2DGlow(pt, sx, r.Y+2, 22, tertiary.Mix(primary, 0.30), sweepAlpha*0.55)
+			kit.DrawHD2DGlow(pt, sx, r.Y+2, 22, tertiary.Mix(primary, 0.30), sweepAlpha*0.55)
 			barStart := max(r.X, sx-12)
 			barEnd := min(r.X+r.W, sx+12)
 			if barEnd > barStart {
@@ -179,7 +180,7 @@ func (a *app) drawAgentApprovalSparkBurst(
 		}
 		ox := r.X + r.W - dxFromRight
 		oy := r.Y + r.H - dyFromBottom
-		drawHD2DShockwaveBurst(pt, ox, oy, float32(raw), scale, t.Dark, p)
+		kit.DrawHD2DShockwaveBurst(pt, ox, oy, float32(raw), scale, t.Dark, p)
 	})
 }
 
@@ -223,7 +224,7 @@ func (a *app) agentIsBlockFocused(blockID string) bool {
 	return false
 }
 
-func agentPixelBracketSurface(el ui.Element, dark bool, p uiPalette, tones agentTones, hovered bool) ui.Element {
+func agentPixelBracketSurface(el ui.Element, dark bool, p kit.Palette, tones agentTones, hovered bool) ui.Element {
 	bg := p.Canvas.Mix(p.Text, 0.022)
 	if dark {
 		bg = ui.RGB(255, 255, 255).Alpha(0.038)
@@ -241,12 +242,12 @@ func agentPixelBracketSurface(el ui.Element, dark bool, p uiPalette, tones agent
 	}
 	el.Radius(6).Background(bg)
 	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		drawPixelCornerBrackets(pt, r, 5, 1.5, bracketCol)
+		kit.DrawPixelCornerBrackets(pt, r, 5, 1.5, bracketCol)
 	})
 	return el
 }
 
-func agentTrayFieldSurface(el ui.Element, dark bool, p uiPalette, tones agentTones, hovered, pressed bool) {
+func agentTrayFieldSurface(el ui.Element, dark bool, p kit.Palette, tones agentTones, hovered, pressed bool) {
 	if pressed {
 		el.Background(p.Pressed).Border(0.5, tones.CardBorder)
 		return
@@ -266,8 +267,8 @@ func agentTrayFieldSurface(el ui.Element, dark bool, p uiPalette, tones agentTon
 	el.Background(bg).Border(0.5, tones.CardBorder)
 }
 
-func agentRenderReturnKeycap(c *ui.Context, dark bool, p uiPalette, tones agentTones, enabled bool) {
-	if usesTouchControls(c) {
+func agentRenderReturnKeycap(c *ui.Context, dark bool, p kit.Palette, tones agentTones, enabled bool) {
+	if kit.UsesTouchControls(c) {
 		return
 	}
 	ink := tones.Tertiary
@@ -295,8 +296,8 @@ func agentRenderReturnKeycap(c *ui.Context, dark bool, p uiPalette, tones agentT
 	})
 }
 
-func agentRenderKeycap(c *ui.Context, dark bool, p uiPalette, tones agentTones, glyph string, onPrimary bool) {
-	if usesTouchControls(c) {
+func agentRenderKeycap(c *ui.Context, dark bool, p kit.Palette, tones agentTones, glyph string, onPrimary bool) {
+	if kit.UsesTouchControls(c) {
 		return
 	}
 	if onPrimary {
@@ -316,9 +317,9 @@ func agentRenderKeycap(c *ui.Context, dark bool, p uiPalette, tones agentTones, 
 
 type agentReqRenderCtx struct {
 	Theme         *ui.Theme
-	Palette       uiPalette
+	Palette       kit.Palette
 	Tones         agentTones
-	Surface       agentSurfaceSpec
+	Surface       kit.AgentSurfaceSpec
 	Tx            locales.Messages
 	Block         *UIBlock
 	Pane          *agentPaneView
@@ -343,9 +344,9 @@ type agentApproveDeclineOpts struct {
 }
 
 type agentReqButtonOpts struct {
-	Palette       uiPalette
+	Palette       kit.Palette
 	Tones         agentTones
-	Surface       agentSurfaceSpec
+	Surface       kit.AgentSurfaceSpec
 	Key           string
 	Label         string
 	Primary       bool
@@ -359,7 +360,7 @@ func agentReqActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 	p, tones, key, label, primary, danger, disabled, disableMotion, onClick :=
 		o.Palette, o.Tones, o.Key, o.Label, o.Primary, o.Danger, o.Disabled, o.DisableMotion, o.OnClick
 	dark := c.Theme().Dark
-	touch := usesTouchControls(c)
+	touch := kit.UsesTouchControls(c)
 	hPad := float32(10)
 	if primary {
 		hPad = 11
@@ -390,7 +391,7 @@ func agentReqActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 		btn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
 		if btn.Pressed() {
 			btn.Background(p.Accent.Alpha(0.84))
-		} else if touchHover(c, btn) {
+		} else if kit.TouchHover(c, btn) {
 			btn.Background(p.Accent.Alpha(0.92))
 		} else {
 			btn.Background(p.Accent)
@@ -398,15 +399,15 @@ func agentReqActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 	case danger:
 		if btn.Pressed() {
 			btn.Background(p.DangerContainer)
-		} else if touchHover(c, btn) {
+		} else if kit.TouchHover(c, btn) {
 			btn.Background(p.DangerContainer.Alpha(0.68))
 		}
 	default:
-		agentTrayFieldSurface(btn, dark, p, tones, touchHover(c, btn), btn.Pressed())
+		agentTrayFieldSurface(btn, dark, p, tones, kit.TouchHover(c, btn), btn.Pressed())
 	}
 	if !disabled {
 		if touch {
-			applyTouchPressScale(c, btn, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 		} else if btn.Pressed() && !disableMotion {
 			btn.Scale(0.96, 0.96)
 		}
@@ -415,11 +416,11 @@ func agentReqActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 		if !disabled && onClick != nil {
 			switch {
 			case primary:
-				playTouchHapticSuccess(c)
+				kit.PlayTouchHapticSuccess(c)
 			case danger:
-				playTouchHapticWarning(c)
+				kit.PlayTouchHapticWarning(c)
 			default:
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 			}
 			onClick()
 		}
@@ -430,7 +431,7 @@ func agentReqActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 func agentReqGhostButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 	p, surf, key, label, disabled, disableMotion, onClick :=
 		o.Palette, o.Surface, o.Key, o.Label, o.Disabled, o.DisableMotion, o.OnClick
-	touch := usesTouchControls(c)
+	touch := kit.UsesTouchControls(c)
 	btnH := float32(26)
 	hPad := float32(7)
 	rad := float32(7)
@@ -444,18 +445,18 @@ func agentReqGhostButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 	if !disabled {
 		if btn.Pressed() {
 			btn.Background(p.Pressed)
-		} else if touchHover(c, btn) {
+		} else if kit.TouchHover(c, btn) {
 			btn.Background(surf.RowHover)
 		}
 		if touch {
-			applyTouchPressScale(c, btn, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 		} else if btn.Pressed() && !disableMotion {
 			btn.Scale(0.96, 0.96)
 		}
 	}
 	btn.OnClick(func() {
 		if !disabled && onClick != nil {
-			playTouchHapticLight(c)
+			kit.PlayTouchHapticLight(c)
 			onClick()
 		}
 	})

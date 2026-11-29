@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/speech"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -217,7 +218,7 @@ func builtInSpeakSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *age
 			ID:      "speak",
 			Label:   lbl,
 			Tooltip: tx.ChatSelectionStopSpeakingTip(),
-			Icon:    &speakerMutedIcon,
+			Icon:    &kit.SpeakerMutedIcon,
 			Accent:  true,
 			Order:   25,
 			OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, _ chatSelectionContext) {
@@ -230,7 +231,7 @@ func builtInSpeakSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *age
 		ID:      "speak",
 		Label:   lbl,
 		Tooltip: lbl,
-		Icon:    &speakerLoudIcon,
+		Icon:    &kit.SpeakerLoudIcon,
 		Accent:  false,
 		Order:   25,
 		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {

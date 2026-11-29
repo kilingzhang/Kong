@@ -26,6 +26,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type wireMockProviderDriver struct {
@@ -493,7 +494,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.gen = 1
 	uiSock := filepath.Join(dirLocal, "s.sock")
 	uiCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{

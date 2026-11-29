@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/voice"
+	"kong/internal/ui/kit"
 )
 
 type phoneActionSheetOpenKey struct{ key string }
@@ -16,7 +17,7 @@ type phoneActionSheetOpenKey struct{ key string }
 type phoneActionSheetItem struct {
 	label       string
 	subtitle    string
-	icon        *iconRef
+	icon        *kit.IconRef
 	destructive bool
 	disabled    bool
 	checked     bool
@@ -49,7 +50,7 @@ func populateUIMenuFromActions(menu *ui.Menu, items []phoneActionSheetItem) {
 // only while the bottom action sheet is open or animating closed.
 func (a *app) attachAdaptiveContextMenuLazy(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	el ui.Element,
 	key, title string,
 	buildItems func() []phoneActionSheetItem,
@@ -57,7 +58,7 @@ func (a *app) attachAdaptiveContextMenuLazy(
 	if buildItems == nil {
 		return
 	}
-	if !isPhoneWorkspace(c) {
+	if !kit.IsPhoneWorkspace(c) {
 		el.ContextMenu(func(menu *ui.Menu) {
 			items := buildItems()
 			if len(items) == 0 {
@@ -86,10 +87,7 @@ func (a *app) attachAdaptiveContextMenuLazy(
 		})
 	}
 	if !*open {
-		st := ui.Local(c.Root(), adaptiveSheetDragKey{key}, func() adaptiveSheetDragState {
-			return adaptiveSheetDragState{}
-		})
-		if !st.shown {
+		if !kit.PhoneSheetShown(c, key) {
 			return
 		}
 	}
@@ -107,7 +105,7 @@ func (a *app) attachAdaptiveContextMenuLazy(
 // window uses a fine pointer).
 func (a *app) attachAdaptiveContextMenu(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	el ui.Element,
 	key, title string,
 	items []phoneActionSheetItem,
@@ -115,7 +113,7 @@ func (a *app) attachAdaptiveContextMenu(
 	if len(items) == 0 {
 		return
 	}
-	if !isPhoneWorkspace(c) {
+	if !kit.IsPhoneWorkspace(c) {
 		el.ContextMenu(func(menu *ui.Menu) {
 			populateUIMenuFromActions(menu, items)
 		})
@@ -142,7 +140,7 @@ func (a *app) attachAdaptiveContextMenu(
 // and unifies phone viewports onto Kong's bottom-anchored action sheet.
 func (a *app) attachAdaptiveMenuButton(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	btn ui.Element,
 	key, title string,
 	items []phoneActionSheetItem,
@@ -150,7 +148,7 @@ func (a *app) attachAdaptiveMenuButton(
 	if len(items) == 0 {
 		return
 	}
-	if !isPhoneWorkspace(c) {
+	if !kit.IsPhoneWorkspace(c) {
 		btn.Menu(func(menu *ui.Menu) {
 			populateUIMenuFromActions(menu, items)
 		})
@@ -165,11 +163,11 @@ func (a *app) attachAdaptiveMenuButton(
 	a.renderPhoneActionSheet(c, p, key, btn, open, title, items)
 }
 
-func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
+func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
 	tx := a.msg()
-	photoIc := fileImageIcon
-	cameraIc := rdCameraIcon
-	fileIc := fileDocIcon
+	photoIc := kit.FileImageIcon
+	cameraIc := kit.RDCameraIcon
+	fileIc := kit.FileDocIcon
 	items := []phoneActionSheetItem{
 		{
 			label: tx.AgentAttachPhotos(),
@@ -201,7 +199,7 @@ func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p uiPalette, btn ui
 
 func (a *app) renderPhoneActionSheet(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	key string,
 	anchor ui.Element,
 	open *bool,
@@ -213,7 +211,7 @@ func (a *app) renderPhoneActionSheet(
 	tones := a.agentChatTones(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: key, open: open, title: title, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: key, Open: open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
 		if title != "" {
 			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(tones.Secondary).
@@ -258,13 +256,13 @@ func (a *app) renderPhoneActionSheet(
 						row.Background(p.Pressed)
 					}
 					if !item.disabled {
-						applyTouchPressScale(c, row, 0.98, disableMotion)
+						kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
 					}
 					row.Children(func() {
 						if item.icon != nil {
 							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 								Background(iconBg).Children(func() {
-								item.icon.standardView(c, iconCol)
+								item.icon.StandardView(c, iconCol)
 							})
 						}
 						if item.subtitle != "" {
@@ -285,7 +283,7 @@ func (a *app) renderPhoneActionSheet(
 							}
 						}
 						if item.checked {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
+							kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 					if !item.disabled {

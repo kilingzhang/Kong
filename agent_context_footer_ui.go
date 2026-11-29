@@ -7,13 +7,14 @@ import (
 	"strconv"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type agentContextFooterArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	blk           *UIBlock
 	pv            *agentPaneView
@@ -106,7 +107,7 @@ func (a *app) renderAgentContextCompactAction(c *ui.Context, args agentContextFo
 	}
 	compactBtnH := float32(28)
 	compactBtnR := float32(8)
-	if sheet || usesTouchControls(c) {
+	if sheet || kit.UsesTouchControls(c) {
 		compactBtnH = 38
 		compactBtnR = 10
 	}
@@ -344,7 +345,7 @@ func (a *app) renderAgentContextFooter(c *ui.Context, args agentContextFooterArg
 	})
 }
 
-func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	tone := resolvePillTone("error", p)
 	banner := ui.Row(c.Key("daemon-err-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
 	a.applyPillSurface(banner, c, p, 18, false)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
@@ -16,7 +17,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	a := newApp()
 	a.material = 1
 	a.prefs.Interface.Material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Workspace", h.repoDir)
 	if err != nil {

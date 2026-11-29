@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type lastWorktreeChoice struct {
@@ -192,7 +193,7 @@ func renderWorktreeActionButton(c *ui.Context, o agentReqButtonOpts) ui.Element 
 }
 
 func (a *app) renderOrphanWorktreeDeleteModal(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, surf kit.AgentSurfaceSpec, tx locales.Messages,
 ) {
 	st := &a.agent.mediaModals.orphanWTConfirm
 	if !st.open {
@@ -499,9 +500,9 @@ func (pv *agentPaneView) effectiveWorktreeStrategy(resolved agentproto.ResolvedW
 
 type composerWorktreeControlsArgs struct {
 	t              *ui.Theme
-	p              uiPalette
+	p              kit.Palette
 	tones          agentTones
-	surf           agentSurfaceSpec
+	surf           kit.AgentSurfaceSpec
 	tx             locales.Messages
 	blk            *UIBlock
 	pv             *agentPaneView
@@ -607,10 +608,10 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			iconColor, textColor = p.Accent, p.Text
 		}
 		modeBtn.Children(func() {
-			agentBranchIcon.standardView(c, iconColor).Shrink(0)
+			agentBranchIcon.StandardView(c, iconColor).Shrink(0)
 			if !iconOnlyBranch {
 				ui.Text(c, modeLabel).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MaxWidth(180).MinWidth(0)
-				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+				kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			}
 		})
 		modeBtn.OnClick(func() {
@@ -639,7 +640,7 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			}
 			baseBtn.Children(func() {
 				ui.Text(c, baseLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(160).MinWidth(0)
-				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+				kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			baseBtn.OnClick(func() {
 				pv.wtPicker.wtBaseMenuOpen = !pv.wtPicker.wtBaseMenuOpen

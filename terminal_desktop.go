@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type paneTerminal = terminal.Terminal
@@ -27,7 +28,7 @@ func platformTerminalTheme(dark bool) *paneTerminalTheme {
 
 func (*app) startPlatformTerminal(string, *paneTerminal) {}
 
-func (*app) renderTerminalSurface(c *ui.Context, _ uiPalette, v *terminalBlockView) ui.Element {
+func (*app) renderTerminalSurface(c *ui.Context, _ kit.Palette, v *terminalBlockView) ui.Element {
 	return terminal.View(c, v.term).Bind(&v.viewHandle).Fill()
 }
 

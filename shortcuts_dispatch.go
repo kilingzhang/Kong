@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/ui/kit"
 	"runtime"
 	"slices"
 )
@@ -391,7 +392,7 @@ func (a *app) executeSplitShortcut(side string) bool {
 	}
 	splitPct := float32(50)
 	if a.prefs.Interface.GoldenSplits {
-		splitPct = goldenSplitPct
+		splitPct = kit.GoldenSplitPct
 	}
 	newID := wl.splitBlockSideWithPercent(win.FocusedBlockID, side, kind, splitPct)
 	if newID == "" {

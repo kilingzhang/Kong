@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -114,7 +115,7 @@ func (a *app) ensureTranslationSettingsDrafts(target string, prefs *Preferences)
 
 // renderTranslationSummaryRow renders a single compact row for Phrase Translate
 // on the Plugins & Tools main page, drilling down into plugin_translation.
-func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
+func (a *app) renderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	prefs := &a.prefs
@@ -129,7 +130,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 	modelsLen := len(a.subsystems.translation.testProbe.models)
 	a.subsystems.translation.mu.Unlock()
 
-	ui.Row(c.Key("ext-bundle-card-translation")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("ext-bundle-card-translation")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
@@ -139,7 +140,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			enabledVal := tp.Enabled
-			sw := settingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+			sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 			sw.OnChange(func() {
 				tp.Enabled = enabledVal
 				tp.normalize()
@@ -149,7 +150,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 				}
 				a.invalidateAllWindows()
 			})
-			cfgBtn := settingsButton(c, "ext-config-btn-translation", p, tx.ToolsConfigureAction())
+			cfgBtn := kit.SettingsButton(c, "ext-config-btn-translation", p, tx.ToolsConfigureAction())
 			cfgBtn.OnClick(func() {
 				a.settings.navigateSubpage("plugin_translation")
 			})
@@ -173,7 +174,7 @@ type translationSettingsCardState struct {
 	nodeOnline    bool
 }
 
-func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui.Color) {
+func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, _ ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
@@ -213,7 +214,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			})
 
 			enabledVal := tp.Enabled
-			sw := settingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+			sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
 			sw.OnChange(func() {
 				tp.Enabled = enabledVal
 				tp.normalize()
@@ -245,7 +246,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 				ui.Text(c, tx.ExtTransBaseURLLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
 				ui.Text(c, tx.ExtTransBaseURLDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
-			urlField := settingsTextField(c, "ext-trans-baseurl-in", &a.subsystems.translation.baseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
+			urlField := kit.SettingsTextField(c, "ext-trans-baseurl-in", &a.subsystems.translation.baseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
 			urlField.OnChange(func() {
 				next := strings.TrimSpace(a.subsystems.translation.baseURLDraft)
 				if next == "" {
@@ -275,7 +276,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 				ui.Text(c, tx.ExtTransAllowMeshBorrowDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
 			borrowVal := nodeTrans.AllowMeshBorrow
-			sw := settingsSwitchKeyed(c.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
+			sw := kit.SettingsSwitchKeyed(c.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
 			sw.OnChange(func() {
 				a.commitNodeTranslationConfig(target, func(nt *kongproto.NodeTranslationServiceConfig) {
 					nt.AllowMeshBorrow = borrowVal
@@ -289,7 +290,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			if testBusy {
 				testLabel = tx.ExtTransTesting()
 			}
-			testBtn := settingsButton(c, "ext-trans-test-btn", p, testLabel).Disabled(testBusy || !st.nodeOnline)
+			testBtn := kit.SettingsButton(c, "ext-trans-test-btn", p, testLabel).Disabled(testBusy || !st.nodeOnline)
 			testBtn.OnClick(func() {
 				a.testTranslationConnectionAsync()
 			})
@@ -304,7 +305,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 	})
 }
 
-func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx locales.Messages, st translationSettingsCardState) {
+func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p kit.Palette, tx locales.Messages, st translationSettingsCardState) {
 	ui.Column(c.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
@@ -316,20 +317,20 @@ func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx l
 				if st.autoModel != "" {
 					autoLabel = tx.ExtTransModelAutoResolvedFmt(st.autoModel)
 				}
-				opts := []selectOption{{Value: "", Label: autoLabel}}
+				opts := []kit.SelectOption{{Value: "", Label: autoLabel}}
 				curModel := st.nodeTrans.Model
 				inList := curModel == ""
 				for _, m := range st.models {
-					opts = append(opts, selectOption{Value: m, Label: m})
+					opts = append(opts, kit.SelectOption{Value: m, Label: m})
 					if m == curModel {
 						inList = true
 					}
 				}
 				if !inList && curModel != "" {
-					opts = append(opts, selectOption{Value: curModel, Label: curModel})
+					opts = append(opts, kit.SelectOption{Value: curModel, Label: curModel})
 				}
 				selVal := curModel
-				sel := settingsSelect(c.Key("ext-trans-model-sel"), &selVal, opts)
+				sel := kit.SettingsSelect(c.Key("ext-trans-model-sel"), &selVal, opts)
 				sel.OnChange(func() {
 					chosen := strings.TrimSpace(selVal)
 					a.subsystems.translation.modelDraft = chosen
@@ -340,7 +341,7 @@ func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx l
 					a.invalidateAllWindows()
 				})
 
-				refBtn := settingsButton(c, "ext-trans-model-refresh", p, tx.ExtTransModelRefresh()).Disabled(st.modelsLoading || !st.nodeOnline)
+				refBtn := kit.SettingsButton(c, "ext-trans-model-refresh", p, tx.ExtTransModelRefresh()).Disabled(st.modelsLoading || !st.nodeOnline)
 				refBtn.OnClick(func() {
 					a.refreshTranslationModelsAsync()
 				})
@@ -352,7 +353,7 @@ func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx l
 	})
 }
 
-func (a *app) renderTranslationSettingsAPIKeyRow(c *ui.Context, p uiPalette, tx locales.Messages, st translationSettingsCardState) {
+func (a *app) renderTranslationSettingsAPIKeyRow(c *ui.Context, p kit.Palette, tx locales.Messages, st translationSettingsCardState) {
 	ui.Column(c.Key("ext-trans-apikey-sec")).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 			ui.Column(c).Grow(1).MinWidth(160).Gap(2).Children(func() {
@@ -371,13 +372,13 @@ func (a *app) renderTranslationSettingsAPIKeyRow(c *ui.Context, p uiPalette, tx 
 				if st.hasKey {
 					placeholder = "••••••••"
 				}
-				_ = settingsTextField(c, "ext-trans-apikey-in", &a.subsystems.translation.apiKeyDraft, tx.ExtTransAPIKeyLabel(), placeholder, 180).Password()
-				saveBtn := settingsButton(c, "ext-trans-apikey-save", p, tx.ExtTransAPIKeySave()).Disabled(strings.TrimSpace(a.subsystems.translation.apiKeyDraft) == "" || !st.nodeOnline)
+				_ = kit.SettingsTextField(c, "ext-trans-apikey-in", &a.subsystems.translation.apiKeyDraft, tx.ExtTransAPIKeyLabel(), placeholder, 180).Password()
+				saveBtn := kit.SettingsButton(c, "ext-trans-apikey-save", p, tx.ExtTransAPIKeySave()).Disabled(strings.TrimSpace(a.subsystems.translation.apiKeyDraft) == "" || !st.nodeOnline)
 				saveBtn.OnClick(func() {
 					a.saveTranslationAPIKeyAsync(a.subsystems.translation.apiKeyDraft)
 				})
 				if st.hasKey {
-					clrBtn := settingsButton(c, "ext-trans-apikey-clear", p, tx.ExtTransAPIKeyClear()).Disabled(!st.nodeOnline)
+					clrBtn := kit.SettingsButton(c, "ext-trans-apikey-clear", p, tx.ExtTransAPIKeyClear()).Disabled(!st.nodeOnline)
 					clrBtn.OnClick(func() {
 						a.saveTranslationAPIKeyAsync("")
 					})
@@ -392,7 +393,7 @@ func (a *app) renderTranslationSettingsAPIKeyRow(c *ui.Context, p uiPalette, tx 
 
 // renderTranslationSettingsAdvancedCard renders low-frequency Phrase Translate
 // options inside Settings -> Plugins & Tools -> Advanced.
-func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, _ ui.Color) {
+func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, _ ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
@@ -428,7 +429,7 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, 
 				ui.Text(c, tx.ExtTransReadingModeDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
 			modeSel := tp.ReadingMode
-			sel := settingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []selectOption{
+			sel := kit.SettingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
 				{Value: translationModeBilingual, Label: tx.ExtTransModeBilingual()},
 				{Value: translationModeChinese, Label: tx.ExtTransModeChinese()},
 				{Value: translationModeEnglish, Label: tx.ExtTransModeEnglish()},
@@ -447,7 +448,7 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, 
 				ui.Text(c, tx.ExtTransLearningDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
 			learnVal := tp.LearningEnabled
-			sw := settingsSwitchKeyed(c.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
+			sw := kit.SettingsSwitchKeyed(c.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
 			sw.OnChange(func() {
 				tp.LearningEnabled = learnVal
 				commitTrans()
@@ -473,7 +474,7 @@ func (a *app) renderTranslationSettingsAdvancedCard(c *ui.Context, p uiPalette, 
 					if cacheState.clearing {
 						clearLbl = tx.ExtTransCacheClearing()
 					}
-					clrBtn := settingsButton(c, "ext-trans-cache-clear-btn", p, clearLbl).
+					clrBtn := kit.SettingsButton(c, "ext-trans-cache-clear-btn", p, clearLbl).
 						Disabled(cacheState.clearing || !nodeOnline || (cacheState.loaded && cacheState.entries == 0))
 					clrBtn.OnClick(func() {
 						a.clearTranslationCacheAsync()
@@ -605,14 +606,14 @@ func translationAgentsSummaryLabel(tx locales.Messages, tp *TranslationPluginPre
 	}
 }
 
-func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, target string, tp *TranslationPluginPreferences) {
-	_, _, _, _, selectedColor, _, segmentColor, popupColor := settingsSurfacesFor(t)
+func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, target string, tp *TranslationPluginPreferences) {
+	_, _, _, _, selectedColor, _, segmentColor, popupColor := kit.SettingsSurfacesFor(t)
 	summary, enabledCount := translationAgentsSummaryLabel(tx, tp)
 
-	ctrlH := workspaceControlSize(c, 26)
+	ctrlH := kit.WorkspaceControlSize(c, 26)
 	radius := float32(7)
 	fontSize := float32(12.5)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		ctrlH = max(ctrlH, 40)
 		radius = 9
 		fontSize = 13.5
@@ -622,23 +623,23 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 		Role(ui.RolePopUpButton).Label(summary).Tooltip(tx.ExtTransAgentsLabel()).
 		Height(ctrlH).Padding(0, 8, 0, 11).Gap(8).Radius(radius).
 		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(156)
-	fill := settingsButtonFill(t, segmentColor, touchHover(c, trigger), trigger.Pressed())
+	fill := kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(c, trigger), trigger.Pressed())
 	trigger.Background(fill).Border(1, t.Text.Alpha(.12))
-	applyTouchPressScale(c, trigger, 0.97, c.Preferences().ReduceMotion)
+	kit.ApplyTouchPressScale(c, trigger, 0.97, c.Preferences().ReduceMotion)
 	trigger.Children(func() {
 		ui.Text(c, summary).FontSize(fontSize).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
 		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
-			chevronUpDown.standardView(c, t.TextMuted)
+			kit.ChevronUpDown.StandardView(c, t.TextMuted)
 		})
 	})
 	trigger.OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		a.subsystems.translation.agentsMenuOpen = !a.subsystems.translation.agentsMenuOpen
 		a.invalidateAllWindows()
 	})
 
 	renderItems := func(touch bool) {
-		rowH := workspaceControlSize(c, 26)
+		rowH := kit.WorkspaceControlSize(c, 26)
 		rowPadV := float32(0)
 		rowPadH := float32(8)
 		itemFont := float32(12.5)
@@ -658,7 +659,7 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 			switch {
 			case row.Pressed():
 				row.Background(t.Text.Alpha(.10))
-			case touchHover(c, row):
+			case kit.TouchHover(c, row):
 				row.Background(selectedColor)
 			}
 			row.Children(func() {
@@ -666,7 +667,7 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 				if active {
 					box.Background(p.Accent).Border(0.5, p.Accent)
 					box.Children(func() {
-						checkIcon.standardView(c, ui.RGB(255, 255, 255))
+						kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
 					})
 				} else {
 					box.Background(t.Text.Alpha(.04)).Border(1, t.Text.Alpha(.24))
@@ -677,7 +678,7 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 				}
 			})
 			row.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.setTranslationAgentOverride(engineID, !active)
 			})
 		}
@@ -685,12 +686,12 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 		ui.Row(c.Key("ext-trans-agents-bulk")).FillWidth().Gap(4).Padding(2, 4, 2, 4).Children(func() {
 			allDisabled := enabledCount == len(translationAgentEngines)
 			selAll := ui.ButtonBase(c.Key("ext-trans-agents-all")).
-				Grow(1).Height(workspaceControlSize(c, 24)).Radius(6).Center().
+				Grow(1).Height(kit.WorkspaceControlSize(c, 24)).Radius(6).Center().
 				Label(tx.ExtTransAgentsSelectAll()).Disabled(allDisabled)
 			if !allDisabled {
 				if selAll.Pressed() {
 					selAll.Background(t.Text.Alpha(.10))
-				} else if touchHover(c, selAll) {
+				} else if kit.TouchHover(c, selAll) {
 					selAll.Background(selectedColor)
 				}
 			}
@@ -707,12 +708,12 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 
 			noneDisabled := enabledCount == 0
 			clrAll := ui.ButtonBase(c.Key("ext-trans-agents-clear")).
-				Grow(1).Height(workspaceControlSize(c, 24)).Radius(6).Center().
+				Grow(1).Height(kit.WorkspaceControlSize(c, 24)).Radius(6).Center().
 				Label(tx.ExtTransAgentsClearAll()).Disabled(noneDisabled)
 			if !noneDisabled {
 				if clrAll.Pressed() {
 					clrAll.Background(t.Text.Alpha(.10))
-				} else if touchHover(c, clrAll) {
+				} else if kit.TouchHover(c, clrAll) {
 					clrAll.Background(selectedColor)
 				}
 			}
@@ -729,8 +730,8 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 		})
 	}
 
-	if isPhoneWorkspace(c) {
-		phonePopoverOrSheet(c, trigger, phonePopoverSheetOpts{key: "ext-trans-agents-sheet", open: &a.subsystems.translation.agentsMenuOpen, title: tx.ExtTransAgentsLabel(), sheetBg: popupColor, borderCol: t.Text.Alpha(.14)}, func(_ ui.Element, _ bool) {
+	if kit.IsPhoneWorkspace(c) {
+		kit.PhonePopoverOrSheet(c, trigger, kit.PhonePopoverSheetOpts{Key: "ext-trans-agents-sheet", Open: &a.subsystems.translation.agentsMenuOpen, Title: tx.ExtTransAgentsLabel(), SheetBg: popupColor, BorderCol: t.Text.Alpha(.14)}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("ext-trans-agents-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(2).Children(func() {
 					renderItems(true)
@@ -751,7 +752,7 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 			Background(popupColor).Border(1, t.Text.Alpha(.12)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22)).
 			AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).AttachEdgeMargin(8)
-		applyAttachedPopoverMotion(c, panel)
+		kit.ApplyAttachedPopoverMotion(c, panel)
 		panel.Children(func() {
 			renderItems(false)
 		})
@@ -790,7 +791,7 @@ func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt stri
 	}
 }
 
-func (a *app) renderComposerTranslationErrorBar(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView) {
+func (a *app) renderComposerTranslationErrorBar(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView) {
 	if a == nil || blk == nil || pv == nil || !a.prefs.Translation.Enabled || pv.transUI.transErr == "" {
 		return
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/internal/usagesvc"
 )
 
@@ -172,8 +173,8 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	gw := a.setTestAgentService(h.svc)
 	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
 		var in kongproto.SummaryInput
@@ -572,8 +573,8 @@ func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.prefs.Usage.Metric = "limits"
 	a.usage.open = true
 	now := time.Now()
@@ -698,7 +699,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
-	pal := uiColors(false)
+	pal := kit.Colors(false)
 	th := &ui.Theme{Dark: false, Accent: pal.Accent}
 
 	// 1. Verify all 8 providers have display names, distinct icons, and non-transparent series colors.
@@ -716,7 +717,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 		if got := usageProviderDisplayName(p); got != wantNames[p] {
 			t.Fatalf("usageProviderDisplayName(%q) = %q, want %q", p, got, wantNames[p])
 		}
-		if ic := usageProviderIcon(p); ic == (iconRef{}) {
+		if ic := usageProviderIcon(p); ic == (kit.IconRef{}) {
 			t.Fatalf("usageProviderIcon(%q) is empty", p)
 		}
 		if col := usageProviderSeriesColor(th, pal, p); col.A == 0 {
@@ -854,8 +855,8 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 
 	tt := newTester(t, a)
 	tt.SetSize(1180, 780)
@@ -1032,8 +1033,8 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.usage.open = true
 	a.prefs.Usage.Metric = "limits"
 	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)

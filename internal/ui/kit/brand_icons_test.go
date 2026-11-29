@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"image/color"
+	brandresources "kong/resources/brand"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func TestCodexBrandMarkAsset(t *testing.T) {
 	if w, h := mark.Size(); w != 24 || h != 24 {
 		t.Fatalf("Codex mark is %gx%g, want 24x24", w, h)
 	}
-	if codexBrandIcon.svg != mark {
+	if CodexBrandIcon.SVG != mark {
 		t.Fatal("Codex runtime icon is not the bundled LobeHub mark")
 	}
 
@@ -58,7 +59,7 @@ func TestCodexBrandMarkAsset(t *testing.T) {
 }
 
 func TestBrandIconManifestMatchesBundledSVGs(t *testing.T) {
-	data, err := brandAssets.ReadFile("resources/brand/manifest.json")
+	data, err := brandresources.Assets.ReadFile("manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestBrandIconManifestMatchesBundledSVGs(t *testing.T) {
 		t.Fatal("brand manifest records no icons")
 	}
 
-	entries, err := brandAssets.ReadDir("resources/brand")
+	entries, err := brandresources.Assets.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestBrandIconManifestMatchesBundledSVGs(t *testing.T) {
 		if meta.Brand == "" || meta.SourcePath == "" || meta.Variant == "" || meta.SHA256 == "" {
 			t.Fatalf("%s has incomplete manifest metadata: %+v", name, meta)
 		}
-		svg, err := brandAssets.ReadFile("resources/brand/" + name)
+		svg, err := brandresources.Assets.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 )
 
 func (p *terminalPreferences) normalize() {
@@ -294,17 +295,17 @@ func defaultInterfacePreferences() interfacePreferences {
 	// Mobile/iPad defaults to Liquid Glass (Material=0) via MyGo plugins/glass,
 	// while desktop keeps Classic (Material=1) as the default.
 	defaultMaterial := 1
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		defaultMaterial = 0
 	}
-	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: uiMetrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, AutoContinueRestartedSessions: true, FollowUpBehavior: followUpBehaviorQueue}
+	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: kit.Metrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, AutoContinueRestartedSessions: true, FollowUpBehavior: followUpBehaviorQueue}
 }
 
 func defaultPreferences() Preferences {
 	clientLabel := "Kong"
 	if runtime.GOOS == "darwin" {
 		clientLabel = "Kong.app"
-	} else if !platformDesktop {
+	} else if !kit.PlatformDesktop {
 		clientLabel = "Kong Mobile"
 	}
 	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Network: defaultNetworkPreferences(), Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences(), Archive: defaultArchivePreferences(), Translation: defaultTranslationPluginPreferences()}
@@ -314,7 +315,7 @@ func clientDataDir() string {
 	if path := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); path != "" {
 		return filepath.Dir(path)
 	}
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		root, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil {
 			return ""
@@ -333,7 +334,7 @@ func clientStateConfigPath() string {
 	if dir == "" {
 		return ""
 	}
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		return filepath.Join(dir, gateway.BootstrapGatewaysFileName)
 	}
 	return filepath.Join(dir, "kong.db")
@@ -575,14 +576,14 @@ func supportedCatalogLocales() []string {
 	return out
 }
 
-func languageSelectOptions(tx locales.Messages) []selectOption {
-	options := make([]selectOption, len(supportedLanguages))
+func languageSelectOptions(tx locales.Messages) []kit.SelectOption {
+	options := make([]kit.SelectOption, len(supportedLanguages))
 	for i, opt := range supportedLanguages {
 		label := opt.Autonym
 		if opt.Tag == "" {
 			label = tx.LanguageFollowSystem()
 		}
-		options[i] = selectOption{Value: opt.Tag, Label: label}
+		options[i] = kit.SelectOption{Value: opt.Tag, Label: label}
 	}
 	return options
 }
@@ -657,7 +658,7 @@ func (a *app) preferencesChanged() {
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
 		a.syncNativeAppearance()
 	}
-	if a.winLifecycle.runtimeReady && platformDesktop {
+	if a.winLifecycle.runtimeReady && kit.PlatformDesktop {
 		wantTray := a.prefs.Interface.IconLocation != "Dock only"
 		if a.winLifecycle.appIcon == nil || a.winLifecycle.appIcon.palette != a.activeAppIconPalette() || wantTray != (a.subsystems.tray != nil) {
 			a.updateAppIcon()

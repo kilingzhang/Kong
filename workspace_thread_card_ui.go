@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -25,7 +26,7 @@ func formatCompactTokenCount(n int64) string {
 
 type threadDetailsCardArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tx      locales.Messages
 	blk     *UIBlock
 	pv      *agentPaneView
@@ -35,9 +36,9 @@ type threadDetailsCardArgs struct {
 
 type threadDetailsCtrlArgs struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
-	surf        agentSurfaceSpec
+	surf        kit.AgentSurfaceSpec
 	tx          locales.Messages
 	blk         *UIBlock
 	pv          *agentPaneView
@@ -83,7 +84,7 @@ type threadDetailsCardSectionFlags struct {
 }
 
 type threadDetailsCardLayoutState struct {
-	surf            agentSurfaceSpec
+	surf            kit.AgentSurfaceSpec
 	tones           agentTones
 	sid             string
 	root            string
@@ -247,9 +248,9 @@ func (a *app) renderThreadDetailsCardBody(c *ui.Context, args threadDetailsCardA
 				chooseBtn := ui.ButtonBase(c.Key("td-choose-vis-" + blk.ID)).FillWidth().Label(tx.TdChooseWhatToShow())
 				a.styleThreadDetailsRow(c, chooseBtn, p, st.surf, pv.tdMenusA.tdVisibilityMenuOpen, false)
 				chooseBtn.Children(func() {
-					tdSlidersIcon.standardView(c, st.tones.Secondary).Shrink(0)
+					kit.TdSlidersIcon.StandardView(c, st.tones.Secondary).Shrink(0)
 					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
-					wsChevronDownIcon.standardView(c, st.tones.Tertiary).Shrink(0)
+					kit.WSChevronDownIcon.StandardView(c, st.tones.Tertiary).Shrink(0)
 				})
 				chooseBtn.OnClick(func() {
 					next := !pv.tdMenusA.tdVisibilityMenuOpen
@@ -342,7 +343,7 @@ func (a *app) renderThreadDetailsVisibilityPopover(c *ui.Context, args threadDet
 				row.Children(func() {
 					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
 					if vis {
-						chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 					} else {
 						chk.Border(1, surf.PopoverBorder)
 					}

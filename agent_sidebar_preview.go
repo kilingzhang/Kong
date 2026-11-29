@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -31,7 +32,7 @@ const agentSidebarPreviewControlHeight = 26
 // renderAgentSidebarHoverCard shows the T3-style thread card beside the
 // hovered session row: aligned to its top edge, offset by the popover side
 // gap, and never taking pointer input away from the row underneath.
-func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, req *agentSidebarHoverCardRequest) {
+func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, req *agentSidebarHoverCardRequest) {
 	if req == nil {
 		return
 	}
@@ -115,7 +116,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 				Size:         true,
 				Animation:    &glideAnim,
 				ExitDuration: 95 * time.Millisecond,
-				ExitEase:     motionEaseOut,
+				ExitEase:     kit.MotionEaseOut,
 				Enter:        &ui.Motion{X: -6, Scale: 0.96, Opacity: 0, Flip: true},
 				Exit:         &ui.Motion{X: -4, Scale: 0.97, Opacity: 0, Flip: true},
 			})
@@ -134,20 +135,20 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 				}
 				if hostLabel != "" {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						sidebarMachineIcon.standardView(c, sideTones.Section).Shrink(0)
+						sidebarMachineIcon.StandardView(c, sideTones.Section).Shrink(0)
 						ui.Text(c, hostLabel).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 				}
 				if branch != "" {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						agentBranchIcon.standardView(c, sideTones.Section).Shrink(0)
+						agentBranchIcon.StandardView(c, sideTones.Section).Shrink(0)
 						ui.Text(c, branch).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 				}
 				ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					engineBrandIcon(effEngine).standardView(c, sideTones.Section).Shrink(0)
+					engineBrandIcon(effEngine).StandardView(c, sideTones.Section).Shrink(0)
 					ui.Text(c, modelLabel).FontSize(12).TextColor(sideTones.TitleRecede).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"math"
 	"runtime"
@@ -11,11 +10,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
+	"kong/internal/ui/kit"
 	"kong/locales"
+	uiresources "kong/resources/ui"
 )
 
-//go:embed resources/ui/ui/InterfaceTrafficLights-light@2x.png resources/ui/ui/InterfaceTrafficLights-dark@2x.png
-var uiImages embed.FS
 var uiImageCache sync.Map
 
 func uiImage(name string, dark bool) *ui.Bitmap {
@@ -23,11 +22,11 @@ func uiImage(name string, dark bool) *ui.Bitmap {
 	if dark {
 		appearance = "dark"
 	}
-	path := "resources/ui/ui/" + name + "-" + appearance + "@2x.png"
+	path := "ui/" + name + "-" + appearance + "@2x.png"
 	if img, ok := uiImageCache.Load(path); ok {
 		return img.(*ui.Bitmap)
 	}
-	data, err := uiImages.ReadFile(path)
+	data, err := uiresources.TrafficLights.ReadFile(path)
 	if err != nil {
 		return nil
 	}
@@ -50,7 +49,7 @@ func (a *app) languageDescription(c *ui.Context, tx locales.Messages) string {
 	return tx.LanguageFollowSystemDesc(tx.LanguageAutonymEn())
 }
 
-func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) generalSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	f := &a.prefs.Interface
 	switch a.settings.subpage {
@@ -73,7 +72,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.LanguageLabel(), a.languageDescription(c, tx), func() {
-			settingsSelect(c.Key("interface-language"), &f.Language, languageSelectOptions(tx)).
+			kit.SettingsSelect(c.Key("interface-language"), &f.Language, languageSelectOptions(tx)).
 				MinWidth(180).Label(tx.LanguageLabel()).OnChange(func() {
 				a.setLanguage(f.Language)
 			})
@@ -81,7 +80,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.InterfaceShowAppIcon(), "", func() {
-				settingsSelect(c.Key("interface-icon-location"), &f.IconLocation, []selectOption{
+				kit.SettingsSelect(c.Key("interface-icon-location"), &f.IconLocation, []kit.SelectOption{
 					{Value: "Dock and menu bar", Label: tx.IconLocDockAndMenu()},
 					{Value: "Dock only", Label: tx.IconLocDockOnly()},
 					{Value: "Menu bar only", Label: tx.IconLocMenuOnly()},
@@ -122,7 +121,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						ui.Text(c, verDetail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					}
 				})
-				settingsButton(c, "updates-quick-check", p, tx.UpdatesActionCheck()).
+				kit.SettingsButton(c, "updates-quick-check", p, tx.UpdatesActionCheck()).
 					Disabled(a.subsystems.updater.phase == updatePhaseChecking).
 					OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
 			})
@@ -137,7 +136,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	a.settingsAdvancedSubpageRow(c, p, card, "general", "general_advanced", tx.GeneralAdvancedHint())
 }
 
-func (a *app) generalAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) generalAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	prefs := &a.prefs
 	f := &prefs.Interface
@@ -154,7 +153,7 @@ func (a *app) generalAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 		if hasRows {
 			settingsRule(c, p)
 		}
-		a.selectSetting(c, p, "interface-screensaver-idle", tx.ScreensaverIdleLabel(), &f.ScreensaverIdle, []selectOption{
+		a.selectSetting(c, p, "interface-screensaver-idle", tx.ScreensaverIdleLabel(), &f.ScreensaverIdle, []kit.SelectOption{
 			{Value: "Off", Label: tx.MotionOff()},
 			{Value: "5m", Label: tx.ScreensaverIdle5m()},
 			{Value: "10m", Label: tx.ScreensaverIdle10m()},
@@ -163,13 +162,13 @@ func (a *app) generalAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
-			settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
+			kit.SettingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
 				MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 		})
 	})
 }
 
-func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	prefs := &a.prefs
 	f := &prefs.Interface
@@ -223,7 +222,7 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	a.settingsAdvancedSubpageRow(c, p, card, "appearance", "appearance_advanced", tx.AppearanceAdvancedHint())
 }
 
-func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	prefs := &a.prefs
 	f := &prefs.Interface
@@ -253,14 +252,14 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 			paneSeg := a.segmented(c.Key("interface-pane-style"), mPaneStyle, tx.DensityComfortable(), tx.DensityCompact()).
 				Label(tx.AppearanceDensityLabel()).
 				OnChange(func() { *mDensity = 1 - *mPaneStyle; onChange() })
-			if isPhoneWorkspace(c) {
+			if kit.IsPhoneWorkspace(c) {
 				paneSeg.FillWidth()
 			} else {
 				paneSeg.MinWidth(min(222, max(160, a.viewport.UsableW-96)))
 			}
 		})
 		settingsRule(c, p)
-		if isPhoneWorkspace(c) {
+		if kit.IsPhoneWorkspace(c) {
 			ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
 				ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(13).TextColor(p.Text)
 				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
@@ -273,7 +272,7 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 						{2, tx.MotionOverdrive()},
 						{3, tx.MotionOff()},
 					}
-					*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
+					*mMotionSeg = kit.MotionToSegmentIndex(kit.MotionMode(*mMotion))
 					for _, opt := range opts {
 						seg := opt.seg
 						active := *mMotionSeg == seg
@@ -298,7 +297,7 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 						})
 						btn.OnClick(func() {
 							*mMotionSeg = seg
-							*mMotion = int(segmentIndexToMotion(seg))
+							*mMotion = int(kit.SegmentIndexToMotion(seg))
 							onChange()
 						})
 					}
@@ -337,7 +336,7 @@ func (a *app) appearanceAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Colo
 	a.renderCustomThemesAdvancedCard(c, p, card)
 }
 
-func (a *app) followUpBehaviorCard(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) followUpBehaviorCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	prefs := &a.prefs
 	f := &prefs.Interface
@@ -367,7 +366,7 @@ func (a *app) followUpBehaviorCard(c *ui.Context, p uiPalette, card ui.Color) {
 						onChange()
 					}
 				})
-			if isPhoneWorkspace(c) {
+			if kit.IsPhoneWorkspace(c) {
 				seg.FillWidth()
 			} else {
 				seg.MinWidth(170)
@@ -387,24 +386,24 @@ type appearanceChoiceOpts struct {
 	previewHeight float32
 }
 
-func (a *app) appearanceChoice(c *ui.Context, p uiPalette, o appearanceChoiceOpts) ui.Element {
+func (a *app) appearanceChoice(c *ui.Context, p kit.Palette, o appearanceChoiceOpts) ui.Element {
 	key, label, selected, action, body, previewHeight :=
 		o.key, o.label, o.selected, o.action, o.body, o.previewHeight
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Column().Gap(6).Label(label).AccessSelected(selected).AlignItems(ui.Stretch)
-	applyInteractivePressScale(c, b, 0.975, 0.95, a.agentMotionDisabled(c))
+	kit.ApplyInteractivePressScale(c, b, 0.975, 0.95, a.agentMotionDisabled(c))
 	borderColor := t.Text.Alpha(.12)
 	if b.Hovered() && !selected {
 		borderColor = t.Text.Alpha(.22)
 	}
 	var ringProg float32
 	if a.agentMotionDisabled(c) {
-		ringProg = b.Jump("sel-ring", boolToFloat(selected))
+		ringProg = b.Jump("sel-ring", kit.BoolToFloat(selected))
 	} else {
-		ringProg = b.AnimateTo("sel-ring", boolToFloat(selected), motionControlAnim(motionMode(a.motion)))
+		ringProg = b.AnimateTo("sel-ring", kit.BoolToFloat(selected), kit.MotionControlAnim(kit.MotionMode(a.motion)))
 	}
 	b.Children(func() {
-		box := ui.Box(c).FillWidth().AspectRatio(goldenPhi).Radius(8).Border(1, borderColor).Center()
+		box := ui.Box(c).FillWidth().AspectRatio(kit.GoldenPhi).Radius(8).Border(1, borderColor).Center()
 		if previewHeight > 0 {
 			box.AspectRatio(0).Height(previewHeight)
 		}
@@ -426,8 +425,8 @@ func (a *app) appearanceChoice(c *ui.Context, p uiPalette, o appearanceChoiceOpt
 	return b
 }
 
-func (a *app) previewPalette(dark bool) uiPalette {
-	return a.themePalette(dark, uiColors(dark))
+func (a *app) previewPalette(dark bool) kit.Palette {
+	return a.themePalette(dark, kit.Colors(dark))
 }
 
 func (a *app) targetPreviewDark(c *ui.Context) bool {
@@ -447,10 +446,10 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 	ui.Box(c).Fill().Radius(8).Clip().Children(func() {
 		if scheme == 0 && !glass {
 			ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).WidthPercent(50).Clip().Children(func() {
-				renderPixelChoiceBackdrop(c, false, lp)
+				kit.RenderPixelChoiceBackdrop(c, false, lp)
 			})
 			ui.Box(c).Absolute().Right(0).Top(0).Bottom(0).WidthPercent(50).Clip().Children(func() {
-				renderPixelChoiceBackdrop(c, true, dp)
+				kit.RenderPixelChoiceBackdrop(c, true, dp)
 			})
 		} else {
 			dark := scheme == 2 || (glass && a.targetPreviewDark(c))
@@ -458,7 +457,7 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 			if dark {
 				p = dp
 			}
-			renderPixelChoiceBackdrop(c, dark, p)
+			kit.RenderPixelChoiceBackdrop(c, dark, p)
 		}
 		if glass {
 			dark := a.targetPreviewDark(c)
@@ -500,14 +499,14 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 	})
 }
 
-func (a *app) switchSetting(c *ui.Context, p uiPalette, key, title, detail string, value *bool) {
+func (a *app) switchSetting(c *ui.Context, p kit.Palette, key, title, detail string, value *bool) {
 	onChange := a.preferencesChanged
-	settingsRow(c, p, title, detail, func() { settingsSwitch(c.Key(key), value).Label(title).OnChange(onChange) })
+	settingsRow(c, p, title, detail, func() { kit.SettingsSwitch(c.Key(key), value).Label(title).OnChange(onChange) })
 }
-func (a *app) selectSetting(c *ui.Context, p uiPalette, key, title string, value *string, options []selectOption) {
+func (a *app) selectSetting(c *ui.Context, p kit.Palette, key, title string, value *string, options []kit.SelectOption) {
 	onChange := a.preferencesChanged
 	settingsRow(c, p, title, "", func() {
-		settingsSelect(c.Key(key), value, options).Label(title).Width(180).MinHeight(workspaceControlSize(c, 28)).OnChange(onChange)
+		kit.SettingsSelect(c.Key(key), value, options).Label(title).Width(180).MinHeight(kit.WorkspaceControlSize(c, 28)).OnChange(onChange)
 	})
 }
 func (a *app) toggleSidebar() {
@@ -551,7 +550,7 @@ func (a *app) sidebarWindowWidth(width int) int {
 	}
 	zoom := a.resolvedUIZoom()
 	scaledSidebar := int(math.Round(float64(a.effectiveSidebarWidth(float32(width)) * zoom)))
-	dockedFloor := max(mainWindowAutoResizeFloor, int(math.Ceil(float64(compactWorkspaceWidth*zoom))))
+	dockedFloor := max(mainWindowAutoResizeFloor, int(math.Ceil(float64(kit.CompactWorkspaceWidth*zoom))))
 	a.sidebarDrag.sidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
 	return width - a.sidebarDrag.sidebarWindowResize
 }
@@ -574,7 +573,7 @@ var (
 )
 
 func (a *app) updateAppIcon() {
-	if !platformDesktop || !a.winLifecycle.runtimeReady {
+	if !kit.PlatformDesktop || !a.winLifecycle.runtimeReady {
 		return
 	}
 	appearanceChanged := a.refreshSystemAppearance()
@@ -642,8 +641,8 @@ func (a *app) updateAppIcon() {
 	a.updateDockVisibility()
 }
 
-func (a *app) interfaceStylePreviewOrb(c *ui.Context, glass, dark bool, p uiPalette) {
-	primary, secondary, tertiary := pixelAccents(dark, p)
+func (a *app) interfaceStylePreviewOrb(c *ui.Context, glass, dark bool, p kit.Palette) {
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	color := p.Canvas
 	border := p.BorderStrong
 	centerCol := primary
@@ -675,7 +674,7 @@ func (a *app) interfaceStylePreview(c *ui.Context, glass bool) {
 	ui.Box(c).Fill().Radius(8).Clip().Children(func() {
 		dark := a.targetPreviewDark(c)
 		p := a.previewPalette(dark)
-		renderPixelChoiceBackdrop(c, dark, p)
+		kit.RenderPixelChoiceBackdrop(c, dark, p)
 		a.interfaceStylePreviewOrb(c, glass, dark, p)
 	})
 }

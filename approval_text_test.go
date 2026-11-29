@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,7 +91,7 @@ func TestApprovalTextRenderCommandAndMiddleOmissionUI(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Approval-Proj", h.repoDir)
 	if err != nil {

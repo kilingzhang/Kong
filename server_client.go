@@ -13,6 +13,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type serverClientPreferences struct {
@@ -164,7 +165,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 }
 
 func (a *app) connectServerAsync() {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		a.triggerMobileAutoConnectIfNeeded()
 		return
 	}

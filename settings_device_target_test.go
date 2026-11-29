@@ -27,6 +27,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func saveSettingsRedesignPNG(t *testing.T, img image.Image, name string) {
@@ -54,8 +55,8 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{
 		Running:     true,
@@ -503,8 +504,8 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Open mobile in-window settings; verify unified top device switcher and tap Coding Agents.
 	a.settings.inWindowOpen = true
@@ -672,8 +673,8 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	var (
 		qMu   sync.Mutex
@@ -808,8 +809,8 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	// 1. Unpaired mobile has zero node targets (never a fake "此设备" / "This Device" server).
 	if got := a.settingsDeviceTargets(a.msg()); len(got) != 0 {
@@ -924,7 +925,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	// Mobile Devices & Network view when targeting ingress "dev" must render "dev · Kong Server".
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})
@@ -948,8 +949,8 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("hostid-remote")
 	a.setActiveGateway(gw, localServerID, "dev-remote", "local", 0)
@@ -991,8 +992,8 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("hostid-dev")
 	a.applyConnectedGateway(gw, kongrpc.BootstrapOutput{
@@ -1057,8 +1058,8 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	var installedNode string
 	var statusNode string

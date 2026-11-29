@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+	"kong/internal/ui/kit"
 )
 
 func testFakeModelsFull() []fakeagent.ModelInfo {
@@ -507,7 +508,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.FollowUpBehavior = followUpBehaviorSteer
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	if st, err := svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {
 		a.applyProviderStatusSnapshot(localServerID, st)

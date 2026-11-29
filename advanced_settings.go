@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 // settingsDifferFromDefaults reports whether any page holds a value other
@@ -74,7 +75,7 @@ func (a *app) settingsDifferFromDefaults() bool {
 
 // advancedSettings holds Creation Mode, local logs/reset, and drill-down
 // subpages for Creative Workshop and Developer & debug tools.
-func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) advancedSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
 	target := a.effectiveSettingsTarget()
@@ -115,7 +116,7 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
-			btn := settingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
+			btn := kit.SettingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
 				Disabled(!custom).
 				OnClick(func() {
 					s.resetConfirm.resetConfirmTarget = target
@@ -204,10 +205,10 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) settingsResetConfirmation(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	s := &a.settings
 	cancel := func() {
 		s.resetConfirm.resetConfirmOpen = false
@@ -237,9 +238,9 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 				ui.Text(c, tx.AdvancedResetConfirmDetail()).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, "settings-reset-cancel", p, tx.AdvancedResetCancel()).
+				kit.SettingsButton(c, "settings-reset-cancel", p, tx.AdvancedResetCancel()).
 					Bind(&s.resetConfirm.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
-				settingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
+				kit.SettingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					target := s.resetConfirm.resetConfirmTarget
 					if target == "" {

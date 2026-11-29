@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -144,7 +145,7 @@ type diffReviewCommentEditorArgs struct {
 }
 
 type diffRowCommentsArgs struct {
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -358,7 +359,7 @@ func (a *app) renderDiffRowInlineComments(c *ui.Context, args diffRowCommentsArg
 					ui.Box(c).Grow(1)
 					editBtn := ui.ButtonBase(c.Key("diff-rc-edit-"+item.ID)).MinHeight(a.touchControlSize(c, 22)).
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxEdit())
-					applyTouchPressScale(c, editBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, editBtn, 0.94, disableMotion)
 					editBtn.Children(func() {
 						ui.Text(c, tx.MobileOutboxEdit()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 					})
@@ -373,7 +374,7 @@ func (a *app) renderDiffRowInlineComments(c *ui.Context, args diffRowCommentsArg
 					})
 					delBtn := ui.ButtonBase(c.Key("diff-rc-del-"+item.ID)).MinHeight(a.touchControlSize(c, 22)).
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxCancel())
-					applyTouchPressScale(c, delBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, delBtn, 0.94, disableMotion)
 					delBtn.Children(func() {
 						ui.Text(c, tx.MobileOutboxCancel()).FontSize(11).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
@@ -390,7 +391,7 @@ func (a *app) renderDiffRowInlineComments(c *ui.Context, args diffRowCommentsArg
 
 func (a *app) renderDiffReviewBottomBar(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	blk *UIBlock,
@@ -414,7 +415,7 @@ func (a *app) renderDiffReviewBottomBar(
 		if clearBtn.Pressed() {
 			clearBtn.Background(p.Pressed)
 		}
-		applyTouchPressScale(c, clearBtn, 0.94, disableMotion)
+		kit.ApplyTouchPressScale(c, clearBtn, 0.94, disableMotion)
 		clearBtn.Children(func() {
 			ui.Text(c, tx.GitReviewClearComments()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 		})
@@ -425,7 +426,7 @@ func (a *app) renderDiffReviewBottomBar(
 
 		sendBtn := ui.ButtonBase(c.Key("diff-review-send-"+blk.ID)).MinHeight(a.touchControlSize(c, 30)).
 			Padding(0, 14).Radius(9).Center().Background(p.Accent).Label(tx.GitReviewSendToAgent())
-		applyTouchPressScale(c, sendBtn, 0.95, disableMotion)
+		kit.ApplyTouchPressScale(c, sendBtn, 0.95, disableMotion)
 		sendBtn.Children(func() {
 			ui.Text(c, tx.GitReviewSendToAgent()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 		})
@@ -435,13 +436,13 @@ func (a *app) renderDiffReviewBottomBar(
 	})
 }
 
-func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock) {
+func (a *app) renderDiffReviewEditorModal(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, blk *UIBlock) {
 	st := &a.agent.mediaModals.reviewComments
 	if !st.editorOpen || st.editorBlockID != blk.ID {
 		return
 	}
 	disableMotion := a.agentMotionDisabled(c)
-	sheet := isPhoneWorkspace(c)
+	sheet := kit.IsPhoneWorkspace(c)
 	backdrop := ui.Box(c.Key("diff-review-backdrop-" + blk.ID)).Absolute().Fill().ZIndex(36)
 	backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
 	backdrop.Children(func() {
@@ -452,7 +453,7 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agen
 			panel = ui.Column(c.Key("diff-review-panel-"+blk.ID)).Absolute().Left(0).Right(0).Bottom(0).
 				Radius(20, 20, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).
 				Padding(18, 16, max(float32(16), a.viewport.HWBottom+12), 16).Gap(10)
-			applyMobileSheetGlass(c, panel, p.SurfaceRaised)
+			kit.ApplyMobileSheetGlass(c, panel, p.SurfaceRaised)
 		} else {
 			panel = ui.Column(c.Key("diff-review-panel-"+blk.ID)).Absolute().TopPercent(50).LeftPercent(50).
 				TranslatePercent(-50, -50).Width(420).MaxWidthPercent(92).Radius(14).
@@ -514,7 +515,7 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agen
 				if st.editorID != "" {
 					delBtn := ui.ButtonBase(c.Key("diff-rc-modal-del")).MinHeight(a.touchControlSize(c, 34)).
 						Padding(0, 12).Radius(9).Center().Label(tx.MobileOutboxCancel())
-					applyTouchPressScale(c, delBtn, 0.94, disableMotion)
+					kit.ApplyTouchPressScale(c, delBtn, 0.94, disableMotion)
 					delBtn.Children(func() {
 						ui.Text(c, tx.MobileOutboxCancel()).FontSize(13).FontWeight(500).TextColor(p.Danger)
 					})
@@ -526,7 +527,7 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agen
 				}
 				cancelBtn := ui.ButtonBase(c.Key("diff-rc-modal-cancel")).MinHeight(a.touchControlSize(c, 34)).
 					Padding(0, 12).Radius(9).Center().Background(p.SurfaceSubtle).Label(tx.AgentReqCancel())
-				applyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
+				kit.ApplyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
 				cancelBtn.Children(func() {
 					ui.Text(c, tx.AgentReqCancel()).FontSize(13).FontWeight(500).TextColor(tones.Secondary)
 				})
@@ -541,7 +542,7 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p uiPalette, tones agen
 				if !canSave {
 					saveBtn.Opacity(0.45)
 				}
-				applyTouchPressScale(c, saveBtn, 0.94, disableMotion)
+				kit.ApplyTouchPressScale(c, saveBtn, 0.94, disableMotion)
 				saveBtn.Children(func() {
 					ui.Text(c, tx.GitReviewSaveComment()).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255))
 				})

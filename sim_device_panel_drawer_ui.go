@@ -3,15 +3,16 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 )
 
 type deviceControlsRailArgs struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
-	surf       agentSurfaceSpec
+	surf       kit.AgentSurfaceSpec
 	tx         locales.Messages
 	rpID       string
 	rp         *rightPanelPane
@@ -35,7 +36,7 @@ type deviceRailActionBtnOpts struct {
 	key      string
 	label    string
 	tip      string
-	icon     iconRef
+	icon     kit.IconRef
 	active   bool
 	disabled bool
 	onClick  func()
@@ -59,7 +60,7 @@ func renderDeviceRailActionButton(c *ui.Context, args deviceControlsRailArgs, op
 		fg = args.p.Text
 	}
 	b.Children(func() {
-		opts.icon.actionView(c, fg)
+		opts.icon.ActionView(c, fg)
 	})
 	b.OnClick(opts.onClick)
 }
@@ -124,7 +125,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 				row.Children(func() {
 					ui.Text(c, sz.lbl).FontSize(12).TextColor(p.Text).Grow(1).SingleLine()
 					if sel {
-						checkIcon.actionView(c, p.Accent)
+						kit.CheckIcon.ActionView(c, p.Accent)
 					}
 				})
 				row.OnClick(func() {
@@ -141,7 +142,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 	if activeSurf.devMenus.DeviceMoreMenuOpen {
 		ui.Column(c.Key("dev-pop-more-"+activeSurf.ID)).Absolute().Right(54).Top(200).Width(196).
 			Padding(5).Gap(2).Radius(11).Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-			menuItem := func(key, lbl string, icon iconRef, danger bool, onClick func()) {
+			menuItem := func(key, lbl string, icon kit.IconRef, danger bool, onClick func()) {
 				fg := p.Text
 				icFg := tones.Secondary
 				if danger {
@@ -154,14 +155,14 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 					row.Background(surf.RowHover)
 				}
 				row.Children(func() {
-					icon.actionView(c, icFg).Shrink(0)
+					icon.ActionView(c, icFg).Shrink(0)
 					ui.Text(c, lbl).FontSize(12).TextColor(fg).SingleLine()
 				})
 				row.OnClick(onClick)
 			}
 
 			if a.isDesktopPlatform() {
-				menuItem("float", tx.DevFloatOverChat(), rdPiPIcon, false, func() {
+				menuItem("float", tx.DevFloatOverChat(), kit.RDPiPIcon, false, func() {
 					activeSurf.devMenus.DeviceMoreMenuOpen = false
 					a.openFloatingDevice(target, threadID, anchorID)
 					a.closeRightPanelSurface(rpID, rp, activeSurf.ID)
@@ -170,20 +171,20 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 					}
 				})
 			}
-			menuItem("picker", tx.DevSwitchDevice(), backIcon, false, func() {
+			menuItem("picker", tx.DevSwitchDevice(), kit.BackIcon, false, func() {
 				activeSurf.devMenus.DeviceMoreMenuOpen = false
 				a.detachSurfaceDeviceView(activeSurf)
 				activeSurf.devView.DeviceTarget = nil
 				activeSurf.Title = tx.RpSurfaceDevice()
 				a.invalidateAllWindows()
 			})
-			menuItem("close-panel", tx.DevClosePanel(), closeIcon, false, func() {
+			menuItem("close-panel", tx.DevClosePanel(), kit.CloseIcon, false, func() {
 				activeSurf.devMenus.DeviceMoreMenuOpen = false
 				a.closeDeviceSessionAsync(sid, threadID, target.HostID, target.DeviceID, false, nil)
 				a.closeRightPanelSurface(rpID, rp, activeSurf.ID)
 			})
 			ui.Box(c).FillWidth().Height(0.5).Margin(2, 4).Background(surf.HeaderHairline)
-			menuItem("poweroff", tx.DevPowerOff(), devPowerIcon, true, func() {
+			menuItem("poweroff", tx.DevPowerOff(), kit.DevPowerIcon, true, func() {
 				activeSurf.devMenus.DeviceMoreMenuOpen = false
 				a.detachSurfaceDeviceView(activeSurf)
 				activeSurf.devView.DeviceTarget = nil
@@ -209,7 +210,7 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 		phoneDisabledReason = tx.Dev3DDisabledAX()
 	}
 	is3D := activeSurf.devView.DevicePresentation != "flat" && phoneDisabledReason == ""
-	railBtn := func(key, label, tip string, icon iconRef, active, disabled bool, onClick func()) {
+	railBtn := func(key, label, tip string, icon kit.IconRef, active, disabled bool, onClick func()) {
 		renderDeviceRailActionButton(c, args, deviceRailActionBtnOpts{
 			key: key, label: label, tip: tip, icon: icon, active: active, disabled: disabled, onClick: onClick,
 		})
@@ -218,23 +219,23 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 	ui.Column(c.Key("dev-rail-"+activeSurf.ID)).Absolute().Right(10).Top(14).
 		Padding(5).Gap(3).Radius(12).AlignItems(ui.Center).
 		Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).Children(func() {
-		railBtn("home", tx.DevActHome(), "", devHomeIcon, false, false, func() {
+		railBtn("home", tx.DevActHome(), "", kit.DevHomeIcon, false, false, func() {
 			closeAllDeviceRailMenus(activeSurf)
 			a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
 		})
 
 		if isAndroid {
-			railBtn("back", tx.DevActBack(), "", backIcon, false, false, func() {
+			railBtn("back", tx.DevActBack(), "", kit.BackIcon, false, false, func() {
 				closeAllDeviceRailMenus(activeSurf)
 				a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("back")`)
 			})
-			railBtn("recents", tx.DevActRecents(), "", devRecentsIcon, false, false, func() {
+			railBtn("recents", tx.DevActRecents(), "", kit.DevRecentsIcon, false, false, func() {
 				closeAllDeviceRailMenus(activeSurf)
 				a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("recents")`)
 			})
 		}
 
-		railBtn("rotate", tx.DevActRotate(), "", devRotateIcon, activeSurf.devMenus.DeviceRotateMenuOpen, false, func() {
+		railBtn("rotate", tx.DevActRotate(), "", kit.DevRotateIcon, activeSurf.devMenus.DeviceRotateMenuOpen, false, func() {
 			if !isAndroid {
 				closeAllDeviceRailMenus(activeSurf)
 				a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.sendAction("rotate")`)
@@ -248,9 +249,9 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 
 		ui.Box(c).Width(20).Height(0.5).Margin(2, 0).Background(surf.HeaderHairline)
 
-		appIcon, appTip, nextApp := devMoonIcon, tx.DevActDarkAppearance(), "dark"
+		appIcon, appTip, nextApp := kit.DevMoonIcon, tx.DevActDarkAppearance(), "dark"
 		if isDarkDevice {
-			appIcon, appTip, nextApp = rdHDRIcon, tx.DevActLightAppearance(), "light"
+			appIcon, appTip, nextApp = kit.RDHDRIcon, tx.DevActLightAppearance(), "light"
 		}
 		railBtn("appearance", appTip, "", appIcon, isDarkDevice, false, func() {
 			closeAllDeviceRailMenus(activeSurf)
@@ -260,14 +261,14 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 			})
 		})
 
-		railBtn("textsize", tx.DevActTextSize(), "", devTextSizeIcon, activeSurf.devMenus.DeviceTextSizeMenuOpen, false, func() {
+		railBtn("textsize", tx.DevActTextSize(), "", kit.DevTextSizeIcon, activeSurf.devMenus.DeviceTextSizeMenuOpen, false, func() {
 			was := activeSurf.devMenus.DeviceTextSizeMenuOpen
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devMenus.DeviceTextSizeMenuOpen = !was
 			a.invalidateAllWindows()
 		})
 
-		railBtn("tools", tx.DevToolsTitle(), "", settingsIcon, activeSurf.devView.DeviceToolsOpen, false, func() {
+		railBtn("tools", tx.DevToolsTitle(), "", kit.SettingsIcon, activeSurf.devView.DeviceToolsOpen, false, func() {
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devView.DeviceToolsOpen = !activeSurf.devView.DeviceToolsOpen
 			if activeSurf.devView.DeviceToolsOpen {
@@ -276,7 +277,7 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 			a.invalidateAllWindows()
 		})
 
-		railBtn("screenshot", tx.DevActScreenshot(), "", rdCameraIcon, false, activeSurf.devView.DeviceScreenshotBusy, func() {
+		railBtn("screenshot", tx.DevActScreenshot(), "", kit.RDCameraIcon, false, activeSurf.devView.DeviceScreenshotBusy, func() {
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devView.DeviceScreenshotBusy = true
 			a.invalidateAllWindows()
@@ -285,7 +286,7 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 			})
 		})
 
-		railBtn("more", tx.DevActMore(), "", rdMoreIcon, activeSurf.devMenus.DeviceMoreMenuOpen, false, func() {
+		railBtn("more", tx.DevActMore(), "", kit.RDMoreIcon, activeSurf.devMenus.DeviceMoreMenuOpen, false, func() {
 			was := activeSurf.devMenus.DeviceMoreMenuOpen
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devMenus.DeviceMoreMenuOpen = !was
@@ -295,14 +296,14 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 		ui.Box(c).Width(20).Height(0.5).Margin(2, 0).Background(surf.HeaderHairline)
 
 		view3DTip := firstNonEmptyString(phoneDisabledReason, tx.DevView3D())
-		railBtn("view3d", tx.DevView3D(), view3DTip, devCube3DIcon, is3D, phoneDisabledReason != "", func() {
+		railBtn("view3d", tx.DevView3D(), view3DTip, kit.DevCube3DIcon, is3D, phoneDisabledReason != "", func() {
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devView.DevicePresentation = "phone"
 			a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.setPresentation("phone")`)
 			a.invalidateAllWindows()
 		})
 
-		railBtn("viewflat", tx.DevViewFlat(), "", rdResolutionIcon, !is3D, false, func() {
+		railBtn("viewflat", tx.DevViewFlat(), "", kit.RDResolutionIcon, !is3D, false, func() {
 			closeAllDeviceRailMenus(activeSurf)
 			activeSurf.devView.DevicePresentation = "flat"
 			a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.setPresentation("flat")`)
@@ -310,7 +311,7 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 		})
 
 		if is3D {
-			railBtn("reset3d", tx.DevReset3DView(), "", imgEditResetIcon, false, false, func() {
+			railBtn("reset3d", tx.DevReset3DView(), "", kit.ImgEditResetIcon, false, false, func() {
 				closeAllDeviceRailMenus(activeSurf)
 				a.evalDeviceWebView(activeSurf.devView.DeviceView, `window.__kongDevice && window.__kongDevice.resetView()`)
 			})
@@ -353,14 +354,14 @@ func (a *app) renderDeviceToolsDrawer(c *ui.Context, args devicePanelArgs) {
 		ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.DevToolsTitle()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
 			if dc.busy || st.detailLoading[devKey] {
-				renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
 			}
 			refBtn := ui.ButtonBase(c.Key("dev-tools-ref-"+activeSurf.ID)).Size(22, 22).Radius(5).Center().
 				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
 			if refBtn.Hovered() {
 				refBtn.Background(p.Hover)
 			}
-			refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+			refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
 			refBtn.OnClick(func() {
 				a.refreshDeviceDetailAsync(sid, target.HostID, target.DeviceID, true)
 			})
@@ -369,7 +370,7 @@ func (a *app) renderDeviceToolsDrawer(c *ui.Context, args devicePanelArgs) {
 			if clsBtn.Hovered() {
 				clsBtn.Background(p.Hover)
 			}
-			clsBtn.Children(func() { closeIcon.actionView(c, tones.Secondary) })
+			clsBtn.Children(func() { kit.CloseIcon.ActionView(c, tones.Secondary) })
 			clsBtn.OnClick(func() {
 				activeSurf.devView.DeviceToolsOpen = false
 				a.invalidateAllWindows()
@@ -388,7 +389,7 @@ func (a *app) renderDeviceToolsDrawer(c *ui.Context, args devicePanelArgs) {
 					})
 				} else if detail == nil {
 					ui.Row(c).FillWidth().Padding(4, 2).Gap(7).AlignItems(ui.Center).Children(func() {
-						renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+						kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
 						ui.Text(c, tx.DevReadingSettings()).FontSize(11.5).TextColor(tones.Tertiary)
 					})
 				}

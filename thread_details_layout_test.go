@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestResolveThreadDetailsCardLayoutMatchesT3Code(t *testing.T) {
@@ -141,8 +142,8 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	a := newApp()
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
@@ -293,8 +294,8 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	desktopFalse := false
 	a.compactNavB.platformDesktopOverride = &desktopFalse
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
@@ -352,8 +353,8 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing mobile sheet button %q", label)
 		}
-		if info.Bounds.H < minTouchTarget {
-			t.Fatalf("mobile sheet button %q height=%.1f < %dpt minimum touch target", label, info.Bounds.H, minTouchTarget)
+		if info.Bounds.H < kit.MinTouchTarget {
+			t.Fatalf("mobile sheet button %q height=%.1f < %dpt minimum touch target", label, info.Bounds.H, kit.MinTouchTarget)
 		}
 	}
 	renderDir := os.Getenv("KONG_RENDER_DIR")
@@ -377,8 +378,8 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Commit & push button in mobile bottom sheet")
 	}
-	if commitBtn.Bounds.H < minTouchTarget {
-		t.Fatalf("Commit & push split button height=%.1f < %dpt on mobile", commitBtn.Bounds.H, minTouchTarget)
+	if commitBtn.Bounds.H < kit.MinTouchTarget {
+		t.Fatalf("Commit & push split button height=%.1f < %dpt on mobile", commitBtn.Bounds.H, kit.MinTouchTarget)
 	}
 	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
 	tt.Frame()
@@ -433,7 +434,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if composerField.Bounds.X+composerField.Bounds.W > prevInline.Bounds.X-16 {
 		t.Fatalf("iPad docked composer overlaps inline card: composer=%+v card=%+v", composerField.Bounds, prevInline.Bounds)
 	}
-	if prevInline.Bounds.H < minTouchTarget {
+	if prevInline.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt touch row on iPad inline card, got %.1f", prevInline.Bounds.H)
 	}
 

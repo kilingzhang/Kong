@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"slices"
@@ -537,7 +538,7 @@ func (a *app) refreshDeliveriesFromDialog() {
 	})
 }
 
-func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	st := &a.settings.schedTasks
@@ -564,24 +565,24 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 		Margin(0, 0, 14, 0).Children(func() {
 		ui.Text(c, tx.SchedTaskPageSubtitle()).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
 		// Optional project filter when the target device has >= 2 projects.
-		var projOptions []selectOption
-		projOptions = append(projOptions, selectOption{Value: "", Label: tx.SchedTaskAllProjects()})
+		var projOptions []kit.SelectOption
+		projOptions = append(projOptions, kit.SelectOption{Value: "", Label: tx.SchedTaskAllProjects()})
 		for _, proj := range a.projectsOnServer(target) {
-			projOptions = append(projOptions, selectOption{
+			projOptions = append(projOptions, kit.SelectOption{
 				Value: proj.ID,
 				Label: a.projectDisplayName(tx, proj),
 			})
 		}
 		if len(projOptions) > 2 {
-			settingsSelect(c.Key("sched-tasks-project-filter"), &st.filterProjectID, projOptions).
+			kit.SettingsSelect(c.Key("sched-tasks-project-filter"), &st.filterProjectID, projOptions).
 				Label(tx.SchedTaskFieldProject()).MinWidth(130)
 		}
-		settingsIconButton(c, "sched-tasks-refresh", p, tx.SchedTaskRefreshAction(), refreshIcon).
+		kit.SettingsIconButton(c, "sched-tasks-refresh", p, tx.SchedTaskRefreshAction(), kit.RefreshIcon).
 			Tooltip(tx.SchedTaskRefreshAction()).OnClick(func() {
 			a.refreshScheduledTasksForServerAsync(target)
 		})
 		if totalAll > 0 || targetState.err != "" {
-			settingsPrimaryButton(c, "sched-tasks-new", p, tx.SchedTaskNewAction()).OnClick(func() {
+			kit.SettingsPrimaryButton(c, "sched-tasks-new", p, tx.SchedTaskNewAction()).OnClick(func() {
 				a.openNewScheduledTaskEditor(target)
 			})
 		}
@@ -590,11 +591,11 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 	if totalAll == 0 && targetState.err == "" {
 		settingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
-				tdAutomateIcon.standardView(c, p.Muted)
+				kit.TdAutomateIcon.StandardView(c, p.Muted)
 				ui.Text(c, tx.SchedTaskEmptyTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskEmptyHint()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(440)
 				ui.Box(c).Height(4)
-				settingsPrimaryButton(c, "sched-tasks-empty-new", p, tx.SchedTaskNewAction()).OnClick(func() {
+				kit.SettingsPrimaryButton(c, "sched-tasks-empty-new", p, tx.SchedTaskNewAction()).OnClick(func() {
 					a.openNewScheduledTaskEditor(target)
 				})
 			})
@@ -655,7 +656,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 
 func (a *app) renderScheduledTaskRow(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	serverID string,
 	task agentproto.ScheduledTask,
@@ -717,7 +718,7 @@ func (a *app) renderScheduledTaskRow(
 					}
 					linkBtn := ui.ButtonBase(c.Key("sched-task-thread-"+taskKey)).Label(linkLabel).
 						Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.10)).Center()
-					if touchHover(c, linkBtn) {
+					if kit.TouchHover(c, linkBtn) {
 						linkBtn.Background(p.Accent.Alpha(.18))
 					}
 					linkBtn.Children(func() {
@@ -746,7 +747,7 @@ func (a *app) renderScheduledTaskRow(
 		// Right controls: enable switch + action buttons.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			enabledVal := task.Enabled
-			sw := settingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
+			sw := kit.SettingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
 				Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
 			sw.OnChange(func() {
 				next := enabledVal
@@ -760,7 +761,7 @@ func (a *app) renderScheduledTaskRow(
 			})
 
 			// Edit button
-			editBtn := settingsIconButton(c, "sched-task-edit-"+taskKey, p, tx.SchedTaskEditAction(), wsEditIcon).
+			editBtn := kit.SettingsIconButton(c, "sched-task-edit-"+taskKey, p, tx.SchedTaskEditAction(), kit.WSEditIcon).
 				Tooltip(tx.SchedTaskEditAction()).Disabled(busy)
 			editBtn.OnClick(func() {
 				a.openEditScheduledTaskEditor(serverID, task)
@@ -768,13 +769,13 @@ func (a *app) renderScheduledTaskRow(
 
 			// Run now (timed) or Deliveries (webhook)
 			if isWebhook {
-				delivBtn := settingsIconButton(c, "sched-task-deliveries-"+taskKey, p, tx.SchedTaskDeliveriesAction(), fileDocIcon).
+				delivBtn := kit.SettingsIconButton(c, "sched-task-deliveries-"+taskKey, p, tx.SchedTaskDeliveriesAction(), kit.FileDocIcon).
 					Tooltip(tx.SchedTaskDeliveriesAction()).Disabled(busy)
 				delivBtn.OnClick(func() {
 					a.openScheduledTaskDeliveries(serverID, task)
 				})
 			} else {
-				runBtn := settingsIconButton(c, "sched-task-run-"+taskKey, p, tx.SchedTaskRunNowAction(), wsPlayOutlineIcon).
+				runBtn := kit.SettingsIconButton(c, "sched-task-run-"+taskKey, p, tx.SchedTaskRunNowAction(), kit.WSPlayOutlineIcon).
 					Tooltip(tx.SchedTaskRunNowAction()).Disabled(busy)
 				runBtn.OnClick(func() {
 					st.busyTaskKeys[taskKey] = true
@@ -790,7 +791,7 @@ func (a *app) renderScheduledTaskRow(
 			}
 
 			// Delete button
-			delBtn := settingsIconButton(c, "sched-task-delete-"+taskKey, p, tx.SchedTaskDeleteAction(), wsTrashIcon).
+			delBtn := kit.SettingsIconButton(c, "sched-task-delete-"+taskKey, p, tx.SchedTaskDeleteAction(), kit.WSTrashIcon).
 				Tooltip(tx.SchedTaskDeleteAction()).Disabled(busy)
 			delBtn.OnClick(func() {
 				st.deleteServerID = serverID
@@ -803,7 +804,7 @@ func (a *app) renderScheduledTaskRow(
 	})
 }
 
-func (a *app) renderScheduledRunStatusBadge(c *ui.Context, p uiPalette, tx locales.Messages, status string) {
+func (a *app) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette, tx locales.Messages, status string) {
 	var label string
 	var fg, bg ui.Color
 	switch status {
@@ -824,13 +825,13 @@ func (a *app) renderScheduledRunStatusBadge(c *ui.Context, p uiPalette, tx local
 	}
 	ui.Row(c).Padding(1, 6).Radius(5).Gap(4).AlignItems(ui.Center).Background(bg).Shrink(0).Children(func() {
 		if status == agentproto.ScheduledRunStatusRunning {
-			renderPixelOrbitSpinner(c, 10, c.Theme().Dark, p, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 10, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		}
 		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }
 
-func (a *app) scheduledTasksOverlays(c *ui.Context, p uiPalette) {
+func (a *app) scheduledTasksOverlays(c *ui.Context, p kit.Palette) {
 	a.scheduledTaskEditorDialog(c, p)
 	a.scheduledTaskDeliveriesDialog(c, p)
 	a.scheduledTaskDeleteConfirmDialog(c, p)

@@ -9,12 +9,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/translate"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 )
 
 type agentBilingualMarkdownArgs struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
 	pv         *agentPaneView
 	keyPrefix  string
@@ -82,7 +83,7 @@ func syncMarkdownOptionsFields(dst, src *markdown.Options) {
 
 func (a *app) agentBilingualSubtextMarkdownOptions(
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	pv *agentPaneView,
 	baseOpts *markdown.Options,
@@ -165,7 +166,7 @@ func (a *app) agentBilingualSubtextMarkdownOptions(
 
 func (a *app) registerBilingualCitationElement(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	pv *agentPaneView,
 	item *agentRenderItem,
 	mdEl ui.Element,
@@ -186,7 +187,7 @@ func (a *app) registerBilingualCitationElement(
 
 type bilingualSubtextRailArgs struct {
 	t         *ui.Theme
-	p         uiPalette
+	p         kit.Palette
 	pv        *agentPaneView
 	item      *agentRenderItem
 	key       string

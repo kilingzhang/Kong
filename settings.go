@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"strings"
@@ -296,7 +297,7 @@ func (a *app) applicationMenu() *mygo.Menu {
 
 func (a *app) settingsView(c *ui.Context) {
 	t, p, m := a.applyTheme(c)
-	_, content, _, _, _, _, _, _ := appSettingsSurfaces(t.Dark, p)
+	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(t.Dark, p)
 	// As in the main window, the panel of the developer tools sits right of
 	// the content under the root, so the rounded clip goes on the content.
 	c.Root().Background(content).Radius(m.WindowRadius)
@@ -310,9 +311,9 @@ func (a *app) settingsView(c *ui.Context) {
 }
 
 type inWindowSettingsHeaderOpts struct {
-	p          uiPalette
+	p          kit.Palette
 	tx         locales.Messages
-	vp         ViewportProfile
+	vp         kit.ViewportProfile
 	panelW     float32
 	stacked    bool
 	phoneStack bool
@@ -412,16 +413,16 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 			}
 			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
 				MinHeight(a.touchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
-			applyTouchPressScale(c, backBtn, 0.94, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, backBtn, 0.94, a.agentMotionDisabled(c))
 			backBtn.Children(func() {
 				pill := ui.Row(c).Height(32).Padding(0, 10, 0, 6).Radius(16).Gap(4).AlignItems(ui.Center)
 				if backBtn.Pressed() {
 					pill.Background(p.Pressed)
-				} else if touchHover(c, backBtn) {
+				} else if kit.TouchHover(c, backBtn) {
 					pill.Background(p.Hover)
 				}
 				pill.Children(func() {
-					navBackIcon.standardView(c, p.Accent)
+					navBackIcon.StandardView(c, p.Accent)
 					ui.Text(c, backLabel).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine().MaxWidth(110).Ellipsis("…")
 				})
 			})
@@ -438,7 +439,7 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 		if opts.stacked && !s.showCategories {
 			titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
 				Center().TabStop(false).FocusRing(false).Label(titleText)
-			applyTouchPressScale(c, titleBtn, 0.97, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, titleBtn, 0.97, a.agentMotionDisabled(c))
 			titleBtn.Children(func() {
 				ui.Text(c, titleText).FontSize(17).FontWeight(600).
 					TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
@@ -472,7 +473,7 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 		if opts.stacked && !s.showCategories && isNodeScopedSettingsPage(settingsCategories[s.selected].id, s.subpage) && len(a.settingsDeviceTargets(tx)) > 1 {
 			a.renderSettingsTargetHeaderPill(c, p, tx)
 		} else {
-			settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
+			kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
 				s.inWindowOpen = false
 				a.cancelShortcutRecording()
 				a.markVisibleActiveSessionRead()
@@ -481,7 +482,7 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 	})
 }
 
-func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
+func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 	s := &a.settings
 	if !s.inWindowOpen {
 		s.wasStacked = false
@@ -498,8 +499,8 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 		s.showCategories = true
 	}
 	s.wasStacked = stacked
-	m := uiMetrics(a.density == 1)
-	_, content, _, _, _, _, _, _ := appSettingsSurfaces(c.Theme().Dark, p)
+	m := kit.Metrics(a.density == 1)
+	_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 	dialog := ui.DialogBase(c.Key("settings-in-window"), &s.inWindowOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .48))
 		var panelW, panelH float32

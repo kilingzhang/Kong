@@ -8,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 	pv, blockID, serverID, projectRoot, remoteFS, tx := args.pv, args.blockID, args.serverID, args.projectRoot, args.remoteFS, args.tx
 	services := c.Services()
 	dark := c.Theme().Dark
-	p := a.themePalette(dark, uiColors(dark))
+	p := a.themePalette(dark, kit.Colors(dark))
 	sid := normalizeServerID(serverID)
 	if sid == localServerID && serverID == "" {
 		sid = a.blockWorkspaceServerIDByID(blockID)
@@ -196,7 +197,7 @@ const (
 )
 
 func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages, style agentMarkdownStyle) *markdown.Options {
-	p := a.themePalette(t.Dark, uiColors(t.Dark))
+	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.agentChatTones(t, p)
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
 	remoteFS := a.usesGatewayFS(serverID)
@@ -311,7 +312,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 		opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
 			"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
 				curDark := mc.Theme().Dark
-				curP := a.themePalette(curDark, uiColors(curDark))
+				curP := a.themePalette(curDark, kit.Colors(curDark))
 				a.renderMermaidBlock(mc, curP, b)
 			},
 		}

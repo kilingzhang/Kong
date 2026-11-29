@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func advanceAndFrame(tt *ui.Tester, step time.Duration, frames int) {
@@ -63,7 +64,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 
 	// 1. Verify spring entrance & smooth slide-down exit on phonePopoverOrSheet with ReduceMotion=false.
 	animPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: animPrefs, Dark: true})
 	tt.SetScale(3)
 	tt.SetInsets(59, 0, 34, 0)
@@ -347,7 +348,7 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	dir := os.Getenv("KONG_MOBILE_POLISH_DIR")
 	a, _, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	tx := a.msg()
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 
 	animPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: animPrefs, Dark: true})
@@ -652,9 +653,9 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			a.prefs.Interface.Scheme = 2
 			d := false
 			a.compactNavB.platformDesktopOverride = &d
-			a.motion = int(motionNatural)
+			a.motion = int(kit.MotionNatural)
 			if reduceMotion {
-				a.motion = int(motionOff)
+				a.motion = int(kit.MotionOff)
 			}
 
 			svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
@@ -802,8 +803,8 @@ func TestRecordMobileFullFlowShowcaseVideo(t *testing.T) {
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionNatural)
-	a.prefs.Interface.Motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
+	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	// Showcase starts with the real default landing page: standalone Session List root page!
 	a.compactNavA.phoneOnSessionList = true
 
@@ -1270,7 +1271,7 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 
 	animPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 402, 874, ui.TesterOptions{Preferences: animPrefs, Dark: false})

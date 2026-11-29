@@ -14,6 +14,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -120,7 +121,7 @@ type resourceProtectionSettingsState struct {
 	dispatchMain func(func())
 }
 
-func (a *app) renderResourceProtectionSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	host := a.effectiveSettingsTarget()
 	states := &a.settings.resourceProtection
@@ -142,7 +143,7 @@ func (a *app) renderResourceProtectionSettings(c *ui.Context, p uiPalette, card 
 	settingsCard(c, card, func() {
 		ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ResourceProtectionSettingsSummary()).FontSize(11.5).TextColor(p.Muted).Grow(1).MinWidth(0)
-			settingsIconButton(c, "resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), refreshIcon).
+			kit.SettingsIconButton(c, "resource-protection-refresh", p, tx.ResourceProtectionSettingsRefresh(), kit.RefreshIcon).
 				Disabled(state.busy).OnClick(func() { a.requestResourceProtectionSettings(host, state, nil) })
 		})
 		if !state.loaded {
@@ -158,7 +159,7 @@ func (a *app) renderResourceProtectionSettings(c *ui.Context, p uiPalette, card 
 	})
 }
 
-func (a *app) renderResourceProtectionBudget(c *ui.Context, p uiPalette, host string, state *resourceProtectionHostSettings) {
+func (a *app) renderResourceProtectionBudget(c *ui.Context, p kit.Palette, host string, state *resourceProtectionHostSettings) {
 	tx := a.tx(c)
 	limits, overridden := state.effectiveBudget()
 	options := a.resourceProtectionScopeOptions(tx, host, state.policy)
@@ -170,34 +171,34 @@ func (a *app) renderResourceProtectionBudget(c *ui.Context, p uiPalette, host st
 		}
 	}
 	settingsRow(c, p, tx.ResourceProtectionSettingsScope(), scopeDetail, func() {
-		settingsSelect(c.Key("resource-protection-scope"), &state.sessionID, options).
+		kit.SettingsSelect(c.Key("resource-protection-scope"), &state.sessionID, options).
 			Label(tx.ResourceProtectionSettingsScope()).MaxWidth(260).Disabled(state.busy).OnChange(func() {
 			state.resetDraft()
 			state.failed, state.saved = false, false
 		})
 	})
 	settingsRule(c, p)
-	modes := []selectOption{
+	modes := []kit.SelectOption{
 		{Value: "off", Label: tx.ResourceProtectionSettingsOff()},
 		{Value: "observe", Label: tx.ResourceProtectionSettingsObserve()},
 		{Value: "enforce", Label: tx.ResourceProtectionSettingsEnforce()},
 	}
 	settingsRow(c, p, tx.ResourceProtectionSettingsMode(), tx.ResourceProtectionSettingsModeDetail(), func() {
-		settingsSelect(c.Key("resource-protection-mode"), &state.draft.mode, modes).
+		kit.SettingsSelect(c.Key("resource-protection-mode"), &state.draft.mode, modes).
 			Label(tx.ResourceProtectionSettingsMode()).Disabled(state.busy)
 	})
 	if state.draft.mode != "off" {
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
-			settingsTextField(c, "resource-protection-cpu/"+state.sessionID, &state.draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
+			kit.SettingsTextField(c, "resource-protection-cpu/"+state.sessionID, &state.draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
-			settingsTextField(c, "resource-protection-window/"+state.sessionID, &state.draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
+			kit.SettingsTextField(c, "resource-protection-window/"+state.sessionID, &state.draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
-			settingsTextField(c, "resource-protection-memory/"+state.sessionID, &state.draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
+			kit.SettingsTextField(c, "resource-protection-memory/"+state.sessionID, &state.draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
 		})
 	}
 	settingsRule(c, p)
@@ -220,22 +221,22 @@ func (a *app) renderResourceProtectionBudget(c *ui.Context, p uiPalette, host st
 	ui.Row(c).FillWidth().Padding(9, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, status).FontSize(11.5).TextColor(p.Muted).Grow(1).MinWidth(0)
 		if overridden {
-			settingsButton(c, "resource-protection-inherit", p, tx.ResourceProtectionSettingsRestore()).
+			kit.SettingsButton(c, "resource-protection-inherit", p, tx.ResourceProtectionSettingsRestore()).
 				Disabled(state.busy).OnClick(func() {
 				a.requestResourceProtectionSettings(host, state, &resourceProtectionEdit{SessionID: state.sessionID, Inherit: true})
 			})
 		}
 		// An inherited budget can be saved explicitly so later host-default edits do not alter it.
 		canSave := valid && (budget != limits || (state.sessionID != "" && !overridden))
-		settingsPrimaryButton(c, "resource-protection-save", p, tx.ResourceProtectionSettingsSave()).
+		kit.SettingsPrimaryButton(c, "resource-protection-save", p, tx.ResourceProtectionSettingsSave()).
 			Disabled(state.busy || !canSave).OnClick(func() {
 			a.requestResourceProtectionSettings(host, state, &resourceProtectionEdit{SessionID: state.sessionID, Limits: &budget})
 		})
 	})
 }
 
-func (a *app) resourceProtectionScopeOptions(tx locales.Messages, host string, policy resourceProtectionPolicy) []selectOption {
-	options := []selectOption{{Label: tx.ResourceProtectionSettingsDefault()}}
+func (a *app) resourceProtectionScopeOptions(tx locales.Messages, host string, policy resourceProtectionPolicy) []kit.SelectOption {
+	options := []kit.SelectOption{{Label: tx.ResourceProtectionSettingsDefault()}}
 	seen := make(map[string]bool)
 	addSessions := func(sessions []agentproto.Session, onlyOverrides bool) {
 		for _, session := range sessions {
@@ -250,14 +251,14 @@ func (a *app) resourceProtectionScopeOptions(tx locales.Messages, host string, p
 				title = tx.AgentUntitledSession()
 			}
 			seen[id] = true
-			options = append(options, selectOption{Value: id, Label: title})
+			options = append(options, kit.SelectOption{Value: id, Label: title})
 		}
 	}
 	addSessions(a.agent.index.Sessions, false)
 	addSessions(a.agent.index.ArchivedSessions, true)
 	for id := range policy.Sessions {
 		if !seen[id] {
-			options = append(options, selectOption{Value: id, Label: id})
+			options = append(options, kit.SelectOption{Value: id, Label: id})
 		}
 	}
 	titleCounts := make(map[string]int)

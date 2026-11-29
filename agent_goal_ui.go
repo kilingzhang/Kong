@@ -10,6 +10,7 @@ import (
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 type agentGoalPresentation struct {
@@ -86,12 +87,12 @@ type agentGoalCardVisuals struct {
 	tone       ui.Color
 	cardBg     ui.Color
 	tintedRim  ui.Color
-	icon       iconRef
+	icon       kit.IconRef
 	isActive   bool
 	isComplete bool
 }
 
-func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, surf agentSurfaceSpec, pres agentGoalPresentation) agentGoalCardVisuals {
+func agentGoalCardStyle(dark bool, p kit.Palette, tones agentTones, surf kit.AgentSurfaceSpec, pres agentGoalPresentation) agentGoalCardVisuals {
 	isComplete := pres.status == "complete" || pres.status == "completed"
 	isBlocked := pres.status == "blocked"
 	isActive := pres.status == "active"
@@ -106,7 +107,7 @@ func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, surf agentSurf
 		return agentGoalCardVisuals{
 			tone:       p.Success,
 			cardBg:     cardBg,
-			icon:       statusDoneIcon,
+			icon:       kit.StatusDoneIcon,
 			isComplete: true,
 		}
 	case pres.pausedForBudget:
@@ -125,7 +126,7 @@ func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, surf agentSurf
 			tone:      p.Danger,
 			cardBg:    tintBg,
 			tintedRim: p.Danger.Alpha(mapBoolFloat(dark, 0.34, 0.28)),
-			icon:      statusErrorIcon,
+			icon:      kit.StatusErrorIcon,
 		}
 	case pres.status == "paused":
 		return agentGoalCardVisuals{
@@ -215,7 +216,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 	compExpanded := !shortKB && sv != nil && sv.disclosures.expandedTools != nil && sv.disclosures.expandedTools[compExpandKey]
 
 	btnHeight := float32(22)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		btnHeight = 28
 	}
 	goalActionBtn := func(key, label string, variant string, onClick func()) {
@@ -229,7 +230,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 	if vis.tintedRim.A > 0 {
 		card.Border(0.75, vis.tintedRim)
 	} else {
-		applyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0)
+		kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0)
 	}
 	if t.Dark {
 		card.Shadow(0, 4, 16, -2, ui.RGBA(0, 0, 0, 0.28))
@@ -248,9 +249,9 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 			ui.Row(c.Key("session-goal-hdr-" + sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Row(c.Key("session-goal-meta-" + sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					if vis.isActive && working {
-						renderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
+						kit.RenderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
 					} else {
-						vis.icon.standardView(c, vis.tone).Shrink(0)
+						vis.icon.StandardView(c, vis.tone).Shrink(0)
 					}
 					ui.Text(c, presentation.title).FontSize(11.5).FontWeight(600).
 						TextColor(vis.tone).SingleLine().Shrink(0)
@@ -302,9 +303,9 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 							FontSize(objFontSize).FontWeight(600).
 							TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if objExpanded {
-							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						} else {
-							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						}
 					})
 				}).OnClick(func() {
@@ -346,7 +347,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 
 type agentGoalActionBtnOpts struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tones   agentTones
 	height  float32
 	key     string
@@ -436,9 +437,9 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 					ui.Box(c).Grow(1).MinWidth(0)
 				}
 				if comp.expanded {
-					profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				} else {
-					profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ProfileDisclosureClosedIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				}
 			})
 		})

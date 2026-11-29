@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestAgentActionNoticeLifecycle(t *testing.T) {
 
 func TestAgentPendingSideChatChipClearsAfterCompletion(t *testing.T) {
 	_, a, tt, _, parent, _ := newM2AppHarness(t, nil)
-	for _, motion := range []motionMode{motionSnappy, motionOff} {
+	for _, motion := range []kit.MotionMode{kit.MotionSnappy, kit.MotionOff} {
 		a.motion = int(motion)
 		key := agentPendingOpKey(agentPendingSideChat, parent.ID)
 		a.beginAgentPendingOp(key, agentSideChatOpTimeout, "")

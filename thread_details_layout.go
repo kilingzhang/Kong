@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -190,7 +191,7 @@ func (a *app) resolveInlineThreadDetailsPlacement(
 	if !a.canShowThreadDetailsForBlock(blk) || a.compactNavA.compactWorkspace || a.compactNavA.phoneWorkspace {
 		return threadDetailsCardPlacement{}, false
 	}
-	if c != nil && isPhoneWorkspace(c) {
+	if c != nil && kit.IsPhoneWorkspace(c) {
 		return threadDetailsCardPlacement{}, false
 	}
 	// On touch/mobile devices (e.g. iPad with software keyboard open), yield inline

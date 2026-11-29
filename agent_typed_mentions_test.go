@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentMergeTypedFileMentions(t *testing.T) {
@@ -119,7 +120,7 @@ func TestAgentUserMessageRendersFileMentionOnce(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Mention Display", h.repoDir)

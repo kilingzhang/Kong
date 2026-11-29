@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns int) (*agentSessionView, *agentPaneView) {
@@ -110,7 +111,7 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Scroll-Budget", h.repoDir)
 	if err != nil {
@@ -170,11 +171,11 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			reduce := motionName == "off"
 			if reduce {
-				a.motion = int(motionOff)
-				a.prefs.Interface.Motion = int(motionOff)
+				a.motion = int(kit.MotionOff)
+				a.prefs.Interface.Motion = int(kit.MotionOff)
 			} else {
-				a.motion = int(motionNatural)
-				a.prefs.Interface.Motion = int(motionNatural)
+				a.motion = int(kit.MotionNatural)
+				a.prefs.Interface.Motion = int(kit.MotionNatural)
 			}
 			a.setTestAgentService(h.svc)
 			proj, _, err := h.svc.AddProject("Three-Input-Scroll", h.repoDir)
@@ -267,7 +268,7 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Trackpad = true
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Code-Swipe", h.repoDir)
 	if err != nil {
@@ -364,7 +365,7 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	a.prefs.Interface.Trackpad = true
 	a.prefs.Interface.Gesture = "Auto"
 	a.prefs.Interface.Layout = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	mult := a.terminalScrollMultiplierFromPrefs()
@@ -469,8 +470,8 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
-	a.prefs.Interface.Motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
+	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("System-Scrollbars", h.repoDir)
 	if err != nil {
@@ -554,8 +555,8 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
-	a.prefs.Interface.Motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
+	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 	a.setTestAgentService(h.svc)
@@ -681,8 +682,8 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
-	a.prefs.Interface.Motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
+	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Asst-Stream-Scroll", h.repoDir)
 	if err != nil {
@@ -781,8 +782,8 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
-	a.prefs.Interface.Motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
+	a.prefs.Interface.Motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Reveal-Unpin", h.repoDir)
 	if err != nil {

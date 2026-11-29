@@ -9,6 +9,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -147,9 +148,9 @@ func (a *app) remoteHostRecord(hostID string) kongproto.HostRecord {
 
 func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
-	touch := usesTouchControls(c)
-	inputH := workspaceControlSize(c, 32)
-	btnH := workspaceControlSize(c, 32)
+	touch := kit.UsesTouchControls(c)
+	inputH := kit.WorkspaceControlSize(c, 32)
+	btnH := kit.WorkspaceControlSize(c, 32)
 	inputR := float32(8)
 	fontSize := float32(12.5)
 	if touch {
@@ -176,7 +177,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 			// DialogBase's focus trap never bounces focus back into the PIN
 			// TextInput and re-opens the iOS keyboard when the user dismisses it.
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				wsRemoteDesktopIcon.standardView(c, ch.accent).Shrink(0)
+				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Text(c, tx.RemoteDesktopPairingTitle()).Grow(1).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
 				if closePanel != nil {
 					cls := ui.ButtonBase(c.Key("rd-pairing-header-close")).Size(32, 32).Radius(16).Center().Shrink(0).
@@ -185,7 +186,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 						cls.Background(ch.pillHover)
 					}
 					cls.Children(func() {
-						closeIcon.standardView(c, ch.fgPrimary)
+						kit.CloseIcon.StandardView(c, ch.fgPrimary)
 					})
 					cls.OnClick(closePanel)
 				}

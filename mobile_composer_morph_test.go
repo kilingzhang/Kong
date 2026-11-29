@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.material = 0
 	a.prefs.Interface.Scheme = 1 // Light (Starlight Mist)
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.setLanguage("zh-Hans")
 	tx := a.msg()

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"math"
 	"strconv"
 	"strings"
@@ -96,7 +97,7 @@ func (a *app) measurePillToastGeometry(c *ui.Context, tx interface {
 }
 
 type pillToastCardArgs struct {
-	p              uiPalette
+	p              kit.Palette
 	cardKey        any
 	instanceSeq    uint64
 	m              pillToastModel
@@ -195,7 +196,7 @@ func (a *app) renderPillToastCard(c *ui.Context, args pillToastCardArgs) {
 	if tone.accentTint && !c.Preferences().HighContrast {
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
 			pt.Clip(r, liveR, func() {
-				drawHD2DPixelLattice(pt, r, 14, mapBoolFloat(t.Dark, 0.028, 0.020), t.Dark, p)
+				kit.DrawHD2DPixelLattice(pt, r, 14, mapBoolFloat(t.Dark, 0.028, 0.020), t.Dark, p)
 			})
 		})
 	}
@@ -453,7 +454,7 @@ func (a *app) flushQueuedToasts(c *ui.Context) {
 
 // renderWindowPillToasts replaces MyGo's default rectangular window toast viewport
 // with the Lenso Pill Toast component for all c.Toast / c.ToastAction calls.
-func (a *app) renderWindowPillToasts(c *ui.Context, p uiPalette) {
+func (a *app) renderWindowPillToasts(c *ui.Context, p kit.Palette) {
 	a.flushQueuedToasts(c)
 	tx := a.tx(c)
 	pos := a.prefs.Notifications.Position
@@ -504,7 +505,7 @@ func (a *app) renderWindowPillToasts(c *ui.Context, p uiPalette) {
 					Position:     true,
 					Duration:     180 * time.Millisecond,
 					ExitDuration: 135 * time.Millisecond,
-					Ease:         motionEaseOut,
+					Ease:         kit.MotionEaseOut,
 					Exit:         &ui.Motion{Y: exitY, Scale: 0.95, Opacity: 0},
 				})
 			}

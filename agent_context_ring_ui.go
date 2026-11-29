@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 
 type agentContextRingArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -22,7 +23,7 @@ type agentContextRingArgs struct {
 	disableMotion bool
 }
 
-func computeAgentContextRingMetrics(tx locales.Messages, p uiPalette, used, limit int64) (float32, int, ui.Color, string) {
+func computeAgentContextRingMetrics(tx locales.Messages, p kit.Palette, used, limit int64) (float32, int, ui.Color, string) {
 	frac := float32(0)
 	if used > 0 {
 		frac = 0.35
@@ -52,7 +53,7 @@ func computeAgentContextRingMetrics(tx locales.Messages, p uiPalette, used, limi
 	return frac, pct, ringCol, tooltip
 }
 
-func agentContextPopoverSurfaceColors(t *ui.Theme, p uiPalette, surf agentSurfaceSpec) (ui.Color, ui.Color) {
+func agentContextPopoverSurfaceColors(t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec) (ui.Color, ui.Color) {
 	cardBg := surf.PopoverBg
 	cardBorder := surf.PopoverBorder
 	if t.Dark {
@@ -127,7 +128,7 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 	cardBg, cardBorder := agentContextPopoverSurfaceColors(t, p, surf)
 
 	ctxBtn := ui.ButtonBase(c.Key("composer-context-"+blk.ID)).
-		Height(a.composerMetaControlHeight(c)).MinWidth(workspaceControlSize(c, 0)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
+		Height(a.composerMetaControlHeight(c)).MinWidth(kit.WorkspaceControlSize(c, 0)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
 		Label(tx.AgentContextTitle() + " " + tooltip).Tooltip(tooltip).
 		AccessSelected(pv.reqDeck.contextPopoverOpen)
 
@@ -165,11 +166,11 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		ringBox := ui.Box(c).Size(14, 14).Center().Shrink(0)
 		if pct >= 75 {
 			ringBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.68, ringCol, mapBoolFloat(t.Dark, 0.32, 0.22))
+				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.68, ringCol, mapBoolFloat(t.Dark, 0.32, 0.22))
 			})
 		}
 		ringBox.Children(func() {
-			renderPixelProgressRing(c, "composer-ctx-ring-"+blk.ID, 14, frac*100, ringCol, disableMotion)
+			kit.RenderPixelProgressRing(c, "composer-ctx-ring-"+blk.ID, 14, frac*100, ringCol, disableMotion)
 		})
 		if limit > 0 {
 			pctCol := tones.Secondary
@@ -192,8 +193,8 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		}
 	})
 
-	phonePopoverOrSheet(c, ctxBtn, phonePopoverSheetOpts{key: "context-ring-sheet-" + blk.ID, open: &pv.reqDeck.contextPopoverOpen, title: tx.AgentContextTitle(),
-		sheetBg: cardBg, borderCol: cardBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, ctxBtn, kit.PhonePopoverSheetOpts{Key: "context-ring-sheet-" + blk.ID, Open: &pv.reqDeck.contextPopoverOpen, Title: tx.AgentContextTitle(),
+		SheetBg: cardBg, BorderCol: cardBorder, OnOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			pv.reqDeck.contextPopoverOpen = false
 		})
@@ -576,7 +577,7 @@ func (a *app) renderAgentContextPopoverMainBody(
 
 			if limit > 0 {
 				// loc.animFrac already sweeps smoothly on open; snap bar to track it 1:1 with zero trailing lag.
-				renderHD2DDitherProgressBar(c, "ctx-popover-dither-"+blk.ID, p, pixelart.DitherProgressBarSpec{Height: 6, Frac: loc.animFrac, Dark: t.Dark, OverridePrimary: ringCol, DisableMotion: true})
+				kit.RenderHD2DDitherProgressBar(c, "ctx-popover-dither-"+blk.ID, p, pixelart.DitherProgressBarSpec{Height: 6, Frac: loc.animFrac, Dark: t.Dark, OverridePrimary: ringCol, DisableMotion: true})
 			}
 
 			// Fixed-height single-line inspector sub-header prevents hover layout jump.

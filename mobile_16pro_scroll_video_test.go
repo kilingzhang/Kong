@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
@@ -21,8 +22,8 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 
 	// Seed 28 sessions so the sidebar drawer is a genuinely long scrollable list.
 	for i := 1; i <= 28; i++ {

@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMotionTokensModesAndDisableGate(t *testing.T) {
 	a := newApp()
 
 	// Usage segmented anim must never return a zero ui.Animation{} (which MyGo treats as 500ms Smooth spring).
-	for _, mode := range []motionMode{motionSnappy, motionNatural, motionOverdrive, motionOff} {
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOverdrive, kit.MotionOff} {
 		a.motion = int(mode)
 		anim := a.usageSegmentedAnim()
 		if anim.Duration == 0 && anim.Spring == (ui.SpringOptions{}) {
@@ -21,38 +22,38 @@ func TestMotionTokensModesAndDisableGate(t *testing.T) {
 	}
 
 	// Overdrive must produce distinct spring bounce for disclosures and control motion.
-	a.motion = int(motionOverdrive)
+	a.motion = int(kit.MotionOverdrive)
 	if a.agentDisclosureAnim().Spring.Bounce <= 0 {
 		t.Fatalf("expected Overdrive disclosure anim to have positive spring bounce, got %+v", a.agentDisclosureAnim())
 	}
 
 	// Desktop press scale helper stays subtle and strictly inside (0, 1).
-	if sc := desktopPressScaleFromTouch(0.92); sc <= 0.92 || sc >= 1 {
+	if sc := kit.DesktopPressScaleFromTouch(0.92); sc <= 0.92 || sc >= 1 {
 		t.Fatalf("expected restrained desktop press scale for touch 0.92, got %v", sc)
 	}
 
 	// Adaptive scrim alpha differs between Light and Dark modes.
-	if light, dark := adaptiveDialogScrimAlpha(false), adaptiveDialogScrimAlpha(true); !(light < dark && light > 0.2 && dark < 0.7) {
+	if light, dark := kit.AdaptiveDialogScrimAlpha(false), kit.AdaptiveDialogScrimAlpha(true); !(light < dark && light > 0.2 && dark < 0.7) {
 		t.Fatalf("unexpected adaptive scrim alphas: light=%v dark=%v", light, dark)
 	}
 
 	// Verify motionContextDisabled honors both Animation Style: Off and system ReduceMotion.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	var disabledOff bool
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.applyTheme(c)
-		disabledOff = motionContextDisabled(c)
+		disabledOff = kit.MotionContextDisabled(c)
 	}, 640, 480)
 	tt.Frame()
 	if !disabledOff {
 		t.Fatalf("expected motionContextDisabled=true when Animation Style is Off")
 	}
 
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	var disabledSnappy bool
 	tt2 := ui.NewTester(func(c *ui.Context) {
 		a.applyTheme(c)
-		disabledSnappy = motionContextDisabled(c)
+		disabledSnappy = kit.MotionContextDisabled(c)
 	}, 640, 480)
 	tt2.Frame()
 	if disabledSnappy {
@@ -62,11 +63,11 @@ func TestMotionTokensModesAndDisableGate(t *testing.T) {
 
 func TestDesktopInteractivePressScaleAnimatesAndSettlesIdle(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.applyTheme(c)
 		btn := ui.ButtonBase(c.Key("press-test-btn")).Size(100, 32).Label("Press Me")
-		applyTouchPressScale(c, btn, 0.94, false)
+		kit.ApplyTouchPressScale(c, btn, 0.94, false)
 	}, 400, 200)
 	tt.Frame()
 	// At rest, zero animation frames should be pending.

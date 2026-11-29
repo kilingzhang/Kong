@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"strconv"
 	"strings"
 	"time"
@@ -331,7 +332,7 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 	ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var updatesProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(updatesLabel)
 			trackAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row)
@@ -341,12 +342,12 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 			}
 			if row.Pressed() {
 				row.Background(p.Pressed)
-			} else if touchHover(c, row) {
+			} else if kit.TouchHover(c, row) {
 				row.Background(p.Hover)
 			}
-			applyTouchPressScale(c, row, 0.985, disableMotion)
+			kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			row.Children(func() {
-				activeRow := touchHover(c, row) || row.Pressed()
+				activeRow := kit.TouchHover(c, row) || row.Pressed()
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
 				renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
@@ -450,7 +451,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 	var ephProg float32
 	ui.Column(c.Key("timeline-group-" + ephemeralKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		ui.Row(c.Key("timeline-row-wrap-" + ephemeralKey)).FillWidth().MinWidth(0).Children(func() {
-			ephRow := ui.ButtonBase(c.Key("timeline-row-"+ephemeralKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+			ephRow := ui.ButtonBase(c.Key("timeline-row-"+ephemeralKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(accessLabel)
 			trackAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow)
@@ -519,7 +520,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 		if showPostWorkWorking {
 			workCol := agentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
 				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
 					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -29,8 +30,8 @@ type chatPaneRenderFlags struct {
 
 type chatPaneRenderCtx struct {
 	t            *ui.Theme
-	p            uiPalette
-	m            UIMetrics
+	p            kit.Palette
+	m            kit.UIMetrics
 	tx           locales.Messages
 	tones        agentTones
 	blk          *UIBlock
@@ -416,11 +417,11 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 				ui.Box(c).Size(36, 36).Radius(10).Center().
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 					if sess.IsSubagent() {
-						agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).drawView(c, 18, tones.Secondary, 0, false)
+						agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
 					} else if sess.IsSideChat() {
-						agentSideChatIcon.standardView(c, tones.Secondary)
+						agentSideChatIcon.StandardView(c, tones.Secondary)
 					} else {
-						renderPixelPlanetBadge(c, 20, t.Dark, p)
+						kit.RenderPixelPlanetBadge(c, 20, t.Dark, p)
 					}
 				})
 				ui.Text(c, emptyLabel).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
@@ -746,7 +747,7 @@ func (a *app) renderDesktopChatFloatingPills(
 	blk, pv, sess, lane := rc.blk, rc.pv, rc.sess, rc.lane
 	effComposerH, colMaxW := rc.effComposerH, rc.colMaxW
 	jumpProg := a.agentProgress(timelineWrap, "jump-pill", showJump, c)
-	jumpSize := workspaceControlSize(c, 32)
+	jumpSize := kit.WorkspaceControlSize(c, 32)
 	if showJump || jumpProg > 0.01 {
 		disableMotion := a.pillMotionDisabled(c)
 		jumpBottom := effComposerH + 16
@@ -770,7 +771,7 @@ func (a *app) renderDesktopChatFloatingPills(
 			jp.Size(jumpSize, jumpSize).Radius(jumpSize / 2)
 		}
 		if !disableMotion {
-			jp.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: motionEaseOut})
+			jp.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		a.applyPillSurfaceSolid(jp, c, p, pillH/2, jp.Hovered(), jp.Pressed())
 		if liveStreamPill {
@@ -784,9 +785,9 @@ func (a *app) renderDesktopChatFloatingPills(
 		if disableMotion {
 			pressScale = jp.Jump("pill-press", pressTarget)
 		} else {
-			anim := motionPressReleaseAnim(motionMode(a.motion))
+			anim := kit.MotionPressReleaseAnim(kit.MotionMode(a.motion))
 			if jp.Pressed() {
-				anim = motionPressDownAnim(motionMode(a.motion))
+				anim = kit.MotionPressDownAnim(kit.MotionMode(a.motion))
 			}
 			pressScale = jp.AnimateTo("pill-press", pressTarget, anim)
 		}
@@ -799,11 +800,11 @@ func (a *app) renderDesktopChatFloatingPills(
 		}
 		jp.Children(func() {
 			if liveStreamPill {
-				renderSessionLoadingSprite(c, sess.ID, 12, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderSessionLoadingSprite(c, sess.ID, 12, t.Dark, p, a.agentMotionDisabled(c))
 				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
 			}
 			ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
-				agentChevronRight.standardView(c, p.Text)
+				agentChevronRight.StandardView(c, p.Text)
 			})
 		})
 		glideAnim := a.agentScrollGlideAnim()
@@ -849,7 +850,7 @@ func (a *app) renderDesktopChatFloatingPills(
 			TranslatePercent(-50, 0).Translate(0, (1-chipProg)*5).
 			Opacity(chipProg).IgnoreInput(true)
 		if !a.agentMotionDisabled(c) {
-			chip.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: motionEaseOut})
+			chip.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		if lane.InsetEnd > 0 && lane.Width > 0 {
 			chip.Left(lane.Left + lane.Width/2)
@@ -868,7 +869,7 @@ func (a *app) renderDesktopChatFloatingPills(
 					MaxWidth(max(float32(80), colMaxW-52)).SingleLine().Ellipsis("…")
 				return
 			}
-			renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
 			ui.Text(c, pv.creating.pendingChipLabel).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 		})
 	} else if pv.creating.pendingChipLabel != "" {

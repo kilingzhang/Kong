@@ -11,11 +11,12 @@ import (
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 var (
-	agentForkIcon = iconRef{
-		svg: ui.MustParseSVG([]byte(
+	agentForkIcon = kit.IconRef{
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
 				`<circle cx="4.5" cy="4.25" r="1.5"/>` +
 				`<circle cx="11.5" cy="4.25" r="1.5"/>` +
@@ -25,29 +26,29 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentRollbackIcon = iconRef{
-		symbol: "arrow.uturn.backward",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentRollbackIcon = kit.IconRef{
+		Symbol: "arrow.uturn.backward",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M5.75 4.25 2.5 7.25l3.25 3"/>` +
 				`<path d="M3 7.25h6.5a3.5 3.5 0 0 1 0 7H7.25"/>` +
 				`</svg>`,
 		)),
 	}
-	agentGoalIcon = iconRef{
-		symbol: "target",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentGoalIcon = kit.IconRef{
+		Symbol: "target",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">` +
 				`<circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="3.1"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/>` +
 				`</svg>`,
 		)),
 	}
-	agentReviewIcon = iconRef{
-		symbol: "checkmark.rectangle.stack",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentReviewIcon = kit.IconRef{
+		Symbol: "checkmark.rectangle.stack",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<rect x="2.25" y="4.25" width="11.5" height="9.5" rx="1.75"/>` +
 				`<path d="M4.25 2.25h7.5"/>` +
@@ -55,10 +56,10 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentArchiveIcon = iconRef{
-		symbol: "archivebox",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentArchiveIcon = kit.IconRef{
+		Symbol: "archivebox",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<rect x="2.25" y="3" width="11.5" height="2.75" rx="0.8"/>` +
 				`<path d="M3.25 5.75v6.25a1.25 1.25 0 0 0 1.25 1.25h7a1.25 1.25 0 0 0 1.25-1.25V5.75"/>` +
@@ -66,49 +67,49 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentUnarchiveIcon = iconRef{
-		symbol: "tray.and.arrow.up",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentUnarchiveIcon = kit.IconRef{
+		Symbol: "tray.and.arrow.up",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2.5 9.25v3a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5v-3"/>` +
 				`<path d="M8 9.25V2.75M5.5 5.25 8 2.75l2.5 2.5"/>` +
 				`</svg>`,
 		)),
 	}
-	agentTrashIcon = iconRef{
-		symbol: "trash",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentTrashIcon = kit.IconRef{
+		Symbol: "trash",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2.75 4.25h10.5M6 4.25V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75v1.5"/>` +
 				`<path d="M4 4.25l.65 8.1a1.25 1.25 0 0 0 1.25 1.15h4.2a1.25 1.25 0 0 0 1.25-1.15l.65-8.1"/>` +
 				`</svg>`,
 		)),
 	}
-	agentHookIcon = iconRef{
-		symbol: "bolt.horizontal",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentHookIcon = kit.IconRef{
+		Symbol: "bolt.horizontal",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2 8.75l6.5-4.5-1.1 3.75H14l-6.5 4.5 1.1-3.75H2z"/>` +
 				`</svg>`,
 		)),
 	}
-	agentSleepIcon = iconRef{
-		symbol: "moon.zzz",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentSleepIcon = kit.IconRef{
+		Symbol: "moon.zzz",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M12.6 10.6A5.25 5.25 0 0 1 6.2 3.1a5.25 5.25 0 1 0 6.4 7.5z"/>` +
 				`<path d="M9.5 3.2h2.5L9.5 5.8H12"/>` +
 				`</svg>`,
 		)),
 	}
-	agentSideChatIcon = iconRef{
-		symbol: "bubble.left.and.bubble.right",
-		weight: sfsymbols.Medium,
-		svg: ui.MustParseSVG([]byte(
+	agentSideChatIcon = kit.IconRef{
+		Symbol: "bubble.left.and.bubble.right",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M2.5 3.75A1.5 1.5 0 0 1 4 2.25h5.5A1.5 1.5 0 0 1 11 3.75v3.5a1.5 1.5 0 0 1-1.5 1.5H5.75l-2.25 1.75v-1.75H4a1.5 1.5 0 0 1-1.5-1.5z"/>` +
 				`<path d="M11 6h1.25a1.5 1.5 0 0 1 1.5 1.5v3.25a1.5 1.5 0 0 1-1.5 1.5h-.25v1.75L9.75 12.25H7.25A1.5 1.5 0 0 1 5.75 10.75"/>` +

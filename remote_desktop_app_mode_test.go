@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/remotehost"
+	"kong/internal/ui/kit"
 )
 
 func loadRealMacAppsForTest(t *testing.T) map[string]kongproto.RemoteHostApp {
@@ -160,7 +161,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+			a.remoteDesktopDialog(c, a.themePalette(true, kit.Colors(true)))
 		}, 1024, 768)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeDesktop {
@@ -211,7 +212,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		darkMode := true
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(darkMode, uiColors(darkMode)))
+			a.remoteDesktopDialog(c, a.themePalette(darkMode, kit.Colors(darkMode)))
 		}, 390, 844)
 		tt.Frame()
 		if st.appLib.viewMode != rdViewModeApp || !st.appLib.appModeHome || st.cursorClip.trackpadMode {
@@ -447,7 +448,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+			a.remoteDesktopDialog(c, a.themePalette(true, kit.Colors(true)))
 		}, 390, 844)
 		tt.Frame()
 
@@ -529,7 +530,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appStage.activeAppZoomable = false
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+			a.remoteDesktopDialog(c, a.themePalette(true, kit.Colors(true)))
 		}, 390, 844)
 		tt.Frame()
 		if !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
@@ -755,7 +756,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 
 		tt := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+			a.remoteDesktopDialog(c, a.themePalette(true, kit.Colors(true)))
 		}, 390, 844)
 		tt.Frame()
 		if !tt.HasText(a.msg().RemoteDesktopAppSnapshotTapToCrop()) {
@@ -869,7 +870,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.activeAppWindow = &win
 		ttMob := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)
-			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+			a.remoteDesktopDialog(c, a.themePalette(true, kit.Colors(true)))
 		}, 390, 844)
 		ttMob.Frame()
 		ttMob.FingerDown(195, 824)

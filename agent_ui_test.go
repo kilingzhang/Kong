@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -333,7 +334,7 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 		t.Helper()
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && info.Name == name &&
-				info.Bounds.X+info.Bounds.W <= uiMetrics(false).SidebarWidth {
+				info.Bounds.X+info.Bounds.W <= kit.Metrics(false).SidebarWidth {
 				tt.RightClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 				tt.Frame()
 				return
@@ -1482,7 +1483,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
@@ -1546,7 +1547,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 		t.Fatalf("expected thought collapse to return to Y=%.1f, got %.1f", rCollapsed.Y, rBack.Y)
 	}
 
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	click(t, tt, "Thought for 2s")
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
@@ -1556,7 +1557,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	}
 
 	// MotionOff jumps immediately in 1 frame with zero clip delay.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	click(t, tt, "Thought for 2s")
 	rOffCollapsed, _ := tt.Find("Reply body marker.")
 	if rOffCollapsed.Y != rCollapsed.Y || tt.HasText("Verified disclosure animation") {
@@ -1564,7 +1565,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	}
 
 	// OS ReduceMotion also bypasses disclosure animation even when app motion is Snappy.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, "Thought for 2s")
 	rReduceOpen, _ := tt.Find("Reply body marker.")
@@ -1633,7 +1634,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 		t.Fatal("expected smooth scroll glide to finish pinned at bottom")
 	}
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Scroll(560, 260, 0, -240)
 	tt.Frame()
 	click(t, tt, a.msg().AgentJumpToLatest())
@@ -1700,7 +1701,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 
-	sidebarW := uiMetrics(false).SidebarWidth
+	sidebarW := kit.Metrics(false).SidebarWidth
 
 	// 1. Verify no top duplicate session tab, no "Window 1", no "New Tab" in Left & Right sidebars.
 	for _, layout := range []int{1, 2} {
@@ -1732,7 +1733,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 		if sb.Y <= recentsHdr.Y {
 			t.Fatalf("layout=%d expected session below Recents shelf (sessY=%.1f <= recentsY=%.1f)", layout, sb.Y, recentsHdr.Y)
 		}
-		wantSessH := agentSessionCardHeight(uiMetrics(false))
+		wantSessH := agentSessionCardHeight(kit.Metrics(false))
 		if sb.H != wantSessH {
 			t.Fatalf("layout=%d expected compact two-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
 		}
@@ -1939,10 +1940,10 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 		}
 		return false
 	}
-	for _, mode := range []motionMode{motionSnappy, motionNatural, motionOff} {
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 		a.motion = int(mode)
 		click(t, tt, a.msg().SidebarWorkingShelf())
-		if mode != motionOff {
+		if mode != kit.MotionOff {
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -1950,7 +1951,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 			t.Fatalf("mode=%d collapse did not hide Working session row", mode)
 		}
 		click(t, tt, a.msg().SidebarWorkingShelf())
-		if mode != motionOff {
+		if mode != kit.MotionOff {
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -1958,7 +1959,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 			t.Fatalf("mode=%d expand did not restore Working session row", mode)
 		}
 	}
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, a.msg().SidebarWorkingShelf())
 	if hasSidebarSession("跟进改动") {
@@ -2006,7 +2007,7 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	h.bindApp(t, a)
 
 	proj, _, err := h.svc.AddProject("M1Repo", h.repoDir)
@@ -2215,10 +2216,10 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	}
 
 	// 6. Toggle trace disclosure across Snappy, Natural, MotionOff, and ReduceMotion.
-	for _, mode := range []motionMode{motionSnappy, motionNatural, motionOff} {
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOff} {
 		a.motion = int(mode)
 		click(t, tt, traceLabel)
-		if mode != motionOff {
+		if mode != kit.MotionOff {
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -2226,7 +2227,7 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 			t.Fatalf("mode=%d trace expand failed, texts=%v", mode, tt.Texts())
 		}
 		click(t, tt, traceLabel)
-		if mode != motionOff {
+		if mode != kit.MotionOff {
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -2234,7 +2235,7 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 			t.Fatalf("mode=%d trace collapse failed, texts=%v", mode, tt.Texts())
 		}
 	}
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, traceLabel)
 	if !tt.HasText("Checking main.go before applying fix.") {
@@ -2299,7 +2300,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -2536,7 +2537,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
@@ -2697,7 +2698,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	hdrBefore = traceBtn.Bounds.Y
 	scrollBefore = pv.scroll.Y
 
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	click(t, tt, "Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("natural-trace-expand", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 25)
 
@@ -2705,7 +2706,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	click(t, tt, "Edited 1 file · 3 steps")
 	hdrImmediate, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
 	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.scroll.MaxY <= maxYBefore+60 || pv.creating.pinnedBottom {
@@ -2723,7 +2724,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatalf("expected MotionOff collapse back to hide Jump pill and restore pinnedBottom (pinned=%v)", pv.creating.pinnedBottom)
 	}
 
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, "Edited 1 file · 3 steps")
 	hdrReduce, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
@@ -3208,7 +3209,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
@@ -3467,7 +3468,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Frame()
 
 	// Animation Style: Off -> instant 1-frame jump to compound-attributed codex_client.go (2/4) & click line 923.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	jump4Now, ok := tt.AccessByRole(ui.RoleButton, "Jump to file 4/4")
 	if !ok {
 		t.Fatal("missing Jump to file 4/4 before Animation Off jump")
@@ -3511,7 +3512,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 	a.ensureLayout().closeBlock(ccPreviewID)
 	tt.Frame()
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 
 	// Click Show less -> returns to compact view cleanly and resets inner scroll Y back to 0.
 	clickBtn("Show less")
@@ -3525,7 +3526,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 
 	// Natural spring & MotionOff/ReduceMotion checks on More.
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	clickBtn("Show 39 more lines")
 	tt.Frame()
 	if !pv.scrollAnchor.disclosureAnimating {
@@ -3542,7 +3543,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	clickBtn("Show 39 more lines")
 	if !tt.HasText("cleanClose := false") || !tt.HasText("Show less") {
 		t.Fatal("MotionOff More expand did not settle in 1 frame")
@@ -3709,7 +3710,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	clickBtn("Agent: explorer")
 
 	// 10b. Multi-file Diff card -> sticky section headers & 1/3 -> 3/3 quick-jump without shifting timeline.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	clickBtn("Edited 3 files")
 	if !tt.HasText("Show 31 more lines") {
 		t.Fatalf("expected Multi-file Diff compact Show 31 more lines, texts=%v", tt.Texts())
@@ -3759,7 +3760,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 
 	// 11. Live zh-Hans switch + ReduceMotion + narrow 720x480 Glass/Classic Light/Dark bounds audit.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	// Expand search card + mcp card alongside plan for multi-locale assertion.
 	sv.disclosures.expandedTools["srch1"] = true
 	sv.disclosures.expandedTools["plan1"] = true
@@ -3820,7 +3821,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	writeToolCardsTestRepoFiles(t, h.repoDir)
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
@@ -4189,7 +4190,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	}
 
 	// 1. Default SidebarText=13: verify compact two-line session card height, 14x14 monogram chip ink, and alignment in Left & Right layouts.
-	wantSessH := agentSessionCardHeight(uiMetrics(false))
+	wantSessH := agentSessionCardHeight(kit.Metrics(false))
 	for _, layout := range []int{1, 2} {
 		a.prefs.Interface.Layout = layout
 		tt.Move(600, 300)
@@ -4242,7 +4243,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	a.prefs.Interface.SidebarText = 20
 	tt.Frame()
 	s2Large := findSidebarBtn("New Thread", 1, 1100)
-	largeMetrics := uiMetrics(false)
+	largeMetrics := kit.Metrics(false)
 	largeMetrics.FontSize = 20
 	if wantLarge := agentSessionCardHeight(largeMetrics); s2Large.H != wantLarge {
 		t.Fatalf("SidebarText=20 expected compact two-line session card height %.1f, got %.1f", wantLarge, s2Large.H)
@@ -4256,7 +4257,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	// 3. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
 	a.setLanguage("en")
 	a.prefs.Interface.Layout = 1
-	a.sidebarWidth = uiMetrics(false).SidebarWidth
+	a.sidebarWidth = kit.Metrics(false).SidebarWidth
 	tt.SetSize(1100, 760)
 	for _, sess := range a.agent.index.Sessions {
 		if sess.Title == "New Thread" {
@@ -4268,7 +4269,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	tt.Move(600, 300)
 	tt.Frame()
 
-	for _, mode := range []motionMode{motionSnappy, motionNatural} {
+	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural} {
 		a.motion = int(mode)
 		tt.SetPreferences(ui.Preferences{})
 		click(t, tt, a.msg().SidebarWorkingShelf())
@@ -4291,7 +4292,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	}
 
 	// MotionOff and ReduceMotion jump immediately on click.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	click(t, tt, a.msg().SidebarWorkingShelf())
 	if tt.HasText("New Thread") {
@@ -4302,7 +4303,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 		t.Fatal("motionOff expected immediate expand on click")
 	}
 
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	click(t, tt, a.msg().SidebarWorkingShelf())
@@ -4648,7 +4649,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	}
 
 	// MotionOff + ReduceMotion toggle trace step disclosure instantaneously in 1 frame.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
@@ -4712,7 +4713,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	makeApp := func(seedOverride uint64) (*app, *testpreview.Tester) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
-		a.motion = int(motionSnappy)
+		a.motion = int(kit.MotionSnappy)
 		a.agent.cosmosSeedOverride = seedOverride
 		a.setTestAgentService(h.svc)
 		a.applyAgentIndex(snap)
@@ -4747,7 +4748,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	}
 
 	// 3. Natural motion also animates cleanly.
-	a1.motion = int(motionNatural)
+	a1.motion = int(kit.MotionNatural)
 	tt1.Frame()
 	nat0 := cloneTestRGBA(tt1.Image())
 	tt1.Advance(900 * time.Millisecond)
@@ -4788,7 +4789,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	}
 
 	// 6. Animation Style: Off freezes cosmic scene completely across time, pointer movement, AND open-sky clicks.
-	a1.motion = int(motionOff)
+	a1.motion = int(kit.MotionOff)
 	tt1.Frame()
 	off0 := cloneTestRGBA(tt1.Image())
 	tt1.ClickAt(380, 115)
@@ -4800,7 +4801,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	}
 
 	// 7. System ReduceMotion also freezes cosmos across click, pointer move, and time.
-	a1.motion = int(motionSnappy)
+	a1.motion = int(kit.MotionSnappy)
 	tt1.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt1.Frame()
 	rm0 := cloneTestRGBA(tt1.Image())
@@ -4948,7 +4949,7 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 		return diff
 	}
 
-	makeSweepApp := func(dark bool, mode motionMode) (*app, *testpreview.Tester, *agentPaneView) {
+	makeSweepApp := func(dark bool, mode kit.MotionMode) (*app, *testpreview.Tester, *agentPaneView) {
 		t.Helper()
 		h := newAgentTestHarness(t, nil)
 		a := newApp()
@@ -4987,11 +4988,11 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 		{name: "dark-cosmos", dark: true, snap: "sweep-dark-cosmos"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, tt, pv := makeSweepApp(tc.dark, motionNatural)
+			a, tt, pv := makeSweepApp(tc.dark, kit.MotionNatural)
 			if tt.FramePending() {
 				t.Fatal("initial new-session frame should not arm AnimationFrame before interaction")
 			}
-			_, ttBase, _ := makeSweepApp(tc.dark, motionNatural)
+			_, ttBase, _ := makeSweepApp(tc.dark, kit.MotionNatural)
 
 			inRect, ok := tt.Find(a.msg().AgentComposerPlaceholder())
 			if !ok {
@@ -5120,9 +5121,9 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 
 	t.Run("motion-off-and-reduce-motion", func(t *testing.T) {
 		for _, useReduce := range []bool{false, true} {
-			mode := motionOff
+			mode := kit.MotionOff
 			if useReduce {
-				mode = motionNatural
+				mode = kit.MotionNatural
 			}
 			a, tt, pv := makeSweepApp(false, mode)
 			if useReduce {
@@ -5166,8 +5167,8 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.agent.sidebarShelves.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
@@ -5302,7 +5303,7 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.material = 1
 	a.prefs.Interface.Scheme = 1
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -5444,7 +5445,7 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	}
 	saveSnap(tt, "effort-slider-05-zh-light")
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	tt.ClickAt(stopX(5), cy)
 	tt.Frame()
@@ -5581,7 +5582,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
@@ -5811,7 +5812,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	tt.ClickAt(lessBtn.Bounds.X+lessBtn.Bounds.W/2, lessBtn.Bounds.Y+lessBtn.Bounds.H/2)
 	tt.Advance(280 * time.Millisecond)
 	tt.Frame()
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	moreBtn = findBtn("Show 5 more lines")
 	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
 	tt.Frame()
@@ -5825,14 +5826,14 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 		t.Fatal("expected Natural motion WebSearch expansion to complete")
 	}
 
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	lessBtn = findBtn("Show less")
 	tt.ClickAt(lessBtn.Bounds.X+lessBtn.Bounds.W/2, lessBtn.Bounds.Y+lessBtn.Bounds.H/2)
 	if !tt.HasText("Show 5 more lines") {
 		t.Fatal("expected MotionOff WebSearch collapse to settle in 1 frame")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	moreBtn = findBtn("Show 5 more lines")
 	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
 	if !tt.HasText("Show less") {
@@ -5924,7 +5925,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
@@ -6179,7 +6180,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	}
 
 	// Clamped >90-rune web_search query expands to full query text when More is clicked under Animation Style: Off.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	wsLongBtn := scrollToBtn("已搜索网页：" + longWebQuery)
 	tt.ClickAt(wsLongBtn.Bounds.X+wsLongBtn.Bounds.W/2, wsLongBtn.Bounds.Y+wsLongBtn.Bounds.H/2)
 	tt.Frame()
@@ -6194,17 +6195,17 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	}
 
 	// 6. Harmonized global icon vocabulary across tool step rows and card actions.
-	if copyIcon.symbol != "square.on.square" || copyIcon.svg == nil {
-		t.Fatalf("expected clean outline copyIcon square.on.square with SVG fallback, got %+v", copyIcon)
+	if kit.CopyIcon.Symbol != "square.on.square" || kit.CopyIcon.SVG == nil {
+		t.Fatalf("expected clean outline copyIcon square.on.square with SVG fallback, got %+v", kit.CopyIcon)
 	}
-	if agentPromptTraceIcon.symbol != "list.bullet.indent" || agentPromptTraceIcon.svg == nil {
+	if agentPromptTraceIcon.Symbol != "list.bullet.indent" || agentPromptTraceIcon.SVG == nil {
 		t.Fatalf("expected harmonized trace icon list.bullet.indent with SVG fallback, got %+v", agentPromptTraceIcon)
 	}
-	if globeIcon.symbol != "globe" || globeIcon.svg == nil {
-		t.Fatalf("expected clean globeIcon without badge-plus blotch, got %+v", globeIcon)
+	if kit.GlobeIcon.Symbol != "globe" || kit.GlobeIcon.SVG == nil {
+		t.Fatalf("expected clean globeIcon without badge-plus blotch, got %+v", kit.GlobeIcon)
 	}
-	darkTheme := &ui.Theme{Dark: true, Text: uiColors(true).Text}
-	pal := uiColors(true)
+	darkTheme := &ui.Theme{Dark: true, Text: kit.Colors(true).Text}
+	pal := kit.Colors(true)
 	tones := a.agentChatTones(darkTheme, pal)
 	iconCases := []struct {
 		name   string
@@ -6263,10 +6264,10 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	}
 	for _, tc := range iconCases {
 		ic, col := agentToolStepIcon(tc.item, pal, tones, tc.active, false, false, false)
-		if ic.symbol != tc.want || ic.symbol == "" || ic.svg == nil {
-			t.Fatalf("%s: codexToolStepIcon symbol=%q svgNil=%v, want %q with SVG fallback", tc.name, ic.symbol, ic.svg == nil, tc.want)
+		if ic.Symbol != tc.want || ic.Symbol == "" || ic.SVG == nil {
+			t.Fatalf("%s: codexToolStepIcon symbol=%q svgNil=%v, want %q with SVG fallback", tc.name, ic.Symbol, ic.SVG == nil, tc.want)
 		}
-		if ic.symbol == "chevron.left.forwardslash.chevron.right" {
+		if ic.Symbol == "chevron.left.forwardslash.chevron.right" {
 			t.Fatalf("%s: tool step should not reuse jagged </> creation symbol", tc.name)
 		}
 		wantCol := tones.Tertiary
@@ -6287,7 +6288,7 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -6382,7 +6383,7 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -6466,7 +6467,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.material = 0
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -6579,7 +6580,7 @@ func (a *app) agentDefaultEffortForModel(modelID string) string {
 	return "medium"
 }
 
-func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []selectOption {
+func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []kit.SelectOption {
 	efforts := []string{"low", "medium", "high", "xhigh"}
 	var customLabels map[string]string
 	if m, ok := a.agentModelOption(modelID); ok {
@@ -6589,7 +6590,7 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []se
 		customLabels = m.EffortLabels
 	}
 	seen := make(map[string]bool, len(efforts))
-	out := make([]selectOption, 0, len(efforts))
+	out := make([]kit.SelectOption, 0, len(efforts))
 	for _, raw := range efforts {
 		e := strings.TrimSpace(raw)
 		if e == "" || seen[e] {
@@ -6602,7 +6603,7 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []se
 				lbl = cl
 			}
 		}
-		out = append(out, selectOption{Value: e, Label: lbl})
+		out = append(out, kit.SelectOption{Value: e, Label: lbl})
 	}
 	return out
 }

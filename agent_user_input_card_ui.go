@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"sort"
@@ -286,7 +287,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 
 type agentUserInputQuestionCtx struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -313,7 +314,7 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 	hdr := ui.Row(c.Key("inline-q-hdr-"+req.ID)).FillWidth().MinHeight(32).
 		Padding(4, 8, 4, 8).Gap(6).AlignItems(ui.Center).MinWidth(0)
 	hdr.Children(func() {
-		infoIcon.standardView(c, tones.Secondary).Shrink(0)
+		kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, tx.AgentAskingQuestions(len(req.Questions))).FontSize(14).TextColor(p.Text).
 			Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != "" {
@@ -348,10 +349,10 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 				pill.Background(p.Accent.Alpha(0.16)).Border(0.5, p.Accent.Alpha(0.42))
 			} else if pill.Pressed() {
 				pill.Background(p.Pressed)
-			} else if touchHover(c, pill) {
+			} else if kit.TouchHover(c, pill) {
 				pill.Background(p.Hover)
 			}
-			applyTouchPressScale(c, pill, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, pill, 0.95, disableMotion)
 			pill.Children(func() {
 				color := tones.Secondary
 				if multi {
@@ -383,10 +384,10 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 				Label(tx.AgentReqPrev()).Disabled(submitting || qIdx == 0)
 			if prev.Pressed() {
 				prev.Background(p.Pressed)
-			} else if touchHover(c, prev) {
+			} else if kit.TouchHover(c, prev) {
 				prev.Background(p.Hover)
 			}
-			applyTouchPressScale(c, prev, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, prev, 0.92, disableMotion)
 			prev.Children(func() {
 				renderAgentDisclosureChevron(c, 12, 1, 180, tones.Secondary)
 			})
@@ -397,16 +398,16 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 					pv.reqDeck.reqQuestionIdx--
 				}
 			})
-			applyNumericRollTransition(c, ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
+			kit.ApplyNumericRollTransition(c, ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
 				TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0), false)
 			next := ui.ButtonBase(c.Key("inline-q-next-"+req.ID)).Size(navSz, navSz).Radius(7).Center().
 				Label(tx.AgentReqNext()).Disabled(submitting || lastQuestion)
 			if next.Pressed() {
 				next.Background(p.Pressed)
-			} else if touchHover(c, next) {
+			} else if kit.TouchHover(c, next) {
 				next.Background(p.Hover)
 			}
-			applyTouchPressScale(c, next, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, next, 0.92, disableMotion)
 			next.Children(func() {
 				renderAgentDisclosureChevron(c, 12, 1, 0, tones.Secondary)
 			})
@@ -463,10 +464,10 @@ func (a *app) renderUserInputCardOptionsList(c *ui.Context, qc *agentUserInputQu
 			row.Background(p.Pressed)
 		} else if sel {
 			row.Background(p.Hover).Border(0.75, tones.CardBorder)
-		} else if touchHover(c, row) {
+		} else if kit.TouchHover(c, row) {
 			row.Background(p.Hover)
 		}
-		applyTouchPressScale(c, row, 0.98, disableMotion)
+		kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
 		if qProg < 0.999 {
 			row.Opacity(qProg).Translate(qSlideX, 0)
 		}
@@ -476,7 +477,7 @@ func (a *app) renderUserInputCardOptionsList(c *ui.Context, qc *agentUserInputQu
 				if sel {
 					box.Background(p.Accent)
 					box.Children(func() {
-						checkIcon.standardView(c, p.AccentOnSolid)
+						kit.CheckIcon.StandardView(c, p.AccentOnSolid)
 					})
 				} else {
 					box.Border(1, tones.Tertiary.Alpha(0.55))
@@ -566,11 +567,11 @@ func (a *app) renderUserInputCardOtherField(c *ui.Context, qc *agentUserInputQue
 		otherRow.Children(func() {
 			if q.IsSecret && len(q.Options) == 0 {
 				ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-					agentShieldReadIcon.standardView(c, tones.Secondary)
+					agentShieldReadIcon.StandardView(c, tones.Secondary)
 				})
 			} else {
 				ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-					agentSquarePenIcon.standardView(c, tones.Secondary)
+					agentSquarePenIcon.StandardView(c, tones.Secondary)
 				})
 			}
 			val := pv.reqDeck.reqOtherText[q.ID]
@@ -627,10 +628,10 @@ func (a *app) renderUserInputCardFooter(c *ui.Context, qc *agentUserInputQuestio
 		}
 		if skip.Pressed() {
 			skip.Background(p.Pressed)
-		} else if touchHover(c, skip) {
+		} else if kit.TouchHover(c, skip) {
 			skip.Background(p.Hover)
 		}
-		applyTouchPressScale(c, skip, 0.95, disableMotion)
+		kit.ApplyTouchPressScale(c, skip, 0.95, disableMotion)
 		skip.Children(func() {
 			ui.Text(c, tx.AgentSkip()).FontSize(14).TextColor(tones.Secondary).SingleLine()
 		})
@@ -653,7 +654,7 @@ func (a *app) renderUserInputCardFooter(c *ui.Context, qc *agentUserInputQuestio
 		if submitting || !canSubmit {
 			primary.Opacity(0.5)
 		} else {
-			applyTouchPressScale(c, primary, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, primary, 0.95, disableMotion)
 		}
 		primary.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if st != nil && !closing {
@@ -821,7 +822,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 	}
 }
 
-func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, id string, rec agentAnsweredUserInput) {
+func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, id string, rec agentAnsweredUserInput) {
 	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
 		card := ui.Column(c).FillWidth().MinWidth(0).Radius(12).
 			Border(0.75, tones.CardBorder).Background(tones.CardBg).Clip()
@@ -829,7 +830,7 @@ func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p uiPalette, tones age
 			hdr := ui.Row(c.Key("answered-input-hdr-"+id)).FillWidth().
 				Padding(6, 10, 6, 10).Gap(6).AlignItems(ui.Center).MinWidth(0)
 			hdr.Children(func() {
-				infoIcon.standardView(c, tones.Secondary).Shrink(0)
+				kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, tx.AgentAskedQuestions(len(rec.Questions))).FontSize(12).
 					TextColor(tones.Secondary).SingleLine()
 			})
@@ -874,7 +875,7 @@ func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p uiPalette, tones age
 
 // renderAgentAnsweredUserInputs renders any remaining answered question cards
 // that were not attached to a visible turn segment.
-func (a *app) renderAgentAnsweredUserInputs(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, sv *agentSessionView, turnID string, seen map[string]bool) {
+func (a *app) renderAgentAnsweredUserInputs(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, sv *agentSessionView, turnID string, seen map[string]bool) {
 	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 {
 		return
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"math"
 	"strconv"
 	"time"
@@ -58,7 +59,7 @@ func clamp01f(v float32) float32 {
 	return v
 }
 
-func resolvePillTone(status string, p uiPalette) pillToneSpec {
+func resolvePillTone(status string, p kit.Palette) pillToneSpec {
 	switch status {
 	case "working", "loading":
 		return pillToneSpec{
@@ -123,7 +124,7 @@ func resolvePillTone(status string, p uiPalette) pillToneSpec {
 	}
 }
 
-func pillSurfaceBaseFace(t *ui.Theme, p uiPalette, glass, tinted bool) ui.Color {
+func pillSurfaceBaseFace(t *ui.Theme, p kit.Palette, glass, tinted bool) ui.Color {
 	var face ui.Color
 	if !t.Dark {
 		face = p.SurfaceRaised.Mix(ui.Hex("#ffffff"), 0.88)
@@ -147,7 +148,7 @@ func pillSurfaceBaseFace(t *ui.Theme, p uiPalette, glass, tinted bool) ui.Color 
 }
 
 type pillSurfaceOpts struct {
-	p       uiPalette
+	p       kit.Palette
 	radius  float32
 	tinted  bool
 	hovered bool
@@ -155,14 +156,14 @@ type pillSurfaceOpts struct {
 	opaque  bool
 }
 
-func (a *app) applyPillSurfaceCore(el ui.Element, c *ui.Context, p uiPalette, radius float32, tinted, hovered, pressed bool) ui.Element {
+func (a *app) applyPillSurfaceCore(el ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted, hovered, pressed bool) ui.Element {
 	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, tinted: tinted, hovered: hovered, pressed: pressed})
 }
 
 // applyPillSurfaceSolid keeps the same pill optics but paints an opaque face.
 // Floating chips such as "Jump to latest" sit above scrolling content, where a
 // translucent glass face would let message text show through the capsule.
-func (a *app) applyPillSurfaceSolid(el ui.Element, c *ui.Context, p uiPalette, radius float32, hovered, pressed bool) ui.Element {
+func (a *app) applyPillSurfaceSolid(el ui.Element, c *ui.Context, p kit.Palette, radius float32, hovered, pressed bool) ui.Element {
 	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, hovered: hovered, pressed: pressed, opaque: true})
 }
 
@@ -271,13 +272,13 @@ func (a *app) applyPillSurfaceCoreOpaque(el ui.Element, c *ui.Context, o pillSur
 // applyPillSurface applies Lenso's compact classic glass/elevated pill optics:
 // a bright frosted light surface with a 1pt white upper crest (no dark inner band)
 // and a quiet exterior shadow, or a dark specular-rimmed surface in dark mode.
-func (a *app) applyPillSurface(el ui.Element, c *ui.Context, p uiPalette, radius float32, tinted bool) ui.Element {
+func (a *app) applyPillSurface(el ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted bool) ui.Element {
 	return a.applyPillSurfaceCore(el, c, p, radius, tinted, false, false)
 }
 
 // applyPillButtonSurface applies Lenso's interactive optical-rim pill surface
 // with Light/Dark hover & press surface mixing and physical press-scale motion.
-func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p uiPalette, radius float32, tinted, disableMotion bool, pressScaleTarget float32) ui.Element {
+func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted, disableMotion bool, pressScaleTarget float32) ui.Element {
 	a.applyPillSurfaceCore(btn, c, p, radius, tinted, btn.Hovered(), btn.Pressed())
 
 	target := float32(1)
@@ -377,7 +378,7 @@ func renderPillCloseControl(c *ui.Context, o pillCloseControlOpts) ui.Element {
 	}
 	stylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
 	btn.Children(func() {
-		closeIcon.standardView(c, tone)
+		kit.CloseIcon.StandardView(c, tone)
 	})
 	if onClick != nil {
 		btn.OnClick(onClick)
@@ -444,18 +445,18 @@ func renderPillSwap(c *ui.Context, key, identity string, disableMotion bool, ren
 	return wrap
 }
 
-func renderPillStatusGlyph(c *ui.Context, key, kind string, color ui.Color, dark bool, p uiPalette, disableMotion bool) ui.Element {
+func renderPillStatusGlyph(c *ui.Context, key, kind string, color ui.Color, dark bool, p kit.Palette, disableMotion bool) ui.Element {
 	renderInner := func(kind string, col ui.Color, animOff bool) func(*ui.Context) {
 		return func(ctx *ui.Context) {
 			box := ui.Box(ctx).Size(pillIndicatorSize, pillIndicatorSize).Center().Shrink(0)
 			if col.A > 0 {
 				glowA := mapBoolFloat(dark, 0.24, 0.14)
 				box.Draw(func(pt *ui.Painter, r ui.Rect) {
-					drawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, col, glowA)
+					kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, col, glowA)
 				})
 			}
 			box.Children(func() {
-				renderPixelStatusGlyph(ctx, kind, 15, col, dark, p, animOff)
+				kit.RenderPixelStatusGlyph(ctx, kind, 15, col, dark, p, animOff)
 			})
 		}
 	}
@@ -468,11 +469,11 @@ func renderPillProgressRing(c *ui.Context, key string, pct float32, accent ui.Co
 	if accent.A > 0 {
 		glowA := mapBoolFloat(dark, 0.24, 0.14)
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
-			drawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, accent, glowA)
+			kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, accent, glowA)
 		})
 	}
 	return box.Children(func() {
-		renderPixelProgressRing(c, key, 15, pct, accent, disableMotion)
+		kit.RenderPixelProgressRing(c, key, 15, pct, accent, disableMotion)
 	})
 }
 
@@ -549,7 +550,7 @@ func renderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 		for i := 0; i < 3; i++ {
 			col := &st.cols[i]
 			colEl := ui.Box(c.Key("d-" + strconv.Itoa(i))).Height(20).Clip().Shrink(0)
-			presTarget := boolToFloat(visibles[i])
+			presTarget := kit.BoolToFloat(visibles[i])
 			var pres, pos float32
 			if disableMotion {
 				pres = colEl.Jump("pres", presTarget)

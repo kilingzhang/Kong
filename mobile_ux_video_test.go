@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/mobilevoice"
+	"kong/internal/ui/kit"
 )
 
 type mobileVideoRecorder struct {
@@ -348,8 +349,8 @@ func seedRichMobileApp(t *testing.T, lang string) (*app, agentproto.Project, age
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = lang
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 
 	// Add extra sessions & projects so sidebar looks realistic.
 	_, snap2, err := svc.CreateSession(proj.ID, "Mobile Gesture & Sheet Polish", "", "")
@@ -777,8 +778,8 @@ func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentproto.Pro
 	a, _, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = lang
 	a.prefs.Interface.Scheme = 2
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 
 	now := time.Now()
 	var items []*agentRenderItem

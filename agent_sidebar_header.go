@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -43,12 +44,12 @@ func formatSidebarRelativeAge(tx locales.Messages, now time.Time, tsMs int64) st
 	return tx.SidebarRelativeDays(strconv.Itoa(int(d.Hours() / 24)))
 }
 
-func (a *app) sidebarChromeIconTone(t *ui.Theme, p uiPalette, active bool) ui.Color {
+func (a *app) sidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool) ui.Color {
 	if active {
 		return p.Text
 	}
 	if a.material == 0 {
-		return p.Text.Alpha(chromeMuted(t.Dark))
+		return p.Text.Alpha(kit.ChromeMuted(t.Dark))
 	}
 	return p.Muted
 }
@@ -70,8 +71,8 @@ func (a *app) projectDisplayName(tx locales.Messages, proj agentproto.Project) s
 	return tx.AgentProjectFolder()
 }
 
-func projectBadgeColors(dark bool, p uiPalette, name string) (bg, fg ui.Color) {
-	def := uiColors(dark)
+func projectBadgeColors(dark bool, p kit.Palette, name string) (bg, fg ui.Color) {
+	def := kit.Colors(dark)
 	if p.Canvas.A == 0 {
 		p = def
 	}
@@ -81,7 +82,7 @@ func projectBadgeColors(dark bool, p uiPalette, name string) (bg, fg ui.Color) {
 		}
 		return v
 	}
-	_, secondary, tertiary := pixelAccents(dark, p)
+	_, secondary, tertiary := kit.PixelAccents(dark, p)
 	seeds := [6]ui.Color{
 		pick(p.Success, def.Success),
 		pick(p.Info, def.Info),
@@ -122,7 +123,7 @@ func renderProjectMonogram(c *ui.Context, opts projectMonogramOpts) {
 	})
 }
 
-func renderMutedProjectMonogram(c *ui.Context, p uiPalette, name string, size, radius, fontSize float32) {
+func renderMutedProjectMonogram(c *ui.Context, p kit.Palette, name string, size, radius, fontSize float32) {
 	bg := p.Text.Alpha(0.06)
 	fg := p.Text.Alpha(0.42)
 	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
@@ -206,17 +207,17 @@ type sidebarHeaderLayoutSpec struct {
 
 type sidebarHeaderActionsArgs struct {
 	t              *ui.Theme
-	p              uiPalette
+	p              kit.Palette
 	tones          agentTones
 	sideTones      agentSidebarTones
-	surf           agentSurfaceSpec
-	m              UIMetrics
+	surf           kit.AgentSurfaceSpec
+	m              kit.UIMetrics
 	tx             locales.Messages
 	scopedProjects []agentproto.Project
 	spec           sidebarHeaderLayoutSpec
 }
 
-func (a *app) sidebarHeaderIconButtonTone(t *ui.Theme, p uiPalette, surf agentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
+func (a *app) sidebarHeaderIconButtonTone(t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
 		if !spec.disableMotion {
@@ -258,7 +259,7 @@ func (a *app) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActio
 			bg = p.SurfaceSubtle
 		}
 		searchBox.Background(bg).Border(0.5, p.Border.Alpha(0.65))
-	} else if searchHovered || usesTouchControls(c) {
+	} else if searchHovered || kit.UsesTouchControls(c) {
 		searchBox.Background(surf.RowHover)
 	}
 	searchBox.Children(func() {
@@ -266,7 +267,7 @@ func (a *app) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActio
 		if searchFocused || searchHovered {
 			iconTone = p.Text
 		}
-		agentSearchIcon.standardView(c, iconTone).Shrink(0)
+		agentSearchIcon.StandardView(c, iconTone).Shrink(0)
 		searchFont := m.FontSize + 1
 		if spec.phoneRoot {
 			searchFont = max(15, m.FontSize+1.5)
@@ -319,7 +320,7 @@ func (a *app) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActio
 		})
 
 		if a.agent.searchQuery != "" {
-			clearSize := workspaceControlSize(c, 18)
+			clearSize := kit.WorkspaceControlSize(c, 18)
 			clr := ui.ButtonBase(c.Key("sidebar-search-clear")).Size(clearSize, clearSize).Radius(4).Center().Shrink(0).
 				KeepFocus().Label(tx.SidebarSearchClear()).Tooltip(tx.SidebarSearchClear())
 			if clr.Pressed() {
@@ -328,7 +329,7 @@ func (a *app) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActio
 				clr.Background(p.Hover)
 			}
 			clr.Children(func() {
-				closeIcon.standardView(c, a.sidebarChromeIconTone(t, p, clr.Hovered() || clr.Pressed()))
+				kit.CloseIcon.StandardView(c, a.sidebarChromeIconTone(t, p, clr.Hovered() || clr.Pressed()))
 			})
 			clr.OnClick(func() {
 				a.agent.searchQuery = ""
@@ -344,7 +345,7 @@ func (a *app) renderSidebarFilterButtonContent(c *ui.Context, args sidebarHeader
 	syncPending := a.agentPendingOpActive(c, agentPendingOpKey(agentPendingSync, a.agent.sidebarSearch.selectedProjectID))
 	switch {
 	case syncPending:
-		renderPixelOrbitSpinner(c, 13, t.Dark, p, spec.disableMotion)
+		kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, spec.disableMotion)
 	case len(scopedProjects) == 1:
 		renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: scopedProjects[0].Name, size: 16, radius: 4, fontSize: 8.5})
 	case len(scopedProjects) >= 2:
@@ -367,9 +368,9 @@ func (a *app) renderSidebarFilterButtonContent(c *ui.Context, args sidebarHeader
 			})
 		})
 	case machineFiltered:
-		sidebarMachineIcon.standardView(c, p.Accent)
+		sidebarMachineIcon.StandardView(c, p.Accent)
 	default:
-		agentListFilterIcon.standardView(c, filterIconTone)
+		agentListFilterIcon.StandardView(c, filterIconTone)
 	}
 }
 
@@ -383,13 +384,13 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 		actionGap = 6
 	}
 	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-		if usesTouchControls(c) {
+		if kit.UsesTouchControls(c) {
 			palBtn := ui.ButtonBase(c.Key("sidebar-quick-palette")).
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
 			palTone := a.sidebarHeaderIconButtonTone(t, p, surf, palBtn, spec, false)
 			palBtn.Children(func() {
-				agentBoltOutlineIcon.standardView(c, palTone)
+				agentBoltOutlineIcon.StandardView(c, palTone)
 			})
 			palBtn.OnClick(func() {
 				a.compactNavA.compactSidebarOpen = false
@@ -448,9 +449,9 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 				Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 				Label(tx.AgentAddProject()).Tooltip(tx.AgentAddProject())
 			addTone := a.sidebarHeaderIconButtonTone(t, p, surf, addBtn, spec, false)
-			applyTouchPressScale(c, addBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, addBtn, 0.92, disableMotion)
 			addBtn.Children(func() {
-				agentFolderPlusIcon.standardView(c, addTone)
+				agentFolderPlusIcon.StandardView(c, addTone)
 			})
 			addBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -493,7 +494,7 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 		if !a.useTouchUI(c) {
 			newTip := tx.AgentNewSession()
 			sc := a.shortcutDisplayFor("session.new")
-			if usesTouchControls(c) {
+			if kit.UsesTouchControls(c) {
 				sc = ""
 			}
 			if sc != "" {
@@ -504,7 +505,7 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 				Label(tx.SidebarNewChat()).Tooltip(newTip)
 			newTone := a.sidebarHeaderIconButtonTone(t, p, surf, newBtn, spec, false)
 			newBtn.Children(func() {
-				agentSquarePenIcon.standardView(c, newTone)
+				agentSquarePenIcon.StandardView(c, newTone)
 			})
 			newBtn.OnClick(func() {
 				a.compactNavA.compactSidebarOpen = false
@@ -515,11 +516,11 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 	})
 }
 
-func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages) {
+func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, tx locales.Messages) {
 	phoneRoot := a.usesPhoneSessionRoot()
 	spec := sidebarHeaderLayoutSpec{
-		searchH:       workspaceControlSize(c, agentSidebarHeaderHeight),
-		btnSize:       workspaceControlSize(c, 28),
+		searchH:       kit.WorkspaceControlSize(c, agentSidebarHeaderHeight),
+		btnSize:       kit.WorkspaceControlSize(c, 28),
 		fieldRadius:   6,
 		headerPadH:    2,
 		headerGap:     4,
@@ -556,7 +557,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	})
 }
 
-func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, projects []agentproto.Project) {
+func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, sideTones agentSidebarTones, m kit.UIMetrics, tx locales.Messages, projects []agentproto.Project) {
 	var scope []string
 	switch count := len(a.agent.sidebarSearch.machineFilterIDs); {
 	case count == 1:
@@ -577,7 +578,7 @@ func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones
 	text := strings.Join(scope, " · ")
 	label := tx.SidebarClearFilterScope(text)
 	chip := ui.ButtonBase(c.Key("sidebar-clear-scope")).
-		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(workspaceControlSize(c, 22)).
+		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(kit.WorkspaceControlSize(c, 22)).
 		Padding(0, 4, 0, 6).Gap(2).Radius(6).AlignItems(ui.Center).KeepFocus().
 		Label(label).Tooltip(label).Background(p.Text.Alpha(0.07))
 	switch {
@@ -589,7 +590,7 @@ func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones
 	chip.Children(func() {
 		ui.Text(c, text).FontSize(max(11, m.FontSize-2)).FontWeight(500).
 			TextColor(sideTones.Section).SingleLine().Ellipsis("…").MinWidth(0)
-		closeIcon.standardView(c, sideTones.Section).Shrink(0)
+		kit.CloseIcon.StandardView(c, sideTones.Section).Shrink(0)
 	})
 	chip.OnClick(a.agentClearSidebarFilters)
 }

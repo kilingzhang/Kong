@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
+	"kong/internal/ui/kit"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
@@ -98,7 +99,7 @@ func metalHUDLayoutFromSegment(index int) string {
 // metalHUDActiveInProcess reports whether an externally injected system
 // libMTLHud is present in this process and needs to stay suppressed.
 func (a *app) metalHUDActiveInProcess() bool {
-	return platformDesktop && metalHUDLoadedHook()
+	return kit.PlatformDesktop && metalHUDLoadedHook()
 }
 
 func (a *app) metalHUDMainWindowWanted() bool {
@@ -194,7 +195,7 @@ func (a *app) syncMetalHUDWindow(w *mygo.Window, _ bool) {
 }
 
 func metalHUDToolbarBottom() float64 {
-	return float64(defaultTitleBarHeight + uiMetrics(false).PaneHeaderHeight)
+	return float64(defaultTitleBarHeight + kit.Metrics(false).PaneHeaderHeight)
 }
 
 // metalHUDTopOffset positions the Metal performance HUD below the window
@@ -214,7 +215,7 @@ func metalHUDTopOffset(titleBarH, paneHeaderH float32, hasTopTabBar bool) float3
 }
 
 func (a *app) syncMetalHUDWindows() {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		return
 	}
 	a.resolveMetalHUDMainState()

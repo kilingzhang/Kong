@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -141,8 +142,8 @@ func agentTimelineLoaderSize(traceFont float32) float32 {
 	return max(float32(15.5), float32(math.Round(float64(traceFont*1.12)*2)/2))
 }
 
-func renderAgentTimelineLoader(c *ui.Context, sessionID string, traceFont float32, dark bool, p uiPalette, disableMotion bool) ui.Element {
-	return renderSessionLoadingSprite(c, sessionID, agentTimelineLoaderSize(traceFont), dark, p, disableMotion).
+func renderAgentTimelineLoader(c *ui.Context, sessionID string, traceFont float32, dark bool, p kit.Palette, disableMotion bool) ui.Element {
+	return kit.RenderSessionLoadingSprite(c, sessionID, agentTimelineLoaderSize(traceFont), dark, p, disableMotion).
 		Margin(0, 3, 0, 0)
 }
 
@@ -234,7 +235,7 @@ func (a *app) renderRunningTurnTrace(
 		sv.disclosures.traceWasRunning[traceKey] = true
 		liveCol := agentTraceLabelColor(t.Dark, p, false)
 		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-			MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+			MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 			renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
 			renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
 				agentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
@@ -288,7 +289,7 @@ func (a *app) renderRunningTurnTrace(
 		if showPostWork {
 			workCol := agentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
 				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
 					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
@@ -362,7 +363,7 @@ func (a *app) renderWorkedForDisclosure(
 		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 			accessLabel := firstNonEmptyString(agentTraceSummaryLabel(tx, seg.traceItems), label)
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
-				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).
+				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
 					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 					MinWidth(0).Shrink(1).Label(accessLabel)
 				trackAgentDisclosureAnchor(pv, "worked:"+traceKey, row)

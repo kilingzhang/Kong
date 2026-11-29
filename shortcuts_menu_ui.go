@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"runtime"
 	"slices"
@@ -78,7 +79,7 @@ func (a *app) registerShortcuts(c *ui.Context) {
 func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 	_, p, _ := a.applyTheme(c)
 	tx := a.tx(c)
-	btn := settingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), settingsIcon).
+	btn := kit.SettingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), kit.SettingsIcon).
 		Tooltip(tx.ShortcutsConfigButton())
 	resetIc := agentResetIcon
 	items := []phoneActionSheetItem{
@@ -99,7 +100,7 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 			},
 		},
 	}
-	if isPhoneWorkspace(c) && a.useTouchUI(c) {
+	if kit.IsPhoneWorkspace(c) && a.useTouchUI(c) {
 		a.attachAdaptiveMenuButton(c, p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
 		return
 	}
@@ -108,16 +109,16 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 	})
 }
 
-func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) shortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	t := c.Theme()
-	_, _, _, searchBg, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, searchBg, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	locale := a.effectiveLocale(c)
 	tx := locales.In(locale)
 	s := &a.subsystems.shortcuts
 	ui.Column(c.Key("shortcut-settings")).Gap(0).Children(func() {
 		ui.Row(c).FillWidth().Height(32).Radius(8).Padding(0, 10).Gap(7).AlignItems(ui.Center).
 			Background(searchBg).Border(1, t.Text.Alpha(.11)).Children(func() {
-			searchIcon.standardView(c, p.Muted)
+			kit.SearchIcon.StandardView(c, p.Muted)
 			ui.TextInput(c.Key("shortcut-filter"), &s.query).Label(tx.ShortcutsFilterLabel()).
 				Placeholder(tx.ShortcutsFilterPlaceholder()).FontSize(12.5).Grow(1).MinWidth(0).
 				Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).OnChange(a.cancelShortcutRecording)
@@ -126,7 +127,7 @@ func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				if clr.Hovered() {
 					clr.Background(t.Text.Alpha(.10))
 				}
-				clr.Children(func() { closeIcon.standardView(c, p.Muted) })
+				clr.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 				clr.OnClick(func() {
 					s.query = ""
 					a.cancelShortcutRecording()
@@ -176,9 +177,9 @@ func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, action shortcutAction) {
+func (a *app) shortcutRow(c *ui.Context, p kit.Palette, trackColor ui.Color, action shortcutAction) {
 	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
 	locale := a.effectiveLocale(c)
 	tx := locales.In(locale)
 	actionTitle := shortcutActionTitle(locale, action)
@@ -186,14 +187,14 @@ func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, actio
 	services := c.Services()
 	key := a.prefs.Shortcuts.key(action.ID)
 	ui.Column(c.Key(action.ID)).Children(func() {
-		ui.Row(c).MinHeight(uiMetrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(6, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 			title := ui.Text(c, actionTitle).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(0)
 			if !shortcutSupported(action.ID) {
 				title.Tooltip(shortcutUnavailableReason(tx, action.ID))
 			}
 			if action.RequiredArguments {
 				ui.Box(c).Size(24, 24).Center().Tooltip(tx.ShortcutsArgsUnavailable()).Children(func() {
-					infoIcon.standardView(c, p.Muted)
+					kit.InfoIcon.StandardView(c, p.Muted)
 				})
 				return
 			}
@@ -230,7 +231,7 @@ func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, actio
 				if text == "" {
 					text = tx.ShortcutsRecordButton()
 					label = tx.ShortcutsRecordLabel(actionTitle)
-					btnBg = settingsButtonFill(t, segmentColor, false, false)
+					btnBg = kit.SettingsButtonFill(t, segmentColor, false, false)
 					btnBorder = t.Text.Alpha(.12)
 					btnFg = p.Muted
 				}

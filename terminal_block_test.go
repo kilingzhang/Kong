@@ -23,6 +23,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 // startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
@@ -652,7 +653,7 @@ func TestTerminalRenderSnapshotsAcrossModesAndMotion(t *testing.T) {
 	}{
 		{name: "term-dark-glass-en", scheme: 2, material: 0, glass: true, motion: 0, lang: "en"},
 		{name: "term-dark-glass-float", scheme: 2, material: 0, glass: true, motion: 0, lang: "en", floating: true},
-		{name: "term-light-classic-off-zh", scheme: 1, material: 1, glass: false, motion: int(motionOff), lang: "zh-Hans"},
+		{name: "term-light-classic-off-zh", scheme: 1, material: 1, glass: false, motion: int(kit.MotionOff), lang: "zh-Hans"},
 	}
 
 	for _, cfg := range variants {
@@ -867,8 +868,8 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	waitTerminalContains(t, tt, a.term.views[termAFloatID], "SESS_A_FLOAT")
 
 	// Verify switching with Animation Style: Off works smoothly too.
-	a.motion = int(motionOff)
-	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	if err := tt.Click("创造模式"); err != nil {
 		t.Fatalf("click 创造模式 with motionOff: %v", err)
 	}

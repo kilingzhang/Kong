@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"log"
 )
 
@@ -14,10 +15,10 @@ func (a *app) renderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.El
 	if f.ToolbarBehavior == "Hidden" {
 		shown = false
 	}
-	if f.ToolbarBehavior == "Show on hover" && !effectiveNoHover(c) && !shell.Hovered() {
+	if f.ToolbarBehavior == "Show on hover" && !kit.EffectiveNoHover(c) && !shell.Hovered() {
 		shown = false
 	}
-	progress := sidebarProgress(shell, boolToFloat(shown), motionMode(a.motion), c.Preferences().ReduceMotion)
+	progress := kit.SidebarProgress(shell, kit.BoolToFloat(shown), kit.MotionMode(a.motion), c.Preferences().ReduceMotion)
 	_, safeRight, _, safeLeft := c.SafeArea()
 	contentW := max(float32(0), windowW-safeLeft-safeRight)
 	sidebarW := a.effectiveSidebarWidth(contentW)
@@ -89,7 +90,7 @@ func (a *app) renderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.El
 	}
 }
 
-func (a *app) renderContentSlot(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, topH, leftShown float32) {
+func (a *app) renderContentSlot(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topH, leftShown float32) {
 	slot := ui.Box(c.Key("content-slot")).Grow(1).MinHeight(0).MinWidth(0)
 	slot.HandleInput(func(ev ui.InputEvent) bool {
 		return a.handleContentHistoryGestureWithContext(c, ev)
@@ -100,7 +101,7 @@ func (a *app) renderContentSlot(c *ui.Context, t *ui.Theme, p uiPalette, m UIMet
 	})
 }
 
-func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barHeight float32) {
+func (a *app) sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	m.FontSize = float32(a.prefs.Interface.SidebarText)
 	wl := a.ensureLayout()
 	phoneRoot := a.usesPhoneSessionRoot()
@@ -144,13 +145,13 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 				}
 				return 6
 			}()).AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
-			applyTouchPressScale(c, brand, 0.96, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, brand, 0.96, a.agentMotionDisabled(c))
 			brand.Children(func() {
 				if phoneRoot {
-					renderPixelKongMark(c, 18, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					kit.RenderPixelKongMark(c, 18, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
 					ui.Text(c, "Kong").FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 				} else {
-					renderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					kit.RenderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
 					ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
 				}
 			})
@@ -171,7 +172,7 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight-size)/2).Right(10).
 					Size(size, size).Radius(12).Center().Shrink(0).
 					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
-				applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
+				kit.ApplyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
 				pillBg := p.Accent.Alpha(0.14)
 				iconCol := p.Accent
 				if newBtn.Pressed() {
@@ -179,7 +180,7 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 				}
 				newBtn.Children(func() {
 					ui.Box(c).Size(36, 36).Radius(11).Center().Background(pillBg).Children(func() {
-						agentSquarePenIcon.standardView(c, iconCol)
+						agentSquarePenIcon.StandardView(c, iconCol)
 					})
 				})
 				newBtn.OnClick(func() {
@@ -202,12 +203,12 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 						if newBtn.Pressed() {
 							newBtn.Background(p.Pressed)
 							col = p.Text
-						} else if touchHover(c, newBtn) {
+						} else if kit.TouchHover(c, newBtn) {
 							newBtn.Background(p.Hover)
 							col = p.Text
 						}
-						applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
-						newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
+						kit.ApplyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
+						newBtn.Children(func() { agentSquarePenIcon.StandardView(c, col) })
 						newBtn.OnClick(func() {
 							a.touchHapticSelection(c)
 							a.compactNavA.compactSidebarOpen = false
@@ -229,12 +230,12 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 				if newBtn.Pressed() {
 					newBtn.Background(p.Pressed)
 					col = p.Text
-				} else if touchHover(c, newBtn) {
+				} else if kit.TouchHover(c, newBtn) {
 					newBtn.Background(p.Hover)
 					col = p.Text
 				}
-				applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
-				newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
+				kit.ApplyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
+				newBtn.Children(func() { agentSquarePenIcon.StandardView(c, col) })
 				newBtn.OnClick(func() {
 					a.touchHapticSelection(c)
 					a.triggerShortcutNewSession()
@@ -262,7 +263,7 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 	})
 }
 
-func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, w *WorkspaceWindow, label string, icon iconRef) {
+func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, w *WorkspaceWindow, label string, icon kit.IconRef) {
 	tx := a.tx(c)
 	wl := a.ensureLayout()
 	active := wl.ActiveWindowID == w.ID
@@ -290,7 +291,7 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 			Label(label).Role(ui.RoleTab).AccessSelected(active).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
 			// Every row reserves the same hairline, so the label does not shift
 			// when the active row gains its rim.
-			Border(selectionRimWidth(t.Dark), ui.Color{})
+			Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
 		if inSidebar {
 			b.Grow(1).MinWidth(0)
 		}
@@ -299,7 +300,7 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 			// toward the top and bottom edges, a rim that is bright at those
 			// edges and dark along the sides, and semibold text.
 			if glass {
-				b.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
+				b.LinearGradient(kit.SelectionCapsule(t.Dark)).BorderLinearGradient(kit.SelectionRim(t.Dark))
 			} else {
 				_, _, _, selectedSurface := a.mainSurfaces(t, p)
 				b.Background(selectedSurface)
@@ -322,9 +323,9 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 				if a.prefs.Interface.TabColor != "Never" && (a.prefs.Interface.TabColor == "Always" || active && c.WindowActive()) {
 					color = p.Accent
 				}
-				tabBadge(c, a.resolvedShellDark(t.Dark), icon, color)
+				kit.TabBadge(c, a.resolvedShellDark(t.Dark), icon, color)
 			}
-			textColor := tabLabelColor(t.Dark, p)
+			textColor := kit.TabLabelColor(t.Dark, p)
 			if active {
 				textColor = p.Text
 			}
@@ -333,7 +334,7 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 				// of an unselected row.
 				textColor = p.Text
 				if !active {
-					textColor = textColor.Alpha(chromeMuted(t.Dark))
+					textColor = textColor.Alpha(kit.ChromeMuted(t.Dark))
 				}
 			}
 			text := ui.Text(c, label).FontSize(m.FontSize).SingleLine().Ellipsis("…").TextColor(textColor)
@@ -362,12 +363,12 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 			}
 			closeTone := p.Muted
 			if glass {
-				closeTone = p.Text.Alpha(chromeMuted(t.Dark))
+				closeTone = p.Text.Alpha(kit.ChromeMuted(t.Dark))
 			}
 			if cb.Hovered() || cb.Pressed() {
 				closeTone = p.Text
 			}
-			cb.Children(func() { tabCloseIcon.standardView(c, closeTone) })
+			cb.Children(func() { kit.TabCloseIcon.StandardView(c, closeTone) })
 			cb.OnClick(func() {
 				wl.closeWindow(w.ID)
 				a.syncAgentAttachments()
@@ -376,7 +377,7 @@ func (a *app) windowTabRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
 	})
 }
 
-func (a *app) toggle(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, sidebarWidth float32, bar ui.TitleBar) {
+func (a *app) toggle(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, sidebarWidth float32, bar ui.TitleBar) {
 	tx := a.tx(c)
 	safeTop, _, _, safeLeft := c.SafeArea()
 	label := tx.HideSidebar()
@@ -412,12 +413,12 @@ func (a *app) toggle(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, si
 	}
 	iconColor := p.Muted
 	if a.material == 0 {
-		iconColor = p.Text.Alpha(chromeMuted(t.Dark))
+		iconColor = p.Text.Alpha(kit.ChromeMuted(t.Dark))
 	}
 	if b.Hovered() || b.Pressed() {
 		iconColor = p.Text
 	}
-	b.Children(func() { sidebarIcon.standardView(c, iconColor) })
+	b.Children(func() { kit.SidebarIcon.StandardView(c, iconColor) })
 	b.OnClick(func() { a.toggleSidebar() })
 }
 
@@ -471,7 +472,7 @@ func (a *app) resizeSidebar(c *ui.Context, h float32) {
 func (a *app) effectiveSidebarWidth(winW float32) float32 {
 	pref := a.sidebarWidth
 	if pref <= 0 {
-		pref = uiMetrics(a.density == 1).SidebarWidth
+		pref = kit.Metrics(a.density == 1).SidebarWidth
 	}
 	if winW <= 0 {
 		return pref
@@ -484,7 +485,7 @@ func (a *app) effectiveSidebarWidth(winW float32) float32 {
 // ladder, where a card sits a quiet step below the pane in both schemes. Over
 // the material the card is a translucent wash, so the pane keeps its
 // transmission under it.
-func (a *app) group(c *ui.Context, t *ui.Theme, p uiPalette, children func()) {
+func (a *app) group(c *ui.Context, t *ui.Theme, p kit.Palette, children func()) {
 	var card ui.Color
 	if a.material == 0 && a.prefs.Interface.GlassPanes {
 		if t.Dark {
@@ -493,19 +494,12 @@ func (a *app) group(c *ui.Context, t *ui.Theme, p uiPalette, children func()) {
 			card = ui.RGBA(0, 0, 0, .022)
 		}
 	} else {
-		_, _, card, _, _, _, _, _ = appSettingsSurfaces(t.Dark, p)
+		_, _, card, _, _, _, _, _ = kit.AppSettingsSurfaces(t.Dark, p)
 	}
 	ui.Column(c).Radius(12).Background(card).Clip().Children(children)
 }
 
-func divider(c *ui.Context, p uiPalette) { ui.Box(c).Height(1).Margin(0, 10).Background(p.Border) }
-
-func boolToFloat(v bool) float32 {
-	if v {
-		return 1
-	}
-	return 0
-}
+func divider(c *ui.Context, p kit.Palette) { ui.Box(c).Height(1).Margin(0, 10).Background(p.Border) }
 
 func (a *app) syncMainWindowMaterial() {
 	if a.win == nil || a.win.IsDestroyed() {

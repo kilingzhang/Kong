@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	a, _, proj, sess, _, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.compactNavA.phoneOnSessionList = true
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}

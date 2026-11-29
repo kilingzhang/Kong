@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -212,14 +213,14 @@ func (a *app) submitCloudImport() {
 	}()
 }
 
-func (a *app) cloudImportDialog(c *ui.Context, p uiPalette) {
+func (a *app) cloudImportDialog(c *ui.Context, p kit.Palette) {
 	st := &a.subsystems.remoteHostsUI
 	if !st.pinCloud.cloudImportOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	closeDialog := func() {
 		st.pinCloud.cloudImportOpen = false
 		st.pinCloud.cloudImportErr = ""
@@ -253,7 +254,7 @@ func (a *app) cloudImportDialog(c *ui.Context, p uiPalette) {
 			for _, transport := range st.pinCloud.cloudImportChoices {
 				selected := st.pinCloud.cloudImportSelections[transport]
 				settingsRow(c, p, transportBadgeText(tx, transport), "", func() {
-					settingsSwitchKeyed(c.Key("cloud-import-"+transport), &selected).
+					kit.SettingsSwitchKeyed(c.Key("cloud-import-"+transport), &selected).
 						Label(transportBadgeText(tx, transport)).
 						OnChange(func() {
 							st.pinCloud.cloudImportSelections[transport] = selected
@@ -268,12 +269,12 @@ func (a *app) cloudImportDialog(c *ui.Context, p uiPalette) {
 				})
 			}
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				settingsButton(c, "cloud-import-cancel", p, tx.ServerCancel()).OnClick(closeDialog)
+				kit.SettingsButton(c, "cloud-import-cancel", p, tx.ServerCancel()).OnClick(closeDialog)
 				actionLabel := tx.DiscoverImportAction()
 				if st.pinCloud.cloudImportTarget.RecordID != "" {
 					actionLabel = tx.DiscoverEditMethodsAction()
 				}
-				settingsPrimaryButton(c, "cloud-import-submit", p, actionLabel).
+				kit.SettingsPrimaryButton(c, "cloud-import-submit", p, actionLabel).
 					Disabled(st.pinCloud.cloudImportSaving).
 					OnClick(a.submitCloudImport)
 			})
@@ -305,14 +306,14 @@ func (a *app) moveHostEndpoint(rec kongproto.HostRecord, idx, delta int) {
 	}()
 }
 
-func (a *app) pinPairingDialog(c *ui.Context, p uiPalette) {
+func (a *app) pinPairingDialog(c *ui.Context, p kit.Palette) {
 	st := &a.subsystems.remoteHostsUI
 	if !st.pinCloud.pinModalOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	closePIN := func() {
 		st.pinCloud.pinModalOpen = false
 		st.pinCloud.pinModalErr = ""
@@ -345,7 +346,7 @@ func (a *app) pinPairingDialog(c *ui.Context, p uiPalette) {
 				ui.Text(c, tx.PinModalTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.PinModalPrompt(hostLabel)).FontSize(12).TextColor(p.Muted)
 			})
-			settingsTextField(c, "pin-pairing-input", &st.pinCloud.pinModalInput, tx.PinModalTitle(), tx.PinModalPlaceholder(), 0).
+			kit.SettingsTextField(c, "pin-pairing-input", &st.pinCloud.pinModalInput, tx.PinModalTitle(), tx.PinModalPlaceholder(), 0).
 				FillWidth().AutoFocus().FontSize(20).FontWeight(600).Font(a.monoFontFamily()).
 				OnSubmit(a.submitPINPairing)
 			if st.pinCloud.pinModalErr != "" {
@@ -357,8 +358,8 @@ func (a *app) pinPairingDialog(c *ui.Context, p uiPalette) {
 			cleanLen := len(strings.TrimSpace(strings.ReplaceAll(st.pinCloud.pinModalInput, " ", "")))
 			pinBtnH := a.touchControlSize(c, 30)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				settingsButton(c, "pin-modal-cancel", p, tx.ServerCancel()).Height(pinBtnH).OnClick(closePIN)
-				settingsPrimaryButton(c, "pin-modal-submit", p, tx.PinModalSubmit()).
+				kit.SettingsButton(c, "pin-modal-cancel", p, tx.ServerCancel()).Height(pinBtnH).OnClick(closePIN)
+				kit.SettingsPrimaryButton(c, "pin-modal-submit", p, tx.PinModalSubmit()).
 					Height(pinBtnH).
 					Disabled(st.pinCloud.pinModalSaving || cleanLen != 6).
 					OnClick(a.submitPINPairing)
@@ -372,13 +373,13 @@ func (a *app) hasVisibleDiscoveredHostsSection() bool {
 	return len(st.disc.discovered) > 0 || st.disc.discoverLoading || st.disc.discoverErr != "" || st.disc.discoverTimedOut
 }
 
-func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) discoveredHostsSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	if !a.hasVisibleDiscoveredHostsSection() {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &a.subsystems.remoteHostsUI
 
 	settingsHeadingRow(c, p, tx.DiscoverHeading(), func() {
@@ -387,8 +388,8 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 		if st.disc.discoverLoading {
 			scanLabel = tx.DiscoverScanning()
 		}
-		settingsButton(c, "discover-scan-btn", p, scanLabel).
-			MinHeight(workspaceControlSize(c, 28)).
+		kit.SettingsButton(c, "discover-scan-btn", p, scanLabel).
+			MinHeight(kit.WorkspaceControlSize(c, 28)).
 			Disabled(st.disc.discoverLoading || a.remoteHostStore() == nil).
 			OnClick(a.discoverRemoteHostsAsync)
 	}, false)
@@ -439,16 +440,16 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 						}
 					})
 					if item.RequiresPairing {
-						settingsPrimaryButton(c, "discover-pair-"+keySuffix, p, tx.DiscoverPairWithPIN()).
-							MinHeight(workspaceControlSize(c, 28)).
+						kit.SettingsPrimaryButton(c, "discover-pair-"+keySuffix, p, tx.DiscoverPairWithPIN()).
+							MinHeight(kit.WorkspaceControlSize(c, 28)).
 							OnClick(func() { a.openPINPairModal(item) })
 					} else if item.Source == "icloud" {
-						settingsPrimaryButton(c, "discover-import-"+keySuffix, p, tx.DiscoverImportAction()).
-							MinHeight(workspaceControlSize(c, 28)).
+						kit.SettingsPrimaryButton(c, "discover-import-"+keySuffix, p, tx.DiscoverImportAction()).
+							MinHeight(kit.WorkspaceControlSize(c, 28)).
 							OnClick(func() { a.openCloudImportDialog(item) })
 					} else {
-						settingsPrimaryButton(c, "discover-connect-"+keySuffix, p, tx.DiscoverConnectDirect()).
-							MinHeight(workspaceControlSize(c, 28)).
+						kit.SettingsPrimaryButton(c, "discover-connect-"+keySuffix, p, tx.DiscoverConnectDirect()).
+							MinHeight(kit.WorkspaceControlSize(c, 28)).
 							OnClick(func() { a.connectDiscoveredTailscaleHost(item) })
 					}
 				})
@@ -469,10 +470,10 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 	})
 }
 
-func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) remoteHostsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &a.subsystems.remoteHostsUI
 
 	hosts := a.remoteHostsSnapshot()

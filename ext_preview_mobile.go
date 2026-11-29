@@ -1,6 +1,9 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
+)
 
 func (a *app) closeMobileExtensionPreview() {
 	if tab := a.subsystems.extUI.mobilePreview; tab != nil {
@@ -10,7 +13,7 @@ func (a *app) closeMobileExtensionPreview() {
 	}
 }
 
-func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p uiPalette, vp ViewportProfile) {
+func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p kit.Palette, vp kit.ViewportProfile) {
 	tab := a.subsystems.extUI.mobilePreview
 	tx := a.tx(c)
 	// Render inside ui.Overlay so the WebView goes truly edge-to-edge on phones
@@ -34,18 +37,18 @@ func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p uiPalet
 				Background(pillBg).Border(0.75, p.Border).AlignItems(ui.Center).
 				Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, 0.14)).Children(func() {
 				back := ui.ButtonBase(c.Key("mobile-extension-preview-back")).Size(40, 38).Shrink(0).Center().Label(tx.NavBack())
-				if touchHover(c, back) {
+				if kit.TouchHover(c, back) {
 					back.Background(p.Hover)
 				}
-				back.Children(func() { backIcon.standardView(c, p.Text) })
+				back.Children(func() { kit.BackIcon.StandardView(c, p.Text) })
 				back.OnClick(a.closeMobileExtensionPreview)
 				ui.Box(c).Size(0.5, 18).Shrink(0).Background(p.Border)
 				reload := ui.ButtonBase(c.Key("mobile-extension-preview-refresh")).Size(38, 38).Shrink(0).Center().
 					Label(tx.RpBrowserReload()).Disabled(tab.BrowserRefreshing)
-				if touchHover(c, reload) {
+				if kit.TouchHover(c, reload) {
 					reload.Background(p.Hover)
 				}
-				reload.Children(func() { refreshIcon.actionView(c, p.Muted) })
+				reload.Children(func() { kit.RefreshIcon.ActionView(c, p.Muted) })
 				reload.OnClick(func() { a.reloadRightPanelBrowser(tab) })
 			})
 		})

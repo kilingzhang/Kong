@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"slices"
 	"strings"
 	"time"
@@ -543,7 +544,7 @@ func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBloc
 	if rp == nil || len(rp.surfaces) == 0 {
 		return false
 	}
-	splitPct := float32(goldenSplitPct)
+	splitPct := float32(kit.GoldenSplitPct)
 	removedFromLayer := false
 	for i := len(win.Layers) - 1; i >= 0; i-- {
 		layer := win.Layers[i]
@@ -684,7 +685,7 @@ func (a *app) restoreHiddenRightPanel(win *WorkspaceWindow, anchorBlk *UIBlock) 
 	wl := a.ensureLayout()
 	pct := hidden.SplitPct
 	if pct < 15 || pct > 85 {
-		pct = goldenSplitPct
+		pct = kit.GoldenSplitPct
 	}
 	placed := false
 	for _, layer := range win.Layers {
@@ -870,7 +871,7 @@ func (a *app) ensureWorkspaceRightPanelOpen(blockID string) string {
 
 	// Place right panel at the right of the window's chat split.
 	wl.ActiveWindowID = win.ID
-	newID := wl.splitBlockSideWithPercent(anchorBlk.ID, "right", blockKindRightPanel, goldenSplitPct)
+	newID := wl.splitBlockSideWithPercent(anchorBlk.ID, "right", blockKindRightPanel, kit.GoldenSplitPct)
 	if newID == "" {
 		return ""
 	}

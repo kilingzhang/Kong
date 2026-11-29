@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +15,7 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Auto-Advance", h.repoDir)
 	if err != nil {

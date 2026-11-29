@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorktreeControlsArgs, boundSess agentproto.Session) {
@@ -28,7 +29,7 @@ func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorkt
 		lockedBtn.Background(p.Hover)
 	}
 	lockedBtn.Children(func() {
-		agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+		agentBranchIcon.StandardView(c, p.Accent).Shrink(0)
 		if !iconOnlyBranch {
 			ui.Text(c, pillLabel).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
 		}
@@ -67,7 +68,7 @@ func (a *app) renderComposerLockedBranchChip(c *ui.Context, args composerWorktre
 		btn.Shrink(1)
 	}
 	btn.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-		agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+		agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		if !args.iconOnlyBranch {
 			ui.Text(c, currentBranch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 		}
@@ -93,7 +94,7 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 			row.Children(func() {
 				ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
 				if selected {
-					checkIcon.standardView(c, p.Accent).Shrink(0)
+					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
 			})
 			row.OnClick(onPick)
@@ -182,10 +183,10 @@ func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Elemen
 				row.Background(surf.RowHover)
 			}
 			row.Children(func() {
-				agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+				agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
 				if sel {
-					checkIcon.standardView(c, p.Accent).Shrink(0)
+					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
 			})
 			row.OnClick(func() {

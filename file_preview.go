@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/previewfs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -702,14 +703,14 @@ func (a *app) openFilePreviewFromBlock(sourceBlockID, projectRoot string, target
 			// the preview between the chat and the Explorer when there is
 			// a chat, so neither of them becomes a sliver.
 			if ownerChat := a.owningChatBlockInWindow(win, sourceBlk); ownerChat != nil && slices.Contains(tiledIDs, ownerChat.ID) {
-				newID = wl.splitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, goldenSplitPct)
+				newID = wl.splitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 			} else if chat := a.primaryChatBlockInWindow(win); chat != nil && slices.Contains(tiledIDs, chat.ID) {
-				newID = wl.splitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, goldenSplitPct)
+				newID = wl.splitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 			} else {
 				newID = wl.splitBlockSideWithPercent(anchorID, "left", blockKindFilePreview, 28)
 			}
 		} else {
-			newID = wl.splitBlockWithPercent(anchorID, "horizontal", blockKindFilePreview, goldenSplitPct)
+			newID = wl.splitBlockWithPercent(anchorID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 		}
 		if newID == "" {
 			return

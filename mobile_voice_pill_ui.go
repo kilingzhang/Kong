@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -152,7 +153,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 		}
 		enter := row.AnimateTo("voice-bar-enter", 1, ui.Animation{
 			Duration: voiceToolbarFlipDuration,
-			Ease:     pixelEaseOut,
+			Ease:     kit.PixelEaseOut,
 		})
 		if enter < 0.999 {
 			row.Opacity(enter).Scale(1, 0.72+0.28*enter)
@@ -165,7 +166,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 		cancelBtn := ui.ButtonBase(c.Key("voice-dictate-cancel-"+blk.ID)).
 			Size(btnSize, btnSize).Radius(btnSize / 2).Center().Shrink(0).
 			Label(tx.AgentVoiceCancelDictation()).Tooltip(tx.AgentVoiceCancelDictation())
-		applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
 		cancelBtn.Children(func() {
 			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz/2).Center().
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
@@ -175,7 +176,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 				circle.Background(surf.RowHover)
 			}
 			circle.Children(func() {
-				closeIcon.standardView(c, tones.Secondary)
+				kit.CloseIcon.StandardView(c, tones.Secondary)
 			})
 		})
 		cancelBtn.OnClick(func() {
@@ -227,7 +228,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 			Label(tx.AgentVoiceConfirmDictation()).Tooltip(tx.AgentVoiceConfirmDictation()).
 			Disabled(busy)
 		if !busy {
-			applyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
 		}
 		confirmBtn.Children(func() {
 			circleBg := p.Accent
@@ -244,7 +245,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 				if busy {
 					renderVoiceBusySpinner(c, 15, p.AccentOnSolid, disableMotion)
 				} else {
-					checkIcon.standardView(c, p.AccentOnSolid)
+					kit.CheckIcon.StandardView(c, p.AccentOnSolid)
 				}
 			})
 		})
@@ -322,7 +323,7 @@ func (a *app) navigateToVoiceBlock(voiceBlockID string) {
 // Zero overhead and zero timers when idle.
 type mobileVoicePillRenderSpec struct {
 	t              *ui.Theme
-	p              uiPalette
+	p              kit.Palette
 	tones          agentTones
 	tx             locales.Messages
 	voiceBlockID   string
@@ -342,7 +343,7 @@ func (a *app) renderMobileVoicePillCollapsed(c *ui.Context, spec mobileVoicePill
 		AlignItems(ui.Center).Center().
 		Opacity(max(0, 1-morphProg/0.45)).
 		Label(tx.MobileVoiceExpandPill()).Tooltip(tx.MobileVoiceExpandPill())
-	applyTouchPressScale(c, expandBtn, 0.94, spec.disableMotion)
+	kit.ApplyTouchPressScale(c, expandBtn, 0.94, spec.disableMotion)
 	expandBtn.Children(func() {
 		switch {
 		case isError:
@@ -380,7 +381,7 @@ func (a *app) renderMobileVoicePillErrorRow(c *ui.Context, spec mobileVoicePillR
 		retryBtn := ui.ButtonBase(c.Key("mobile-global-voice-retry")).
 			Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
 			Background(p.Accent).Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
-		applyTouchPressScale(c, retryBtn, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, retryBtn, 0.92, disableMotion)
 		retryBtn.Children(func() {
 			ui.Text(c, tx.AgentRetryAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
@@ -393,7 +394,7 @@ func (a *app) renderMobileVoicePillErrorRow(c *ui.Context, spec mobileVoicePillR
 		setBtn := ui.ButtonBase(c.Key("mobile-global-voice-settings")).
 			Height(30).Padding(0, 10).Radius(15).Center().Shrink(0).
 			Background(p.Accent).Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
-		applyTouchPressScale(c, setBtn, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, setBtn, 0.92, disableMotion)
 		setBtn.Children(func() {
 			ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		})
@@ -431,8 +432,8 @@ func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillR
 			Size(38, 38).Radius(19).Center().Shrink(0).
 			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
 			Label(cancelLabel).Tooltip(cancelLabel)
-		applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
-		cancelBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+		kit.ApplyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
+		cancelBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 		cancelBtn.OnClick(func() {
 			a.touchHapticLight(c)
 			switch {
@@ -454,7 +455,7 @@ func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillR
 			Height(40).Padding(0, 4).Radius(8).Grow(1).MinWidth(0).
 			AlignItems(ui.Center).Justify(ui.Start).Gap(6).
 			Label(tx.MobileVoiceReturnToThread()).Tooltip(tx.MobileVoiceReturnToThread())
-		applyTouchPressScale(c, returnBtn, 0.96, disableMotion)
+		kit.ApplyTouchPressScale(c, returnBtn, 0.96, disableMotion)
 		returnBtn.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, threadTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
@@ -496,13 +497,13 @@ func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillR
 		if isBusy {
 			confirmBtn.Background(p.Accent.Alpha(0.88))
 		} else {
-			applyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, confirmBtn, 0.92, disableMotion)
 		}
 		confirmBtn.Children(func() {
 			if isBusy {
 				renderVoiceBusySpinner(c, 13, p.AccentOnSolid, disableMotion)
 			} else {
-				checkIcon.standardView(c, p.AccentOnSolid)
+				kit.CheckIcon.StandardView(c, p.AccentOnSolid)
 			}
 		})
 		confirmBtn.OnClick(func() {
@@ -520,7 +521,7 @@ func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillR
 }
 
 func (a *app) renderMobileFloatingVoicePill(
-	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, _ float32,
+	c *ui.Context, t *ui.Theme, p kit.Palette, _ kit.UIMetrics, _ float32,
 ) {
 	if a == nil || (!a.agentVoiceIsActive("") && !a.agentVoiceHasError("")) {
 		return
@@ -588,7 +589,7 @@ func (a *app) renderMobileFloatingVoicePill(
 	if !disableMotion && !c.Instant() {
 		morphProg = pill.AnimateTo("mobile-global-voice-morph", targetProg, ui.Animation{
 			Duration: voicePillMorphDuration,
-			Ease:     pixelEaseOut,
+			Ease:     kit.PixelEaseOut,
 		})
 	} else {
 		morphProg = pill.Jump("mobile-global-voice-morph", targetProg)

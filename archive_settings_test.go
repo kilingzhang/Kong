@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentproto.Project, agentproto.Project, agentproto.Session, agentproto.Session) {
@@ -35,8 +36,8 @@ func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentpr
 	}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.applyAgentIndex(h.svc.Index())
@@ -206,8 +207,8 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	a := newApp()
 	a.persistSettings = true
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	a.agent.providerStat.daemonLoaded = true
 

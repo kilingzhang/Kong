@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"slices"
@@ -62,7 +63,7 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 	btnH := float32(20)
 	btnR := float32(6)
 	fontSize := float32(10.5)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		btnH = 32
 		btnR = btnH / 2
 		fontSize = 11.5
@@ -75,10 +76,10 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 				Label(tx.AgentStopTaskConfirmAction()).Tooltip(hint)
 			if confirmBtn.Pressed() {
 				confirmBtn.Background(p.Danger.Alpha(0.36))
-			} else if touchHover(c, confirmBtn) {
+			} else if kit.TouchHover(c, confirmBtn) {
 				confirmBtn.Background(p.Danger.Alpha(0.28))
 			}
-			applyTouchPressScale(c, confirmBtn, 0.94, disableMotion)
+			kit.ApplyTouchPressScale(c, confirmBtn, 0.94, disableMotion)
 			confirmBtn.Children(func() {
 				ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
@@ -96,10 +97,10 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 				Center().Shrink(0).Background(p.Hover).Label(tx.ServerCancel())
 			if cancelBtn.Pressed() {
 				cancelBtn.Background(p.Selected)
-			} else if touchHover(c, cancelBtn) {
+			} else if kit.TouchHover(c, cancelBtn) {
 				cancelBtn.Background(p.Pressed)
 			}
-			applyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
+			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 			})
@@ -117,10 +118,10 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 		Center().Shrink(0).Background(p.DangerContainer).Label(tx.AgentStopTaskAction()).Tooltip(hint)
 	if stopBtn.Pressed() {
 		stopBtn.Background(p.Danger.Alpha(0.28))
-	} else if touchHover(c, stopBtn) {
+	} else if kit.TouchHover(c, stopBtn) {
 		stopBtn.Background(p.Danger.Alpha(0.20))
 	}
-	applyTouchPressScale(c, stopBtn, 0.94, disableMotion)
+	kit.ApplyTouchPressScale(c, stopBtn, 0.94, disableMotion)
 	stopBtn.Children(func() {
 		ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
 	})
@@ -134,7 +135,7 @@ func (a *app) renderAgentStopTaskButton(c *ui.Context, opts agentStopTaskButtonO
 
 type agentAssistantItemArgs struct {
 	t              *ui.Theme
-	p              uiPalette
+	p              kit.Palette
 	tones          agentTones
 	tx             locales.Messages
 	pv             *agentPaneView
@@ -215,7 +216,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			// composer (especially with the keyboard open or in landscape).
 			return
 		}
-		touchControls := usesTouchControls(c)
+		touchControls := kit.UsesTouchControls(c)
 		btnW, btnH := turnFooterActionSize(c)
 		footGap := float32(3)
 		actionGap := float32(1)
@@ -272,15 +273,15 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 						Label(forkLabel).Tooltip(forkLabel).Disabled(forkPending)
 					styleTurnGhostAction(c, forkBtn, p, false, disableMotion)
 					forkColor := tones.Secondary
-					if touchHover(c, forkBtn) || forkBtn.Pressed() {
+					if kit.TouchHover(c, forkBtn) || forkBtn.Pressed() {
 						forkColor = p.Text
 					}
 					forkBtn.Children(func() {
 						if forkPending {
-							renderPixelOrbitSpinner(c, 12.5, t.Dark, p, disableMotion)
+							kit.RenderPixelOrbitSpinner(c, 12.5, t.Dark, p, disableMotion)
 							return
 						}
-						agentForkIcon.standardView(c, forkColor)
+						agentForkIcon.StandardView(c, forkColor)
 					})
 					if !forkPending {
 						turnID := item.TurnID
@@ -468,7 +469,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 
 // renderAgentBackgroundTasksBanner keeps finite background commands running
 // after a turn settled visible above the composer with a one-click stop action.
-func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentproto.Session) {
+func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
 	statusColors := sidebarSessionStatusColors(t.Dark)
 	stalled := sess.BackgroundTaskStalledSinceMs > 0
 	bgColor := p.InfoContainer.Alpha(0.72)
@@ -492,7 +493,7 @@ func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiP
 		if stalled {
 			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.pending).Shrink(0)
 		} else {
-			renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
 		}
 		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
 		if stalled {
@@ -506,7 +507,7 @@ func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiP
 	})
 }
 
-func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentproto.Session) {
+func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blkID string, sess agentproto.Session) {
 	if !c.WindowHidden() {
 		c.After(time.Minute)
 	}
@@ -528,8 +529,8 @@ func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p uiPalette
 	})
 }
 
-func (a *app) renderAgentBannerActionButton(c *ui.Context, p uiPalette, key, label string, textColor ui.Color, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
+func (a *app) renderAgentBannerActionButton(c *ui.Context, p kit.Palette, key, label string, textColor ui.Color, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
 		Label(label)
 	if btn.Hovered() {
 		btn.Background(p.Hover)
@@ -735,9 +736,9 @@ func (a *app) renderAgentComposerCitations(
 				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
 			link.Children(func() {
 				if match.session == nil {
-					ui.Image(c, citationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
+					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
 				} else {
-					engineBrandIcon(match.session.AgentType).drawView(c, iconSize, ink, 0, false).Shrink(0)
+					engineBrandIcon(match.session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
 				}
 				text := ui.Text(c, chip.text).FontSize(fontSize).FontWeight(500).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
@@ -762,7 +763,7 @@ func (a *app) renderAgentComposerCitations(
 				edit.Background(p.Accent.Alpha(0.12))
 			}
 			edit.Children(func() {
-				ui.Image(c, citationEditSVG).Size(iconSize-1, iconSize-1).TextColor(ink)
+				ui.Image(c, kit.CitationEditSVG).Size(iconSize-1, iconSize-1).TextColor(ink)
 			})
 			anchor := rect
 			anchor.X, anchor.Y = in.LocalToWindow(rect.X, rect.Y)

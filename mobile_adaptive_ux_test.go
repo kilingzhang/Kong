@@ -25,6 +25,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
+	"kong/internal/ui/kit"
 )
 
 func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Service, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
@@ -177,7 +178,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if a.viewport.WidthClass != viewportWidthMedium || !a.viewport.SlideOverInspector || a.viewport.SinglePane || a.viewport.IsShort() {
+	if a.viewport.WidthClass != kit.ViewportWidthMedium || !a.viewport.SlideOverInspector || a.viewport.SinglePane || a.viewport.IsShort() {
 		t.Fatalf("unexpected 820x1180 ViewportProfile: %+v", a.viewport)
 	}
 	if a.viewport.HWBottom != 20 || a.viewport.IMEHeight != 0 || a.viewport.KeyboardOpen {
@@ -193,7 +194,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	// Flip pointer to mouse (Magic Keyboard) and back to coarse touch on 820x1180.
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true})
 	tt.Frame()
-	if lastTouch || a.viewport.WidthClass != viewportWidthMedium {
+	if lastTouch || a.viewport.WidthClass != kit.ViewportWidthMedium {
 		t.Fatalf("expected useTouchUI=false on fine pointer flip, got touch=%v vp=%+v", lastTouch, a.viewport)
 	}
 	if pv.mdLayout.turnHeights["t1"] != 184 {
@@ -211,7 +212,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	tt.Frame()
 	tt.SetInsets(47, 0, 336, 0)
 	tt.Frame()
-	if a.viewport.WidthClass != viewportWidthCompact || !a.viewport.SinglePane || !a.viewport.KeyboardOpen || a.viewport.SafeBottom != 336 || a.viewport.IMEHeight != 302 || a.viewport.HWBottom != 34 {
+	if a.viewport.WidthClass != kit.ViewportWidthCompact || !a.viewport.SinglePane || !a.viewport.KeyboardOpen || a.viewport.SafeBottom != 336 || a.viewport.IMEHeight != 302 || a.viewport.HWBottom != 34 {
 		t.Fatalf("unexpected compact IME ViewportProfile: %+v", a.viewport)
 	}
 
@@ -227,7 +228,7 @@ func TestMobileViewportProfileAndPointerFlipStability(t *testing.T) {
 	tt.SetSize(1180, 820)
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
-	if a.viewport.WidthClass != viewportWidthExpanded || a.viewport.SinglePane || a.viewport.SlideOverInspector || a.compactNavA.compactWorkspace {
+	if a.viewport.WidthClass != kit.ViewportWidthExpanded || a.viewport.SinglePane || a.viewport.SlideOverInspector || a.compactNavA.compactWorkspace {
 		t.Fatalf("expected Expanded dual-pane profile on 1180x820, got %+v compact=%v", a.viewport, a.compactNavA.compactWorkspace)
 	}
 }
@@ -345,11 +346,11 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, svc, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 			if reduceMotion {
-				a.motion = int(motionOff)
-				a.prefs.Interface.Motion = int(motionOff)
+				a.motion = int(kit.MotionOff)
+				a.prefs.Interface.Motion = int(kit.MotionOff)
 			} else {
-				a.motion = int(motionNatural)
-				a.prefs.Interface.Motion = int(motionNatural)
+				a.motion = int(kit.MotionNatural)
+				a.prefs.Interface.Motion = int(kit.MotionNatural)
 			}
 			projDir := t.TempDir()
 			proj2, _, err := svc.AddProject("MobileScroll", projDir)
@@ -503,7 +504,7 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 	}
 	for _, label := range []string{tx.RemoteScanQR(), tx.RemotePastePairing(), tx.RemoteAddHost()} {
 		btn, found := tt.AccessByRole(ui.RoleButton, label)
-		if !found || btn.Bounds.H < minTouchTarget {
+		if !found || btn.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("expected >=44pt mobile pairing action %q on onboarding step 3, got found=%v bounds=%+v", label, found, btn.Bounds)
 		}
 	}
@@ -525,7 +526,7 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	exitBtn, ok := tt.AccessByRole(ui.RoleButton, tx.ScreensaverExitButton())
-	if !ok || exitBtn.Bounds.H < minTouchTarget || exitBtn.Bounds.Y < 47 {
+	if !ok || exitBtn.Bounds.H < kit.MinTouchTarget || exitBtn.Bounds.Y < 47 {
 		t.Fatalf("expected safe-area >=44pt screensaver exit button, got ok=%v bounds=%+v", ok, exitBtn.Bounds)
 	}
 	tt.TouchDown(1, 200, 700)
@@ -663,7 +664,7 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	moreBtn, ok := tt.Access(tx.FilePreviewMoreActions())
-	if !ok || moreBtn.Bounds.H < minTouchTarget {
+	if !ok || moreBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt File Preview overflow button %q on 390pt viewport, got ok=%v bounds=%+v", tx.FilePreviewMoreActions(), ok, moreBtn.Bounds)
 	}
 	var sawHeaderTitle bool
@@ -1331,8 +1332,8 @@ func TestMobileStreamingInputUX(t *testing.T) {
 		t.Run(modeName, func(t *testing.T) {
 			a, _, _, blk, sv, streamAns := seedLongStreamingMobileApp(t, "en")
 			if reduceMotion {
-				a.motion = int(motionOff)
-				a.prefs.Interface.Motion = int(motionOff)
+				a.motion = int(kit.MotionOff)
+				a.prefs.Interface.Motion = int(kit.MotionOff)
 			}
 			tx := a.msg()
 			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion}
@@ -1635,8 +1636,8 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Settings Done button %q", tx.SettingsDone())
 	}
-	if doneBtn.Bounds.H < minTouchTarget {
-		t.Fatalf("expected Settings Done hit height >= %dpt, got %.1fpt", minTouchTarget, doneBtn.Bounds.H)
+	if doneBtn.Bounds.H < kit.MinTouchTarget {
+		t.Fatalf("expected Settings Done hit height >= %dpt, got %.1fpt", kit.MinTouchTarget, doneBtn.Bounds.H)
 	}
 	// Header is 54pt tall starting at SafeTop=62, so a 44pt centered hit button
 	// starts at 62+5=67 and leaves 5pt clear above the 0.5pt hairline at y=116
@@ -1661,11 +1662,11 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	backBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
-	if !ok || backBtn.Bounds.H < minTouchTarget {
+	if !ok || backBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt Settings detail back button, got ok=%v bounds=%+v", ok, backBtn.Bounds)
 	}
 	doneDetail, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsDone())
-	if !ok || doneDetail.Bounds.H < minTouchTarget {
+	if !ok || doneDetail.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt Settings detail Done button, got ok=%v bounds=%+v", ok, doneDetail.Bounds)
 	}
 	if backBtn.Bounds.X+backBtn.Bounds.W >= doneDetail.Bounds.X {
@@ -1692,7 +1693,7 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 	tt.Frame()
 	for _, label := range []string{tx.UsageClose(), tx.UsageRefresh()} {
 		btn, found := tt.AccessByRole(ui.RoleButton, label)
-		if !found || btn.Bounds.H < minTouchTarget {
+		if !found || btn.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("expected >=44pt Usage topbar button %q, got found=%v bounds=%+v", label, found, btn.Bounds)
 		}
 	}
@@ -1708,7 +1709,7 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 		skipLabel = tx.OnboardingClose()
 	}
 	skipBtn, ok := tt.AccessByRole(ui.RoleButton, skipLabel)
-	if !ok || skipBtn.Bounds.H < minTouchTarget {
+	if !ok || skipBtn.Bounds.H < kit.MinTouchTarget {
 		t.Fatalf("expected >=44pt Onboarding topbar button %q, got ok=%v bounds=%+v", skipLabel, ok, skipBtn.Bounds)
 	}
 	saveMobileRenderPNG(t, dir, "mobile_onboarding_zh_dark", tt)

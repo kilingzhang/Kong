@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 	a, svc, proj, sess1, _, _ := newMobileAdaptiveTestApp(t, false)
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 
 	sess2, _, err := svc.CreateSession(proj.ID, "Second mobile thread", "", "")
@@ -258,7 +259,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) {
 	renderDir := os.Getenv("KONG_RENDER_DIR")
 	a, svc, proj, sess1, _, _ := newMobileAdaptiveTestApp(t, false)
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 	if _, snap, err := svc.CreateSession(proj.ID, "Second weighted row", "", ""); err == nil {
 		a.applyAgentIndex(snap)

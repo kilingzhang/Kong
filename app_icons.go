@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -57,8 +58,8 @@ func (a *app) activeAppIconPalette() appIconPalette {
 	case 2:
 		dark = true
 	}
-	palette := a.themePaletteWithPreview(dark, uiColors(dark), false)
-	primary, secondary, highlight := pixelAccents(dark, palette)
+	palette := a.themePaletteWithPreview(dark, kit.Colors(dark), false)
+	primary, secondary, highlight := kit.PixelAccents(dark, palette)
 	return appIconPalette{dark: dark, canvas: palette.Canvas, primary: primary, secondary: secondary, highlight: highlight}
 }
 

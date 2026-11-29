@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 // paletteSelected returns the entry the palette's highlight is on.
@@ -28,7 +29,7 @@ func paletteSelected(t *testing.T, tt *testpreview.Tester) ui.AccessInfo {
 func TestQuickPaletteKeyboardScrollsIntoView(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
@@ -106,7 +107,7 @@ func accessNamed(tt *testpreview.Tester, r ui.Role, name string) (ui.AccessInfo,
 func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
@@ -165,7 +166,7 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 func TestProjectFilterKeyboardScrollsIntoView(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	baseDir := t.TempDir()
 	projects := make([]agentproto.Project, 16)
 	for i := range projects {

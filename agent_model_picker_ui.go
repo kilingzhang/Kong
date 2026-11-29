@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -32,14 +33,14 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 				Label(browseLbl)
 			if browseBtn.Pressed() {
 				browseBtn.Background(p.Pressed)
-			} else if touchHover(c, browseBtn) {
+			} else if kit.TouchHover(c, browseBtn) {
 				browseBtn.Background(surf.RowHover)
 			}
-			applyTouchPressScale(c, browseBtn, 0.96, fc.disableMotion)
+			kit.ApplyTouchPressScale(c, browseBtn, 0.96, fc.disableMotion)
 			browseBtn.Children(func() {
-				engineBrandIcon(fc.effEngine).drawView(c, 12, p.Accent, 0, false).Shrink(0)
+				engineBrandIcon(fc.effEngine).DrawView(c, 12, p.Accent, 0, false).Shrink(0)
 				ui.Text(c, browseLbl).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-				agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
+				agentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			browseBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -63,7 +64,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 						Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
-					applyTouchPressScale(c, instBtn, 0.96, fc.disableMotion)
+					kit.ApplyTouchPressScale(c, instBtn, 0.96, fc.disableMotion)
 					instBtn.Children(func() {
 						ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
@@ -75,7 +76,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					signBtn := ui.ButtonBase(c.Key("model-claude-signin-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 						Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
-					applyTouchPressScale(c, signBtn, 0.96, fc.disableMotion)
+					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.disableMotion)
 					signBtn.Children(func() {
 						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
@@ -88,7 +89,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 					Label(tx.AgyBannerSettingsAction())
-				applyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
 				setBtn.Children(func() {
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
@@ -117,7 +118,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					signBtn := ui.ButtonBase(c.Key("model-agy-signin-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 						Background(p.Accent).Label(tx.AgyBannerSignInAction())
-					applyTouchPressScale(c, signBtn, 0.96, fc.disableMotion)
+					kit.ApplyTouchPressScale(c, signBtn, 0.96, fc.disableMotion)
 					signBtn.Children(func() {
 						ui.Text(c, tx.AgyBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
@@ -130,7 +131,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 					Label(tx.AgyBannerSettingsAction())
-				applyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
 				setBtn.Children(func() {
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
@@ -153,7 +154,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					Height(a.touchControlSize(c, 26)).Padding(0, 12).Radius(8).Center().
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
 					Label(tx.AgyBannerSettingsAction())
-				applyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, setBtn, 0.96, fc.disableMotion)
 				setBtn.Children(func() {
 					ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
@@ -190,10 +191,10 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 			AlignItems(ui.Center).Justify(ui.Center).Label(moreLbl)
 		if moreBtn.Pressed() {
 			moreBtn.Background(p.Pressed)
-		} else if touchHover(c, moreBtn) {
+		} else if kit.TouchHover(c, moreBtn) {
 			moreBtn.Background(surf.RowHover)
 		}
-		applyTouchPressScale(c, moreBtn, 0.97, fc.disableMotion)
+		kit.ApplyTouchPressScale(c, moreBtn, 0.97, fc.disableMotion)
 		moreBtn.Children(func() { ui.Text(c, moreLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine() })
 		moreBtn.OnClick(func() {
 			a.touchHapticSelection(c)
@@ -212,10 +213,10 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 			refreshBtn.Opacity(0.5)
 		} else if refreshBtn.Pressed() {
 			refreshBtn.Background(p.Pressed)
-		} else if touchHover(c, refreshBtn) {
+		} else if kit.TouchHover(c, refreshBtn) {
 			refreshBtn.Background(surf.RowHover)
 		}
-		applyTouchPressScale(c, refreshBtn, 0.97, fc.disableMotion)
+		kit.ApplyTouchPressScale(c, refreshBtn, 0.97, fc.disableMotion)
 		refreshBtn.Children(func() { ui.Text(c, refreshLbl).FontSize(11.5).TextColor(tones.Tertiary).SingleLine() })
 		refreshBtn.OnClick(func() {
 			a.touchHapticSelection(c)
@@ -259,7 +260,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 		rEng, rVal, lockedRow := row.Engine, row.Value, row.LockedOther
 		showShortcut := ""
 		if !fc.sheet && !lockedRow && hotkeyIdx < maxHotkeys {
-			showShortcut = platformCmdKeyText("⌘", "Ctrl+") + strconv.Itoa(hotkeyIdx+1)
+			showShortcut = kit.PlatformCmdKeyText("⌘", "Ctrl+") + strconv.Itoa(hotkeyIdx+1)
 			hotkeyIdx++
 		}
 		curRowH := rowH
@@ -286,7 +287,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				if fc.sheet {
 					item.Border(0.5, p.Accent.Alpha(0.28))
 				}
-			} else if touchHover(c, item) {
+			} else if kit.TouchHover(c, item) {
 				item.Background(surf.RowSelected)
 			}
 			item.Children(func() {
@@ -295,13 +296,13 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 					iconCol = p.Accent
 				}
 				if row.IsOrchestration {
-					row.AgentIcon.standardView(c, iconCol).Shrink(0)
+					row.AgentIcon.StandardView(c, iconCol).Shrink(0)
 				} else if row.ShowAgent {
-					row.AgentIcon.drawView(c, 13, iconCol, 0, false).Shrink(0)
+					row.AgentIcon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
 				} else if row.Value == "" {
-					agentSparkIcon.standardView(c, p.Accent).Shrink(0)
+					agentSparkIcon.StandardView(c, p.Accent).Shrink(0)
 				} else {
-					row.AgentIcon.drawView(c, 12.5, iconCol, 0, false).Shrink(0)
+					row.AgentIcon.DrawView(c, 12.5, iconCol, 0, false).Shrink(0)
 				}
 				if row.Subtitle != "" {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -309,7 +310,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 							lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 							if isActive {
 								lbl.FontWeight(600)
-								agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+								agentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 							}
 						})
 						ui.Text(c, row.Subtitle).FontSize(subFontSize).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
@@ -318,7 +319,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 					lbl := ui.Text(c, row.Label).FontSize(labelFontSize).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 					if isActive {
 						lbl.FontWeight(600)
-						agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+						agentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 					}
 					ui.Box(c).Grow(1).MinWidth(4)
 				}
@@ -327,11 +328,11 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				}
 				if agentSliceHasModality(row.Modalities, "image") {
 					ui.Box(c.Key("model-mod-vis-" + keyID + "-" + keySuffix)).Shrink(0).
-						Label(tx.AgentModalityVision()).Tooltip(tx.AgentModalityVision()).Children(func() { agentVisionIcon.standardView(c, tones.Tertiary) })
+						Label(tx.AgentModalityVision()).Tooltip(tx.AgentModalityVision()).Children(func() { agentVisionIcon.StandardView(c, tones.Tertiary) })
 				}
 				if agentSliceHasModality(row.Modalities, "audio") {
 					ui.Box(c.Key("model-mod-aud-" + keyID + "-" + keySuffix)).Shrink(0).
-						Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { agentAudioWaveIcon.standardView(c, tones.Tertiary) })
+						Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { agentAudioWaveIcon.StandardView(c, tones.Tertiary) })
 				}
 				if showShortcut != "" {
 					ui.Text(c, showShortcut).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
@@ -350,11 +351,11 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 					Label(tx.SchedOrcConfigureRolesAction()).Tooltip(tx.SchedOrcConfigureRolesAction())
 				if cfgBtn.Pressed() {
 					cfgBtn.Background(p.Pressed)
-				} else if touchHover(c, cfgBtn) {
+				} else if kit.TouchHover(c, cfgBtn) {
 					cfgBtn.Background(surf.RowHover)
 				}
-				applyTouchPressScale(c, cfgBtn, 0.90, fc.disableMotion)
-				cfgBtn.Children(func() { settingsIcon.standardView(c, tones.Tertiary) }).OnClick(func() {
+				kit.ApplyTouchPressScale(c, cfgBtn, 0.90, fc.disableMotion)
+				cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, tones.Tertiary) }).OnClick(func() {
 					a.touchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
@@ -371,11 +372,11 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				Label(starLbl).Tooltip(starLbl).AccessSelected(isFav)
 			if starBtn.Pressed() {
 				starBtn.Background(p.Pressed)
-			} else if touchHover(c, starBtn) {
+			} else if kit.TouchHover(c, starBtn) {
 				starBtn.Background(surf.RowHover)
 			}
-			applyTouchPressScale(c, starBtn, 0.88, fc.disableMotion)
-			starBtn.Children(func() { starIcon.standardView(c, starCol) })
+			kit.ApplyTouchPressScale(c, starBtn, 0.88, fc.disableMotion)
+			starBtn.Children(func() { starIcon.StandardView(c, starCol) })
 			starBtn.OnClick(func() {
 				a.touchHapticLight(c)
 				a.toggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
@@ -392,10 +393,10 @@ func (a *app) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCt
 		scopeScrollSt := ui.Local(c.Root(), "model-sheet-scope-st-"+keyID, func() ui.ScrollState { return ui.ScrollState{} })
 		sc := ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-"+keyID)).FillWidth().Margin(0, -14).
 			TrackScroll(scopeScrollSt).ScrollbarAxes(false, false)
-		applyHorizontalScrollFadeMask(sc, scopeScrollSt)
+		kit.ApplyHorizontalScrollFadeMask(sc, scopeScrollSt)
 		sc.Children(func() {
 			ui.Row(c).Gap(6).Padding(2, 14).AlignItems(ui.Center).Children(func() {
-				renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
+				renderSheetPill := func(pillKey, scopeID, label string, icon kit.IconRef, isStar bool, badge int, locked bool) {
 					active := fc.scope == scopeID && fc.q == ""
 					pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(5).
 						Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
@@ -413,13 +414,13 @@ func (a *app) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCt
 						pill.Background(surf.SegmentTrackBg)
 					}
 					if !locked {
-						applyTouchPressScale(c, pill, 0.95, fc.disableMotion)
+						kit.ApplyTouchPressScale(c, pill, 0.95, fc.disableMotion)
 					}
 					pill.Children(func() {
 						if isStar {
-							icon.standardView(c, iconCol).Shrink(0)
+							icon.StandardView(c, iconCol).Shrink(0)
 						} else {
-							icon.drawView(c, 13, iconCol, 0, false).Shrink(0)
+							icon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
 						}
 						lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
 						if active {
@@ -545,7 +546,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 			favBtn.Background(surf.RowHover)
 		}
 		favBtn.Children(func() {
-			favIcon.standardView(c, favIconCol).Shrink(0)
+			favIcon.StandardView(c, favIconCol).Shrink(0)
 			lbl := ui.Text(c, tx.AgentModelFavorites()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(favTxtCol)
 			if favActive {
 				lbl.FontWeight(600)
@@ -577,7 +578,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 				orchBtn.Background(surf.RowHover)
 			}
 			orchBtn.Children(func() {
-				agentPlanRunIcon.standardView(c, orchIconCol).Shrink(0)
+				agentPlanRunIcon.StandardView(c, orchIconCol).Shrink(0)
 				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
 				if orchActiveTab {
 					lbl.FontWeight(600)
@@ -623,7 +624,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 						agBtn.Background(surf.RowHover)
 					}
 					agBtn.Children(func() {
-						agSpec.Icon.drawView(c, 13, iconCol, 0, false).Shrink(0)
+						agSpec.Icon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
 						lbl := ui.Text(c, agSpec.Label).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(txtCol)
 						if agSelected {
 							lbl.FontWeight(600)
@@ -730,7 +731,7 @@ func (a *app) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffortFrameC
 }
 
 func (a *app) renderModelEffortPopoverCore(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
 	anchor ui.Element, props modelEffortPickerProps,
 ) {
 	st := props.state
@@ -748,8 +749,8 @@ func (a *app) renderModelEffortPopoverCore(
 	if !*st.open {
 		*searchFocused = false
 	}
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "model-effort-sheet-" + keyID, open: st.open, title: tx.AgentModelPickerLabel(),
-		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "model-effort-sheet-" + keyID, Open: st.open, Title: tx.AgentModelPickerLabel(),
+		SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() {
 			*searchFocused = false
 			a.blurFocusedInputs(c)
 		}}, func(panel ui.Element, sheet bool) {

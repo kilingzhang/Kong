@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestThemeSurfacesThemeAndClassicDefaults(t *testing.T) {
@@ -102,7 +103,7 @@ func TestThemeSurfacesThemeAndClassicDefaults(t *testing.T) {
 	}
 
 	// Verify ⌘/ hides and restores sidebar cleanly even under MotionOff.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	tt.Key(ui.Super, ui.KeySlash)
 	tt.Frame()
@@ -187,7 +188,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -351,7 +352,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
@@ -619,7 +620,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 
 	// Narrow 720x480 zh-Hans + MotionOff render check with Quick Palette open.
 	a.setLanguage("zh-Hans")
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.SetSize(720, 480)
 	tt.Frame()
 	tt.Key(ui.Super, ui.KeyK)
@@ -848,7 +849,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -72,7 +73,7 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs) {
 	t, p, tones, tx, blockID, projectRoot, itemKey, count, cit :=
 		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.itemKey, args.count, args.cit
-	touch := usesTouchControls(c)
+	touch := kit.UsesTouchControls(c)
 	disableMotion := a.pillMotionDisabled(c)
 	citH := float32(20)
 	citPadX := float32(8)
@@ -93,13 +94,13 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 	case btn.Pressed():
 		btn.Background(p.Pressed).Border(0.5, tones.CardBorder)
 		fg = p.Text
-	case touchHover(c, btn) || btn.FocusVisible():
+	case kit.TouchHover(c, btn) || btn.FocusVisible():
 		btn.Background(p.Hover).Border(0.5, tones.CardBorder)
 		fg = p.Text
 	default:
 		btn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
 	}
-	applyTouchPressScale(c, btn, 0.95, disableMotion)
+	kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 	btn.Children(func() {
 		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(500).TextColor(fg).SingleLine()
 		renderAgentDisclosureChevron(c, 10, 0.68, 90, fg)
@@ -115,13 +116,13 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 			}
 		}
 	})
-	if !card.open && !isPhoneWorkspace(c) {
+	if !card.open && !kit.IsPhoneWorkspace(c) {
 		return
 	}
 
 	surf := a.agentSurfaces(t, p)
 	title := tx.AgentMemoryCitationsTitle()
-	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "memory-citations-sheet-" + blockID + "-" + itemKey, open: &card.open, title: title, sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "memory-citations-sheet-" + blockID + "-" + itemKey, Open: &card.open, Title: title, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			renderSessionActionPopoverFrame(c, t, surf, panel, 344, title, btn)
 			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
@@ -187,8 +188,8 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 
 type agentMemoryFileArgs struct {
 	t           *ui.Theme
-	p           uiPalette
-	surf        agentSurfaceSpec
+	p           kit.Palette
+	surf        kit.AgentSurfaceSpec
 	tones       agentTones
 	tx          locales.Messages
 	blockID     string
@@ -225,7 +226,7 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 			name = path.Base(entry.Path)
 		}
 		content := func() {
-			fileDocIcon.standardView(c, tones.Secondary)
+			kit.FileDocIcon.StandardView(c, tones.Secondary)
 			ui.Text(c, name).FontSize(nameSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			if entry.LineStart > 0 {
 				lines := strconv.Itoa(entry.LineStart)
@@ -236,7 +237,7 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 			}
 		}
 		if source.Path != "" {
-			rowH := workspaceControlSize(c, 24)
+			rowH := kit.WorkspaceControlSize(c, 24)
 			if sheet {
 				rowH = 34
 			}
@@ -244,7 +245,7 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 				MinHeight(rowH).Padding(0, 4).Radius(7).Gap(6).AlignItems(ui.Center).
 				Label(tx.AgentMemoryCitationOpenFile(name)).Tooltip(entry.Path)
 			styleAgentMemoryRow(row, p, surf)
-			applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+			kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 			row.Children(func() {
 				content()
 				renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
@@ -330,10 +331,10 @@ func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) 
 			row.MinHeight(44).Padding(8, 12).Radius(12).Gap(8).AlignItems(ui.Center).
 				Background(p.SurfaceSubtle).Border(0.5, p.Border)
 		} else {
-			row.MinHeight(workspaceControlSize(c, 24)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center)
+			row.MinHeight(kit.WorkspaceControlSize(c, 24)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center)
 		}
 		styleAgentMemoryRow(row, p, surf)
-		applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 		row.Children(func() {
 			ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
@@ -368,8 +369,8 @@ func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) 
 			copyBtn.Background(p.Text.Alpha(0.06)).Border(0.5, tones.CardBorder)
 		}
 		styleAgentMemoryRow(copyBtn, p, surf)
-		applyTouchPressScale(c, copyBtn, 0.92, a.agentMotionDisabled(c))
-		copyBtn.Children(func() { copyIcon.standardView(c, tones.Secondary) })
+		kit.ApplyTouchPressScale(c, copyBtn, 0.92, a.agentMotionDisabled(c))
+		copyBtn.Children(func() { kit.CopyIcon.StandardView(c, tones.Secondary) })
 		copyBtn.OnClick(func() {
 			a.touchHapticSuccess(c)
 			services.WriteClipboard(threadID)
@@ -377,7 +378,7 @@ func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) 
 	})
 }
 
-func styleAgentMemoryRow(row ui.Element, p uiPalette, surf agentSurfaceSpec) {
+func styleAgentMemoryRow(row ui.Element, p kit.Palette, surf kit.AgentSurfaceSpec) {
 	if row.Pressed() {
 		row.Background(p.Pressed)
 	} else if row.Hovered() || row.FocusVisible() {

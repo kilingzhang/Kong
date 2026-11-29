@@ -18,6 +18,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func runWorkspaceTestGit(t *testing.T, dir string, args ...string) string {
@@ -137,8 +138,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
 	a.applyAgentIndex(snap)
@@ -617,8 +618,8 @@ func TestRightPanelTabBarHorizontalScroll(t *testing.T) {
 
 	var scrollRect ui.Rect
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 460})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 460})
 		scrollRect = rp.tabScroll.Bounds(c)
 	}, 460, 560)
 	tt.Frame()
@@ -793,8 +794,8 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAgentIndex(snap)
 	a.agent.sidebarSearch.selectedProjectID = proj.ID
@@ -905,8 +906,8 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
@@ -989,8 +990,8 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("HideRepo", h.repoDir)
@@ -1117,8 +1118,8 @@ func TestRightPanelUXPolishInteractions(t *testing.T) {
 	a := newApp()
 	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)

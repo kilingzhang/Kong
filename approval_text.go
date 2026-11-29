@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -270,7 +271,7 @@ type approvalTextRenderOpts struct {
 }
 
 func (a *app) renderApprovalText(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, opts approvalTextRenderOpts,
+	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, opts approvalTextRenderOpts,
 ) ui.Element {
 	key, text, font, fontSize, textColor := opts.Key, opts.Text, opts.Font, opts.FontSize, opts.TextColor
 	res := approvalTextParts(text, defaultApprovalTextLimits())
@@ -324,7 +325,7 @@ func (a *app) renderApprovalText(
 		}
 		ui.Row(c.Key(key+"-omit")).FillWidth().Padding(3, 8).Radius(5).Gap(6).AlignItems(ui.Center).
 			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
-			infoIcon.standardView(c, tones.Secondary).Shrink(0)
+			kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).FontSize(11).FontWeight(500).
 				TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 		})

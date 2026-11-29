@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -508,7 +509,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	// 1. Exact 8 categories in 3 logical groups.
@@ -730,7 +731,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 // settingsColors follows the measured the reference app surface ladder: the sidebar holds
 // the theme background, content steps away from it, and cards step further.
 func settingsColors(dark bool) (canvas, sidebar, card ui.Color) {
-	p := uiColors(dark)
-	sidebar, content, card, _, _, _, _, _ := appSettingsSurfaces(dark, p)
+	p := kit.Colors(dark)
+	sidebar, content, card, _, _, _, _, _ := kit.AppSettingsSurfaces(dark, p)
 	return content, sidebar, card
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func regionDiffCount(a, b image.Image, r image.Rectangle) int {
@@ -85,8 +86,8 @@ func TestGalacticPixelDefaultThemesAndAccents(t *testing.T) {
 	}
 
 	for _, dark := range []bool{false, true} {
-		p := a.themePalette(dark, uiColors(dark))
-		primary, secondary, tertiary := pixelAccents(dark, p)
+		p := a.themePalette(dark, kit.Colors(dark))
+		primary, secondary, tertiary := kit.PixelAccents(dark, p)
 		if primary.R <= primary.B {
 			t.Fatalf("dark=%v expected default primary coral R > B, got %+v", dark, primary)
 		}
@@ -103,7 +104,7 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	_, snap, err := h.svc.AddProject("Pixel-Dynamic-Themes", h.repoDir)
 	if err != nil {
@@ -120,18 +121,18 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 		t.Fatal("copper-dusk theme missing from bundled catalog")
 	}
 
-	lightP0 := a.themePalette(false, uiColors(false))
-	darkP0 := a.themePalette(true, uiColors(true))
-	l0a, l0b, l0c := pixelAccents(false, lightP0)
-	d0a, d0b, d0c := pixelAccents(true, darkP0)
+	lightP0 := a.themePalette(false, kit.Colors(false))
+	darkP0 := a.themePalette(true, kit.Colors(true))
+	l0a, l0b, l0c := kit.PixelAccents(false, lightP0)
+	d0a, d0b, d0c := kit.PixelAccents(true, darkP0)
 
 	a.selectTheme(gm)
 	a.selectTheme(ca)
 
-	lightP1 := a.themePalette(false, uiColors(false))
-	darkP1 := a.themePalette(true, uiColors(true))
-	l1a, l1b, l1c := pixelAccents(false, lightP1)
-	d1a, d1b, d1c := pixelAccents(true, darkP1)
+	lightP1 := a.themePalette(false, kit.Colors(false))
+	darkP1 := a.themePalette(true, kit.Colors(true))
+	l1a, l1b, l1c := kit.PixelAccents(false, lightP1)
+	d1a, d1b, d1c := kit.PixelAccents(true, darkP1)
 	if l1a == l0a || l1b == l0b || l1c == l0c {
 		t.Fatalf("expected Deep Signal to re-color light pixelAccents: default=(%v,%v,%v) switched=(%v,%v,%v)", l0a, l0b, l0c, l1a, l1b, l1c)
 	}
@@ -140,13 +141,13 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 	}
 
 	// Render pixel backdrop + Kong mark + planet badge under default vs alternate themes.
-	renderPair := func(dark bool, pal uiPalette) image.Image {
+	renderPair := func(dark bool, pal kit.Palette) image.Image {
 		pt := testpreview.NewTester(t, func(c *ui.Context) {
 			ui.Box(c).Size(120, 120).Children(func() {
-				renderPixelChoiceBackdrop(c, dark, pal)
+				kit.RenderPixelChoiceBackdrop(c, dark, pal)
 				ui.Row(c).Padding(16).Gap(10).AlignItems(ui.Center).Children(func() {
-					renderPixelKongMark(c, 48, dark, pal, false, true)
-					renderPixelPlanetBadge(c, 36, dark, pal)
+					kit.RenderPixelKongMark(c, 48, dark, pal, false, true)
+					kit.RenderPixelPlanetBadge(c, 36, dark, pal)
 				})
 			})
 		}, 120, 120)
@@ -207,7 +208,7 @@ func TestGalacticPixelCosmosSquareTilesAndMoonlet(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.agent.cosmosSeedOverride = 42
 	a.setTestAgentService(h.svc)
 	_, snap, err := h.svc.AddProject("Cosmos-Repo", h.repoDir)
@@ -248,7 +249,7 @@ func TestGalacticPixelCosmosSquareTilesAndMoonlet(t *testing.T) {
 	}
 
 	// MotionOff disables idle cosmos animation.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	off0 := tt.Image()
 	tt.Advance(300 * time.Millisecond)
@@ -259,7 +260,7 @@ func TestGalacticPixelCosmosSquareTilesAndMoonlet(t *testing.T) {
 	}
 
 	// OS ReduceMotion also keeps cosmos strictly static even under Snappy.
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	rm0 := tt.Image()
@@ -275,7 +276,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Sprites-Repo", h.repoDir)
 	if err != nil {
@@ -318,7 +319,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	}
 
 	// MotionOff + ReduceMotion render static constellation cross with zero animation diffs.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	m0 := tt.Image()
 	tt.Advance(280 * time.Millisecond)
@@ -327,7 +328,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 		t.Fatalf("expected zero spinner/brand animation diffs under MotionOff, got %d", diff)
 	}
 
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	r0 := tt.Image()
@@ -410,7 +411,7 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -497,7 +498,7 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	}
 
 	// Verify MotionOff skips Send spark burst completely.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	pv.draft = "static send"
 	tt.Frame()
 	click(t, tt, a.msg().AgentSend())
@@ -510,7 +511,7 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Toast-Repo", h.repoDir)
 	if err != nil {
@@ -787,9 +788,9 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	// 1. projectBadgeColors dynamically derives muted/bright badge pairs per theme.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	pObsidian := a.themePalette(true, uiColors(true))
+	pObsidian := a.themePalette(true, kit.Colors(true))
 	a.prefs.Themes.DarkID = "copper-dusk"
-	pAmber := a.themePalette(true, uiColors(true))
+	pAmber := a.themePalette(true, kit.Colors(true))
 	bgObs, fgObs := projectBadgeColors(true, pObsidian, "Kong")
 	bgAmb, fgAmb := projectBadgeColors(true, pAmber, "Kong")
 	if bgObs == bgAmb && fgObs == fgAmb {
@@ -799,7 +800,7 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	// 2. Animation Style: Off snaps a.segmented and settingsSwitch in 1 frame with zero follow-up diffs.
 	a = newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
 	st.SetDark(true)
 	st.Frame()
@@ -830,7 +831,7 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	ea := newApp()
 	ea.prefs.Interface.Language = "en"
-	ea.motion = int(motionOff)
+	ea.motion = int(kit.MotionOff)
 	ea.setTestAgentService(h.svc)
 	ea.agent.providerStat.daemonLoaded = true
 	ea.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -903,14 +904,14 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 			t.Fatalf("motion %d round-trip mismatch: got %d", m, got.Interface.Motion)
 		}
 	}
-	if int(motionSnappy) != 0 || int(motionNatural) != 1 || int(motionOff) != 2 || int(motionOverdrive) != 3 {
-		t.Fatalf("motion enum mismatch: snappy=%d natural=%d off=%d overdrive=%d", motionSnappy, motionNatural, motionOff, motionOverdrive)
+	if int(kit.MotionSnappy) != 0 || int(kit.MotionNatural) != 1 || int(kit.MotionOff) != 2 || int(kit.MotionOverdrive) != 3 {
+		t.Fatalf("motion enum mismatch: snappy=%d natural=%d off=%d overdrive=%d", kit.MotionSnappy, kit.MotionNatural, kit.MotionOff, kit.MotionOverdrive)
 	}
 
 	// 2. Settings 4-stop Animation style segmented selector (EN & zh-Hans) at 760px & 900px widths.
 	sa := newApp()
 	sa.prefs.Interface.Language = "en"
-	sa.motion = int(motionSnappy)
+	sa.motion = int(kit.MotionSnappy)
 	st := testpreview.NewTester(t, sa.settingsView, 760, 572)
 	st.SetDark(true)
 	st.Frame()
@@ -931,18 +932,18 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	st.ClickAt(odRect.X+odRect.W*0.5, odRect.Y+odRect.H*0.5)
 	st.Frame()
-	if sa.motion != int(motionOverdrive) {
-		t.Fatalf("clicking Overdrive expected a.motion=%d, got %d", motionOverdrive, sa.motion)
+	if sa.motion != int(kit.MotionOverdrive) {
+		t.Fatalf("clicking Overdrive expected a.motion=%d, got %d", kit.MotionOverdrive, sa.motion)
 	}
 	st.ClickAt(offRect.X+offRect.W*0.5, offRect.Y+offRect.H*0.5)
 	st.Frame()
-	if sa.motion != int(motionOff) {
-		t.Fatalf("clicking Off expected a.motion=%d, got %d", motionOff, sa.motion)
+	if sa.motion != int(kit.MotionOff) {
+		t.Fatalf("clicking Off expected a.motion=%d, got %d", kit.MotionOff, sa.motion)
 	}
 
 	// Switch to zh-Hans and set Overdrive for Settings + Updates dithered download bar verification.
 	sa.setLanguage("zh-Hans")
-	sa.motion = int(motionOverdrive)
+	sa.motion = int(kit.MotionOverdrive)
 	sa.subsystems.updater.phase = updatePhaseDownloading
 	sa.subsystems.updater.availableVersion = "v2.4.0"
 	sa.subsystems.updater.progressPct = 68
@@ -964,7 +965,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	// Onboarding Step 2 4-segment selector + Welcome HD-2D badge.
 	oa := newApp()
 	oa.prefs.Interface.Language = "en"
-	oa.motion = int(motionOff)
+	oa.motion = int(kit.MotionOff)
 	oa.startOnboarding(false)
 	ott := newTester(t, oa)
 	ott.SetSize(920, 620)
@@ -986,15 +987,15 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	ott.ClickAt(obOD.X+obOD.W*0.5, obOD.Y+obOD.H*0.5)
 	ott.Frame()
-	if oa.motion != int(motionOverdrive) {
-		t.Fatalf("clicking Overdrive on Onboarding expected a.motion=%d, got %d", motionOverdrive, oa.motion)
+	if oa.motion != int(kit.MotionOverdrive) {
+		t.Fatalf("clicking Overdrive on Onboarding expected a.motion=%d, got %d", kit.MotionOverdrive, oa.motion)
 	}
 
 	// 3. Composer HD-2D Focus Glow, Send Shockwave Overdrive, Theme Coupling, and Zero-Idle Settle.
 	h := newAgentTestHarness(t, nil)
 	ca := newApp()
 	ca.prefs.Interface.Language = "en"
-	ca.motion = int(motionOverdrive)
+	ca.motion = int(kit.MotionOverdrive)
 	ca.setTestAgentService(h.svc)
 	ca.agent.providerStat.daemonLoaded = true
 	ca.agent.providerStat.daemon = agentproto.DaemonStatus{
@@ -1116,7 +1117,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		}
 
 		// Onboarding Welcome & Appearance Step 2 HD-2D (Overdrive, Obsidian Dusk).
-		oa.motion = int(motionOverdrive)
+		oa.motion = int(kit.MotionOverdrive)
 		oa.setOnboardingStep(onboardStepWelcome, ott.Now())
 		ott.Advance(100 * time.Millisecond)
 		savePNG(ott, "hd2d-onboarding-welcome.png")
@@ -1147,19 +1148,19 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 
 func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	// 1. Canonical φ constants & harmonic relationships.
-	if math.Abs(float64(goldenPhi-(1+goldenInv))) > 1e-4 {
-		t.Fatalf("phi identity broken: phi=%.6f 1+inv=%.6f", goldenPhi, 1+goldenInv)
+	if math.Abs(float64(kit.GoldenPhi-(1+kit.GoldenInv))) > 1e-4 {
+		t.Fatalf("phi identity broken: phi=%.6f 1+inv=%.6f", kit.GoldenPhi, 1+kit.GoldenInv)
 	}
-	if math.Abs(float64(goldenInv+goldenMinor-1)) > 1e-4 {
-		t.Fatalf("golden partition broken: inv=%.6f minor=%.6f", goldenInv, goldenMinor)
+	if math.Abs(float64(kit.GoldenInv+kit.GoldenMinor-1)) > 1e-4 {
+		t.Fatalf("golden partition broken: inv=%.6f minor=%.6f", kit.GoldenInv, kit.GoldenMinor)
 	}
-	if math.Abs(float64(goldenThird-(2*goldenInv-1))) > 1e-4 {
-		t.Fatalf("golden third broken: third=%.6f", goldenThird)
+	if math.Abs(float64(kit.GoldenThird-(2*kit.GoldenInv-1))) > 1e-4 {
+		t.Fatalf("golden third broken: third=%.6f", kit.GoldenThird)
 	}
 
 	// 2. Fibonacci metrics ladder, φ⁻³ sidebars, and golden window options.
-	mc := uiMetrics(false)
-	mf := uiMetrics(true)
+	mc := kit.Metrics(false)
+	mf := kit.Metrics(true)
 	if mc.SidebarWidth != 288 || mc.WindowRadius != 13 || mc.FloatingRadius != 13 || mc.TabRadius != 8 ||
 		mc.ContentInset != 21 || mc.SettingsHeadingTop != 21 || mc.SettingsHeadingGap != 8 {
 		t.Fatalf("unexpected compact UIMetrics: %+v", mc)
@@ -1177,15 +1178,15 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	if opts.Width != 900 || opts.Height != 556 || opts.MinWidth != 760 || opts.MinHeight != 470 {
 		t.Fatalf("unexpected golden Settings window options: %+v", opts)
 	}
-	if ratio := float64(opts.Width) / float64(opts.Height); math.Abs(ratio-float64(goldenPhi)) > 0.01 {
-		t.Fatalf("expected Settings aspect ratio near %.3f, got %.4f", goldenPhi, ratio)
+	if ratio := float64(opts.Width) / float64(opts.Height); math.Abs(ratio-float64(kit.GoldenPhi)) > 0.01 {
+		t.Fatalf("expected Settings aspect ratio near %.3f, got %.4f", kit.GoldenPhi, ratio)
 	}
 
 	// 3. Energy scale progression: Natural(0.786) < Snappy(1.0) < Overdrive(1.618), Off(0).
 	ttc := testpreview.NewTester(t, a.view, 1360, 840)
 	ttc.Frame()
 	var scNatural, scSnappy, scOverdrive, scOff float32
-	checkScale := func(mode motionMode) float32 {
+	checkScale := func(mode kit.MotionMode) float32 {
 		a.motion = int(mode)
 		ttc.SetPreferences(ui.Preferences{ReduceMotion: false})
 		var got float32
@@ -1196,11 +1197,11 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 		testCtx.Frame()
 		return got
 	}
-	scNatural = checkScale(motionNatural)
-	scSnappy = checkScale(motionSnappy)
-	scOverdrive = checkScale(motionOverdrive)
-	scOff = checkScale(motionOff)
-	if math.Abs(float64(scNatural-0.786)) > 1e-3 || scSnappy != 1.0 || math.Abs(float64(scOverdrive-goldenPhi)) > 1e-4 || scOff != 0 {
+	scNatural = checkScale(kit.MotionNatural)
+	scSnappy = checkScale(kit.MotionSnappy)
+	scOverdrive = checkScale(kit.MotionOverdrive)
+	scOff = checkScale(kit.MotionOff)
+	if math.Abs(float64(scNatural-0.786)) > 1e-3 || scSnappy != 1.0 || math.Abs(float64(scOverdrive-kit.GoldenPhi)) > 1e-4 || scOff != 0 {
 		t.Fatalf("unexpected golden energy scales: natural=%.4f snappy=%.4f overdrive=%.4f off=%.4f", scNatural, scSnappy, scOverdrive, scOff)
 	}
 
@@ -1234,8 +1235,8 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	tt.Frame()
 	win := mainApp.layout.activeWindow()
 	root := win.Layers[0].Layout
-	if math.Abs(float64(root.Percent-goldenSplitPct)) > 0.05 {
-		t.Fatalf("expected Toggle terminal golden ratio %.4f, got %.4f", goldenSplitPct, root.Percent)
+	if math.Abs(float64(root.Percent-kit.GoldenSplitPct)) > 0.05 {
+		t.Fatalf("expected Toggle terminal golden ratio %.4f, got %.4f", kit.GoldenSplitPct, root.Percent)
 	}
 
 	// Test Settings "Apply 61.8 : 38.2" / shortcut pane.golden_ratio 3-state cycle: 61.8 -> 38.2 -> 50 -> 61.8 relative to focused leaf.
@@ -1248,8 +1249,8 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	tt2.Frame()
 	w2 := mainApp2.layout.activeWindow()
 	r2 := w2.Layers[0].Layout
-	if math.Abs(float64(r2.Percent-goldenSplitPct)) > 0.05 {
-		t.Fatalf("expected GoldenSplits=true horizontal split percent %.4f, got %.4f", goldenSplitPct, r2.Percent)
+	if math.Abs(float64(r2.Percent-kit.GoldenSplitPct)) > 0.05 {
+		t.Fatalf("expected GoldenSplits=true horizontal split percent %.4f, got %.4f", kit.GoldenSplitPct, r2.Percent)
 	}
 	// Focus is on Second leaf (currently 38.2% = wantMinor):
 	// 3-state cycle around focused leaf advances wantMinor -> 50 -> wantMajor (focused 61.8%) -> wantMinor (focused 38.2%).
@@ -1261,14 +1262,14 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	}
 	// Second press gives Focused leaf 61.8% (First = 38.1966%).
 	mainApp2.executeShortcut("pane.golden_ratio")
-	wantSecondMajor := float64(100 - goldenSplitPct)
+	wantSecondMajor := float64(100 - kit.GoldenSplitPct)
 	if math.Abs(float64(r2.Percent)-wantSecondMajor) > 0.05 {
 		t.Fatalf("expected second pane.golden_ratio cycle to give focused leaf 61.8%% (First=%.4f), got %.4f", wantSecondMajor, r2.Percent)
 	}
 	// Third press cycles Focused leaf back to minority (First = 61.8034%).
 	mainApp2.executeShortcut("pane.golden_ratio")
-	if math.Abs(float64(r2.Percent-goldenSplitPct)) > 0.05 {
-		t.Fatalf("expected third pane.golden_ratio cycle back to %.4f, got %.4f", goldenSplitPct, r2.Percent)
+	if math.Abs(float64(r2.Percent-kit.GoldenSplitPct)) > 0.05 {
+		t.Fatalf("expected third pane.golden_ratio cycle back to %.4f, got %.4f", kit.GoldenSplitPct, r2.Percent)
 	}
 
 	// Floating layer uses goldenInv × goldenInv (0.618 × 0.618).
@@ -1278,7 +1279,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 		t.Fatalf("expected floating layer added")
 	}
 	fl := w2.Layers[len(w2.Layers)-1]
-	if math.Abs(float64(fl.Bounds[2]-goldenInv)) > 0.01 || math.Abs(float64(fl.Bounds[3]-goldenInv)) > 0.01 {
+	if math.Abs(float64(fl.Bounds[2]-kit.GoldenInv)) > 0.01 || math.Abs(float64(fl.Bounds[3]-kit.GoldenInv)) > 0.01 {
 		t.Fatalf("expected floating layer golden 0.618x0.618, got %+v", fl.Bounds)
 	}
 
@@ -1310,7 +1311,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 		ob := newApp()
 		ob.prefs.Interface.Language = "en"
 		ob.prefs.Interface.Scheme = 2
-		ob.motion = int(motionOverdrive)
+		ob.motion = int(kit.MotionOverdrive)
 		ob.startOnboarding(false)
 		ott := testpreview.NewTester(t, ob.view, 1360, 840)
 		ott.SetDark(true)

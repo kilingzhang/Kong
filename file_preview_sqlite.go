@@ -12,6 +12,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type (
@@ -25,7 +26,7 @@ func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
 
 type sqlitePreviewViewArgs struct {
 	t       *ui.Theme
-	p       uiPalette
+	p       kit.Palette
 	tx      locales.Messages
 	blockID string
 	path    string
@@ -41,7 +42,7 @@ func (a *app) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewViewArgs)
 		return
 	}
 	if data == nil || len(data.Tables) == 0 {
-		a.renderFilePreviewEmptyCard(c, p, tx, fileTableIcon, tx.FilePreviewSQLiteEmpty(), "", nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileTableIcon, tx.FilePreviewSQLiteEmpty(), "", nil)
 		return
 	}
 	if state == nil {

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/translate"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -208,7 +209,7 @@ func (a *app) renderHoverTranslateActionButton(c *ui.Context, args hoverTranslat
 		Label(tx.ChatTransActionTranslate()).Tooltip(tx.ChatTransActionTranslate())
 	styleTurnGhostAction(c, btn, p, false, disableMotion)
 	fg := tones.Secondary
-	if touchHover(c, btn) || btn.Pressed() {
+	if kit.TouchHover(c, btn) || btn.Pressed() {
 		fg = p.Text
 	}
 	btn.Children(func() {
@@ -248,14 +249,14 @@ func (a *app) renderAssistantTranslationOverlay(c *ui.Context, args assistantTra
 	if ov.Status == "translating" {
 		if mode != translationModeEnglish {
 			ui.Row(c.Key("tr-loading-"+itemKey)).FillWidth().Padding(6, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion)
 				ui.Text(c, tx.ChatTransTranslating()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Grow(1).MinWidth(0)
 				_, btnH := turnFooterActionSize(c)
 				stopBtn := ui.ButtonBase(c.Key("tr-stop-"+itemKey)).Height(btnH).Padding(0, 8).Radius(btnH / 2).Center().
 					Label(tx.AgentStop()).Tooltip(tx.AgentStop())
-				styleTurnGhostAction(c, stopBtn, p, false, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
+				styleTurnGhostAction(c, stopBtn, p, false, a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion)
 				stopFg := tones.Tertiary
-				if touchHover(c, stopBtn) || stopBtn.Pressed() {
+				if kit.TouchHover(c, stopBtn) || stopBtn.Pressed() {
 					stopFg = p.Text
 				}
 				stopBtn.Children(func() {
@@ -310,7 +311,7 @@ func (a *app) renderTranslationExpressionsCard(c *ui.Context, args translationEx
 			if toggleBtn.Pressed() {
 				toggleBtn.Background(p.Pressed)
 				hdrCol = p.Text
-			} else if touchHover(c, toggleBtn) {
+			} else if kit.TouchHover(c, toggleBtn) {
 				toggleBtn.Background(p.Hover)
 				hdrCol = p.Text
 			}
@@ -375,7 +376,7 @@ func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ 
 		PluginID: translationPluginID,
 		Label:    label,
 		Tooltip:  label,
-		Icon:     &globeIcon,
+		Icon:     &kit.GlobeIcon,
 		Accent:   false,
 		Order:    20,
 		OnInvoke: func(c *ui.Context, blk *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
@@ -439,7 +440,7 @@ func (a *app) renderSelectionTranslationPopup(c *ui.Context, host ui.Element, ar
 func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectionTranslationPopupWithArgs, dirBadge string) {
 	p, tones, tx, keyID, pop, dismiss := args.p, args.tones, args.tx, args.keyID, args.pop, args.dismiss
 	ui.Row(c.Key("sel-tr-hdr-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		globeIcon.standardView(c, p.Accent)
+		kit.GlobeIcon.StandardView(c, p.Accent)
 		ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
 		ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
 			ui.Text(c, dirBadge).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
@@ -479,9 +480,9 @@ func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectio
 			}
 			speakBtn.Children(func() {
 				if speaking {
-					speakerMutedIcon.standardView(c, speakFg)
+					kit.SpeakerMutedIcon.StandardView(c, speakFg)
 				} else {
-					speakerLoudIcon.standardView(c, speakFg)
+					kit.SpeakerLoudIcon.StandardView(c, speakFg)
 				}
 			})
 			speakBtn.OnClick(func() {
@@ -500,9 +501,9 @@ func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectio
 				Label(copyLbl).Tooltip(copyLbl)
 			copyBtn.Children(func() {
 				if copied {
-					checkIcon.standardView(c, p.Accent)
+					kit.CheckIcon.StandardView(c, p.Accent)
 				} else {
-					copyIcon.standardView(c, tones.Secondary)
+					kit.CopyIcon.StandardView(c, tones.Secondary)
 				}
 				ui.Text(c, copyLbl).FontSize(11).TextColor(tones.Secondary).SingleLine()
 			})
@@ -521,7 +522,7 @@ func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectio
 			closeBtn.Background(p.Hover)
 		}
 		closeBtn.Children(func() {
-			closeIcon.standardView(c, tones.Secondary)
+			kit.CloseIcon.StandardView(c, tones.Secondary)
 		})
 		closeBtn.OnClick(dismiss)
 	})
@@ -602,7 +603,7 @@ func (a *app) renderSelectionTranslationPopupWith(c *ui.Context, host ui.Element
 			}
 			if pop.loading {
 				ui.Row(c.Key("sel-tr-loading-"+keyID)).FillWidth().Padding(2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-					renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+					kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
 					ui.Text(c, tx.ChatTransTranslating()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				})
 			}

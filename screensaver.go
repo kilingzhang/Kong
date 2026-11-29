@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -221,7 +222,7 @@ func (a *app) screensaverVisibilityProgress(root ui.Element, c *ui.Context) floa
 	return a.modalVisibilityProgress(root, c, "screensaver-open", a.subsystems.screensaver.open)
 }
 
-func (a *app) screensaverTransitionLayer(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h float32, bar ui.TitleBar, prog float32) {
+func (a *app) screensaverTransitionLayer(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32, bar ui.TitleBar, prog float32) {
 	if a.subsystems.screensaver.open && prog < 0.01 {
 		prog = 0.01
 	}
@@ -230,7 +231,7 @@ func (a *app) screensaverTransitionLayer(c *ui.Context, t *ui.Theme, p uiPalette
 	})
 }
 
-func (a *app) drawScreensaverFluid(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, disableMotion, surfaceHidden bool) {
+func (a *app) drawScreensaverFluid(pt *ui.Painter, box ui.Rect, dark bool, p kit.Palette, disableMotion, surfaceHidden bool) {
 	a.drawPixelFluidCanvas(pt, box, dark, p, &a.subsystems.screensaver.fluid, disableMotion, pixelFluidSpec{
 		fillBackdrop:       true,
 		paneSeeded:         a.subsystems.onboarding.seedOverride != 0,
@@ -302,7 +303,7 @@ func (a *app) handleScreensaverInput(c *ui.Context, disableMotion bool, ev ui.In
 	}
 }
 
-func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH float32, bar ui.TitleBar) {
+func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barH float32, bar ui.TitleBar) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	disableMotion := a.agentMotionDisabled(c)
@@ -455,7 +456,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 }
 
 type screensaverHUDArgs struct {
-	p                     uiPalette
+	p                     kit.Palette
 	tones                 agentTones
 	tx                    locales.Messages
 	now                   time.Time
@@ -521,8 +522,8 @@ func (a *app) renderScreensaverHUD(c *ui.Context, args screensaverHUDArgs) {
 			Padding(13, 21).Radius(13).Gap(5).
 			Cursor(ui.CursorPointer).
 			Label(statusLabel)
-		a.applyPillSurface(card, c, p, 13, touchHover(c, card) || card.Pressed())
-		applyTouchPressScale(c, card, 0.96, a.agentMotionDisabled(c))
+		a.applyPillSurface(card, c, p, 13, kit.TouchHover(c, card) || card.Pressed())
+		kit.ApplyTouchPressScale(c, card, 0.96, a.agentMotionDisabled(c))
 		card.Border(1, p.Warning.Alpha(0.52))
 		card.Children(renderCardContent)
 		card.OnClick(func() {
@@ -545,11 +546,11 @@ func (a *app) renderScreensaverHUD(c *ui.Context, args screensaverHUDArgs) {
 			Absolute().Top(topPad).Right(rightPad).
 			MinHeight(a.touchControlSize(c, 36)).Padding(0, 14).Radius(18).
 			Center().Label(tx.ScreensaverExitButton()).Tooltip(tx.ScreensaverExitButton())
-		a.applyPillSurface(exitBtn, c, p, 18, touchHover(c, exitBtn) || exitBtn.Pressed())
-		applyTouchPressScale(c, exitBtn, 0.94, a.agentMotionDisabled(c))
+		a.applyPillSurface(exitBtn, c, p, 18, kit.TouchHover(c, exitBtn) || exitBtn.Pressed())
+		kit.ApplyTouchPressScale(c, exitBtn, 0.94, a.agentMotionDisabled(c))
 		exitBtn.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				closeIcon.standardView(c, p.Text)
+				kit.CloseIcon.StandardView(c, p.Text)
 				ui.Text(c, tx.ScreensaverExitButton()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 		})

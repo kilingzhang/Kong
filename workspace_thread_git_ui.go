@@ -10,6 +10,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type tdBranchListData struct {
@@ -51,7 +52,7 @@ func (a *app) renderTDBranchPickerHeader(
 	inBox := ui.Row(c.Key("ws-branch-search-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).Gap(6)
 	agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 	inBox.Children(func() {
-		searchIcon.standardView(c, tones.Tertiary).Shrink(0)
+		kit.SearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		in := ui.TextInputBase(c.Key("ws-branch-search-in-"+blk.ID), &pv.wsGitA.wsBranchQuery).FillWidth().MinWidth(0).
 			FontSize(12.5).TextColor(p.Text).Placeholder(tx.TdBranchSearchRefs()).
 			PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceBranchesTitle())
@@ -95,7 +96,7 @@ func (a *app) renderTDBranchPickerHeader(
 	if pv.wsGitA.wsBranchesErr != "" {
 		ui.Row(c).FillWidth().Padding(5, 8).Radius(7).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
-			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitA.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
@@ -109,7 +110,7 @@ func (a *app) renderTDBranchPickerHeader(
 				prBtn.Background(surf.RowHover)
 			}
 			prBtn.Children(func() {
-				agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+				agentBranchIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, prLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
 			})
 			prBtn.OnClick(func() {
@@ -127,7 +128,7 @@ func (a *app) renderTDBranchPickerHeader(
 			createBtn.Background(surf.RowHover)
 		}
 		createBtn.Children(func() {
-			newTabIcon.standardView(c, p.Accent).Shrink(0)
+			kit.NewTabIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, createLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
 		})
 		createBtn.OnClick(func() {
@@ -170,7 +171,7 @@ func (a *app) renderTDBranchLocalSection(
 			row.Background(surf.RowHover)
 		}
 		row.Children(func() {
-			agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, item.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			if isCur {
 				ui.Box(c).Padding(1, 5).Radius(4).Background(p.Accent.Alpha(0.14)).Children(func() {
@@ -188,7 +189,7 @@ func (a *app) renderTDBranchLocalSection(
 				})
 			}
 			if isCur {
-				checkIcon.standardView(c, p.Accent).Shrink(0)
+				kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 			}
 		})
 		row.OnClick(func() {
@@ -240,7 +241,7 @@ func renderTDBranchRemoteSection(
 			row.Background(surf.RowHover)
 		}
 		row.Children(func() {
-			agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
+			agentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, item.Name).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
 				ui.Text(c, tx.WtBadgeRemote()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
@@ -304,7 +305,7 @@ func (a *app) renderThreadDetailsBranchPickerPopover(c *ui.Context, args threadD
 
 			if pv.wsGitA.wsBranchesLoading || pv.wsGitA.wsCheckoutBusy {
 				ui.Row(c).FillWidth().Padding(8).Center().Gap(6).Children(func() {
-					renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+					kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
 					lbl := tx.GitChangesLoading()
 					if pv.wsGitA.wsCheckoutBusy {
 						lbl = tx.WorkspaceSwitchingBranch()
@@ -342,7 +343,7 @@ func (a *app) renderThreadDetailsBranchPickerPopover(c *ui.Context, args threadD
 				remToggle.Children(func() {
 					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
 					if pv.tdMenusB.tdStartFromRemote {
-						chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 					} else {
 						chk.Border(1, surf.PopoverBorder)
 					}
@@ -363,7 +364,7 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sid, args.root, args.sum
 	renderTDAnchoredPopover(c, "td-git-actions-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdGitActionsMenuOpen, 232, surf, func() {
 		ui.Column(c).FillWidth().Gap(2).Children(func() {
-			addMenuAction := func(key string, icon iconRef, label string, enabled bool, reason string, isDefault bool, run func()) {
+			addMenuAction := func(key string, icon kit.IconRef, label string, enabled bool, reason string, isDefault bool, run func()) {
 				row := ui.ButtonBase(c.Key(key)).
 					FillWidth().Height(29).Padding(0, 9).Radius(7).Gap(9).AlignItems(ui.Center).
 					Label(label).Disabled(!enabled || pv.wsGitB.wsGitBusy)
@@ -378,10 +379,10 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 					row.Opacity(0.48)
 				}
 				row.Children(func() {
-					icon.standardView(c, tones.Secondary).Shrink(0)
+					icon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 					if isDefault {
-						checkIcon.standardView(c, p.Accent).Shrink(0)
+						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 					}
 				})
 				row.OnClick(func() {
@@ -394,7 +395,7 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 			curDef := normalizeDefaultGitAction(a.prefs.Interface.DefaultGitAction)
 			hasDirty := sum.ChangedFiles > 0
 
-			addMenuAction("ws-gm-commit-"+blk.ID, wsCommitIcon, tx.WorkspaceGitActionCommit(),
+			addMenuAction("ws-gm-commit-"+blk.ID, kit.WSCommitIcon, tx.WorkspaceGitActionCommit(),
 				hasDirty, tx.TdGitReasonClean(), curDef == "commit", func() {
 					a.prefs.Interface.DefaultGitAction = "commit"
 					a.preferencesChanged()
@@ -406,7 +407,7 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 			if !sum.HasRemote {
 				cpReason = tx.TdGitReasonNoRemote()
 			}
-			addMenuAction("ws-gm-cp-"+blk.ID, wsCloudUploadIcon, tx.WorkspaceGitActionCommitPush(),
+			addMenuAction("ws-gm-cp-"+blk.ID, kit.WSCloudUploadIcon, tx.WorkspaceGitActionCommitPush(),
 				canCommitPush, cpReason, curDef == "commit_push", func() {
 					a.prefs.Interface.DefaultGitAction = "commit_push"
 					a.preferencesChanged()
@@ -418,12 +419,12 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 			if !sum.HasRemote {
 				pushReason = tx.TdGitReasonNoRemote()
 			}
-			addMenuAction("ws-gm-push-"+blk.ID, wsCloudUploadIcon, tx.TdGitActionPush(),
+			addMenuAction("ws-gm-push-"+blk.ID, kit.WSCloudUploadIcon, tx.TdGitActionPush(),
 				canPush, pushReason, false, func() {
 					runDirectGitOp("push")
 				})
 
-			addMenuAction("ws-gm-pr-"+blk.ID, wsPullRequestIcon, tx.WorkspaceGitActionCreatePR(),
+			addMenuAction("ws-gm-pr-"+blk.ID, kit.WSPullRequestIcon, tx.WorkspaceGitActionCreatePR(),
 				sum.HasRemote && sum.HasGH, tx.WorkspaceGitGHMissing(), curDef == "create_pr", func() {
 					a.prefs.Interface.DefaultGitAction = "create_pr"
 					a.preferencesChanged()
@@ -432,12 +433,12 @@ func (a *app) renderThreadDetailsGitActionsPopover(
 
 			ui.Box(c).FillWidth().Height(0.5).Margin(3, 0).Background(surf.PopoverBorder)
 
-			addMenuAction("ws-gm-pull-"+blk.ID, refreshIcon, tx.WorkspaceGitActionPull(),
+			addMenuAction("ws-gm-pull-"+blk.ID, kit.RefreshIcon, tx.WorkspaceGitActionPull(),
 				sum.Upstream != "", tx.TdGitReasonNoUpstream(), false, func() {
 					runDirectGitOp("pull")
 				})
 
-			addMenuAction("ws-gm-fetch-"+blk.ID, refreshIcon, tx.WorkspaceGitActionFetch(),
+			addMenuAction("ws-gm-fetch-"+blk.ID, kit.RefreshIcon, tx.WorkspaceGitActionFetch(),
 				sum.HasRemote, tx.TdGitReasonNoRemote(), false, func() {
 					runDirectGitOp("fetch")
 				})
@@ -522,9 +523,9 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 		}
 		mainBtn.Children(func() {
 			if pv.wsGitB.wsGitBusy {
-				renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
 			} else {
-				actIcon.standardView(c, tones.Secondary).Shrink(0)
+				actIcon.StandardView(c, tones.Secondary).Shrink(0)
 			}
 			ui.Text(c, actLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
@@ -550,7 +551,7 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 			moreBtn.Background(surf.RowHover)
 		}
 		moreBtn.Children(func() {
-			wsChevronDownIcon.standardView(c, tones.Tertiary)
+			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary)
 		})
 		moreBtn.OnClick(func() {
 			next := !pv.tdMenusA.tdGitActionsMenuOpen
@@ -565,7 +566,7 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 }
 
 func (a *app) renderThreadDetailsDiffRow(
-	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, surf kit.AgentSurfaceSpec, tx locales.Messages,
 	blk *UIBlock, sum kongrpc.FSGitSummaryOutput,
 ) {
 	effBase := sum.EffectiveBase
@@ -583,7 +584,7 @@ func (a *app) renderThreadDetailsDiffRow(
 	changesBtn := ui.ButtonBase(c.Key("ws-row-changes-" + blk.ID)).FillWidth().Label(tx.GitChangesPaneTitle())
 	a.styleThreadDetailsRow(c, changesBtn, p, surf, false, false)
 	changesBtn.Children(func() {
-		rpDiffIcon.standardView(c, tones.Secondary).Shrink(0)
+		kit.RpDiffIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.GitChangesPaneTitle()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
 			ui.Text(c, tx.GitChangesBasePrefix(baseShort)).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)

@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 const localServerID = "local"
@@ -248,7 +249,7 @@ func dialableEndpoints(endpoints []string) []string {
 		if trimmed == "" {
 			continue
 		}
-		if !platformDesktop && strings.HasPrefix(trimmed, "ssh://") {
+		if !kit.PlatformDesktop && strings.HasPrefix(trimmed, "ssh://") {
 			continue
 		}
 		out = append(out, trimmed)
@@ -499,7 +500,7 @@ func (a *app) serverClientFor(serverID string) *kongrpc.Client {
 }
 
 func (a *app) isSameLocalHost(serverID string) bool {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		return false
 	}
 	sid := normalizeServerID(serverID)

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/voice"
 	"kong/internal/pixelart"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strings"
@@ -61,9 +62,9 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 			}
 			expBtn.Children(func() {
 				if pv.compFocus.composerExpanded {
-					unzoomIcon.standardView(c, expCol)
+					kit.UnzoomIcon.StandardView(c, expCol)
 				} else {
-					zoomIcon.standardView(c, expCol)
+					kit.ZoomIcon.StandardView(c, expCol)
 				}
 			})
 			expBtn.OnClick(func() {
@@ -94,7 +95,7 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 				voiceBtn.Background(surf.RowHover)
 			}
 			voiceBtn.Children(func() {
-				agentMicIcon.standardView(c, tones.Secondary)
+				agentMicIcon.StandardView(c, tones.Secondary)
 			})
 			voiceBtn.OnClick(func() {
 				if !a.isDesktopPlatform() {
@@ -242,9 +243,9 @@ func (a *app) renderComposerInputRow(
 				if voiceBtn.Pressed() {
 					voiceBtn.Background(p.Pressed)
 				}
-				applyTouchPressScale(c, voiceBtn, 0.92, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, voiceBtn, 0.92, fc.disableMotion)
 				voiceBtn.Children(func() {
-					agentMicIcon.standardView(c, tones.Secondary)
+					agentMicIcon.StandardView(c, tones.Secondary)
 				})
 				voiceBtn.OnClick(func() {
 					a.touchHapticSelection(c)
@@ -268,11 +269,11 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	running, isDraft, sideChatWidth := args.running, args.isDraft, args.sideChatWidth
 	onSubmit, onInterrupt := args.onSubmit, args.onInterrupt
 	disableMotion := a.agentMotionDisabled(c)
-	touchTargets := usesTouchControls(c)
+	touchTargets := kit.UsesTouchControls(c)
 	shortKB := a.viewport.DockedComposer && a.viewport.IsShort() && a.viewport.KeyboardOpen
 	compactKB := a.viewport.DockedComposer && a.viewport.IsCompact() && a.viewport.KeyboardOpen
-	barHeight := workspaceControlSize(c, 30)
-	iconTarget := workspaceControlSize(c, 28)
+	barHeight := kit.WorkspaceControlSize(c, 30)
+	iconTarget := kit.WorkspaceControlSize(c, 28)
 	if shortKB {
 		barHeight, iconTarget = 32, 34
 	} else if compactKB {
@@ -392,7 +393,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		if !isDraft && blk != nil && blk.SessionID != "" {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && a.agentSupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
 				a.renderAgentReviewPopover(c, agentComposerDeckArgs{
-					t: t, p: p, tones: tones, m: uiMetrics(a.density == 1), tx: tx, pv: pv, sess: sess,
+					t: t, p: p, tones: tones, m: kit.Metrics(a.density == 1), tx: tx, pv: pv, sess: sess,
 				}, card)
 			}
 		}
@@ -416,9 +417,9 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 
 type composerModelEffortControlArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	blk           *UIBlock
 	pv            *agentPaneView
@@ -500,7 +501,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	orchActive := activeOrchID != ""
 	ultraActive := a.providerCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || readPromptUltrathink(pv.draft) != "none")
 	meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
-		Height(args.metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
+		Height(args.metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(kit.WorkspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
 	if orchActive {
 		combinedLabel = tx.SchedOrcCapsuleLabel()
 	}
@@ -524,9 +525,9 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	}
 	meBtn.Children(func() {
 		if orchActive {
-			agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
+			agentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
-			chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			return
 		}
 		iconCol := tones.Secondary
@@ -534,9 +535,9 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			iconCol = p.Accent
 		}
 		if args.isFast && a.modelSupportsFastForEngine(metaSID, effEngine, effModel) {
-			agentBoltIcon.standardView(c, p.Accent).Shrink(0)
+			agentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 		} else {
-			engineBrandIcon(effEngine).drawView(c, 13, iconCol, 0, false).Shrink(0)
+			engineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
 		}
 		ui.Text(c, modelLabel).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
 		if effortLabel != "" && !compactSideChat {
@@ -546,7 +547,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			}
 			renderEffort := func() {
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				renderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: 12, Weight: 400, Color: effCol, DisableMotion: disableMotion})
+				kit.RenderHD2DStaggeredText(c, pixelart.StaggeredTextSpec{Key: "composer-effort-lbl-" + blk.ID, PrevText: pv.prevRenderedEffort, Text: effortLabel, ChangedAt: pv.effortChangedAt, FontSize: 12, Weight: 400, Color: effCol, DisableMotion: disableMotion})
 			}
 			if sideChatRow {
 				ui.Row(c.Key("composer-effort-group-" + blk.ID)).Gap(meGap).AlignItems(ui.Center).Shrink(0).Children(renderEffort)
@@ -554,7 +555,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 				renderEffort()
 			}
 		}
-		chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	meBtn.OnClick(func() {
 		a.touchHapticSelection(c)
@@ -562,7 +563,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 		pv.pickerUI.modelListOpen = orchActive && pv.pickerUI.modelPickerOpen
 		pv.pickerUI.modelPickerQuery = ""
 		if pv.pickerUI.modelPickerOpen {
-			if isPhoneWorkspace(c) {
+			if kit.IsPhoneWorkspace(c) {
 				a.blurFocusedInputs(c)
 			}
 			if orchActive {
@@ -651,7 +652,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 						branchEl.Shrink(1)
 					}
 					branchEl.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+						agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 						if !iconOnlyBranch {
 							ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
 						}
@@ -735,7 +736,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 		metaScrollSt := ui.Local(c.Root(), "composer-meta-scroll-st-"+blk.ID, func() ui.ScrollState { return ui.ScrollState{} })
 		ms := ui.ScrollHorizontal(c.Key("composer-meta-scroll-"+blk.ID)).FillWidth().
 			TrackScroll(metaScrollSt).ScrollbarAxes(false, false)
-		applyHorizontalScrollFadeMask(ms, metaScrollSt)
+		kit.ApplyHorizontalScrollFadeMask(ms, metaScrollSt)
 		ms.Children(func() {
 			ui.Row(c.Key("composer-meta-"+blk.ID)).MinWidthPercent(100).Padding(0, 2).Gap(6).
 				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(metaChildren)
@@ -780,7 +781,7 @@ type modelEffortPickerProps struct {
 	activeOrchestrationID    string
 	onConfigureOrchestration func()
 	agentModelsFn            func(engine string) []composerModelRowItem
-	effortOptionsFn          func(engine, model string) []selectOption
+	effortOptionsFn          func(engine, model string) []kit.SelectOption
 	recEffortFn              func(engine, model string) string
 	supportsFastFn           func(engine, model string) bool
 	modelDisplayFn           func(engine, model string) string

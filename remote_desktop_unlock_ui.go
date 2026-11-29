@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"time"
@@ -564,7 +565,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 		ui.Row(c.Key("rd-lock-banner")).Height(38).Padding(0, 12, 0, 14).Gap(10).Radius(19).AlignItems(ui.Center).
 			Background(ui.RGBA(20, 23, 32, 0.90)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-			rdLockIcon.standardView(c, ch.amber).Shrink(0)
+			kit.RDLockIcon.StandardView(c, ch.amber).Shrink(0)
 			if st.unlockUI.autoUnlocking {
 				ui.Text(c, rhText("AutoUnlockingBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			} else {
@@ -576,7 +577,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 						ui.Text(c, rhText("UnlockNow")).FontSize(12).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 					})
 					btn.OnClick(func() {
-						playTouchHapticSelection(c)
+						kit.PlayTouchHapticSelection(c)
 						a.remoteDesktopOpenUnlockModal("unlock")
 					})
 				}
@@ -585,7 +586,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 	})
 }
 
-func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages) {
+func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages) {
 	st := a.remoteDesktopState()
 	if !st.unlockUI.unlockModalOpen {
 		return
@@ -594,7 +595,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	closeModal := func() {
 		st.unlockUI.unlockModalOpen = false
 		st.unlockUI.unlockPassDraft = ""
@@ -643,7 +644,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette
 
 			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
 				ui.Text(c, rhText("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
-				settingsTextField(c, "rd-unlock-password-input", &st.unlockUI.unlockPassDraft, rhText("UnlockPassword"), rhText("UnlockPasswordPlaceholder"), 0).
+				kit.SettingsTextField(c, "rd-unlock-password-input", &st.unlockUI.unlockPassDraft, rhText("UnlockPassword"), rhText("UnlockPasswordPlaceholder"), 0).
 					FillWidth().Password().AutoFocus().
 					OnSubmit(a.remoteDesktopSubmitUnlockModal)
 			})
@@ -652,7 +653,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette
 				remember := st.unlockUI.unlockModalSave
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					ui.Text(c, rhText("UnlockRemember")).Grow(1).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
-					settingsSwitchKeyed(c.Key("rd-unlock-remember"), &remember).
+					kit.SettingsSwitchKeyed(c.Key("rd-unlock-remember"), &remember).
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
 							st.unlockUI.unlockModalSave = remember
@@ -667,7 +668,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette
 
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if isConfig && st.status.AutoUnlockPasswordSet {
-					settingsButton(c, "rd-unlock-clear", p, rhText("UnlockPasswordClear")).
+					kit.SettingsButton(c, "rd-unlock-clear", p, rhText("UnlockPasswordClear")).
 						MinHeight(btnH).
 						Disabled(st.unlockUI.unlockBusy).
 						OnClick(func() {
@@ -679,11 +680,11 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette
 						})
 				}
 				ui.Spacer(c)
-				settingsButton(c, "rd-unlock-cancel", p, rhText("UnlockPasswordCancel")).
+				kit.SettingsButton(c, "rd-unlock-cancel", p, rhText("UnlockPasswordCancel")).
 					MinHeight(btnH).
 					Disabled(st.unlockUI.unlockBusy).
 					OnClick(closeModal)
-				settingsPrimaryButton(c, "rd-unlock-submit", p, submitLabel).
+				kit.SettingsPrimaryButton(c, "rd-unlock-submit", p, submitLabel).
 					MinHeight(btnH).
 					Disabled(st.unlockUI.unlockBusy || st.unlockUI.unlockPassDraft == "").
 					OnClick(a.remoteDesktopSubmitUnlockModal)

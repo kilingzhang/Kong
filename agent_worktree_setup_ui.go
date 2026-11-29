@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type worktreePopoverCtrlArgs struct {
-	p              uiPalette
+	p              kit.Palette
 	tones          agentTones
-	surf           agentSurfaceSpec
+	surf           kit.AgentSurfaceSpec
 	tx             locales.Messages
 	blk            *UIBlock
 	pv             *agentPaneView
@@ -71,7 +72,7 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 		}
 		reposBtn.Children(func() {
 			ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
-			chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 		})
 		reposBtn.OnClick(func() {
 			pv.wtPicker.wtReposMenuOpen = !pv.wtPicker.wtReposMenuOpen
@@ -124,7 +125,7 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 				row.Children(func() {
 					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
 					if checked {
-						chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 					} else {
 						chk.Border(1, surf.PopoverBorder)
 					}
@@ -357,7 +358,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 		}
 		summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
 		ui.Row(c.Key("wt-setup-done-bar-" + sess.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			checkIcon.standardView(c, tones.Tertiary).Shrink(0)
+			kit.CheckIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, summary).FontSize(13).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
 		})
 		return
@@ -398,9 +399,9 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 				ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
 					switch stage.Status {
 					case agentproto.WorktreeSetupStatusDone:
-						checkIcon.standardView(c, tones.Tertiary)
+						kit.CheckIcon.StandardView(c, tones.Tertiary)
 					case agentproto.WorktreeSetupStatusFailed:
-						statusErrorIcon.standardView(c, p.Danger)
+						kit.StatusErrorIcon.StandardView(c, p.Danger)
 					case agentproto.WorktreeSetupStatusRunning:
 						ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent)
 					case agentproto.WorktreeSetupStatusSkipped:
@@ -483,7 +484,7 @@ func (a *app) activateOrOpenTerminalByID(terminalID string) {
 	if anchorID == "" {
 		return
 	}
-	newID := wl.splitBlockSideWithPercent(anchorID, "down", blockKindTerminal, goldenSplitPct)
+	newID := wl.splitBlockSideWithPercent(anchorID, "down", blockKindTerminal, kit.GoldenSplitPct)
 	if newID == "" {
 		return
 	}

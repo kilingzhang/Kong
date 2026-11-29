@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -312,7 +313,7 @@ func swarmMemberStatusLabel(tx locales.Messages, status string) string {
 func renderSwarmMemberPixelSprite(c *ui.Context, o swarmMemberSpriteOpts) ui.Element {
 	size, dark, p, role, archetype, status, disableMotion :=
 		o.size, o.dark, o.p, o.role, o.archetype, o.status, o.disableMotion
-	primary, secondary, tertiary := pixelAccents(dark, p)
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	bodyColor := primary
 	accentColor := tertiary
 	switch {
@@ -455,7 +456,7 @@ func renderSwarmMemberPixelSprite(c *ui.Context, o swarmMemberSpriteOpts) ui.Ele
 }
 
 func (a *app) renderSwarmBoardBlock(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics,
+	c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics,
 	blk *UIBlock, fadeContent bool, paneW float32,
 ) {
 	tx := a.tx(c)
@@ -529,7 +530,7 @@ func (a *app) renderSwarmBoardBlock(
 					ui.TextInput(c.Key("swarm-seq-input-"+blk.ID), &st.jumpSeqInput).
 						Placeholder(tx.SwarmBoardJumpSeqPlaceholder()).
 						Width(64).Height(26).FontSize(11.5).Radius(6)
-					settingsButton(c, "swarm-seq-go-"+blk.ID, p, tx.SwarmBoardJumpSeqAction()).OnClick(func() {
+					kit.SettingsButton(c, "swarm-seq-go-"+blk.ID, p, tx.SwarmBoardJumpSeqAction()).OnClick(func() {
 						raw := strings.TrimPrefix(strings.TrimSpace(st.jumpSeqInput), "#")
 						if seq, err := strconv.ParseInt(raw, 10, 64); err == nil && seq > 0 {
 							a.swarmBoardJumpToSeq(sessID, seq)
@@ -585,7 +586,7 @@ func (a *app) renderSwarmBoardBlock(
 			ui.TextInput(c.Key("swarm-post-input-"+blk.ID), &st.postDraft).
 				Placeholder(tx.SwarmBoardPostPlaceholder()).
 				Height(28).Grow(1).FontSize(12).Radius(6)
-			sendBtn := settingsPrimaryButton(c, "swarm-post-send-"+blk.ID, p, tx.SwarmBoardPostAction())
+			sendBtn := kit.SettingsPrimaryButton(c, "swarm-post-send-"+blk.ID, p, tx.SwarmBoardPostAction())
 			sendBtn.OnClick(func() {
 				if strings.TrimSpace(st.postDraft) != "" {
 					draft := st.postDraft
@@ -612,7 +613,7 @@ func swarmArchetypeLabel(tx locales.Messages, archetype string) string {
 	}
 }
 
-func swarmStatusColors(p uiPalette, tones agentTones, status string) (ui.Color, ui.Color) {
+func swarmStatusColors(p kit.Palette, tones agentTones, status string) (ui.Color, ui.Color) {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "working":
 		return p.Success, p.Success.Alpha(0.14)

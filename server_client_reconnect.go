@@ -15,6 +15,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) reconnectLoop(gen uint64) {
@@ -95,7 +96,7 @@ func (a *app) stopServerAsync() {
 // poll still wins; explicit user actions pass true because the user already
 // confirmed the interruption.
 func (a *app) stopServerAsyncWithForce(force bool) {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		return
 	}
 	autoUpdate := !force && a.server.domainUpd.updatePending
@@ -406,7 +407,7 @@ func (a *app) stopLocalServerSupervisor() {
 // zero periodic timers run; OnDisconnect, connect failure, or unreachable recovery
 // re-arms the supervisor on demand.
 func (a *app) superviseLocalServer() {
-	if !platformDesktop || a == nil || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
+	if !kit.PlatformDesktop || a == nil || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
 		a.stopLocalServerSupervisor()
 		return
 	}
@@ -420,7 +421,7 @@ func (a *app) superviseLocalServer() {
 			if a.server.connLife.superviseTimer == timer {
 				a.server.connLife.superviseTimer = nil
 			}
-			if !platformDesktop || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
+			if !kit.PlatformDesktop || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
 				return
 			}
 			if a.winLifecycle.runtimeReady && !a.server.connecting {

@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func normalizeRightPanelBrowserURL(raw string) string {
@@ -260,7 +261,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 			if reloadBtn.Hovered() {
 				reloadBtn.Background(p.Hover)
 			}
-			reloadBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+			reloadBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
 			reloadBtn.OnClick(func() {
 				a.reloadRightPanelBrowser(s)
 				c.Services().Invalidate()
@@ -272,7 +273,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 				extBtn.Background(p.Hover)
 			}
 			extBtn.Children(func() {
-				externalOpenIcon.actionView(c, tones.Secondary)
+				kit.ExternalOpenIcon.ActionView(c, tones.Secondary)
 			})
 			extBtn.OnClick(func() {
 				if a.winLifecycle.runtimeReady {
@@ -297,7 +298,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 	}
 
 	ui.Column(c.Key("rp-browser-empty-" + s.ID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
-		rpBrowserIcon.standardView(c, tones.Tertiary)
+		kit.RpBrowserIcon.StandardView(c, tones.Tertiary)
 		if s.BrowserURL != "" {
 			ui.Text(c, s.BrowserURL).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
 		} else {
@@ -340,13 +341,13 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 	barH := a.touchControlSize(c, 32)
 	btnSz := a.touchControlSize(c, 22)
 	ui.Row(c.Key("rp-files-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		explorerIcon.standardView(c, p.Accent).Shrink(0)
+		kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
 		ui.Text(c, rootLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(pathfmt.ShortenHome(root))
 
-		hidIcon := eyeIcon
+		hidIcon := kit.EyeIcon
 		hidTip := tx.ExplorerShowHidden()
 		if subBlk.ExplorerShowHidden {
-			hidIcon = eyeSlashIcon
+			hidIcon = kit.EyeSlashIcon
 			hidTip = tx.ExplorerHideHidden()
 		}
 		hidBtn := ui.ButtonBase(c.Key("rp-files-hid-"+subBlk.ID)).Size(btnSz, btnSz).Radius(6).Center().Shrink(0).
@@ -356,7 +357,7 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 		} else if hidBtn.Hovered() {
 			hidBtn.Background(p.Hover)
 		}
-		hidBtn.Children(func() { hidIcon.actionView(c, tones.Secondary) })
+		hidBtn.Children(func() { hidIcon.ActionView(c, tones.Secondary) })
 		hidBtn.OnClick(func() {
 			subBlk.ExplorerShowHidden = !subBlk.ExplorerShowHidden
 			c.Services().Invalidate()
@@ -369,18 +370,18 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 		} else if refBtn.Hovered() {
 			refBtn.Background(p.Hover)
 		}
-		refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+		refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
 		refBtn.OnClick(func() { a.refreshExplorerPane(subBlk.ID) })
 	})
 	if surf.HeaderHairline.A > 0 {
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
 	}
 	ui.Column(c.Key("rp-files-tree-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
-		a.renderExplorerBlock(c, t, p, uiMetrics(a.density == 1), subBlk, fadeContent)
+		a.renderExplorerBlock(c, t, p, kit.Metrics(a.density == 1), subBlk, fadeContent)
 	})
 }
 
-func prStateBadgeColors(p uiPalette, tx locales.Messages, pr kongrpc.FSGitPullRequestItem) (label string, bg, fg ui.Color) {
+func prStateBadgeColors(p kit.Palette, tx locales.Messages, pr kongrpc.FSGitPullRequestItem) (label string, bg, fg ui.Color) {
 	if pr.IsDraft && pr.State == "OPEN" {
 		return tx.RpPRStateDraft(), p.SurfaceSubtle, p.Muted
 	}
@@ -399,7 +400,7 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 	a.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	if rp.prLoading && !rp.prLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
-			renderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
 		})
 		return
 	}
@@ -414,7 +415,7 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 		target = rp.prOut.CurrentPR
 	}
 	if target == nil {
-		a.renderFilePreviewEmptyCard(c, p, tx, wsPullRequestIcon, tx.RpDisabledNoBranchPR(), "", nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.WSPullRequestIcon, tx.RpDisabledNoBranchPR(), "", nil)
 		return
 	}
 	pr := *target
@@ -432,7 +433,7 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 					openBtn := ui.ButtonBase(c.Key("rp-pr-gh-"+s.ID)).Height(24).Padding(0, 9).Radius(6).Gap(5).
 						AlignItems(ui.Center).Label(tx.RpPROpenInGitHub()).Background(surf.SegmentTrackBg)
 					openBtn.Children(func() {
-						externalOpenIcon.standardView(c, tones.Secondary)
+						kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 						ui.Text(c, tx.RpPROpenInGitHub()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
@@ -465,12 +466,12 @@ func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRend
 	a.ensureRightPanelPRs(rpID, rp, sid, root, false)
 	if rp.prLoading && !rp.prLoaded {
 		ui.Column(c).Fill().Center().Gap(8).Children(func() {
-			renderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
 		})
 		return
 	}
 	if len(rp.prOut.PullRequests) == 0 {
-		a.renderFilePreviewEmptyCard(c, p, tx, rpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(), "", nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.RpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(), "", nil)
 		return
 	}
 	anchorID := rpID
@@ -489,7 +490,7 @@ func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRend
 				}
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)
 				row.Children(func() {
-					wsPullRequestIcon.standardView(c, stFg).Shrink(0)
+					kit.WSPullRequestIcon.StandardView(c, stFg).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, pr.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 						ui.Text(c, fmt.Sprintf("#%d · %s → %s", pr.Number, pr.HeadRefName, pr.BaseRefName)).
@@ -532,8 +533,8 @@ func (a *app) renderRightPanelRemoteDesktopSurface(c *ui.Context, rc *rightPanel
 	if ownerChat != nil {
 		anchorID = ownerChat.ID
 	}
-	a.renderFilePreviewEmptyCard(c, p, tx, wsRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
-		settingsPrimaryButton(c, "rp-rd-reopen-"+rpID, p, tx.RemoteRetry()).OnClick(func() {
+	a.renderFilePreviewEmptyCard(c, p, tx, kit.WSRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
+		kit.SettingsPrimaryButton(c, "rp-rd-reopen-"+rpID, p, tx.RemoteRetry()).OnClick(func() {
 			a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "")
 		})
 	})

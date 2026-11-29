@@ -8,6 +8,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type gitDiffGutterArgs struct {
@@ -60,10 +61,10 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 					AlignItems(ui.Center).Justify(ui.Start).Label(selFile.Path)
 				if toggleList.Pressed() {
 					toggleList.Background(p.Pressed)
-				} else if touchHover(c, toggleList) {
+				} else if kit.TouchHover(c, toggleList) {
 					toggleList.Background(p.Hover)
 				}
-				applyTouchPressScale(c, toggleList, 0.98, disableMotion)
+				kit.ApplyTouchPressScale(c, toggleList, 0.98, disableMotion)
 				toggleList.Children(func() {
 					targetDeg := float32(90)
 					if gp.splitDrag.filesCollapsed {
@@ -98,12 +99,12 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 				Label(tx.GitChangesOpenFileTooltip()).Tooltip(tx.GitChangesOpenFileTooltip())
 			if openFileBtn.Pressed() {
 				openFileBtn.Background(p.Pressed)
-			} else if touchHover(c, openFileBtn) {
+			} else if kit.TouchHover(c, openFileBtn) {
 				openFileBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, openFileBtn, 0.92, disableMotion)
+			kit.ApplyTouchPressScale(c, openFileBtn, 0.92, disableMotion)
 			openFileBtn.Children(func() {
-				externalOpenIcon.actionView(c, tones.Secondary)
+				kit.ExternalOpenIcon.ActionView(c, tones.Secondary)
 			})
 			openFileBtn.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -126,14 +127,14 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 
 		if entry == nil || entry.loading {
 			ui.Column(c.Key("changes-diff-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
-				renderPixelOrbitSpinner(c, 15, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 15, t.Dark, p, disableMotion)
 				ui.Text(c, tx.GitChangesLoadingDiff()).FontSize(12).TextColor(tones.Secondary)
 			})
 			return
 		}
 		if entry.err != "" {
-			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
-				settingsPrimaryButton(c, "changes-diff-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
+			a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
+				kit.SettingsPrimaryButton(c, "changes-diff-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					delete(gp.fileDiffs, selFile.Path)
 					a.ensureGitChangesFileDiff(blk.ID, gp, selFile.Path, selFile.Status == "U")
 				})
@@ -338,7 +339,7 @@ func (a *app) renderGitChangesDiffGutter(c *ui.Context, rc *gitChangesRenderCtx,
 				Label(tx.GitReviewAnnotateLine(strconv.Itoa(lineNum)))
 			if gutterBtn.Pressed() {
 				gutterBtn.Background(p.Pressed)
-			} else if touchHover(c, gutterBtn) {
+			} else if kit.TouchHover(c, gutterBtn) {
 				gutterBtn.Background(p.Hover)
 			}
 			gutterBtn.Children(func() {
@@ -442,7 +443,7 @@ func (a *app) renderGitChangesStackedSplit(c *ui.Context, rc *gitChangesRenderCt
 			grip.OnShortcut(0, ui.KeyUp, func() { nudge(-20) })
 			grip.OnShortcut(0, ui.KeyDown, func() { nudge(20) })
 
-			gripHovered := touchHover(c, grip)
+			gripHovered := kit.TouchHover(c, grip)
 			gripFocus := grip.FocusVisible()
 			grip.Draw(func(pt *ui.Painter, r ui.Rect) {
 				if touchUI {

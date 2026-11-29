@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func savePillSnap(t *testing.T, tt *testpreview.Tester, name string) {
@@ -575,10 +576,10 @@ func TestPillReduceMotionAndLocaleSwitch(t *testing.T) {
 	}
 
 	checkZeroMotion("AnimationStyleOff", func(a *app, tt *testpreview.Tester) {
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 	})
 	checkZeroMotion("ReduceMotionOS", func(a *app, tt *testpreview.Tester) {
-		a.motion = int(motionSnappy)
+		a.motion = int(kit.MotionSnappy)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	})
 
@@ -697,7 +698,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	a.material = 0
 	a.prefs.Interface.Scheme = 2
 	a.setLanguage("zh-Hans")
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt.SetDark(true)
 	tt.SetPreferences(ui.Preferences{})
 	tt.Frame()
@@ -773,8 +774,8 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 		motion       int
 		reduceMotion bool
 	}{
-		{name: "AnimationStyleOff", motion: int(motionOff)},
-		{name: "ReduceMotionOS", motion: int(motionSnappy), reduceMotion: true},
+		{name: "AnimationStyleOff", motion: int(kit.MotionOff)},
+		{name: "ReduceMotionOS", motion: int(kit.MotionSnappy), reduceMotion: true},
 	} {
 		a.motion = rmCase.motion
 		tt.SetPreferences(ui.Preferences{ReduceMotion: rmCase.reduceMotion})
@@ -825,9 +826,9 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 
 	ttEmpty := testpreview.NewTester(t, func(c *ui.Context) {
 		th := c.Theme()
-		p := aEmpty.themePalette(th.Dark, uiColors(th.Dark))
+		p := aEmpty.themePalette(th.Dark, kit.Colors(th.Dark))
 		tones := aEmpty.agentChatTones(th, p)
-		m := uiMetrics(aEmpty.density == 1)
+		m := kit.Metrics(aEmpty.density == 1)
 		tx := aEmpty.tx(c)
 		ui.Column(c).Fill().Background(p.Pane).Children(func() {
 			aEmpty.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: th, tones: tones, p: p, m: m, tx: tx, blk: emptyBlk, pv: emptyPV})

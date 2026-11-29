@@ -8,9 +8,10 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
-func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
+func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
 	badgeSize := float32(55)
 	titleSize := float32(44)
 	subSize := float32(15)
@@ -27,9 +28,9 @@ func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalett
 		heroBadge := ui.Box(c.Key("onboard-hero-badge")).Size(badgeSize+4, badgeSize+4).Radius(13).Center().
 			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.28))
 		heroBadge.Draw(func(pt *ui.Painter, r ui.Rect) {
-			primary, _, tertiary := pixelAccents(t.Dark, p)
-			drawHD2DGlow(pt, r.X+r.W*0.44, r.Y+r.H*0.46, r.W*0.95, primary, mapBoolFloat(t.Dark, 0.30, 0.16))
-			drawHD2DGlow(pt, r.X+r.W*0.64, r.Y+r.H*0.38, r.W*0.72, tertiary, mapBoolFloat(t.Dark, 0.24, 0.12))
+			primary, _, tertiary := kit.PixelAccents(t.Dark, p)
+			kit.DrawHD2DGlow(pt, r.X+r.W*0.44, r.Y+r.H*0.46, r.W*0.95, primary, mapBoolFloat(t.Dark, 0.30, 0.16))
+			kit.DrawHD2DGlow(pt, r.X+r.W*0.64, r.Y+r.H*0.38, r.W*0.72, tertiary, mapBoolFloat(t.Dark, 0.24, 0.12))
 			motes := [4]struct {
 				dx, dy float32
 				col    ui.Color
@@ -65,9 +66,9 @@ func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalett
 		ui.Row(c.Key("onboard-hero-pills")).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
 			a.renderOnboardingPill(c, t, p, tones, agentSparkIcon, tx.OnboardingPillParallel())
 			if a.isDesktopPlatform() {
-				a.renderOnboardingPill(c, t, p, tones, layerTiled, tx.OnboardingPillSplits())
+				a.renderOnboardingPill(c, t, p, tones, kit.LayerTiled, tx.OnboardingPillSplits())
 			}
-			a.renderOnboardingPill(c, t, p, tones, tailnetIcon, tx.OnboardingPillRemote())
+			a.renderOnboardingPill(c, t, p, tones, kit.TailnetIcon, tx.OnboardingPillRemote())
 		})
 
 		// Primary CTA button
@@ -79,16 +80,16 @@ func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalett
 	})
 }
 
-func (a *app) renderOnboardingPill(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, icon iconRef, label string) {
+func (a *app) renderOnboardingPill(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, icon kit.IconRef, label string) {
 	pill := ui.Row(c).Height(28).Padding(0, 12).Gap(6).AlignItems(ui.Center)
 	a.applyPillSurface(pill, c, p, 14, false)
 	pill.Children(func() {
-		icon.standardView(c, p.Accent).Shrink(0)
+		icon.StandardView(c, p.Accent).Shrink(0)
 		ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).SingleLine()
 	})
 }
 
-func (a *app) renderOnboardingCard(c *ui.Context, key string, t *ui.Theme, p uiPalette, compact bool, body func()) {
+func (a *app) renderOnboardingCard(c *ui.Context, key string, t *ui.Theme, p kit.Palette, compact bool, body func()) {
 	bg := p.SurfaceRaised.Alpha(0.95)
 	border := p.Border
 	if t.Dark {
@@ -109,11 +110,11 @@ func (a *app) renderOnboardingCard(c *ui.Context, key string, t *ui.Theme, p uiP
 	card := ui.Column(c.Key(key)).FillWidth().MaxWidth(520).Radius(13).
 		Background(bg).Border(1, border).Padding(padV, 21).Gap(gap).
 		Shadow(0, 14, 36, 0, ui.RGBA(0, 0, 0, 0.24))
-	applyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0.18)
+	kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0.18)
 	card.Children(body)
 }
 
-func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
+func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
 	f := &a.prefs.Interface
 	vp := a.viewport
 	if vp.WindowW == 0 {
@@ -194,7 +195,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 						{2, tx.MotionOverdrive()},
 						{3, tx.MotionOff()},
 					}
-					a.metalPerf.motionSeg = motionToSegmentIndex(motionMode(a.motion))
+					a.metalPerf.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
 					for _, opt := range opts {
 						seg := opt.seg
 						active := a.metalPerf.motionSeg == seg
@@ -208,7 +209,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 						} else {
 							btn.Background(p.SurfaceSubtle).Border(1, p.Border)
 						}
-						applyTouchPressScale(c, btn, 0.96, disableMotion)
+						kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 						txtCol := p.Text
 						weight := 500
 						if active {
@@ -221,7 +222,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 						btn.OnClick(func() {
 							a.touchHapticSelection(c)
 							a.metalPerf.motionSeg = seg
-							a.motion = int(segmentIndexToMotion(seg))
+							a.motion = int(kit.SegmentIndexToMotion(seg))
 							a.preferencesChanged()
 						})
 					}
@@ -249,7 +250,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 
 type onboardingReadyRenderOpts struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	usableW       float32
@@ -298,12 +299,12 @@ func (a *app) renderOnboardingMobileReadyStep(c *ui.Context, opts onboardingRead
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 			var scanBtn ui.Element
 			if connectedCount == 0 {
-				scanBtn = settingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
+				scanBtn = kit.SettingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
 			} else {
-				scanBtn = settingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
+				scanBtn = kit.SettingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
 			}
-			pasteBtn := settingsButton(c, "onboard-paste-pair", p, tx.RemotePastePairing()).MinHeight(actionH)
-			addBtn := settingsButton(c, "onboard-add-host", p, tx.RemoteAddHost()).MinHeight(actionH)
+			pasteBtn := kit.SettingsButton(c, "onboard-paste-pair", p, tx.RemotePastePairing()).MinHeight(actionH)
+			addBtn := kit.SettingsButton(c, "onboard-add-host", p, tx.RemoteAddHost()).MinHeight(actionH)
 			if narrowBtn {
 				scanBtn.FillWidth()
 				pasteBtn.FillWidth()
@@ -329,7 +330,7 @@ func (a *app) renderOnboardingMobileReadyStep(c *ui.Context, opts onboardingRead
 	})
 }
 
-func (a *app) renderOnboardingDesktopEnvCard(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, disableMotion bool) {
+func (a *app) renderOnboardingDesktopEnvCard(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, disableMotion bool) {
 	ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 		Padding(10, 12).Gap(7).Children(func() {
 		ui.Text(c, tx.OnboardingEnvHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
@@ -368,7 +369,7 @@ func (a *app) renderOnboardingDesktopEnvCard(c *ui.Context, p uiPalette, tones a
 	})
 }
 
-func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
+func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
 	vp := a.viewport
 	if vp.WindowW == 0 {
 		vp = a.updateViewportProfile(c)
@@ -391,7 +392,7 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 
 		ui.Row(c).FillWidth().Wrap().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 			Padding(10, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentFolderIcon.standardView(c, p.Accent).Shrink(0)
+			agentFolderIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, tx.OnboardingProjectHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
 				if len(a.agent.index.Projects) > 0 {
@@ -418,9 +419,9 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
-			newChatKey := firstNonEmptyString(a.shortcutDisplayFor("session.new"), platformCmdKeyText("⇧⌘N", "Ctrl+Shift+N"))
-			paletteKey := firstNonEmptyString(a.shortcutDisplayFor("session.switch"), platformCmdKeyText("⌘K", "Ctrl+K"))
-			sidebarKey := firstNonEmptyString(a.shortcutDisplayFor("client.sidebar.toggle"), platformCmdKeyText("⌘/", "Ctrl+/"))
+			newChatKey := firstNonEmptyString(a.shortcutDisplayFor("session.new"), kit.PlatformCmdKeyText("⇧⌘N", "Ctrl+Shift+N"))
+			paletteKey := firstNonEmptyString(a.shortcutDisplayFor("session.switch"), kit.PlatformCmdKeyText("⌘K", "Ctrl+K"))
+			sidebarKey := firstNonEmptyString(a.shortcutDisplayFor("client.sidebar.toggle"), kit.PlatformCmdKeyText("⌘/", "Ctrl+/"))
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				a.renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutNewChat(), newChatKey)
 				a.renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutPalette(), paletteKey)
@@ -466,14 +467,14 @@ func (a *app) chooseProjectAndEnterWorkspace() {
 	a.agentOpenProjectPickerWithDone(targetBlockID, a.completeOnboarding)
 }
 
-func (a *app) renderOnboardingStatusRow(c *ui.Context, p uiPalette, dotColor ui.Color, label string, busy, disableMotion bool) {
+func (a *app) renderOnboardingStatusRow(c *ui.Context, p kit.Palette, dotColor ui.Color, label string, busy, disableMotion bool) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), busy, disableMotion)
+		kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), busy, disableMotion)
 		ui.Text(c, label).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…")
 	})
 }
 
-func (a *app) renderOnboardingShortcutChip(c *ui.Context, p uiPalette, tones agentTones, label, keys string) {
+func (a *app) renderOnboardingShortcutChip(c *ui.Context, p kit.Palette, tones agentTones, label, keys string) {
 	ui.Row(c).Grow(1).MinWidth(120).Radius(8).Background(p.SurfaceSubtle).Border(0.5, p.Border).
 		Padding(6, 9).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 		ui.Text(c, label).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
@@ -483,17 +484,17 @@ func (a *app) renderOnboardingShortcutChip(c *ui.Context, p uiPalette, tones age
 	})
 }
 
-func (a *app) renderOnboardingSecondaryBtn(c *ui.Context, p uiPalette, tones agentTones, key, label string, onClick func()) {
+func (a *app) renderOnboardingSecondaryBtn(c *ui.Context, p kit.Palette, tones agentTones, key, label string, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 32)).Padding(0, 14).Radius(9).Center().Label(label).
 		Border(0.5, p.BorderStrong)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 	} else {
 		btn.Background(p.SurfaceSubtle)
 	}
-	applyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13).TextColor(p.Text).SingleLine()
 	})
@@ -505,20 +506,20 @@ func (a *app) renderOnboardingSecondaryBtn(c *ui.Context, p uiPalette, tones age
 	})
 }
 
-func (a *app) renderOnboardingPrimaryCTA(c *ui.Context, p uiPalette, key, label string, disableMotion bool, onClick func()) {
+func (a *app) renderOnboardingPrimaryCTA(c *ui.Context, p kit.Palette, key, label string, disableMotion bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 36)).Padding(0, 20).Radius(10).Center().Gap(7).Label(label)
 	switch {
 	case btn.Pressed():
 		btn.Background(p.Accent.Alpha(0.84))
-	case touchHover(c, btn):
+	case kit.TouchHover(c, btn):
 		btn.Background(p.Accent.Mix(ui.Hex("#ffffff"), 0.08))
 	default:
 		btn.Background(p.Accent)
 	}
-	applyTouchPressScale(c, btn, 0.96, disableMotion)
+	kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-		navForwardIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+		navForwardIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
 	})
 	btn.OnClick(func() {
 		a.touchHapticMedium(c)

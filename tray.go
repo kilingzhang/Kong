@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) closeAllWindows() {
@@ -232,7 +233,7 @@ func (a *app) dockVisible() bool {
 	return a.prefs.Interface.IconLocation != "Menu bar only" && !a.backgrounded
 }
 func (a *app) updateDockVisibility() {
-	if !platformDesktop || !nativeRuntimeReady() {
+	if !kit.PlatformDesktop || !nativeRuntimeReady() {
 		return
 	}
 	show := a.dockVisible()

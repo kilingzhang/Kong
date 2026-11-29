@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
@@ -105,7 +106,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 
 func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Build a long transcript containing a historical turn with a collapsible
 	// thought/tool trace in the middle so toggling it while scrolled up exercises

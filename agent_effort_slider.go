@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -75,7 +76,7 @@ func (s *agentEffortSliderState) isGalaxyStop(idx, maxIdx int) bool {
 	return maxIdx >= 1 && idx == maxIdx
 }
 
-func (s *agentEffortSliderState) sync(modelKey string, activeIdx, maxIdx int, opts []selectOption, now time.Time, disableMotion bool) {
+func (s *agentEffortSliderState) sync(modelKey string, activeIdx, maxIdx int, opts []kit.SelectOption, now time.Time, disableMotion bool) {
 	if maxIdx < 0 {
 		maxIdx = 0
 	}
@@ -152,7 +153,7 @@ func (s *agentEffortSliderState) setLevel(l, maxIdx int, oldLabel string, t time
 	}
 }
 
-func (s *agentEffortSliderState) hold(pos float64, maxIdx int, opts []selectOption, t time.Time, disableMotion bool) (int, bool) {
+func (s *agentEffortSliderState) hold(pos float64, maxIdx int, opts []kit.SelectOption, t time.Time, disableMotion bool) (int, bool) {
 	if maxIdx < 1 {
 		s.holding = false
 		return 0, false
@@ -234,12 +235,12 @@ func (s *agentEffortSliderState) shakeAt(t time.Time, disableMotion bool) (float
 	return a[0] + (b[0]-a[0])*k, a[1] + (b[1]-a[1])*k
 }
 
-func (s *agentEffortSliderState) effortTitleColor(t *ui.Theme, p uiPalette, now time.Time, disableMotion bool) ui.Color {
+func (s *agentEffortSliderState) effortTitleColor(t *ui.Theme, p kit.Palette, now time.Time, disableMotion bool) ui.Color {
 	g := s.galaxyLevel(now, disableMotion)
 	if g <= 0.005 {
 		return p.Accent
 	}
-	primary, secondary, tertiary := pixelAccents(t.Dark, p)
+	primary, secondary, tertiary := kit.PixelAccents(t.Dark, p)
 	if t.Dark {
 		return primary.Mix(tertiary.Mix(ui.Hex("#ffffff"), 0.25), 0.55*g)
 	}
@@ -247,7 +248,7 @@ func (s *agentEffortSliderState) effortTitleColor(t *ui.Theme, p uiPalette, now 
 }
 
 func (a *app) renderEffortAnimatedTitle(
-	c *ui.Context, t *ui.Theme, p uiPalette,
+	c *ui.Context, t *ui.Theme, p kit.Palette,
 	s *agentEffortSliderState, activeLabel string, now time.Time, disableMotion bool,
 ) {
 	const (
@@ -477,7 +478,7 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	}
 
 	// Top-stop Galaxy pixel starfield inside track.
-	primary, secondary, tertiary := pixelAccents(dark, p)
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	if g > 0.005 {
 		gt := g
 		if !disableMotion && s.galaxyLeft.IsZero() && !s.galaxyAt.IsZero() {
@@ -548,14 +549,14 @@ func paintEffortSliderTrack(pt *ui.Painter, r ui.Rect, args agentEffortSliderArg
 	}
 }
 
-func drawEffortPixelBrain(p *ui.Painter, cx, cy, width, galaxyBlend float32, dark bool, pal uiPalette) {
+func drawEffortPixelBrain(p *ui.Painter, cx, cy, width, galaxyBlend float32, dark bool, pal kit.Palette) {
 	rows := len(pixelBrainSprite)
 	cols := len(pixelBrainSprite[0])
 	px := width / float32(cols)
 	x0 := float32(math.Round(float64(cx-width/2)*2)) / 2
 	y0 := float32(math.Round(float64(cy-px*float32(rows)/2)*2)) / 2
 
-	primary, secondary, tertiary := pixelAccents(dark, pal)
+	primary, secondary, tertiary := kit.PixelAccents(dark, pal)
 	white := ui.Hex("#ffffff")
 	black := ui.Hex("#000000")
 
@@ -617,12 +618,12 @@ func drawEffortGalaxyTrack(p *ui.Painter, o effortPaintOpts) {
 		return
 	}
 	w := end - (trackX + 1)
-	primary, secondary, tertiary := pixelAccents(dark, pal)
+	primary, secondary, tertiary := kit.PixelAccents(dark, pal)
 	white := ui.Hex("#ffffff")
 	black := ui.Hex("#000000")
 	warn := pal.Warning
 	if warn.A == 0 {
-		warn = uiColors(dark).Warning
+		warn = kit.Colors(dark).Warning
 	}
 	deepFrom := pal.Canvas.Mix(secondary, 0.18).Mix(black, 0.45).Alpha(g)
 	deepTo := primary.Mix(secondary.Mix(black, 0.38), 0.72).Alpha(g)
@@ -669,7 +670,7 @@ func drawEffortRays(p *ui.Painter, o effortPaintOpts) {
 	cx, cy, g, secs, dark, pal, disableMotion := o.cx, o.cy, o.g, o.secs, o.dark, o.pal, o.disableMotion
 	const rays = 14
 	const startD = float32(14)
-	primary, secondary, tertiary := pixelAccents(dark, pal)
+	primary, secondary, tertiary := kit.PixelAccents(dark, pal)
 	rayColors := []ui.Color{
 		tertiary.Mix(pal.Muted, 0.25),
 		primary.Mix(secondary, 0.55),
@@ -696,11 +697,11 @@ func drawEffortRays(p *ui.Painter, o effortPaintOpts) {
 	}
 }
 
-func drawEffortBurst(p *ui.Painter, cx, cy, k float32, dark bool, pal uiPalette) {
+func drawEffortBurst(p *ui.Painter, cx, cy, k float32, dark bool, pal kit.Palette) {
 	if k <= 0 || k >= 1 {
 		return
 	}
-	primary, secondary, tertiary := pixelAccents(dark, pal)
+	primary, secondary, tertiary := kit.PixelAccents(dark, pal)
 	white := ui.Hex("#ffffff")
 	burstColors := []ui.Color{
 		primary,
@@ -723,7 +724,7 @@ func drawEffortBurst(p *ui.Painter, cx, cy, k float32, dark bool, pal uiPalette)
 
 func drawEffortSparkles(p *ui.Painter, o effortPaintOpts) {
 	cx, cy, g, secs, dark, pal, disableMotion := o.cx, o.cy, o.g, o.secs, o.dark, o.pal, o.disableMotion
-	_, _, tertiary := pixelAccents(dark, pal)
+	_, _, tertiary := kit.PixelAccents(dark, pal)
 	sparkTertiary := tertiary.Mix(ui.Hex("#ffffff"), 0.28)
 	for i := range 9 {
 		x := cx - 10 + 20*effortPixelHash(i, 2, 10)
@@ -744,7 +745,7 @@ func drawEffortSparkles(p *ui.Painter, o effortPaintOpts) {
 }
 
 func drawEffortGlow(p *ui.Painter, cx, cy, r float32, c ui.Color, a float32) {
-	drawHD2DGlow(p, cx, cy, r, c, a)
+	kit.DrawHD2DGlow(p, cx, cy, r, c, a)
 }
 
 func effortPixelHash(a, b, c int) float32 {

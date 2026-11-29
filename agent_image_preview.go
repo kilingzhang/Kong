@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -259,18 +260,18 @@ func sizeImagePreview(width, height, maxW, maxH, fit, zoom float32) imagePreview
 func imagePreviewControl(c *ui.Context, key, label string, width, height float32, enabled bool, action func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).Size(width, height).Radius(8).Center().
 		Label(label).Tooltip(label).Disabled(!enabled).OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		if action != nil {
 			action()
 		}
 	})
 	if btn.Pressed() {
 		btn.Background(ui.RGBA(255, 255, 255, 0.20))
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(ui.RGBA(255, 255, 255, 0.11))
 	}
 	if enabled {
-		applyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
+		kit.ApplyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
 	}
 	return btn
 }
@@ -326,12 +327,12 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 		if !in.disableMotion {
 			backdrop.Transition(ui.ElementTransition{
 				ExitDuration: 130 * time.Millisecond,
-				ExitEase:     motionEaseOut,
+				ExitEase:     kit.MotionEaseOut,
 				Exit:         &ui.Motion{Opacity: 0},
 			})
 			panel.Transition(ui.ElementTransition{
 				ExitDuration: 130 * time.Millisecond,
-				ExitEase:     motionEaseOut,
+				ExitEase:     kit.MotionEaseOut,
 				Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
 			})
 		}
@@ -409,12 +410,12 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 	if !in.disableMotion {
 		backdrop.Transition(ui.ElementTransition{
 			ExitDuration: 130 * time.Millisecond,
-			ExitEase:     motionEaseOut,
+			ExitEase:     kit.MotionEaseOut,
 			Exit:         &ui.Motion{Opacity: 0},
 		})
 		panel.Transition(ui.ElementTransition{
 			ExitDuration: 130 * time.Millisecond,
-			ExitEase:     motionEaseOut,
+			ExitEase:     kit.MotionEaseOut,
 			Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
 		})
 		enterScale := 0.92 + 0.08*enterProg
@@ -442,7 +443,7 @@ func (a *app) renderImagePreviewToolbar(c *ui.Context, args imagePreviewToolbarA
 				editBtn := ui.ButtonBase(c.Key("codex-image-preview-edit")).
 					Height(args.btnSize).Padding(0, 8).Radius(8).Gap(5).AlignItems(ui.Center).
 					Label(tx.AgentImageEdit()).Tooltip(tx.AgentImageEdit()).OnClick(func() {
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					a.closeImagePreview()
 					if tgt.feedbackAttID != "" {
 						a.openImageEditorForFeedbackAttachment(tgt.feedbackAttID)
@@ -452,27 +453,27 @@ func (a *app) renderImagePreviewToolbar(c *ui.Context, args imagePreviewToolbarA
 				})
 				if editBtn.Pressed() {
 					editBtn.Background(ui.RGBA(255, 255, 255, 0.22))
-				} else if touchHover(c, editBtn) {
+				} else if kit.TouchHover(c, editBtn) {
 					editBtn.Background(ui.RGBA(255, 255, 255, 0.12))
 				}
-				applyTouchPressScale(c, editBtn, 0.94, args.disableMotion)
+				kit.ApplyTouchPressScale(c, editBtn, 0.94, args.disableMotion)
 				editBtn.Children(func() {
-					wsEditIcon.standardView(c, args.white)
+					kit.WSEditIcon.StandardView(c, args.white)
 					ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(args.white).SingleLine()
 				})
 				ui.Box(c).Size(1, max(12, args.btnSize-10)).Background(ui.RGBA(255, 255, 255, 0.14)).Shrink(0)
 			}
 			imagePreviewControl(c, "codex-image-preview-zoom-out", tx.AgentImagePreviewZoomOut(), args.btnSize, args.btnSize, args.zoom > args.minZoom,
-				func() { setZoom(args.zoom / args.step) }).Children(func() { minimizeIcon.standardView(c, args.white) })
+				func() { setZoom(args.zoom / args.step) }).Children(func() { kit.MinimizeIcon.StandardView(c, args.white) })
 			imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), args.fitBtnW, args.btnSize, args.zoom != 1,
 				func() { setZoom(1) }).Children(func() {
-				applyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(args.fit*args.zoom*100)))))+"%").
+				kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(args.fit*args.zoom*100)))))+"%").
 					FontSize(11).TextColor(args.white).FontFeatures("tnum").SingleLine(), false)
 			})
 			imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), args.btnSize, args.btnSize, args.zoom < args.maxZoom,
-				func() { setZoom(args.zoom * args.step) }).Children(func() { newTabIcon.standardView(c, args.white) })
+				func() { setZoom(args.zoom * args.step) }).Children(func() { kit.NewTabIcon.StandardView(c, args.white) })
 			imagePreviewControl(c, "codex-image-preview-close", tx.AgentImagePreviewClose(), args.btnSize, args.btnSize, true,
-				a.closeImagePreview).Children(func() { closeIcon.standardView(c, args.whiteMuted) })
+				a.closeImagePreview).Children(func() { kit.CloseIcon.StandardView(c, args.whiteMuted) })
 		})
 	})
 }
@@ -548,7 +549,7 @@ func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePrev
 	})
 }
 
-func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {
+func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p kit.Palette, inSettingsWindow bool) {
 	st := &a.agent.mediaModals.imagePreview
 	if !st.open || st.src == nil {
 		return

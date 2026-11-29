@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -73,7 +74,7 @@ func (a *app) closeFloatingDevice() {
 	a.invalidateAllWindows()
 }
 
-func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPalette) {
+func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	if a == nil || !a.subsystems.deviceUI.floating.open || !a.isDesktopPlatform() {
 		return
 	}
@@ -156,27 +157,27 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 						FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 
-				miniBtn := func(key, tip string, icon iconRef, disabled bool, onClick func()) {
+				miniBtn := func(key, tip string, icon kit.IconRef, disabled bool, onClick func()) {
 					b := ui.ButtonBase(c.Key("dev-flt-"+key)).Size(22, 22).Radius(5).Center().Shrink(0).
 						Label(tip).Tooltip(tip).Disabled(disabled)
 					if b.Hovered() {
 						b.Background(p.Hover)
 					}
-					b.Children(func() { icon.actionView(c, tones.Secondary) })
+					b.Children(func() { icon.ActionView(c, tones.Secondary) })
 					b.OnClick(onClick)
 				}
 
-				miniBtn("home", tx.DevActHome(), devHomeIcon, false, func() {
+				miniBtn("home", tx.DevActHome(), kit.DevHomeIcon, false, func() {
 					a.evalDeviceWebView(f.webView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
 				})
-				miniBtn("shot", tx.DevActScreenshot(), rdCameraIcon, f.screenshotBusy, func() {
+				miniBtn("shot", tx.DevActScreenshot(), kit.RDCameraIcon, f.screenshotBusy, func() {
 					f.screenshotBusy = true
 					a.invalidateAllWindows()
 					a.saveDeviceScreenshotAsync(f.target.ServerID, f.target.HostID, f.target.DeviceID, f.target.Name, func() {
 						f.screenshotBusy = false
 					})
 				})
-				miniBtn("dock", tx.DevOpenInRightPanel(), rpMaximizeIcon, false, func() {
+				miniBtn("dock", tx.DevOpenInRightPanel(), kit.RpMaximizeIcon, false, func() {
 					target := f.target
 					anchor := f.anchorBlockID
 					if anchor == "" && a.layout != nil {
@@ -189,7 +190,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 						a.openRightPanelDeviceTarget(anchor, target)
 					}
 				})
-				miniBtn("close", tx.RpTabClose(), closeIcon, false, func() {
+				miniBtn("close", tx.RpTabClose(), kit.CloseIcon, false, func() {
 					a.closeFloatingDevice()
 				})
 			})
@@ -208,7 +209,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 					ui.WebView(c, wv).Fill()
 				} else {
 					ui.Column(c).Fill().Center().Padding(16).Gap(6).Background(p.Canvas).Children(func() {
-						rpDeviceIcon.standardView(c, p.Accent)
+						kit.RpDeviceIcon.StandardView(c, p.Accent)
 						ui.Text(c, f.target.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 						plat := "iOS"
 						if f.target.Platform == kongproto.PlatformAndroid {

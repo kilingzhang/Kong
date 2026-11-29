@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
-func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32) {
+func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)
@@ -61,14 +62,14 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		}
 		if gp.summaryLoading && !gp.hasLoaded {
 			ui.Column(c.Key("changes-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
-				renderPixelOrbitSpinner(c, 16, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, disableMotion)
 				ui.Text(c, tx.GitChangesLoading()).FontSize(12.5).TextColor(tones.Secondary)
 			})
 			return
 		}
 		if gp.summaryErr != "" && !gp.hasLoaded {
-			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, pathfmt.ShortenHomeInText(gp.summaryErr), "", func() {
-				settingsPrimaryButton(c, "changes-summary-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
+			a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(gp.summaryErr), "", func() {
+				kit.SettingsPrimaryButton(c, "changes-summary-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					a.refreshGitChangesPane(blk.ID, true)
 				})
 			})
@@ -88,7 +89,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 
 		if len(gp.summary.Files) == 0 {
 			ui.Column(c.Key("changes-clean-" + blk.ID)).Fill().Center().Padding(24).Gap(8).Children(func() {
-				statusDoneIcon.standardView(c, p.Success)
+				kit.StatusDoneIcon.StandardView(c, p.Success)
 				ui.Text(c, tx.GitChangesCleanTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.GitChangesCleanDesc()).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
@@ -120,11 +121,11 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 
 type gitChangesRenderCtx struct {
 	t                 *ui.Theme
-	p                 uiPalette
-	m                 UIMetrics
+	p                 kit.Palette
+	m                 kit.UIMetrics
 	tx                locales.Messages
 	tones             agentTones
-	surf              agentSurfaceSpec
+	surf              kit.AgentSurfaceSpec
 	wl                *workspaceLayout
 	blk               *UIBlock
 	gp                *gitChangesPane
@@ -196,7 +197,7 @@ func (a *app) renderGitChangesSummaryBar(c *ui.Context, rc *gitChangesRenderCtx)
 		ui.Box(c).Grow(1)
 
 		if gp.summaryLoading {
-			renderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
 		}
 
 		if a.rightPanelOwningSubBlock(blk.ID) != "" {
@@ -214,11 +215,11 @@ func (a *app) renderGitChangesSummaryBar(c *ui.Context, rc *gitChangesRenderCtx)
 				wrapBtn.Background(p.AccentContainer)
 			} else if wrapBtn.Pressed() {
 				wrapBtn.Background(p.Pressed)
-			} else if touchHover(c, wrapBtn) {
+			} else if kit.TouchHover(c, wrapBtn) {
 				wrapBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, wrapBtn, 0.92, disableMotion)
-			wrapBtn.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
+			kit.ApplyTouchPressScale(c, wrapBtn, 0.92, disableMotion)
+			wrapBtn.Children(func() { kit.WrapLinesIcon.ActionView(c, wrapTone) })
 			wrapBtn.OnClick(func() {
 				a.touchHapticSelection(c)
 				gp.softWrap = !gp.softWrap
@@ -229,11 +230,11 @@ func (a *app) renderGitChangesSummaryBar(c *ui.Context, rc *gitChangesRenderCtx)
 				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
 			if refBtn.Pressed() {
 				refBtn.Background(p.Pressed)
-			} else if touchHover(c, refBtn) {
+			} else if kit.TouchHover(c, refBtn) {
 				refBtn.Background(p.Hover)
 			}
-			applyTouchPressScale(c, refBtn, 0.92, disableMotion)
-			refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+			kit.ApplyTouchPressScale(c, refBtn, 0.92, disableMotion)
+			refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
 			refBtn.OnClick(func() {
 				a.touchHapticLight(c)
 				a.refreshGitChangesPane(blk.ID, true)
@@ -274,7 +275,7 @@ func (a *app) renderGitChangesSummaryBar(c *ui.Context, rc *gitChangesRenderCtx)
 func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCtx, effBase, baseDisplay string) {
 	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
 	blk, gp, disableMotion := rc.blk, rc.gp, rc.disableMotion
-	if isPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace(c) {
 		baseBtn := ui.ButtonBase(c.Key("changes-base-sheet-btn-"+blk.ID)).
 			Height(a.touchControlSize(c, 28)).Padding(0, 10).Radius(8).Gap(5).
 			AlignItems(ui.Center).Shrink(1).MinWidth(0).Role(ui.RolePopUpButton).
@@ -284,18 +285,18 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 		} else {
 			baseBtn.Background(surf.SegmentTrackBg)
 		}
-		applyTouchPressScale(c, baseBtn, 0.96, disableMotion)
+		kit.ApplyTouchPressScale(c, baseBtn, 0.96, disableMotion)
 		baseBtn.Children(func() {
-			agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.GitChangesBasePrefix(baseDisplay)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-			wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		})
 		baseBtn.OnClick(func() {
 			a.touchHapticSelection(c)
 			gp.baseSheetOpen = true
 		})
-		phonePopoverOrSheet(c, baseBtn, phonePopoverSheetOpts{key: "changes-base-sheet-" + blk.ID, open: &gp.baseSheetOpen, title: tx.GitChangesBasePrefix(baseDisplay),
-			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, baseBtn, kit.PhonePopoverSheetOpts{Key: "changes-base-sheet-" + blk.ID, Open: &gp.baseSheetOpen, Title: tx.GitChangesBasePrefix(baseDisplay),
+			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(panel ui.Element, _ bool) {
 			ui.Scroll(c.Key("changes-base-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Gap(3).Padding(4, 0, 8, 0).Children(func() {
 					seen := map[string]bool{}
@@ -313,12 +314,12 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 						} else if active {
 							it.Background(surf.RowSelected)
 						}
-						applyTouchPressScale(c, it, 0.98, disableMotion)
+						kit.ApplyTouchPressScale(c, it, 0.98, disableMotion)
 						it.Children(func() {
-							agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+							agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 							ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if active {
-								checkIcon.standardView(c, p.Accent).Shrink(0)
+								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 							}
 						})
 						it.OnClick(func() {
@@ -347,15 +348,15 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 			Label(tx.GitChangesBasePrefix(baseDisplay))
 		if baseBtn.Pressed() {
 			baseBtn.Background(p.Pressed)
-		} else if touchHover(c, baseBtn) {
+		} else if kit.TouchHover(c, baseBtn) {
 			baseBtn.Background(p.Hover)
 		} else {
 			baseBtn.Background(surf.SegmentTrackBg)
 		}
 		baseBtn.Children(func() {
-			agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+			agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.GitChangesBasePrefix(baseDisplay)).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-			wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		})
 		baseSel.Popup(func(panel ui.Element) {
 			panel.Margin(4, 0, 0, 0).Padding(4).Radius(10).MinWidth(180).MaxHeight(260).
@@ -368,14 +369,14 @@ func (a *app) renderGitChangesBaseSelector(c *ui.Context, rc *gitChangesRenderCt
 						return
 					}
 					seen[val] = true
-					it := baseSel.Item(val).Row().AlignItems(ui.Center).Gap(8).Height(workspaceControlSize(c, 26)).Padding(0, 12, 0, 10).Radius(5).Label(label)
+					it := baseSel.Item(val).Row().AlignItems(ui.Center).Gap(8).Height(kit.WorkspaceControlSize(c, 26)).Padding(0, 12, 0, 10).Radius(5).Label(label)
 					if it.Highlighted() {
 						it.Background(surf.RowSelected)
 					}
 					it.Children(func() {
 						ui.Text(c, label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if val == effBase {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
+							kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 				}
@@ -407,7 +408,7 @@ func (a *app) renderGitChangesFileList(c *ui.Context, container ui.Element, rc *
 	} else {
 		var openProg float32
 		if gp.splitDrag.fileListDragging || disableMotion {
-			openProg = container.Jump("changes-files-open", boolToFloat(!gp.splitDrag.filesCollapsed))
+			openProg = container.Jump("changes-files-open", kit.BoolToFloat(!gp.splitDrag.filesCollapsed))
 		} else {
 			openProg = a.agentProgress(container, "changes-files-open", !gp.splitDrag.filesCollapsed, c)
 		}
@@ -465,10 +466,10 @@ func (a *app) renderGitChangesFileList(c *ui.Context, container ui.Element, rc *
 						row.Background(surf.RowSelected)
 					} else if row.Pressed() {
 						row.Background(p.Pressed)
-					} else if touchHover(c, row) {
+					} else if kit.TouchHover(c, row) {
 						row.Background(surf.RowHover)
 					}
-					applyTouchPressScale(c, row, 0.98, disableMotion)
+					kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
 					stBg, stFg := gitChangeStatusColors(p, fileItem.Status)
 					row.Children(func() {
 						ui.Box(c).Size(17, 17).Radius(4).Center().Shrink(0).Background(stBg).Children(func() {

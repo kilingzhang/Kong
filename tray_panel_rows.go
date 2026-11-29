@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"time"
 )
@@ -17,7 +18,7 @@ type trayPanelActions struct {
 
 type trayPanelFrameCtx struct {
 	t              *ui.Theme
-	p              uiPalette
+	p              kit.Palette
 	tx             locales.Messages
 	now            time.Time
 	statusText     string
@@ -41,15 +42,15 @@ func (a *app) trayPanelRootTransition(noSpatial bool) ui.ElementTransition {
 	switch {
 	case noSpatial:
 		rootEnterTr.Duration = -1
-	case a.motion == int(motionNatural):
+	case a.motion == int(kit.MotionNatural):
 		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
 		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
-	case a.motion == int(motionOverdrive):
+	case a.motion == int(kit.MotionOverdrive):
 		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
 		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
 	default:
 		rootEnterTr.Duration = 130 * time.Millisecond
-		rootEnterTr.Ease = motionEaseOut
+		rootEnterTr.Ease = kit.MotionEaseOut
 		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
 	}
 	return rootEnterTr
@@ -162,7 +163,7 @@ func (a *app) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []tr
 				if noSpatial {
 					chevronShift = b.Jump("chev-x", chevTarget)
 				} else {
-					chevronShift = b.AnimateTo("chev-x", chevTarget, motionMicroAnim(motionMode(a.motion)))
+					chevronShift = b.AnimateTo("chev-x", chevTarget, kit.MotionMicroAnim(kit.MotionMode(a.motion)))
 				}
 				b.Padding(0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Image(c, a.currentAppIconBadge()).Size(32, 32)
@@ -174,7 +175,7 @@ func (a *app) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []tr
 						})
 					})
 					ui.Box(c).Translate(chevronShift, 0).Center().Children(func() {
-						forwardIcon.standardView(c, muted)
+						kit.ForwardIcon.StandardView(c, muted)
 					})
 				})
 			},
@@ -395,14 +396,14 @@ func (a *app) renderTrayVersionCopyButton(c *ui.Context, copyBtn ui.Element, fc 
 	selBg, selFg, versionsCopied := fc.selBg, fc.selFg, fc.versionsCopied
 	noSpatial := fc.instant || fc.reduced
 	copyHover := copyBtn.Hovered()
-	copyPressTarget := boolToFloat(copyBtn.Pressed())
+	copyPressTarget := kit.BoolToFloat(copyBtn.Pressed())
 	var copyPress float32
 	if noSpatial {
 		copyPress = copyBtn.Jump("copy-press", copyPressTarget)
 	} else {
-		anim := motionPressReleaseAnim(motionMode(a.motion))
+		anim := kit.MotionPressReleaseAnim(kit.MotionMode(a.motion))
 		if copyBtn.Pressed() {
-			anim = motionPressDownAnim(motionMode(a.motion))
+			anim = kit.MotionPressDownAnim(kit.MotionMode(a.motion))
 		}
 		copyPress = copyBtn.AnimateTo("copy-press", copyPressTarget, anim)
 	}
@@ -411,12 +412,12 @@ func (a *app) renderTrayVersionCopyButton(c *ui.Context, copyBtn ui.Element, fc 
 		copyBtn.Scale(s, s)
 	}
 	if !noSpatial {
-		copyBtn.Transition(ui.ElementTransition{Size: true, Colors: true, Duration: 140 * time.Millisecond, Ease: motionEaseOut})
+		copyBtn.Transition(ui.ElementTransition{Size: true, Colors: true, Duration: 140 * time.Millisecond, Ease: kit.MotionEaseOut})
 	}
 	copyKeyFocused := !a.subsystems.trayPanel.subOpen && a.subsystems.trayPanel.keyboard && a.subsystems.trayPanel.selected == 1
 	if versionsCopied {
 		copyBtn.Height(22).Padding(0, 8).Radius(11).Gap(4).Background(p.Success.Alpha(0.12)).Children(func() {
-			applyIconSwapTransition(c, copiedIcon.standardView(c, p.Success))
+			kit.ApplyIconSwapTransition(c, kit.CopiedIcon.StandardView(c, p.Success))
 			ui.Text(c, tx.ServerCopied()).FontSize(11).FontWeight(500).SingleLine().TextColor(p.Success)
 		})
 	} else {
@@ -435,7 +436,7 @@ func (a *app) renderTrayVersionCopyButton(c *ui.Context, copyBtn ui.Element, fc 
 			iconCol = p.Text
 		}
 		copyBtn.Size(26, 26).Background(bg).Children(func() {
-			applyIconSwapTransition(c, copyIcon.standardView(c, iconCol))
+			kit.ApplyIconSwapTransition(c, kit.CopyIcon.StandardView(c, iconCol))
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 	"strings"
@@ -391,8 +392,8 @@ func (a *app) configureAntigravityBinaryConfig(cfg agentproto.ProviderBinaryConf
 	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": cfg}, 10*time.Second)
 }
 
-func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []selectOption {
-	return []selectOption{
+func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []kit.SelectOption {
+	return []kit.SelectOption{
 		{Value: agentproto.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
 		{Value: agentproto.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
 		{Value: agentproto.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},

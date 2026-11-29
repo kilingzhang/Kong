@@ -12,6 +12,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/client/previewfs"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -296,7 +297,7 @@ func (a *app) openPreviewFileFromCard(c *ui.Context, blockID string, fp *filePre
 	}
 }
 
-func (a *app) renderSkillResources(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
+func (a *app) renderSkillResources(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, fm *markdownFrontMatter) {
 	if len(fm.Resources) == 0 && len(fm.MissingRefs) == 0 {
 		return
 	}
@@ -317,7 +318,7 @@ func (a *app) renderSkillResources(c *ui.Context, p uiPalette, tx locales.Messag
 			row.Background(p.Hover)
 		}
 		row.Children(func() {
-			filePreviewIconForPath(res.AbsPath).standardView(c, p.Muted)
+			filePreviewIconForPath(res.AbsPath).StandardView(c, p.Muted)
 			ui.Text(c, res.RelPath).Font(a.monoFontFamily()).FontSize(10.5).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 			if res.Referenced {
@@ -337,7 +338,7 @@ func (a *app) renderSkillResources(c *ui.Context, p uiPalette, tx locales.Messag
 	if len(fm.MissingRefs) > 0 {
 		ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer).Children(func() {
-			statusErrorIcon.standardView(c, p.DangerOnContainer)
+			kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
 			ui.Text(c, tx.FilePreviewSkillMissingRefs(len(fm.MissingRefs))).
 				FontSize(10.5).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
 			ui.Text(c, strings.Join(fm.MissingRefs, ", ")).Font(a.monoFontFamily()).FontSize(10).
@@ -346,7 +347,7 @@ func (a *app) renderSkillResources(c *ui.Context, p uiPalette, tx locales.Messag
 	}
 }
 
-func (a *app) renderAgentContextCard(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane, ctx *agentContextPreview) {
+func (a *app) renderAgentContextCard(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane, ctx *agentContextPreview) {
 	if ctx == nil {
 		return
 	}
@@ -356,7 +357,7 @@ func (a *app) renderAgentContextCard(c *ui.Context, p uiPalette, tx locales.Mess
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(34, 34).Radius(9).Center().Shrink(0).
 				Background(p.InfoContainer).Border(0.5, p.Info.Alpha(0.25)).Children(func() {
-				contextIcon.standardView(c, p.InfoOnContainer)
+				kit.ContextIcon.StandardView(c, p.InfoOnContainer)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Text(c, tx.FilePreviewAgentContext()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
@@ -375,7 +376,7 @@ func (a *app) renderAgentContextCard(c *ui.Context, p uiPalette, tx locales.Mess
 				row.Background(p.Hover)
 			}
 			row.Children(func() {
-				filePreviewIconForPath(file.Path).standardView(c, p.Muted)
+				filePreviewIconForPath(file.Path).StandardView(c, p.Muted)
 				ui.Text(c, file.DisplayPath).Font(a.monoFontFamily()).FontSize(10.5).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 				if file.Root {
@@ -395,7 +396,7 @@ func (a *app) renderAgentContextCard(c *ui.Context, p uiPalette, tx locales.Mess
 		if len(ctx.Missing) > 0 {
 			ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 				Background(p.DangerContainer).Children(func() {
-				statusErrorIcon.standardView(c, p.DangerOnContainer)
+				kit.StatusErrorIcon.StandardView(c, p.DangerOnContainer)
 				ui.Text(c, tx.FilePreviewAgentContextMissing(len(ctx.Missing))).
 					FontSize(10.5).TextColor(p.DangerOnContainer).SingleLine().MinWidth(0).Grow(1)
 				ui.Text(c, strings.Join(ctx.Missing, ", ")).Font(a.monoFontFamily()).FontSize(10).
@@ -406,7 +407,7 @@ func (a *app) renderAgentContextCard(c *ui.Context, p uiPalette, tx locales.Mess
 			tip := strings.Join(ctx.DuplicateSections, "\n")
 			ui.Row(c).FillWidth().Padding(4, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 				Background(p.WarningContainer).Tooltip(tip).Children(func() {
-				statusBlockedIcon.standardView(c, p.WarningOnContainer)
+				kit.StatusBlockedIcon.StandardView(c, p.WarningOnContainer)
 				ui.Text(c, tx.FilePreviewAgentContextDuplicates(len(ctx.DuplicateSections))).
 					FontSize(10.5).TextColor(p.WarningOnContainer).SingleLine().MinWidth(0).Grow(1)
 				ui.Text(c, strings.Join(ctx.DuplicateSections, ", ")).Font(a.monoFontFamily()).FontSize(10).

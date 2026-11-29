@@ -27,6 +27,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -58,8 +59,8 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	a.compactNavB.platformDesktopOverride = &mobile
 	defer func() { a.compactNavB.platformDesktopOverride = nil }()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{Running: true, Version: kongproto.Version, HostID: "hostid:phone"}
 
@@ -76,7 +77,7 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	view := func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})
@@ -159,8 +160,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{
 		Running:     true,
@@ -281,7 +282,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.server.connected = false
 	a.prefs.Interface.Language = "en"
 	ttMobile := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})
@@ -305,8 +306,8 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
 	a.subsystems.remoteHostsUI.disc.discovered = []kongproto.DiscoveredHost{
@@ -439,8 +440,8 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"h-scroll-1": true}
 	a.gw.hosts = []kongproto.HostRecord{
@@ -507,8 +508,8 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 
 	rec := kongproto.HostRecord{
@@ -556,8 +557,8 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.server.prefsSync.draft = kongproto.ServerSettings{
@@ -685,8 +686,8 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.server.prefsSync.draft = kongproto.ServerSettings{
@@ -752,8 +753,8 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.server.p2pDiag.p2pDiagOpen = true
@@ -865,8 +866,8 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 
 	rec := kongproto.HostRecord{
@@ -907,8 +908,8 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 
 	rec := kongproto.HostRecord{
@@ -958,8 +959,8 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
 	a.subsystems.remoteHostsUI.disc.discovered = []kongproto.DiscoveredHost{
@@ -1064,8 +1065,8 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
 	a.subsystems.remoteHostsUI.disc.discovered = merged
@@ -1090,8 +1091,8 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.gw.mu.Lock()
 	a.gw.pairedClients = []kongproto.PairedClientSummary{
@@ -1116,7 +1117,7 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 
 	a.settings.navigateSubpage("paired_devices")
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})
@@ -1410,8 +1411,8 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.cloudMesh.backend = &slowDiscoveryCloudBackend{}
 	store := &stubDiscoveryRemoteHostStore{
@@ -1452,8 +1453,8 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 
 	p2pFullEP := "p2p://cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b957ab"
@@ -1520,8 +1521,8 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 
 	renderMyDevices := func(dark bool) func(c *ui.Context) {
 		return func(c *ui.Context) {
-			p := uiColors(dark)
-			_, contentBg, cardBg, _, _, _, _, _ := appSettingsSurfaces(dark, p)
+			p := kit.Colors(dark)
+			_, contentBg, cardBg, _, _, _, _, _ := kit.AppSettingsSurfaces(dark, p)
 			ui.Column(c).Fill().Background(contentBg).Padding(20).Children(func() {
 				a.remoteHostsSettings(c, p, cardBg)
 			})
@@ -1653,8 +1654,8 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("host:dev")
 	a.setActiveGateway(gw, "gw:dev", "dev", "tailscale", 24)
@@ -1727,8 +1728,8 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.setActiveGateway(newFakeGateway("host:dev"), "gw:dev", "dev", "tailscale", 24)
 	a.server.connected = true
 	a.server.status.You = &kongproto.Principal{PairedClientID: "shared-1"}
@@ -1796,7 +1797,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
 	ttDesktop := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(true)
+		p := kit.Colors(true)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#1e2028"))
 		})
@@ -1807,7 +1808,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	ttMobile := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(true)
+		p := kit.Colors(true)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#1e2028"))
 		})

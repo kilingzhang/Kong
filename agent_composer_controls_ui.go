@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -21,9 +22,9 @@ type composerViewportFlags struct {
 
 type composerRenderCtx struct {
 	t                 *ui.Theme
-	p                 uiPalette
+	p                 kit.Palette
 	tones             agentTones
-	surf              agentSurfaceSpec
+	surf              kit.AgentSurfaceSpec
 	tx                locales.Messages
 	blk               *UIBlock
 	pv                *agentPaneView
@@ -64,12 +65,12 @@ func (a *app) applyComposerSendFeedback(c *ui.Context, fc *composerRenderCtx, ca
 	if !fc.disableMotion && !pv.lastSendAt.IsZero() {
 		raw := c.Now().Sub(pv.lastSendAt).Seconds() / 0.22
 		if raw >= 0 && raw < 1 {
-			primary, secondary, tertiary := pixelAccents(t.Dark, p)
+			primary, secondary, tertiary := kit.PixelAccents(t.Dark, p)
 			u := float32(1 - math.Pow(1-raw, 3))
 			fade := float32(1 - raw)
 			energy := a.hd2dEnergyScale(c)
 			if a.isOverdriveMotion(c) {
-				if dx, dy, active := hd2dMicroShakeOffset(c.Now(), pv.lastSendAt, 1.15, fc.disableMotion); active {
+				if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), pv.lastSendAt, 1.15, fc.disableMotion); active {
 					card.Translate(dx, dy)
 				}
 			}
@@ -77,7 +78,7 @@ func (a *app) applyComposerSendFeedback(c *ui.Context, fc *composerRenderCtx, ca
 			card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 				ox := r.X + r.W - 29
 				oy := r.Y + r.H - 22
-				drawHD2DShockwaveBurst(pt, ox, oy, float32(raw), max(0.88, energy*0.86), t.Dark, p)
+				kit.DrawHD2DShockwaveBurst(pt, ox, oy, float32(raw), max(0.88, energy*0.86), t.Dark, p)
 				launchSparks := [6]struct {
 					dx, dy, sz float32
 					col        ui.Color
@@ -125,7 +126,7 @@ func (a *app) renderComposerAttachButton(c *ui.Context, fc *composerRenderCtx, s
 		attachCol = p.Accent
 	}
 	attachBtn.Children(func() {
-		agentPaperclipIcon.standardView(c, attachCol)
+		agentPaperclipIcon.StandardView(c, attachCol)
 	})
 	a.bindPlatformAttachmentPicker(c, p, attachBtn, blk.ID)
 }
@@ -143,12 +144,12 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 	}
 	if plusBtn.Pressed() {
 		plusBtn.Background(p.Pressed)
-	} else if touchHover(c, plusBtn) {
+	} else if kit.TouchHover(c, plusBtn) {
 		plusBtn.Background(surf.RowHover)
 	}
-	applyTouchPressScale(c, plusBtn, 0.92, fc.disableMotion)
+	kit.ApplyTouchPressScale(c, plusBtn, 0.92, fc.disableMotion)
 	plusBtn.Children(func() {
-		newTabIcon.standardView(c, tones.Secondary)
+		kit.NewTabIcon.StandardView(c, tones.Secondary)
 	})
 	insertTrigger := func(ch string) {
 		prefix := ""
@@ -161,14 +162,14 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 		pv.compFocus.composerHandle.Focus(c)
 		a.invalidateAllWindows()
 	}
-	if isPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace(c) {
 		plusOpen := ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false })
 		plusBtn.OnClick(func() {
 			a.touchHapticSelection(c)
 			*plusOpen = !*plusOpen
 		})
-		phonePopoverOrSheet(c, plusBtn, phonePopoverSheetOpts{key: "composer-plus-sheet-" + blk.ID, open: plusOpen, title: tx.AgentComposerActionsLabel(),
-			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, plusBtn, kit.PhonePopoverSheetOpts{Key: "composer-plus-sheet-" + blk.ID, Open: plusOpen, Title: tx.AgentComposerActionsLabel(),
+			SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
 			type plusSheetAction struct {
 				key   string
 				badge string
@@ -191,7 +192,7 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 					if row.Pressed() {
 						row.Background(p.Pressed)
 					}
-					applyTouchPressScale(c, row, 0.97, fc.disableMotion)
+					kit.ApplyTouchPressScale(c, row, 0.97, fc.disableMotion)
 					row.Children(func() {
 						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 							Background(p.Accent.Alpha(0.12)).Children(func() {
@@ -238,7 +239,7 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 
 func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx, actionHeight float32) {
 	p, tones, surf, tx, blk, pv, sv := fc.p, fc.tones, fc.surf, fc.tx, fc.blk, fc.pv, fc.sv
-	touchSug := usesTouchControls(c)
+	touchSug := kit.UsesTouchControls(c)
 	pillH := float32(22)
 	pillPadX := float32(7)
 	pillRadius := float32(6)
@@ -262,10 +263,10 @@ func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx
 		Tooltip(tx.AgentPromptSuggestionAcceptHint())
 	if acceptBtn.Pressed() {
 		acceptBtn.Background(p.Pressed)
-	} else if touchHover(c, acceptBtn) {
+	} else if kit.TouchHover(c, acceptBtn) {
 		acceptBtn.Background(surf.RowHover)
 	}
-	applyTouchPressScale(c, acceptBtn, 0.96, fc.disableMotion)
+	kit.ApplyTouchPressScale(c, acceptBtn, 0.96, fc.disableMotion)
 	acceptBtn.Children(func() {
 		pillLabel := tx.AgentPromptSuggestionTabPill()
 		if touchSug {
@@ -289,11 +290,11 @@ func (a *app) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx
 			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 		if dismissBtn.Pressed() {
 			dismissBtn.Background(p.Pressed)
-		} else if touchHover(c, dismissBtn) {
+		} else if kit.TouchHover(c, dismissBtn) {
 			dismissBtn.Background(surf.RowHover)
 		}
-		applyTouchPressScale(c, dismissBtn, 0.92, fc.disableMotion)
-		dismissBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, fc.disableMotion)
+		dismissBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 		dismissBtn.OnClick(func() {
 			a.touchHapticLight(c)
 			a.agentDismissPromptSuggestion(sessID, turnID)
@@ -377,18 +378,18 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 	}
 	var sendReady float32
 	if fc.disableMotion {
-		sendReady = sendBtn.Jump("send-ready", boolToFloat(btnEnabled))
+		sendReady = sendBtn.Jump("send-ready", kit.BoolToFloat(btnEnabled))
 	} else {
-		sendReady = sendBtn.AnimateTo("send-ready", boolToFloat(btnEnabled), ui.Animation{Duration: 150 * time.Millisecond, Ease: motionEaseOut})
+		sendReady = sendBtn.AnimateTo("send-ready", kit.BoolToFloat(btnEnabled), ui.Animation{Duration: 150 * time.Millisecond, Ease: kit.MotionEaseOut})
 	}
 	liveBg := surf.SendDisabledBg.Mix(activeBg, sendReady)
 	if btnEnabled {
-		applyInteractivePressScale(c, sendBtn, 0.94, 0.92, fc.disableMotion)
+		kit.ApplyInteractivePressScale(c, sendBtn, 0.94, 0.92, fc.disableMotion)
 	}
 	if btnEnabled && !sendBtn.Pressed() && !fc.disableMotion && !pv.lastSendAt.IsZero() {
 		ms := c.Now().Sub(pv.lastSendAt).Seconds() * 1000
 		if ms >= 0 && ms < 210 {
-			u := motionEaseBackOut(float32(ms / 210))
+			u := kit.MotionEaseBackOut(float32(ms / 210))
 			sc := 0.93 + 0.07*u
 			sendBtn.Scale(sc, sc)
 			c.AnimationFrame()
@@ -396,9 +397,9 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 	}
 	renderSendIcon := func() {
 		if showContinue {
-			applyIconSwapTransition(c, agentPlayIcon.standardView(c, fg)).Translate(0.5, 0)
+			kit.ApplyIconSwapTransition(c, agentPlayIcon.StandardView(c, fg)).Translate(0.5, 0)
 		} else {
-			applyIconSwapTransition(c, agentSendIcon.standardView(c, fg))
+			kit.ApplyIconSwapTransition(c, agentSendIcon.StandardView(c, fg))
 		}
 	}
 	if visualSize < actionHeight {
@@ -452,7 +453,7 @@ func (a *app) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderC
 		if fc.vpFlags.shortKB {
 			in.Lines(1, 3).MinHeight(26)
 		} else {
-			in.Lines(2, 7).MinHeight(workspaceControlSize(c, 46))
+			in.Lines(2, 7).MinHeight(kit.WorkspaceControlSize(c, 46))
 		}
 		pv.cosmos.ObserveDraft(c.Now(), len(pv.draft), fc.disableMotion)
 		return
@@ -507,13 +508,13 @@ func (a *app) configureComposerTextAreaSizing(c *ui.Context, fc *composerRenderC
 		}
 		return
 	}
-	in.Lines(1, 8).MinHeight(workspaceControlSize(c, 34))
+	in.Lines(1, 8).MinHeight(kit.WorkspaceControlSize(c, 34))
 }
 
 func (a *app) applyComposerPointerAndFocusGlow(c *ui.Context, fc *composerRenderCtx, inputBody, card, in ui.Element) {
 	t, p, pv := fc.t, fc.p, fc.pv
 	composerCursor := ui.CursorDefault
-	if effectiveNoHover(c) || !inputBody.Hovered() {
+	if kit.EffectiveNoHover(c) || !inputBody.Hovered() {
 		pv.compFocus.composerPtrOver = false
 		pv.compFocus.composerPtrSettled = false
 	} else if !pv.compFocus.composerPtrSettled {
@@ -567,14 +568,14 @@ func (a *app) applyComposerPointerAndFocusGlow(c *ui.Context, fc *composerRender
 		}
 		card.Border(borderW, borderCol)
 	} else {
-		applyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, fc.cardRadius, focusStrength)
+		kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, fc.cardRadius, focusStrength)
 	}
 	if (focusStrength > 0 || fc.ultraActive) && !c.Preferences().HighContrast {
 		glowStrength := focusStrength
 		if glowStrength < 0.42 && fc.ultraActive {
 			glowStrength = 0.42
 		}
-		primary, _, tertiary := pixelAccents(t.Dark, p)
+		primary, _, tertiary := kit.PixelAccents(t.Dark, p)
 		if fc.ultraActive {
 			primary = p.Accent
 			tertiary = p.Accent
@@ -583,10 +584,10 @@ func (a *app) applyComposerPointerAndFocusGlow(c *ui.Context, fc *composerRender
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
 			glowAlpha := mapBoolFloat(t.Dark, 0.14, 0.08) * glowStrength
 			pt.Clip(r, cardRadius, func() {
-				drawHD2DGlow(pt, r.X+22, r.Y+16, 46, primary, glowAlpha)
-				drawHD2DGlow(pt, r.X+r.W-24, r.Y+r.H-16, 46, tertiary, glowAlpha)
+				kit.DrawHD2DGlow(pt, r.X+22, r.Y+16, 46, primary, glowAlpha)
+				kit.DrawHD2DGlow(pt, r.X+r.W-24, r.Y+r.H-16, 46, tertiary, glowAlpha)
 				inset := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: max(0, r.W-8), H: max(0, r.H-8)}
-				drawPixelCornerBrackets(pt, inset, 6, 1, tertiary.Alpha(0.28*glowStrength))
+				kit.DrawPixelCornerBrackets(pt, inset, 6, 1, tertiary.Alpha(0.28*glowStrength))
 			})
 		})
 	}
@@ -749,7 +750,7 @@ func (a *app) renderAgentUnifiedComposerCardContents(
 	shortKB, compactKB, touchTargets := fc.vpFlags.shortKB, fc.vpFlags.compactKB, fc.vpFlags.touchTargets
 
 	deckArgs := agentComposerDeckArgs{
-		t: t, p: p, tones: tones, surf: surf, tx: tx, m: uiMetrics(a.density == 1),
+		t: t, p: p, tones: tones, surf: surf, tx: tx, m: kit.Metrics(a.density == 1),
 		blk: blk, pv: pv, sv: sv, projectRoot: proj.RootPath,
 		effModel: effModel, shownEffort: shownEffort,
 		running: running, disableMotion: disableMotion,
@@ -804,7 +805,7 @@ func (a *app) renderAgentUnifiedComposerCardContents(
 		if fc.offeredSuggestion != "" {
 			fc.placeholderText = fc.offeredSuggestion
 		}
-		compactBtnSize := workspaceControlSize(c, 36)
+		compactBtnSize := kit.WorkspaceControlSize(c, 36)
 		if shortKB {
 			compactBtnSize = 36
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -100,7 +101,7 @@ func agentWorkflowProgressSummary(tx locales.Messages, wf *agentproto.SubagentWo
 	return tx.AgentWorkflowProgressCount(settled, total)
 }
 
-func agentWorkflowMemberStatusTone(p uiPalette, tones agentTones, state string) ui.Color {
+func agentWorkflowMemberStatusTone(p kit.Palette, tones agentTones, state string) ui.Color {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "queued":
 		return tones.Tertiary
@@ -151,7 +152,7 @@ func formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWork
 }
 
 type agentSubagentRowElemArgs struct {
-	p          uiPalette
+	p          kit.Palette
 	tx         locales.Messages
 	rowKey     string
 	title      string
@@ -199,7 +200,7 @@ func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowE
 
 type agentWorkflowOpeningBlockArgs struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tones      agentTones
 	tx         locales.Messages
 	blk        *UIBlock
@@ -265,7 +266,7 @@ func (a *app) renderWorkflowOpeningMemberRow(
 	var rowEl ui.Element
 	if canOpen {
 		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
-			MinHeight(workspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
+			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start).
 			Label(ag.Label + " · " + statusLabel).
 			Description(tx.AgentWorkflowMemberOpenHint())
@@ -283,7 +284,7 @@ func (a *app) renderWorkflowOpeningMemberRow(
 		rowEl = btn
 	} else {
 		rowEl = ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).
-			MinHeight(workspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
+			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start)
 	}
 
@@ -302,7 +303,7 @@ func (a *app) renderWorkflowOpeningMemberRow(
 		ui.Text(c, statusLabel).FontSize(11.5).FontWeight(500).TextColor(tone).
 			SingleLine().Shrink(0)
 		if canOpen {
-			wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		}
 	})
 
@@ -507,7 +508,7 @@ func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag a
 			ui.Text(c, metrics).FontSize(10.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 		if canOpen {
-			wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+			kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		}
 	})
 }
@@ -546,7 +547,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 					rot = 90
 				}
 				ui.Box(c).Size(12, 12).Center().Rotate(rot).Children(func() {
-					wsChevronRightIcon.standardView(c, tones.Tertiary)
+					kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
 				})
 			})
 			expBtn.OnClick(func() {
@@ -569,7 +570,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 					ui.Text(c, wfSummary).FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").
 						SingleLine().Shrink(0)
 				}
-				wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			openBtn.OnClick(func() {
 				dismissTransientThreadDetails(pv)
@@ -584,7 +585,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 					stopBtn.Background(p.Danger.Alpha(0.12))
 				}
 				stopBtn.Children(func() {
-					agentStopIcon.standardView(c, p.Danger)
+					agentStopIcon.StandardView(c, p.Danger)
 				})
 				stopBtn.OnClick(func() {
 					a.agentInterruptTurn(sub.ID)
@@ -621,7 +622,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 							rot = 90
 						}
 						ui.Box(c).Size(10, 10).Center().Rotate(rot).Shrink(0).Children(func() {
-							wsChevronRightIcon.standardView(c, tones.Tertiary)
+							kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
 						})
 						ui.Text(c, ph.Title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

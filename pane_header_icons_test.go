@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 type inkMetrics struct {
@@ -44,8 +45,8 @@ func TestHeaderActionIconsShareOneOpticalSize(t *testing.T) {
 			a.prefs.Interface.Material = cfg.material
 			a.prefs.Interface.GlassPanes = cfg.glass
 			a.material = cfg.material
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.ensureLayout().splitBlock("", "horizontal", blockKindAgentChat)
 
 			tt := newTester(t, a)
@@ -117,8 +118,8 @@ func TestTerminalPaneHeaderActionIconsOpticalSize(t *testing.T) {
 			a.prefs.Interface.Material = cfg.material
 			a.prefs.Interface.GlassPanes = cfg.glass
 			a.material = cfg.material
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 
 			wl := a.ensureLayout()
 			termID := wl.splitBlock("", "horizontal", blockKindTerminal)
@@ -168,7 +169,7 @@ func TestFilePreviewActionIconsOpticalSize(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.prefs.Interface.GlassPanes = true
 	a.material = 0
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	tt := newTester(t, a)
 	tt.SetSize(1400, 820)

@@ -11,6 +11,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type filePreviewSegItem struct {
@@ -20,7 +21,7 @@ type filePreviewSegItem struct {
 	onClick func()
 }
 
-func renderFilePreviewModeSeg(c *ui.Context, p uiPalette, segKey string, items []filePreviewSegItem) {
+func renderFilePreviewModeSeg(c *ui.Context, p kit.Palette, segKey string, items []filePreviewSegItem) {
 	if len(items) == 0 {
 		return
 	}
@@ -48,9 +49,9 @@ func renderFilePreviewModeSeg(c *ui.Context, p uiPalette, segKey string, items [
 	})
 }
 
-func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx locales.Messages, fp *filePreviewPane) {
-	touch := usesTouchControls(c)
-	sz := workspaceControlSize(c, 24)
+func renderFilePreviewWrapButton(c *ui.Context, p kit.Palette, blockID string, tx locales.Messages, fp *filePreviewPane) {
+	touch := kit.UsesTouchControls(c)
+	sz := kit.WorkspaceControlSize(c, 24)
 	r := float32(6)
 	if touch {
 		sz = max(sz, 40)
@@ -64,16 +65,16 @@ func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx 
 			wrapTone = p.Accent
 		} else if wrapBtn.Pressed() {
 			wrapBtn.Background(p.Pressed)
-		} else if touchHover(c, wrapBtn) {
+		} else if kit.TouchHover(c, wrapBtn) {
 			wrapBtn.Background(p.Hover)
 		}
-		applyTouchPressScale(c, wrapBtn, 0.92, c.Preferences().ReduceMotion)
+		kit.ApplyTouchPressScale(c, wrapBtn, 0.92, c.Preferences().ReduceMotion)
 		wrapBtn.Children(func() {
 			chip := ui.Box(c).Size(30, 30).Radius(8).Center()
 			if fp.softWrap {
 				chip.Background(p.Accent.Alpha(0.14)).Border(0.75, p.Accent.Alpha(0.32))
 			}
-			chip.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
+			chip.Children(func() { kit.WrapLinesIcon.ActionView(c, wrapTone) })
 		})
 	} else {
 		if fp.softWrap {
@@ -81,24 +82,24 @@ func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx 
 			wrapTone = p.AccentOnContainer
 		} else if wrapBtn.Pressed() {
 			wrapBtn.Background(p.Pressed)
-		} else if touchHover(c, wrapBtn) {
+		} else if kit.TouchHover(c, wrapBtn) {
 			wrapBtn.Background(p.Hover)
 		}
-		wrapBtn.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
+		wrapBtn.Children(func() { kit.WrapLinesIcon.ActionView(c, wrapTone) })
 	}
 	wrapBtn.OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		fp.softWrap = !fp.softWrap
 		fp.edState.SoftWrap = fp.softWrap
 	})
 }
 
 type filePreviewTimedCopyOpts struct {
-	p           uiPalette
+	p           kit.Palette
 	now         time.Time
 	copiedAt    *time.Time
 	key         string
-	icon        iconRef
+	icon        kit.IconRef
 	copyLabel   string
 	copiedLabel string
 	onCopy      func()
@@ -115,7 +116,7 @@ func renderFilePreviewTimedCopy(c *ui.Context, o filePreviewTimedCopyOpts) {
 	tone := o.p.Muted
 	if copied {
 		label = o.copiedLabel
-		icon = copiedIcon
+		icon = kit.CopiedIcon
 		tone = o.p.Success
 	}
 	leafAction(c, o.p, tone, o.key, icon, label, func() {
@@ -125,8 +126,8 @@ func renderFilePreviewTimedCopy(c *ui.Context, o filePreviewTimedCopyOpts) {
 }
 
 type filePreviewInspectorBarArgs struct {
-	p       uiPalette
-	m       UIMetrics
+	p       kit.Palette
+	m       kit.UIMetrics
 	tx      locales.Messages
 	blockID string
 	fp      *filePreviewPane
@@ -297,7 +298,7 @@ func (a *app) renderFilePreviewModeSwitch(c *ui.Context, args filePreviewInspect
 	renderFilePreviewModeSeg(c, p, segKey, segItems)
 }
 
-func (a *app) renderFilePreviewGitPill(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewGitPill(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	if !fp.git.Dirty() {
 		return
 	}
@@ -328,12 +329,12 @@ func (a *app) renderFilePreviewGitPill(c *ui.Context, p uiPalette, tx locales.Me
 		Gap(4).AlignItems(ui.Center).Label(tip).Tooltip(tip)
 	if gitBtn.Pressed() {
 		gitBtn.Background(gitTone.Alpha(0.20))
-	} else if touchHover(c, gitBtn) {
+	} else if kit.TouchHover(c, gitBtn) {
 		gitBtn.Background(gitTone.Alpha(0.12))
 	}
-	applyTouchPressScale(c, gitBtn, 0.94, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, gitBtn, 0.94, a.agentMotionDisabled(c))
 	gitBtn.Children(func() {
-		gitIcon.standardView(c, gitTone)
+		kit.GitIcon.StandardView(c, gitTone)
 		ui.Text(c, gitLetter).FontSize(10.5).FontWeight(600).TextColor(gitTone).SingleLine()
 	})
 	gitBtn.OnClick(func() {
@@ -385,7 +386,7 @@ func (a *app) renderFilePreviewInspectorActions(c *ui.Context, args filePreviewI
 			if fp.diffView.diffCopyText != "" {
 				renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
 					p: p, now: now, copiedAt: &fp.diffView.diffCopiedAt,
-					key: "fp-copy-diff-" + blockID, icon: copyIcon,
+					key: "fp-copy-diff-" + blockID, icon: kit.CopyIcon,
 					copyLabel: tx.AgentCopyDiff(), copiedLabel: tx.AgentCopiedMessage(),
 					onCopy: func() { services.WriteClipboard(fp.diffView.diffCopyText) },
 				})
@@ -398,7 +399,7 @@ func (a *app) renderFilePreviewInspectorActions(c *ui.Context, args filePreviewI
 		if showingCode && fp.edState.Buffer != nil {
 			if !st.compactBar || st.barW >= 360 {
 				renderFilePreviewWrapButton(c, p, blockID, tx, fp)
-				leafAction(c, p, p.Muted, "fp-find-"+blockID, searchIcon, tx.FilePreviewFind(), func() {
+				leafAction(c, p, p.Muted, "fp-find-"+blockID, kit.SearchIcon, tx.FilePreviewFind(), func() {
 					fp.edState.Run(editor.Find)
 				})
 			} else {
@@ -463,7 +464,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, args filePreviewInspe
 				Label(jumpTip).Tooltip(jumpTip)
 			stylePillControl(c, pill, p.Accent, false, a.pillMotionDisabled(c), false)
 			pill.Children(func() {
-				targetLineIcon.standardView(c, p.AccentOnContainer)
+				kit.TargetLineIcon.StandardView(c, p.AccentOnContainer)
 				ui.Text(c, chipText).FontSize(11).FontWeight(600).TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
 			})
 			pill.OnClick(func() {

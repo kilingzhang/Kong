@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -33,10 +34,10 @@ type sidebarRowFrameFlags struct {
 
 type sidebarRowRenderCtx struct {
 	t              *ui.Theme
-	p              uiPalette
-	m              UIMetrics
+	p              kit.Palette
+	m              kit.UIMetrics
 	tx             locales.Messages
-	surf           agentSurfaceSpec
+	surf           kit.AgentSurfaceSpec
 	sideTones      agentSidebarTones
 	statusColors   sidebarSessionColors
 	sess           agentproto.Session
@@ -50,7 +51,7 @@ type sidebarRowRenderCtx struct {
 	statusLabel    string
 	statusTip      string
 	actionLabel    string
-	actionIcon     iconRef
+	actionIcon     kit.IconRef
 	statusTone     ui.Color
 	fgBacking      ui.Color
 	labelColor     ui.Color
@@ -72,7 +73,7 @@ type sidebarRowRenderCtx struct {
 }
 
 func (a *app) renderSidebarSessionRenameRow(
-	c *ui.Context, m UIMetrics, tx locales.Messages,
+	c *ui.Context, m kit.UIMetrics, tx locales.Messages,
 	sess agentproto.Session, keyPrefix, renameSource string, sessRowH float32,
 ) {
 	if a.agent.sidebarShelves.sidebarHoverCardID == sess.ID {
@@ -138,7 +139,7 @@ func (a *app) buildSidebarSessionRowElement(
 		a.agent.sidebarSearch.searchShown = sess.ID
 		row.ScrollIntoView()
 	}
-	rowHovered := touchHover(c, row)
+	rowHovered := kit.TouchHover(c, row)
 	if rowHovered {
 		a.agent.sidebarShelves.hoveredSessionID = sess.ID
 		if a.agent.sidebarShelves.sidebarHoverCardID != sess.ID {
@@ -232,15 +233,15 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 		pinLbl = tx.AgentUnpinSession()
 		pinMenuIc = agentPinSlashIcon
 	}
-	moveUpIc := rdChevronUpIcon
-	moveDownIc := rdChevronDownIcon
+	moveUpIc := kit.RDChevronUpIcon
+	moveDownIc := kit.RDChevronDownIcon
 	settleIc := agentSettleCheckIcon
 	if sess.SettledAt != nil {
 		settleIc = agentResetIcon
 	}
 	filterIc := agentListFilterIcon
-	copyMenuIc := copyIcon
-	renameIc := wsEditIcon
+	copyMenuIc := kit.CopyIcon
+	renameIc := kit.WSEditIcon
 	regenIc := agentSparkIcon
 	forkIc := agentForkIcon
 	archiveIc := agentArchiveIcon
@@ -400,7 +401,7 @@ func (a *app) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *sidebarRo
 	rowHovered := rc.frame.rowHovered
 	if active {
 		if glass && !phoneRoot {
-			el.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
+			el.LinearGradient(kit.SelectionCapsule(t.Dark)).BorderLinearGradient(kit.SelectionRim(t.Dark))
 		} else {
 			cardBg := surf.RowSelected
 			cardBorder := p.BorderStrong.Alpha(0.75)
@@ -484,7 +485,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
 		b.Description(engineLabel)
-		applyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
@@ -536,7 +537,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 						forkTone = sideTones.TitleRecede
 					}
 					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						agentForkIcon.standardView(c, forkTone)
+						agentForkIcon.StandardView(c, forkTone)
 					})
 				}
 				if compactHostLabel != "" {
@@ -564,7 +565,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 		})
 	})
 	if glass {
-		row.Border(selectionRimWidth(t.Dark), ui.Color{})
+		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
 	}
 	styleSidebarRowSurface(row, btn.Pressed())
 	reopen := ui.ButtonBase(c.Key(keyPrefix+"reopen-"+sess.ID)).
@@ -584,7 +585,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	} else {
 		reopen.Opacity(0)
 	}
-	reopen.Children(func() { agentResetIcon.standardView(c, sideTones.Section) })
+	reopen.Children(func() { agentResetIcon.StandardView(c, sideTones.Section) })
 	reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
 }
 
@@ -607,7 +608,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 	sessionButton := func() ui.Element {
 		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
 		b.Description(engineLabel)
-		applyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, b, 0.985, a.agentMotionDisabled(c))
 		return b
 	}
 	monogram := func(size, radius, fontSize float32) {
@@ -679,7 +680,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 						forkTone = sideTones.TitleRecede
 					}
 					ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						agentForkIcon.standardView(c, forkTone)
+						agentForkIcon.StandardView(c, forkTone)
 					})
 				}
 				if hasPin {
@@ -723,7 +724,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 					Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
 					Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
 					Tooltip(badge).Children(func() {
-					renderPixelPendingBeacon(c, 9, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
+					kit.RenderPixelPendingBeacon(c, 9, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
 					ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
 						TextColor(statusColors.pending).SingleLine()
 				})
@@ -736,7 +737,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 				}
 				ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
 					Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
-					sidebarMachineIcon.standardView(c, sideTones.Meta).Shrink(0).
+					sidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
 						Label(tx.SidebarMachineScope(hostLabel)).Translate(0, 0.25)
 					ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
 						TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
@@ -745,13 +746,13 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 			}
 			brandCol := sidebarEngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
 			ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
-				engineBrandIcon(effEngine).drawView(c, 13.5, brandCol, 0, false).
+				engineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
 					Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
 			})
 		})
 	})
 	if glass {
-		row.Border(selectionRimWidth(t.Dark), ui.Color{})
+		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
 	}
 	styleSidebarRowSurface(row, btn.Pressed())
 	a.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
@@ -780,11 +781,11 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 			FontSize(metaFontSize).FontWeight(500).FontFeatures("tnum").
 			TextColor(statusColors.running).SingleLine().Shrink(0)
 		if goal != nil && agentproto.NormalizeThreadGoalStatus(goal.Status) == "active" {
-			agentGoalIcon.standardView(c, statusColors.running).
+			agentGoalIcon.StandardView(c, statusColors.running).
 				Label(tx.AgentGoalTitle()).Tooltip(tx.AgentGoalTitle()).Shrink(0)
 		}
 		ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-			renderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
 		})
 	} else if waitingBackground {
 		// Match T3 Code Sidebar.logic.ts: background work awaiting completion renders
@@ -857,7 +858,7 @@ func (a *app) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc
 			pinIcon = agentPinSlashIcon
 			pinTone = p.Text
 		}
-		pb.Children(func() { pinIcon.standardView(c, pinTone) })
+		pb.Children(func() { pinIcon.StandardView(c, pinTone) })
 		pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
 	}
 
@@ -879,7 +880,7 @@ func (a *app) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc
 			tone = p.Text
 		}
 		action.Children(func() {
-			actionIcon.standardView(c, tone).Shrink(0)
+			actionIcon.StandardView(c, tone).Shrink(0)
 			ui.Text(c, actionLabel).FontSize(max(11, m.FontSize-2)).FontWeight(400).
 				TextColor(tone).SingleLine().Shrink(0)
 		})

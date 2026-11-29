@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -75,7 +76,7 @@ func TestPatchRenderHeadless(t *testing.T) {
 	data := parsePatchPreview(patchTestDiff)
 	tx := locales.In("en")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		a.renderPatchPreviewView(c, c.Theme(), uiColors(c.Theme().Dark), tx, "patch-test", data, state)
+		a.renderPatchPreviewView(c, c.Theme(), kit.Colors(c.Theme().Dark), tx, "patch-test", data, state)
 	}, 900, 600)
 	tt.Frame()
 	if !tt.HasText(tx.FilePreviewPatchLabel()) || !tt.HasText("old") && !tt.HasText("-old") {

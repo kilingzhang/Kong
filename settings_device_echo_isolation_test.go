@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) {
@@ -20,8 +21,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.FavoriteModels = []string{
 		"codex:local-codex-model",
 		"claude:local-claude-model",

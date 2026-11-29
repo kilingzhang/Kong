@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
 	"kong/internal/daemonctl"
+	"kong/internal/ui/kit"
 	"kong/internal/workshopslot"
 	"log"
 	"math"
@@ -96,7 +97,7 @@ func (a *app) resetContentHistorySwipe() {
 }
 
 func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
-	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() || (c != nil && usesTouchControls(c)) {
+	if a.compactNavB.touchInputActive || !a.isDesktopPlatform() || (c != nil && kit.UsesTouchControls(c)) {
 		return false
 	}
 	f := &a.prefs.Interface
@@ -191,7 +192,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	return false
 }
 
-func (a *app) historySwipeOverlay(c *ui.Context, p uiPalette) {
+func (a *app) historySwipeOverlay(c *ui.Context, p kit.Palette) {
 	if a.agent.paletteNav.swipeDir == 0 || a.agent.paletteNav.swipeDist == 0 || time.Since(a.agent.paletteNav.swipeTime) > 280*time.Millisecond {
 		return
 	}
@@ -223,7 +224,7 @@ func (a *app) historySwipeOverlay(c *ui.Context, p uiPalette) {
 		ui.Box(c).Size(size, size).Radius(size/2).Center().Opacity(min(1, 0.35+0.65*prog)).
 			Background(bg).Border(1, border).
 			Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.18)).
-			Children(func() { icon.standardView(c, fg) })
+			Children(func() { icon.StandardView(c, fg) })
 	})
 }
 
@@ -380,7 +381,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if a.prefs.Interface.Language != "" {
 		mygo.App.SetLocale(a.prefs.Interface.Language)
 	}
-	if platformDesktop {
+	if kit.PlatformDesktop {
 		a.configureLifecycle()
 		mygo.Theme.OnUpdated(func() {
 			a.updateAppIcon()
@@ -401,7 +402,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	})
 	mygo.App.WhenReady(func() {
 		a.winLifecycle.runtimeReady = true
-		if platformDesktop {
+		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
 			a.setupTray()
 		}
@@ -409,14 +410,14 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.startServerRuntime()
 			a.startAppleCloudRuntime()
 			a.checkPendingCrashOnStartup()
-			if platformDesktop {
+			if kit.PlatformDesktop {
 				a.startDesktopWakeRecovery()
 			} else {
 				a.startMobileKeepAliveRuntime()
 				a.startMobileLiveActivityRuntime()
 			}
 		}
-		if !platformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.subsystems.onboarding.open || a.subsystems.screensaver.open {
+		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.subsystems.onboarding.open || a.subsystems.screensaver.open {
 			a.openMainWindow()
 		} else {
 			a.backgrounded = a.subsystems.tray != nil
@@ -434,7 +435,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		if opts.BootFallbackReason != "" {
 			handleCreationBootNoticesFn(a)
 		}
-		if platformDesktop {
+		if kit.PlatformDesktop {
 			a.clearCreationBootSentinel()
 			a.startUpdaterRuntime()
 		}

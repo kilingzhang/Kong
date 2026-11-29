@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -48,7 +49,7 @@ func (a *app) bindFilePreviewDiffContextMenu(c *ui.Context, sc ui.Element, tx lo
 	})
 }
 
-func (a *app) ensureFilePreviewDiffSpans(t *ui.Theme, p uiPalette, tones agentTones, fp *filePreviewPane) {
+func (a *app) ensureFilePreviewDiffSpans(t *ui.Theme, p kit.Palette, tones agentTones, fp *filePreviewPane) {
 	if fp.diffView.diffSpansCache != nil &&
 		fp.diffView.diffSpansDark == t.Dark &&
 		fp.diffView.diffSpansRows == len(fp.diffView.diffRows) &&
@@ -109,7 +110,7 @@ func (a *app) ensureFilePreviewDiffSpans(t *ui.Theme, p uiPalette, tones agentTo
 }
 
 type filePreviewDiffRowSpec struct {
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	ct           agentCardPalette
 	fp           *filePreviewPane
@@ -203,7 +204,7 @@ func renderFilePreviewDiffRow(c *ui.Context, spec filePreviewDiffRowSpec, rowIdx
 	return rowEl
 }
 
-func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
 	if len(fp.diffView.diffRows) == 0 {
 		body := tx.FilePreviewEmptyDiffBody()
 		if fp.diffView.diffMovePath != "" {
@@ -302,7 +303,7 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 	})
 }
 
-func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, services ui.Services, blockID string, fp *filePreviewPane) {
 	fp.edState.Theme = appEditorTheme(t, p)
 	if strings.TrimSpace(a.prefs.Interface.MonoFontFamily) == "" && a.contentFontDelta() == 0 {
 		fp.edState.Font = ui.Font{}
@@ -392,7 +393,7 @@ func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p uiPalette,
 	a.syncPanelEditorSelection(c, blockID, textSelectionSource{Kind: "file", FilePath: fp.path}, &fp.edState, edEl)
 }
 
-func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	disableMotion := a.agentMotionDisabled(c)
 	a.agentScheduleAudioPlaybackRefresh(c, disableMotion)
 
@@ -414,7 +415,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 				ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).
 					Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).
 					Children(func() {
-						agentAudioWaveIcon.standardView(c, p.AccentOnContainer)
+						agentAudioWaveIcon.StandardView(c, p.AccentOnContainer)
 					})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, filepath.Base(fp.path)).FontSize(14).FontWeight(600).
@@ -471,7 +472,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 					}
 				}
 				playBtn.Children(func() {
-					playIcon.standardView(c, playFg)
+					playIcon.StandardView(c, playFg)
 				})
 				playBtn.OnClick(func() {
 					if !canPlay {
@@ -543,7 +544,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 	})
 }
 
-func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	if a.renderStructuredPreviewFooter(c, p, tx, blockID, fp) {
 		return
 	}
@@ -651,7 +652,7 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 	})
 }
 
-func (a *app) renderFilePreviewDiffFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewDiffFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	langText := fp.langName
 	if langText == "" {
 		if l := editor.LanguageFor(filepath.Base(fp.path)); l != nil {
@@ -694,7 +695,7 @@ func (a *app) renderFilePreviewDiffFooter(c *ui.Context, p uiPalette, tx locales
 	})
 }
 
-func (a *app) renderFilePreviewAudioFooter(c *ui.Context, p uiPalette, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewAudioFooter(c *ui.Context, p kit.Palette, blockID string, fp *filePreviewPane) {
 	langText := fp.langName
 	meta := a.agentProbeAudioMeta(fp.mediaSourcePath())
 	if meta.Format != "" {
@@ -725,7 +726,7 @@ func (a *app) renderFilePreviewAudioFooter(c *ui.Context, p uiPalette, blockID s
 	})
 }
 
-func (a *app) renderFilePreviewVideoFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewVideoFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), ".")
 	if ext == "" {
 		ext = tx.FilePreviewVideoTitle()
@@ -752,7 +753,7 @@ func (a *app) renderFilePreviewVideoFooter(c *ui.Context, p uiPalette, tx locale
 	})
 }
 
-func (a *app) renderFilePreviewCSVFooter(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+func (a *app) renderFilePreviewCSVFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	label := "CSV"
 	if fp.richView.csvData.Delimiter == '\t' || strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
 		label = "TSV"

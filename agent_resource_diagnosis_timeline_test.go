@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/resourcediag"
+	"kong/internal/ui/kit"
 )
 
 const testResourceDiagnosticID = "resource-1234567890abcdef"
@@ -22,7 +23,7 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeChinese
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("repo", h.repoDir)
 	if err != nil {

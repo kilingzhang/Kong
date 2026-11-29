@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/ui/kit"
 )
 
 func newComposerDraftPersistTestApp(t *testing.T, svc *agentsvc.Service, prefsPath string) *app {
@@ -23,7 +24,7 @@ func newComposerDraftPersistTestApp(t *testing.T, svc *agentsvc.Service, prefsPa
 		t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
 	}
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
 	a.agent.providerStat.daemonLoaded = true

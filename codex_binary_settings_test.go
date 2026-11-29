@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"strings"
 )
 
@@ -534,7 +535,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Frame()
 
 	// 8. Verify Animation Style Off -> zero pending frames both at rest and during active download progress.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.preferencesChanged()
 	drain()
 	tt.Advance(250 * time.Millisecond)
@@ -1138,7 +1139,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	tt.Frame()
 
 	// 7. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:    agentproto.EngineClaude,
 		Installed: true,

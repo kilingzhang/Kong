@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func hasTextFragment(tt *testpreview.Tester, sub string) bool {
@@ -254,7 +255,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 
 	// Animation Style: Off / ReduceMotion suppresses entrance animation frame loop.
 	prevMotion := a.motion
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.openFilePreviewFromBlock(rightBlk.ID, proj.RootPath, filePreviewTarget{
 		Path:          latePath,
 		DiffKind:      "add",
@@ -1005,7 +1006,7 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 
 func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
@@ -1125,7 +1126,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	}
 
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	// Pre-create one chat turn item so idle render has clean bubble layout without background cosmos animation.
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-audit"})

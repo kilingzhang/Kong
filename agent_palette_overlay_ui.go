@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -66,10 +67,10 @@ func (a *app) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx loc
 
 type quickPaletteRenderCtx struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
-	m             UIMetrics
+	surf          kit.AgentSurfaceSpec
+	m             kit.UIMetrics
 	tx            locales.Messages
 	sections      []paletteSection
 	entries       []paletteEntry
@@ -87,7 +88,7 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 	inputFocused := false
 	prevQ := a.agent.paletteNav.paletteQuery
 	renderInputCore := func() {
-		agentSearchIcon.standardView(c, tones.Secondary).Shrink(0)
+		agentSearchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		in := ui.TextInputBase(c.Key("quick-palette-input"), &a.agent.paletteNav.paletteQuery).
 			Bind(&a.agent.paletteNav.paletteInputHandle).
 			Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
@@ -160,11 +161,11 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 				Label(tx.SidebarSearchClear())
 			if clr.Pressed() {
 				clr.Background(p.Pressed)
-			} else if touchHover(c, clr) {
+			} else if kit.TouchHover(c, clr) {
 				clr.Background(surf.RowHover)
 			}
-			applyTouchPressScale(c, clr, 0.92, a.agentMotionDisabled(c))
-			clr.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+			kit.ApplyTouchPressScale(c, clr, 0.92, a.agentMotionDisabled(c))
+			clr.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 			clr.OnClick(func() {
 				a.touchHapticLight(c)
 				a.agent.paletteNav.paletteQuery = ""
@@ -188,8 +189,8 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 			if closeBtn.Pressed() {
 				closeBtn.Background(p.Pressed)
 			}
-			applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
-			closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+			kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 			closeBtn.OnClick(func() {
 				a.touchHapticLight(c)
 				a.closeQuickPalette()
@@ -204,8 +205,8 @@ func (a *app) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteRenderCt
 				if closeBtn.Pressed() {
 					closeBtn.Background(p.Pressed)
 				}
-				applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
-				closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+				kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+				closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 				closeBtn.OnClick(func() {
 					a.touchHapticLight(c)
 					a.closeQuickPalette()
@@ -248,7 +249,7 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 		ui.Column(c).Padding(6, 6, listPadBot, 6).Gap(itemGap).MinWidth(0).Children(func() {
 			if total == 0 {
 				ui.Row(c.Key("quick-palette-empty")).Padding(16, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					renderPixelPlanetBadge(c, 16, t.Dark, p)
+					kit.RenderPixelPlanetBadge(c, 16, t.Dark, p)
 					ui.Text(c, tx.PaletteNoMatches()).FontSize(12.5).TextColor(tones.Tertiary)
 				})
 				return
@@ -277,7 +278,7 @@ func (a *app) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRender
 							rowH = 46
 						}
 					} else {
-						rowH = workspaceControlSize(c, rowH)
+						rowH = kit.WorkspaceControlSize(c, rowH)
 					}
 					vrows = append(vrows, palVisualRow{entry: entry, flatIdx: flatIdx, h: rowH})
 					flatIdx++
@@ -371,10 +372,10 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 	}
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if highlighted || touchHover(c, btn) {
+	} else if highlighted || kit.TouchHover(c, btn) {
 		btn.Background(surf.RowSelected)
 	}
-	applyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
+	kit.ApplyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
 	if btn.Clicked() {
 		a.touchHapticSelection(c)
 	}
@@ -389,16 +390,16 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 			renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: chipName, size: 20, radius: 5, fontSize: 9.5, errState: entry.danger})
 		case paletteEntryTerminal:
 			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
-				terminalIcon.standardView(c, tones.Secondary)
+				kit.TerminalIcon.StandardView(c, tones.Secondary)
 			})
 		case paletteEntryProject:
 			if entry.key == "proj-add" {
-				agentFolderPlusIcon.standardView(c, tones.Secondary).Shrink(0)
+				agentFolderPlusIcon.StandardView(c, tones.Secondary).Shrink(0)
 			} else {
 				renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: entry.title, size: 20, radius: 5, fontSize: 9.5})
 			}
 		default:
-			agentSquarePenIcon.standardView(c, tones.Secondary).Shrink(0)
+			agentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		}
 
 		titleTxt := ui.Text(c, entry.title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
@@ -434,7 +435,7 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 		if !touch && unfiltered && idx < 6 {
 			ui.Box(c).Padding(1, 5).Radius(4).
 				Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-				ui.Text(c, platformCmdKeyText("⌘", "Ctrl+")+strconv.Itoa(idx+1)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+				ui.Text(c, kit.PlatformCmdKeyText("⌘", "Ctrl+")+strconv.Itoa(idx+1)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
 			})
 		}
 	})
@@ -446,7 +447,7 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 		copyID := entry.sessionCopyID
 		services := c.Services()
 		a.attachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.key, entry.title, func() []phoneActionSheetItem {
-			copyIc := copyIcon
+			copyIc := kit.CopyIcon
 			return []phoneActionSheetItem{{
 				label: tx.AgentCopySessionID(),
 				icon:  &copyIc,
@@ -456,7 +457,7 @@ func (a *app) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRenderCtx
 	}
 }
 
-func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics) {
+func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)

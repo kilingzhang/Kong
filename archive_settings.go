@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -261,7 +262,7 @@ func archiveSettingsSelectedIDs(
 	return out
 }
 
-func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
 	if s.archiveFilter.archiveSelected == nil {
@@ -278,11 +279,11 @@ func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 
 	ui.Row(c.Key("archive-settings-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).
 		Margin(0, 0, 10, 0).Children(func() {
-		searchIcon.standardView(c, p.Muted).Shrink(0)
-		settingsTextField(c, "archive-settings-search", &s.archiveFilter.archiveQuery,
+		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
+		kit.SettingsTextField(c, "archive-settings-search", &s.archiveFilter.archiveQuery,
 			tx.ArchiveSearchLabel(), tx.ArchiveSearchPlaceholder(), 0).Grow(1)
 		if s.archiveFilter.archiveQuery != "" {
-			clear := settingsIconButton(c, "archive-settings-search-clear", p, tx.ArchiveClearSearch(), closeIcon)
+			clear := kit.SettingsIconButton(c, "archive-settings-search-clear", p, tx.ArchiveClearSearch(), kit.CloseIcon)
 			clear.OnClick(func() {
 				s.archiveFilter.archiveQuery = ""
 				s.archiveFilter.archiveSelected = map[string]bool{}
@@ -366,17 +367,17 @@ func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, que
 	return all, filtered, groups
 }
 
-func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) archiveAutoSettledRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	curVal := agentproto.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
 	a.prefs.Archive.AutoArchiveSettledAfter = curVal
-	options := []selectOption{
+	options := []kit.SelectOption{
 		{Value: agentproto.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
 		{Value: agentproto.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
 		{Value: agentproto.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
 		{Value: agentproto.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
 	}
 	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
-		settingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
+		kit.SettingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
 			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
 			a.prefs.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(curVal)
 			a.preferencesChanged()
@@ -387,7 +388,7 @@ func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messa
 
 func (a *app) archiveSettingsActions(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	visible []agentproto.Session,
 ) {
@@ -416,17 +417,17 @@ func (a *app) archiveSettingsActions(
 		if len(selected) == 0 {
 			return
 		}
-		settingsButton(c, "archive-settings-clear-selection", p, tx.ArchiveClearSelection()).
+		kit.SettingsButton(c, "archive-settings-clear-selection", p, tx.ArchiveClearSelection()).
 			OnClick(func() {
 				s.archiveFilter.archiveSelected = map[string]bool{}
 				a.invalidateAllWindows()
 			})
-		settingsButton(c, "archive-settings-restore-selected", p,
+		kit.SettingsButton(c, "archive-settings-restore-selected", p,
 			tx.ArchiveRestoreSelected(len(selected))).
 			OnClick(func() {
 				a.archiveRestoreIDs(archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected))
 			})
-		settingsDangerButton(c, "archive-settings-delete-selected", p,
+		kit.SettingsDangerButton(c, "archive-settings-delete-selected", p,
 			tx.ArchiveDeleteSelected(len(selected))).
 			OnClick(func() {
 				a.archiveRequestDelete(archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected))
@@ -435,7 +436,7 @@ func (a *app) archiveSettingsActions(
 }
 
 type archiveSettingsGroupArgs struct {
-	p        uiPalette
+	p        kit.Palette
 	card     ui.Color
 	tx       locales.Messages
 	group    archivedThreadGroup
@@ -495,7 +496,7 @@ func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGro
 
 func (a *app) archiveSettingsRow(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	sess agentproto.Session,
 ) {
@@ -509,9 +510,9 @@ func (a *app) archiveSettingsRow(
 		Padding(9, 0).Gap(10).AlignItems(ui.Center)
 	sessCopy := sess
 	a.attachAdaptiveContextMenuLazy(c, p, row, "archive-row-actions-"+sess.ID, title, func() []phoneActionSheetItem {
-		openIc := forwardIcon
+		openIc := kit.ForwardIcon
 		restoreIc := agentUnarchiveIcon
-		copyIc := copyIcon
+		copyIc := kit.CopyIcon
 		deleteIc := agentTrashIcon
 		archiveItems := []phoneActionSheetItem{
 			{
@@ -561,11 +562,11 @@ func (a *app) archiveSettingsRow(
 				Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			settingsIconButton(c, "archive-settings-open-"+sess.ID, p,
-				tx.ArchiveOpenThread(title), forwardIcon).
+			kit.SettingsIconButton(c, "archive-settings-open-"+sess.ID, p,
+				tx.ArchiveOpenThread(title), kit.ForwardIcon).
 				Tooltip(tx.ArchiveOpenAction()).
 				OnClick(func() { a.archiveOpenThread(sess.ID) })
-			settingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p,
+			kit.SettingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p,
 				tx.ArchiveRestoreThread(title), agentUnarchiveIcon).
 				Tooltip(tx.AgentUnarchiveAction()).
 				OnClick(func() { a.archiveRestoreIDs([]string{sess.ID}) })
@@ -593,16 +594,16 @@ func (a *app) archiveSettingsMeta(c *ui.Context, tx locales.Messages, sess agent
 
 func (a *app) archiveSettingsEmptyCard(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	card ui.Color,
 	tx locales.Messages,
 	title string,
 	detail string,
 ) {
 	settingsCard(c, card, func() {
-		ui.Row(c.Key("archive-settings-empty")).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).
+		ui.Row(c.Key("archive-settings-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 			Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentArchiveIcon.standardView(c, p.Muted).Shrink(0)
+			agentArchiveIcon.StandardView(c, p.Muted).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(13).TextColor(p.Text)
 				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted)
@@ -616,7 +617,7 @@ func archiveSettingsCheckbox(
 	key string,
 	checked *bool,
 	label string,
-	p uiPalette,
+	p kit.Palette,
 ) ui.Element {
 	t := c.Theme()
 	box := ui.CheckboxBase(c.Key(key), checked).Label(label).Size(18, 18).
@@ -634,7 +635,7 @@ func archiveSettingsCheckbox(
 		ui.Box(c).Size(16, 16).Radius(4).Center().Background(fill).Border(1, border).
 			Children(func() {
 				if *checked {
-					checkIcon.standardView(c, p.AccentOnSolid)
+					kit.CheckIcon.StandardView(c, p.AccentOnSolid)
 				}
 			})
 	})
@@ -644,13 +645,13 @@ func archiveSettingsCheckbox(
 func archiveSettingsDangerIconButton(
 	c *ui.Context,
 	key string,
-	p uiPalette,
+	p kit.Palette,
 	label string,
-	icon iconRef,
+	icon kit.IconRef,
 ) ui.Element {
-	sz := workspaceControlSize(c, 26)
+	sz := kit.WorkspaceControlSize(c, 26)
 	r := float32(7)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		sz = max(sz, 38)
 		r = 9
 	}
@@ -659,13 +660,13 @@ func archiveSettingsDangerIconButton(
 	border := p.Danger.Alpha(.20)
 	if b.Pressed() {
 		fill = p.Danger.Alpha(.24)
-	} else if touchHover(c, b) {
+	} else if kit.TouchHover(c, b) {
 		fill = p.Danger.Alpha(.16)
 	}
 	b.Background(fill).Border(1, border)
-	applyTouchPressScale(c, b, 0.93, motionContextDisabled(c))
+	kit.ApplyTouchPressScale(c, b, 0.93, kit.MotionContextDisabled(c))
 	b.Children(func() {
-		icon.standardView(c, p.Danger)
+		icon.StandardView(c, p.Danger)
 	})
 	return b
 }
@@ -732,10 +733,10 @@ func (a *app) archiveRequestDelete(sessionIDs []string) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) archiveDeleteConfirmation(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	s := &a.settings
 	if len(s.archiveFilter.archiveDeleteIDs) == 0 && s.archiveFilter.archiveDeleteOpen {
 		s.archiveFilter.archiveDeleteOpen = false
@@ -780,9 +781,9 @@ func (a *app) archiveDeleteConfirmation(c *ui.Context, p uiPalette) {
 				ui.Text(c, tx.ArchiveDeleteConfirmDetail(count)).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, "archive-delete-cancel", p, tx.ArchiveDeleteCancelAction()).
+				kit.SettingsButton(c, "archive-delete-cancel", p, tx.ArchiveDeleteCancelAction()).
 					Grow(1).MinHeight(btnH).OnClick(cancel)
-				settingsDangerButton(c, "archive-delete-confirm", p, tx.ArchiveDeleteConfirmAction()).
+				kit.SettingsDangerButton(c, "archive-delete-confirm", p, tx.ArchiveDeleteConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					ids := append([]string(nil), s.archiveFilter.archiveDeleteIDs...)
 					cancel()

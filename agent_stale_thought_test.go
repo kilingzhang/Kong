@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +222,7 @@ func TestAgentChatRendersOvertakenThoughtAsSettled(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Overtaken-Thought", h.repoDir)
 	if err != nil {

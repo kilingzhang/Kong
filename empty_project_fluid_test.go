@@ -12,9 +12,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
-func newEmptyFluidTestApp(lang string, material int, dark bool, motion motionMode) *app {
+func newEmptyFluidTestApp(lang string, material int, dark bool, motion kit.MotionMode) *app {
 	a := newApp()
 	a.prefs.Interface.Language = lang
 	a.prefs.Interface.Material = material
@@ -114,7 +115,7 @@ func TestEmptyProjectFluidAppearanceAndSanctuary(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-			a := newEmptyFluidTestApp(tc.lang, tc.material, tc.dark, motionSnappy)
+			a := newEmptyFluidTestApp(tc.lang, tc.material, tc.dark, kit.MotionSnappy)
 			tt := newTester(t, a)
 			tt.SetDark(tc.dark)
 			tt.SetVibrancy(tc.material == 0)
@@ -170,7 +171,7 @@ func TestEmptyProjectFluidAppearanceAndSanctuary(t *testing.T) {
 			}
 
 			// Fluid container begins below the 36pt pane header.
-			hdrH := uiMetrics(false).PaneHeaderHeight
+			hdrH := kit.Metrics(false).PaneHeaderHeight
 			boxX := int(math.Round(float64(pane.X)))
 			boxY := int(math.Round(float64(pane.Y + hdrH)))
 			boxW := int(math.Round(float64(pane.W)))
@@ -223,7 +224,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 	t.Run("snappy-and-natural-evolution", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
-		runMode := func(mode motionMode) (int, float64) {
+		runMode := func(mode kit.MotionMode) (int, float64) {
 			a := newEmptyFluidTestApp("en", 1, true, mode)
 			tt := newTester(t, a)
 			tt.SetDark(true)
@@ -251,8 +252,8 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			return diff, pv.emptyFluid.flowTime - startFlow
 		}
 
-		_, snappyDelta := runMode(motionSnappy)
-		_, naturalDelta := runMode(motionNatural)
+		_, snappyDelta := runMode(kit.MotionSnappy)
+		_, naturalDelta := runMode(kit.MotionNatural)
 		if snappyDelta <= 0.15 || naturalDelta <= 0.12 {
 			t.Fatalf("expected positive flowTime advance, got snappy=%v natural=%v", snappyDelta, naturalDelta)
 		}
@@ -265,13 +266,13 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
 		// Reference app without pointer click for exact wave-pixel comparison.
-		ref := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+		ref := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 		ttRef := newTester(t, ref)
 		ttRef.SetDark(true)
 		ttRef.SetVibrancy(false)
 		ttRef.Frame()
 
-		a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+		a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 		tt := newTester(t, a)
 		tt.SetDark(true)
 		tt.SetVibrancy(false)
@@ -327,7 +328,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 
 	t.Run("split-panes-own-independent-fluid-state", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-		a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+		a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 		tt := newTester(t, a)
 		tt.SetDark(true)
 		tt.SetVibrancy(false)
@@ -380,7 +381,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 
 	t.Run("window-hidden-pauses-fluid-frames", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-		a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+		a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 		tt := newTester(t, a)
 		tt.SetDark(true)
 		tt.SetVibrancy(false)
@@ -415,7 +416,7 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
 	// 1. Animation Style: Off freezes pixels and suppresses click waves.
-	a := newEmptyFluidTestApp("en", 1, true, motionOff)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	tt := newTester(t, a)
 	tt.SetDark(true)
 	tt.SetVibrancy(false)
@@ -450,8 +451,8 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	}
 
 	// 2. OS ReduceMotion freezes fluid and suppresses click waves even under Snappy.
-	a.motion = int(motionSnappy)
-	a.prefs.Interface.Motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
+	a.prefs.Interface.Motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
@@ -478,7 +479,7 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 func TestEmptyProjectFluidTransitionsToNewSessionCosmos(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	h := newAgentTestHarness(t, nil)
-	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 
 	tt := newTester(t, a)
@@ -513,7 +514,7 @@ func TestEmptyProjectDropFolderAddsProject(t *testing.T) {
 	t.Run("drop-folder", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 		h := newAgentTestHarness(t, nil)
-		a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
+		a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 		a.setTestAgentService(h.svc)
 
 		tt := newTester(t, a)
@@ -544,7 +545,7 @@ func TestEmptyProjectDropFolderAddsProject(t *testing.T) {
 	t.Run("drop-file-resolves-parent-dir", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 		h := newAgentTestHarness(t, nil)
-		a := newEmptyFluidTestApp("en", 0, false, motionSnappy)
+		a := newEmptyFluidTestApp("en", 0, false, kit.MotionSnappy)
 		a.setTestAgentService(h.svc)
 
 		dropDir := filepath.Join(t.TempDir(), "Dropped-Parent-Repo")
@@ -609,7 +610,7 @@ func TestEmptyProjectFluidRenderArtifacts(t *testing.T) {
 	}
 
 	newArtifactTester := func(lang string, material int, dark bool) (*app, *testpreview.Tester) {
-		a := newEmptyFluidTestApp(lang, material, dark, motionSnappy)
+		a := newEmptyFluidTestApp(lang, material, dark, kit.MotionSnappy)
 		tt := testpreview.NewTester(t, a.view, 1357, 862)
 		tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 		tt.SetDark(dark)

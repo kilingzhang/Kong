@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"math"
 	"time"
 )
@@ -536,7 +537,7 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	return 0
 }
 
-var turnActionFadeAnim = ui.Animation{Duration: 120 * time.Millisecond, Ease: pixelEaseOut}
+var turnActionFadeAnim = ui.Animation{Duration: 120 * time.Millisecond, Ease: kit.PixelEaseOut}
 
 func turnActionVisibility(el ui.Element, key string, target float32, disableMotion bool) float32 {
 	if disableMotion {
@@ -545,7 +546,7 @@ func turnActionVisibility(el ui.Element, key string, target float32, disableMoti
 	return el.AnimateTo(key, target, turnActionFadeAnim)
 }
 
-func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAccent, disableMotion bool) ui.Element {
+func styleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element {
 	switch {
 	case btn.Pressed():
 		if activeAccent {
@@ -553,7 +554,7 @@ func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAcce
 		} else {
 			btn.Background(p.Pressed)
 		}
-	case touchHover(c, btn):
+	case kit.TouchHover(c, btn):
 		if activeAccent {
 			btn.Background(p.Accent.Alpha(0.16))
 		} else {
@@ -566,7 +567,7 @@ func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAcce
 	pressTarget := float32(1)
 	if btn.Pressed() {
 		pressTarget = 0.94
-		if usesTouchControls(c) {
+		if kit.UsesTouchControls(c) {
 			pressTarget = 0.90
 		}
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func writeAlignmentRenderPNG(t *testing.T, tt *testpreview.Tester, name string) {
@@ -42,7 +43,7 @@ func writeAlignmentRenderPNG(t *testing.T, tt *testpreview.Tester, name string) 
 func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	var limitCalls atomic.Int32
 	callbacks := make(chan func(), 16)
@@ -93,7 +94,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 
 	selected := agentproto.RuntimeModeWorkspaceWrite
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
 		ui.Row(c).Padding(16).Children(func() {
@@ -146,7 +147,7 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("OptQ-Proj", h.repoDir)
 	if err != nil {
@@ -239,7 +240,7 @@ func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Verify-Proj", h.repoDir)
 	if err != nil {
@@ -285,7 +286,7 @@ func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
 func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.agent.providerStat.antigravityLoaded = true
 	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
 		Installed: true,
@@ -308,10 +309,10 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		_, card, _, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Scroll(c.Key("agy-test-scroll")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				a.antigravityAccountSettingsSection(c, uiColors(c.Theme().Dark), card)
+				a.antigravityAccountSettingsSection(c, kit.Colors(c.Theme().Dark), card)
 			})
 		})
 	}, 900, 760)
@@ -347,7 +348,7 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: true,

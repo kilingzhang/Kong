@@ -2,13 +2,14 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 )
 
-func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inWindow, stacked bool) {
+func (a *app) renderSettingsContent(c *ui.Context, p kit.Palette, m kit.UIMetrics, inWindow, stacked bool) {
 	tx := a.tx(c)
-	sidebar, contentBg, card, search, selected, _, _, _ := appSettingsSurfaces(c.Theme().Dark, p)
+	sidebar, contentBg, card, search, selected, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 	s := &a.settings
 	c.OnShortcut(ui.Cmd, ui.KeyF, func() { s.searchHandle.Focus(c) })
 	if !inWindow {
@@ -60,7 +61,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 	})
 }
 
-func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
+func (a *app) renderSettingsOverlays(c *ui.Context, p kit.Palette) {
 	a.serverConfirmation(c, p)
 	a.serverUpdateOverlay(c, p)
 	a.serverPairingDialog(c, p)
@@ -97,11 +98,11 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 		ui.Box(c).Size(size, size).Radius(6).Shrink(0).Center().
 			Background(t.Text.Alpha(.055)).Border(.5, t.Text.Alpha(.085)).Children(func() {
 			if category.id == "archive" {
-				agentArchiveIcon.view(c, glyph, t.Text.Mix(t.TextMuted, .28))
+				agentArchiveIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
 				return
 			}
 			if category.id == "worktrees" {
-				agentBranchIcon.view(c, glyph, t.Text.Mix(t.TextMuted, .28))
+				agentBranchIcon.View(c, glyph, t.Text.Mix(t.TextMuted, .28))
 				return
 			}
 			ui.Image(c, kubaiIcon(category.id)).Size(glyph, glyph)
@@ -116,7 +117,7 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 		}
 		ui.Box(c).Size(size, size).Radius(7).Shrink(0).Center().
 			Background(t.Text.Alpha(.065)).Border(.5, t.Text.Alpha(.095)).Children(func() {
-			ic.view(c, size*0.64, t.Text.Mix(t.TextMuted, .22))
+			ic.View(c, size*0.64, t.Text.Mix(t.TextMuted, .22))
 		})
 		return
 	}
@@ -148,7 +149,7 @@ func settingsHistoryButton(c *ui.Context, opts settingsHistoryBtnOpts) {
 	if disabled {
 		color = p.Muted.Alpha(.45)
 	}
-	b.Children(func() { icon.standardView(c, color) })
+	b.Children(func() { icon.StandardView(c, color) })
 	b.OnClick(action)
 }
 
@@ -180,10 +181,10 @@ func settingsCardGap(c *ui.Context) {
 	ui.Box(c).Height(13)
 }
 
-func settingsRow(c *ui.Context, p uiPalette, title, detail string, control func()) {
-	row := ui.Row(c).MinHeight(uiMetrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center)
+func settingsRow(c *ui.Context, p kit.Palette, title, detail string, control func()) {
+	row := ui.Row(c).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center)
 	labelMinW := float32(0)
-	if isPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace(c) {
 		row.Wrap().GapX(16).GapY(8)
 		labelMinW = 176
 	}
@@ -200,7 +201,7 @@ func settingsRow(c *ui.Context, p uiPalette, title, detail string, control func(
 	})
 }
 
-func settingsRule(c *ui.Context, p uiPalette) {
+func settingsRule(c *ui.Context, p kit.Palette) {
 	color := p.Text.Alpha(.075)
 	if c.Preferences().HighContrast {
 		color = p.Border
@@ -208,8 +209,8 @@ func settingsRule(c *ui.Context, p uiPalette) {
 	ui.Box(c).Height(1).FillWidth().Shrink(0).Background(color)
 }
 
-func settingsHeading(c *ui.Context, p uiPalette, title string, first ...bool) {
-	m := uiMetrics(false)
+func settingsHeading(c *ui.Context, p kit.Palette, title string, first ...bool) {
+	m := kit.Metrics(false)
 	top := m.SettingsHeadingTop
 	if len(first) > 0 && first[0] {
 		top = 0
@@ -217,8 +218,8 @@ func settingsHeading(c *ui.Context, p uiPalette, title string, first ...bool) {
 	ui.Text(c, title).FontSize(13).TextColor(p.Text).FontWeight(600).Margin(top, 0, m.SettingsHeadingGap, 0)
 }
 
-func settingsHeadingRow(c *ui.Context, p uiPalette, title string, trailing func(), first ...bool) {
-	m := uiMetrics(false)
+func settingsHeadingRow(c *ui.Context, p kit.Palette, title string, trailing func(), first ...bool) {
+	m := kit.Metrics(false)
 	top := m.SettingsHeadingTop
 	if len(first) > 0 && first[0] {
 		top = 0
@@ -231,11 +232,11 @@ func settingsHeadingRow(c *ui.Context, p uiPalette, title string, trailing func(
 	})
 }
 
-func settingsFootnote(c *ui.Context, p uiPalette, text string) {
+func settingsFootnote(c *ui.Context, p kit.Palette, text string) {
 	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted).Margin(8, 0, 0, 0)
 }
 
-func settingsTagBadge(c *ui.Context, p uiPalette, label string, monoFont ...string) {
+func settingsTagBadge(c *ui.Context, p kit.Palette, label string, monoFont ...string) {
 	t := c.Theme()
 	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
 		Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
@@ -246,9 +247,9 @@ func settingsTagBadge(c *ui.Context, p uiPalette, label string, monoFont ...stri
 	})
 }
 
-func settingsDisclosureCustomRow(c *ui.Context, key string, p uiPalette, label string, onClick func(), body func()) {
-	minH := uiMetrics(false).SettingsRowHeight
-	if usesTouchControls(c) {
+func settingsDisclosureCustomRow(c *ui.Context, key string, p kit.Palette, label string, onClick func(), body func()) {
+	minH := kit.Metrics(false).SettingsRowHeight
+	if kit.UsesTouchControls(c) {
 		minH = max(minH, 48)
 	}
 	// Inset hover pill inside settingsCard (Padding(2, 16), Radius(13)):
@@ -259,23 +260,23 @@ func settingsDisclosureCustomRow(c *ui.Context, key string, p uiPalette, label s
 		Margin(3, -10).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center).Justify(ui.Start)
 	if row.Pressed() {
 		row.Background(p.Pressed)
-	} else if touchHover(c, row) {
+	} else if kit.TouchHover(c, row) {
 		row.Background(p.Hover)
 	}
-	applyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
+	kit.ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
 	row.Children(func() {
 		body()
-		forwardIcon.standardView(c, p.Muted)
+		kit.ForwardIcon.StandardView(c, p.Muted)
 	})
 	row.OnClick(func() {
-		playTouchHapticSelection(c)
+		kit.PlayTouchHapticSelection(c)
 		if onClick != nil {
 			onClick()
 		}
 	})
 }
 
-func settingsDrillRow(c *ui.Context, key string, p uiPalette, title, detail, summary string, onClick func()) {
+func settingsDrillRow(c *ui.Context, key string, p kit.Palette, title, detail, summary string, onClick func()) {
 	settingsDisclosureCustomRow(c, key, p, title, onClick, func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
@@ -289,7 +290,7 @@ func settingsDrillRow(c *ui.Context, key string, p uiPalette, title, detail, sum
 	})
 }
 
-func (a *app) settingsAdvancedSubpageRow(c *ui.Context, p uiPalette, card ui.Color, key, subpage, hint string) {
+func (a *app) settingsAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, key, subpage, hint string) {
 	tx := a.tx(c)
 	settingsCardGap(c)
 	settingsCard(c, card, func() {
@@ -301,12 +302,12 @@ func (a *app) settingsAdvancedSubpageRow(c *ui.Context, p uiPalette, card ui.Col
 
 func settingsUnavailable(c *ui.Context, label string) {
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
-	h := workspaceControlSize(c, 26)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
+	h := kit.WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
 	fontSize := float32(12)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		h = max(h, 38)
 		padX = 14
 		r = 9
@@ -319,7 +320,7 @@ func settingsUnavailable(c *ui.Context, label string) {
 	})
 }
 
-func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) settingsBody(c *ui.Context, p kit.Palette, card ui.Color) {
 	s := &a.settings
 	catID := settingsCategories[s.selected].id
 	a.renderSettingsTargetBanner(c, p, card, a.tx(c))

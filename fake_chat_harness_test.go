@@ -17,6 +17,7 @@ import (
 	"kong/internal/testpreview"
 
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+	"kong/internal/ui/kit"
 )
 
 const fakeChatTestTimeout = 5 * time.Second
@@ -55,7 +56,7 @@ func newFakeChatHarness(t *testing.T, caps fakeagent.Capabilities, models []fake
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway(localServerID)
 	a.setTestGateway(gw)

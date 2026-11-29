@@ -686,3 +686,80 @@ func okLoops(items []string) {
 		}
 	})
 }
+
+func TestUIFeatureSiblingAndBackendIsolation(t *testing.T) {
+	tmp := t.TempDir()
+	writeFiles(t, tmp, map[string]string{
+		"go.mod": "module kong\n\ngo 1.24\n",
+		"resources/ui/assets.go": `package uiresources
+
+const Tag = "ui"
+`,
+		"internal/kongproto/types.go": `package kongproto
+
+const Name = "proto"
+`,
+		"internal/ui/kit/tokens.go": `package kit
+
+import (
+	"kong/internal/kongproto"
+	uiresources "kong/resources/ui"
+)
+
+func ThemeName() string { return kongproto.Name + uiresources.Tag }
+`,
+		"internal/kongrpc/client.go": `package kongrpc
+
+const ClientTag = "rpc"
+`,
+		"internal/client/gateway/client.go": `package gateway
+
+import "kong/internal/kongrpc"
+
+func Tag() string { return kongrpc.ClientTag }
+`,
+		"internal/agentsvc/svc.go": `package agentsvc
+
+const SvcTag = "agent"
+`,
+		"internal/kongd/server.go": `package kongd
+
+const DaemonTag = "daemon"
+`,
+		"internal/ui/explorer/explorer.go": `package explorer
+
+import "kong/internal/ui/kit"
+
+func View() string { return kit.ThemeName() }
+`,
+		"internal/ui/remotedesktop/rd.go": `package remotedesktop
+
+import (
+	"kong/internal/agentsvc"
+	"kong/internal/client/gateway"
+	"kong/internal/kongd"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/explorer"
+	"kong/internal/ui/kit"
+)
+
+func Render() string {
+	return kit.ThemeName() + gateway.Tag() + kongrpc.ClientTag + explorer.View() + agentsvc.SvcTag + kongd.DaemonTag
+}
+`,
+	})
+	vs, err := CheckRepo(Options{RootDir: tmp, PkgFilters: []string{"internal/ui/remotedesktop", "internal/ui/explorer", "internal/ui/kit", "resources/ui"}})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	var layerMsgs []string
+	for _, v := range vs {
+		if v.Code != CodeLayer {
+			t.Fatalf("unexpected violation code %s: %s", v.Code, v.Summary)
+		}
+		layerMsgs = append(layerMsgs, v.Summary)
+	}
+	if len(layerMsgs) != 3 {
+		t.Fatalf("expected 3 ARCH-LAYER violations (explorer sibling, agentsvc L1, kongd), got %d:\n%s", len(layerMsgs), FormatViolations(vs))
+	}
+}

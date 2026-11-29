@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
@@ -143,7 +144,7 @@ func TestMobileSafeAreaMatchesCanvasWithoutBottomSeam(t *testing.T) {
 			tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: tc.dark})
 			tt.SetInsets(59, 0, 34, 0)
 
-			wantCanvas := a.themePalette(tc.dark, uiColors(tc.dark)).Canvas
+			wantCanvas := a.themePalette(tc.dark, kit.Colors(tc.dark)).Canvas
 			wantRGBA := color.RGBA{R: wantCanvas.R, G: wantCanvas.G, B: wantCanvas.B, A: 255}
 
 			for _, viewCase := range []struct {

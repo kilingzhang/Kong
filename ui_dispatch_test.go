@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -232,7 +233,7 @@ func TestUIDispatchPersistsStallAndRecovery(t *testing.T) {
 }
 
 func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
-	if !platformDesktop {
+	if !kit.PlatformDesktop {
 		t.Skip("UI resource collection is desktop-only")
 	}
 	a := newApp()

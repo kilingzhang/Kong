@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 // layoutGuidesShortcutID is the rebindable shortcut that toggles the layout
@@ -95,7 +96,7 @@ func layoutGuideSize(w, h float32) string {
 // renderLayoutGuides draws the named region outlines and the HUD over the
 // window. MyGo's own Debug pass, which the view enables with the same
 // preference, paints every element's box, padding, and margin underneath.
-func (a *app) renderLayoutGuides(c *ui.Context, p uiPalette) {
+func (a *app) renderLayoutGuides(c *ui.Context, p kit.Palette) {
 	if !a.layoutGuidesOn() {
 		return
 	}
@@ -155,11 +156,11 @@ func (a *app) renderLayoutGuides(c *ui.Context, p uiPalette) {
 	})
 }
 
-func layoutGuideDivider(c *ui.Context, p uiPalette) {
+func layoutGuideDivider(c *ui.Context, p kit.Palette) {
 	ui.Box(c).Size(1, 10).Background(p.BorderStrong).Shrink(0)
 }
 
-func layoutGuideLegend(c *ui.Context, label string, color ui.Color, p uiPalette) {
+func layoutGuideLegend(c *ui.Context, label string, color ui.Color, p kit.Palette) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(1.5).Background(color).Shrink(0)
 		ui.Text(c, label).FontSize(9.5).TextColor(p.Muted).SingleLine()

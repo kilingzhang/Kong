@@ -9,13 +9,14 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type creationPopoverRenderCtx struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	blk           *UIBlock
 	pv            *agentPaneView
@@ -48,7 +49,7 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-				creationIcon.standardView(c, p.Accent).Shrink(0)
+				kit.CreationIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.CreationBannerTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 				creationBadge(c, p, "info", creationSlotLabel(tx, st))
 				if st.ToolchainReady {
@@ -269,7 +270,7 @@ func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPop
 				scale := max(float32(1.0), a.hd2dEnergyScale(c)*0.95)
 				c.AnimationFrame()
 				popActionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					drawHD2DShockwaveBurst(pt, r.X+r.W*0.76, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
+					kit.DrawHD2DShockwaveBurst(pt, r.X+r.W*0.76, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
 				})
 			} else if !hdrLayout.showInlineActions && !hdrLayout.showInlineSecondary {
 				a.creation.ritualBurstAt = time.Time{}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/previewfmt"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -23,13 +24,13 @@ func parseConfigPreview(text, path string) *configPreviewData {
 func loadPlistPreview(path string) *configPreviewData { return previewfmt.LoadPlist(path) }
 func parseEnvPreview(text string) *envPreviewData     { return previewfmt.ParseEnv(text) }
 
-func (a *app) renderConfigPreviewView(c *ui.Context, p uiPalette, tx locales.Messages, blockID, path string, data *configPreviewData, state *configUIState) {
+func (a *app) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID, path string, data *configPreviewData, state *configUIState) {
 	if data == nil || data.Err != "" || len(data.Root) == 0 {
 		body := tx.FilePreviewConfigEmpty()
 		if data != nil && data.Err != "" {
 			body = data.Err
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, configIcon, filepath.Base(path), body, nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.ConfigIcon, filepath.Base(path), body, nil)
 		return
 	}
 	if state.Expanded == nil {
@@ -101,9 +102,9 @@ func (a *app) renderConfigPreviewView(c *ui.Context, p uiPalette, tx locales.Mes
 	})
 }
 
-func (a *app) renderEnvPreviewView(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, data *envPreviewData, state *envUIState, gitTracked bool) {
+func (a *app) renderEnvPreviewView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, data *envPreviewData, state *envUIState, gitTracked bool) {
 	if data == nil || len(data.Entries) == 0 {
-		a.renderFilePreviewEmptyCard(c, p, tx, envIcon, "ENV", tx.FilePreviewEnvEmpty(), nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.EnvIcon, "ENV", tx.FilePreviewEnvEmpty(), nil)
 		return
 	}
 	if state.Reveal == nil {
@@ -131,13 +132,13 @@ func (a *app) renderEnvPreviewView(c *ui.Context, p uiPalette, tx locales.Messag
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
 			label := tx.FilePreviewEnvUntracked()
 			tone := p.Muted
-			icon := gitIcon
+			icon := kit.GitIcon
 			if gitTracked {
 				label = tx.FilePreviewEnvTracked()
 				tone = p.Danger
-				icon = statusErrorIcon
+				icon = kit.StatusErrorIcon
 			}
-			icon.standardView(c, tone)
+			icon.StandardView(c, tone)
 			ui.Text(c, label).FontSize(10.5).TextColor(tone).SingleLine()
 		})
 		ui.Scroll(c.Key("fp-env-scroll-" + blockID)).Grow(1).MinHeight(0).Children(func() {
@@ -171,7 +172,7 @@ func (a *app) renderEnvPreviewView(c *ui.Context, p uiPalette, tx locales.Messag
 	})
 }
 
-func configPreviewToggle(c *ui.Context, p uiPalette, key, label string, fn func()) {
+func configPreviewToggle(c *ui.Context, p kit.Palette, key, label string, fn func()) {
 	b := ui.ButtonBase(c.Key(key)).Height(22).Padding(0, 8).Radius(5).Center().Label(label)
 	if b.Hovered() {
 		b.Background(p.Hover)
@@ -179,6 +180,6 @@ func configPreviewToggle(c *ui.Context, p uiPalette, key, label string, fn func(
 	b.Children(func() { ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine() })
 	b.OnClick(fn)
 }
-func configPreviewBadge(c *ui.Context, p uiPalette, label string) {
+func configPreviewBadge(c *ui.Context, p kit.Palette, label string) {
 	ui.Box(c).Padding(2, 7).Radius(5).Background(p.AccentContainer).Children(func() { ui.Text(c, label).FontSize(10).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine() })
 }

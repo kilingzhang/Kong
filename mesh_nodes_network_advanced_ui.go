@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func (a *app) renderNodeP2PDiagnosticsNote(c *ui.Context, p uiPalette, tx locales.Messages, m deviceNodeView) {
+func (a *app) renderNodeP2PDiagnosticsNote(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView) {
 	n := m.status.Network
 	p2pWarn := ""
 	if n.IrohRelayConnected && !n.IrohHasPublicAddr && len(n.IrohDirectAddrs) > 0 {
@@ -50,7 +51,7 @@ func (a *app) renderNodeP2PDiagnosticsNote(c *ui.Context, p uiPalette, tx locale
 	})
 }
 
-func (a *app) renderNodeIngressAddressSection(c *ui.Context, p uiPalette, tx locales.Messages, m deviceNodeView, text func(string) string) {
+func (a *app) renderNodeIngressAddressSection(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
 	n := m.status.Network
 	s := &a.server
 	address := n.Address
@@ -58,12 +59,12 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p uiPalette, tx loc
 	if address != "" && (len(n.LANAddresses) == 0 || address != n.LANAddresses[0]) {
 		settingsRule(c, p)
 		settingsRow(c, p, text("RemoteAddress"), addrDetail, func() {
-			label, icon := text("Copy"), copyIcon
+			label, icon := text("Copy"), kit.CopyIcon
 			if time.Now().Before(s.pairModal.copiedUntil) {
-				label, icon = text("Copied"), copiedIcon
+				label, icon = text("Copied"), kit.CopiedIcon
 			}
 			services := c.Services()
-			settingsIconButton(c, "server-copy-remote-address", p, label, icon).Tooltip(label).OnClick(func() {
+			kit.SettingsIconButton(c, "server-copy-remote-address", p, label, icon).Tooltip(label).OnClick(func() {
 				services.WriteClipboard(address)
 				s.pairModal.copiedUntil = time.Now().Add(2 * time.Second)
 				a.invalidateAllWindows()
@@ -75,10 +76,10 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p uiPalette, tx loc
 			if s.connected && n.SignedIn && s.prefsSync.draft.Serve && (n.MagicDNSDisabled || n.Error != "") {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if n.MagicDNSDisabled && isDefaultTailscaleControlURL(s.prefsSync.draft.ControlURL) {
-						settingsButton(c, "server-open-dns-settings", p, tx.ServerOpenDNSSettings()).
+						kit.SettingsButton(c, "server-open-dns-settings", p, tx.ServerOpenDNSSettings()).
 							OnClick(func() { _ = a.openServerExternalURL("https://login.tailscale.com/admin/dns") })
 					}
-					settingsButton(c, "server-retry-serve", p, tx.ServerRetryServe()).
+					kit.SettingsButton(c, "server-retry-serve", p, tx.ServerRetryServe()).
 						Tooltip(tx.ServerRetryServeTooltip()).
 						Disabled(m.disabled).
 						OnClick(a.retryTailscaleServe)
@@ -90,7 +91,7 @@ func (a *app) renderNodeIngressAddressSection(c *ui.Context, p uiPalette, tx loc
 	a.renderPersonalIrohRelaysSection(c, p, "server-iroh", m.disabled)
 }
 
-func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView, trackColor ui.Color) {
+func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color, m deviceNodeView, trackColor ui.Color) {
 	tx := a.tx(c)
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	n := m.status.Network
@@ -99,7 +100,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p uiPalette,
 	settingsCard(c, card, func() {
 		serveVal := n.SignedIn && m.draft.Serve
 		settingsRow(c, p, text("Serve"), text("ServeDetail"), func() {
-			settingsSwitchKeyed(c.Key("server-serve-"+m.serverID), &serveVal).
+			kit.SettingsSwitchKeyed(c.Key("server-serve-"+m.serverID), &serveVal).
 				Label(text("Serve")).
 				Disabled(m.disabled || !n.SignedIn).
 				OnChange(func() {
@@ -125,7 +126,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p uiPalette,
 				}
 			}
 			settingsRow(c, p, text("Hostname"), hostnameDetail, func() {
-				field := settingsTextField(c, "server-hostname-"+m.serverID, &m.draft.Hostname, text("Hostname"), "", 240).
+				field := kit.SettingsTextField(c, "server-hostname-"+m.serverID, &m.draft.Hostname, text("Hostname"), "", 240).
 					Disabled(m.disabled).
 					OnChange(m.onMarkDirty).
 					OnSubmit(func() { m.onApplySettings(*m.draft) })
@@ -153,7 +154,7 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p uiPalette,
 			restrictDetail = tx.ServerRestrictAccountDetail()
 		}
 		settingsRow(c, p, text("RestrictAccount"), restrictDetail, func() {
-			settingsSwitchKeyed(c.Key("server-restrict-"+m.serverID), &restrictVal).
+			kit.SettingsSwitchKeyed(c.Key("server-restrict-"+m.serverID), &restrictVal).
 				Label(text("RestrictAccount")).
 				Disabled(m.disabled || tagged).
 				OnChange(func() {
@@ -185,10 +186,10 @@ func (a *app) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p uiPalette,
 	})
 }
 
-func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Color, m deviceNodeView) {
+func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color, m deviceNodeView) {
 	t := c.Theme()
 	tx := a.tx(c)
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	text := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "server"+key, nil) }
 	n := m.status.Network
 	tailscaleOn := a.targetSupportsTailscale(m.serverID) && m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off"
@@ -205,19 +206,19 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 				if len(n.LANAddresses) > 0 {
 					now := c.Now()
 					copiedUntil := ui.Local(c.Root(), "server-copy-lan-until-"+m.serverID, func() time.Time { return time.Time{} })
-					copyLabel, copyIc := text("Copy"), copyIcon
+					copyLabel, copyIc := text("Copy"), kit.CopyIcon
 					if rem := copiedUntil.Sub(now); rem > 0 {
-						copyLabel, copyIc = text("Copied"), copiedIcon
+						copyLabel, copyIc = text("Copied"), kit.CopiedIcon
 						c.After(rem)
 					}
 					services := c.Services()
-					settingsIconButton(c, "server-copy-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
+					kit.SettingsIconButton(c, "server-copy-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
 						services.WriteClipboard(n.LANAddresses[0])
 						*copiedUntil = c.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				}
-				settingsSwitchKeyed(c.Key("server-lan-enabled-"+m.serverID), &lanVal).
+				kit.SettingsSwitchKeyed(c.Key("server-lan-enabled-"+m.serverID), &lanVal).
 					Label(tx.ServerLANDirect()).
 					Disabled(m.disabled).
 					OnChange(func() {
@@ -248,13 +249,13 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 				if p2pVal && m.connected && len(n.P2PAddresses) > 0 {
 					now := c.Now()
 					copiedUntil := ui.Local(c.Root(), "server-copy-p2p-until-"+m.serverID, func() time.Time { return time.Time{} })
-					copyLabel, copyIc := text("Copy"), copyIcon
+					copyLabel, copyIc := text("Copy"), kit.CopyIcon
 					if rem := copiedUntil.Sub(now); rem > 0 {
-						copyLabel, copyIc = text("Copied"), copiedIcon
+						copyLabel, copyIc = text("Copied"), kit.CopiedIcon
 						c.After(rem)
 					}
 					services := c.Services()
-					settingsIconButton(c, "server-copy-p2p-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
+					kit.SettingsIconButton(c, "server-copy-p2p-address-"+m.serverID, p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
 						services.WriteClipboard(n.P2PAddresses[0])
 						*copiedUntil = c.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
@@ -262,7 +263,7 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 				}
 				if p2pVal && m.connected {
 					if m.isIngress {
-						settingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
+						kit.SettingsButton(c, "server-p2p-diagnose", p, tx.ServerP2PDiagnose()).
 							Disabled(m.disabled).
 							OnClick(a.openP2PDiagnostics)
 					}
@@ -270,11 +271,11 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 					if m.tsView.p2pProbing {
 						probeLbl = tx.ServerP2PRefreshing()
 					}
-					settingsButton(c, "server-p2p-probe-"+m.serverID, p, probeLbl).
+					kit.SettingsButton(c, "server-p2p-probe-"+m.serverID, p, probeLbl).
 						Disabled(m.disabled || m.tsView.p2pProbing).
 						OnClick(m.tsView.onProbeP2P)
 				}
-				settingsSwitchKeyed(c.Key("server-p2p-enabled-"+m.serverID), &p2pVal).
+				kit.SettingsSwitchKeyed(c.Key("server-p2p-enabled-"+m.serverID), &p2pVal).
 					Label(tx.ServerP2PDirect()).
 					Disabled(m.disabled).
 					OnChange(func() {
@@ -294,7 +295,7 @@ func (a *app) nodeNetworkAdvancedSubpage(c *ui.Context, p uiPalette, card ui.Col
 		settingsRule(c, p)
 		privDisc := m.draft.IrohDisablePublicDiscovery
 		settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
-			settingsSwitchKeyed(c.Key("server-iroh-private-discovery-"+m.serverID), &privDisc).
+			kit.SettingsSwitchKeyed(c.Key("server-iroh-private-discovery-"+m.serverID), &privDisc).
 				Label(tx.ServerIrohPrivateDiscoveryLabel()).
 				Disabled(m.disabled).
 				OnChange(func() {

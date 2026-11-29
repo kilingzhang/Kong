@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 // ============================================================================
@@ -66,7 +67,7 @@ func filePreviewNoticeMessage(tx locales.Messages, fp *filePreviewPane) string {
 	}
 }
 
-func (a *app) renderFilePreviewImageBody(c *ui.Context, p uiPalette, blk *UIBlock, fp *filePreviewPane, paneW float32) {
+func (a *app) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, blk *UIBlock, fp *filePreviewPane, paneW float32) {
 	viewW := fp.mediaView.imgViewport.Bounds(c).W
 	viewH := fp.mediaView.imgViewport.Bounds(c).H
 	if viewW <= 0 {
@@ -118,7 +119,7 @@ func (a *app) renderFilePreviewImageBody(c *ui.Context, p uiPalette, blk *UIBloc
 	})
 }
 
-func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewArgs, m UIMetrics, blk *UIBlock, canOpenShell bool) {
+func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewArgs, m kit.UIMetrics, blk *UIBlock, canOpenShell bool) {
 	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	services := c.Services()
 	switch {
@@ -126,43 +127,43 @@ func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewAr
 		a.renderFilePreviewDiffView(c, t, p, tx, services, blockID, fp)
 	case fp.loading:
 		ui.Column(c.Key("fp-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
-			statusWorkingIcon.standardView(c, p.Accent)
+			kit.StatusWorkingIcon.StandardView(c, p.Accent)
 			ui.Text(c, tx.FilePreviewLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
-		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewNotFoundTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewNotFoundBody(), nil)
 	case fp.kind == fileKindDirectory:
 		var dirActions func()
 		if canOpenShell {
 			dirActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-reveal-dir-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
+				a.renderPreviewShellButton(c, p, "fp-reveal-dir-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.FilePreviewDirectoryTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewDirectoryBody(), dirActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FolderIcon, tx.FilePreviewDirectoryTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+tx.FilePreviewDirectoryBody(), dirActions)
 	case fp.kind == fileKindBinary:
 		desc := fmt.Sprintf("%s (%s)\n\n%s", pathfmt.ShortenHome(fp.path), formatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
 		var binActions func()
 		if canOpenShell {
 			binActions = func() {
-				a.renderPreviewShellButton(c, p, "fp-open-bin-"+blockID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				a.renderPreviewShellButton(c, p, "fp-open-bin-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
 					}
 				})
-				a.renderPreviewShellButton(c, p, "fp-reveal-bin-"+blockID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
+				a.renderPreviewShellButton(c, p, "fp-reveal-bin-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewBinaryTitle(), desc, binActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FileDocIcon, tx.FilePreviewBinaryTitle(), desc, binActions)
 	case fp.kind == fileKindError:
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.FilePreviewPaneTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+pathfmt.ShortenHomeInText(fp.errText), nil)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.FilePreviewPaneTitle(), pathfmt.ShortenHome(fp.path)+"\n\n"+pathfmt.ShortenHomeInText(fp.errText), nil)
 	case fp.kind == fileKindImage:
 		a.renderFilePreviewImageBody(c, p, blk, fp, paneW)
 	case fp.kind == fileKindAudio:
@@ -200,7 +201,7 @@ func (a *app) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewAr
 	}
 }
 
-func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, paneW float32) {
+func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool, paneW float32) {
 	tx := a.tx(c)
 	fp := a.ensureFilePreviewPane(blk.ID)
 	if sid := serverIDForBlock(blk); sid != localServerID && fp.serverID == localServerID {
@@ -215,7 +216,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			defer a.renderInactivePaneFadeScrim(c, t, p)
 		}
 		if fp.path == "" {
-			a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.FilePreviewPaneTitle(), "", nil)
+			a.renderFilePreviewEmptyCard(c, p, tx, kit.FolderIcon, tx.FilePreviewPaneTitle(), "", nil)
 			return
 		}
 
@@ -226,7 +227,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 		if notice := filePreviewNoticeMessage(tx, fp); notice != "" {
 			ui.Row(c.Key("fp-trunc-"+blk.ID)).Height(26).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				Background(p.WarningContainer).Children(func() {
-				statusErrorIcon.standardView(c, p.WarningOnContainer)
+				kit.StatusErrorIcon.StandardView(c, p.WarningOnContainer)
 				ui.Text(c, notice).FontSize(11).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 				if canOpenShell {
 					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+blk.ID)).Size(20, 20).Radius(5).
@@ -236,7 +237,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 					} else if openBtn.Hovered() {
 						openBtn.Background(p.WarningOnContainer.Alpha(0.10))
 					}
-					openBtn.Children(func() { externalOpenIcon.standardView(c, p.WarningOnContainer) })
+					openBtn.Children(func() { kit.ExternalOpenIcon.StandardView(c, p.WarningOnContainer) })
 					openBtn.OnClick(func() {
 						if a.winLifecycle.runtimeReady {
 							go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
@@ -276,7 +277,7 @@ type filePreviewOverflowItem struct {
 }
 
 type filePreviewStandardActionOptions struct {
-	p               uiPalette
+	p               kit.Palette
 	services        ui.Services
 	blockID         string
 	tx              locales.Messages
@@ -337,7 +338,7 @@ func (a *app) renderFilePreviewStandardActions(
 	if opts.includeCopyPath {
 		renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
 			p: opts.p, now: opts.now, copiedAt: &fp.copiedAt,
-			key: "fp-copy-" + opts.blockID, icon: copyIcon,
+			key: "fp-copy-" + opts.blockID, icon: kit.CopyIcon,
 			copyLabel: opts.tx.AgentCopyPath(), copiedLabel: opts.tx.FilePreviewCopiedPath(),
 			onCopy: func() { opts.services.WriteClipboard(fp.path) },
 		})
@@ -345,18 +346,18 @@ func (a *app) renderFilePreviewStandardActions(
 	if filePreviewCanCopyContext(fp) {
 		renderFilePreviewTimedCopy(c, filePreviewTimedCopyOpts{
 			p: opts.p, now: opts.now, copiedAt: &fp.contextCopiedAt,
-			key: "fp-copy-context-" + opts.blockID, icon: copyContextIcon,
+			key: "fp-copy-context-" + opts.blockID, icon: kit.CopyContextIcon,
 			copyLabel: opts.tx.FilePreviewCopyAsContext(), copiedLabel: opts.tx.FilePreviewCopiedContext(),
 			onCopy: func() { a.filePreviewCopyContext(c, opts.services, fp) },
 		})
 	}
 	if opts.allowShell && a.canOpenInLocalHostShell(fp.serverID) {
-		leafAction(c, opts.p, opts.p.Muted, "fp-reveal-"+opts.blockID, folderIcon, opts.tx.FilePreviewRevealInFinder(), func() {
+		leafAction(c, opts.p, opts.p.Muted, "fp-reveal-"+opts.blockID, kit.FolderIcon, opts.tx.FilePreviewRevealInFinder(), func() {
 			if a.winLifecycle.runtimeReady {
 				go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 			}
 		})
-		leafAction(c, opts.p, opts.p.Muted, "fp-ext-"+opts.blockID, externalOpenIcon, opts.tx.FilePreviewOpenExternal(), func() {
+		leafAction(c, opts.p, opts.p.Muted, "fp-ext-"+opts.blockID, kit.ExternalOpenIcon, opts.tx.FilePreviewOpenExternal(), func() {
 			if a.winLifecycle.runtimeReady {
 				go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.path)
 			}
@@ -364,26 +365,26 @@ func (a *app) renderFilePreviewStandardActions(
 	}
 }
 
-func (a *app) renderFilePreviewMoreMenu(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, overflowItems []filePreviewOverflowItem) {
+func (a *app) renderFilePreviewMoreMenu(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, overflowItems []filePreviewOverflowItem) {
 	moreSz := a.touchControlSize(c, 24)
 	moreBtn := ui.ButtonBase(c.Key("fp-actions-more-"+blockID)).
 		Size(moreSz, moreSz).
 		Radius(8).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
 	if moreBtn.Pressed() {
 		moreBtn.Background(p.Pressed)
-	} else if touchHover(c, moreBtn) {
+	} else if kit.TouchHover(c, moreBtn) {
 		moreBtn.Background(p.Hover)
 	}
-	applyTouchPressScale(c, moreBtn, 0.92, a.agentMotionDisabled(c))
-	moreBtn.Children(func() { (iconRef{symbol: "ellipsis"}).standardView(c, p.Muted) })
-	if isPhoneWorkspace(c) {
+	kit.ApplyTouchPressScale(c, moreBtn, 0.92, a.agentMotionDisabled(c))
+	moreBtn.Children(func() { (kit.IconRef{Symbol: "ellipsis"}).StandardView(c, p.Muted) })
+	if kit.IsPhoneWorkspace(c) {
 		sheetOpen := ui.Local(c.Root(), "fp-more-sheet-"+blockID, func() bool { return false })
 		moreBtn.OnClick(func() {
 			a.touchHapticSelection(c)
 			*sheetOpen = !*sheetOpen
 		})
 		surf := a.agentSurfaces(c.Theme(), p)
-		phonePopoverOrSheet(c, moreBtn, phonePopoverSheetOpts{key: "fp-more-actions-" + blockID, open: sheetOpen, title: tx.FilePreviewMoreActions(), sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, moreBtn, kit.PhonePopoverSheetOpts{Key: "fp-more-actions-" + blockID, Open: sheetOpen, Title: tx.FilePreviewMoreActions(), SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
 			ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(5).Children(func() {
 				for idx, item := range overflowItems {
 					item := item
@@ -394,7 +395,7 @@ func (a *app) renderFilePreviewMoreMenu(c *ui.Context, p uiPalette, tx locales.M
 					if row.Pressed() {
 						row.Background(p.Pressed)
 					}
-					applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 					row.Children(func() {
 						ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
 					})

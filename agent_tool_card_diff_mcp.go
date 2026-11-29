@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 
 type agentFileChangeRenderCtx struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	ct          agentCardPalette
 	tx          locales.Messages
@@ -92,7 +93,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 		}
 
 		drawPath := func() {
-			agentToolFileIcon(fc.rawPath).standardView(c, tones.Secondary).Shrink(0)
+			agentToolFileIcon(fc.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if fc.ch.Additions > 0 {
@@ -116,7 +117,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 			fcBtn.Children(func() {
 				drawPath()
 				if fcBtn.Hovered() {
-					externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				}
 			})
 			fcBtn.OnClick(func() {
@@ -484,7 +485,7 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 								ui.Image(c, thumb.src).Fill().Fit(ui.Cover)
 							} else {
 								ui.Column(c).Fill().Center().Padding(6).Gap(3).Children(func() {
-									agentVisionIcon.standardView(c, tones.Secondary)
+									agentVisionIcon.StandardView(c, tones.Secondary)
 									ui.Text(c, label).FontSize(10).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
 								})
 							}

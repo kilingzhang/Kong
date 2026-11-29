@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/kit"
 )
 
 var codeBlockRunIconSVG = ui.MustParseSVG([]byte(
@@ -537,7 +538,7 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 		if len(tiledIDs) >= 2 && tiled.Layout != nil && tiled.Layout.Direction == "horizontal" {
 			direction = "vertical"
 		}
-		newID := wl.splitBlockWithPercent(anchorID, direction, blockKindTerminal, goldenSplitPct)
+		newID := wl.splitBlockWithPercent(anchorID, direction, blockKindTerminal, kit.GoldenSplitPct)
 		if newID == "" {
 			return ""
 		}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -407,7 +408,7 @@ func (a *app) closeAllInlineArtideck() {
 
 type inlineArtideckRenderOpts struct {
 	theme       *ui.Theme
-	palette     uiPalette
+	palette     kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	blockID     string
@@ -459,19 +460,19 @@ func (a *app) renderInlineArtideckArtifact(c *ui.Context, opts inlineArtideckRen
 	frame.Children(func() {
 		ui.Row(c).FillWidth().MinHeight(headerHeight).Padding(2, 5, 2, 8).
 			AlignItems(ui.Center).Gap(3).Children(func() {
-			disclosureLabel, disclosureIcon := tx.ExtArtifactOpenPreview(), wsChevronRightIcon
+			disclosureLabel, disclosureIcon := tx.ExtArtifactOpenPreview(), kit.WSChevronRightIcon
 			if opened {
-				disclosureLabel, disclosureIcon = tx.ExtArtifactCollapsePreview(), wsChevronDownIcon
+				disclosureLabel, disclosureIcon = tx.ExtArtifactCollapsePreview(), kit.WSChevronDownIcon
 			}
 			btn := ui.ButtonBase(c.Key(keyBase+"-toggle")).MinHeight(headerHeight-4).
 				Grow(1).MinWidth(0).Padding(3, 5).Radius(8).Label(disclosureLabel).
 				OnClick(func() { a.selectInlineArtideckArtifact(preview, !opened) })
-			if touchHover(c, btn) {
+			if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
 			btn.Children(func() {
 				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-					disclosureIcon.actionView(c, tones.Secondary).Shrink(0)
+					disclosureIcon.ActionView(c, tones.Secondary).Shrink(0)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, a.resolvedInlineArtideckTitle(preview)).FontSize(13).FontWeight(600).
 							TextColor(p.Text).SingleLine().Ellipsis("…")
@@ -486,12 +487,12 @@ func (a *app) renderInlineArtideckArtifact(c *ui.Context, opts inlineArtideckRen
 			if page != nil {
 				if !page.hosted() {
 					a.renderArtideckHeaderButton(c, p, artideckHeaderButton{
-						key: keyBase + "-refresh", label: tx.RpBrowserReload(), icon: refreshIcon, size: actionSize,
+						key: keyBase + "-refresh", label: tx.RpBrowserReload(), icon: kit.RefreshIcon, size: actionSize,
 						disabled: page.surface.BrowserRefreshing, click: func() { a.reloadRightPanelBrowser(page.surface) },
 					})
 				}
 				a.renderArtideckHeaderButton(c, p, artideckHeaderButton{
-					key: keyBase + "-larger", label: tx.ExtArtifactOpenLargerPreview(), icon: zoomIcon, size: actionSize,
+					key: keyBase + "-larger", label: tx.ExtArtifactOpenLargerPreview(), icon: kit.ZoomIcon, size: actionSize,
 					click: func() { a.presentInlineArtideckPreview(blockID, page) },
 				})
 			}
@@ -515,7 +516,7 @@ func (a *app) renderInlineArtideckArtifact(c *ui.Context, opts inlineArtideckRen
 		if resizable {
 			grip := ui.Row(c.Key(keyBase + "-resize")).FillWidth().Height(10).Center().
 				Cursor(ui.CursorResizeNS).Role(ui.RoleSplitter).Label(tx.ExtArtifactResizePreview())
-			hovered := touchHover(c, grip)
+			hovered := kit.TouchHover(c, grip)
 			_, dy, held := grip.Dragged()
 			if grip.DoubleClicked() {
 				page.customHeight = 0
@@ -596,23 +597,23 @@ func (a *app) inlineArtideckPreviewHeight(
 
 type artideckHeaderButton struct {
 	key, label string
-	icon       iconRef
+	icon       kit.IconRef
 	size       float32
 	disabled   bool
 	click      func()
 }
 
-func (a *app) renderArtideckHeaderButton(c *ui.Context, p uiPalette, btn artideckHeaderButton) {
+func (a *app) renderArtideckHeaderButton(c *ui.Context, p kit.Palette, btn artideckHeaderButton) {
 	b := ui.ButtonBase(c.Key(btn.key)).Size(btn.size, btn.size).Shrink(0).Radius(8).Center().
 		Label(btn.label).Tooltip(btn.label).Disabled(btn.disabled)
-	if touchHover(c, b) {
+	if kit.TouchHover(c, b) {
 		b.Background(p.Hover)
 	}
-	b.Children(func() { btn.icon.actionView(c, p.Muted) })
+	b.Children(func() { btn.icon.ActionView(c, p.Muted) })
 	b.OnClick(btn.click)
 }
 
-func (a *app) renderExtensionPage(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
+func (a *app) renderExtensionPage(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
 	needsLoad := s.BrowserURL == "" || (a.winLifecycle.runtimeReady && (s.BrowserView == nil || s.BrowserView.IsDestroyed()))
 	if page := s.InlineArtideck; page != nil && !c.WindowHidden() && needsLoad && s.BrowserErr == "" &&
 		!s.BrowserRefreshing && a.inlineArtideckCanFinish(page, s.ExtensionPreview) {
@@ -639,7 +640,7 @@ func (a *app) renderExtensionPage(c *ui.Context, t *ui.Theme, p uiPalette, tx lo
 		}
 	case s.BrowserRefreshing:
 		ui.Column(c.Key("artideck-page-loading")).Grow(1).FillWidth().Center().Gap(8).Children(func() {
-			renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
 			ui.Text(c, tx.ExtArtifactLoadingPreview()).FontSize(12).TextColor(p.Muted)
 		})
 	}

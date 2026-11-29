@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) personalIrohRelaysSnapshot() ([]kongproto.CustomIrohRelay, bool) {
@@ -82,7 +83,7 @@ func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongproto.ServerSettings) {
 // syncPersonalIrohRelaysToServer applies this device's personal Iroh relay list
 // to its local desktop kongd daemon when running on desktop.
 func (a *app) syncPersonalIrohRelaysToServer() {
-	if !platformDesktop || !a.server.prefsSync.draftReady {
+	if !kit.PlatformDesktop || !a.server.prefsSync.draftReady {
 		return
 	}
 	if a.prefs.Network.IrohRelaysUpdatedAtUnix == 0 && len(a.prefs.Network.IrohRelays) == 0 && !a.prefs.Network.IrohDisableDefaultRelays {
@@ -315,7 +316,7 @@ func (a *app) relayProbeForURL(rawURL string) (p2p.RelayProbeResult, bool) {
 	return p2p.RelayProbeResult{}, false
 }
 
-func (a *app) renderPersonalIrohRelayRow(c *ui.Context, p uiPalette, keyPrefix, activeHost string, relay kongproto.CustomIrohRelay, disabled, showSep bool) {
+func (a *app) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, keyPrefix, activeHost string, relay kongproto.CustomIrohRelay, disabled, showSep bool) {
 	tx := a.tx(c)
 	t := c.Theme()
 	r := relay
@@ -383,37 +384,37 @@ func (a *app) renderPersonalIrohRelayRow(c *ui.Context, p uiPalette, keyPrefix, 
 		if rttText != "" {
 			ui.Text(c, rttText).FontSize(11.5).FontWeight(600).Font(a.monoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
 		}
-		settingsButton(c, keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
+		kit.SettingsButton(c, keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
 			Height(24).
 			Disabled(disabled).
 			OnClick(func() { a.openEditPersonalIrohRelay(r) })
-		settingsButton(c, keyPrefix+"-relay-del-"+r.ID, p, tx.ServerIrohRelayDelete()).
+		kit.SettingsButton(c, keyPrefix+"-relay-del-"+r.ID, p, tx.ServerIrohRelayDelete()).
 			Height(24).
 			Disabled(disabled).
 			OnClick(func() { a.deletePersonalIrohRelay(r.ID) })
 		enabledVal := r.Enabled
-		settingsSwitchKeyed(c.Key(keyPrefix+"-relay-toggle-"+r.ID), &enabledVal).
+		kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-relay-toggle-"+r.ID), &enabledVal).
 			Label(title).
 			Disabled(disabled).
 			OnChange(func() { a.togglePersonalIrohRelay(r.ID, enabledVal) })
 	})
 }
 
-func (a *app) renderPersonalIrohRelayEditor(c *ui.Context, p uiPalette, trackColor ui.Color, keyPrefix string, disabled bool) {
+func (a *app) renderPersonalIrohRelayEditor(c *ui.Context, p kit.Palette, trackColor ui.Color, keyPrefix string, disabled bool) {
 	tx := a.tx(c)
 	s := &a.server
 	ui.Column(c.Key(keyPrefix+"-relay-editor")).FillWidth().Padding(10, 12).Radius(10).
 		Background(trackColor).Border(1, p.Accent.Alpha(.30)).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ServerIrohRelayNameLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-			settingsTextField(c, keyPrefix+"-relay-draft-name", &s.p2pDiag.p2pRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
+			kit.SettingsTextField(c, keyPrefix+"-relay-draft-name", &s.p2pDiag.p2pRelayDraftName, tx.ServerIrohRelayNameLabel(), tx.ServerIrohRelayNamePlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
 				OnSubmit(a.savePersonalIrohRelayDraft)
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ServerIrohRelayURLLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-			settingsTextField(c, keyPrefix+"-relay-draft-url", &s.p2pDiag.p2pRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
+			kit.SettingsTextField(c, keyPrefix+"-relay-draft-url", &s.p2pDiag.p2pRelayDraftURL, tx.ServerIrohRelayURLLabel(), tx.ServerIrohRelayURLPlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
 				OnChange(func() {
@@ -424,7 +425,7 @@ func (a *app) renderPersonalIrohRelayEditor(c *ui.Context, p uiPalette, trackCol
 		})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ServerIrohRelayTokenLabel()).Width(64).Shrink(0).FontSize(12).TextColor(p.Muted).SingleLine()
-			settingsTextField(c, keyPrefix+"-relay-draft-token", &s.p2pDiag.p2pRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
+			kit.SettingsTextField(c, keyPrefix+"-relay-draft-token", &s.p2pDiag.p2pRelayDraftToken, tx.ServerIrohRelayTokenLabel(), tx.ServerIrohRelayTokenPlaceholder(), 0).
 				Grow(1).MinWidth(0).
 				Disabled(disabled).
 				OnChange(func() {
@@ -450,15 +451,15 @@ func (a *app) renderPersonalIrohRelayEditor(c *ui.Context, p uiPalette, trackCol
 			if s.p2pDiag.p2pRelayTesting {
 				testLbl = tx.ServerIrohRelayTesting()
 			}
-			settingsButton(c, keyPrefix+"-relay-test", p, testLbl).
+			kit.SettingsButton(c, keyPrefix+"-relay-test", p, testLbl).
 				Height(26).
 				Disabled(disabled || s.p2pDiag.p2pRelayTesting).
 				OnClick(a.testPersonalIrohRelayDraftAsync)
 			ui.Box(c).Grow(1)
-			settingsButton(c, keyPrefix+"-relay-cancel", p, tx.ServerIrohRelayCancel()).
+			kit.SettingsButton(c, keyPrefix+"-relay-cancel", p, tx.ServerIrohRelayCancel()).
 				Height(26).
 				OnClick(a.closePersonalIrohRelayEditor)
-			settingsPrimaryButton(c, keyPrefix+"-relay-save", p, tx.ServerRelaySave()).
+			kit.SettingsPrimaryButton(c, keyPrefix+"-relay-save", p, tx.ServerRelaySave()).
 				Height(26).
 				Disabled(disabled).
 				OnClick(a.savePersonalIrohRelayDraft)
@@ -466,11 +467,11 @@ func (a *app) renderPersonalIrohRelayEditor(c *ui.Context, p uiPalette, trackCol
 	})
 }
 
-func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPrefix string, disabled bool) {
+func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palette, keyPrefix string, disabled bool) {
 	tx := a.tx(c)
 	t := c.Theme()
 	s := &a.server
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	relays, disableDef := a.personalIrohRelaysSnapshot()
 	probe := a.effectiveP2PProbeSnapshot()
 	activeHost := strings.ToLower(meshconn.FormatIrohRelayHost(probe.IrohRelayURL))
@@ -492,7 +493,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 				if time.Now().Before(s.p2pDiag.p2pRelaysCopiedUntil) {
 					copyLbl = tx.ServerCopied()
 				}
-				settingsButton(c, keyPrefix+"-relay-copy-all", p, copyLbl).Height(26).OnClick(func() {
+				kit.SettingsButton(c, keyPrefix+"-relay-copy-all", p, copyLbl).Height(26).OnClick(func() {
 					csv := meshconn.EffectiveIrohRelayCSV(relays, "")
 					if csv == "" {
 						var all []string
@@ -506,7 +507,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 					a.invalidateAllWindows()
 				})
 			}
-			settingsButton(c, keyPrefix+"-relay-add", p, "+ "+tx.ServerIrohRelayAdd()).
+			kit.SettingsButton(c, keyPrefix+"-relay-add", p, "+ "+tx.ServerIrohRelayAdd()).
 				Height(26).
 				Disabled(disabled).
 				OnClick(a.openAddPersonalIrohRelay)
@@ -533,7 +534,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 		if len(relays) > 0 {
 			mergeGlobal := !disableDef
 			settingsRow(c, p, tx.ServerIrohRelayMergeGlobalLabel(), tx.ServerIrohRelayMergeGlobalDetail(), func() {
-				settingsSwitchKeyed(c.Key(keyPrefix+"-relay-merge-global"), &mergeGlobal).
+				kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-relay-merge-global"), &mergeGlobal).
 					Label(tx.ServerIrohRelayMergeGlobalLabel()).
 					Disabled(disabled).
 					OnChange(func() { a.setPersonalIrohMergeGlobal(mergeGlobal) })

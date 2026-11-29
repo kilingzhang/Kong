@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/cosmos"
+	"kong/internal/ui/kit"
 )
 
 var screensaverFishSpeciesTable = cosmos.AquariumFishSpeciesTable
@@ -31,11 +32,11 @@ func (aq *screensaverAquarium) advance(now time.Time, dt float64, w, h float32, 
 	aq.Aquarium.Advance(now, dt, w, h, emit)
 }
 
-func (aq *screensaverAquarium) draw(pt *ui.Painter, box ui.Rect, cell float32, dark bool, p uiPalette, now time.Time, disableMotion bool) {
-	primary, secondary, tertiary := pixelAccents(dark, p)
+func (aq *screensaverAquarium) draw(pt *ui.Painter, box ui.Rect, cell float32, dark bool, p kit.Palette, now time.Time, disableMotion bool) {
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	warn := p.Warning
 	if warn.A == 0 {
-		warn = uiColors(dark).Warning
+		warn = kit.Colors(dark).Warning
 	}
 	aq.Aquarium.Draw(pt, box, cell, dark, cosmos.AquariumPalette{
 		Primary:   primary,

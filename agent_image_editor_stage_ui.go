@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/imageeditor"
+	"kong/internal/ui/kit"
 	"math"
 	"strconv"
 	"strings"
@@ -23,13 +24,13 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 				Height(36).Padding(0, 12).Radius(10).Center().Shrink(0).
 				Background(ec.pillBg).Border(0.5, ec.pillBorder).
 				Label(tx.AgentImageEditorCancel()).Disabled(st.saving).OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.closeImageEditor()
 			})
 			if cancelBtn.Pressed() {
 				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.18))
 			}
-			applyTouchPressScale(c, cancelBtn, 0.94, c.Preferences().ReduceMotion)
+			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, c.Preferences().ReduceMotion)
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.AgentImageEditorCancel()).FontSize(13).FontWeight(500).TextColor(ec.white).SingleLine()
 			})
@@ -46,7 +47,7 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 			doneBtn := ui.ButtonBase(c.Key("img-editor-done")).
 				Height(36).Padding(0, 13).Radius(10).Gap(4).Center().Shrink(0).
 				Background(p.Accent).Label(doneLbl).Disabled(!doneEnabled).OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.saveImageEditor()
 			})
 			if !doneEnabled {
@@ -54,9 +55,9 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 			} else if doneBtn.Pressed() {
 				doneBtn.Opacity(0.85)
 			}
-			applyTouchPressScale(c, doneBtn, 0.94, c.Preferences().ReduceMotion)
+			kit.ApplyTouchPressScale(c, doneBtn, 0.94, c.Preferences().ReduceMotion)
 			doneBtn.Children(func() {
-				checkIcon.standardView(c, ui.RGB(255, 255, 255))
+				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
 				ui.Text(c, doneLbl).FontSize(13).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 		})
@@ -80,12 +81,12 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 				Height(ec.btnSize).Padding(0, 12).Radius(9).Center().Shrink(0).
 				Background(ec.pillBg).Border(0.5, ec.pillBorder).
 				Label(tx.AgentImageEditorCancel()).Disabled(st.saving).OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.closeImageEditor()
 			})
 			if cancelBtn.Pressed() {
 				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.16))
-			} else if touchHover(c, cancelBtn) {
+			} else if kit.TouchHover(c, cancelBtn) {
 				cancelBtn.Background(ui.RGBA(255, 255, 255, 0.10))
 			}
 			cancelBtn.Children(func() {
@@ -95,7 +96,7 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 			doneBtn := ui.ButtonBase(c.Key("img-editor-done")).
 				Height(ec.btnSize).Padding(0, 14).Radius(9).Gap(5).Center().Shrink(0).
 				Background(p.Accent).Label(doneLbl).Disabled(!doneEnabled).OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.saveImageEditor()
 			})
 			if !doneEnabled {
@@ -103,9 +104,9 @@ func (a *app) renderImageEditorHeaderBar(c *ui.Context, ec *imageEditorFrameCtx)
 			} else if doneBtn.Pressed() {
 				doneBtn.Opacity(0.85)
 			}
-			applyTouchPressScale(c, doneBtn, 0.95, c.Preferences().ReduceMotion)
+			kit.ApplyTouchPressScale(c, doneBtn, 0.95, c.Preferences().ReduceMotion)
 			doneBtn.Children(func() {
-				checkIcon.standardView(c, ui.RGB(255, 255, 255))
+				kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255))
 				ui.Text(c, doneLbl).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 		})
@@ -419,7 +420,7 @@ func (a *app) renderImageEditorInlineTextOverlay(c *ui.Context, ec *imageEditorF
 					st.commitInlineText()
 					a.invalidateAllWindows()
 				})
-			confirmBtn.Children(func() { checkIcon.standardView(c, ui.RGB(255, 255, 255)) })
+			confirmBtn.Children(func() { kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255)) })
 		})
 	})
 }

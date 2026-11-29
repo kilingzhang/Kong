@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -193,21 +194,21 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, providerInsta
 	return tx.AgentModelDefault()
 }
 
-func (a *app) profileEffortOptions(tx locales.Messages, driver, providerInstance, model string) []selectOption {
+func (a *app) profileEffortOptions(tx locales.Messages, driver, providerInstance, model string) []kit.SelectOption {
 	eng := profileEngineIconKey(driver, providerInstance)
 	sid := a.settingsPreviewServerID()
 	if opts := a.effortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
 		return opts
 	}
 	if a.providerCapabilitiesForServer(sid, eng).SupportsPromptUltrathink {
-		return []selectOption{
+		return []kit.SelectOption{
 			{Value: "low", Label: agentEffortLabel(tx, "low")},
 			{Value: "medium", Label: agentEffortLabel(tx, "medium")},
 			{Value: "high", Label: agentEffortLabel(tx, "high")},
 			{Value: "max", Label: agentEffortLabel(tx, "max")},
 		}
 	}
-	return []selectOption{
+	return []kit.SelectOption{
 		{Value: "low", Label: agentEffortLabel(tx, "low")},
 		{Value: "medium", Label: agentEffortLabel(tx, "medium")},
 		{Value: "high", Label: agentEffortLabel(tx, "high")},
@@ -328,7 +329,7 @@ func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string
 	a.upsertProfileImmediateFor(sid, next)
 }
 
-func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+func (a *app) executionProfilesSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	ps := &a.settings.profiles
 	previewSID := a.settingsPreviewServerID()
@@ -367,7 +368,7 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 }
 
 func (a *app) renderProfileModelEffortPill(
-	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages,
 	keyID string, prof agentproto.ExecutionProfile,
 ) {
 	ps := &a.settings.profiles
@@ -485,7 +486,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 			}
 			return out
 		},
-		effortOptionsFn: func(engine, model string) []selectOption {
+		effortOptionsFn: func(engine, model string) []kit.SelectOption {
 			drv, provID := profileDriverProviderForEngine(engine)
 			return a.profileEffortOptions(tx, drv, provID, model)
 		},
@@ -558,7 +559,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 	}
 }
 
-func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentproto.ExecutionProfile) {
+func (a *app) renderExecutionProfileRow(c *ui.Context, p kit.Palette, tx locales.Messages, prof agentproto.ExecutionProfile) {
 	t := c.Theme()
 	title := executionProfileSlotTitle(tx, prof.ID)
 	desc := executionProfileSlotDesc(tx, prof.ID)

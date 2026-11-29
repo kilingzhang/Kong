@@ -17,6 +17,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestParseAgentSideChatCommand(t *testing.T) {
@@ -224,7 +225,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.bindActivePaneToSession(side.ID)
 	sideView := a.agent.ensureSessionView(side.ID)
@@ -715,8 +716,8 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 func TestArchivedSideChatIsHidden(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	archivedAt := int64(42)
 	a.applyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
@@ -819,7 +820,7 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Sidechat", h.repoDir)
 	if err != nil {
@@ -1213,7 +1214,7 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("DraftSideChat", h.repoDir)
@@ -1364,7 +1365,7 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("DraftPolish", h.repoDir)

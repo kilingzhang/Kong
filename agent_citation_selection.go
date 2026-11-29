@@ -13,6 +13,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 type agentCitationSelection struct {
@@ -64,7 +65,7 @@ type chatSelectionAction struct {
 	PluginID string
 	Label    string
 	Tooltip  string
-	Icon     *iconRef
+	Icon     *kit.IconRef
 	Accent   bool
 	Disabled bool
 	Order    int
@@ -122,7 +123,7 @@ func builtInCiteSelectionAction(a *app, tx locales.Messages, blk *UIBlock, _ *ag
 			ID:       "cite",
 			Label:    label,
 			Tooltip:  label,
-			Icon:     &quoteIcon,
+			Icon:     &kit.QuoteIcon,
 			Accent:   false,
 			Disabled: sel.Citation.tooLong,
 			Order:    10,
@@ -143,7 +144,7 @@ func builtInCiteSelectionAction(a *app, tx locales.Messages, blk *UIBlock, _ *ag
 		ID:      "cite",
 		Label:   label,
 		Tooltip: label,
-		Icon:    &quoteIcon,
+		Icon:    &kit.QuoteIcon,
 		Accent:  false,
 		Order:   10,
 		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {
@@ -764,7 +765,7 @@ func (a *app) renderPanelSelectionOverlay(c *ui.Context, host ui.Element, args p
 }
 
 type selectionToolbarBarArgs struct {
-	p      uiPalette
+	p      kit.Palette
 	tx     locales.Messages
 	blk    *UIBlock
 	pv     *agentPaneView
@@ -827,7 +828,7 @@ func (a *app) renderSelectionToolbarBar(c *ui.Context, host ui.Element, args sel
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: act.Label, Size: textSize, Weight: 500})
 		btnW := labelWidth + 2*padX
 		if act.Icon != nil {
-			btnW += uiIconSize + gap
+			btnW += kit.UIIconSize + gap
 		}
 		width += btnW
 	}
@@ -901,7 +902,7 @@ func (a *app) renderSelectionToolbarBar(c *ui.Context, host ui.Element, args sel
 			}
 			btn.Children(func() {
 				if act.Icon != nil {
-					act.Icon.standardView(c, ink)
+					act.Icon.StandardView(c, ink)
 				}
 				ui.Text(c, act.Label).FontSize(textSize).FontWeight(500).TextColor(ink).SingleLine()
 			})

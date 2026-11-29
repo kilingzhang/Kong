@@ -16,6 +16,7 @@ import (
 	"kong/internal/agentsvc/claude"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
@@ -29,7 +30,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: false})
 	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Installed: false})
@@ -328,7 +329,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		t.Helper()
 		h := newAgentTestHarness(t, nil)
 		a := newApp()
-		a.motion = int(motionOff)
+		a.motion = int(kit.MotionOff)
 		a.prefs.Interface.Language = lang
 		a.setTestAgentService(h.svc)
 		a.agent.binCodex.binaryLoaded = true
@@ -488,7 +489,7 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
@@ -515,9 +516,9 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		tTheme := c.Theme()
-		_, card, _, _, _, _, _, _ := settingsSurfacesFor(tTheme)
+		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(tTheme)
 		a.executionProfilesSettingsSection(c, p, card)
 	}, 960, 720)
 	tt.Frame()
@@ -664,7 +665,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	now := time.Now().UTC().Truncate(time.Second)
 	resetStr := now.Add(15 * time.Minute).Format(time.RFC3339)
@@ -692,7 +693,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 
 	// 1. Pool cooldown banner renders for claude-opus-4-6.
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
 		a.renderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
@@ -730,7 +731,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		}},
 	}
 	ttSubActive := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
 		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: activeItem})
@@ -741,7 +742,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	}
 
 	ttSubDone := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
+		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
 		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: doneItem})

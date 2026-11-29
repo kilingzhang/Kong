@@ -19,13 +19,14 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("multi-ans-repo", h.repoDir)
@@ -151,7 +152,7 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("cont-merge-repo", h.repoDir)
@@ -303,7 +304,7 @@ func TestAgentSingleCommentarySettledTurnPromotesToAnswerWithCopyFooter(t *testi
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("single-comm-repo", h.repoDir)
@@ -349,7 +350,7 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("live-trace-repo", h.repoDir)
@@ -450,7 +451,7 @@ func TestAgentCrossTurnDuplicateItemIDsSeqDedupAndTruncatedOverwriteGuard(t *tes
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("dup-id-repo", h.repoDir)
@@ -522,7 +523,7 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("deliverables-repo", h.repoDir)
@@ -665,7 +666,7 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("rollback-dup-id-repo", h.repoDir)
@@ -1140,7 +1141,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.collapsed = true
 	a.setTestAgentService(h.svc)
 
@@ -1302,7 +1303,7 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("ask-timeline-repo", h.repoDir)

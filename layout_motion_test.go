@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestFloatingLayerDragTracksPointer(t *testing.T) {
@@ -18,7 +19,7 @@ func TestFloatingLayerDragTracksPointer(t *testing.T) {
 					a.prefs.Interface.Language = "en"
 					a.prefs.Interface.Layout = layout
 					a.collapsed = collapsed
-					a.motion = int(motionOff)
+					a.motion = int(kit.MotionOff)
 					a.ensureLayout().addFloatingLayer(blockKindAgentChat)
 					tt := newTester(t, a)
 					tt.SetSize(width, 900)
@@ -80,7 +81,7 @@ func TestNarrowSplitPaneActionsStayInsidePane(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = locale
-			a.motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
 			proj := agentproto.Project{ID: "proj-1", Name: "demo", RootPath: t.TempDir()}
 			sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Narrow Pane Session", Status: "idle"}
 			a.applyAgentIndex(agentproto.IndexSnapshot{

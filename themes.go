@@ -3,21 +3,19 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
-	_ "embed"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"io"
+	"kong/internal/ui/kit"
+	uiresources "kong/resources/ui"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 )
-
-//go:embed resources/ui/source/themes.json
-var bundledThemesJSON []byte
 
 // AppTheme preserves the original theme schema, including wide-gamut values.
 type AppTheme struct {
@@ -65,7 +63,7 @@ type themePreferences struct {
 
 func bundledThemes() ([]AppTheme, error) {
 	var themes []AppTheme
-	if err := json.Unmarshal(bundledThemesJSON, &themes); err != nil {
+	if err := json.Unmarshal(uiresources.BundledThemesJSON, &themes); err != nil {
 		return nil, err
 	}
 	return append(defaultBuiltinThemes(), themes...), nil
@@ -412,10 +410,10 @@ type themeState struct {
 	cacheGen          uint64
 	appliedKey        appliedThemeCacheKey
 	appliedTheme      *ui.Theme
-	appliedPalette    uiPalette
-	appliedMetrics    UIMetrics
+	appliedPalette    kit.Palette
+	appliedMetrics    kit.UIMetrics
 	paletteCacheKey   paletteCacheKey
-	paletteCacheVal   uiPalette
+	paletteCacheVal   kit.Palette
 	sortedLightCache  []AppTheme
 	sortedDarkCache   []AppTheme
 	sortedCacheGen    uint64
@@ -617,11 +615,11 @@ func themeCSSColor(t AppTheme, key string, fallback ui.Color) ui.Color {
 	return ui.RGBA(uint8(r), uint8(g), uint8(b), alpha)
 }
 
-func (a *app) themePalette(dark bool, p uiPalette) uiPalette {
+func (a *app) themePalette(dark bool, p kit.Palette) kit.Palette {
 	return a.themePaletteWithPreview(dark, p, true)
 }
 
-func (a *app) themePaletteWithPreview(dark bool, p uiPalette, preview bool) uiPalette {
+func (a *app) themePaletteWithPreview(dark bool, p kit.Palette, preview bool) kit.Palette {
 	themeID := selectedThemeID(a.prefs.Themes, dark)
 	extended := a.prefs.Themes.LightExtended
 	if dark {
@@ -649,7 +647,7 @@ func (a *app) themePaletteWithPreview(dark bool, p uiPalette, preview bool) uiPa
 	return a.computeThemePalette(dark, p, themeID, extended, true)
 }
 
-func (a *app) computeThemePalette(dark bool, p uiPalette, themeID string, extended bool, livePreview bool) uiPalette {
+func (a *app) computeThemePalette(dark bool, p kit.Palette, themeID string, extended bool, livePreview bool) kit.Palette {
 	t, ok := a.findTheme(themeID)
 	if !ok {
 		return p
@@ -715,7 +713,7 @@ func (a *app) computeThemePalette(dark bool, p uiPalette, themeID string, extend
 			p.PixelTertiary = p.Info
 		}
 	}
-	optics := uiColors(dark)
+	optics := kit.Colors(dark)
 	p.ShellTint, p.PaneTint, p.NavigationGlassTint = optics.ShellTint, optics.PaneTint, optics.NavigationGlassTint
 	if t.ID != "lilac-study" && t.ID != "sample-dark" && t.ID != "warm-clay-light" && t.ID != "warm-clay-dark" && t.ID != "starlight-mist" && t.ID != "obsidian-dusk" {
 		shellBase := p.Canvas

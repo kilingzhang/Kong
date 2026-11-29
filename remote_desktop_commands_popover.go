@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -120,7 +121,7 @@ func (a *app) renderDesktopCommandQuickInputs(c *ui.Context, ch rdChromePalette,
 					if delBtn.Hovered() {
 						delBtn.Background(ch.dangerBg)
 					}
-					delBtn.Children(func() { closeIcon.standardView(c, ch.fgMuted) })
+					delBtn.Children(func() { kit.CloseIcon.StandardView(c, ch.fgMuted) })
 					delBtn.OnClick(func() {
 						a.removeRDQuickInput(item.ID)
 						a.invalidateAllWindows()
@@ -189,7 +190,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 		autoLock := st.status.AutoLockOnDisconnect
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-			settingsSwitchKeyed(c.Key("rd-sec-autolock"), &autoLock).
+			kit.SettingsSwitchKeyed(c.Key("rd-sec-autolock"), &autoLock).
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
 					v := autoLock
@@ -200,7 +201,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 		keepAwake := st.status.KeepAwake
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
-			settingsSwitchKeyed(c.Key("rd-sec-keepawake"), &keepAwake).
+			kit.SettingsSwitchKeyed(c.Key("rd-sec-keepawake"), &keepAwake).
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
 					v := keepAwake
@@ -213,7 +214,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
 	controlling := st.leaseID != "" && st.target.Kind == "display"
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-cmd-sheet", open: &st.menusA.cmdMenuOpen, title: tx.RemoteDesktopCommands(), sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-cmd-sheet", Open: &st.menusA.cmdMenuOpen, Title: tx.RemoteDesktopCommands(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
 			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 			for _, cmd := range []struct {
@@ -270,7 +271,7 @@ func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx
 				}
 				imeRow.Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						rdIMEIcon.standardView(c, ch.fgMuted).Shrink(0)
+						kit.RDIMEIcon.StandardView(c, ch.fgMuted).Shrink(0)
 						ui.Text(c, tx.RemoteDesktopLocalIME()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 						trackCol := ch.pillBg
 						knobAlign := ui.Start

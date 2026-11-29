@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -69,7 +70,7 @@ func TestParseFilePreviewTargetPercentEncodedPaths(t *testing.T) {
 
 func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	player, err := ui.NewVideoPlayer(&richTestVideoDecoder{})
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +80,7 @@ func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
 	a.agent.mediaModals.videoPreview = agentVideoPreview{open: true, title: "Video", player: player}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.agentVideoPreviewOverlay(c, nil, uiPalette{})
+		a.agentVideoPreviewOverlay(c, nil, kit.Palette{})
 	}, 960, 640)
 	tt.Advance(300 * time.Millisecond)
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewVideoSeek()); !ok {
@@ -95,7 +96,7 @@ func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
 func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1 // Light theme matching reported screenshot
 	a.prefs.Interface.Material = 0
@@ -370,7 +371,7 @@ func TestFitMediaBoxSizeAndVideoCardSizing(t *testing.T) {
 func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0

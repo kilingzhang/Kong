@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -218,13 +219,13 @@ func (a *app) renderWorkspaceSlideOverInspector(
 	if !inspOpen {
 		a.compactNavB.compactSlideOverOffset = ui.Point{}
 	}
-	target := boolToFloat(inspOpen)
-	mode := motionMode(a.motion)
+	target := kit.BoolToFloat(inspOpen)
+	mode := kit.MotionMode(a.motion)
 	var inspProg float32
-	if mode == motionOff || c.Preferences().ReduceMotion {
+	if mode == kit.MotionOff || c.Preferences().ReduceMotion {
 		inspProg = canvasEl.Jump("slideover-inspector-"+win.ID, target)
 	} else {
-		inspProg = canvasEl.AnimateTo("slideover-inspector-"+win.ID, target, sidebarAnimation(mode))
+		inspProg = canvasEl.AnimateTo("slideover-inspector-"+win.ID, target, kit.SidebarAnimation(mode))
 	}
 	inspProg = max(0, min(inspProg, 1))
 	if inspProg <= 0.001 && !inspOpen {
@@ -302,7 +303,7 @@ func (a *app) renderWorkspaceSlideOverInspector(
 func (a *app) renderMinimizedFloatDock(
 	c *ui.Context,
 	tx locales.Messages,
-	p uiPalette,
+	p kit.Palette,
 	wl *workspaceLayout,
 	minimized []*WindowLayer,
 ) {
@@ -320,7 +321,7 @@ func (a *app) renderMinimizedFloatDock(
 				}
 			}
 			restoreLbl := tx.LayoutRestoreFloat(title)
-			restoreH := workspaceControlSize(c, 26)
+			restoreH := kit.WorkspaceControlSize(c, 26)
 			restoreBtn := ui.ButtonBase(c.Key("restore-"+fl.ID)).
 				Height(restoreH).Padding(0, 11).Radius(restoreH / 2).Center().Shrink(0).
 				Label(restoreLbl)
@@ -336,7 +337,7 @@ func (a *app) renderMinimizedFloatDock(
 	})
 }
 
-func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, shown float32) {
+func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h, shown float32) {
 	tx := a.tx(c)
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
@@ -455,7 +456,7 @@ func (a *app) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, node *Spli
 		}
 		resetPct := float32(50)
 		if a.prefs.Interface.GoldenSplits {
-			resetPct = goldenSplitPct
+			resetPct = kit.GoldenSplitPct
 		}
 		if node.Direction == "vertical" {
 			ui.SplitVerticalPercent(c.Key(node.ID), &node.Percent, firstFn, secondFn).
@@ -525,11 +526,11 @@ func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
 			fl.Bounds[1] = min(1-fl.Bounds[3], max(0, fl.Bounds[1]+dy/canvas.H))
 		}
 		dragBar.Children(func() {
-			layerFloating.actionView(c, p.Muted)
+			kit.LayerFloating.ActionView(c, p.Muted)
 			ui.Text(c, tx.LayoutLayerFloating()).FontSize(m.CaptionFont).TextColor(p.Muted)
 			ui.Box(c).Grow(1)
 			if floatActive || boxHovered || a.useTouchUI(c) {
-				leafAction(c, p, p.Muted, "min-"+fl.ID, minimizeIcon, tx.LayoutMinimize(), func() {
+				leafAction(c, p, p.Muted, "min-"+fl.ID, kit.MinimizeIcon, tx.LayoutMinimize(), func() {
 					fl.Minimized = true
 					if slices.Contains(floatIDs, win.FocusedBlockID) {
 						for _, l := range win.Layers {
@@ -544,7 +545,7 @@ func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
 						}
 					}
 				})
-				leafAction(c, p, p.Muted, "close-float-"+fl.ID, closeIcon, tx.LayoutClosePane(), func() {
+				leafAction(c, p, p.Muted, "close-float-"+fl.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
 					wl.closeFloatingLayer(fl.ID)
 					a.syncAgentAttachments()
 					a.recordWorkspaceNav()
@@ -679,9 +680,9 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 	return tx.AgentPaneTitle()
 }
 
-func (a *app) blockIcon(blk *UIBlock) iconRef {
+func (a *app) blockIcon(blk *UIBlock) kit.IconRef {
 	if blk != nil && blk.Kind == blockKindExplorer {
-		return explorerIcon
+		return kit.ExplorerIcon
 	}
 	if blk != nil && blk.Kind == blockKindFilePreview {
 		if blk.TurnDiffSessionID != "" {
@@ -690,7 +691,7 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 		return filePreviewIconForPath(blk.FilePath)
 	}
 	if blk != nil && blk.Kind == blockKindTerminal {
-		return terminalIcon
+		return kit.TerminalIcon
 	}
 	if blk != nil && blk.Kind == blockKindSwarmBoard {
 		return agentCollabIcon
@@ -699,13 +700,13 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 		return agentPlanRunIcon
 	}
 	if blk != nil && blk.Kind == blockKindWireInspector {
-		return wireInspectorIcon
+		return kit.WireInspectorIcon
 	}
 	if blk != nil && blk.Kind == blockKindGitChanges {
 		return agentDiffIcon
 	}
 	if blk != nil && blk.Kind == blockKindRightPanel {
-		return wsChangesPanelIcon
+		return kit.WSChangesPanelIcon
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -716,16 +717,16 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 				return agentSideChatIcon
 			}
 		}
-		return terminalIcon
+		return kit.TerminalIcon
 	}
-	return workspaceIcon
+	return kit.WorkspaceIcon
 }
 
 // paneSurfaceStyle returns the surface of a tiled pane. the reference app keeps the active
 // pane lifted above the window base and steps an inactive split pane below it.
 // In the Glass style both washes remain translucent with tightly matched
 // transmission, so desktop and split-view backdrops scale together cleanly.
-func (a *app) paneSurfaceStyle(t *ui.Theme, p uiPalette, isSingleInLayer, activePane bool) (bg ui.Color, fadeContent bool) {
+func (a *app) paneSurfaceStyle(t *ui.Theme, p kit.Palette, isSingleInLayer, activePane bool) (bg ui.Color, fadeContent bool) {
 	fadeMode := a.prefs.Interface.FadeInactive
 	if fadeMode == "" {
 		fadeMode = "Surface & Content"

@@ -4,6 +4,7 @@ import (
 	"kong/internal/agentproto"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) fakeAgentSessionIDs() []string {
@@ -64,7 +65,7 @@ func (a *app) resetFakeAgentSessions() {
 	}
 }
 
-func (a *app) renderDeveloperSandboxSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) renderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	ids := a.fakeAgentSessionIDs()
 
@@ -78,12 +79,12 @@ func (a *app) renderDeveloperSandboxSection(c *ui.Context, p uiPalette, card ui.
 		settingsRow(c, p, tx.DevSandboxTitle(), desc, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if len(ids) > 0 {
-					settingsDangerButton(c, "dev-sandbox-reset", p, tx.DevSandboxResetAction()).
+					kit.SettingsDangerButton(c, "dev-sandbox-reset", p, tx.DevSandboxResetAction()).
 						OnClick(func() {
 							a.resetFakeAgentSessions()
 						})
 				}
-				settingsSwitchKeyed(c.Key("dev-fake-agent-sandbox-switch"), &a.prefs.Developer.FakeAgentSandbox).
+				kit.SettingsSwitchKeyed(c.Key("dev-fake-agent-sandbox-switch"), &a.prefs.Developer.FakeAgentSandbox).
 					Label(tx.DevSandboxTitle()).
 					OnChange(func() {
 						if a.prefs.Developer.FakeAgentSandbox {

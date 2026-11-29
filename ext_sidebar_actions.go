@@ -5,21 +5,22 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
-var extensionSidebarGlyphs = map[string]iconRef{
-	"artideck": {svg: uiSVG("artideck-mark.svg")},
-	"ryugi":    {svg: uiSVG("artideck-mark.svg")},
+var extensionSidebarGlyphs = map[string]kit.IconRef{
+	"artideck": {SVG: kit.SVG("artideck-mark.svg")},
+	"ryugi":    {SVG: kit.SVG("artideck-mark.svg")},
 }
 
-func extensionSidebarIcon(name string) iconRef {
+func extensionSidebarIcon(name string) kit.IconRef {
 	if icon, ok := extensionSidebarGlyphs[name]; ok {
 		return icon
 	}
 	if name == "" {
 		return agentMcpIcon
 	}
-	return iconRef{symbol: name, weight: sfsymbols.Medium, svg: agentMcpIcon.svg}
+	return kit.IconRef{Symbol: name, Weight: sfsymbols.Medium, SVG: agentMcpIcon.SVG}
 }
 
 type extensionSidebarAction struct {
@@ -27,7 +28,7 @@ type extensionSidebarAction struct {
 	action   kongrpc.ExtensionSidebarAction
 }
 
-func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p uiPalette, size, radius, gap float32, disableMotion bool) {
+func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p kit.Palette, size, radius, gap float32, disableMotion bool) {
 	var actions []extensionSidebarAction
 	for _, ext := range a.subsystems.extUI.extensions {
 		if !ext.Record.Enabled || ext.Manifest == nil || ext.Manifest.UI == nil {
@@ -51,15 +52,15 @@ func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p uiPale
 				action := entry.action
 				btn := ui.ButtonBase(c.Key("sidebar-extension-action-"+entry.pluginID+":"+action.ID)).
 					Size(size, size).Shrink(0).Radius(radius).Center().Label(action.Label).Tooltip(action.Label)
-				hovered, pressed := touchHover(c, btn), btn.Pressed()
+				hovered, pressed := kit.TouchHover(c, btn), btn.Pressed()
 				if pressed {
 					btn.Background(p.Pressed)
 				} else if hovered {
 					btn.Background(p.Hover)
 				}
-				applyTouchPressScale(c, btn, 0.92, disableMotion)
+				kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 				btn.Children(func() {
-					extensionSidebarIcon(action.Icon).standardView(c, a.sidebarChromeIconTone(t, p, hovered || pressed))
+					extensionSidebarIcon(action.Icon).StandardView(c, a.sidebarChromeIconTone(t, p, hovered || pressed))
 				})
 				btn.OnClick(func() {
 					a.touchHapticSelection(c)

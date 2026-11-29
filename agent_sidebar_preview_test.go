@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
@@ -83,7 +84,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 			t.Fatalf("preview for %q is missing its model label", sess.Title)
 		}
 
-		tt.Move(uiMetrics(false).SidebarWidth/2, 600)
+		tt.Move(kit.Metrics(false).SidebarWidth/2, 600)
 		tt.Frame()
 		if _, ok := tt.AccessByRole(ui.RolePopup, sess.Title); ok {
 			t.Fatalf("preview for %q stayed open after the pointer left", sess.Title)
@@ -138,7 +139,7 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 			t.Fatalf("hovering %q should open its preview card, got %+v", title, card)
 		}
 		saveSnapshot(t, tt, snapshot)
-		tt.Move(uiMetrics(false).SidebarWidth/2, 600)
+		tt.Move(kit.Metrics(false).SidebarWidth/2, 600)
 		tt.Frame()
 		return card.Bounds.W
 	}

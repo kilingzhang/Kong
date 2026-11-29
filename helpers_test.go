@@ -2,13 +2,14 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
 import (
 	"github.com/egoist/mygo/ui"
 )
 
-func agentBatch1StepIcon(item *agentRenderItem, p uiPalette, tones agentTones, active, running, failed, declined bool) (iconRef, ui.Color, bool) {
+func agentBatch1StepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color, bool) {
 	col := tones.Tertiary
 	if failed {
 		col = p.Danger
@@ -29,9 +30,9 @@ func agentBatch1StepIcon(item *agentRenderItem, p uiPalette, tones agentTones, a
 	case "tool_output":
 		return agentMcpIcon, col, true
 	case "unknown_item":
-		return infoIcon, col, true
+		return kit.InfoIcon, col, true
 	default:
-		return iconRef{}, ui.Color{}, false
+		return kit.IconRef{}, ui.Color{}, false
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -17,7 +18,7 @@ func TestJSONLHeadlessRender(t *testing.T) {
 	data := parseJSONLPreview(`{"role":"assistant","title":"Response","content":"Hello preview","timestamp":"2026-11-16T12:34:56Z"}
 {"type":"function_call","name":"Read","arguments":"main.go"}
 {"type":"error","error":"Failure"}`)
-	tt := testpreview.NewTester(t, func(c *ui.Context) { a.renderJSONLPreviewView(c, uiColors(c.Theme().Dark), tx, "test", data, state) }, 800, 600)
+	tt := testpreview.NewTester(t, func(c *ui.Context) { a.renderJSONLPreviewView(c, kit.Colors(c.Theme().Dark), tx, "test", data, state) }, 800, 600)
 	tt.Frame()
 	for _, s := range []string{"Hello preview", "12:34:56", tx.FilePreviewJSONLRoleAssistant(), tx.FilePreviewJSONLEvents(3)} {
 		if !tt.HasText(s) {

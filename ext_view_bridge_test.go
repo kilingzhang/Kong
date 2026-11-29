@@ -22,6 +22,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	"kong/internal/ui/kit"
 )
 
 func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
@@ -180,7 +181,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 func TestMobileExtensionPreviewDoesNotDoubleSafeTop(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.subsystems.extUI.mobilePreview = &rightPanelSurface{
 		Kind:       rpKindBrowser,
 		Title:      "document / test",

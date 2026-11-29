@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -128,9 +129,9 @@ func (a *app) renderAgentQueuedTurnsDeck(c *ui.Context, args agentComposerDeckAr
 
 type agentQueueDeckBodyArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
-	surf          agentSurfaceSpec
+	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
 	blk           *UIBlock
 	st            *agentQueueDeckUIState
@@ -149,7 +150,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 		return
 	}
 	sessionID := blk.SessionID
-	primary, _, _ := pixelAccents(t.Dark, p)
+	primary, _, _ := kit.PixelAccents(t.Dark, p)
 	sectionBg := surf.SegmentTrackBg.Alpha(mapBoolFloat(t.Dark, 0.55, 0.65))
 	dotCol := primary
 	if !running {
@@ -193,7 +194,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 			ui.Column(c.Key("composer-queue-pad-"+blk.ID)).FillWidth().MinWidth(0).
 				Padding(padY, padX, padY, padX).Gap(5).Children(func() {
 				ui.Row(c.Key("composer-queue-hdr-" + blk.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					renderPixelStateDot(c, 8, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
+					kit.RenderPixelStateDot(c, 8, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 					ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
 						FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Shrink(0)
 					ui.Box(c).Grow(1).MinWidth(4)
@@ -211,7 +212,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 						if colBtn.Pressed() {
 							colBtn.Background(p.Pressed)
 						}
-						applyTouchPressScale(c, colBtn, 0.93, disableMotion)
+						kit.ApplyTouchPressScale(c, colBtn, 0.93, disableMotion)
 						colBtn.Children(func() {
 							renderAgentDisclosureChevron(c, 11, 0.85, -90, tones.Secondary)
 						})
@@ -267,9 +268,9 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 				Grow(1).MinWidth(0).Height(barH).Gap(6).AlignItems(ui.Center).
 				Label(tx.AgentQueueDeckTitle(len(items))).Disabled(closing)
 			expandBtn.KeepFocus()
-			applyTouchPressScale(c, expandBtn, 0.98, disableMotion)
+			kit.ApplyTouchPressScale(c, expandBtn, 0.98, disableMotion)
 			expandBtn.Children(func() {
-				renderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
+				kit.RenderPixelStateDot(c, 7, dotCol, dotCol.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 				ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
 					FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
@@ -302,14 +303,14 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 			if quickBtn.Pressed() {
 				quickBtn.Background(p.Accent)
 				fg = p.AccentOnSolid
-			} else if touchHover(c, quickBtn) {
+			} else if kit.TouchHover(c, quickBtn) {
 				quickBtn.Background(p.Accent)
 				fg = p.AccentOnSolid
 			} else {
 				quickBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
 					Border(0.75, p.Accent.Alpha(0.42))
 			}
-			applyTouchPressScale(c, quickBtn, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, quickBtn, 0.95, disableMotion)
 			quickBtn.Children(func() {
 				ui.Text(c, quickLabel).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
 			})
@@ -373,7 +374,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			actBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
 				Border(0.75, p.Accent.Alpha(0.42))
 		}
-		applyTouchPressScale(c, actBtn, 0.95, disableMotion)
+		kit.ApplyTouchPressScale(c, actBtn, 0.95, disableMotion)
 		actBtn.Children(func() {
 			ui.Text(c, actionLabel).FontSize(12).FontWeight(600).TextColor(fg).SingleLine()
 		})
@@ -396,9 +397,9 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			editBtn.Background(p.Pressed)
 			editCol = p.Text
 		}
-		applyTouchPressScale(c, editBtn, 0.93, disableMotion)
+		kit.ApplyTouchPressScale(c, editBtn, 0.93, disableMotion)
 		editBtn.Children(func() {
-			agentSquarePenIcon.standardView(c, editCol)
+			agentSquarePenIcon.StandardView(c, editCol)
 		})
 		editBtn.OnClick(func() {
 			if closing {
@@ -419,9 +420,9 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			rmBtn.Background(p.DangerContainer)
 			rmCol = p.DangerOnContainer
 		}
-		applyTouchPressScale(c, rmBtn, 0.93, disableMotion)
+		kit.ApplyTouchPressScale(c, rmBtn, 0.93, disableMotion)
 		rmBtn.Children(func() {
-			closeIcon.standardView(c, rmCol)
+			kit.CloseIcon.StandardView(c, rmCol)
 		})
 		rmBtn.OnClick(func() {
 			if closing {
@@ -569,14 +570,14 @@ func (a *app) renderDesktopQueuedTurnRow(
 		message.Children(func() {
 			if len(items) > 1 {
 				ui.Row(c).Height(24).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					iconRef{
-						symbol: "line.3.horizontal",
-						svg: ui.MustParseSVG([]byte(
+					kit.IconRef{
+						Symbol: "line.3.horizontal",
+						SVG: ui.MustParseSVG([]byte(
 							`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">` +
 								`<path d="M3 4.75h10M3 8h10M3 11.25h10"/>` +
 								`</svg>`,
 						)),
-					}.standardView(c, gripColor)
+					}.StandardView(c, gripColor)
 					ui.Box(c).Height(18).Padding(0, 5).Radius(5).Center().Shrink(0).
 						Background(surf.SegmentTrackBg).Children(func() {
 						ui.Text(c, fmt.Sprintf("#%d", rowIdx+1)).
@@ -594,7 +595,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 								lbl = tx.SchedTaskPromptBadge()
 							}
 							ui.Row(c).Padding(1, 6).Radius(99).Gap(4).AlignItems(ui.Center).Background(p.Accent.Alpha(0.12)).Children(func() {
-								tdAutomateIcon.standardView(c, p.Accent).Shrink(0)
+								kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
 								ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
 							})
 						}
@@ -635,8 +636,8 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 		if item.FreshContext {
 			steerDisabled = true
 			steerTooltip = tx.SchedTaskFreshSteerDisabledTooltip()
-		} else if rowIdx == 0 && !usesTouchControls(c) {
-			steerTooltip += platformCmdKeyText(" (⌘↩)", " (Ctrl+Enter)")
+		} else if rowIdx == 0 && !kit.UsesTouchControls(c) {
+			steerTooltip += kit.PlatformCmdKeyText(" (⌘↩)", " (Ctrl+Enter)")
 		}
 		steerBtn := ui.ButtonBase(c.Key("queued-steer-"+blk.ID+"-"+item.ID)).
 			Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -667,8 +668,8 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 		})
 	} else {
 		sendNowTooltip := tx.AgentQueueSendNowTooltip()
-		if rowIdx == 0 && !usesTouchControls(c) {
-			sendNowTooltip += platformCmdKeyText(" (⌘↩)", " (Ctrl+Enter)")
+		if rowIdx == 0 && !kit.UsesTouchControls(c) {
+			sendNowTooltip += kit.PlatformCmdKeyText(" (⌘↩)", " (Ctrl+Enter)")
 		}
 		sendNowBtn := ui.ButtonBase(c.Key("queued-send-now-"+blk.ID+"-"+item.ID)).
 			Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -715,7 +716,7 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 		editCol = p.Text
 	}
 	editBtn.Children(func() {
-		agentSquarePenIcon.standardView(c, editCol)
+		agentSquarePenIcon.StandardView(c, editCol)
 	})
 	editBtn.OnClick(func() {
 		if closing {
@@ -740,7 +741,7 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 		rmCol = p.Danger
 	}
 	rmBtn.Children(func() {
-		closeIcon.standardView(c, rmCol)
+		kit.CloseIcon.StandardView(c, rmCol)
 	})
 	rmBtn.OnClick(func() {
 		if closing {

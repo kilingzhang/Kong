@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -11,7 +12,7 @@ import (
 
 // remoteDesktopDialog renders the remote desktop viewer inside the current
 // window when no dedicated OS window is used (iOS/mobile, or headless tests).
-func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
+func (a *app) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 	st := a.remoteDesktopState()
 	if !st.open {
 		if st.needsCleanup() {
@@ -44,11 +45,11 @@ func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
 // 10/10 Desktop Stage: 40pt Obsidian Titlebar + Edge-to-Edge Video Canvas
 // ---------------------------------------------------------------------------
 
-func (a *app) remoteDesktopEmbeddedStage(c *ui.Context, p uiPalette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
+func (a *app) remoteDesktopEmbeddedStage(c *ui.Context, p kit.Palette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
 	a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, embedded: true, paneW: paneW, closePanel: closePanel, popOut: popOut})
 }
 
-func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, closePanel func()) {
+func (a *app) remoteDesktopDesktopStage(c *ui.Context, p kit.Palette, tx locales.Messages, nativeWindow bool, closePanel func()) {
 	a.remoteDesktopDesktopStageMode(c, rdDesktopStageArgs{p: p, tx: tx, nativeWindow: nativeWindow, closePanel: closePanel})
 }
 
@@ -157,7 +158,7 @@ func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktopStageAr
 type rdChromeIconBtnOpts struct {
 	key         string
 	ch          rdChromePalette
-	icon        iconRef
+	icon        kit.IconRef
 	tip         string
 	active      bool
 	dangerHover bool
@@ -185,7 +186,7 @@ func (a *app) rdChromeIconBtn(c *ui.Context, o rdChromeIconBtnOpts) ui.Element {
 			fg = ch.fgPrimary
 		}
 	}
-	btn.Children(func() { icon.standardView(c, fg) })
+	btn.Children(func() { icon.StandardView(c, fg) })
 	btn.OnClick(onClick)
 	return btn
 }
@@ -297,12 +298,12 @@ func (a *app) renderDesktopInfoToolbarCustomize(c *ui.Context, ch rdChromePalett
 	}
 	custBtn.Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			rdSlidersIcon.standardView(c, ch.fgMuted).Shrink(0)
+			kit.RDSlidersIcon.StandardView(c, ch.fgMuted).Shrink(0)
 			ui.Text(c, tx.RemoteDesktopCustomizeToolbar()).Grow(1).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			if st.appShot.toolbarCustomOpen {
-				rdChevronUpIcon.standardView(c, ch.fgMuted)
+				kit.RDChevronUpIcon.StandardView(c, ch.fgMuted)
 			} else {
-				rdChevronDownIcon.standardView(c, ch.fgMuted)
+				kit.RDChevronDownIcon.StandardView(c, ch.fgMuted)
 			}
 		})
 	})
@@ -334,11 +335,11 @@ func (a *app) renderDesktopInfoToolbarCustomize(c *ui.Context, ch rdChromePalett
 
 func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-info-sheet", open: &st.menusA.infoMenuOpen, title: st.label, sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-info-sheet", Open: &st.menusA.infoMenuOpen, Title: st.label, SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
 			// Header & status.
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				wsRemoteDesktopIcon.standardView(c, ch.accent).Shrink(0)
+				kit.WSRemoteDesktopIcon.StandardView(c, ch.accent).Shrink(0)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, st.label).FontSize(13).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 					ui.Text(c, a.remoteDesktopRouteSummary(tx)).FontSize(11).TextColor(ch.fgMuted).SingleLine()
@@ -431,7 +432,7 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 
 func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "rd-target-sheet", open: &st.menusA.targetMenuOpen, title: tx.RemoteDesktopDisplays(), sheetBg: ch.popBg, borderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-target-sheet", Open: &st.menusA.targetMenuOpen, Title: tx.RemoteDesktopDisplays(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderList := func() {
 			sc := ui.Scroll(c.Key("rd-target-pop-scroll")).FillWidth()
 			if sheet {

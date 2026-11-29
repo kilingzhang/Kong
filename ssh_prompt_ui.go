@@ -17,6 +17,7 @@ import (
 	"kong/internal/transport/sshaskpass"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 var (
@@ -253,14 +254,14 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 	}()
 }
 
-func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
+func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 	entry := a.subsystems.sshPrompts.activeEntry()
 	if entry == nil {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	cancelPrompt := func() {
 		entry.dialogOpen = false
@@ -322,15 +323,15 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 							ui.Text(c, fp).FontSize(12).Font(a.monoFontFamily()).TextColor(p.Text)
 						})
 						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-							settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
-							settingsPrimaryButton(c, "ssh-prompt-trust-"+entry.id, p, tx.SshPromptTrustConnect()).MinHeight(btnH).
+							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
+							kit.SettingsPrimaryButton(c, "ssh-prompt-trust-"+entry.id, p, tx.SshPromptTrustConnect()).MinHeight(btnH).
 								OnClick(func() { submitValue("yes") })
 						})
 						c.OnShortcut(0, ui.KeyEnter, func() { submitValue("yes") })
 
 					case sshaskpass.KindHostKeyChanged:
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							statusErrorIcon.standardView(c, p.Danger)
+							kit.StatusErrorIcon.StandardView(c, p.Danger)
 							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Danger)
 						})
 						ui.Text(c, tx.SshPromptHostKeyChangedDesc(firstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
@@ -349,8 +350,8 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 							})
 						}
 						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-							settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
-							settingsDangerButton(c, "ssh-prompt-remove-kh-"+entry.id, p, tx.SshPromptRemoveOldKey()).
+							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
+							kit.SettingsDangerButton(c, "ssh-prompt-remove-kh-"+entry.id, p, tx.SshPromptRemoveOldKey()).
 								MinHeight(btnH).Disabled(entry.removingHostKey).
 								OnClick(func() { a.removeOffendingHostKeyAsync(entry) })
 						})
@@ -358,7 +359,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 					case sshaskpass.KindFIDOTouch:
 						if entry.prompt.TouchOnly {
 							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								renderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, a.agentMotionDisabled(c))
+								kit.RenderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, a.agentMotionDisabled(c))
 								ui.Column(c).Grow(1).Gap(4).Children(func() {
 									ui.Text(c, tx.SshPromptTouchKeyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 									desc := tx.SshPromptTouchKeyDesc()
@@ -372,7 +373,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 								ui.Text(c, pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)).FontSize(11.5).TextColor(p.Muted)
 							}
 							ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-								settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
+								kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
 							})
 						} else {
 							a.renderSecretPromptBody(c, secretPromptBodyArgs{
@@ -425,7 +426,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 }
 
 type secretPromptBodyArgs struct {
-	p            uiPalette
+	p            kit.Palette
 	entry        *sshPromptEntry
 	title        string
 	subtitle     string
@@ -444,7 +445,7 @@ func (a *app) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
 			ui.Text(c, subtitle).FontSize(12.5).TextColor(p.Muted)
 		}
 	})
-	in := settingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.inputValue, title, "", 0).
+	in := kit.SettingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.inputValue, title, "", 0).
 		FillWidth().AutoFocus().OnSubmit(func() {
 		onSubmit(entry.inputValue)
 	})
@@ -453,14 +454,14 @@ func (a *app) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
 	}
 	btnH := a.touchControlSize(c, 30)
 	ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
-		settingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(onCancel)
-		settingsPrimaryButton(c, "ssh-prompt-submit-"+entry.id, p, confirmLabel).MinHeight(btnH).OnClick(func() {
+		kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(onCancel)
+		kit.SettingsPrimaryButton(c, "ssh-prompt-submit-"+entry.id, p, confirmLabel).MinHeight(btnH).OnClick(func() {
 			onSubmit(entry.inputValue)
 		})
 	})
 }
 
-func (a *app) renderGlobalRemoteModals(c *ui.Context, p uiPalette, inSettingsWindow bool) {
+func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
 	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	// Remote desktop dialogs render in whichever window launched them, even when
 	// Settings is also open on the Devices page.

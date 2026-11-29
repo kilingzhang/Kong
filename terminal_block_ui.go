@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) terminalBlockTitle(tx locales.Messages, blk *UIBlock) string {
@@ -108,7 +109,7 @@ func (a *app) activeTerminalBlock() (*UIBlock, *terminalBlockView) {
 	return blk, a.term.views[blk.ID]
 }
 
-func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool) {
+func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool) {
 	tx := a.tx(c)
 	v := a.ensureTerminalViewStruct(blk.ID)
 	a.term.mu.Lock()
@@ -189,10 +190,10 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				}
 			case v.errMsg != "":
 				ui.Column(c.Key("term-err-" + blk.ID)).Fill().Center().Padding(24).Gap(10).Selectable().Children(func() {
-					terminalIcon.standardView(c, p.Muted)
+					kit.TerminalIcon.StandardView(c, p.Muted)
 					ui.Text(c, tx.TerminalErrorTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 					ui.Text(c, pathfmt.ShortenHomeInText(v.errMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
-					settingsButton(c, "term-retry-"+blk.ID, p, tx.TerminalRestartButton()).
+					kit.SettingsButton(c, "term-retry-"+blk.ID, p, tx.TerminalRestartButton()).
 						OnClick(func() {
 							v.errMsg = ""
 							a.reattachTerminalView(blk.ID, v)
@@ -200,7 +201,7 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				})
 			default:
 				ui.Column(c.Key("term-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
-					terminalIcon.standardView(c, p.Muted)
+					kit.TerminalIcon.StandardView(c, p.Muted)
 					ui.Text(c, tx.TerminalConnecting()).FontSize(13).TextColor(p.Muted)
 				})
 			}
@@ -209,13 +210,13 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		if termHasInfo && termInfo.Exited {
 			a.renderTerminalExitedStrip(c, t, p, m, tx, blk, termInfo)
 		}
-		if platformDesktop && (!a.isDesktopPlatform() || a.useTouchUI(c)) && v.term != nil {
+		if kit.PlatformDesktop && (!a.isDesktopPlatform() || a.useTouchUI(c)) && v.term != nil {
 			a.renderSimulatedMobileTerminalTouchBar(c, p, v)
 		}
 	})
 }
 
-func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics, tx locales.Messages, blockID string, v *terminalBlockView) {
+func (a *app) renderTerminalFindOverlay(c *ui.Context, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blockID string, v *terminalBlockView) {
 	status := v.staging.findStatus
 	if v.term != nil {
 		status = v.term.SearchStatus()
@@ -229,7 +230,7 @@ func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics,
 		Background(p.SurfaceRaised).Border(1, p.BorderStrong)
 
 	bar.Children(func() {
-		searchIcon.standardView(c, p.Muted).Shrink(0)
+		kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
 		in := ui.TextInputBase(c.Key("term-find-input-"+blockID), &v.staging.findQuery).
 			Bind(&v.staging.findHandle).
 			Width(170).FontSize(12.5).
@@ -275,7 +276,7 @@ func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics,
 			ui.Text(c, countText).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 		}
 
-		navBtn := func(key string, glyph iconRef, tip string, disabled bool, fn func()) {
+		navBtn := func(key string, glyph kit.IconRef, tip string, disabled bool, fn func()) {
 			btn := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(5).Center().KeepFocus().Label(tip).Tooltip(tip).Disabled(disabled)
 			if !disabled {
 				if btn.Pressed() {
@@ -290,7 +291,7 @@ func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics,
 			} else if btn.Hovered() || btn.Pressed() {
 				tone = p.Text
 			}
-			btn.Children(func() { glyph.standardView(c, tone) })
+			btn.Children(func() { glyph.StandardView(c, tone) })
 			btn.OnClick(fn)
 		}
 
@@ -305,17 +306,17 @@ func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics,
 				v.term.SearchNext()
 			}
 		})
-		navBtn("term-find-close-"+blockID, closeIcon, tx.TerminalFindClose(), false, func() {
+		navBtn("term-find-close-"+blockID, kit.CloseIcon, tx.TerminalFindClose(), false, func() {
 			a.closeTerminalFind(blockID)
 		})
 	})
 }
 
-func upChevronIcon() iconRef { return iconRef{symbol: "chevron.up"} }
+func upChevronIcon() kit.IconRef { return kit.IconRef{Symbol: "chevron.up"} }
 
-func downChevronIcon() iconRef { return iconRef{symbol: "chevron.down"} }
+func downChevronIcon() kit.IconRef { return kit.IconRef{Symbol: "chevron.down"} }
 
-func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, info kongproto.SessionInfo) {
+func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p kit.Palette, _ kit.UIMetrics, tx locales.Messages, blk *UIBlock, info kongproto.SessionInfo) {
 	statusText := tx.TerminalExitedClean()
 	if info.ExitCode != 0 {
 		statusText = tx.TerminalExitedWithCode(strconv.Itoa(info.ExitCode))
@@ -329,11 +330,11 @@ func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette,
 	bar.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Muted).Shrink(0)
 		ui.Text(c, statusText).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		settingsButton(c, "term-restart-"+blk.ID, p, tx.TerminalRestartButton()).
+		kit.SettingsButton(c, "term-restart-"+blk.ID, p, tx.TerminalRestartButton()).
 			OnClick(func() { a.restartTerminalBlock(blk.ID) })
 		wl := a.ensureLayout()
 		if len(wl.Blocks) > 1 || len(wl.Windows) > 1 {
-			settingsButton(c, "term-exit-close-"+blk.ID, p, tx.LayoutClosePane()).
+			kit.SettingsButton(c, "term-exit-close-"+blk.ID, p, tx.LayoutClosePane()).
 				OnClick(func() {
 					wl.closeBlock(blk.ID)
 					a.recordWorkspaceNav()

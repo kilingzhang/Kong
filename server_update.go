@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 // appServerDomain returns the server source domain embedded in this app
@@ -287,14 +288,14 @@ func (a *app) relaunchForInstall() {
 
 // serverUpdateOverlay asks how to apply a server update when running turns
 // would be interrupted.
-func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
+func (a *app) serverUpdateOverlay(c *ui.Context, p kit.Palette) {
 	s := &a.server
 	if !s.domainUpd.updatePromptOpen || !s.domainUpd.updatePending {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	active := a.localServerActiveTurns()
 	detail := tx.ServerUpdatePendingDetail()
 	if active > 0 {
@@ -328,11 +329,11 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 				ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
-				settingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).
+				kit.SettingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).
 					Grow(1).MinHeight(btnH).OnClick(a.deferServerUpdate)
-				settingsButton(c, "server-update-idle", p, tx.ServerUpdateWhenIdle()).
+				kit.SettingsButton(c, "server-update-idle", p, tx.ServerUpdateWhenIdle()).
 					Grow(1).MinHeight(btnH).OnClick(a.applyServerUpdateWhenIdle)
-				settingsDangerButton(c, "server-update-now", p, tx.ServerUpdateNow()).
+				kit.SettingsDangerButton(c, "server-update-now", p, tx.ServerUpdateNow()).
 					Grow(1).MinHeight(btnH).OnClick(a.applyServerUpdateNow)
 			})
 		})

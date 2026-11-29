@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetailsCtrlArgs) {
@@ -28,10 +29,10 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 	}
 	a.styleThreadDetailsRow(c, envBtn, p, surf, menuOpen, false)
 	envBtn.Children(func() {
-		wsDeviceIcon.standardView(c, tones.Secondary).Shrink(0)
+		kit.WSDeviceIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		agentFolderIcon.standardView(c, tones.Tertiary).Shrink(0)
-		wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+		agentFolderIcon.StandardView(c, tones.Tertiary).Shrink(0)
+		kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	envBtn.OnClick(func() {
 		next := !pv.tdMenusA.tdEnvMenuOpen
@@ -40,7 +41,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 	})
 	if root != "" {
 		services := c.Services()
-		copyIc := copyIcon
+		copyIc := kit.CopyIcon
 		a.attachAdaptiveContextMenu(c, p, envBtn, "td-env-actions-"+blk.ID, tx.TdRunOnLabel(), []phoneActionSheetItem{{
 			label: tx.TdCopyFullPath(),
 			icon:  &copyIc,
@@ -91,7 +92,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 								renderProjectMonogram(c, projectMonogramOpts{dark: t.Dark, p: p, name: pItem.Name, size: 17, radius: 4, fontSize: 9.5})
 								ui.Text(c, itemLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if isActive {
-									checkIcon.standardView(c, p.Accent).Shrink(0)
+									kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 								}
 							})
 							targetID := pItem.ID
@@ -110,7 +111,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 					addBtn.Background(surf.RowHover)
 				}
 				addBtn.Children(func() {
-					newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+					kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, tx.AgentAddProject()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
 				})
 				addBtn.OnClick(func() {
@@ -124,9 +125,9 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 					envItemH := a.touchControlSize(c, 28)
 					ui.Row(c).FillWidth().Height(envItemH).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
 						Background(surf.RowSelected).Children(func() {
-						agentFolderIcon.standardView(c, tones.Secondary).Shrink(0)
+						agentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, tx.TdCurrentCheckout()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
-						checkIcon.standardView(c, p.Accent).Shrink(0)
+						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 					})
 
 					services := c.Services()
@@ -137,7 +138,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 						copyBtn.Background(surf.RowHover)
 					}
 					copyBtn.Children(func() {
-						copyIcon.standardView(c, tones.Secondary).Shrink(0)
+						kit.CopyIcon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, tx.TdCopyFullPath()).FontSize(12.5).TextColor(p.Text).SingleLine().Grow(1)
 					})
 					copyBtn.OnClick(func() {
@@ -170,7 +171,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 			openBtn.Background(surf.RowHover)
 		}
 		openBtn.Children(func() {
-			defApp.Icon.standardView(c, tones.Secondary).Shrink(0)
+			defApp.Icon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, openLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		openBtn.OnClick(func() {
@@ -189,7 +190,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 			moreBtn.Background(surf.RowHover)
 		}
 		moreBtn.Children(func() {
-			wsChevronDownIcon.standardView(c, tones.Tertiary)
+			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary)
 		})
 		moreBtn.OnClick(func() {
 			next := !pv.tdMenusA.tdOpenInMenuOpen
@@ -215,10 +216,10 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 						row.Background(surf.RowHover)
 					}
 					row.Children(func() {
-						opt.Icon.standardView(c, tones.Secondary).Shrink(0)
+						opt.Icon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, opt.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 						if isSel {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
+							kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 					row.OnClick(func() {
@@ -238,7 +239,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 					filesRow.Background(surf.RowHover)
 				}
 				filesRow.Children(func() {
-					rpFilesIcon.standardView(c, tones.Secondary).Shrink(0)
+					kit.RpFilesIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, tx.WorkspaceOpenInExplorer()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
 				})
 				filesRow.OnClick(func() {
@@ -293,7 +294,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 		addBtn := ui.ButtonBase(c.Key("ws-row-add-script-" + blk.ID)).FillWidth().Label(tx.WorkspaceAddProjectScript())
 		a.styleThreadDetailsRow(c, addBtn, p, surf, false, false)
 		addBtn.Children(func() {
-			newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+			kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 		})
 		addBtn.OnClick(func() {
@@ -328,7 +329,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 			runBtn.Background(surf.RowHover)
 		}
 		runBtn.Children(func() {
-			projectScriptIconRef(primary.Icon).standardView(c, tones.Secondary).Shrink(0)
+			projectScriptIconRef(primary.Icon).StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, primary.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		runBtn.OnClick(func() {
@@ -352,7 +353,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 			moreBtn.Background(surf.RowHover)
 		}
 		moreBtn.Children(func() {
-			wsChevronDownIcon.standardView(c, tones.Tertiary)
+			kit.WSChevronDownIcon.StandardView(c, tones.Tertiary)
 		})
 		moreBtn.OnClick(func() {
 			next := !pv.tdMenusA.tdScriptsMenuOpen
@@ -385,7 +386,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 							playRow.Background(surf.RowHover)
 						}
 						playRow.Children(func() {
-							projectScriptIconRef(sc.Icon).standardView(c, tones.Secondary).Shrink(0)
+							projectScriptIconRef(sc.Icon).StandardView(c, tones.Secondary).Shrink(0)
 							ui.Text(c, sc.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						playRow.OnClick(func() {
@@ -408,7 +409,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 								editBtn.Background(surf.RowHover)
 							}
 							editBtn.Children(func() {
-								wsEditIcon.standardView(c, tones.Secondary)
+								kit.WSEditIcon.StandardView(c, tones.Secondary)
 							})
 							editBtn.OnClick(func() {
 								a.openThreadDetailsScriptModal(pv, &cfgCopy)
@@ -425,7 +426,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 					addRow.Background(surf.RowHover)
 				}
 				addRow.Children(func() {
-					newTabIcon.standardView(c, tones.Secondary).Shrink(0)
+					kit.NewTabIcon.StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
 				})
 				addRow.OnClick(func() {
@@ -442,13 +443,13 @@ func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrl
 	if !sum.IsRepo {
 		if sumLoading {
 			ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-				renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
 				ui.Text(c, tx.GitChangesLoading()).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
 			})
 			return
 		}
 		ui.Row(c).FillWidth().Height(32).Padding(0, 10).Gap(10).AlignItems(ui.Center).Children(func() {
-			agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
+			agentBranchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			ui.Text(c, tx.WorkspaceNotGitRepo()).FontSize(12.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		return
@@ -470,7 +471,7 @@ func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrl
 	branchBtn := ui.ButtonBase(c.Key("ws-row-branch-" + blk.ID)).FillWidth().Label(branchText)
 	a.styleThreadDetailsRow(c, branchBtn, p, surf, menuOpen, false)
 	branchBtn.Children(func() {
-		agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+		agentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, branchText).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		if sum.Ahead > 0 {
 			ui.Text(c, "↑"+strconv.Itoa(sum.Ahead)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -478,7 +479,7 @@ func (a *app) renderThreadDetailsBranchRow(c *ui.Context, args threadDetailsCtrl
 		if sum.Behind > 0 {
 			ui.Text(c, "↓"+strconv.Itoa(sum.Behind)).FontSize(11.5).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
-		wsChevronDownIcon.standardView(c, tones.Tertiary).Shrink(0)
+		kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	branchBtn.OnClick(func() {
 		next := !pv.tdMenusA.tdBranchMenuOpen

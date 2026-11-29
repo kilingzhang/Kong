@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -19,6 +20,6 @@ func (*filePreviewPane) pausePlatformVideoPlayer()           {}
 func (*filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
 	return 0, 0, 0
 }
-func (*filePreviewPane) renderPlatformVideoView(*app, *ui.Context, *ui.Theme, uiPalette, locales.Messages, string) bool {
+func (*filePreviewPane) renderPlatformVideoView(*app, *ui.Context, *ui.Theme, kit.Palette, locales.Messages, string) bool {
 	return false
 }

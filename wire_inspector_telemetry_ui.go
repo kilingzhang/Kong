@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 
 // renderWireInspectorBlock renders the restrained, high-craft macOS Codex Wire Inspector split pane.
 func (a *app) renderWireInspectorBlock(
-	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, blk *UIBlock, fadeContent bool, paneW float32,
+	c *ui.Context, t *ui.Theme, p kit.Palette, _ kit.UIMetrics, blk *UIBlock, fadeContent bool, paneW float32,
 ) {
 	tx := a.tx(c)
 	sessID := blk.OwnerSessionID
@@ -66,7 +67,7 @@ func (a *app) renderWireInspectorBlock(
 
 type wireTelemetryCardArgs struct {
 	dark     bool
-	p        uiPalette
+	p        kit.Palette
 	hairline ui.Color
 	tx       locales.Messages
 	blk      *UIBlock
@@ -308,7 +309,7 @@ func (a *app) renderWireTelemetryToolbarActions(c *ui.Context, args wireTelemetr
 			copyTone = p.Text
 		}
 		copySumBtn.Children(func() {
-			copyIcon.standardView(c, copyTone)
+			kit.CopyIcon.StandardView(c, copyTone)
 		})
 		copySumBtn.OnClick(func() {
 			c.Services().WriteClipboard(formatWireInspectorSummaryReport(snap))
@@ -326,7 +327,7 @@ func (a *app) renderWireTelemetryToolbarActions(c *ui.Context, args wireTelemetr
 			refTone = p.Text
 		}
 		refBtn.Children(func() {
-			refreshIcon.standardView(c, refTone)
+			kit.RefreshIcon.StandardView(c, refTone)
 		})
 		refBtn.OnClick(func() {
 			a.fetchCodexWireTrace(sessID, true)
@@ -638,7 +639,7 @@ func (a *app) renderWireTelemetryWhatIfSection(c *ui.Context, args wireTelemetry
 }
 
 func (a *app) renderWireInspectorFilterTabs(
-	c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock,
+	c *ui.Context, p kit.Palette, tx locales.Messages, blk *UIBlock,
 	st *wireInspectorUIState, turns []agentproto.CodexWireTurnSummary,
 ) {
 	var allN, lowCacheN, switchedN, devN, cmpN, spikeN int

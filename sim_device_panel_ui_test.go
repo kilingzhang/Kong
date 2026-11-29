@@ -11,6 +11,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func seedDeviceUIState(a *app, state kongproto.ServiceState) *serverDeviceClientState {
@@ -55,8 +56,8 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 520})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 520})
 	}, 520, 680)
 	tt.Frame()
 
@@ -144,8 +145,8 @@ func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 500})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 500})
 	}, 500, 680)
 	tt.Frame()
 
@@ -221,8 +222,8 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 760})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 760})
 		a.renderFloatingDeviceMiniPlayer(c, c.Theme(), p)
 	}, 760, 720)
 	tt.Frame()
@@ -325,7 +326,7 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
+		p := kit.Colors(false)
 		_, _, card := settingsColors(false)
 		ui.Column(c).Fill().Padding(16).Children(func() {
 			a.mobileDevicesMainSection(c, p, card, true)
@@ -421,8 +422,8 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	devSurf.devView.DeviceAxOverlay = true
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		p := uiColors(false)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: uiMetrics(false), contentPaneW: 760})
+		p := kit.Colors(false)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 760})
 	}, 760, 1200)
 	tt.Frame()
 

@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -593,7 +594,7 @@ func (a *app) openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serv
 	if anchorID == "" {
 		return
 	}
-	newID := wl.splitBlockWithPercent(anchorID, "horizontal", blockKindExplorer, goldenSplitPct)
+	newID := wl.splitBlockWithPercent(anchorID, "horizontal", blockKindExplorer, kit.GoldenSplitPct)
 	if newID == "" {
 		return
 	}
@@ -694,7 +695,7 @@ func previewDemoRoot() string {
 	return ""
 }
 
-func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool) {
+func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *UIBlock, fadeContent bool) {
 	tx := a.tx(c)
 	sid := a.explorerServerID(blk)
 	blk.ServerID = sid
@@ -708,9 +709,9 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 	}
 	if root == "" {
 		hasGallery := previewDemoRoot() != ""
-		a.renderFilePreviewEmptyCard(c, p, tx, explorerIcon, tx.ExplorerEmptyTitle(), tx.ExplorerEmptyBody(), func() {
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.ExplorerIcon, tx.ExplorerEmptyTitle(), tx.ExplorerEmptyBody(), func() {
 			if hasGallery {
-				a.renderPreviewShellButton(c, p, "explorer-gallery-"+blk.ID, explorerIcon, tx.PaletteCmdPreviewGallery(), func() {
+				a.renderPreviewShellButton(c, p, "explorer-gallery-"+blk.ID, kit.ExplorerIcon, tx.PaletteCmdPreviewGallery(), func() {
 					a.openExplorerInWorkspace(blk.ID, previewDemoRoot())
 				})
 			}
@@ -728,7 +729,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 	if rootData == nil {
 		if ep.loading[root] {
 			ui.Column(c.Key("explorer-loading-" + blk.ID)).Fill().Center().Gap(8).Children(func() {
-				statusWorkingIcon.standardView(c, p.Accent)
+				kit.StatusWorkingIcon.StandardView(c, p.Accent)
 				ui.Text(c, tx.ExplorerLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
 			})
 			return
@@ -737,8 +738,8 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		return
 	}
 	if rootData.Err != "" {
-		a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, tx.ExplorerError(), pathfmt.ShortenHomeInText(rootData.Err), func() {
-			a.renderPreviewShellButton(c, p, "explorer-refresh-err-"+blk.ID, refreshIcon, tx.ExplorerRefresh(), func() {
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, tx.ExplorerError(), pathfmt.ShortenHomeInText(rootData.Err), func() {
+			a.renderPreviewShellButton(c, p, "explorer-refresh-err-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
 				a.refreshExplorerPane(blk.ID)
 			})
 		})
@@ -750,14 +751,14 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		var emptyActions func()
 		if canRevealInShell {
 			emptyActions = func() {
-				a.renderPreviewShellButton(c, p, "explorer-reveal-empty-"+blk.ID, folderIcon, tx.ExplorerRevealRoot(), func() {
+				a.renderPreviewShellButton(c, p, "explorer-reveal-empty-"+blk.ID, kit.FolderIcon, tx.ExplorerRevealRoot(), func() {
 					if a.winLifecycle.runtimeReady {
 						go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(root)
 					}
 				})
 			}
 		}
-		a.renderFilePreviewEmptyCard(c, p, tx, folderIcon, tx.ExplorerNoFiles(), pathfmt.ShortenHome(root), emptyActions)
+		a.renderFilePreviewEmptyCard(c, p, tx, kit.FolderIcon, tx.ExplorerNoFiles(), pathfmt.ShortenHome(root), emptyActions)
 		return
 	}
 
@@ -806,20 +807,20 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 						}
 						deg := targetDeg
 						if !a.agentMotionDisabled(row.Context) && !row.Context.Instant() {
-							deg = rowEl.AnimateTo("exp-chev", targetDeg, ui.Animation{Duration: 150 * time.Millisecond, Ease: pixelEaseOut})
+							deg = rowEl.AnimateTo("exp-chev", targetDeg, ui.Animation{Duration: 150 * time.Millisecond, Ease: kit.PixelEaseOut})
 						}
 						renderAgentDisclosureChevron(row.Context, 12, 0.70, deg, p.Muted)
 					} else {
 						ui.Box(row.Context).Width(12).Shrink(0)
 					}
 					if r.IsDir {
-						folderIcon.standardView(row.Context, p.Muted)
+						kit.FolderIcon.StandardView(row.Context, p.Muted)
 					} else if !r.IsLoading && !r.IsEmpty && !r.IsError {
-						filePreviewIconForPath(r.Path).standardView(row.Context, p.Muted)
+						filePreviewIconForPath(r.Path).StandardView(row.Context, p.Muted)
 					} else if r.IsError {
-						statusErrorIcon.standardView(row.Context, p.Danger)
+						kit.StatusErrorIcon.StandardView(row.Context, p.Danger)
 					} else {
-						ui.Box(row.Context).Size(uiIconSize, uiIconSize).Shrink(0)
+						ui.Box(row.Context).Size(kit.UIIconSize, kit.UIIconSize).Shrink(0)
 					}
 					nameCol := ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
 						ui.Text(row.Context, r.Name).Font(a.uiFontFamily()).FontSize(nameFontSize).TextColor(tone).SingleLine().Ellipsis("…")

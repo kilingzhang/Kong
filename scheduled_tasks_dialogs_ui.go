@@ -3,13 +3,14 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 )
 
 func (a *app) renderDeliveriesActionConfirmBar(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	detailPending bool,
@@ -45,7 +46,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 			}
 		})
 		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-			settingsButton(c, "sched-deliv-clear-cancel", p, tx.SchedTaskCancelAction()).
+			kit.SettingsButton(c, "sched-deliv-clear-cancel", p, tx.SchedTaskCancelAction()).
 				Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 				st.delivUI.deliveriesConfirmClear = false
 				st.delivUI.deliveriesConfirmDeleteID = ""
@@ -54,7 +55,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 			if detailPending {
 				confirmLbl = tx.SchedTaskDeliveryPendingDeleteBtn()
 			}
-			settingsDangerButton(c, "sched-deliv-clear-confirm", p, confirmLbl).
+			kit.SettingsDangerButton(c, "sched-deliv-clear-confirm", p, confirmLbl).
 				Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 				if detailPending {
 					a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
@@ -85,7 +86,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 
 func (a *app) renderDeliveriesDialogFooter(
 	c *ui.Context,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	closeDialog func(),
@@ -102,7 +103,7 @@ func (a *app) renderDeliveriesDialogFooter(
 					}
 				}
 			}
-			settingsDangerButton(c, "sched-deliv-detail-delete", p, tx.SchedTaskDeliveryDeleteBtn()).
+			kit.SettingsDangerButton(c, "sched-deliv-detail-delete", p, tx.SchedTaskDeliveryDeleteBtn()).
 				Disabled(st.delivUI.deliveriesDeleting || st.delivUI.selectedDeliveryLoad).OnClick(func() {
 				if isPending {
 					st.delivUI.deliveriesConfirmClear = false
@@ -115,7 +116,7 @@ func (a *app) renderDeliveriesDialogFooter(
 				})
 			})
 			ui.Box(c).Grow(1)
-			settingsButton(c, "sched-deliv-back", p, tx.SchedTaskDeliveryBack()).
+			kit.SettingsButton(c, "sched-deliv-back", p, tx.SchedTaskDeliveryBack()).
 				Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 				st.delivUI.selectedDeliveryID = ""
 				st.delivUI.selectedDelivery = nil
@@ -123,19 +124,19 @@ func (a *app) renderDeliveriesDialogFooter(
 				st.delivUI.deliveriesConfirmDeleteID = ""
 				st.delivUI.deliveriesActionErr = ""
 			})
-			settingsPrimaryButton(c, "sched-deliv-done", p, tx.SchedTaskDeliveryDone()).OnClick(closeDialog)
+			kit.SettingsPrimaryButton(c, "sched-deliv-done", p, tx.SchedTaskDeliveryDone()).OnClick(closeDialog)
 			return
 		}
 
 		if !st.delivUI.deliveriesLoading && st.delivUI.deliveriesErr == "" && len(filtered) > 0 {
 			if st.deliveriesFilterActive() {
-				settingsDangerButton(c, "sched-deliv-clear-filtered", p, tx.SchedTaskDeliveriesDeleteFilteredFmt(len(filtered))).
+				kit.SettingsDangerButton(c, "sched-deliv-clear-filtered", p, tx.SchedTaskDeliveriesDeleteFilteredFmt(len(filtered))).
 					Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 					st.delivUI.deliveriesConfirmDeleteID = ""
 					st.delivUI.deliveriesConfirmClear = !st.delivUI.deliveriesConfirmClear
 				})
 			} else {
-				settingsDangerButton(c, "sched-deliv-clear-all", p, tx.SchedTaskDeliveriesClearAll()).
+				kit.SettingsDangerButton(c, "sched-deliv-clear-all", p, tx.SchedTaskDeliveriesClearAll()).
 					Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 					st.delivUI.deliveriesConfirmDeleteID = ""
 					st.delivUI.deliveriesConfirmClear = !st.delivUI.deliveriesConfirmClear
@@ -143,15 +144,15 @@ func (a *app) renderDeliveriesDialogFooter(
 			}
 		}
 		ui.Box(c).Grow(1)
-		settingsButton(c, "sched-deliv-refresh", p, tx.SchedTaskRefreshAction()).
+		kit.SettingsButton(c, "sched-deliv-refresh", p, tx.SchedTaskRefreshAction()).
 			Disabled(st.delivUI.deliveriesLoading || st.delivUI.deliveriesDeleting).OnClick(func() {
 			a.refreshDeliveriesFromDialog()
 		})
-		settingsPrimaryButton(c, "sched-deliv-done", p, tx.SchedTaskDeliveryDone()).OnClick(closeDialog)
+		kit.SettingsPrimaryButton(c, "sched-deliv-done", p, tx.SchedTaskDeliveryDone()).OnClick(closeDialog)
 	})
 }
 
-func (a *app) renderDeliveryMonoBlock(c *ui.Context, p uiPalette, cardColor ui.Color, title, text string) {
+func (a *app) renderDeliveryMonoBlock(c *ui.Context, p kit.Palette, cardColor ui.Color, title, text string) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Muted)
 		ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
@@ -161,17 +162,17 @@ func (a *app) renderDeliveryMonoBlock(c *ui.Context, p uiPalette, cardColor ui.C
 	})
 }
 
-func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
+func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	st := &a.settings.schedTasks
 	cancel := func() {
 		st.deleteOpen = false
 		st.deleteTaskID = ""
 	}
 	ui.DialogBase(c.Key("sched-task-delete-confirm"), &st.deleteOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
+		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
@@ -193,8 +194,8 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 				ui.Text(c, tx.SchedTaskDeleteConfirmDesc()).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, "sched-task-del-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)
-				settingsDangerButton(c, "sched-task-del-confirm", p, tx.SchedTaskDeleteAction()).Grow(1).MinHeight(btnH).OnClick(func() {
+				kit.SettingsButton(c, "sched-task-del-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)
+				kit.SettingsDangerButton(c, "sched-task-del-confirm", p, tx.SchedTaskDeleteAction()).Grow(1).MinHeight(btnH).OnClick(func() {
 					sid, tid := st.deleteServerID, st.deleteTaskID
 					cancel()
 					a.deleteScheduledTaskAsync(sid, tid, func(err error) {
@@ -208,17 +209,17 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
+func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	st := &a.settings.schedTasks
 	cancel := func() {
 		st.rotateOpen = false
 		st.rotateTaskID = ""
 	}
 	ui.DialogBase(c.Key("sched-task-rotate-confirm"), &st.rotateOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
+		scrimAlpha := kit.AdaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
@@ -240,8 +241,8 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 				ui.Text(c, tx.SchedTaskRotateConfirmDesc()).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, "sched-task-rot-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)
-				settingsDangerButton(c, "sched-task-rot-confirm", p, tx.SchedTaskWebhookRotateAction()).Grow(1).MinHeight(btnH).OnClick(func() {
+				kit.SettingsButton(c, "sched-task-rot-cancel", p, tx.SchedTaskCancelAction()).Grow(1).MinHeight(btnH).OnClick(cancel)
+				kit.SettingsDangerButton(c, "sched-task-rot-confirm", p, tx.SchedTaskWebhookRotateAction()).Grow(1).MinHeight(btnH).OnClick(func() {
 					sid, tid := st.rotateServerID, st.rotateTaskID
 					cancel()
 					a.rotateScheduledTaskWebhookTokenAsync(sid, tid, func(task agentproto.ScheduledTask, err error) {
@@ -311,11 +312,11 @@ func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPrompt
 			FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(title)
 		if hdr.Pressed() {
 			hdr.Background(p.Pressed)
-		} else if touchHover(c, hdr) {
+		} else if kit.TouchHover(c, hdr) {
 			hdr.Background(p.Hover)
 		}
 		hdr.Children(func() {
-			tdAutomateIcon.standardView(c, p.Accent).Shrink(0)
+			kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
 				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()

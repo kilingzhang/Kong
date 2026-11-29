@@ -20,6 +20,7 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func savePromptSuggestionTestPNG(t *testing.T, tt *testpreview.Tester, name string) {
@@ -49,9 +50,9 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.binCodex.binaryLoaded = true
 	a.agent.binCodex.binary = agentproto.ProviderBinaryState{
@@ -165,9 +166,9 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Kong-Repo", h.repoDir)
@@ -349,9 +350,9 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
@@ -576,9 +577,9 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
-	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Kong-Repo", h.repoDir)

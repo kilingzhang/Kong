@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -102,14 +103,14 @@ func (a *app) mobileSwipeSnapAnim(c *ui.Context) ui.Animation {
 	}
 	// Critically damped, weighted iOS-style springs: carry the finger's release
 	// velocity into a grounded settle without papery overshoot or wobble.
-	switch motionMode(a.motion) {
-	case motionSnappy:
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionSnappy:
 		return ui.Animation{Spring: ui.SpringOptions{
 			Duration:  340 * time.Millisecond,
 			Bounce:    0,
 			Precision: 0.2,
 		}}
-	case motionOverdrive:
+	case kit.MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{
 			Duration:  300 * time.Millisecond,
 			Bounce:    0.04,
@@ -175,7 +176,7 @@ type mobileSwipeRowSpec struct {
 	sessRowH    float32
 	sessRadius  float32
 	actionLabel string
-	actionIcon  iconRef
+	actionIcon  kit.IconRef
 }
 
 // mobileSwipeRowWrap wraps a session row on touch UI with horizontal left-swipe
@@ -187,7 +188,7 @@ type mobileSwipeRowSpec struct {
 // smooth while horizontal swipes remain immediately responsive at rest.
 type mobileSwipeEvalCtx struct {
 	t                  *ui.Theme
-	p                  uiPalette
+	p                  kit.Palette
 	tx                 locales.Messages
 	spec               mobileSwipeRowSpec
 	listSt             *mobileSwipeListState
@@ -208,7 +209,7 @@ type mobileSwipeActionBtnSpec struct {
 	key          string
 	label        string
 	displayLabel string
-	icon         iconRef
+	icon         kit.IconRef
 	circleBg     ui.Color
 	textCol      ui.Color
 	width        float32
@@ -220,7 +221,7 @@ type mobileSwipeActionBtnSpec struct {
 	onTap        func()
 }
 
-func mobileSwipeOpaqueBacking(t *ui.Theme, p uiPalette) ui.Color {
+func mobileSwipeOpaqueBacking(t *ui.Theme, p kit.Palette) ui.Color {
 	out := p.Canvas
 	out.A = 255
 	if !t.Dark {
@@ -265,7 +266,7 @@ func (a *app) stepMobileSwipeCollapseAnim(c *ui.Context, host ui.Element, sc *mo
 		}
 		collapseH := host.AnimateTo("swipe-collapse-h", 0, ui.Animation{
 			Duration: mobileSwipeCollapseDuration,
-			Ease:     pixelEaseOut,
+			Ease:     kit.PixelEaseOut,
 		})
 		frac := max(float32(0), min(float32(1), collapseH/max(float32(1), startH)))
 		host.Height(collapseH).Opacity(frac)
@@ -405,7 +406,7 @@ func (a *app) stepMobileSwipeForegroundDrag(c *ui.Context, fg ui.Element, sc *mo
 			}
 			shownX = fg.AnimateTo("swipe-slide-out", slideTarget, ui.Animation{
 				Duration: mobileSwipeCollapseDuration,
-				Ease:     pixelEaseOut,
+				Ease:     kit.PixelEaseOut,
 			})
 		}
 		rowSt.lastShownX = shownX
@@ -432,7 +433,7 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 	if hidden {
 		btn.IgnoreInput(true).AccessHidden(true)
 	} else {
-		applyTouchPressScale(c, btn, 0.92, disableMotion)
+		kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 		btn.OnClick(onTap)
 	}
 	btn.Children(func() {
@@ -443,7 +444,7 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 			badge.Scale(badgeScale, badgeScale)
 		}
 		badge.Children(func() {
-			icon.standardView(c, ui.RGB(255, 255, 255)).Shrink(0)
+			icon.StandardView(c, ui.RGB(255, 255, 255)).Shrink(0)
 		})
 		shownLabel := label
 		if b.displayLabel != "" {
@@ -577,7 +578,7 @@ func (a *app) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx,
 func (a *app) mobileSwipeRowWrap(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tx locales.Messages,
 	spec mobileSwipeRowSpec,
 	buildRow func(host ui.Element, fgBacking ui.Color, suppressClick func() bool) ui.Element,

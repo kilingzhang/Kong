@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/labelmotion"
+	"kong/internal/ui/kit"
 )
 
 type agentLabelStyle = labelmotion.Style
@@ -11,11 +12,11 @@ func renderAgentMorphLabel(c *ui.Context, key, label string, fontSize float32, c
 	return labelmotion.RenderMorphLabel(c, key, label, fontSize, color, style)
 }
 
-func agentShimmerStyle(dark bool, p uiPalette, base ui.Color, shimmer, disableMotion bool) agentLabelStyle {
+func agentShimmerStyle(dark bool, p kit.Palette, base ui.Color, shimmer, disableMotion bool) agentLabelStyle {
 	if !shimmer {
 		return agentLabelStyle{DisableMotion: disableMotion}
 	}
-	primary, _, _ := pixelAccents(dark, p)
+	primary, _, _ := kit.PixelAccents(dark, p)
 	return agentLabelStyle{
 		DisableMotion: disableMotion,
 		Shimmer:       true,

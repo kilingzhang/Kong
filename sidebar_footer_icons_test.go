@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 // TestSidebarFooterIconRhythm guards the sidebar footer action row: one
@@ -33,8 +34,8 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			a.prefs.Interface.Scheme = cfg.scheme
 			a.prefs.Interface.Material = cfg.material
 			a.material = cfg.material
-			a.motion = int(motionOff)
-			a.prefs.Interface.Motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
+			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.setTestAgentService(h.svc)
 			a.agent.providerStat.daemonLoaded = true
 
@@ -204,12 +205,12 @@ func saveFooterFullFrame(t *testing.T, img image.Image, name string) {
 // it must draw a continuous 8-tooth outlined gear at the same optical size as
 // macOS gearshape, rather than a disconnected sunburst/starburst.
 func TestSettingsFallbackSVGIsContinuousGear(t *testing.T) {
-	if settingsIcon.svg == nil {
+	if kit.SettingsIcon.SVG == nil {
 		t.Fatal("settingsIcon.svg fallback is nil")
 	}
 	view := func(c *ui.Context) {
 		ui.Box(c).Size(32, 32).Center().Background(ui.RGB(255, 255, 255)).Children(func() {
-			ui.Image(c, settingsIcon.svg).Size(uiIconSize, uiIconSize).TextColor(ui.RGB(0, 0, 0))
+			ui.Image(c, kit.SettingsIcon.SVG).Size(kit.UIIconSize, kit.UIIconSize).TextColor(ui.RGB(0, 0, 0))
 		})
 	}
 	tt := ui.NewTester(view, 32, 32)

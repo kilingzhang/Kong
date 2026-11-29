@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -30,7 +31,7 @@ type pixelFluidDrawCtx struct {
 	pointerActive bool
 	disableMotion bool
 	spec          pixelFluidSpec
-	p             uiPalette
+	p             kit.Palette
 	cDeep         ui.Color
 	cMid          ui.Color
 	cWarm         ui.Color
@@ -95,10 +96,10 @@ func (a *app) stepPixelFluidTimeline(
 				rawDt = 0.25
 			}
 			tempo := 1.0
-			switch motionMode(a.motion) {
-			case motionNatural:
+			switch kit.MotionMode(a.motion) {
+			case kit.MotionNatural:
 				tempo = 0.86
-			case motionOverdrive:
+			case kit.MotionOverdrive:
 				tempo = 1.22
 			}
 			st.flowTime += rawDt * tempo
@@ -142,12 +143,12 @@ func paintPixelFluidLatticeAndGlows(pt *ui.Painter, d pixelFluidDrawCtx) {
 	}
 	nebSpan := min(box.W, box.H)
 	if d.featherEdges {
-		drawHD2DGlow(pt, box.X+box.W*(0.28+d.stepShift*0.35), box.Y+box.H*0.22, nebSpan*0.26, d.cSecondary, mapBoolFloat(d.dark, 0.11, 0.055))
-		drawHD2DGlow(pt, box.X+box.W*(0.72-d.stepShift*0.25), box.Y+box.H*0.56, nebSpan*0.25, d.cTertiary, mapBoolFloat(d.dark, 0.10, 0.050))
+		kit.DrawHD2DGlow(pt, box.X+box.W*(0.28+d.stepShift*0.35), box.Y+box.H*0.22, nebSpan*0.26, d.cSecondary, mapBoolFloat(d.dark, 0.11, 0.055))
+		kit.DrawHD2DGlow(pt, box.X+box.W*(0.72-d.stepShift*0.25), box.Y+box.H*0.56, nebSpan*0.25, d.cTertiary, mapBoolFloat(d.dark, 0.10, 0.050))
 		return
 	}
-	drawHD2DGlow(pt, box.X+box.W*(goldenMinor+d.stepShift*0.35), box.Y+box.H*goldenThird, nebSpan*0.36, d.cSecondary, mapBoolFloat(d.dark, 0.14, 0.07))
-	drawHD2DGlow(pt, box.X+box.W*(goldenInv-d.stepShift*0.28), box.Y+box.H*goldenInv, nebSpan*0.34, d.cTertiary, mapBoolFloat(d.dark, 0.13, 0.06))
+	kit.DrawHD2DGlow(pt, box.X+box.W*(kit.GoldenMinor+d.stepShift*0.35), box.Y+box.H*kit.GoldenThird, nebSpan*0.36, d.cSecondary, mapBoolFloat(d.dark, 0.14, 0.07))
+	kit.DrawHD2DGlow(pt, box.X+box.W*(kit.GoldenInv-d.stepShift*0.28), box.Y+box.H*kit.GoldenInv, nebSpan*0.34, d.cTertiary, mapBoolFloat(d.dark, 0.13, 0.06))
 }
 
 func (a *app) paintPixelFluidTiles(pt *ui.Painter, st *onboardingFluidState, d pixelFluidDrawCtx) {
@@ -298,7 +299,7 @@ func paintPixelFluidSparks(pt *ui.Painter, st *onboardingFluidState, d pixelFlui
 	}
 }
 
-func (a *app) drawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p uiPalette, st *onboardingFluidState, disableMotion bool, spec pixelFluidSpec) {
+func (a *app) drawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p kit.Palette, st *onboardingFluidState, disableMotion bool, spec pixelFluidSpec) {
 	if box.W <= 4 || box.H <= 4 || st == nil {
 		return
 	}
@@ -321,13 +322,13 @@ func (a *app) drawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p uiP
 	}
 
 	flowT, stepShift, now := a.stepPixelFluidTimeline(pt, box, st, disableMotion, spec)
-	primary, cSecondary, cTertiary := pixelAccents(dark, p)
+	primary, cSecondary, cTertiary := kit.PixelAccents(dark, p)
 	warn, danger := p.Warning, p.Danger
 	if warn.A == 0 {
-		warn = uiColors(dark).Warning
+		warn = kit.Colors(dark).Warning
 	}
 	if danger.A == 0 {
-		danger = uiColors(dark).Danger
+		danger = kit.Colors(dark).Danger
 	}
 	var cDeep, cMid, cWarm, cCore, cRose, cAmber ui.Color
 	if dark {
@@ -361,7 +362,7 @@ func (a *app) drawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p uiP
 	})
 }
 
-func (a *app) onboardingTransitionLayer(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h float32, bar ui.TitleBar, prog float32) {
+func (a *app) onboardingTransitionLayer(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32, bar ui.TitleBar, prog float32) {
 	a.modalTransitionLayer(c, "onboarding-transition", prog, a.subsystems.onboarding.open, func() {
 		a.onboardingView(c, t, p, m, h, bar)
 	})
@@ -409,7 +410,7 @@ func (a *app) bindOnboardingShortcuts(c *ui.Context) {
 	})
 }
 
-func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, opts onboardingTopBarOpts) {
+func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, opts onboardingTopBarOpts) {
 	topbar := ui.Row(c.Key("onboarding-topbar")).Height(opts.headerH).Shrink(0).AlignItems(ui.Center).
 		Padding(0, opts.rightInset, 0, opts.leftInset).Gap(10)
 	if a.isDesktopPlatform() {
@@ -457,7 +458,7 @@ func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, to
 		})
 
 		ui.Row(c.Key("onboarding-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			langSel := settingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
+			langSel := kit.SettingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
 				MinWidth(min(132, max(92, opts.usableW*0.30))).Label(tx.LanguageLabel()).OnChange(func() {
 				a.setLanguage(a.prefs.Interface.Language)
 			})
@@ -470,10 +471,10 @@ func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, to
 				skipLabel = tx.OnboardingClose()
 			}
 			skipBtn := ui.ButtonBase(c.Key("onboarding-skip")).Height(a.touchControlSize(c, 26)).Center().Label(skipLabel)
-			applyTouchPressScale(c, skipBtn, 0.94, opts.disableMotion)
+			kit.ApplyTouchPressScale(c, skipBtn, 0.94, opts.disableMotion)
 			if a.useTouchUI(c) {
 				skipBtn.Children(func() {
-					pill := ui.Row(c).Height(34).MinWidth(minTouchTarget).Padding(0, 14).Radius(17).Center()
+					pill := ui.Row(c).Height(34).MinWidth(kit.MinTouchTarget).Padding(0, 14).Radius(17).Center()
 					if skipBtn.Pressed() {
 						pill.Background(p.Pressed).Border(0.75, t.Text.Alpha(.16))
 					} else {
@@ -487,7 +488,7 @@ func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, to
 				skipBtn.Padding(0, 10).Radius(8)
 				if skipBtn.Pressed() {
 					skipBtn.Background(p.Pressed)
-				} else if touchHover(c, skipBtn) {
+				} else if kit.TouchHover(c, skipBtn) {
 					skipBtn.Background(p.Hover)
 				}
 				skipBtn.Children(func() {
@@ -502,7 +503,7 @@ func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p uiPalette, to
 	})
 }
 
-func (a *app) renderOnboardingBodyStage(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, opts onboardingBodyOpts) {
+func (a *app) renderOnboardingBodyStage(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, opts onboardingBodyOpts) {
 	stageOpacity, stageOffsetX, stageOffsetY := a.onboardingStageMotion(c, opts.disableMotion)
 	renderStage := func() {
 		stage := ui.Column(c.Key("onboard-stage")).FillWidth().AlignItems(ui.Center).
@@ -548,9 +549,9 @@ func (a *app) renderOnboardingBodyStage(c *ui.Context, t *ui.Theme, p uiPalette,
 				col := ui.Column(c).FillWidth().Padding(8, 20, 20, 20).AlignItems(ui.Center)
 				if !opts.isShort && opts.usableH > opts.headerH+240 {
 					col.MinHeight(opts.usableH - opts.headerH).Children(func() {
-						ui.Box(c).Grow(goldenMinor).MinHeight(8)
+						ui.Box(c).Grow(kit.GoldenMinor).MinHeight(8)
 						renderStage()
-						ui.Box(c).Grow(goldenInv).MinHeight(12)
+						ui.Box(c).Grow(kit.GoldenInv).MinHeight(12)
 					})
 				} else {
 					col.Children(renderStage)
@@ -558,15 +559,15 @@ func (a *app) renderOnboardingBodyStage(c *ui.Context, t *ui.Theme, p uiPalette,
 			})
 		} else {
 			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(13, 21, 29, 21).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(goldenMinor).MinHeight(6)
+				ui.Box(c).Grow(kit.GoldenMinor).MinHeight(6)
 				renderStage()
-				ui.Box(c).Grow(goldenInv).MinHeight(8)
+				ui.Box(c).Grow(kit.GoldenInv).MinHeight(8)
 			})
 		}
 	})
 }
 
-func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH float32, bar ui.TitleBar) {
+func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barH float32, bar ui.TitleBar) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	disableMotion := a.agentMotionDisabled(c)

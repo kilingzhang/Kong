@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 type inlineVideoCardMeta struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	serverID      string
@@ -43,7 +44,7 @@ func (a *app) renderMissingOrRemoteMarkdownVideoCard(c *ui.Context, m inlineVide
 		card.Children(func() {
 			ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
 				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Children(func() {
-				fileVideoIcon.standardView(c, tones.Secondary)
+				kit.FileVideoIcon.StandardView(c, tones.Secondary)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
@@ -68,13 +69,13 @@ func (a *app) renderMissingOrRemoteMarkdownVideoCard(c *ui.Context, m inlineVide
 		card.Children(func() {
 			ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
 				Background(p.AccentContainer).Children(func() {
-				fileVideoIcon.standardView(c, p.Accent)
+				kit.FileVideoIcon.StandardView(c, p.Accent)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Text(c, fileName).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
-			externalOpenIcon.standardView(c, tones.Secondary).Shrink(0)
+			kit.ExternalOpenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		})
 		return true
 	}
@@ -90,7 +91,7 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 	playErr := player.Err()
 	if playErr != nil {
 		ui.Row(c).FillWidth().Padding(12, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Text(c, tx.FilePreviewVideoError()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
@@ -150,12 +151,12 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 		}
 		if inLightbox {
 			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-				rdFullScreenIcon.standardView(c, ui.RGBA(255, 255, 255, 0.72))
+				kit.RDFullScreenIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.72))
 				ui.Text(c, tx.MdVideoPreviewTitle()).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine()
 			})
 		} else if !ready || buffering {
 			ui.Column(c).Absolute().Fill().Center().Gap(8).IgnoreInput(true).Children(func() {
-				statusWorkingIcon.standardView(c, ui.RGBA(255, 255, 255, 0.85))
+				kit.StatusWorkingIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.85))
 				lbl := tx.FilePreviewVideoLoading()
 				if buffering {
 					lbl = tx.FilePreviewVideoBuffering()
@@ -166,7 +167,7 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 			ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
 				ui.Box(c).Size(44, 44).Radius(22).Center().
 					Background(ui.RGBA(12, 14, 20, 0.62)).Border(1, ui.RGBA(255, 255, 255, 0.24)).Children(func() {
-					agentPlayIcon.standardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
+					agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
 				})
 			})
 		}
@@ -211,7 +212,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			}
 		}
 		playBtn.Children(func() {
-			iconEl := playIcon.standardView(c, playFg)
+			iconEl := playIcon.StandardView(c, playFg)
 			if !playing {
 				iconEl.Translate(0.5, 0)
 			}
@@ -281,11 +282,11 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			Size(26, 26).Radius(6).Center().Shrink(0).Label(muteLabel).Tooltip(muteLabel)
 		styleMediaToggle(p, muteBtn, muted)
 		muteBtn.Children(func() {
-			icon := speakerLoudIcon
+			icon := kit.SpeakerLoudIcon
 			if muted {
-				icon = speakerMutedIcon
+				icon = kit.SpeakerMutedIcon
 			}
-			icon.standardView(c, p.Muted)
+			icon.StandardView(c, p.Muted)
 		})
 		muteBtn.OnClick(func() {
 			iv.muted = !player.Muted()
@@ -296,7 +297,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			Size(26, 26).Radius(6).Center().Shrink(0).Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
 		styleMediaToggle(p, loopBtn, loop)
 		loopBtn.Children(func() {
-			loopIcon.standardView(c, p.Muted)
+			kit.LoopIcon.StandardView(c, p.Muted)
 		})
 		loopBtn.OnClick(func() {
 			iv.loop = !player.Loop()
@@ -311,7 +312,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			fsBtn.Background(p.Hover)
 		}
 		fsBtn.Children(func() {
-			rdFullScreenIcon.standardView(c, p.Muted)
+			kit.RDFullScreenIcon.StandardView(c, p.Muted)
 		})
 		fsBtn.OnClick(openLightbox)
 
@@ -323,7 +324,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			splitBtn.Background(p.Hover)
 		}
 		splitBtn.Children(func() {
-			externalOpenIcon.standardView(c, p.Muted)
+			kit.ExternalOpenIcon.StandardView(c, p.Muted)
 		})
 		splitBtn.OnClick(openInSplit)
 	})
@@ -350,7 +351,7 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 		ui.Row(c).Absolute().Left(10).Top(10).Padding(2, 7).Radius(6).Gap(4).AlignItems(ui.Center).
 			Background(ui.RGBA(255, 255, 255, 0.10)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
 			IgnoreInput(true).Children(func() {
-			fileVideoIcon.standardView(c, ui.RGBA(255, 255, 255, 0.84))
+			kit.FileVideoIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.84))
 			ui.Text(c, extBadge).Font(a.monoFontFamily()).FontSize(10).FontWeight(600).
 				TextColor(ui.RGBA(255, 255, 255, 0.88)).SingleLine()
 		})
@@ -369,7 +370,7 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 				circle.Scale(0.94, 0.94)
 			}
 			circle.Children(func() {
-				agentPlayIcon.standardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
+				agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
 			})
 		})
 	})
@@ -420,7 +421,7 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 			fsBtn.Background(p.Hover)
 		}
 		fsBtn.Children(func() {
-			rdFullScreenIcon.standardView(c, tones.Secondary)
+			kit.RDFullScreenIcon.StandardView(c, tones.Secondary)
 		})
 		fsBtn.OnClick(func() {
 			a.openVideoPreview(videoPreviewOpenOpts{
@@ -438,7 +439,7 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 			splitBtn.Background(p.Hover)
 		}
 		splitBtn.Children(func() {
-			externalOpenIcon.standardView(c, tones.Secondary)
+			kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 		})
 		splitBtn.OnClick(openInSplit)
 	})
@@ -446,7 +447,7 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 
 type inlineMarkdownMediaCardArgs struct {
 	t        *ui.Theme
-	p        uiPalette
+	p        kit.Palette
 	tones    agentTones
 	tx       locales.Messages
 	serverID string
@@ -532,7 +533,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 		ui.Row(c.Key("md-audio-missing-"+cardKey)).
 			Width(340).MaxWidthPercent(100).Padding(9, 12).Radius(12).Gap(10).AlignItems(ui.Center).
 			Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-			speakerLoudIcon.standardView(c, tones.Secondary).Shrink(0)
+			kit.SpeakerLoudIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Text(c, tx.FilePreviewNotFoundTitle()+" · "+fileName).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
@@ -558,7 +559,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 		playIcon := agentPlayIcon
 		playLbl := tx.AgentAudioPlay()
 		if loadingRemote {
-			playIcon = statusWorkingIcon
+			playIcon = kit.StatusWorkingIcon
 			playLbl = tx.FilePreviewLoading()
 		} else if playing {
 			playIcon = agentPauseIcon
@@ -578,7 +579,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 			})
 		}
 		playBtn.Children(func() {
-			iconEl := playIcon.standardView(c, p.AccentOnSolid)
+			iconEl := playIcon.StandardView(c, p.AccentOnSolid)
 			if !playing && !loadingRemote {
 				iconEl.Translate(0.5, 0)
 			}
@@ -639,7 +640,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 				splitBtn.Background(p.Hover)
 			}
 			splitBtn.Children(func() {
-				externalOpenIcon.standardView(c, tones.Secondary)
+				kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 			})
 			splitBtn.OnClick(func() {
 				a.openFilePreviewFromBlock(blockID, baseDir, filePreviewTarget{Path: item.resolved, ServerID: serverID})

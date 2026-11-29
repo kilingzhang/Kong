@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 )
 
@@ -81,7 +82,7 @@ func assistantCitationByteRangeToRune(text string, start, end int) (int, int) {
 	return len([]rune(text[:start])), len([]rune(text[:end]))
 }
 
-func assistantCitationCardSpans(cit assistantCitation, p uiPalette, tones agentTones) []ui.Span {
+func assistantCitationCardSpans(cit assistantCitation, p kit.Palette, tones agentTones) []ui.Span {
 	quote := assistantCitationFlatText(cit.Text)
 	if cit.Prefix == "" && cit.Suffix == "" {
 		return []ui.Span{{Text: strings.TrimSpace(quote), Color: tones.Secondary}}
@@ -120,11 +121,11 @@ func (a *app) renderAgentCitationCard(c *ui.Context, args agentCitationCardArgs)
 		}
 		if card.Pressed() {
 			shade = hoverShade * 1.25
-		} else if touchHover(c, card) {
+		} else if kit.TouchHover(c, card) {
 			shade = hoverShade
 		}
 		card.Background(ui.RGBA(0, 0, 0, shade))
-		applyTouchPressScale(c, card, 0.98, a.agentMotionDisabled(c))
+		kit.ApplyTouchPressScale(c, card, 0.98, a.agentMotionDisabled(c))
 		if card.FocusVisible() {
 			card.Border(1, p.Accent.Alpha(0.55))
 		}
@@ -225,7 +226,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 			}
 			a.configureAgentSessionReferenceLink(link, match.session, label)
 			link.Children(func() {
-				engineBrandIcon(match.session.AgentType).drawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
+				engineBrandIcon(match.session.AgentType).DrawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
 				ui.Text(c, "· "+match.session.displayTitle(tx)).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -423,7 +424,7 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 	pv.creating.pinnedBottom = false
 }
 
-func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agentPaneView, messageID string, root uint64, el ui.Element) {
+func (a *app) renderAgentCitationHighlight(c *ui.Context, p kit.Palette, pv *agentPaneView, messageID string, root uint64, el ui.Element) {
 	cit := pv.citations.citationHighlight
 	altCit := pv.citations.citationHighlightAlt
 	until := pv.citations.citationHighlightUntil
@@ -539,7 +540,7 @@ func (a *app) renderAgentCitationCommentEditor(
 				Gap(12).
 				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24)).Clip()
 			if sheet {
-				applyMobileSheetGlass(c, card, bg)
+				kit.ApplyMobileSheetGlass(c, card, bg)
 			} else {
 				card.Background(bg)
 			}
@@ -593,13 +594,13 @@ func (a *app) renderAgentCitationCommentBody(
 		title = tx.AgentCitationEditComment()
 	}
 	quotePreview := strings.TrimSpace(assistantCitationFlatText(state.citation.Text))
-	touch := usesTouchControls(c) || isSheet
+	touch := kit.UsesTouchControls(c) || isSheet
 	iconSz, titleSize := float32(13), float32(12.5)
 	if isDialog || touch {
 		iconSz, titleSize = 14, 15
 	}
 	ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Image(c, citationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
+		ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
 		ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 	})
 	if isDialog && quotePreview != "" {
@@ -625,7 +626,7 @@ func (a *app) renderAgentCitationCommentBody(
 		Label(tx.AgentCitationComment()).
 		Placeholder(tx.AgentCitationCommentPlaceholder()).
 		PlaceholderColor(tones.Tertiary)
-	agentTrayFieldSurface(input, t.Dark, p, tones, touchHover(c, input), false)
+	agentTrayFieldSurface(input, t.Dark, p, tones, kit.TouchHover(c, input), false)
 	if tooLong {
 		input.Border(1, p.Danger)
 	} else if input.Focused() {
@@ -665,8 +666,8 @@ func (a *app) renderAgentCitationCommentBody(
 		cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
 			Height(btnH).MinWidth(minBtnW).Padding(0, cancelPadX).Radius(btnRadius).Center().Shrink(0).
 			Label(tx.AgentCitationCancel())
-		agentTrayFieldSurface(cancel, t.Dark, p, tones, touchHover(c, cancel), cancel.Pressed())
-		applyTouchPressScale(c, cancel, 0.95, disableMotion)
+		agentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
+		kit.ApplyTouchPressScale(c, cancel, 0.95, disableMotion)
 		cancel.Children(func() {
 			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
@@ -683,12 +684,12 @@ func (a *app) renderAgentCitationCommentBody(
 			save.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
 			if save.Pressed() {
 				save.Background(p.Accent.Alpha(0.84))
-			} else if touchHover(c, save) {
+			} else if kit.TouchHover(c, save) {
 				save.Background(p.Accent.Alpha(0.92))
 			} else {
 				save.Background(p.Accent)
 			}
-			applyTouchPressScale(c, save, 0.95, disableMotion)
+			kit.ApplyTouchPressScale(c, save, 0.95, disableMotion)
 		}
 		save.Children(func() {
 			ui.Text(c, tx.AgentCitationSave()).FontSize(btnFontSize).FontWeight(600).

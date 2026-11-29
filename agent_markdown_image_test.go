@@ -21,6 +21,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func encodeSolidTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -102,7 +103,7 @@ func TestMarkdownImageLoaderAndCandidates(t *testing.T) {
 func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
@@ -226,7 +227,7 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
@@ -443,7 +444,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 
 	const sharedProjectRoot = "/Users/dev/Kong"
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0

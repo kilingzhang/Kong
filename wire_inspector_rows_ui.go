@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"sort"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 type wireRowDrawCtx struct {
 	dark     bool
-	p        uiPalette
+	p        kit.Palette
 	hairline ui.Color
 	tx       locales.Messages
 	blk      *UIBlock

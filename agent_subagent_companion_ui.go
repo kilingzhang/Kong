@@ -8,6 +8,7 @@ import (
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
@@ -56,7 +57,7 @@ func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
 }
 
 func (a *app) renderAgentCompanionTabStrip(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, currentSess agentproto.Session,
 ) {
 	if blk == nil || len(blk.SideChatTabs) <= 1 {
@@ -135,7 +136,7 @@ func (a *app) renderAgentCompanionTabStrip(
 					xBtn.Background(p.Hover)
 				}
 				xBtn.Children(func() {
-					closeIcon.drawView(c, 9, p.Muted, 0, false).AccessHidden(true)
+					kit.CloseIcon.DrawView(c, 9, p.Muted, 0, false).AccessHidden(true)
 				})
 				xBtn.OnClick(func() {
 					a.agentCloseCompanionTab(blk, tabID)
@@ -169,7 +170,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 
 	narrow := leafW > 0 && leafW < 340
 	btnSize := float32(24)
-	if usesTouchControls(c) {
+	if kit.UsesTouchControls(c) {
 		btnSize = 36
 	}
 	actionGap := float32(4)
@@ -216,7 +217,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 				stopBtn.Background(p.Danger.Alpha(0.12))
 			}
 			stopBtn.Children(func() {
-				agentStopIcon.standardView(c, p.Danger).Shrink(0)
+				agentStopIcon.StandardView(c, p.Danger).Shrink(0)
 				if !narrow {
 					ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
 				}
@@ -236,7 +237,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 				parentBtn.Background(p.Hover)
 			}
 			parentBtn.Children(func() {
-				externalOpenIcon.actionView(c, headerActionTone)
+				kit.ExternalOpenIcon.ActionView(c, headerActionTone)
 			})
 			parentBtn.OnClick(func() {
 				a.agentSubagentParentNavigate(parent, blk.ID)
@@ -245,13 +246,13 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 		}
 
 		if showUnzoom {
-			leafAction(c, p, headerActionTone, "zoom-"+blk.ID, unzoomIcon, tx.LayoutUnzoom(), func() {
+			leafAction(c, p, headerActionTone, "zoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
 				wl.toggleZoom(blk.ID)
 			})
 		}
 
 		if showClose {
-			leafAction(c, p, headerActionTone, "subagent-bar-close-"+blk.ID, closeIcon, tx.MenuClosePane(), func() {
+			leafAction(c, p, headerActionTone, "subagent-bar-close-"+blk.ID, kit.CloseIcon, tx.MenuClosePane(), func() {
 				if a.closeSideChatPaneBlock(blk) {
 					a.recordWorkspaceNav()
 				}
@@ -261,7 +262,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 }
 
 func (a *app) renderAgentSubagentContextBanner(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, sess agentproto.Session,
 ) {
 	if !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
@@ -278,7 +279,7 @@ func (a *app) renderAgentSubagentContextBanner(
 	row := ui.Row(c.Key("subagent-spawned-by-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
-		agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).drawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
+		agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
 		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blk.ID)).
@@ -301,7 +302,7 @@ func (a *app) renderAgentSubagentContextBanner(
 }
 
 func (a *app) renderAgentProviderSubagentBar(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, sess agentproto.Session, paneW float32,
 ) {
 	rawSt := ""
@@ -341,7 +342,7 @@ func (a *app) renderAgentProviderSubagentBar(
 						openBtn.Background(p.Hover)
 					}
 					openBtn.Children(func() {
-						externalOpenIcon.drawView(c, 12, tones.Secondary, 0, false).AccessHidden(true)
+						kit.ExternalOpenIcon.DrawView(c, 12, tones.Secondary, 0, false).AccessHidden(true)
 						ui.Text(c, tx.AgentSubagentOpenParent()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
@@ -358,7 +359,7 @@ func (a *app) renderAgentProviderSubagentBar(
 						stopBtn.Background(p.Danger.Alpha(0.20))
 					}
 					stopBtn.Children(func() {
-						agentStopIcon.drawView(c, 11, p.Danger, 0, false).AccessHidden(true)
+						agentStopIcon.DrawView(c, 11, p.Danger, 0, false).AccessHidden(true)
 						ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
 					})
 					stopBtn.OnClick(func() {

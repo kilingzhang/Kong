@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 // renderCodexSystemNotice centers a system-level hint between two rules
@@ -28,7 +29,7 @@ func renderAgentSystemNotice(c *ui.Context, key, text string, tones agentTones) 
 
 // renderCodexHistoryEarlierControl replaces the static truncation banner with
 // a divider control that pages older turns into the timeline on demand.
-func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, sv *agentSessionView, tones agentTones, p uiPalette, tx locales.Messages) {
+func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, sv *agentSessionView, tones agentTones, p kit.Palette, tx locales.Messages) {
 	label := tx.AgentHistoryLoadEarlier()
 	if sv.olderPull.olderBusy {
 		label = tx.AgentHistoryLoadingEarlier()
@@ -36,7 +37,7 @@ func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, 
 	key := "chat-history-earlier-" + sessionID
 	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
-		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
+		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
 			AlignItems(ui.Center).Justify(ui.Center).Label(label)
 		if btn.Hovered() && !sv.olderPull.olderBusy {
 			btn.Background(p.Hover)
@@ -75,7 +76,7 @@ func (a *app) renderAgentTurnOmittedControl(c *ui.Context, args agentTurnOmitted
 	key := "chat-turn-omitted-" + sessionID + "-" + turnID
 	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
-		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
+		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).Padding(0, 10).Radius(12).
 			AlignItems(ui.Center).Justify(ui.Center).Label(label)
 		if btn.Hovered() && !om.Busy {
 			btn.Background(p.Hover)
@@ -109,16 +110,16 @@ func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusA
 	}
 	disableMotion := a.agentMotionDisabled(c)
 	if item.detailMeta.DetailLoading {
-		ui.Row(c.Key(key + "-loading")).MinHeight(workspaceControlSize(c, 22)).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key(key + "-loading")).MinHeight(kit.WorkspaceControlSize(c, 22)).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(11, 11).Center().Shrink(0).Children(func() {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 			})
 			ui.Text(c, tx.AgentItemLoadingFull()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 		})
 		return
 	}
 	label := tx.AgentItemLoadFull()
-	btn := ui.ButtonBase(c.Key(key+"-btn")).Height(workspaceControlSize(c, 22)).Padding(0, 9).Radius(11).
+	btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 9).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).Label(label)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
@@ -148,7 +149,7 @@ func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusA
 	})
 }
 
-func (a *app) renderAgentNoticeBanner(c *ui.Context, p uiPalette, status, msg string) {
+func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg string) {
 	tone := resolvePillTone(status, p)
 	banner := ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
 	a.applyPillSurface(banner, c, p, 18, false)
@@ -158,7 +159,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p uiPalette, status, msg st
 	})
 }
 
-func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
+func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	hasControlBackend := a.hasControlBackendFor(localServerID)
 	binSt := a.currentCodexBinaryState()
 	active := codexBinaryPhaseActive(binSt.Phase)
@@ -317,20 +318,20 @@ func extractCodexErrorHTTPStatus(s string) string {
 
 // renderCodexSessionLoading shows the first-load state while session history is
 // being hydrated, including which automatic retry attempt is running.
-func (a *app) renderAgentSessionLoading(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, sessID string, sv *agentSessionView) {
+func (a *app) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, sessID string, sv *agentSessionView) {
 	label := tx.AgentSessionLoading()
 	if sv.hydration.hydrateAttempt > 0 {
 		label = tx.AgentSessionLoadingRetryFmt(strconv.Itoa(sv.hydration.hydrateAttempt+1), strconv.Itoa(agentAttachMaxAttempts))
 	}
 	ui.Column(c.Key("chat-session-loading-"+sessID)).FillWidth().Padding(48, 16, 24, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(20, 20).Center().Children(func() {
-			renderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.agentMotionDisabled(c))
+			kit.RenderSessionLoadingSprite(c, sessID, 20, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		})
 		ui.Text(c, label).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 	})
 }
 
-func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, blk *UIBlock, sessID string, sv *agentSessionView) {
+func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.Palette, tx locales.Messages, blk *UIBlock, sessID string, sv *agentSessionView) {
 	if sv == nil || sv.turnError == "" {
 		return
 	}
@@ -389,7 +390,7 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p uiPa
 				Label(tx.AgentVerifyGoogleAccount())
 			verifyBtn.Children(func() {
 				ui.Text(c, tx.AgentVerifyGoogleAccount()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnContainer).SingleLine()
-				externalOpenIcon.standardView(c, p.AccentOnContainer).Shrink(0)
+				kit.ExternalOpenIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
 			})
 			verifyBtn.OnClick(func() { c.Services().OpenURL(verURL) })
 		}
@@ -478,7 +479,7 @@ func (a *app) claudePoolCooldownResetAt(blk *UIBlock, pv *agentPaneView, now tim
 	return resetAt, effModel, true
 }
 
-func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView) {
+func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTones, p kit.Palette, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView) {
 	if a == nil || blk == nil {
 		return
 	}

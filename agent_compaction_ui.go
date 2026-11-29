@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -179,7 +180,7 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *agentRenderItem) s
 func (a *app) renderAgentCompactionNotice(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	pv *agentPaneView,
@@ -205,7 +206,7 @@ func (a *app) renderAgentCompactionNotice(
 		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
 		ui.Row(c.Key("compaction-center-" + key)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if running {
-				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
 			}
 			ui.Text(c, label).FontSize(11).TextColor(textColor).FontFeatures("tnum").SingleLine()
 		})

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing.T) {
@@ -129,7 +130,7 @@ func TestInterfaceAutoContinueRestartedSessionsSetting(t *testing.T) {
 	}
 	a.setTestGateway(gw)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
 	a.settings.navigateSubpage("sessions_advanced")
 

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -77,7 +78,7 @@ func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMe
 }
 
 type agentToolMediaArgs struct {
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	serverID    string
@@ -169,12 +170,12 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 					if src != nil {
 						ui.Image(c, src).Fill().Fit(ui.Contain)
 					} else if media.kind != markdownMediaVideo {
-						filePreviewIconForPath(media.path).standardView(c, tones.Secondary)
+						filePreviewIconForPath(media.path).StandardView(c, tones.Secondary)
 					}
 					if media.kind == markdownMediaVideo {
 						ui.Box(c).Absolute().Fill().Center().Children(func() {
 							ui.Box(c).Size(30, 30).Radius(15).Center().Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
-								agentPlayIcon.standardView(c, ui.RGBA(255, 255, 255, 1))
+								agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 1))
 							})
 						})
 					}
@@ -182,7 +183,7 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 			}
 			ui.Row(c).MinHeight(23).Padding(4, 7).Gap(5).FillWidth().AlignItems(ui.Center).Children(func() {
 				if media.kind == markdownMediaAudio {
-					agentAudioWaveIcon.standardView(c, tones.Secondary).Shrink(0)
+					agentAudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 				}
 				ui.Text(c, label).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
 			})

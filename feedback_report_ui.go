@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"io"
 	"kong/internal/redact"
+	"kong/internal/ui/kit"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,7 +34,7 @@ func (a *app) checkPendingCrashOnStartup() {
 	}
 	home, _ := os.UserHomeDir()
 	crashDir := a.diag.crashDir
-	if crashDir == "" && platformDesktop && home != "" {
+	if crashDir == "" && kit.PlatformDesktop && home != "" {
 		crashDir = filepath.Join(home, "Library", "Logs", "DiagnosticReports")
 	}
 	lastKey := a.prefs.Developer.LastReportedCrashKey
@@ -502,7 +503,7 @@ func (a *app) buildFeedbackPayload() feedbackReportPayload {
 	a.diag.mu.Lock()
 	osVer := a.diag.osVersion
 	a.diag.mu.Unlock()
-	if osVer == "" && platformDesktop {
+	if osVer == "" && kit.PlatformDesktop {
 		osVer = probeMacOSVersion()
 	}
 

@@ -2,12 +2,13 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 // codexToolStepIcon picks the semantic step icon and calm tone shown beside the
 // disclosure chevron in the trace rail.
-func agentToolStepIcon(item *agentRenderItem, p uiPalette, tones agentTones, active, running, failed, declined bool) (iconRef, ui.Color) {
-	var ic iconRef
+func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color) {
+	var ic kit.IconRef
 	switch item.Kind {
 	case "command":
 		ic = agentTerminalIcon
@@ -29,7 +30,7 @@ func agentToolStepIcon(item *agentRenderItem, p uiPalette, tones agentTones, act
 	case "mcp_tool":
 		ic = agentMcpIcon
 	case "web_search":
-		ic = globeIcon
+		ic = kit.GlobeIcon
 	case "image_view":
 		ic = agentVisionIcon
 	case "plan":
@@ -42,7 +43,7 @@ func agentToolStepIcon(item *agentRenderItem, p uiPalette, tones agentTones, act
 		if ic2, col2, ok := agentBatch1StepIcon(item, p, tones, active, running, failed, declined); ok {
 			return ic2, col2
 		}
-		ic = fileDocIcon
+		ic = kit.FileDocIcon
 	}
 
 	col := tones.Tertiary

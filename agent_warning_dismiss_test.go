@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentWarningDismissClearsServiceState(t *testing.T) {
@@ -131,7 +132,7 @@ func TestInterfaceHideModelServiceTierWarningsSetting(t *testing.T) {
 	}
 	a.setTestGateway(gw)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
 	a.settings.navigateSubpage("sessions_advanced")
 

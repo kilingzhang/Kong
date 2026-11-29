@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"hash/fnv"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"os"
@@ -445,7 +446,7 @@ func agentLooksLikeMarkdown(raw string) bool {
 }
 
 func (a *app) prepareAgentWebSearchCard(
-	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
+	c *ui.Context, p kit.Palette, tones agentTones, ct agentCardPalette, tx locales.Messages,
 	cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
 	query := firstNonEmpty(item.Query, tx.AgentToolWebSearchDefault())

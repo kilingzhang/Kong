@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 
 type agentStickySectionHeaderArgs struct {
 	t            *ui.Theme
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	ct           agentCardPalette
 	tx           locales.Messages
@@ -56,7 +57,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 			badgeFont := a.scaledCardMonoFont(10)
 			labelFont := a.scaledCardMonoFont(10.5)
 			drawFile := func(hovered bool) {
-				agentToolFileIcon(ent.rawPath).standardView(c, tones.Secondary).Shrink(0)
+				agentToolFileIcon(ent.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, ent.rel).Font(monoFont).FontSize(labelFont).FontWeight(500).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				if ent.matches > 0 {
@@ -72,7 +73,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 						TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				if hovered {
-					externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				}
 			}
 
@@ -135,15 +136,15 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 	navBtn.Children(func() {
 		ui.Text(c, countLabel).Font(monoFont).FontSize(badgeFont).
 			FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-		agentMoreChevDn.standardView(c, tones.Tertiary).Shrink(0)
+		agentMoreChevDn.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	navBtn.OnClick(func() {
 		sv.toggleToolNav(navKey)
 		services.Invalidate()
 	})
 
-	_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
-	phonePopoverOrSheet(c, navBtn, phonePopoverSheetOpts{key: navKey + "-sheet", open: openPtr, title: tx.AgentToolJumpToFile(), sheetBg: popupColor, borderCol: t.Border}, func(panel ui.Element, sheet bool) {
+	_, _, _, _, selectedColor, _, _, popupColor := kit.SettingsSurfacesFor(t)
+	kit.PhonePopoverOrSheet(c, navBtn, kit.PhonePopoverSheetOpts{Key: navKey + "-sheet", Open: openPtr, Title: tx.AgentToolJumpToFile(), SheetBg: popupColor, BorderCol: t.Border}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
 				Background(popupColor).Border(1, t.Border).
@@ -185,7 +186,7 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 						if isCur {
 							optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
 						}
-						applyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
+						kit.ApplyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
 					} else {
 						optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
 					}
@@ -195,7 +196,7 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 						optBtn.Background(selectedColor)
 					}
 					optBtn.Children(func() {
-						agentToolFileIcon(opt.rawPath).standardView(c, tones.Secondary).Shrink(0)
+						agentToolFileIcon(opt.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 						lblSize := labelFont
 						if sheet {
 							lblSize = max(float32(13), labelFont)
@@ -218,7 +219,7 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 						}
 						if isCur {
-							agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+							agentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 					optBtn.OnClick(func() {

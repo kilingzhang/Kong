@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -16,7 +17,7 @@ func TestNotebookHeadlessRender(t *testing.T) {
 	data := parseNotebookPreview(`{"nbformat":4,"cells":[{"cell_type":"markdown","source":"# Notebook heading"},{"cell_type":"code","source":"print(42)","outputs":[{"output_type":"stream","text":"42"}]}]}`)
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		a.renderNotebookPreviewView(c, notebookPreviewViewArgs{
-			t: c.Theme(), p: uiColors(c.Theme().Dark), tx: tx,
+			t: c.Theme(), p: kit.Colors(c.Theme().Dark), tx: tx,
 			blockID: "notebook-test", serverID: localServerID, path: "/tmp/book.ipynb", data: data, state: state,
 		})
 	}, 800, 700)

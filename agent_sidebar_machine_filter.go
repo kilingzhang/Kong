@@ -4,12 +4,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-var sidebarMachineIcon = iconRef{
-	symbol: "desktopcomputer",
-	svg: ui.MustParseSVG([]byte(
+var sidebarMachineIcon = kit.IconRef{
+	Symbol: "desktopcomputer",
+	SVG: ui.MustParseSVG([]byte(
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">` +
 			`<rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-3 0h6"/>` +
 			`</svg>`,
@@ -31,14 +32,14 @@ func (a *app) sidebarMachineScopeSummary(tx locales.Messages) (string, bool) {
 	return tx.SidebarFilterMachineCount(count), true
 }
 
-func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
+func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, m kit.UIMetrics, tx locales.Messages) {
 	surf := a.agentSurfaces(t, p)
 	value, filtered := a.sidebarMachineScopeSummary(tx)
 	tone := tones.Secondary
 	if filtered {
 		tone = p.Accent
 	}
-	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(workspaceControlSize(c, 30)).
+	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 		Label(tx.SidebarMachineScope(value))
 	switch {
@@ -50,7 +51,7 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 		btn.Background(p.Text.Alpha(0.045))
 	}
 	btn.Children(func() {
-		sidebarMachineIcon.standardView(c, tone).Shrink(0)
+		sidebarMachineIcon.StandardView(c, tone).Shrink(0)
 		ui.Text(c, tx.SidebarMachine()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
 		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
@@ -59,7 +60,7 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 	btn.OnClick(func() { a.agent.sidebarSearch.machineFilterPicking = true })
 }
 
-func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
+func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, m kit.UIMetrics, tx locales.Messages) {
 	surf := a.agentSurfaces(t, p)
 	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
 	summary, filtered := a.sidebarMachineScopeSummary(tx)
@@ -67,7 +68,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 		a.agent.sidebarSearch.machineFilterPicking = false
 		a.agent.sidebarSearch.projectFilterPendingFocus = true
 	}
-	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(workspaceControlSize(c, 30)).
+	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
 		Label(tx.NavBack()).AutoFocus()
 	if back.Pressed() {
@@ -76,7 +77,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 		back.Background(surf.RowHover)
 	}
 	back.Children(func() {
-		navBackIcon.standardView(c, tones.Secondary).Shrink(0)
+		navBackIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
 		if filtered {
 			ui.Text(c, summary).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Accent).
@@ -94,7 +95,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 				if !isAll {
 					selected = a.agent.sidebarSearch.machineFilterIDs[id]
 				}
-				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(workspaceControlSize(c, 30)).
+				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 					Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).AccessSelected(selected)
 				switch {
 				case btn.Pressed():
@@ -107,7 +108,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 					btn.Background(surf.RowHover)
 				}
 				btn.Children(func() {
-					sidebarMachineIcon.standardView(c, tones.Secondary).Shrink(0)
+					sidebarMachineIcon.StandardView(c, tones.Secondary).Shrink(0)
 					lbl := ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if selected {
@@ -119,7 +120,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 						if isAll {
 							if selected {
-								agentCheckIcon.standardView(c, p.Accent)
+								agentCheckIcon.StandardView(c, p.Accent)
 							}
 						} else {
 							renderFilterMultiSelectBox(c, p, tones, selected)

@@ -25,6 +25,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
@@ -228,8 +229,8 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff) // Animation Style: Off
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff) // Animation Style: Off
 	a.server.connected = true
 	now := time.Now().UnixMilli()
 	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
@@ -386,8 +387,8 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	now := time.Now().UnixMilli()
 	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
@@ -796,8 +797,8 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.probeLoaded = true
 	a.subsystems.remoteHostsUI.sshCaps = sshconfig.ClientCapabilities{
@@ -974,8 +975,8 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	cases := []struct {
 		name      string
@@ -1133,8 +1134,8 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	defer a.shutdownTerminals()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.client = localClient
 	a.server.connected = true
 	a.server.status = localBoot.ServerStatus
@@ -1296,8 +1297,8 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{
 		Running: true,
@@ -1365,8 +1366,8 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.winLifecycle.runtimeReady = true
 	a.server.connected = false
 	a.server.connLife.stopRequested = true

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -148,18 +149,18 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) agentCompose
 	}
 }
 
-func agentComposerFileIcon(path string) iconRef {
+func agentComposerFileIcon(path string) kit.IconRef {
 	if agentIsAudioPath(path) {
 		return agentAudioWaveIcon
 	}
 	if agentIsImagePath(path) {
-		return fileImageIcon
+		return kit.FileImageIcon
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".go", ".ts", ".tsx", ".js", ".jsx", ".rs", ".py", ".rb", ".swift", ".c", ".cc", ".cpp", ".h", ".java", ".kt", ".json", ".yaml", ".yml", ".toml", ".sh", ".zsh", ".sql", ".css", ".html":
-		return fileCodeIcon
+		return kit.FileCodeIcon
 	default:
-		return fileDocIcon
+		return kit.FileDocIcon
 	}
 }
 
@@ -440,7 +441,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 
 type agentUnifiedComposerArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -459,7 +460,7 @@ type agentUnifiedComposerArgs struct {
 
 type agentBottomContextStripArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -475,7 +476,7 @@ type agentBottomContextStripArgs struct {
 
 type agentComposerTriggerPopupArgs struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	blk         *UIBlock
@@ -510,7 +511,7 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 			Shadow(0, 6, 22, 0, ui.RGBA(0, 0, 0, 0.22)).
 			Margin(0, 0, 6, 0).AttachEdgeMargin(8).
 			AttachTo(card, ui.AnchorTopStart, ui.AnchorBottomStart)
-		applyHD2DCrystalRim(panel, t.Dark, c.Preferences().HighContrast, p, 12, 0.24)
+		kit.ApplyHD2DCrystalRim(panel, t.Dark, c.Preferences().HighContrast, p, 12, 0.24)
 
 		header := tx.AgentMentionHeader()
 		emptyMsg := tx.AgentMentionEmpty()
@@ -526,15 +527,15 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 		ui.Row(c.Key("composer-trigger-hdr-"+blk.ID)).FillWidth().Padding(3, 12, 4, 12).
 			AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
-			if usesTouchControls(c) {
+			if kit.UsesTouchControls(c) {
 				closeBtn := ui.ButtonBase(c.Key("composer-trigger-close-"+blk.ID)).
 					Size(38, 38).Radius(8).Center().Shrink(0).
 					KeepFocus().Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 				if closeBtn.Pressed() {
 					closeBtn.Background(p.Pressed)
 				}
-				applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
-				closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+				kit.ApplyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+				closeBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 				closeBtn.OnClick(func() {
 					a.touchHapticLight(c)
 					local.dismiss(trig)
@@ -548,14 +549,14 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 		if len(items) == 0 {
 			if trig.kind == "@" && pv.triggerUI.fileSearchLoading {
 				ui.Row(c.Key("composer-trigger-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
 					ui.Text(c, tx.AgentMentionHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				})
 				return
 			}
 			if trig.kind == "$" && proj.ID != "" && a.agentIsSkillsLoading(proj.ID, a.effectivePaneEngine(blk, pv)) {
 				ui.Row(c.Key("composer-trigger-skill-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-					renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
 					ui.Text(c, tx.AgentSkillHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				})
 				return
@@ -596,15 +597,15 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 						row.Background(p.Pressed)
 					} else if selected {
 						row.Background(surf.RowSelected)
-						primary, _, tertiary := pixelAccents(t.Dark, p)
+						primary, _, tertiary := kit.PixelAccents(t.Dark, p)
 						row.Draw(func(pt *ui.Painter, r ui.Rect) {
-							drawHD2DGlow(pt, r.X+4, r.Y+r.H*0.5, 16, tertiary.Mix(primary, 0.4), mapBoolFloat(t.Dark, 0.24, 0.14))
+							kit.DrawHD2DGlow(pt, r.X+4, r.Y+r.H*0.5, 16, tertiary.Mix(primary, 0.4), mapBoolFloat(t.Dark, 0.24, 0.14))
 							pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 6, W: 2, H: max(4, r.H-12)}, primary, 0)
 						})
-					} else if touchHover(c, row) {
+					} else if kit.TouchHover(c, row) {
 						row.Background(surf.RowHover)
 					}
-					applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 					if selected {
 						shownKey := trig.kind + ":" + strconv.Itoa(i) + ":" + it.key
 						if pv.triggerUI.composerTriggerShown != shownKey {
@@ -619,7 +620,7 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 							if selected {
 								iconCol = p.Accent
 							}
-							agentComposerFileIcon(it.fileHit.Path).standardView(c, iconCol).Shrink(0)
+							agentComposerFileIcon(it.fileHit.Path).StandardView(c, iconCol).Shrink(0)
 							renderAgentHighlightedFilePath(c, p, tones, it.title, it.indices)
 						case "$":
 							ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).

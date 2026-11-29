@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) renderRightPanelBlock(c *ui.Context, blk *UIBlock, opts rightPanelBlockOpts) {
@@ -64,7 +65,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, blk *UIBlock, opts rightPanel
 
 	headerActionTone := p.Muted
 	if a.material == 0 && a.prefs.Interface.GlassPanes {
-		headerActionTone = p.Text.Alpha(chromeFaintAlpha)
+		headerActionTone = p.Text.Alpha(kit.ChromeFaintAlpha)
 	}
 	hdrHeight := a.touchControlSize(c, m.PaneHeaderHeight)
 	showBackBtn, backPrimaryID := a.resolveRightPanelPhoneBack(win, blk.ID)

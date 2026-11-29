@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -195,16 +196,16 @@ func (a *app) supportedRuntimeModesForServer(serverID, engine string) []string {
 	return nil
 }
 
-func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []selectOption {
+func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption {
 	norm := agentproto.NormalizeEngine(engine)
 	models := a.modelsForEngine(serverID, norm)
-	opts := []selectOption{{Value: "", Label: tx.AgentModelDefault()}}
+	opts := []kit.SelectOption{{Value: "", Label: tx.AgentModelDefault()}}
 	for _, m := range models {
 		name := strings.TrimSpace(m.DisplayName)
 		if name == "" {
 			name = m.Model
 		}
-		opts = append(opts, selectOption{Value: m.Model, Label: name})
+		opts = append(opts, kit.SelectOption{Value: m.Model, Label: name})
 	}
 	return opts
 }
@@ -235,7 +236,7 @@ func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) stri
 	return ""
 }
 
-func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []selectOption {
+func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption {
 	norm := agentproto.NormalizeEngine(engine)
 	m, ok := a.modelOptionForEngine(serverID, norm, modelID)
 	var efforts []string
@@ -256,7 +257,7 @@ func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine
 		customLabels = m.EffortLabels
 	}
 	seen := make(map[string]bool, len(efforts))
-	out := make([]selectOption, 0, len(efforts))
+	out := make([]kit.SelectOption, 0, len(efforts))
 	for _, raw := range efforts {
 		e := strings.TrimSpace(raw)
 		if e == "" || seen[e] {
@@ -269,7 +270,7 @@ func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine
 				lbl = cl
 			}
 		}
-		out = append(out, selectOption{Value: e, Label: lbl})
+		out = append(out, kit.SelectOption{Value: e, Label: lbl})
 	}
 	return out
 }
@@ -500,14 +501,14 @@ const (
 type composerAgentSpec struct {
 	ID        string
 	Label     string
-	Icon      iconRef
+	Icon      kit.IconRef
 	Installed bool
 }
 
 type composerModelRowItem struct {
 	Engine          string
 	AgentLabel      string
-	AgentIcon       iconRef
+	AgentIcon       kit.IconRef
 	Value           string
 	Label           string
 	Subtitle        string
@@ -517,24 +518,24 @@ type composerModelRowItem struct {
 	IsOrchestration bool
 }
 
-func engineBrandIcon(engine string) iconRef {
+func engineBrandIcon(engine string) kit.IconRef {
 	switch normalizeFavoriteAgentID(engine) {
 	case agentproto.EngineAntigravity:
-		return antigravityBrandIcon
+		return kit.AntigravityBrandIcon
 	case "claudecode", "claude":
-		return claudeCodeBrandIcon
+		return kit.ClaudeCodeBrandIcon
 	case "pi":
-		return piBrandIcon
+		return kit.PiBrandIcon
 	case "opencode":
-		return openCodeBrandIcon
+		return kit.OpenCodeBrandIcon
 	case "cursor":
-		return cursorBrandIcon
+		return kit.CursorBrandIcon
 	case "grok":
-		return grokBrandIcon
+		return kit.GrokBrandIcon
 	case "kimi":
-		return kimiBrandIcon
+		return kit.KimiBrandIcon
 	default:
-		return codexBrandIcon
+		return kit.CodexBrandIcon
 	}
 }
 
@@ -698,7 +699,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		out = append(out, composerAgentSpec{
 			ID:        agentproto.EngineCodex,
 			Label:     tx.ComposerEngineCodex(),
-			Icon:      codexBrandIcon,
+			Icon:      kit.CodexBrandIcon,
 			Installed: codexInstalled,
 		})
 	}
@@ -706,7 +707,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		out = append(out, composerAgentSpec{
 			ID:        agentproto.EngineClaude,
 			Label:     tx.ComposerEngineClaude(),
-			Icon:      claudeCodeBrandIcon,
+			Icon:      kit.ClaudeCodeBrandIcon,
 			Installed: true,
 		})
 	}
@@ -714,7 +715,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		out = append(out, composerAgentSpec{
 			ID:        agentproto.EngineAntigravity,
 			Label:     tx.ComposerEngineAntigravity(),
-			Icon:      antigravityBrandIcon,
+			Icon:      kit.AntigravityBrandIcon,
 			Installed: true,
 		})
 	}
@@ -746,7 +747,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		out = append(out, composerAgentSpec{
 			ID:        agentproto.EngineCodex,
 			Label:     tx.ComposerEngineCodex(),
-			Icon:      codexBrandIcon,
+			Icon:      kit.CodexBrandIcon,
 			Installed: false,
 		})
 	}

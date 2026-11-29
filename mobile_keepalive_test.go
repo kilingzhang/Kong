@@ -23,6 +23,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type fakeMobileKeepAliveService struct {
@@ -679,7 +680,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
-		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).Fill().Padding(16).Children(func() {
 			a.mobileDeviceStatusSection(c, p, card)
 			a.mobileNetworkAdvancedSubpage(c, p, card)

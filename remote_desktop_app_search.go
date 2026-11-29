@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"image/png"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"sort"
 	"strings"
@@ -589,7 +590,7 @@ func rdWindowCountSummary(tx locales.Messages, count int) string {
 
 // renderRDAppLibrary renders the Snug-aligned App Library home screen on mobile,
 // styled strictly with Kong's active theme palette (DESIGN.md §2.3 & §4).
-func (a *app) renderRDAppLibrary(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
+func (a *app) renderRDAppLibrary(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
 	st := a.remoteDesktopState()
 	// Ensure apps + icons are fetched automatically once the control client connects
 	// and keep the 1.5s live refresh loop active while the App Library is shown.
@@ -638,7 +639,7 @@ func (a *app) renderRDAppLibrary(c *ui.Context, p uiPalette, ch rdChromePalette,
 						}
 					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-						renderPixelOrbitSpinner(c, 16, c.Theme().Dark, p, a.agentMotionDisabled(c))
+						kit.RenderPixelOrbitSpinner(c, 16, c.Theme().Dark, p, a.agentMotionDisabled(c))
 						ui.Text(c, statusText).FontSize(12.5).TextColor(sp.secondary).SingleLine()
 					})
 				})
@@ -650,7 +651,7 @@ func (a *app) renderRDAppLibrary(c *ui.Context, p uiPalette, ch rdChromePalette,
 func (a *app) renderSnugSearchField(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState) {
 	ui.Row(c.Key("rd-snug-search-wrap")).FillWidth().Height(36).Padding(0, 10).Gap(7).Radius(10).
 		Background(sp.fieldBg).Border(0.5, sp.sep).AlignItems(ui.Center).Children(func() {
-		searchIcon.standardView(c, sp.secondary).Shrink(0)
+		kit.SearchIcon.StandardView(c, sp.secondary).Shrink(0)
 		ui.TextInputBase(c.Key("rd-app-search"), &st.appLib.appSearch).
 			Grow(1).FillHeight().FontSize(13.5).TextColor(sp.label).
 			Placeholder(tx.RemoteDesktopAppSearchPlaceholder()).
@@ -662,7 +663,7 @@ func (a *app) renderSnugSearchField(c *ui.Context, sp rdAppModePalette, tx local
 		if st.appLib.appSearch != "" {
 			clr := ui.ButtonBase(c.Key("rd-app-search-clear")).Size(20, 20).Radius(10).Center().
 				Background(sp.pillBg).Label(tx.RemoteDesktopAppConfirmCancel())
-			clr.Children(func() { closeIcon.standardView(c, sp.secondary) })
+			clr.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
 			clr.OnClick(func() {
 				st.appLib.appSearch = ""
 				a.invalidateAllWindows()
@@ -693,7 +694,7 @@ func (a *app) renderSnugTabPicker(c *ui.Context, sp rdAppModePalette, tx locales
 				ui.Text(c, lbl).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
 			})
 			tb.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.appLib.appTab = id
 				st.appLib.appConfirmKind = ""
 				st.appLib.appConfirmKey = ""
@@ -717,12 +718,12 @@ func (a *app) renderSnugBackCapsule(c *ui.Context, sp rdAppModePalette, st *remo
 		Background(sp.tintBg).Border(0.5, sp.tintBorder).AlignItems(ui.Center).Label(name).Shrink(1).MinWidth(0)
 	backBtn.Children(func() {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			backIcon.standardView(c, sp.tintOnBg).Shrink(0)
+			kit.BackIcon.StandardView(c, sp.tintOnBg).Shrink(0)
 			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(sp.tintOnBg).SingleLine().MaxWidth(140).Ellipsis("…")
 		})
 	})
 	backBtn.OnClick(func() {
-		playTouchHapticLight(c)
+		kit.PlayTouchHapticLight(c)
 		a.remoteDesktopReturnToPlaced()
 	})
 }
@@ -745,7 +746,7 @@ func (a *app) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, tx loca
 			if st.appStage.appNoticeKind != "quit_stalled" {
 				dis := ui.ButtonBase(c.Key("rd-snug-notice-dismiss")).Size(24, 24).Radius(12).Center().
 					Background(sp.pillBg).Label(tx.RemoteDesktopClose()).Shrink(0)
-				dis.Children(func() { closeIcon.standardView(c, sp.secondary) })
+				dis.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
 				dis.OnClick(func() {
 					remoteDesktopClearAppNotice(st)
 					a.invalidateAllWindows()
@@ -771,7 +772,7 @@ func (a *app) renderSnugNoticeBanner(c *ui.Context, sp rdAppModePalette, tx loca
 					ui.Text(c, tx.RemoteDesktopAppForceQuit()).FontSize(12).FontWeight(600).TextColor(sp.tintOnSolid).SingleLine()
 				})
 				fqBtn.OnClick(func() {
-					playTouchHapticLight(c)
+					kit.PlayTouchHapticLight(c)
 					a.remoteDesktopRunWindowAction(pid, 0, "force_quit")
 				})
 			})
@@ -803,30 +804,30 @@ func (a *app) renderSnugPortraitLibrary(c *ui.Context, args rdSnugLibraryArgs) {
 				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(12).FontWeight(600).TextColor(sp.label).SingleLine()
 			})
 			deskBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				a.remoteDesktopSetViewMode(rdViewModeDesktop)
 			})
 
 			refBtn := ui.ButtonBase(c.Key("rd-app-refresh")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppRefresh()).Disabled(st.appLib.appsLoading).Shrink(0)
-			refBtn.Children(func() { refreshIcon.standardView(c, sp.secondary) })
+			refBtn.Children(func() { kit.RefreshIcon.StandardView(c, sp.secondary) })
 			refBtn.OnClick(func() {
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.remoteDesktopRefreshAppLibrary()
 			})
 
 			moreBtn := ui.ButtonBase(c.Key("rd-app-mobile-more")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls()).Shrink(0)
-			moreBtn.Children(func() { rdMoreIcon.standardView(c, sp.secondary) })
+			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
-				playTouchHapticSelection(c)
+				kit.PlayTouchHapticSelection(c)
 				st.menusA.mobileSheetOpen = true
 				a.invalidateAllWindows()
 			})
 
 			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose()).Shrink(0)
-			closeBtn.Children(func() { closeIcon.standardView(c, sp.secondary) })
+			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
 			closeBtn.OnClick(func() { a.closeRemoteDesktop(true) })
 		})
 

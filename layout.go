@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 	"slices"
 )
 
@@ -288,7 +289,7 @@ func (wl *workspaceLayout) addFloatingLayerFrom(kind string, src *UIBlock) strin
 	layer := &WindowLayer{
 		ID:     wl.allocID("float"),
 		Kind:   layerKindFloating,
-		Bounds: [4]float32{0.30 - offset, goldenFourth + offset, goldenInv, goldenInv},
+		Bounds: [4]float32{0.30 - offset, kit.GoldenFourth + offset, kit.GoldenInv, kit.GoldenInv},
 		Layout: &SplitNode{
 			ID:      wl.allocID("leaf"),
 			BlockID: blk.ID,
@@ -758,9 +759,9 @@ func (wl *workspaceLayout) applyGoldenRatioActive() bool {
 			continue
 		}
 		inFirst := splitNodeContainsBlock(parent.First, win.FocusedBlockID)
-		wantMajor := goldenSplitPct
+		wantMajor := kit.GoldenSplitPct
 		if !inFirst {
-			wantMajor = 100 - goldenSplitPct
+			wantMajor = 100 - kit.GoldenSplitPct
 		}
 		wantMinor := 100 - wantMajor
 		switch {

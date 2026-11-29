@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 const (
@@ -472,7 +473,7 @@ func (a *app) syncAgentSkillPreviewPointer(c *ui.Context, in, inputBody ui.Eleme
 		st.hideAt = time.Time{}
 	})
 
-	if !st.open && !isPhoneWorkspace(c) {
+	if !st.open && !kit.IsPhoneWorkspace(c) {
 		local.skillCardHovered = false
 		return
 	}
@@ -486,16 +487,16 @@ func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args age
 	surf := a.agentSurfaces(t, p)
 	bg := surf.PopoverBg
 	bg.A = 255
-	if isPhoneWorkspace(c) {
+	if kit.IsPhoneWorkspace(c) {
 		local.skillCardHovered = false
 		sheetOpen := st.open
-		phonePopoverOrSheet(c, in, phonePopoverSheetOpts{key: "composer-skill-sheet-" + blk.ID, open: &sheetOpen, title: "$" + st.name, sheetBg: bg, borderCol: surf.PopoverBorder, onOpenSheet: func() { a.blurFocusedInputs(c) }}, func(_ ui.Element, _ bool) {
+		kit.PhonePopoverOrSheet(c, in, kit.PhonePopoverSheetOpts{Key: "composer-skill-sheet-" + blk.ID, Open: &sheetOpen, Title: "$" + st.name, SheetBg: bg, BorderCol: surf.PopoverBorder, OnOpenSheet: func() { a.blurFocusedInputs(c) }}, func(_ ui.Element, _ bool) {
 			ui.Column(c).FillWidth().Padding(4, 2, 10, 2).Gap(10).Children(func() {
 				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 						Background(p.Accent.Alpha(0.13)).Border(0.5, p.Accent.Alpha(0.28)).
 						Children(func() {
-							skillIcon.standardView(c, p.Accent)
+							kit.SkillIcon.StandardView(c, p.Accent)
 						})
 					ui.Text(c, "$"+st.name).FontSize(15).FontWeight(600).TextColor(p.Accent).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -512,7 +513,7 @@ func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args age
 					if view.Pressed() {
 						view.Background(p.Pressed)
 					}
-					applyTouchPressScale(c, view, 0.98, a.agentMotionDisabled(c))
+					kit.ApplyTouchPressScale(c, view, 0.98, a.agentMotionDisabled(c))
 					view.Children(func() {
 						ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(14).FontWeight(500).
 							TextColor(p.Text).SingleLine()
@@ -548,14 +549,14 @@ func (a *app) renderAgentSkillPreviewCard(c *ui.Context, in ui.Element, args age
 			AttachTo(marker, ui.AnchorTopStart, ui.AnchorBottomStart).
 			Margin(0, 0, 8, 0).AttachEdgeMargin(10)
 		local.skillCardHovered = panel.Hovered()
-		applyHD2DCrystalRim(panel, t.Dark, c.Preferences().HighContrast, p, 12, 0.22)
+		kit.ApplyHD2DCrystalRim(panel, t.Dark, c.Preferences().HighContrast, p, 12, 0.22)
 
 		panel.Children(func() {
 			ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(26, 26).Radius(8).Center().Shrink(0).
 					Background(p.Accent.Alpha(0.13)).Border(0.5, p.Accent.Alpha(0.28)).
 					Children(func() {
-						skillIcon.standardView(c, p.Accent)
+						kit.SkillIcon.StandardView(c, p.Accent)
 					})
 				ui.Text(c, "$"+st.name).FontSize(13).FontWeight(600).TextColor(p.Accent).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

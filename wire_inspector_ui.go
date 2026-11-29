@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"sort"
 	"strings"
 	"time"
@@ -604,7 +605,7 @@ func formatWireUnitUSD(per1M float64) string {
 	return fmt.Sprintf("$%.2f", per1M)
 }
 
-func wireInspectorKindStyle(kind string, p uiPalette) (label string, tone ui.Color) {
+func wireInspectorKindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
 	switch kind {
 	case "developer":
 		return "DEV", p.Accent
@@ -627,7 +628,7 @@ func wireInspectorKindStyle(kind string, p uiPalette) (label string, tone ui.Col
 	}
 }
 
-func wireInspectorCacheColor(rate float64, p uiPalette) ui.Color {
+func wireInspectorCacheColor(rate float64, p kit.Palette) ui.Color {
 	switch {
 	case rate >= 0.80:
 		return p.Success
@@ -638,7 +639,7 @@ func wireInspectorCacheColor(rate float64, p uiPalette) ui.Color {
 	}
 }
 
-func wireInspectorDeltaColor(delta int64, p uiPalette) ui.Color {
+func wireInspectorDeltaColor(delta int64, p kit.Palette) ui.Color {
 	switch {
 	case delta < 0:
 		return p.Success

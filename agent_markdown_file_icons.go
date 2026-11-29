@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/kit"
 )
 
 var (
@@ -40,7 +41,7 @@ type agentFileBadgeSpec struct {
 	color ui.Color
 }
 
-func agentFileLinkBadgeSpec(path string, dark bool, p uiPalette) agentFileBadgeSpec {
+func agentFileLinkBadgeSpec(path string, dark bool, p kit.Palette) agentFileBadgeSpec {
 	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
 	pick := func(lightHex, darkHex string) ui.Color {
 		if dark {
@@ -80,7 +81,7 @@ func agentFileLinkBadgeSpec(path string, dark bool, p uiPalette) agentFileBadgeS
 	}
 }
 
-func agentMarkdownFileLinkColor(dest, projectRoot string, dark bool, p uiPalette) (ui.Color, bool) {
+func agentMarkdownFileLinkColor(dest, projectRoot string, dark bool, p kit.Palette) (ui.Color, bool) {
 	if strings.TrimSpace(dest) == "" {
 		return ui.Color{}, false
 	}
@@ -93,7 +94,7 @@ func agentMarkdownFileLinkColor(dest, projectRoot string, dark bool, p uiPalette
 	return p.Text.Alpha(0.88), true
 }
 
-func agentMarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool, p uiPalette) (markdown.InlineObject, bool) {
+func agentMarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool, p kit.Palette) (markdown.InlineObject, bool) {
 	if strings.TrimSpace(dest) == "" || size <= 0 {
 		return markdown.InlineObject{}, false
 	}

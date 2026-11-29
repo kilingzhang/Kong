@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 func normalizeAllPreferences(p *Preferences) {
@@ -702,7 +703,7 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	a.density = a.prefs.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = a.prefs.Interface.Motion
-	a.metalPerf.motionSeg = motionToSegmentIndex(motionMode(a.motion))
+	a.metalPerf.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 	a.invalidateThemeCache()
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {

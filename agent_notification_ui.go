@@ -7,6 +7,7 @@ import (
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func firstPositiveInt64(vals ...int64) int64 {
@@ -24,7 +25,7 @@ func firstPositiveInt64(vals ...int64) int64 {
 func (a *app) renderAgentNotificationRow(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	blockID string,
@@ -62,7 +63,7 @@ func (a *app) renderAgentNotificationRow(
 func (a *app) renderAgentSubagentNotificationRow(
 	c *ui.Context,
 	t *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	tones agentTones,
 	tx locales.Messages,
 	blockID string,

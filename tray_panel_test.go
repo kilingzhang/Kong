@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
@@ -52,7 +53,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 		t.Fatalf("expected screensaver shortcut badge ⌃⌘S in tray panel: %v", tt.Texts())
 	}
 
-	sel := uiColors(false).Selection
+	sel := kit.Colors(false).Selection
 
 	// 1. Hovering Kong Server opens cascading submenu; hovering passive version text does NOT paint a full-row selection and closes submenu.
 	tt.Move(40, 28)
@@ -151,7 +152,7 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 		t.Run(tc.lang, func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = tc.lang
-			a.motion = int(motionOff)
+			a.motion = int(kit.MotionOff)
 
 			// 1. Submenu contains ONLY server-scoped items, never Open Kong, with clean ellipsis & zero question marks.
 			a.server.connected = true
@@ -238,7 +239,7 @@ func TestTrayPanelLocalEndpointUsesHomeAbbreviation(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{Running: true, SocketPath: sock}
 
@@ -278,13 +279,13 @@ func TestTrayPanelStatusReflectsBusyAndConnection(t *testing.T) {
 func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tt := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	tt.Key(0, ui.KeyDown) // 1 Copy Version Info
 	tt.Key(0, ui.KeyDown) // 2 Open Kong
 	tt.Advance(200 * time.Millisecond)
 
-	selection := uiColors(false).Selection
+	selection := kit.Colors(false).Selection
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
 	saverRow, _ := tt.AccessByRole(ui.RoleButton, "ScreenSaver")
 
@@ -424,7 +425,7 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	// 1. Animation Style: Off settles immediately in 1 frame with zero pending frames even while connecting.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connecting = true
 	tt := ui.NewTester(a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	if tt.FramePending() {
@@ -436,7 +437,7 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatal("motionOff left animation frames pending after KeyDown")
 	}
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
-	sel := uiColors(false).Selection
+	sel := kit.Colors(false).Selection
 	pixel := tt.Image().RGBAAt(12, int(openRow.Bounds.Y+openRow.Bounds.H/2))
 	if pixel.R != sel.R || pixel.G != sel.G || pixel.B != sel.B {
 		t.Fatalf("motionOff did not jump selection immediately to Open Kong: %+v", pixel)
@@ -445,7 +446,7 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	// 2. ReduceMotion skips gliding interpolation and lateral submenu slide-in while keeping pure opacity fade.
 	b := newApp()
 	b.prefs.Interface.Language = "en"
-	b.motion = int(motionNatural)
+	b.motion = int(kit.MotionNatural)
 	b.server.connected = true
 	b.server.status = kongproto.ServerStatus{
 		Running:    true,

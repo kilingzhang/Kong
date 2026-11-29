@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentPreviewAnimatedGIF(t *testing.T) {
@@ -87,7 +88,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	pngBytes := makeM2TestPNG(640, 420, color.RGBA{R: 96, G: 168, B: 232, A: 255})
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
@@ -193,7 +194,7 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "diagram.png")
@@ -247,7 +248,7 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	a.setLanguage("zh-Hans")
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	const name = "cleaned-up-screenshot.png"
 	restored := filepath.Join(t.TempDir(), "restored.png")
 	if err := os.WriteFile(restored, makeM2TestPNG(960, 540, color.RGBA{R: 67, G: 125, B: 212, A: 255}), 0o600); err != nil {
@@ -286,7 +287,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	pngBytes := makeM2TestPNG(320, 200, color.RGBA{R: 210, G: 140, B: 70, A: 255})
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
@@ -382,7 +383,7 @@ func TestAgentFilePreviewImageCentered(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	tt.SetDark(false)
 	tt.SetSize(1120, 700)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "wide-shot.png")

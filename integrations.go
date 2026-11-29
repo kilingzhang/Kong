@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 type integrationPreferences struct {
@@ -100,14 +101,14 @@ func (p *integrationPreferences) normalize() {
 	p.KimiBinaryPath = strings.TrimSpace(p.KimiBinaryPath)
 }
 
-func (a *app) agentsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 	if !a.isDesktopPlatform() && previewSID == localServerID && !a.hasControlBackendFor(localServerID) {
 		settingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(13).TextColor(p.Muted)
-				settingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
+				kit.SettingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
 					OnClick(func() {
 						a.settings.navigate(settingsCategoryIndex("devices"))
 						a.invalidateAllWindows()
@@ -149,7 +150,7 @@ func (a *app) agentsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) sessionsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	switch a.settings.subpage {
 	case "archive":
@@ -201,7 +202,7 @@ func (a *app) sessionsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) toolsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	prefs := &a.prefs
@@ -266,7 +267,7 @@ func (a *app) toolsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
+func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
 	prefs := &a.prefs
@@ -287,7 +288,7 @@ func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card u
 			&f.HideModelServiceTierWarnings)
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &a.prefs.Developer.PromptSuggestions).
+			kit.SettingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &a.prefs.Developer.PromptSuggestions).
 				Label(tx.ExperimentalPromptSuggestionsTitle()).
 				OnChange(func() {
 					a.preferencesChanged()
@@ -296,7 +297,7 @@ func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card u
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefs.Developer.MinimalStream).
+			kit.SettingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefs.Developer.MinimalStream).
 				Label(tx.ExperimentalMinimalStreamTitle()).
 				OnChange(onChange)
 		})

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -11,9 +12,9 @@ import (
 
 type modelEffortFrameCtx struct {
 	t                 *ui.Theme
-	p                 uiPalette
+	p                 kit.Palette
 	tones             agentTones
-	surf              agentSurfaceSpec
+	surf              kit.AgentSurfaceSpec
 	tx                locales.Messages
 	props             modelEffortPickerProps
 	st                modelEffortPickerState
@@ -248,7 +249,7 @@ func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCt
 		ui.ButtonBase(c.Key("fast-mode-btn-"+fc.keyID)).
 			Size(btnSize, btnSize).Radius(7).Center().Shrink(0).Opacity(0.38).Disabled(true).
 			Label(tx.AgentFastMode()).Tooltip(tip).AccessSelected(false).
-			Children(func() { agentBoltOutlineIcon.standardView(c, tones.Tertiary) })
+			Children(func() { agentBoltOutlineIcon.StandardView(c, tones.Tertiary) })
 	} else {
 		fastBtn := ui.ButtonBase(c.Key("fast-mode-btn-"+fc.keyID)).
 			Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
@@ -261,11 +262,11 @@ func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCt
 			fastBtn.Background(p.AccentContainer)
 			fastCol = p.Accent
 			boltIcon = agentBoltIcon
-		} else if touchHover(c, fastBtn) {
+		} else if kit.TouchHover(c, fastBtn) {
 			fastBtn.Background(surf.RowHover)
 			fastCol = tones.Secondary
 		}
-		fastBtn.Children(func() { boltIcon.standardView(c, fastCol) })
+		fastBtn.Children(func() { boltIcon.StandardView(c, fastCol) })
 		fastBtn.OnClick(func() {
 			a.touchHapticSelection(c)
 			if fc.props.onToggleFast != nil {
@@ -288,11 +289,11 @@ func (a *app) renderModelEffortResetControl(c *ui.Context, fc *modelEffortFrameC
 	} else if resetBtn.Pressed() {
 		resetBtn.Background(p.Pressed)
 		resetCol = p.Text
-	} else if touchHover(c, resetBtn) {
+	} else if kit.TouchHover(c, resetBtn) {
 		resetBtn.Background(surf.RowHover)
 		resetCol = tones.Secondary
 	}
-	resetBtn.Children(func() { agentResetIcon.standardView(c, resetCol) })
+	resetBtn.Children(func() { agentResetIcon.StandardView(c, resetCol) })
 	resetBtn.OnClick(func() {
 		a.touchHapticSelection(c)
 		if fc.props.onReset != nil {
@@ -381,13 +382,13 @@ func (a *app) renderModelEffortDrillControl(c *ui.Context, fc *modelEffortFrameC
 	keyID, popSID, effEngine := fc.keyID, fc.popSID, fc.effEngine
 	if !allowDrill {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-			engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+			engineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
 			ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		return
 	}
 	drillH, drillPadX, drillRadius := float32(22), float32(7), float32(6)
-	if fc.sheet || usesTouchControls(c) {
+	if fc.sheet || kit.UsesTouchControls(c) {
 		drillH, drillPadX, drillRadius = 32, 10, 8
 	}
 	modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
@@ -403,9 +404,9 @@ func (a *app) renderModelEffortDrillControl(c *ui.Context, fc *modelEffortFrameC
 		modelDrillBtn.Background(surf.RowHover)
 	}
 	modelDrillBtn.Children(func() {
-		engineBrandIcon(effEngine).drawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+		engineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
 		ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
+		agentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	modelDrillBtn.OnClick(func() {
 		*st.listOpen = true
@@ -429,7 +430,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	keyID, popSID, effEngine, effModel := fc.keyID, fc.popSID, fc.effEngine, fc.effModel
 	blkShim := &UIBlock{ID: keyID}
 
-	var effortOpts []selectOption
+	var effortOpts []kit.SelectOption
 	if props.effortOptionsFn != nil {
 		effortOpts = props.effortOptionsFn(effEngine, effModel)
 	} else {
@@ -528,7 +529,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 				if doneBtn.Pressed() {
 					doneBtn.Background(p.Pressed)
 				}
-				applyTouchPressScale(c, doneBtn, 0.95, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, doneBtn, 0.95, fc.disableMotion)
 				doneBtn.Children(func() {
 					ui.Text(c, tx.AgentImageEditorDone()).FontSize(13).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
 				})
@@ -601,7 +602,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 				Padding(0, 10).Radius(10).Gap(6).AlignItems(ui.Center).
 				Background(surf.SegmentTrackBg).Border(1, surf.PopoverBorder.Alpha(0.65))
 			searchRow.Children(func() {
-				agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
+				agentSearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.query).
 					FocusBind(fc.searchFocused, true).
 					Grow(1).MinWidth(0).Height(34).
@@ -630,7 +631,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 					if clr.Pressed() {
 						clr.Background(p.Pressed)
 					}
-					clr.Children(func() { closeIcon.drawView(c, 12, tones.Tertiary, 0, false) })
+					clr.Children(func() { kit.CloseIcon.DrawView(c, 12, tones.Tertiary, 0, false) })
 					clr.OnClick(func() {
 						a.touchHapticLight(c)
 						*st.query = ""
@@ -644,7 +645,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 				if cancelBtn.Pressed() {
 					cancelBtn.Background(p.Pressed)
 				}
-				applyTouchPressScale(c, cancelBtn, 0.96, fc.disableMotion)
+				kit.ApplyTouchPressScale(c, cancelBtn, 0.96, fc.disableMotion)
 				cancelBtn.Children(func() {
 					ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Accent).SingleLine()
 				})
@@ -663,7 +664,7 @@ func (a *app) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx)
 		Padding(0, 6).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder)
 	searchRow.Children(func() {
-		agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
+		agentSearchIcon.StandardView(c, tones.Tertiary).Shrink(0)
 		in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.query).
 			Grow(1).MinWidth(0).Height(searchH - 4).
 			FontSize(12.5).TextColor(p.Text).PlaceholderColor(tones.Tertiary).

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"strings"
 )
 
@@ -225,7 +226,7 @@ func (a *app) ensureGitChangesFileDiff(blockID string, gp *gitChangesPane, relPa
 	})
 }
 
-func gitChangeStatusColors(p uiPalette, status string) (bg, fg ui.Color) {
+func gitChangeStatusColors(p kit.Palette, status string) (bg, fg ui.Color) {
 	switch status {
 	case "A", "U":
 		return p.SuccessContainer, p.SuccessOnContainer

@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func textsContainSubstr(texts []string, sub string) bool {
@@ -31,8 +32,8 @@ func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	now := time.Now()
 	stoppedRec := kongproto.HostRecord{ID: "h-stopped", Label: "mac-studio", Endpoints: []string{"https://studio.ts.test"}}
@@ -89,8 +90,8 @@ func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	view := func(c *ui.Context) {
-		p := uiColors(c.Theme().Dark)
-		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		p := kit.Colors(c.Theme().Dark)
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).Fill().Background(p.Canvas).Padding(18, 16).Children(func() {
 			a.remoteHostsSettings(c, p, card)
 		})
@@ -122,7 +123,7 @@ func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
 			t.Fatalf("dark=%v expected Retry CTA button, got %v", dark, texts)
 		}
 
-		pal := uiColors(dark)
+		pal := kit.Colors(dark)
 		checks := []struct {
 			label string
 			want  ui.Color
@@ -154,8 +155,8 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	// 1. Desktop remote session top strip across Stopped / Sleeping / Offline.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 
 	studioRec := kongproto.HostRecord{ID: "host-studio", Label: "Mac Studio", Endpoints: []string{"https://studio.ts.test"}}
 	a.gw.mu.Lock()
@@ -174,7 +175,7 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	deskSess := agentproto.Session{ID: "sess-desk"}
 	deskView := func(c *ui.Context) {
 		tTheme := c.Theme()
-		p := uiColors(tTheme.Dark)
+		p := kit.Colors(tTheme.Dark)
 		tx := a.tx(c)
 		rc := &chatPaneRenderCtx{
 			t:       tTheme,
@@ -219,8 +220,8 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	// 2. Mobile offline ingress + one-tap Switch to Mac mini pill in strip & gateway card.
 	mob, _, _, _, mobBlk, _ := newMobileAdaptiveTestApp(t, false)
 	mob.prefs.Interface.Language = "en"
-	mob.prefs.Interface.Motion = int(motionOff)
-	mob.motion = int(motionOff)
+	mob.prefs.Interface.Motion = int(kit.MotionOff)
+	mob.motion = int(kit.MotionOff)
 	mob.server.connected = false
 	mob.server.connecting = false
 	mob.server.lastErr = ""
@@ -280,8 +281,8 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	mobSess := agentproto.Session{ID: "sess-mob-1"}
 	mobView := func(c *ui.Context) {
 		tTheme := c.Theme()
-		p := uiColors(tTheme.Dark)
-		_, _, card, _, _, _, _, _ := settingsSurfacesFor(tTheme)
+		p := kit.Colors(tTheme.Dark)
+		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(tTheme)
 		tx := mob.tx(c)
 		rc := &chatPaneRenderCtx{
 			t:       tTheme,

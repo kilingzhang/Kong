@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T) {
@@ -19,7 +20,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Developer.MinimalStream = true
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Disclosure-Flicker", h.repoDir)
@@ -201,7 +202,7 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Tool-More-Flicker", h.repoDir)
@@ -340,7 +341,7 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Queue-Flicker", h.repoDir)
@@ -406,7 +407,7 @@ func TestSidebarBottomDrawersDoNotJumpFromTopToBottomOnFirstFrame(t *testing.T) 
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Sidebar-Jump", h.repoDir)
@@ -459,7 +460,7 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Developer.MinimalStream = true
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("TailThink-Debounce", h.repoDir)
@@ -536,7 +537,7 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Subagent-Hover-Fix", h.repoDir)
@@ -648,7 +649,7 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Developer.MinimalStream = true
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Pinned-ScrollMoving", h.repoDir)
@@ -713,7 +714,7 @@ func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Developer.MinimalStream = true
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
 	proj, _, err := h.svc.AddProject("Compaction-Timer", h.repoDir)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -12,13 +13,13 @@ import (
 
 type usageViewCtx struct {
 	t      *ui.Theme
-	p      uiPalette
+	p      kit.Palette
 	tx     locales.Messages
 	win    kongproto.Window
 	merged kongproto.MergedUsage
 }
 
-func renderUsageNoticesCard(c *ui.Context, p uiPalette, tx locales.Messages, merged kongproto.MergedUsage, hostErrors []string) {
+func renderUsageNoticesCard(c *ui.Context, p kit.Palette, tx locales.Messages, merged kongproto.MergedUsage, hostErrors []string) {
 	if len(hostErrors) == 0 && len(merged.Warnings) == 0 && len(merged.DuplicateSources) == 0 && len(merged.ContractMismatches) == 0 {
 		return
 	}
@@ -58,7 +59,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 				if isCost {
 					headline = kongproto.FormatUSD(merged.CostUSD)
 				}
-				applyNumericRollTransition(c, ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+				kit.ApplyNumericRollTransition(c, ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(12).TextColor(p.Muted).SingleLine()
@@ -68,10 +69,10 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 						if infoBtn.Hovered() {
 							infoBtn.Background(p.Hover)
 						}
-						infoBtn.Children(func() { infoIcon.standardView(c, p.Muted) })
+						infoBtn.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
 						infoBtn.OnClick(func() { a.usage.hostData.unpricedInfoOpen = !a.usage.hostData.unpricedInfoOpen })
 						specs := a.agentSurfaces(t, p)
-						phonePopoverOrSheet(c, infoBtn, phonePopoverSheetOpts{key: "usage-unpriced-info-sheet", open: &a.usage.hostData.unpricedInfoOpen, title: tx.UsageUnpriced(), sheetBg: specs.PopoverBg, borderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
+						kit.PhonePopoverOrSheet(c, infoBtn, kit.PhonePopoverSheetOpts{Key: "usage-unpriced-info-sheet", Open: &a.usage.hostData.unpricedInfoOpen, Title: tx.UsageUnpriced(), SheetBg: specs.PopoverBg, BorderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
 							if sheet {
 								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
 									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)
@@ -115,7 +116,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(9).
 							Background(p.SurfaceRaised).Border(1, p.Border).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(col)
-							usageProviderIcon(pt.Provider).standardView(c, col)
+							usageProviderIcon(pt.Provider).StandardView(c, col)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 									ui.Text(c, usageProviderDisplayName(pt.Provider)).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
@@ -184,7 +185,7 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
 			ui.Box(c).FillWidth().Height(220).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
-				renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
 			})
 			ui.Box(c).FillWidth().Height(76).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
 		})
@@ -218,15 +219,15 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 	a.renderUsageBreakdownSection(c, uv, isCost, compact)
 }
 
-func renderUsageStatCard(c *ui.Context, p uiPalette, label, value string) {
+func renderUsageStatCard(c *ui.Context, p kit.Palette, label, value string) {
 	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(11).
 		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 		ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine()
-		applyNumericRollTransition(c, ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		kit.ApplyNumericRollTransition(c, ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 	})
 }
 
-func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, tot kongproto.TokenTotals) {
+func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, tot kongproto.TokenTotals) {
 	segs := []usageShareSegment{
 		{key: "in", label: tx.UsageSegInput(), value: float64(tot.UncachedInputTokens), valueLabel: kongproto.FormatTokens(tot.UncachedInputTokens), color: p.Text.Mix(p.Canvas, 0.40)},
 		{key: "cr", label: tx.UsageSegCacheRead(), value: float64(tot.CachedInputTokens), valueLabel: kongproto.FormatTokens(tot.CachedInputTokens), color: p.Text.Mix(p.Canvas, 0.70)},
@@ -236,7 +237,7 @@ func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales
 	renderUsageShareBar(c, t, p, key, tx.UsageTokensByType(), "", segs)
 }
 
-func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, cat kongproto.MergedCategoryCost) {
+func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, cat kongproto.MergedCategoryCost) {
 	segs := []usageShareSegment{
 		{key: "in", label: tx.UsageSegInput(), value: cat.Input, valueLabel: kongproto.FormatUSD(cat.Input), color: p.Text.Mix(p.Canvas, 0.40)},
 		{key: "cr", label: tx.UsageSegCacheRead(), value: cat.CacheRead, valueLabel: kongproto.FormatUSD(cat.CacheRead), color: p.Text.Mix(p.Canvas, 0.70)},
@@ -249,7 +250,7 @@ func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx loca
 	renderUsageShareBar(c, t, p, key, tx.UsageCostByType(), "", segs)
 }
 
-func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, sp kongproto.MergedSpeedCost) {
+func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, sp kongproto.MergedSpeedCost) {
 	aside := ""
 	if sp.Premium > 0.005 {
 		aside = tx.UsageSpeedPremium(kongproto.FormatUSD(sp.Premium))
@@ -265,7 +266,7 @@ func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales
 func renderUsageShareBar(
 	c *ui.Context,
 	_ *ui.Theme,
-	p uiPalette,
+	p kit.Palette,
 	key string,
 	title string,
 	aside string,
@@ -379,7 +380,7 @@ func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isC
 					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(24)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-							usageProviderIcon(m.Provider).standardView(c, col)
+							usageProviderIcon(m.Provider).StandardView(c, col)
 							ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().MinWidth(0)
 						})
 						if barFrac > 0 {
@@ -483,9 +484,9 @@ func (a *app) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost
 }
 
 func (a *app) usageSegmentedAnim() ui.Animation {
-	return motionControlAnim(motionMode(a.motion))
+	return kit.MotionControlAnim(kit.MotionMode(a.motion))
 }
 
 func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, labels ...string) ui.Element {
-	return segmentedControlBase(c, key, anim, 10, false, value, labels...)
+	return kit.SegmentedControlBase(c, key, anim, 10, false, value, labels...)
 }

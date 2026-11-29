@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -233,19 +234,19 @@ func TestDocHygieneDesignTokensMatchDesignDoc(t *testing.T) {
 	}
 	doc := string(raw)
 
-	compact := uiMetrics(false)
-	comfortable := uiMetrics(true)
+	compact := kit.Metrics(false)
+	comfortable := kit.Metrics(true)
 
 	checks := []struct {
 		label string
 		token string
 	}{
-		{"goldenPhi", fmt.Sprintf("goldenPhi = %.6f", goldenPhi)},
-		{"goldenInv", fmt.Sprintf("goldenInv = %.6f", goldenInv)},
-		{"goldenMinor", fmt.Sprintf("goldenMinor = %.6f", goldenMinor)},
-		{"goldenThird", fmt.Sprintf("goldenThird = %.6f", goldenThird)},
-		{"goldenFourth", fmt.Sprintf("goldenFourth = %.6f", goldenFourth)},
-		{"goldenSplitPct", fmt.Sprintf("goldenSplitPct = %.4f", goldenSplitPct)},
+		{"goldenPhi", fmt.Sprintf("goldenPhi = %.6f", kit.GoldenPhi)},
+		{"goldenInv", fmt.Sprintf("goldenInv = %.6f", kit.GoldenInv)},
+		{"goldenMinor", fmt.Sprintf("goldenMinor = %.6f", kit.GoldenMinor)},
+		{"goldenThird", fmt.Sprintf("goldenThird = %.6f", kit.GoldenThird)},
+		{"goldenFourth", fmt.Sprintf("goldenFourth = %.6f", kit.GoldenFourth)},
+		{"goldenSplitPct", fmt.Sprintf("goldenSplitPct = %.4f", kit.GoldenSplitPct)},
 		{"SidebarWidth", fmt.Sprintf("The main sidebar defaults to `%.0fpt` wide", compact.SidebarWidth)},
 		{"WindowRadius", fmt.Sprintf("with `%.0fpt` window corners", compact.WindowRadius)},
 		{"PaneHeaderHeight", fmt.Sprintf("Panel headers are `%.0fpt` tall", compact.PaneHeaderHeight)},

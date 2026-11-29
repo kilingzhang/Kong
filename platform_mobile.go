@@ -13,9 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
-
-const platformDesktop = false
 
 type mobileQRScannerState struct {
 	open    bool
@@ -113,7 +112,7 @@ func (a *app) closeMobileQRScanner() {
 	a.subsystems.qrScanner.loading = false
 }
 
-func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
+func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 	if !a.subsystems.qrScanner.open {
 		return
 	}
@@ -122,7 +121,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
 	if vp.WindowW == 0 {
 		vp = a.updateViewportProfile(c)
 	}
-	_, contentBg, _, _, _, _, _, _ := appSettingsSurfaces(c.Theme().Dark, p)
+	_, contentBg, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
 	dialog := ui.DialogBase(c.Key("mobile-qr-scanner"), &a.subsystems.qrScanner.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.56))
 		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 420)
@@ -139,7 +138,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
 		panel.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				ui.Text(c, tx.RemoteScanQR()).FontSize(16).FontWeight(600).TextColor(p.Text).Grow(1)
-				settingsHeaderActionButton(c, "qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
+				kit.SettingsHeaderActionButton(c, "qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
 			})
 			ui.Box(c.Key("qr-camera-frame")).Grow(1).FillWidth().MinHeight(camH).Radius(12).Clip().
 				Background(ui.RGB(0, 0, 0)).Border(1.5, p.Accent.Alpha(0.65)).Children(func() {
@@ -149,7 +148,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
 			})
 			ui.Text(c, tx.RemoteScanQRHint()).FontSize(12).TextColor(p.Muted)
 			services := c.Services()
-			settingsButton(c, "qr-scan-paste", p, tx.RemotePastePairing()).FillWidth().MinHeight(44).OnClick(func() {
+			kit.SettingsButton(c, "qr-scan-paste", p, tx.RemotePastePairing()).FillWidth().MinHeight(44).OnClick(func() {
 				clip := services.ReadClipboard()
 				a.closeMobileQRScanner()
 				a.pairRemoteHostFromInput(clip)
@@ -168,7 +167,7 @@ func (a *app) openSettings() {
 	a.invalidateAllWindows()
 }
 
-func (a *app) renderPlatformSettings(c *ui.Context, p uiPalette) {
+func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 	a.renderInWindowSettings(c, p)
 }
 
@@ -178,15 +177,15 @@ func (*app) toggleRemoteDesktopFullScreen()             {}
 func (*app) isRemoteDesktopFullScreen() bool            { return false }
 func (*app) resizeRemoteDesktopWindowToAspect(int, int) {}
 
-func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
+func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
 	a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
 }
 
-func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element) {
+func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
 	tx := a.msg()
-	fileIc := fileDocIcon
-	photoIc := fileImageIcon
-	cameraIc := rdCameraIcon
+	fileIc := kit.FileDocIcon
+	photoIc := kit.FileImageIcon
+	cameraIc := kit.RDCameraIcon
 	items := []phoneActionSheetItem{
 		{
 			label: tx.AgentAttachPhotos(),

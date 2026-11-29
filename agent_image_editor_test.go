@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/agentproto"
 	"kong/internal/imageeditor"
+	"kong/internal/ui/kit"
 )
 
 import (
@@ -85,7 +86,7 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "ui-bug.png")
@@ -186,7 +187,7 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
 	tt.SetSize(1120, 760)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	origPath := filepath.Join(dir, "screenshot.png")
@@ -376,7 +377,7 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
 	defer a.agentStopAllAudioAndRecording()
 	defer a.closeImageEditor()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	origBytes := makeImageEditorStripedTestPNG(t, 400, 240)
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(origBytes)
@@ -452,7 +453,7 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
 	tt.SetSize(1120, 760)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "drag-test.png")
@@ -546,7 +547,7 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	tt.SetDark(true)
 	tt.SetSize(1120, 760)
 	tt.SetScale(2)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "brush-drag.png")
@@ -644,7 +645,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
 	tt.SetSize(1120, 760)
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "callout-demo.png")
@@ -755,7 +756,7 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	a.compactNavA.phoneOnSessionList = false
 	a.material = 1
 	a.prefs.Interface.Material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt.SetPreferences(coarsePrefs)

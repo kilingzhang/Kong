@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
-func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
+func (a *app) kongCLISettingsRow(c *ui.Context, p kit.Palette) bool {
 	previewSID := a.settingsPreviewServerID()
 	if !a.targetSupportsKongCLI(previewSID) {
 		return false
@@ -47,7 +48,7 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 
 	// Match standard settingsRow rhythm: regular 13pt title + unified badge,
 	// single muted detail line below, and trailing actions on the right.
-	ui.Row(c.Key("kong-cli-row-"+previewSID)).MinHeight(uiMetrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("kong-cli-row-"+previewSID)).MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		infoCol := ui.Column(c).Grow(1).MinWidth(0).Gap(2)
 		if st.InstalledPath != "" {
 			infoCol.Tooltip(pathfmt.ShortenHome(st.InstalledPath))
@@ -65,16 +66,16 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if installed && !st.OnPath && st.ShadowedBy == "" && st.PathSetup != nil && !st.PathSetup.Added {
-				settingsButton(c, "kong-cli-add-path-"+previewSID, p, tx.KongCliAddToPathAction()).
+				kit.SettingsButton(c, "kong-cli-add-path-"+previewSID, p, tx.KongCliAddToPathAction()).
 					Disabled(busy || !hasControlBackend).
 					OnClick(func() { a.runKongCLIRPCForServer(previewSID, "kong.cli.add_to_path") })
 			}
 			if installed {
-				settingsButton(c, "kong-cli-uninstall-"+previewSID, p, tx.KongCliRemoveAction()).
+				kit.SettingsButton(c, "kong-cli-uninstall-"+previewSID, p, tx.KongCliRemoveAction()).
 					Disabled(busy || !hasControlBackend).
 					OnClick(func() { a.runKongCLIRPCForServer(previewSID, "kong.cli.uninstall") })
 			} else {
-				settingsPrimaryButton(c, "kong-cli-install-"+previewSID, p, tx.KongCliInstallAction()).
+				kit.SettingsPrimaryButton(c, "kong-cli-install-"+previewSID, p, tx.KongCliInstallAction()).
 					Disabled(busy || !hasControlBackend || st.ShadowedBy != "").
 					OnClick(func() { a.runKongCLIRPCForServer(previewSID, "kong.cli.install") })
 			}
@@ -108,39 +109,39 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 	}
 	var (
 		keyPrefix    string
-		icon         iconRef
+		icon         kit.IconRef
 		title        string
 		installLabel string
 	)
 	switch driver {
 	case agentproto.EngineClaude:
 		keyPrefix = "claude-bin"
-		icon = claudeCodeBrandIcon
+		icon = kit.ClaudeCodeBrandIcon
 		title = tx.ClaudeBinTitle()
 		installLabel = tx.ClaudeBinInstallAction()
 	case agentproto.EngineOpenCode:
 		keyPrefix = "opencode-bin"
-		icon = openCodeBrandIcon
+		icon = kit.OpenCodeBrandIcon
 		title = tx.OpenCodeBinTitle()
 		installLabel = tx.OpenCodeBinInstallAction()
 	case agentproto.EngineGrok:
 		keyPrefix = "grok-bin"
-		icon = grokBrandIcon
+		icon = kit.GrokBrandIcon
 		title = tx.GrokBinTitle()
 		installLabel = tx.GrokBinInstallAction()
 	case agentproto.EnginePi:
 		keyPrefix = "pi-bin"
-		icon = piBrandIcon
+		icon = kit.PiBrandIcon
 		title = tx.PiBinTitle()
 		installLabel = tx.PiBinInstallAction()
 	case agentproto.EngineCursor:
 		keyPrefix = "cursor-bin"
-		icon = cursorBrandIcon
+		icon = kit.CursorBrandIcon
 		title = tx.CursorBinTitle()
 		installLabel = tx.CursorBinInstallAction()
 	case agentproto.EngineKimi:
 		keyPrefix = "kimi-bin"
-		icon = kimiBrandIcon
+		icon = kit.KimiBrandIcon
 		title = tx.KimiBinTitle()
 		installLabel = tx.KimiBinInstallAction()
 	}
@@ -209,7 +210,7 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	}
 	return cliRuntimeRowSpec{
 		keyPrefix:     "codex-bin",
-		icon:          codexBrandIcon,
+		icon:          kit.CodexBrandIcon,
 		title:         tx.CodexBinTitle(),
 		state:         agentSt,
 		reqBusy:       agentBusy,
@@ -250,7 +251,7 @@ func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	}
 	return cliRuntimeRowSpec{
 		keyPrefix:          "agy-bin",
-		icon:               antigravityBrandIcon,
+		icon:               kit.AntigravityBrandIcon,
 		title:              tx.AgyBinTitle(),
 		state:              agySt,
 		reqBusy:            agyBusy,
@@ -279,7 +280,7 @@ func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	}
 }
 
-func (a *app) cliRuntimeSingleSubpage(c *ui.Context, p uiPalette, card ui.Color, driver string) {
+func (a *app) cliRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card ui.Color, driver string) {
 	tx := a.tx(c)
 	var spec cliRuntimeRowSpec
 	switch driver {
@@ -303,7 +304,7 @@ type cliRuntimeRowRenderOpts struct {
 }
 
 func (a *app) renderCLIRuntimeSummaryRow(
-	c *ui.Context, p uiPalette, spec cliRuntimeRowSpec,
+	c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec,
 	subpage, accountHint string, allowManageWhenUninstalled bool,
 ) {
 	a.renderCLIRuntimeRowCore(c, p, spec, cliRuntimeRowRenderOpts{
@@ -314,10 +315,10 @@ func (a *app) renderCLIRuntimeSummaryRow(
 	})
 }
 
-func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntimeRowSpec, opts cliRuntimeRowRenderOpts) {
+func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec, opts cliRuntimeRowRenderOpts) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := spec.state
 
 	active := codexBinaryPhaseActive(st.Phase)
@@ -333,7 +334,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 
 	ui.Row(c.Key(spec.keyPrefix+"-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(30, 30).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0).Center().Children(func() {
-			spec.icon.standardView(c, p.Text)
+			spec.icon.StandardView(c, p.Text)
 		})
 		infoCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
 		if st.ExecutablePath != "" {
@@ -353,10 +354,10 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if active {
-					renderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
+					kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 				} else {
 					dotColor := codexBinStatusDotColor(p, st)
-					renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
+					kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
 				}
 				ui.Text(c, summaryText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
 			})
@@ -364,7 +365,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if active {
 				if st.Phase == agentproto.BinaryPhaseDownloading || st.Phase == agentproto.BinaryPhaseUpdating {
-					btn := settingsButton(c, spec.keyPrefix+"-cancel", p, tx.CodexBinCancelAction()).
+					btn := kit.SettingsButton(c, spec.keyPrefix+"-cancel", p, tx.CodexBinCancelAction()).
 						Disabled(spec.reqBusy || !hasControlBackend).
 						OnClick(spec.onCancel)
 					if spec.cancelAriaLabel != "" {
@@ -380,14 +381,14 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 				if isRetry {
 					label = tx.CodexBinRetryAction()
 				}
-				btn := settingsPrimaryButton(c, spec.keyPrefix+"-install", p, label).
+				btn := kit.SettingsPrimaryButton(c, spec.keyPrefix+"-install", p, label).
 					Disabled(busy || !hasControlBackend || !st.CanInstallManaged).
 					OnClick(spec.onInstall)
 				if isRetry && spec.retryAriaLabel != "" {
 					btn.Label(spec.retryAriaLabel)
 				}
 				if opts.summaryMode && opts.allowManageWhenUninstalled && opts.subpage != "" {
-					settingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
+					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
 						OnClick(func() { a.settings.navigateSubpage(opts.subpage) })
 				}
 				return
@@ -398,14 +399,14 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 				if ver == "" {
 					ver = "latest"
 				}
-				btn := settingsPrimaryButton(c, spec.keyPrefix+"-update", p, tx.CodexBinUpdateActionFmt(ver)).
+				btn := kit.SettingsPrimaryButton(c, spec.keyPrefix+"-update", p, tx.CodexBinUpdateActionFmt(ver)).
 					Disabled(busy || !hasControlBackend).
 					OnClick(spec.onUpdate)
 				if spec.updateAriaLabelFn != nil {
 					btn.Label(spec.updateAriaLabelFn(ver))
 				}
 			} else if !opts.summaryMode && hasControlBackend {
-				btn := settingsButton(c, spec.keyPrefix+"-check", p, tx.CodexBinCheckUpdates()).
+				btn := kit.SettingsButton(c, spec.keyPrefix+"-check", p, tx.CodexBinCheckUpdates()).
 					Disabled(busy).
 					OnClick(spec.onCheck)
 				if spec.checkAriaLabel != "" {
@@ -415,11 +416,11 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 
 			if opts.summaryMode {
 				if opts.subpage != "" {
-					settingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
+					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
 						OnClick(func() { a.settings.navigateSubpage(opts.subpage) })
 				}
 			} else if st.CanRemoveManaged || st.CanRemove {
-				btn := settingsDangerButton(c, spec.keyPrefix+"-uninstall", p, tx.CodexBinUninstallAction()).
+				btn := kit.SettingsDangerButton(c, spec.keyPrefix+"-uninstall", p, tx.CodexBinUninstallAction()).
 					Disabled(busy || st.ActiveSessionCount > 0 || !hasControlBackend).
 					OnClick(spec.onConfirmUninstall)
 				if spec.uninstallAriaLabel != "" {
@@ -435,7 +436,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		ui.Column(c.Key(spec.keyPrefix+"-feedback")).FillWidth().Padding(0, 0, 8, 0).Gap(4).Children(func() {
 			if showProgressBar {
 				frac := float32(st.DownloadedBytes) / float32(st.TotalBytes)
-				renderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(frac), Dark: t.Dark, DisableMotion: disableMotion})
+				kit.RenderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(frac), Dark: t.Dark, DisableMotion: disableMotion})
 			}
 			if active && st.ProgressLine != "" {
 				ui.Text(c, pathfmt.ShortenHomeInText(st.ProgressLine)).FontSize(11).TextColor(p.Muted).SingleLine()
@@ -450,7 +451,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 	}
 }
 
-func (a *app) cliRuntimesMainSection(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) cliRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 
@@ -522,18 +523,18 @@ func (a *app) cliRuntimesMainSection(c *ui.Context, p uiPalette, card ui.Color) 
 				})
 			if moreBtn.Pressed() {
 				moreBtn.Background(p.Pressed)
-			} else if touchHover(c, moreBtn) {
+			} else if kit.TouchHover(c, moreBtn) {
 				moreBtn.Background(p.Hover)
 			}
 			moreBtn.Children(func() {
-				chevronUpDown.standardView(c, p.Muted)
+				kit.ChevronUpDown.StandardView(c, p.Muted)
 				ui.Text(c, toggleLabel).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
 			})
 		}
 	})
 }
 
-func (a *app) cliRuntimesUpdatePolicyRow(c *ui.Context, p uiPalette) {
+func (a *app) cliRuntimesUpdatePolicyRow(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	previewSID := a.settingsPreviewServerID()
 	policyVal := a.prefs.Integrations.RuntimeUpdatePolicy
@@ -555,18 +556,18 @@ func (a *app) cliRuntimesUpdatePolicyRow(c *ui.Context, p uiPalette) {
 		intervalVal = agentproto.DefaultBinaryCheckIntervalHours
 	}
 	settingsRow(c, p, tx.CliRuntimesAutoLabel(), tx.CliRuntimesAutoDesc(), func() {
-		settingsSelect(c.Key("cli-runtimes-update-policy"), &policyVal, cliRuntimeUpdatePolicyOptions(tx)).
+		kit.SettingsSelect(c.Key("cli-runtimes-update-policy"), &policyVal, cliRuntimeUpdatePolicyOptions(tx)).
 			MinWidth(190).Label(tx.CliRuntimesAutoLabel()).OnChange(func() {
 			a.configureRuntimeUpdatePolicyForTargets(policyVal, intervalVal)
 		})
 	})
 }
 
-func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRowSpec) {
+func (a *app) renderCLIRuntimeRow(c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec) {
 	a.renderCLIRuntimeRowCore(c, p, spec, cliRuntimeRowRenderOpts{})
 }
 
-func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) codexBinaryConfirmation(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, &a.agent.binCodex.binaryConfirmCancel, runtimeUninstallDialogArgs{
 		keyPrefix: "codex-bin", open: &a.agent.binCodex.binaryConfirmOpen,
@@ -577,7 +578,7 @@ func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) antigravityBinaryConfirmation(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, &a.agent.binExtA.agyConfirmCancel, runtimeUninstallDialogArgs{
 		keyPrefix: "agy-bin", open: &a.agent.binExtA.agyConfirmOpen,
@@ -588,7 +589,7 @@ func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
+func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p kit.Palette) {
 	if !a.agent.binExtA.extConfirmOpen || a.agent.binExtA.extConfirmDriver == "" {
 		return
 	}
@@ -653,12 +654,12 @@ func externalCLIRuntimeName(tx locales.Messages, driver string) string {
 	}
 }
 
-func (a *app) renderRuntimeUninstallDialog(c *ui.Context, p uiPalette, cancelHandle *ui.Handle, args runtimeUninstallDialogArgs) {
+func (a *app) renderRuntimeUninstallDialog(c *ui.Context, p kit.Palette, cancelHandle *ui.Handle, args runtimeUninstallDialogArgs) {
 	keyPrefix, open, title, detail, command, confirmLabel, confirmAriaLabel, onConfirm :=
 		args.keyPrefix, args.open, args.title, args.detail, args.command, args.confirmLabel, args.confirmAriaLabel, args.onConfirm
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 	cancel := func() { *open = false }
 	ui.DialogBase(c.Key(keyPrefix+"-uninstall-confirm"), open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
@@ -690,9 +691,9 @@ func (a *app) renderRuntimeUninstallDialog(c *ui.Context, p uiPalette, cancelHan
 				}
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
-				settingsButton(c, keyPrefix+"-confirm-cancel", p, tx.CodexBinCancelAction()).
+				kit.SettingsButton(c, keyPrefix+"-confirm-cancel", p, tx.CodexBinCancelAction()).
 					Bind(cancelHandle).Grow(1).MinHeight(btnH).OnClick(cancel)
-				btn := settingsDangerButton(c, keyPrefix+"-confirm-uninstall", p, confirmLabel).
+				btn := kit.SettingsDangerButton(c, keyPrefix+"-confirm-uninstall", p, confirmLabel).
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					cancel()
 					onConfirm()

@@ -1,73 +1,16 @@
 package main
 
 import (
-	"flag"
 	"github.com/egoist/mygo/ui"
-	"runtime"
+	"kong/internal/ui/kit"
 	"time"
 )
-
-const (
-	phoneWorkspaceWidth        = 600
-	compactWorkspaceWidth      = 760
-	compactTouchWorkspaceWidth = 960
-	shortViewportHeight        = 480
-	keyboardIMEThreshold       = 120
-	compactSidebarEdge         = 28
-	compactSidebarTravel       = 64
-	compactSwipeVelocityMin    = 450
-	minTouchTarget             = 44
-)
-
-type viewportWidthClass uint8
-
-const (
-	viewportWidthCompact viewportWidthClass = iota
-	viewportWidthMedium
-	viewportWidthExpanded
-)
-
-type viewportHeightClass uint8
-
-const (
-	viewportHeightRegular viewportHeightClass = iota
-	viewportHeightShort
-)
-
-// ViewportProfile captures window dimensions, hardware vs IME bottom insets,
-// and responsive navigation flags for the current frame.
-type ViewportProfile struct {
-	WindowW, WindowH               float32
-	SafeTop, SafeRight, SafeBottom float32
-	SafeLeft                       float32
-	HWBottom                       float32
-	IMEHeight                      float32
-	KeyboardOpen                   bool
-	UsableW, UsableH               float32
-	WidthClass                     viewportWidthClass
-	HeightClass                    viewportHeightClass
-	CompactShell                   bool
-	SinglePane                     bool
-	SlideOverInspector             bool
-	UseTouchTargets                bool
-	DockedComposer                 bool
-}
-
-func (p ViewportProfile) IsCompact() bool { return p.WidthClass == viewportWidthCompact }
-
-func (p ViewportProfile) IsMedium() bool { return p.WidthClass == viewportWidthMedium }
-
-func (p ViewportProfile) IsShort() bool { return p.HeightClass == viewportHeightShort }
-
-func (p ViewportProfile) IsCompactOrShort() bool {
-	return p.SinglePane
-}
 
 func (a *app) isDesktopPlatform() bool {
 	if a != nil && a.compactNavB.platformDesktopOverride != nil {
 		return *a.compactNavB.platformDesktopOverride
 	}
-	return platformDesktop
+	return kit.PlatformDesktop
 }
 
 // usesPhoneSessionRoot reports whether this viewport uses a standalone full-screen
@@ -110,13 +53,13 @@ func (a *app) returnToPhoneSessionList(c *ui.Context) {
 	}
 }
 
-func (a *app) updateViewportProfile(c *ui.Context) ViewportProfile {
+func (a *app) updateViewportProfile(c *ui.Context) kit.ViewportProfile {
 	winW, winH := c.Size()
 	safeTop, safeRight, safeBottom, safeLeft := c.SafeArea()
 	hwBottom := safeBottom
 	var imeHeight float32
 	var kbOpen bool
-	if safeBottom >= keyboardIMEThreshold {
+	if safeBottom >= kit.KeyboardIMEThreshold {
 		kbOpen = true
 		if a != nil {
 			hwBottom = a.compactNavB.hwSafeBottom
@@ -130,39 +73,39 @@ func (a *app) updateViewportProfile(c *ui.Context) ViewportProfile {
 	usableW := max(float32(0), winW-safeLeft-safeRight)
 	usableH := max(float32(0), winH-safeTop-hwBottom)
 
-	wClass := viewportWidthExpanded
+	wClass := kit.ViewportWidthExpanded
 	if usableW > 0 {
 		switch {
-		case usableW < phoneWorkspaceWidth:
-			wClass = viewportWidthCompact
-		case usableW < compactTouchWorkspaceWidth:
-			wClass = viewportWidthMedium
+		case usableW < kit.PhoneWorkspaceWidth:
+			wClass = kit.ViewportWidthCompact
+		case usableW < kit.CompactTouchWorkspaceWidth:
+			wClass = kit.ViewportWidthMedium
 		default:
-			wClass = viewportWidthExpanded
+			wClass = kit.ViewportWidthExpanded
 		}
 	}
-	hClass := viewportHeightRegular
-	if usableH > 0 && usableH < shortViewportHeight {
-		hClass = viewportHeightShort
+	hClass := kit.ViewportHeightRegular
+	if usableH > 0 && usableH < kit.ShortViewportHeight {
+		hClass = kit.ViewportHeightShort
 	}
 
 	desktop := a.isDesktopPlatform()
-	touchTargets := !desktop || usesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive)
+	touchTargets := !desktop || kit.UsesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive)
 	var compactShell bool
 	if !desktop {
 		// On iOS/Android/iPadOS keep shell classification strictly geometry-driven
 		// so Magic Keyboard connect/disconnect pointer changes never flip layouts.
-		compactShell = usableW > 0 && (wClass != viewportWidthExpanded || hClass == viewportHeightShort)
-	} else if usesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive) {
-		compactShell = usableW > 0 && (wClass != viewportWidthExpanded || hClass == viewportHeightShort)
+		compactShell = usableW > 0 && (wClass != kit.ViewportWidthExpanded || hClass == kit.ViewportHeightShort)
+	} else if kit.UsesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive) {
+		compactShell = usableW > 0 && (wClass != kit.ViewportWidthExpanded || hClass == kit.ViewportHeightShort)
 	} else {
-		compactShell = usableW > 0 && usableW < compactWorkspaceWidth
+		compactShell = usableW > 0 && usableW < kit.CompactWorkspaceWidth
 	}
-	singlePane := usableW > 0 && (wClass == viewportWidthCompact || hClass == viewportHeightShort)
-	slideOver := !singlePane && usableW > 0 && wClass == viewportWidthMedium
+	singlePane := usableW > 0 && (wClass == kit.ViewportWidthCompact || hClass == kit.ViewportHeightShort)
+	slideOver := !singlePane && usableW > 0 && wClass == kit.ViewportWidthMedium
 	dockedComposer := !desktop || compactShell
 
-	vp := ViewportProfile{
+	vp := kit.ViewportProfile{
 		WindowW:            winW,
 		WindowH:            winH,
 		SafeTop:            safeTop,
@@ -186,7 +129,7 @@ func (a *app) updateViewportProfile(c *ui.Context) ViewportProfile {
 		a.viewport = vp
 		a.compactNavA.phoneWorkspace = singlePane
 		a.compactNavA.compactWorkspace = compactShell
-		setMobileGlassContext(c, a.mobileLiquidGlassActive(c))
+		kit.SetMobileGlassContext(c, a.mobileLiquidGlassActive(c))
 	}
 	return vp
 }
@@ -197,41 +140,8 @@ const (
 	compactDrawerDragClose
 )
 
-func windowsHasHoverMouse(prefs ui.Preferences) bool {
-	return runtime.GOOS == "windows" &&
-		flag.Lookup("test.timeout") == nil &&
-		prefs.AnyPointer == ui.PointerFine &&
-		!prefs.NoAnyHover
-}
-
-func effectiveNoHover(c *ui.Context) bool {
-	if c == nil {
-		return false
-	}
-	prefs := c.Preferences()
-	if windowsHasHoverMouse(prefs) {
-		return false
-	}
-	return prefs.NoHover
-}
-
-func usesTouchControls(c *ui.Context) bool {
-	prefs := c.Preferences()
-	if windowsHasHoverMouse(prefs) {
-		return false
-	}
-	return prefs.Pointer == ui.PointerCoarse || prefs.NoHover
-}
-
-func platformCmdKeyText(macText, nonDarwinText string) string {
-	if runtime.GOOS == "darwin" {
-		return macText
-	}
-	return nonDarwinText
-}
-
 func (a *app) useTouchUI(c *ui.Context) bool {
-	if usesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive) {
+	if kit.UsesTouchControls(c) || (a != nil && a.compactNavB.touchInputActive) {
 		return true
 	}
 	if c == nil && !a.isDesktopPlatform() {
@@ -240,28 +150,9 @@ func (a *app) useTouchUI(c *ui.Context) bool {
 	return false
 }
 
-func isPhoneWorkspace(c *ui.Context) bool {
-	windowW, windowH := c.Size()
-	top, right, bottom, left := c.SafeArea()
-	hwBottom := bottom
-	if bottom >= keyboardIMEThreshold {
-		hwBottom = 0
-	}
-	contentW := windowW - left - right
-	contentH := windowH - top - hwBottom
-	return (contentW > 0 && contentW < phoneWorkspaceWidth) || (contentH > 0 && contentH < shortViewportHeight)
-}
-
-func workspaceControlSize(c *ui.Context, standard float32) float32 {
-	if usesTouchControls(c) {
-		return max(standard, minTouchTarget)
-	}
-	return standard
-}
-
 func (a *app) touchControlSize(c *ui.Context, standard float32) float32 {
 	if a.useTouchUI(c) {
-		return max(standard, minTouchTarget)
+		return max(standard, kit.MinTouchTarget)
 	}
 	return standard
 }
@@ -273,17 +164,6 @@ func (a *app) compactDrawerWidth(c *ui.Context, windowW float32) float32 {
 		capW = 300
 	}
 	return min(max(a.sidebarWidth, 280), capW, max(0, windowW-left-right-48))
-}
-
-func swipeVelocityX(c *ui.Context, touch ui.Touch, startT time.Time) float32 {
-	if c == nil || startT.IsZero() {
-		return 0
-	}
-	dt := c.Now().Sub(startT).Seconds()
-	if dt <= 0 || dt > 0.6 {
-		return 0
-	}
-	return (touch.X - touch.StartX) / float32(dt)
 }
 
 func (a *app) canPopCompactPane() bool {
@@ -346,13 +226,6 @@ func (a *app) popToPrimaryPane() bool {
 	return false
 }
 
-func compactSidebarSwipe(touch ui.Touch) bool {
-	dx := touch.X - touch.StartX
-	dy := touch.Y - touch.StartY
-	return touch.Phase == ui.TouchEnded && touch.StartX >= 0 && touch.StartX <= compactSidebarEdge &&
-		dx >= compactSidebarTravel && dx > 1.5*max(dy, -dy)
-}
-
 func (a *app) handleCompactSidebarTouchOpen(c *ui.Context, touches []ui.Touch, windowW float32) {
 	if len(touches) != 1 {
 		if a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen {
@@ -361,7 +234,7 @@ func (a *app) handleCompactSidebarTouchOpen(c *ui.Context, touches []ui.Touch, w
 		return
 	}
 	touch := touches[0]
-	if touch.StartX < 0 || touch.StartX > compactSidebarEdge {
+	if touch.StartX < 0 || touch.StartX > kit.CompactSidebarEdge {
 		if a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen {
 			a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
 		}
@@ -389,21 +262,21 @@ func (a *app) handleCompactSidebarTouchOpen(c *ui.Context, touches []ui.Touch, w
 			a.compactNavA.compactDrawerDragProgress = max(0, min(1, dx/drawerW))
 		}
 	case ui.TouchEnded:
-		vel := swipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
+		vel := kit.SwipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
 		a.compactNavA.compactTouchStartAt = time.Time{}
 		wasDragging := a.compactNavA.compactDrawerDragMode == compactDrawerDragOpen
 		wasPopping := a.compactNavB.compactSwipePopping
 		a.compactNavB.compactSwipePopping = false
 		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-		fastFlick := dx >= 28 && vel >= compactSwipeVelocityMin && dx > 1.5*absDY
+		fastFlick := dx >= 28 && vel >= kit.CompactSwipeVelocityMin && dx > 1.5*absDY
 		if canPop || wasPopping {
-			if (dx >= compactSidebarTravel || fastFlick) && dx > 1.5*absDY {
+			if (dx >= kit.CompactSidebarTravel || fastFlick) && dx > 1.5*absDY {
 				a.popToPrimaryPane()
 				c.Invalidate()
 			}
 			return
 		}
-		if compactSidebarSwipe(touch) || fastFlick || (wasDragging && (dx >= compactSidebarTravel || a.compactNavA.compactDrawerDragProgress >= 0.35)) {
+		if kit.CompactSidebarSwipe(touch) || fastFlick || (wasDragging && (dx >= kit.CompactSidebarTravel || a.compactNavA.compactDrawerDragProgress >= 0.35)) {
 			a.compactNavA.compactSidebarOpen = true
 		}
 		c.Invalidate()
@@ -439,12 +312,12 @@ func (a *app) handleCompactSidebarTouchClose(c *ui.Context, touches []ui.Touch, 
 			a.compactNavA.compactDrawerDragProgress = max(0, min(1, 1+dx/drawerW))
 		}
 	case ui.TouchEnded:
-		vel := swipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
+		vel := kit.SwipeVelocityX(c, touch, a.compactNavA.compactTouchStartAt)
 		a.compactNavA.compactTouchStartAt = time.Time{}
 		wasDragging := a.compactNavA.compactDrawerDragMode == compactDrawerDragClose
 		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
-		fastFlick := -dx >= 28 && -vel >= compactSwipeVelocityMin && -dx > 1.5*absDY
-		if (-dx >= compactSidebarTravel && -dx > 1.5*absDY) || fastFlick || (wasDragging && (-dx >= compactSidebarTravel || a.compactNavA.compactDrawerDragProgress <= 0.65)) {
+		fastFlick := -dx >= 28 && -vel >= kit.CompactSwipeVelocityMin && -dx > 1.5*absDY
+		if (-dx >= kit.CompactSidebarTravel && -dx > 1.5*absDY) || fastFlick || (wasDragging && (-dx >= kit.CompactSidebarTravel || a.compactNavA.compactDrawerDragProgress <= 0.65)) {
 			a.compactNavA.compactSidebarOpen = false
 			a.markVisibleActiveSessionRead()
 		}
@@ -467,7 +340,7 @@ func (a *app) isCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 		-swipeDX <= 1.5*max(ev.DY, -ev.DY) {
 		return false
 	}
-	return (ev.X >= 0 && ev.X <= compactSidebarEdge) || !a.canNavigateHistory(-1)
+	return (ev.X >= 0 && ev.X <= kit.CompactSidebarEdge) || !a.canNavigateHistory(-1)
 }
 
 func (a *app) isCompactSidebarTrackpadClose(ev ui.InputEvent) bool {
@@ -514,7 +387,7 @@ func (a *app) handleCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 	}
 	a.winLifecycle.gestureTime = ev.Time
 	a.winLifecycle.gestureX += trackpadSwipeDX(ev)
-	if a.winLifecycle.gestureX <= -compactSidebarTravel {
+	if a.winLifecycle.gestureX <= -kit.CompactSidebarTravel {
 		a.winLifecycle.gestureX = 0
 		a.compactNavA.compactSidebarOpen = true
 	}
@@ -549,7 +422,7 @@ func (a *app) handleCompactSidebarTrackpadCloseWithContext(c *ui.Context, ev ui.
 	}
 	a.winLifecycle.gestureTime = ev.Time
 	a.winLifecycle.gestureX += trackpadSwipeDX(ev)
-	if a.winLifecycle.gestureX >= compactSidebarTravel {
+	if a.winLifecycle.gestureX >= kit.CompactSidebarTravel {
 		a.winLifecycle.gestureX = 0
 		a.compactNavA.compactSidebarOpen = false
 		a.markVisibleActiveSessionRead()
@@ -560,7 +433,7 @@ func (a *app) handleCompactSidebarTrackpadCloseWithContext(c *ui.Context, ev ui.
 	return true
 }
 
-func (a *app) compactSidebarToggle(c *ui.Context, p uiPalette, closeDrawer bool) ui.Element {
+func (a *app) compactSidebarToggle(c *ui.Context, p kit.Palette, closeDrawer bool) ui.Element {
 	tx := a.tx(c)
 	key, label := "sidebar-toggle", tx.ShowSidebar()
 	if closeDrawer {
@@ -578,12 +451,12 @@ func (a *app) compactSidebarToggle(c *ui.Context, p uiPalette, closeDrawer bool)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
 		color = p.Text
-	} else if touchHover(c, btn) {
+	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 		color = p.Text
 	}
-	applyTouchPressScale(c, btn, 0.92, a.agentMotionDisabled(c))
-	btn.Children(func() { sidebarIcon.standardView(c, color) })
+	kit.ApplyTouchPressScale(c, btn, 0.92, a.agentMotionDisabled(c))
+	btn.Children(func() { kit.SidebarIcon.StandardView(c, color) })
 	btn.OnClick(func() {
 		if a.compactNavA.compactWorkspace && !a.compactNavA.compactSidebarOpen {
 			a.blurFocusedInputs(c)
@@ -681,7 +554,7 @@ func (a *app) setSlideOverInspectorOpen(win *WorkspaceWindow, open bool) {
 	}
 }
 
-func (a *app) renderPhoneSessionListBack(c *ui.Context, p uiPalette, blockID string) {
+func (a *app) renderPhoneSessionListBack(c *ui.Context, p kit.Palette, blockID string) {
 	tx := a.tx(c)
 	backSize := a.touchControlSize(c, 28)
 	backBtn := ui.ButtonBase(c.Key("phone-session-list-back-"+blockID)).
@@ -691,12 +564,12 @@ func (a *app) renderPhoneSessionListBack(c *ui.Context, p uiPalette, blockID str
 	if backBtn.Pressed() {
 		backBtn.Background(p.Pressed)
 		backCol = p.Text
-	} else if touchHover(c, backBtn) {
+	} else if kit.TouchHover(c, backBtn) {
 		backBtn.Background(p.Hover)
 		backCol = p.Text
 	}
-	applyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
-	backBtn.Children(func() { navBackIcon.standardView(c, backCol) })
+	kit.ApplyTouchPressScale(c, backBtn, 0.92, a.agentMotionDisabled(c))
+	backBtn.Children(func() { navBackIcon.StandardView(c, backCol) })
 	backBtn.OnClick(func() {
 		a.touchHapticLight(c)
 		a.compactNavA.phoneRootSkipAnim = false

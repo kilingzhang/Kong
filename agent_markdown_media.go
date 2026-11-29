@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"github.com/egoist/mygo/ui/video"
+	"kong/internal/ui/kit"
 	"math"
 	"net/url"
 	"os"
@@ -457,7 +458,7 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 			return false
 		}
 		t := mc.Theme()
-		p := a.themePalette(t.Dark, uiColors(t.Dark))
+		p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 		tones := a.agentChatTones(t, p)
 		tx := a.tx(mc)
 		hasRichMedia := false
@@ -542,7 +543,7 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 					}
 					ph.Children(func() {
 						if isLoading {
-							statusWorkingIcon.standardView(mc, tones.Secondary).Shrink(0)
+							kit.StatusWorkingIcon.StandardView(mc, tones.Secondary).Shrink(0)
 						}
 						ui.Text(mc, label).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 					})

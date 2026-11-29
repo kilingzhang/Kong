@@ -7,12 +7,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
@@ -106,7 +107,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 
 func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}

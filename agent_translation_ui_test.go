@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 import (
@@ -77,7 +78,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
 	// Disabled by default: floating side orb must not render.
@@ -220,7 +221,7 @@ func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 16)
@@ -376,7 +377,7 @@ func TestTranslationUIMobileOrbClearOfComposer(t *testing.T) {
 	aDesk, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
 	aDesk.prefs.Translation.Enabled = true
 	aDesk.prefs.Translation.ReadingMode = translationModeBilingual
-	aDesk.motion = int(motionOff)
+	aDesk.motion = int(kit.MotionOff)
 	txDesk := aDesk.msg()
 	ttDesk := ui.NewTesterWith(aDesk.view, 680, 720, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerFine, ReduceMotion: true},
@@ -402,7 +403,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 	a.prefs.Translation.LearningEnabled = true
@@ -521,7 +522,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 func TestTranslationUISettingsCard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.gw.mu.Lock()
 	nc := a.gw.nodeConfigs[localServerID]
@@ -628,7 +629,7 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 	tx := a.msg()
@@ -702,7 +703,7 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 
@@ -793,7 +794,7 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1"
 	a.prefs.Translation.Model = "m1"
@@ -876,7 +877,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 
@@ -1103,7 +1104,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	a.setTestGateway(gw)
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.LearningEnabled = true
 	doneCh := make(chan struct{}, 4)
 	a.subsystems.translation.dispatchMain = func(fn func()) {
@@ -1261,7 +1262,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
@@ -1333,7 +1334,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 
 	// Advanced settings card shows cache count and Clear Cache resets it via RPC.
 	a2 := newApp()
-	a2.motion = int(motionOff)
+	a2.motion = int(kit.MotionOff)
 	a2.winLifecycle.runtimeReady = true
 	a2.subsystems.translation.dispatchMain = func(fn func()) { fn() }
 
@@ -1420,7 +1421,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 
@@ -1564,7 +1565,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 
 	tt.SetDark(false)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.LearningEnabled = false
 
@@ -1640,7 +1641,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 
 // renderTranslationSettingsCard renders Kong's built-in Phrase Translate plugin card
 // inside Settings -> Plugins & Tools -> Phrase Translate subpage.
-func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) renderTranslationSettingsCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	target := a.effectiveSettingsTarget()
@@ -1672,7 +1673,7 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.
 				ui.Text(c, tx.ExtTransReadingModeDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
 			modeSel := tp.ReadingMode
-			sel := settingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []selectOption{
+			sel := kit.SettingsSelect(c.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
 				{Value: translationModeBilingual, Label: tx.ExtTransModeBilingual()},
 				{Value: translationModeChinese, Label: tx.ExtTransModeChinese()},
 				{Value: translationModeEnglish, Label: tx.ExtTransModeEnglish()},
@@ -1691,7 +1692,7 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.
 				ui.Text(c, tx.ExtTransLearningDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
 			learnVal := tp.LearningEnabled
-			sw := settingsSwitchKeyed(c.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
+			sw := kit.SettingsSwitchKeyed(c.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
 			sw.OnChange(func() {
 				tp.LearningEnabled = learnVal
 				commitTrans()
@@ -1703,7 +1704,7 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.
 			ui.Row(c.Key("ext-trans-learn-exp-row")).FillWidth().MinHeight(32).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, tx.ExtTransLearningExpandedLabel()).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0)
 				expVal := tp.LearningExpanded
-				sw := settingsSwitchKeyed(c.Key("ext-trans-learn-exp-sw"), &expVal).Label(tx.ExtTransLearningExpandedLabel())
+				sw := kit.SettingsSwitchKeyed(c.Key("ext-trans-learn-exp-sw"), &expVal).Label(tx.ExtTransLearningExpandedLabel())
 				sw.OnChange(func() {
 					tp.LearningExpanded = expVal
 					commitTrans()
@@ -1714,7 +1715,7 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, card ui.
 
 		// Upstream reference
 		ui.Row(c.Key("ext-trans-ref-row")).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			srcBtn := settingsButton(c, "ext-trans-src-btn", p, tx.ExtTransReferenceRepo())
+			srcBtn := kit.SettingsButton(c, "ext-trans-src-btn", p, tx.ExtTransReferenceRepo())
 			srcBtn.OnClick(func() {
 				if a.winLifecycle.runtimeReady {
 					go func() { _ = mygo.Shell.OpenExternal("https://github.com/kilingzhang/phrase") }()

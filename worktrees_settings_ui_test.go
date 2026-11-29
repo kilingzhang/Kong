@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -36,7 +37,7 @@ func selectOptionInSettingsSelect(t *testing.T, tt *ui.Tester, triggerLabel, opt
 
 func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	// Include duplicate folder names, a Creation Mode project, AND a remote-machine project
@@ -90,7 +91,7 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
-		_, _, cardColor, _, _, _, _, _ := settingsSurfacesFor(theme)
+		_, _, cardColor, _, _, _, _, _ := kit.SettingsSurfacesFor(theme)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(20).Children(func() {
 			a.worktreesAdvancedSection(c, p, cardColor)
 		})

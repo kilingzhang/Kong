@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -131,7 +132,7 @@ func (a *app) renderAgentToolBodyArea(
 
 type agentToolCardPrepArgs struct {
 	t            *ui.Theme
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	ct           agentCardPalette
 	tx           locales.Messages
@@ -149,7 +150,7 @@ type agentToolCardPrepArgs struct {
 
 type agentSearchRenderCtx struct {
 	t            *ui.Theme
-	p            uiPalette
+	p            kit.Palette
 	tones        agentTones
 	ct           agentCardPalette
 	tx           locales.Messages
@@ -369,11 +370,11 @@ func (a *app) renderAgentSearchSlice(c *ui.Context, rc agentSearchRenderCtx, sta
 						fBtn.Background(ct.BadgeBg)
 					}
 					fBtn.Children(func() {
-						agentToolFileIcon(row.file).standardView(c, tones.Secondary).Shrink(0)
+						agentToolFileIcon(row.file).StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(500).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 						if fBtn.Hovered() {
-							externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+							kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						}
 					})
 					fBtn.OnClick(func() {
@@ -382,7 +383,7 @@ func (a *app) renderAgentSearchSlice(c *ui.Context, rc agentSearchRenderCtx, sta
 					})
 				} else {
 					ui.Row(c).Height(21).Padding(0, 6).Radius(5).Gap(5).AlignItems(ui.Center).Background(ct.BadgeBg).MinWidth(0).Children(func() {
-						agentToolFileIcon(row.file).standardView(c, tones.Secondary).Shrink(0)
+						agentToolFileIcon(row.file).StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, rel).Font(rc.monoFont).FontSize(rc.smallFont).FontWeight(500).TextColor(p.Text).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})

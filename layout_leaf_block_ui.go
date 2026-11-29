@@ -3,12 +3,13 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
 type leafPaneRenderSpec struct {
 	t               *ui.Theme
-	p               uiPalette
-	m               UIMetrics
+	p               kit.Palette
+	m               kit.UIMetrics
 	wl              *workspaceLayout
 	win             *WorkspaceWindow
 	layer           *WindowLayer
@@ -68,7 +69,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 	}
 
 	hovered := leaf.Hovered()
-	noHover := effectiveNoHover(c)
+	noHover := kit.EffectiveNoHover(c)
 	if a.prefs.Interface.FocusMouse && hovered && c.WindowActive() && isTiled && win.FocusedBlockID != blk.ID {
 		win.FocusedBlockID = blk.ID
 		focused = true

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func (a *app) extensionBundlesCatalogState() (
 
 // extensionBundlesSummaryRows renders compact single-row plugin entries inside
 // the Plugins & Tools main card, drilling down into dedicated plugin subpages.
-func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
+func (a *app) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, catalog, installedList, busyID, busyAction, errPluginID, errText, _, _ := a.extensionBundlesCatalogState()
@@ -74,7 +75,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 		forceUpdateAction := busy && busyAction == extensionForceUpdateAction
 		manualUpdateCheck := busy && (busyAction == extensionCheckUpdateAction || forceUpdateAction)
 
-		ui.Column(c.Key("ext-bundle-card-"+entry.ID)).FillWidth().MinHeight(uiMetrics(false).SettingsRowHeight).Padding(9, 0).Gap(8).Justify(ui.Center).Children(func() {
+		ui.Column(c.Key("ext-bundle-card-"+entry.ID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(8).Justify(ui.Center).Children(func() {
 			ui.Row(c.Key("ext-bundle-hdr-" + entry.ID)).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
@@ -96,11 +97,11 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if busy && !manualUpdateCheck {
 						ui.Row(c.Key("ext-busy-" + entry.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-							renderPixelOrbitSpinner(c, 14, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
+							kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion)
 							ui.Text(c, tx.ExtPluginWorking()).FontSize(12).TextColor(p.Muted).SingleLine()
 						})
 					} else if !isInstalled {
-						instBtn := settingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
+						instBtn := kit.SettingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
 						instBtn.OnClick(func() {
 							id := entry.ID
 							a.runTargetExtensionRPC(id, "install", 120*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
@@ -115,7 +116,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 						})
 					} else {
 						enabledVal := installed.Record.Enabled
-						sw := settingsSwitchKeyed(c.Key("ext-enable-sw-"+entry.ID), &enabledVal).Label(tx.ExtPluginEnable()).Disabled(manualUpdateCheck)
+						sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-"+entry.ID), &enabledVal).Label(tx.ExtPluginEnable()).Disabled(manualUpdateCheck)
 						sw.OnChange(func() {
 							id := entry.ID
 							method := "plugin.disable"
@@ -128,7 +129,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 								return nil, err
 							})
 						})
-						manageBtn := settingsButton(c, "ext-manage-btn-"+entry.ID, p, tx.AgentsManageAction())
+						manageBtn := kit.SettingsButton(c, "ext-manage-btn-"+entry.ID, p, tx.AgentsManageAction())
 						manageBtn.OnClick(func() {
 							a.settings.navigateSubpage("plugin_" + entry.ID)
 						})
@@ -148,7 +149,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 
 // artideckPluginSubpage renders the dedicated Artideck extension detail subpage
 // (status, update channel/controls, workflow & display options, diagnostics, rollback, uninstall).
-func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	previewSID, catalog, installedList, busyID, busyAction, errPluginID, errText, doctorPluginID, doctorChecks := a.extensionBundlesCatalogState()
@@ -205,11 +206,11 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 
 				if busy && !manualUpdateCheck {
 					ui.Row(c.Key("ext-busy-" + entry.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						renderPixelOrbitSpinner(c, 14, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
+						kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion)
 						ui.Text(c, tx.ExtPluginWorking()).FontSize(12).TextColor(p.Muted).SingleLine()
 					})
 				} else if !isInstalled {
-					instBtn := settingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
+					instBtn := kit.SettingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
 					instBtn.OnClick(func() {
 						id := entry.ID
 						a.runTargetExtensionRPC(id, "install", 120*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
@@ -224,7 +225,7 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 					})
 				} else {
 					enabledVal := installed.Record.Enabled
-					sw := settingsSwitchKeyed(c.Key("ext-enable-sw-"+entry.ID), &enabledVal).Label(tx.ExtPluginEnable()).Disabled(manualUpdateCheck)
+					sw := kit.SettingsSwitchKeyed(c.Key("ext-enable-sw-"+entry.ID), &enabledVal).Label(tx.ExtPluginEnable()).Disabled(manualUpdateCheck)
 					sw.OnChange(func() {
 						id := entry.ID
 						method := "plugin.disable"
@@ -254,12 +255,12 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 				ui.Row(c.Key("ext-main-actions-"+entry.ID)).FillWidth().Padding(2, 0, 0, 0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 					if a.subsystems.extUI.confirmUninstallID == entry.ID {
-						cancelBtn := settingsButton(c, "ext-uninst-cancel-"+entry.ID, p, tx.ServerCancel())
+						cancelBtn := kit.SettingsButton(c, "ext-uninst-cancel-"+entry.ID, p, tx.ServerCancel())
 						cancelBtn.OnClick(func() {
 							a.subsystems.extUI.confirmUninstallID = ""
 							c.Services().Invalidate()
 						})
-						confirmBtn := settingsDangerButton(c, "ext-uninst-confirm-"+entry.ID, p, tx.ExtConfirmFullUninstall())
+						confirmBtn := kit.SettingsDangerButton(c, "ext-uninst-confirm-"+entry.ID, p, tx.ExtConfirmFullUninstall())
 						confirmBtn.OnClick(func() {
 							if busyID != "" {
 								return
@@ -276,7 +277,7 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 							})
 						})
 					} else {
-						unBtn := settingsDangerButton(c, "ext-uninst-btn-"+entry.ID, p, tx.ExtUninstall())
+						unBtn := kit.SettingsDangerButton(c, "ext-uninst-btn-"+entry.ID, p, tx.ExtUninstall())
 						unBtn.OnClick(func() {
 							a.subsystems.extUI.confirmUninstallID = entry.ID
 							c.Services().Invalidate()
@@ -309,7 +310,7 @@ type artideckAdvancedCardState struct {
 	doctorChecks   []kongrpc.PluginDoctorCheck
 }
 
-func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Color, st artideckAdvancedCardState) {
+func (a *app) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color, st artideckAdvancedCardState) {
 	tx := a.tx(c)
 	t := c.Theme()
 	entry := st.entry
@@ -327,7 +328,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 					ui.Text(c, tx.ExtWorkflowModeDesc()).FontSize(11.5).TextColor(p.Muted)
 				})
 				profSel := curProfile
-				sel := settingsSelect(c.Key("ext-prof-sel-"+entry.ID), &profSel, []selectOption{
+				sel := kit.SettingsSelect(c.Key("ext-prof-sel-"+entry.ID), &profSel, []kit.SelectOption{
 					{Value: "full_workflow", Label: tx.ExtWorkflowFull()},
 					{Value: "artifacts_only", Label: tx.ExtWorkflowArtifactsOnly()},
 				})
@@ -343,7 +344,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 					ui.Text(c, tx.ExtOpenModeDesc()).FontSize(11.5).TextColor(p.Muted)
 				})
 				openSel := curOpenMode
-				sel := settingsSelect(c.Key("ext-open-sel-"+entry.ID), &openSel, []selectOption{
+				sel := kit.SettingsSelect(c.Key("ext-open-sel-"+entry.ID), &openSel, []kit.SelectOption{
 					{Value: "timeline_card_only", Label: tx.ExtOpenModeCardOnly()},
 					{Value: "right_panel", Label: tx.ExtOpenModeRightPanel()},
 					{Value: "external_browser", Label: tx.ExtOpenModeExternalBrowser()},
@@ -354,7 +355,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 			})
 
 			ui.Row(c.Key("ext-actions-"+entry.ID)).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				srcBtn := settingsButton(c, "ext-src-btn-"+entry.ID, p, tx.ExtOpenUpstreamRepo())
+				srcBtn := kit.SettingsButton(c, "ext-src-btn-"+entry.ID, p, tx.ExtOpenUpstreamRepo())
 				srcBtn.OnClick(func() {
 					urlStr := entry.UpstreamRepo
 					if a.winLifecycle.runtimeReady && urlStr != "" {
@@ -362,7 +363,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 					}
 				})
 
-				docBtn := settingsButton(c, "ext-doctor-btn-"+entry.ID, p, tx.ExtRunDiagnostics())
+				docBtn := kit.SettingsButton(c, "ext-doctor-btn-"+entry.ID, p, tx.ExtRunDiagnostics())
 				docBtn.OnClick(func() {
 					id := entry.ID
 					targetSID := previewSID
@@ -406,7 +407,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 	})
 }
 
-func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongrpc.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
+func (a *app) artideckUpdateSettingsRow(c *ui.Context, p kit.Palette, installed kongrpc.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
 	tx := a.tx(c)
 	state := installed.UpdateState
 	if forceUpdating && state != "applying" {
@@ -451,7 +452,7 @@ func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed ko
 	disabled := !installed.Record.Enabled || busy || inFlight
 	row := ui.Row(c.Key("ext-artideck-updates")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center)
 	labelMinW := float32(0)
-	if isPhoneWorkspace(c) || state == "failed" {
+	if kit.IsPhoneWorkspace(c) || state == "failed" {
 		row.Wrap().GapX(12).GapY(8)
 		labelMinW = 176
 	}
@@ -468,23 +469,23 @@ func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed ko
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			switch state {
 			case "checking", "applying":
-				renderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
-				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).Disabled(true)
+				kit.RenderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
+				kit.SettingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).Disabled(true)
 			case "waiting_for_idle":
-				settingsPrimaryButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
+				kit.SettingsPrimaryButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
 					Tooltip(tx.ExtArtideckForceRestartUpdateTooltip()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionForceUpdateAction, true) })
 			case "failed":
-				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
+				kit.SettingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionCheckUpdateAction, false) })
-				settingsButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
+				kit.SettingsButton(c, "ext-force-update-btn-artideck", p, tx.ExtArtideckForceRestartUpdate()).
 					Tooltip(tx.ExtArtideckForceRestartUpdateTooltip()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionForceUpdateAction, true) })
 			default:
-				settingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
+				kit.SettingsButton(c, "ext-check-update-btn-artideck", p, tx.UpdatesActionCheck()).
 					Disabled(disabled).
 					OnClick(func() { triggerUpdate(extensionCheckUpdateAction, false) })
 			}
@@ -525,7 +526,7 @@ func (a *app) renderAgentExtensionArtifactCard(c *ui.Context, args extensionArti
 		FillWidth().Padding(10, 13).Radius(13).
 		Background(p.SurfaceSubtle).Border(0.75, tones.CardBorder).
 		Label(title)
-	if touchHover(c, box) {
+	if kit.TouchHover(c, box) {
 		box.Background(p.Hover).Border(0.75, p.Accent.Alpha(.38))
 	}
 	box.OnClick(func() {
@@ -554,7 +555,7 @@ func (a *app) renderAgentExtensionArtifactCard(c *ui.Context, args extensionArti
 // renderAgentExtensionEventCard renders a structured automated review-submission notice card
 // preserving chronological order, type badge, artifact jump link, and original line breaks.
 func (a *app) renderAgentExtensionEventCard(
-	c *ui.Context, _ *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	c *ui.Context, _ *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
 	blockID string, item *agentRenderItem,
 ) {
 	if item == nil || item.ExtensionEvent == nil {
@@ -579,7 +580,7 @@ func (a *app) renderAgentExtensionEventCard(
 				jumpBtn := ui.ButtonBase(c.Key("ext-evt-jump-"+agentItemKey(item))).
 					Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
 					Background(p.Canvas).Border(0.5, tones.CardBorder).Label(tx.ExtArtifactOpenPreview())
-				if touchHover(c, jumpBtn) {
+				if kit.TouchHover(c, jumpBtn) {
 					jumpBtn.Background(p.Hover)
 				}
 				jumpBtn.OnClick(func() {

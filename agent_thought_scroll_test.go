@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Thought-Follow", h.repoDir)
 	if err != nil {
@@ -130,7 +131,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Stream-Stable", h.repoDir)
 	if err != nil {
@@ -262,7 +263,7 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("codesandbox-releasetools", h.repoDir)
 	if err != nil {
@@ -516,7 +517,7 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	a.prefs.Interface.Material = 1
 	a.prefs.Developer.MinimalStream = true
 	a.material = 1
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Minimal-Stream-Audit", h.repoDir)
 	if err != nil {

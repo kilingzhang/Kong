@@ -7,18 +7,17 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
-
-const platformDesktop = true
 
 type mobileQRScannerState struct{}
 
-func (*app) openMobileQRScanner()                           {}
-func (*app) closeMobileQRScanner()                          {}
-func (*app) renderPlatformQRScanner(*ui.Context, uiPalette) {}
-func (*app) agentPickImages(string, bool)                   {}
-func (*app) feedbackPickImages(bool)                        {}
-func ensureMobilePhotosPermission(context.Context) bool     { return false }
+func (*app) openMobileQRScanner()                             {}
+func (*app) closeMobileQRScanner()                            {}
+func (*app) renderPlatformQRScanner(*ui.Context, kit.Palette) {}
+func (*app) agentPickImages(string, bool)                     {}
+func (*app) feedbackPickImages(bool)                          {}
+func ensureMobilePhotosPermission(context.Context) bool       { return false }
 
 func (a *app) openSettings() {
 	a.refreshServerStatus()
@@ -80,13 +79,13 @@ func (a *app) openSettings() {
 	w.Focus()
 }
 
-func (a *app) renderPlatformSettings(c *ui.Context, p uiPalette) {
+func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 	if a.settings.inWindowOpen {
 		a.renderInWindowSettings(c, p)
 	}
 }
 
-func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
+func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
 	if !a.isDesktopPlatform() {
 		a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
 		return
@@ -94,7 +93,7 @@ func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.El
 	btn.OnClick(func() { a.agentOpenAttachmentPicker(blockID) })
 }
 
-func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ uiPalette, btn ui.Element) {
+func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.Element) {
 	btn.OnClick(func() { a.openFeedbackFilePicker() })
 }
 

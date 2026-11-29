@@ -10,12 +10,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = "review-session"
@@ -40,7 +41,7 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		}
 		a.reconcileInlineArtideckChoice(blk.ID, sv)
 		theme := c.Theme()
-		p := a.themePalette(theme.Dark, uiColors(theme.Dark))
+		p := a.themePalette(theme.Dark, kit.Colors(theme.Dark))
 		tx := a.tx(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: theme, p: p, tx: tx, blockID: blk.ID, item: history, statusLabel: "Approved"})
@@ -165,7 +166,7 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = "adaptive-height-session"
@@ -249,7 +250,7 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sessID)
 	artItem := &agentRenderItem{
@@ -336,7 +337,7 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	sessID := sess.ID
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	sv := a.agent.ensureSessionView(sessID)
 	var items []*agentRenderItem
@@ -411,7 +412,7 @@ func TestRightPanelArtideckReloadInUnifiedHeader(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 
 	card := agentproto.ArtifactCardMeta{
 		ID:          "art-artideck-document-m0vmlAU333SpnIo2784GS",

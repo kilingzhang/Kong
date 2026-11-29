@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func (a *app) showUpdateStatus() {
@@ -283,28 +284,28 @@ func (a *app) formattedLastChecked() string {
 	return t.Local().Format("2006-01-02 15:04")
 }
 
-func updateAutomationOptions(tx locales.Messages) []selectOption {
-	return []selectOption{
+func updateAutomationOptions(tx locales.Messages) []kit.SelectOption {
+	return []kit.SelectOption{
 		{Value: "auto", Label: tx.UpdatesAutoDownload()},
 		{Value: "check", Label: tx.UpdatesAutoNotify()},
 		{Value: "manual", Label: tx.UpdatesAutoManual()},
 	}
 }
 
-func updateChannelOptions(tx locales.Messages) []selectOption {
-	return []selectOption{
+func updateChannelOptions(tx locales.Messages) []kit.SelectOption {
+	return []kit.SelectOption{
 		{Value: "stable", Label: tx.UpdatesChannelStable()},
 		{Value: "beta", Label: tx.UpdatesChannelBeta()},
 	}
 }
 
-func (a *app) updatesSubpageSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) updatesSubpageSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	settingsHeading(c, p, tx.UpdatesHeading(), true)
 	a.renderUpdatesSettingsCard(c, p, card, true)
 }
 
-func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Options {
+func (a *app) updaterMarkdownOptions(c *ui.Context, p kit.Palette) *markdown.Options {
 	dark := c.Theme().Dark
 	slot := &a.subsystems.updater.mdOptsLight
 	if dark {
@@ -348,7 +349,7 @@ func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Optio
 	return opts
 }
 
-func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Color, includeAutomation bool) {
+func (a *app) renderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Color, includeAutomation bool) {
 	tx := a.tx(c)
 	u := &a.prefs.Updates
 	commitUpdates := a.updatePreferencesChanged
@@ -357,42 +358,42 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				switch a.subsystems.updater.phase {
 				case updatePhaseChecking:
-					renderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
+					kit.RenderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
+					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
 				case updatePhaseDownloading:
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
+					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
 				case updatePhaseAvailable:
 					if a.prefs.Updates.SkippedVersion != a.subsystems.updater.availableVersion && a.subsystems.updater.availableVersion != "" {
-						settingsButton(c, "updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(a.skipAvailableUpdate)
+						kit.SettingsButton(c, "updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(a.skipAvailableUpdate)
 					}
-					settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(a.downloadAndStageUpdate)
+					kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(a.downloadAndStageUpdate)
 				case updatePhaseReady:
 					if a.hasActiveAgentTurn() && !a.subsystems.updater.applyWhenIdle {
-						settingsButton(c, "updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
-						settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionWhenIdle()).OnClick(func() {
+						kit.SettingsButton(c, "updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+						kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionWhenIdle()).OnClick(func() {
 							a.acceptUpdateWhenIdle(a.winLifecycle.settingsWin)
 						})
 					} else {
-						settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+						kit.SettingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
 					}
 				case updatePhaseError:
 					switch a.subsystems.updater.errKind {
 					case updateErrInstall:
-						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(a.downloadAndStageUpdate)
+						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(a.downloadAndStageUpdate)
 					case updateErrCheck:
-						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
+						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
 					default:
-						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
+						kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
 					}
 				default:
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
+					kit.SettingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.winLifecycle.settingsWin) })
 				}
 			})
 		})
 		if a.subsystems.updater.phase == updatePhaseDownloading {
-			applyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
+			kit.ApplyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
 				pct := float32(max(2, min(100, a.subsystems.updater.progressPct))) / 100.0
-				renderHD2DDitherProgressBar(c, "updates-download-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: pct, Dark: c.Theme().Dark, DisableMotion: a.agentMotionDisabled(c)})
+				kit.RenderHD2DDitherProgressBar(c, "updates-download-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: pct, Dark: c.Theme().Dark, DisableMotion: a.agentMotionDisabled(c)})
 			})
 		}
 		if (a.subsystems.updater.phase == updatePhaseAvailable || a.subsystems.updater.phase == updatePhaseReady) && strings.TrimSpace(a.subsystems.updater.releaseNotes) != "" {
@@ -400,9 +401,9 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 			if notesVer == "" {
 				notesVer = a.subsystems.updater.stagedVersion
 			}
-			_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(c.Theme())
+			_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
 			settingsRule(c, p)
-			applyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
+			kit.ApplyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
 				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
 				ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
 					ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
@@ -414,13 +415,13 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 		if includeAutomation {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
-				settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
+				kit.SettingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
 					MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 			})
 		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
-			settingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
+			kit.SettingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
 				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(a.updateChannelChanged)
 		})
 	})
@@ -444,7 +445,7 @@ func plainUpdateNotesSummary(notes string) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages) {
+func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
 	phase := a.subsystems.updater.phase
 	var label string
 	var onClick func()
@@ -498,7 +499,7 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 			Colors:       true,
 			Duration:     160 * time.Millisecond,
 			ExitDuration: 120 * time.Millisecond,
-			Ease:         motionEaseOut,
+			Ease:         kit.MotionEaseOut,
 			Enter:        &ui.Motion{Scale: 0.86, Opacity: 0},
 			Exit:         &ui.Motion{Scale: 0.86, Opacity: 0},
 		})
@@ -537,14 +538,14 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 		}
 	}
 
-	applyInteractivePressScale(c, btn, 0.95, 0.92, disableMotion)
+	kit.ApplyInteractivePressScale(c, btn, 0.95, 0.92, disableMotion)
 	btn.OnClick(onClick)
 
 	btn.Children(func() {
 		glyphBox := ui.Box(c.Key("sidebar-update-glyph")).Size(20, 20).Center().Shrink(0)
 		if phase == updatePhaseReady {
 			glyphBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				drawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, mapBoolFloat(t.Dark, 0.30, 0.20))
+				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, mapBoolFloat(t.Dark, 0.30, 0.20))
 			})
 		}
 		glyphBox.Children(func() {
@@ -554,14 +555,14 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 				if btn.Hovered() || btn.Pressed() {
 					availCol = p.Accent
 				}
-				renderPixelStatusGlyph(c, "available", 14, availCol, t.Dark, p, true)
+				kit.RenderPixelStatusGlyph(c, "available", 14, availCol, t.Dark, p, true)
 			case updatePhaseDownloading:
 				targetPct := float32(max(4, min(100, a.subsystems.updater.progressPct)))
-				renderPixelProgressRing(c, "sidebar-update-pct", 15, targetPct, p.Accent, disableMotion)
+				kit.RenderPixelProgressRing(c, "sidebar-update-pct", 15, targetPct, p.Accent, disableMotion)
 			case updatePhaseReady:
-				renderPixelStatusGlyph(c, "ready", 14, p.Success, t.Dark, p, true)
+				kit.RenderPixelStatusGlyph(c, "ready", 14, p.Success, t.Dark, p, true)
 			case updatePhaseError:
-				renderPixelStatusGlyph(c, "blocked", 14, p.Warning, t.Dark, p, true)
+				kit.RenderPixelStatusGlyph(c, "blocked", 14, p.Warning, t.Dark, p, true)
 			}
 		})
 	})

@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 type sidebarTestEnv struct {
@@ -71,7 +72,7 @@ func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
 
 	a := newApp()
 	a.prefs.Interface.Language = lang
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(snap)
 
@@ -122,7 +123,7 @@ func findInPopup(tt *testpreview.Tester, role ui.Role, name string) (ui.Rect, bo
 }
 
 func findSidebarButton(tt *testpreview.Tester, name string) (ui.Rect, bool) {
-	maxX := uiMetrics(false).SidebarWidth + 2
+	maxX := kit.Metrics(false).SidebarWidth + 2
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == name && info.Bounds.X+info.Bounds.W <= maxX && info.Bounds.Y >= 36 {
 			return info.Bounds, true
@@ -350,7 +351,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 	}
 
 	// 1. Search, project filter, add project, and New chat share one single-row centerline across min/default/max widths.
-	for _, w := range []float32{220, uiMetrics(false).SidebarWidth, 380} {
+	for _, w := range []float32{220, kit.Metrics(false).SidebarWidth, 380} {
 		a.sidebarWidth = w
 		tt.Frame()
 		search := findHeaderEl(ui.RoleTextField, a.msg().SidebarSearchLabel())
@@ -380,7 +381,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 			}
 		}
 	}
-	a.sidebarWidth = uiMetrics(false).SidebarWidth
+	a.sidebarWidth = kit.Metrics(false).SidebarWidth
 	tt.Frame()
 
 	// 2. Search box styling: borderless/fill-less at rest, hover surface on pointer hover, accent ring when focused.
@@ -676,7 +677,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 
 	// 6. Submitting first message creates real session with derived title and preserves ⌘[ Back history.
 	prevMotion := a.motion
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "Build lazy draft session flow"
 	tt.Frame()
@@ -713,10 +714,10 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 		motion int
 		reduce bool
 	}{
-		{"en", int(motionOff), false},
-		{"zh-Hans", int(motionOff), false},
-		{"en", int(motionNatural), true},
-		{"zh-Hans", int(motionNatural), true},
+		{"en", int(kit.MotionOff), false},
+		{"zh-Hans", int(kit.MotionOff), false},
+		{"en", int(kit.MotionNatural), true},
+		{"zh-Hans", int(kit.MotionNatural), true},
 	} {
 		a.setLanguage(cfg.lang)
 		a.motion = cfg.motion
@@ -732,7 +733,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 		}
 	}
 	a.setLanguage("en")
-	a.motion = int(motionNatural)
+	a.motion = int(kit.MotionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	tt.Frame()
 
@@ -836,7 +837,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	if !okRec {
 		t.Fatal("missing Recents shelf header")
 	}
-	maxX := uiMetrics(false).SidebarWidth + 2
+	maxX := kit.Metrics(false).SidebarWidth + 2
 	unpinBtns := make([]ui.AccessInfo, 0)
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == m.AgentUnpinSession() && info.Bounds.X+info.Bounds.W <= maxX && info.Bounds.Y < recentsHdr.Y {
@@ -1202,12 +1203,12 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 		lang     string
 		dark     bool
 		material int
-		motion   motionMode
+		motion   kit.MotionMode
 		reduce   bool
 	}{
-		{"en", false, 0, motionOff, false},
-		{"zh-Hans", true, 0, motionSnappy, true},
-		{"zh-Hans", false, 1, motionOff, false},
+		{"en", false, 0, kit.MotionOff, false},
+		{"zh-Hans", true, 0, kit.MotionSnappy, true},
+		{"zh-Hans", false, 1, kit.MotionOff, false},
 	} {
 		a.setLanguage(cfg.lang)
 		a.material = cfg.material
@@ -1291,7 +1292,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		} else {
 			a.prefs.Themes.LightID = tc.themeID
 		}
-		p := a.themePalette(tc.dark, uiColors(tc.dark))
+		p := a.themePalette(tc.dark, kit.Colors(tc.dark))
 		th := &ui.Theme{Dark: tc.dark, Background: p.Canvas, Text: p.Text, Border: p.Border, Accent: p.Accent}
 		surf := a.agentSurfaces(th, p)
 		if surf.PopoverBg.A != 255 {
@@ -1414,9 +1415,9 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		motion int
 		reduce bool
 	}{
-		{"en", int(motionOff), false},
-		{"zh-Hans", int(motionOff), false},
-		{"en", int(motionNatural), true},
+		{"en", int(kit.MotionOff), false},
+		{"zh-Hans", int(kit.MotionOff), false},
+		{"en", int(kit.MotionNatural), true},
 	} {
 		a.agentClearProjectFilter()
 		a.setLanguage(tc.lang)
@@ -2112,7 +2113,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	tt := newTester(t, a)
 	m := a.msg()
@@ -2394,7 +2395,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 
 	aOld := newApp()
 	aOld.prefs.Interface.Language = "zh-Hans"
-	aOld.motion = int(motionOff)
+	aOld.motion = int(kit.MotionOff)
 	aOld.setTestAgentService(svcOld)
 	aOld.applyAgentIndex(snapOld)
 	ttOld := newTester(t, aOld)

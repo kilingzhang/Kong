@@ -17,6 +17,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 type paneTerminalTheme struct {
@@ -70,7 +71,7 @@ func terminalReadyForStagedInput(term *paneTerminal, _, _ string, waited time.Du
 func (*app) applyTerminalSettingsLive() {}
 
 func platformTerminalTheme(dark bool) *paneTerminalTheme {
-	p := uiColors(dark)
+	p := kit.Colors(dark)
 	th := &paneTerminalTheme{Foreground: p.Text, Background: p.Canvas}
 	for i := range th.Palette {
 		th.Palette[i] = terminalUIColor(ansi.BasicColor(i), p.Text)
@@ -347,7 +348,7 @@ func (t *paneTerminal) row(y int, theme *paneTerminalTheme) []ui.Span {
 	return spans
 }
 
-func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlockView) ui.Element {
+func (a *app) renderTerminalSurface(c *ui.Context, p kit.Palette, v *terminalBlockView) ui.Element {
 	term := v.term
 	tx := a.tx(c)
 	th := a.appTerminalTheme(a.resolvedShellDark(c.Theme().Dark))
@@ -459,7 +460,7 @@ func (t *paneTerminal) textKey(key ui.TextKey) bool {
 	return true
 }
 
-func (a *app) renderTerminalTouchKeys(c *ui.Context, p uiPalette, term *paneTerminal, input *ui.Handle, v *terminalBlockView) {
+func (a *app) renderTerminalTouchKeys(c *ui.Context, p kit.Palette, term *paneTerminal, input *ui.Handle, v *terminalBlockView) {
 	a.renderTerminalTouchAccessoryBar(c, p, &term.touch, terminalTouchBarActions{
 		SendKey:  term.sendKey,
 		SendText: term.sendText,

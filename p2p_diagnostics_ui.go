@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -317,7 +318,7 @@ func (a *app) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 
 type p2pDiagDialogCtx struct {
 	t          *ui.Theme
-	p          uiPalette
+	p          kit.Palette
 	tx         locales.Messages
 	trackColor ui.Color
 	popupColor ui.Color
@@ -348,7 +349,7 @@ func (a *app) renderP2PDiagVerdictAndLocal(c *ui.Context, dc p2pDiagDialogCtx) {
 				bypassLbl = tx.ServerCopied()
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				settingsButton(c, "p2p-diag-copy-bypass", p, bypassLbl).Height(26).OnClick(func() {
+				kit.SettingsButton(c, "p2p-diag-copy-bypass", p, bypassLbl).Height(26).OnClick(func() {
 					services.WriteClipboard(p2pProxyBypassSnippet)
 					s.p2pDiag.p2pBypassCopiedUntil = time.Now().Add(2 * time.Second)
 					a.invalidateAllWindows()
@@ -391,7 +392,7 @@ func (a *app) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogCtx) {
 	ui.Column(c.Key("p2p-diag-relays")).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ServerP2PDiagRelaysSection()).FontSize(12).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
-			settingsButton(c, "p2p-diag-manage-relays", p, tx.ServerIrohRelayManage()).
+			kit.SettingsButton(c, "p2p-diag-manage-relays", p, tx.ServerIrohRelayManage()).
 				Height(24).
 				OnClick(func() {
 					s.p2pDiag.p2pDiagManageRelays = !s.p2pDiag.p2pDiagManageRelays
@@ -567,7 +568,7 @@ func (a *app) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCtx) {
 							if probingPeer {
 								peerBtnLbl = tx.ServerP2PRefreshing()
 							}
-							settingsButton(c, "p2p-diag-probe-peer-"+hostID, p, peerBtnLbl).
+							kit.SettingsButton(c, "p2p-diag-probe-peer-"+hostID, p, peerBtnLbl).
 								Height(22).Disabled(probingPeer).
 								OnClick(func() { a.probeRemoteP2PHostAsync(hostID) })
 						}
@@ -581,14 +582,14 @@ func (a *app) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCtx) {
 	})
 }
 
-func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
+func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p kit.Palette) {
 	s := &a.server
 	if !s.p2pDiag.p2pDiagOpen {
 		return
 	}
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 	dc := p2pDiagDialogCtx{
 		t: t, p: p, tx: tx, trackColor: trackColor, popupColor: popupColor,
 		probe: a.effectiveP2PProbeSnapshot(),
@@ -630,26 +631,26 @@ func (a *app) serverP2PDiagnosticsDialog(c *ui.Context, p uiPalette) {
 				if s.p2pDiag.p2pProbing {
 					runLbl = tx.ServerP2PRefreshing()
 				}
-				settingsButton(c, "p2p-diag-rerun", p, runLbl).
+				kit.SettingsButton(c, "p2p-diag-rerun", p, runLbl).
 					Disabled(s.p2pDiag.p2pProbing).OnClick(a.runP2PDiagnosticsAsync)
 				copyLbl := tx.ServerP2PDiagCopyReport()
 				if time.Now().Before(s.p2pDiag.p2pDiagCopiedUntil) {
 					copyLbl = tx.ServerCopied()
 				}
-				settingsButton(c, "p2p-diag-copy-report", p, copyLbl).
+				kit.SettingsButton(c, "p2p-diag-copy-report", p, copyLbl).
 					OnClick(func() {
 						services.WriteClipboard(a.formatP2PDiagnosticsReport(dc.probe))
 						s.p2pDiag.p2pDiagCopiedUntil = time.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				ui.Box(c).Grow(1)
-				settingsPrimaryButton(c, "p2p-diag-close", p, tx.PairModalDone()).OnClick(dismiss)
+				kit.SettingsPrimaryButton(c, "p2p-diag-close", p, tx.PairModalDone()).OnClick(dismiss)
 			})
 		})
 	})
 }
 
-func diagKVRow(c *ui.Context, p uiPalette, monoFont, label, value string, valueColor ui.Color) {
+func diagKVRow(c *ui.Context, p kit.Palette, monoFont, label, value string, valueColor ui.Color) {
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).Width(104).Shrink(0).FontSize(11.5).TextColor(p.Muted).SingleLine()
 		ui.Text(c, value).Grow(1).MinWidth(0).FontSize(11.5).Font(monoFont).TextColor(valueColor)

@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
@@ -173,7 +174,7 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	a.server.status.Settings.TailscaleMode = "tsnet"
 	a.server.status.Network = kongproto.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
 	if !tt.HasText("Signed in as test@example.com") {
 		t.Fatal("missing actual signed-in identity")
@@ -198,7 +199,7 @@ func TestServerSmallMTUWarningNamesInterfacesAndRecommendedMTU(t *testing.T) {
 	}
 	render := func() *testpreview.Tester {
 		return testpreview.NewTester(t, func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+			ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 		}, 680, 1200)
 	}
 	tt := render()
@@ -258,7 +259,7 @@ func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T
 		a.server.confirmModal.confirmAction = func() { calls++ }
 	}
 	show()
-	tt := testpreview.NewTester(t, func(c *ui.Context) { ui.Column(c).Fill(); a.serverConfirmation(c, uiColors(false)) }, 680, 560)
+	tt := testpreview.NewTester(t, func(c *ui.Context) { ui.Column(c).Fill(); a.serverConfirmation(c, kit.Colors(false)) }, 680, 560)
 	tt.Key(0, ui.KeyEnter)
 	if a.server.confirmModal.confirmOpen || calls != 0 {
 		t.Fatal("Return must cancel without stopping server")
@@ -280,7 +281,7 @@ func TestServerAddressCopyShowsFeedback(t *testing.T) {
 	a.server.status.Network.Address = "https://kong.test.ts.net"
 	a.settings.navigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
 	if err := tt.Click("Copy"); err != nil {
 		t.Fatal(err)
@@ -306,7 +307,7 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 			st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 			a.acceptServerStatus(st)
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
-				ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+				ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 			}, 680, 1700)
 			focusServerTestField(t, tt, field.label)
 			tt.Key(ui.Super, ui.KeyA)
@@ -341,7 +342,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			if shown {
-				a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef"))
+				a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef"))
 			}
 		})
 	}, 680, 1500)
@@ -400,7 +401,7 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	a.settings.navigateSubpage("network_advanced")
 	a.acceptServerStatus(kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
 	focusServerTestField(t, tt, "Preferred Hostname")
 	tt.Key(ui.Super, ui.KeyA)
@@ -579,8 +580,8 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.connected = false
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	a.settings.navigateSubpage("network_advanced")

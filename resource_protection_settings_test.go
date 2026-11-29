@@ -12,6 +12,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	"kong/internal/ui/kit"
 )
 
 func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
@@ -37,8 +38,8 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.Motion = int(motionOff)
-	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
 	host := kongproto.HostRecord{ID: "test-host", Label: "Execution Mac"}
 	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{

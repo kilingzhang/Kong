@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -24,7 +25,7 @@ func clickButtonLabel(t *testing.T, tt *ui.Tester, label string) {
 
 func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	proj := agentproto.Project{
@@ -124,7 +125,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	a := newApp()
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
 	var (

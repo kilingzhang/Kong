@@ -9,6 +9,7 @@ import (
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func formatAgentSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
@@ -92,7 +93,7 @@ func agentSubagentStatusLabel(tx locales.Messages, status string) string {
 	}
 }
 
-func agentSubagentStatusTone(p uiPalette, tones agentTones, status string) ui.Color {
+func agentSubagentStatusTone(p kit.Palette, tones agentTones, status string) ui.Color {
 	switch status {
 	case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
 		return p.Accent
@@ -177,18 +178,18 @@ func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentproto.Subag
 	return startMs, endMs, 0, false
 }
 
-func agentSubagentProviderIcon(model, engine string) iconRef {
+func agentSubagentProviderIcon(model, engine string) kit.IconRef {
 	lowerModel := strings.ToLower(strings.TrimSpace(model))
 	lowerEngine := strings.ToLower(strings.TrimSpace(engine))
 	switch {
 	case strings.Contains(lowerEngine, "antigravity"):
-		return antigravityBrandIcon
+		return kit.AntigravityBrandIcon
 	case strings.Contains(lowerModel, "claude"):
-		return claudeCodeBrandIcon
+		return kit.ClaudeCodeBrandIcon
 	case strings.Contains(lowerModel, "opencode"):
-		return openCodeBrandIcon
+		return kit.OpenCodeBrandIcon
 	default:
-		return codexBrandIcon
+		return kit.CodexBrandIcon
 	}
 }
 
@@ -200,7 +201,7 @@ func renderAgentSubagentAvatar(c *ui.Context, opts agentSubagentAvatarOpts) ui.E
 	icon := agentSubagentProviderIcon(model, engine)
 	avatar.Children(func() {
 		iconSize := max(float32(10), size*0.64)
-		icon.drawView(c, iconSize, tones.Secondary, 0, false).AccessHidden(true)
+		icon.DrawView(c, iconSize, tones.Secondary, 0, false).AccessHidden(true)
 		if showDot {
 			dotSize := float32(6)
 			if size >= 20 {
@@ -229,7 +230,7 @@ func agentSubagentMetaForItem(a *app, it *agentRenderItem) (agentproto.SubagentS
 
 type agentSubagentTooltipArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	title         string
@@ -406,9 +407,9 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	}
 
 	rowKey := "subagent-row-" + firstNonEmptyString(it.ID, targetID, "item")
-	minHeight := workspaceControlSize(c, 28)
+	minHeight := kit.WorkspaceControlSize(c, 28)
 	if indented {
-		minHeight = workspaceControlSize(c, 26)
+		minHeight = kit.WorkspaceControlSize(c, 26)
 	}
 	rowFont := a.scaledDocFont(13.5)
 	dark := t.Dark
@@ -574,7 +575,7 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 		rowFont := a.scaledDocFont(13.5)
 		ui.Row(c.Key("subagent-grp-hdr-wrap-" + groupKey)).FillWidth().MinWidth(0).Children(func() {
 			hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-"+groupKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
-				MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
+				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
 				AlignItems(ui.Center).Justify(ui.Start).
 				Label(countLabel + " · " + mixLabel)
 			if hdr.Pressed() {

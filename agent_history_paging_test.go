@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
@@ -328,7 +329,7 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	}
 
 	// 4. Expanding Worked-for and clicking stripped cmd-02 pulls its full output; also verify Animation Style: Off.
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	tt.Frame()
 	workedRect, ok := tt.Find("工作了 2s")
 	if !ok {

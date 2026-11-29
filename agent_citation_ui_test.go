@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/ui/kit"
 )
 
 func TestAssistantCitationStandalone(t *testing.T) {
@@ -35,7 +36,7 @@ func TestAssistantCitationByteRangeToRune(t *testing.T) {
 }
 
 func TestAssistantCitationCardSpans(t *testing.T) {
-	p := uiColors(false)
+	p := kit.Colors(false)
 	tones := agentTones{Secondary: p.Muted}
 	whole := assistantCitationCardSpans(assistantCitation{Text: "全体\nの回答"}, p, tones)
 	if len(whole) != 1 || whole[0].Text != "全体 の回答" || whole[0].Background != (ui.Color{}) {
@@ -114,8 +115,8 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := c.Theme()
-		p := uiColors(tTheme.Dark)
-		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: tTheme, p: p, m: uiMetrics(false), contentPaneW: 900})
+		p := kit.Colors(tTheme.Dark)
+		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: tTheme, p: p, m: kit.Metrics(false), contentPaneW: 900})
 	}, 900, 560)
 
 	tt.Frame()

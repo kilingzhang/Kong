@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -19,8 +20,8 @@ type runtimeUninstallDialogArgs struct {
 
 type creationHeaderStatusPillArgs struct {
 	t         *ui.Theme
-	p         uiPalette
-	m         UIMetrics
+	p         kit.Palette
+	m         kit.UIMetrics
 	tx        locales.Messages
 	blk       *UIBlock
 	pv        *agentPaneView
@@ -29,7 +30,7 @@ type creationHeaderStatusPillArgs struct {
 
 type extensionArtifactCardArgs struct {
 	t           *ui.Theme
-	p           uiPalette
+	p           kit.Palette
 	tones       agentTones
 	tx          locales.Messages
 	blockID     string
@@ -60,8 +61,8 @@ type splitTreeLeafOpts struct {
 
 type floatingLayerRenderArgs struct {
 	t   *ui.Theme
-	p   uiPalette
-	m   UIMetrics
+	p   kit.Palette
+	m   kit.UIMetrics
 	wl  *workspaceLayout
 	win *WorkspaceWindow
 	fl  *WindowLayer
@@ -69,7 +70,7 @@ type floatingLayerRenderArgs struct {
 }
 
 type orchestratorTopStripArgs struct {
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
 	tx    locales.Messages
 	blk   *UIBlock
@@ -80,9 +81,9 @@ type orchestratorTopStripArgs struct {
 
 type phoneRootNavArgs struct {
 	t       *ui.Theme
-	p       uiPalette
-	m       UIMetrics
-	vp      ViewportProfile
+	p       kit.Palette
+	m       kit.UIMetrics
+	vp      kit.ViewportProfile
 	windowW float32
 	h       float32
 }
@@ -96,19 +97,10 @@ type adaptiveDialogPanelOpts struct {
 	bottomPad     float32
 }
 
-type phonePopoverSheetOpts struct {
-	key         string
-	open        *bool
-	title       string
-	sheetBg     ui.Color
-	borderCol   ui.Color
-	onOpenSheet func()
-}
-
 type rightPanelBlockOpts struct {
 	t                  *ui.Theme
-	p                  uiPalette
-	m                  UIMetrics
+	p                  kit.Palette
+	m                  kit.UIMetrics
 	fadeContent        bool
 	contentPaneW       float32
 	reserveTitleBarRgt bool
@@ -116,7 +108,7 @@ type rightPanelBlockOpts struct {
 
 type scheduledPromptCardArgs struct {
 	tones       agentTones
-	p           uiPalette
+	p           kit.Palette
 	tx          locales.Messages
 	sv          *agentSessionView
 	blockID     string
@@ -129,16 +121,16 @@ type scheduledPromptCardArgs struct {
 type settingsHistoryBtnOpts struct {
 	key           string
 	label         string
-	icon          iconRef
+	icon          kit.IconRef
 	disabled      bool
 	action        func()
-	p             uiPalette
+	p             kit.Palette
 	disableMotion bool
 }
 
 type profileModelEffortPopoverArgs struct {
 	t     *ui.Theme
-	p     uiPalette
+	p     kit.Palette
 	tones agentTones
 	tx    locales.Messages
 	keyID string
@@ -147,7 +139,7 @@ type profileModelEffortPopoverArgs struct {
 
 type workspaceHeaderActionsArgs struct {
 	t                *ui.Theme
-	p                uiPalette
+	p                kit.Palette
 	tx               locales.Messages
 	wl               *workspaceLayout
 	win              *WorkspaceWindow
@@ -160,14 +152,14 @@ type workspaceHeaderActionsArgs struct {
 
 type desktopWorkspaceArgs struct {
 	t       *ui.Theme
-	p       uiPalette
-	m       UIMetrics
+	p       kit.Palette
+	m       kit.UIMetrics
 	windowW float32
 	h       float32
 }
 
 type agentHeaderContextMenuArgs struct {
-	p               uiPalette
+	p               kit.Palette
 	tx              locales.Messages
 	wl              *workspaceLayout
 	win             *WorkspaceWindow

@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -190,7 +191,7 @@ func (a *app) toggleWorkspaceTerminalSplit(blockID string) bool {
 		return false
 	}
 	a.enterPhoneThreadView()
-	newID := wl.splitBlockSideWithPercent(targetID, "down", blockKindTerminal, goldenSplitPct)
+	newID := wl.splitBlockSideWithPercent(targetID, "down", blockKindTerminal, kit.GoldenSplitPct)
 	if newID == "" {
 		return false
 	}
@@ -242,7 +243,7 @@ func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script age
 			}
 		}
 	} else {
-		newID := wl.splitBlockSideWithPercent(chatBlk.ID, "down", blockKindTerminal, goldenSplitPct)
+		newID := wl.splitBlockSideWithPercent(chatBlk.ID, "down", blockKindTerminal, kit.GoldenSplitPct)
 		if newID == "" {
 			return ""
 		}
@@ -682,7 +683,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 	}
 	peerSplitPct := float32(50)
 	if a.prefs.Interface.GoldenSplits {
-		peerSplitPct = goldenSplitPct
+		peerSplitPct = kit.GoldenSplitPct
 	}
 	items := []phoneActionSheetItem{
 		{
@@ -708,7 +709,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 		{
 			label: tx.LayoutSplitTerminal(),
 			run: func() {
-				newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, goldenSplitPct)
+				newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, kit.GoldenSplitPct)
 				if newID != "" {
 					a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
 					v := a.ensureTerminalViewStruct(newID)
@@ -759,7 +760,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 		})
 	}
 	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
-		closeIc := closeIcon
+		closeIc := kit.CloseIcon
 		items = append(items, phoneActionSheetItem{
 			label:       tx.LayoutClosePane(),
 			icon:        &closeIc,

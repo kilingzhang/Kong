@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestExtractShellCodeBlockCommand(t *testing.T) {
@@ -119,7 +120,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.prefs.Interface.Language = "en"
 	a.prefs.Terminal.ShellMode = "zsh"
 	a.prefs.Terminal.CursorBlink = false
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	attachTestTerminalKongd(t, a)
 
@@ -289,7 +290,7 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	a.prefs.Terminal.ShellMode = "zsh"
 	a.prefs.Terminal.ExitBehavior = "keep"
 	a.prefs.Terminal.CursorBlink = false
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	attachTestTerminalKongd(t, a)
 

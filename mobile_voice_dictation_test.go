@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/mobilevoice"
+	"kong/internal/ui/kit"
 )
 
 type fakeMobileVoiceService struct {
@@ -558,7 +559,7 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
-	a.motion = int(motionSnappy)
+	a.motion = int(kit.MotionSnappy)
 	a.compactNavA.phoneOnSessionList = false
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blk.ID)

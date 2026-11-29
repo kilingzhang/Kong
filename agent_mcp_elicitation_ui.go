@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -182,7 +183,7 @@ func (a *app) renderAgentUserInputOptionsList(c *ui.Context, rc agentReqRenderCt
 						}
 					})
 					if selected {
-						checkIcon.standardView(c, p.Accent).Shrink(0)
+						kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 					}
 				})
 				rowBtn.OnClick(onPick)
@@ -260,7 +261,7 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 					if prevDisabled {
 						fg = tones.Secondary.Alpha(0.62)
 					}
-					backIcon.standardView(c, fg).Shrink(0)
+					kit.BackIcon.StandardView(c, fg).Shrink(0)
 					ui.Text(c, tx.AgentReqPrev()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 				})
 			}
@@ -278,7 +279,7 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 				})
 				nextBtn.Children(func() {
 					ui.Text(c, tx.AgentReqNext()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-					forwardIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+					kit.ForwardIcon.StandardView(c, p.AccentOnSolid).Shrink(0)
 				})
 			} else {
 				subBtn := agentReqActionButton(c, agentReqButtonOpts{
@@ -540,7 +541,7 @@ func buildAgentMcpFormAnswers(req agentproto.PendingRequest, pv *agentPaneView) 
 
 type agentMcpCardArgs struct {
 	t             *ui.Theme
-	p             uiPalette
+	p             kit.Palette
 	tones         agentTones
 	tx            locales.Messages
 	blk           *UIBlock
@@ -627,7 +628,7 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 	ui.Column(c.Key("req-mcp-hdr-block-" + req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
 		ui.Row(c.Key("req-mcp-hdr-" + req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 			ui.Row(c.Key("req-mcp-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
-				agentMcpIcon.standardView(c, p.Accent).Shrink(0)
+				agentMcpIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
@@ -692,10 +693,10 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 			if !submitting {
 				if cancelBtn.Pressed() {
 					cancelBtn.Background(p.Pressed)
-				} else if touchHover(c, cancelBtn) {
+				} else if kit.TouchHover(c, cancelBtn) {
 					cancelBtn.Background(p.Hover)
 				}
-				applyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
+				kit.ApplyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
 			}
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.AgentReqCancel()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
@@ -705,7 +706,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				if submitting {
 					return
 				}
-				playTouchHapticLight(c)
+				kit.PlayTouchHapticLight(c)
 				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "cancel",
 					HandlerAttribution: "user",
@@ -717,10 +718,10 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 			if !submitting {
 				if decBtn.Pressed() {
 					decBtn.Background(p.DangerContainer)
-				} else if touchHover(c, decBtn) {
+				} else if kit.TouchHover(c, decBtn) {
 					decBtn.Background(p.DangerContainer.Alpha(0.68))
 				}
-				applyTouchPressScale(c, decBtn, 0.95, disableMotion)
+				kit.ApplyTouchPressScale(c, decBtn, 0.95, disableMotion)
 			}
 			decBtn.Children(func() {
 				fg := tones.Secondary
@@ -734,7 +735,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				if submitting {
 					return
 				}
-				playTouchHapticWarning(c)
+				kit.PlayTouchHapticWarning(c)
 				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "decline",
 					HandlerAttribution: "user",
@@ -750,10 +751,10 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				if !submitting {
 					if sessBtn.Pressed() {
 						bg = p.Pressed
-					} else if touchHover(c, sessBtn) {
+					} else if kit.TouchHover(c, sessBtn) {
 						bg = surf.RowHover
 					}
-					applyTouchPressScale(c, sessBtn, 0.96, disableMotion)
+					kit.ApplyTouchPressScale(c, sessBtn, 0.96, disableMotion)
 				}
 				sessBtn.Background(bg).Border(0.5, tones.CardBorder)
 				sessBtn.Children(func() {
@@ -763,7 +764,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					if submitting {
 						return
 					}
-					playTouchHapticSelection(c)
+					kit.PlayTouchHapticSelection(c)
 					st.triggerBurst(c, disableMotion)
 					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "acceptForSession",
@@ -787,7 +788,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				allowBtn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
 				if allowBtn.Pressed() {
 					allowBtn.Background(p.Accent.Alpha(0.84))
-				} else if touchHover(c, allowBtn) {
+				} else if kit.TouchHover(c, allowBtn) {
 					allowBtn.Background(p.Accent.Alpha(0.92))
 				} else {
 					allowBtn.Background(p.Accent)
@@ -809,7 +810,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 				if !enabled {
 					return
 				}
-				playTouchHapticSuccess(c)
+				kit.PlayTouchHapticSuccess(c)
 				var answers map[string][]string
 				if isForm {
 					answers = buildAgentMcpFormAnswers(req, pv)

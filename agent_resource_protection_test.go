@@ -17,6 +17,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 )
 
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
@@ -70,7 +71,7 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	record, ownerStatus := peerTestKongdNodes(t, localClient, ownerClient, host, "Execution Mac")
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.motion = int(motionOff)
+	a.motion = int(kit.MotionOff)
 	a.server.client, a.server.connected, a.server.status = localClient, true, localBoot.ServerStatus
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 	a.gw.hosts = []kongproto.HostRecord{record}
