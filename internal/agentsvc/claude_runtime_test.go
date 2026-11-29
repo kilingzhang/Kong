@@ -669,7 +669,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	if len(rb.Turns) != 1 {
 		t.Fatalf("expected 1 turn after rollback, got %d", len(rb.Turns))
 	}
-	persisted := svc.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	persisted := svc.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	if persisted.ResumeSessionAt != "a1" {
 		t.Fatalf("expected ResumeSessionAt=a1 after rollback, got %+v", persisted)
 	}
@@ -783,7 +783,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, _, _ = svc.store.FindSession(sess.ID)
-	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-1",
@@ -830,7 +830,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 
 	// Clearing context (/clear -> LastTurnTotalTokens=0, LastInputTokens=0) must NOT trigger idle compaction
 	// even if cumulative session InputTokens exceeds 200K.
-	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID:  sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{InputTokens: 500_000, TotalTokens: 500_000},
 	})
@@ -1018,7 +1018,7 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  srcNativeID,
 		Turns: []agentproto.HydrateTurn{
@@ -1057,7 +1057,7 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	if len(drv.opened) != 1 || drv.opened[0].ForkFromNativeThreadID != srcNativeID || drv.opened[0].ResumeAtTurnID != "a1" {
 		t.Fatalf("unexpected OpenSession config for historical fork: %+v", drv.opened)
 	}
-	if hist := svc.loadLocalHistory(localHistoryNamespaceClaude, forkedHist.ID); len(hist.Turns) != 1 || hist.Turns[0].TurnID != "turn-1" {
+	if hist := svc.loadLocalHistory(LocalHistoryNamespaceClaude, forkedHist.ID); len(hist.Turns) != 1 || hist.Turns[0].TurnID != "turn-1" {
 		t.Fatalf("expected forked history to keep only turn-1, got %+v", hist.Turns)
 	}
 

@@ -402,7 +402,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Se
 		case eng == agentproto.EngineClaude:
 			s.rewindClaudeHistoryForCut(sess, rw)
 		case eng == agentproto.EngineFake:
-			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceFake, agentproto.EngineFake, rw); droppedAny {
+			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, LocalHistoryNamespaceFake, agentproto.EngineFake, rw); droppedAny {
 				rw.dropEngineBindings[agentproto.EngineFake] = true
 			}
 		case isNonAntigravityACPEngine(eng):
@@ -417,7 +417,7 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Se
 }
 
 func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
@@ -440,7 +440,7 @@ func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *mu
 	if len(kept) == 0 {
 		hist.TokenUsage = nil
 	}
-	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
+	s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, hist)
 	rw.dropEngineBindings[agentproto.EngineAntigravity] = true
 	if oldAgyTID != "" {
 		var cancels []context.CancelFunc
@@ -466,7 +466,7 @@ func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *mu
 }
 
 func (s *Service) rewindClaudeHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
-	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
@@ -503,7 +503,7 @@ func (s *Service) rewindClaudeHistoryForCut(sess agentproto.Session, rw *multiEn
 			rw.dropEngineBindings[agentproto.EngineClaude] = true
 		}
 	}
-	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
+	s.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, hist)
 }
 
 func (s *Service) rewindLocalNamespaceHistoryForCut(sess agentproto.Session, namespace, eng string, rw *multiEngineRewindState) bool {
@@ -538,7 +538,7 @@ func (s *Service) rewindACPHistoryForCut(sess agentproto.Session, eng string, rw
 		return
 	}
 	rw.trimmedACP = true
-	if !s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceACP, eng, rw) {
+	if !s.rewindLocalNamespaceHistoryForCut(sess, LocalHistoryNamespaceACP, eng, rw) {
 		return
 	}
 	for _, e2 := range rw.engines {

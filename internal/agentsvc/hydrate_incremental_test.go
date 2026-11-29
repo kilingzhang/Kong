@@ -106,14 +106,14 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 			{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{{ID: "i1", Kind: "assistant", Text: "v1"}}},
 		},
 	}
-	svc.saveLocalHistory(localHistoryNamespaceAntigravity, "sess-agy-1", agyDoc)
-	got1 := svc.loadLocalHistory(localHistoryNamespaceAntigravity, "sess-agy-1")
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, "sess-agy-1", agyDoc)
+	got1 := svc.loadLocalHistory(LocalHistoryNamespaceAntigravity, "sess-agy-1")
 	if len(got1.Turns) != 1 || got1.Turns[0].Items[0].Text != "v1" {
 		t.Fatalf("unexpected initial agy load: %+v", got1)
 	}
 	// Mutating returned clone must not corrupt cached copy.
 	got1.Turns[0].Items[0].Text = "mutated-local"
-	got2 := svc.loadLocalHistory(localHistoryNamespaceAntigravity, "sess-agy-1")
+	got2 := svc.loadLocalHistory(LocalHistoryNamespaceAntigravity, "sess-agy-1")
 	if got2.Turns[0].Items[0].Text != "v1" {
 		t.Fatalf("cache was mutated through returned copy: %+v", got2)
 	}
@@ -127,7 +127,7 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	if err := svc.db.PutEngineSessionState("antigravity", validSessionHistoryKey("sess-agy-1"), string(raw), futureMs); err != nil {
 		t.Fatal(err)
 	}
-	got3 := svc.loadLocalHistory(localHistoryNamespaceAntigravity, "sess-agy-1")
+	got3 := svc.loadLocalHistory(LocalHistoryNamespaceAntigravity, "sess-agy-1")
 	if got3.Turns[0].Items[0].Text != "v2-external-update" {
 		t.Fatalf("expected external DB change to invalidate cache, got %q", got3.Turns[0].Items[0].Text)
 	}
@@ -140,8 +140,8 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 			{TurnID: "ct1", Status: "completed", Items: []agentproto.TurnItem{{ID: "ci1", Kind: "assistant", Text: "cl-v1"}}},
 		},
 	}
-	svc.saveLocalHistory(localHistoryNamespaceClaude, "sess-cl-1", clDoc)
-	clGot := svc.loadLocalHistory(localHistoryNamespaceClaude, "sess-cl-1")
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, "sess-cl-1", clDoc)
+	clGot := svc.loadLocalHistory(LocalHistoryNamespaceClaude, "sess-cl-1")
 	if len(clGot.Turns) != 1 || clGot.Turns[0].Items[0].Text != "cl-v1" {
 		t.Fatalf("unexpected initial claude load: %+v", clGot)
 	}
@@ -153,7 +153,7 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	if err := svc.db.PutEngineSessionState("claude", validSessionHistoryKey("sess-cl-1"), string(clRaw), futureMs); err != nil {
 		t.Fatal(err)
 	}
-	clGot2 := svc.loadLocalHistory(localHistoryNamespaceClaude, "sess-cl-1")
+	clGot2 := svc.loadLocalHistory(LocalHistoryNamespaceClaude, "sess-cl-1")
 	if clGot2.Turns[0].Items[0].Text != "cl-v2-external" {
 		t.Fatalf("expected external claude DB change to invalidate cache, got %q", clGot2.Turns[0].Items[0].Text)
 	}

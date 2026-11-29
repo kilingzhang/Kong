@@ -29,6 +29,7 @@ var (
 	_ agentsvc.BackgroundTaskController  = (*Driver)(nil)
 	_ agentsvc.SessionMCPController      = (*Driver)(nil)
 	_ agentsvc.RuntimeModeLimitsProvider = (*Driver)(nil)
+	_ agentsvc.SyntheticLimitsProvider   = (*Driver)(nil)
 )
 
 func toProtoCapabilities(c fakeagent.Capabilities) agentproto.ProviderCapabilities {
@@ -152,7 +153,7 @@ func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ 
 	if d == nil || d.svc == nil {
 		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.HydrateFakeDriverSession(ctx, sess)
+	return d.svc.HydrateLocalSession(ctx, sess, agentsvc.LocalHistoryNamespaceFake)
 }
 
 // LoadPersistedTurns loads persisted turns from Kong's localHistoryNamespaceFake store when wired to Service.
@@ -160,7 +161,7 @@ func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentproto.Session
 	if d == nil || d.svc == nil {
 		return agentsvc.HistorySnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.LoadFakeDriverTurns(ctx, sess)
+	return d.svc.LoadLocalHistorySnapshot(agentsvc.LocalHistoryNamespaceFake, sess, agentproto.EngineFake), nil
 }
 
 // ForkSession forks an EngineFake session when SupportsNativeFork is enabled.
@@ -168,7 +169,23 @@ func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj 
 	if !d.Capabilities().SupportsNativeFork || d.svc == nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.ForkFakeDriverSession(ctx, sess, proj, opts)
+	nativeForkFn := func(ctx context.Context, srcNativeID, effModel, effEffort, effRuntime string) string {
+		ps := d.svc.ActiveProviderSession(sess.ID)
+		if ps == nil || !ps.Alive() {
+			return ""
+		}
+		if forkedID, err := ps.ForkSession(ctx, agentsvc.ProviderForkOptions{
+			SourceNativeThreadID: srcNativeID,
+			Cwd:                  proj.RootPath,
+			Model:                effModel,
+			Effort:               effEffort,
+			RuntimeMode:          effRuntime,
+		}); err == nil {
+			return strings.TrimSpace(forkedID)
+		}
+		return ""
+	}
+	return d.svc.ForkLocalHistorySession(ctx, sess, proj, agentsvc.LocalHistoryNamespaceFake, opts, nativeForkFn)
 }
 
 // InterruptSession interrupts any matching active fakeagent session when no live handle is cached in Service.
@@ -197,7 +214,7 @@ func (d *Driver) CompactSession(_ context.Context, sess agentproto.Session, _ ag
 		return err
 	}
 	if d.svc != nil {
-		d.svc.AppendFakeCompactionItem(sess.ID, 18400, 4600)
+		d.svc.AppendLocalCompactionItem(agentsvc.LocalHistoryNamespaceFake, sess.ID, 18400, 4600)
 	}
 	return nil
 }

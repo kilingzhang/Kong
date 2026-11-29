@@ -428,8 +428,8 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	if hydErr.Session.LastErrorActionURL == "" || !strings.Contains(hydErr.Session.LastErrorActionURL, "accounts.google.com") {
 		t.Fatalf("expected LastErrorActionURL populated after /demo-alerts, got %q", hydErr.Session.LastErrorActionURL)
 	}
-	if lim := svc.FakeUsageLimitsSnapshot(); lim == nil || len(lim.Windows) == 0 || lim.Windows[0].UsedPercent != 82 {
-		t.Fatalf("expected updated 82%% FakeUsageLimitsSnapshot after /demo-alerts, got %+v", lim)
+	if lim := svc.SyntheticUsageLimits(); lim == nil || len(lim.Windows) == 0 || lim.Windows[0].UsedPercent != 82 {
+		t.Fatalf("expected updated 82%% SyntheticUsageLimits after /demo-alerts, got %+v", lim)
 	}
 
 	// 5. Manual /compact persists compaction item & ForkSession duplicates turns.

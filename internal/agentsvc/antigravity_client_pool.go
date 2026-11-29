@@ -201,7 +201,7 @@ func (s *Service) cleanupAntigravitySessionRuntime(ctx context.Context, sessionI
 }
 
 func (s *Service) deleteAntigravitySessionHistory(sess agentproto.Session) {
-	s.deleteLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	s.deleteLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	s.cleanupAntigravitySessionRuntime(context.Background(), sess.ID, sess.ActiveNativeThreadID())
 }
 

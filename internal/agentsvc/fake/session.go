@@ -296,8 +296,8 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 	case fakeagent.PromptSuggestionEvent:
 		s.emit(agentproto.SessionEvent{Type: "prompt_suggestion", TurnID: ev.TurnID, Text: ev.Text})
 	case fakeagent.RateLimitWarningEvent:
-		if s.driver != nil && s.driver.svc != nil {
-			s.driver.svc.ReportFakeRateLimitWindow("5h window", 82, ev.ResetAt)
+		if s.driver != nil {
+			s.driver.reportRateLimitWindow("5h window", 82, ev.ResetAt)
 		}
 		s.emit(agentproto.SessionEvent{Type: "warning", TurnID: ev.TurnID, Text: ev.Message, WarningKey: ev.WarningKey, ResetAt: ev.ResetAt})
 	case fakeagent.BackgroundTasksChangedEvent:
@@ -343,7 +343,7 @@ func (s *Session) emitCommandEvent(ev fakeagent.CommandEvent) {
 	}
 	s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &item)
 	if ev.Background && ev.Status != "" && ev.Status != "running" && s.driver != nil && s.driver.svc != nil {
-		s.driver.svc.UpdatePersistedFakeItem(s.sessionID, ev.TurnID, item)
+		s.driver.svc.UpdatePersistedLocalItem(agentsvc.LocalHistoryNamespaceFake, s.sessionID, ev.TurnID, item)
 	}
 	if ev.Status != "" && ev.Status != "running" && s.onStep != nil {
 		s.onStep(agentsvc.StepEvent{

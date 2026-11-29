@@ -280,7 +280,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
 	var completedTurn agentproto.HydrateTurn
 	if persistTurn {
-		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID)
+		hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, ts.sessionID)
 		hist.ThreadID = ts.threadID
 		if cumDiff != "" {
 			if hist.TurnDiff != "" {
@@ -298,12 +298,12 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		}
 		hist.Turns = upsertPersistedTurn(hist.Turns, completedTurn)
 		sanitizeAntigravityTurnsControlComments(hist.Turns)
-		s.saveLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID, hist)
+		s.saveLocalHistory(LocalHistoryNamespaceAntigravity, ts.sessionID, hist)
 		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
 			s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 		}
 	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
-		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID)
+		hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, ts.sessionID)
 		s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 	}
 
@@ -759,7 +759,7 @@ func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, u
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(turnID) == "" || strings.TrimSpace(updated.ID) == "" {
 		return
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sessionID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sessionID)
 	changed := false
 	for i := range hist.Turns {
 		if hist.Turns[i].TurnID != turnID {
@@ -775,6 +775,6 @@ func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, u
 		break
 	}
 	if changed {
-		s.saveLocalHistory(localHistoryNamespaceAntigravity, sessionID, hist)
+		s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sessionID, hist)
 	}
 }

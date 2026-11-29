@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 )
@@ -707,4 +708,55 @@ func ExistingNativeThreadSet(snap agentproto.IndexSnapshot, engine string) map[s
 
 func DiagTurnItemStats(items []agentproto.TurnItem) (map[string]int, bool, int, string) {
 	return diagTurnItemStats(items)
+}
+
+// NotifyProviderStatusChanged notifies listeners when a driver's capabilities, models, or commands update live.
+func (s *Service) NotifyProviderStatusChanged(snap agentproto.ProviderStatusSnapshot) {
+	if s == nil {
+		return
+	}
+	if cb := s.callbacks.onProviderStatusChanged; cb != nil {
+		cb(snap)
+	}
+}
+
+// NotifyRateLimitsUpdated notifies listeners of updated provider account usage windows.
+func (s *Service) NotifyRateLimitsUpdated(lim kongproto.ProviderAccountLimits) {
+	if s == nil {
+		return
+	}
+	if cb := s.callbacks.onRateLimitsUpdated; cb != nil {
+		cb(lim)
+	}
+}
+
+// ActiveProviderSession returns the currently active managed ProviderSession for sessionID, if any.
+func (s *Service) ActiveProviderSession(sessionID string) ProviderSession {
+	if s == nil {
+		return nil
+	}
+	return s.activeProviderSession(sessionID)
+}
+
+// SyntheticUsageLimits returns the first registered SyntheticLimitsProvider's simulated quota snapshot, if any.
+func (s *Service) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
+	if s == nil {
+		return nil
+	}
+	s.hooks.hookMu.RLock()
+	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
+	for _, drv := range s.hooks.drivers {
+		if drv != nil {
+			drivers = append(drivers, drv)
+		}
+	}
+	s.hooks.hookMu.RUnlock()
+	for _, drv := range drivers {
+		if p, ok := drv.(SyntheticLimitsProvider); ok {
+			if lim := p.SyntheticUsageLimits(); lim != nil {
+				return lim
+			}
+		}
+	}
+	return nil
 }

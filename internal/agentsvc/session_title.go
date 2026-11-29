@@ -374,7 +374,7 @@ func (s *Service) maybeGenerateClaudeSessionTitle(sess agentproto.Session) bool 
 		defer cancel()
 		title, genErr := s.GenerateClaudeSessionTitle(sampleCtx, current, false)
 		if genErr != nil || title == "" {
-			hist := s.loadLocalHistory(localHistoryNamespaceClaude, current.ID)
+			hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, current.ID)
 			for _, t := range hist.Turns {
 				for _, it := range t.Items {
 					if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {

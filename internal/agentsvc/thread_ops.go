@@ -44,12 +44,12 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 	}
 	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
 		switch ns {
-		case localHistoryNamespaceAntigravity:
+		case LocalHistoryNamespaceAntigravity:
 			return s.forkAntigravitySession(ctx, sess, proj, opts)
-		case localHistoryNamespaceClaude:
+		case LocalHistoryNamespaceClaude:
 			return s.forkClaudeSession(ctx, sess, proj, opts)
 		default:
-			return s.forkACPSession(ctx, sess, proj, opts)
+			return s.ForkLocalHistorySession(ctx, sess, proj, ns, opts, s.NativeDriverForkFn(sess, proj, ns == LocalHistoryNamespaceACP, agentproto.DriverACP))
 		}
 	}
 	if sess.ActiveNativeThreadID() == "" {
@@ -96,10 +96,10 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 		return s.rollbackClaudeSession(ctx, sess, numTurns)
 	}
 	if sess.EffectiveEngine() == agentproto.EngineFake {
-		return s.rollbackLocalHistorySession(ctx, sess, localHistoryNamespaceFake, numTurns)
+		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
 	}
 	if s.isGenericACPSession(sess) {
-		return s.rollbackACPSession(ctx, sess, numTurns)
+		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
 	}
 	if sess.ActiveNativeThreadID() == "" {
 		return agentproto.HydrateResult{}, errors.New("session has no thread history to roll back")
@@ -135,10 +135,10 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 		return s.revertClaudeSession(ctx, sess, cleanTurn)
 	}
 	if sess.EffectiveEngine() == agentproto.EngineFake {
-		return s.revertLocalHistorySession(ctx, sess, localHistoryNamespaceFake, "Fake Agent", cleanTurn)
+		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
 	}
 	if s.isGenericACPSession(sess) {
-		return s.revertACPSession(ctx, sess, cleanTurn)
+		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
 	}
 	if sess.ActiveNativeThreadID() == "" {
 		return agentproto.HydrateResult{}, errors.New("session has no thread history to revert")
@@ -256,11 +256,11 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentpro
 		case eng == agentproto.EngineAntigravity:
 			s.deleteAntigravitySessionHistory(sess)
 		case eng == agentproto.EngineClaude:
-			s.deleteLocalHistory(localHistoryNamespaceClaude, sess.ID)
+			s.deleteLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 		case isNonAntigravityACPEngine(eng):
 			if !deletedACP {
 				deletedACP = true
-				s.deleteLocalHistory(localHistoryNamespaceACP, sess.ID)
+				s.deleteLocalHistory(LocalHistoryNamespaceACP, sess.ID)
 			}
 		case eng == agentproto.EngineCodex:
 			if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {

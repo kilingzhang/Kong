@@ -275,7 +275,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 // emitEvent(turn_completed) clears the in-memory live stream items for the turn.
 func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.Session, ev agentproto.SessionEvent, tr *activeTurnTracking) {
 	ns, ok := s.localHistoryNamespaceForSession(sess)
-	if !ok || ns == localHistoryNamespaceAntigravity {
+	if !ok || ns == LocalHistoryNamespaceAntigravity {
 		return
 	}
 	completedTurn, built := s.buildCompletedProviderTurnSnapshot(sessionID, sess, ev, tr)
@@ -284,7 +284,7 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.
 	}
 	doc := s.loadLocalHistory(ns, sessionID)
 	nativeThreadID := sess.ActiveNativeThreadID()
-	if ns == localHistoryNamespaceClaude {
+	if ns == LocalHistoryNamespaceClaude {
 		nativeThreadID = sess.NativeThreadIDForEngine(agentproto.EngineClaude)
 	}
 	if tid := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID)); tid != "" {
@@ -297,7 +297,7 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.
 	if diff := s.sessionTurnDiff(sessionID); diff != "" {
 		doc.TurnDiff = diff
 	}
-	if ns == localHistoryNamespaceClaude {
+	if ns == LocalHistoryNamespaceClaude {
 		doc.ResumeSessionAt = "" // cleared once a new turn advances the conversation
 	}
 	s.saveLocalHistory(ns, sessionID, doc)
@@ -381,7 +381,7 @@ func (s *Service) loadLocalHistorySnapshot(namespace string, sess agentproto.Ses
 }
 
 func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Session, namespace string) (agentproto.HydrateResult, error) {
-	if namespace == localHistoryNamespaceAntigravity {
+	if namespace == LocalHistoryNamespaceAntigravity {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
@@ -390,9 +390,9 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Sessi
 	preActive := activeTurnID
 	engine := ""
 	switch namespace {
-	case localHistoryNamespaceClaude:
+	case LocalHistoryNamespaceClaude:
 		engine = agentproto.EngineClaude
-	case localHistoryNamespaceFake:
+	case LocalHistoryNamespaceFake:
 		engine = agentproto.EngineFake
 	}
 	snap := s.loadLocalHistorySnapshot(namespace, sess, engine)

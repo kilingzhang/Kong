@@ -22,7 +22,7 @@ const (
 	TestSchedulerContextCloseTag         = schedulerContextCloseTag
 	TestHydrateBudgetBytes               = hydrateBudgetBytes
 	TestOlderTurnsBudgetBytes            = olderTurnsBudgetBytes
-	TestLocalHistoryNamespaceAntigravity = localHistoryNamespaceAntigravity
+	TestLocalHistoryNamespaceAntigravity = LocalHistoryNamespaceAntigravity
 )
 
 var (

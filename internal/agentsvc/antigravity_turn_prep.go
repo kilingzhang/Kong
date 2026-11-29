@@ -188,7 +188,7 @@ func (s *Service) prepareAntigravityContextualPrompt(
 			}
 		} else if prevThreadID != "" && prevThreadID != threadID {
 			// Native thread rotated (e.g. fallback from stale external thread): carry budgeted portable history.
-			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+			hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 			if handoffCtx := BuildPortableHistoryHandoff("full_thread_summary", sess.ID, hist.Turns, liveBudgetIn); strings.TrimSpace(handoffCtx) != "" {
 				providerPrompt = neutralizeAntigravitySlashCommands(handoffCtx, allSlashCmds) + agentproto.ConversationContextSeparator + providerPrompt
 			}

@@ -193,7 +193,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 			HostID: "host:test-local",
 			ReadAt: time.Now().Format(time.RFC3339),
 		}
-		if fakeLim := d.srv.agent.FakeUsageLimitsSnapshot(); fakeLim != nil {
+		if fakeLim := d.srv.agent.SyntheticUsageLimits(); fakeLim != nil {
 			snap.Accounts = append(snap.Accounts, *fakeLim)
 		}
 		raw, apiErr = marshalResp(snap)

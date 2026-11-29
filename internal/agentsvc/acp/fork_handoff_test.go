@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc_test
+package acp_test
 
 import (
 	"bufio"

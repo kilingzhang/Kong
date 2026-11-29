@@ -188,7 +188,7 @@ func (s *Server) initUsageAndTerminalServices(
 			if claudeLims := agentSvc.ClaudeUsageLimitsSnapshots(); len(claudeLims) > 0 {
 				list = append(list, claudeLims...)
 			}
-			if fakeLim := agentSvc.FakeUsageLimitsSnapshot(); fakeLim != nil {
+			if fakeLim := agentSvc.SyntheticUsageLimits(); fakeLim != nil {
 				list = append(list, *fakeLim)
 			}
 			return list

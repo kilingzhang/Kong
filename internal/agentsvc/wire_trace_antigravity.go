@@ -56,7 +56,7 @@ func (s *Service) antigravityWireCandidateDirs(sess agentproto.Session) []string
 		dirs = append(dirs, clean)
 	}
 
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	addDir(hist.ExternalAppDataDir)
 	addDir(s.antigravityACPDataDir())
 
@@ -221,7 +221,7 @@ func (s *Service) resolveAntigravityContextWindow(sessionID string, state *codex
 		}
 	}
 	if ctxWindow == 0 {
-		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sessionID)
+		hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sessionID)
 		if hist.TokenUsage != nil && hist.TokenUsage.ModelContextWindow != nil && *hist.TokenUsage.ModelContextWindow > 0 {
 			ctxWindow = *hist.TokenUsage.ModelContextWindow
 		}

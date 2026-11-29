@@ -357,7 +357,7 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	if sess.ID == "" {
 		t.Fatalf("imported session not found in snapshot: %+v", snap.Sessions)
 	}
-	if hist := svc.loadLocalHistory(localHistoryNamespaceClaude, sess.ID); len(hist.Turns) != 1 || hist.Turns[0].Items[0].Text != "Imported turn 1" {
+	if hist := svc.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID); len(hist.Turns) != 1 || hist.Turns[0].Items[0].Text != "Imported turn 1" {
 		t.Fatalf("expected SyncExternalClaudeThreads to materialize turn 1 into SQLite, got %+v", hist.Turns)
 	}
 
@@ -669,7 +669,7 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID:          sess.ID,
 		ThreadID:           threadID,
 		ExternalAppDataDir: extAppDir,

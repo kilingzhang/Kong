@@ -7,8 +7,36 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"time"
 )
+
+// ChatGPTAuthTokensRefreshParams carries vendor-free ChatGPT OAuth refresh parameters.
+type ChatGPTAuthTokensRefreshParams struct {
+	Reason            string
+	PreviousAccountID string
+}
+
+// ChatGPTAuthTokensRefreshResult carries refreshed ChatGPT OAuth tokens back to a driver.
+type ChatGPTAuthTokensRefreshResult struct {
+	AccessToken      string
+	ChatGPTAccountID string
+	ChatGPTPlanType  *string
+}
+
+// AuthTokensRefreshHandler supplies fresh ChatGPT OAuth tokens when requested by a driver.
+type AuthTokensRefreshHandler func(ctx context.Context, params ChatGPTAuthTokensRefreshParams) (ChatGPTAuthTokensRefreshResult, error)
+
+// AttestationHandler supplies a client attestation token when requested by a driver.
+type AttestationHandler func(ctx context.Context) (string, error)
+
+// DynamicToolHandler handles a server->client dynamic tool call request programmatically.
+type DynamicToolHandler func(ctx context.Context, sessionID, callID, tool string, arguments any) (text string, success bool, err error)
+
+// SyntheticLimitsProvider supplies synthetic or simulated provider account usage windows (e.g. Fake Agent sandbox).
+type SyntheticLimitsProvider interface {
+	SyntheticUsageLimits() *kongproto.ProviderAccountLimits
+}
 
 // HostManagedTurnSession marks an embedded ProviderSession whose turn lifecycle is driven
 // directly by Service's in-process runtime (currently Antigravity ACP) rather than

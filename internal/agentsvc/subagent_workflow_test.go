@@ -264,7 +264,7 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc2.Close()
-	doc := svc2.loadLocalHistory(localHistoryNamespaceClaude, root.ID)
+	doc := svc2.loadLocalHistory(LocalHistoryNamespaceClaude, root.ID)
 	var found *agentproto.TurnItem
 	for _, turn := range doc.Turns {
 		for i := range turn.Items {
@@ -379,7 +379,7 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 		}},
 	}}
 	svc.SyncSubagentChildTranscript(childA.ID, turns, []agentproto.SessionEvent{{Type: "item_completed", TurnID: "sub-turn-1", ItemID: "wf-script-1", Item: &turns[0].Items[0]}})
-	doc := svc.loadLocalHistory(localHistoryNamespaceClaude, childA.ID)
+	doc := svc.loadLocalHistory(LocalHistoryNamespaceClaude, childA.ID)
 	if len(doc.Turns) != 1 || len(doc.Turns[0].Items) != 1 || doc.Turns[0].Items[0].Source != "workflow_script" {
 		t.Fatalf("expected synced child transcript in local history, got %+v", doc.Turns)
 	}

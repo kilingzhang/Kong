@@ -271,19 +271,19 @@ func (s *Service) invalidateClaudeProbeCacheForExtensions() {
 func (s *Service) PrepareClaudeTurnOpen(sessionID string, cfg *ProviderSessionConfig) {
 	s.cancelClaudeIdleCompactionTimer(sessionID)
 	if cfg != nil && strings.TrimSpace(cfg.ResumeNativeThreadID) != "" && strings.TrimSpace(cfg.ResumeAtTurnID) == "" {
-		hist := s.loadLocalHistory(localHistoryNamespaceClaude, sessionID)
+		hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sessionID)
 		cfg.ResumeAtTurnID = strings.TrimSpace(hist.ResumeSessionAt)
 	}
 }
 
 // HydrateClaudeDriverSession hydrates a Claude session via the unified HistoryProvider contract.
 func (s *Service) HydrateClaudeDriverSession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
-	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
+	return s.hydrateLocalSession(ctx, sess, LocalHistoryNamespaceClaude)
 }
 
 // LoadClaudeDriverTurns loads persisted Claude turns via the unified HistoryProvider contract.
 func (s *Service) LoadClaudeDriverTurns(_ context.Context, sess agentproto.Session) (HistorySnapshot, error) {
-	return s.loadLocalHistorySnapshot(localHistoryNamespaceClaude, sess, agentproto.EngineClaude), nil
+	return s.loadLocalHistorySnapshot(LocalHistoryNamespaceClaude, sess, agentproto.EngineClaude), nil
 }
 
 // ForkClaudeDriverSession forks a Claude session via the unified SessionForkDriver contract.
@@ -325,7 +325,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess agentproto.Session
 	}
 
 	var forkedTurns []agentproto.HydrateTurn
-	srcHist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	srcHist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	allTurns := srcHist.Turns
 	keepCount := len(allTurns)
 	lastTurn := strings.TrimSpace(opts.LastTurnID)
@@ -415,7 +415,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess agentproto.Session
 		}
 	}
 	if len(forkedTurns) > 0 || forkHeadUUID != "" {
-		s.saveLocalHistory(localHistoryNamespaceClaude, forked.ID, persistedSessionHistory{
+		s.saveLocalHistory(LocalHistoryNamespaceClaude, forked.ID, persistedSessionHistory{
 			SessionID:    forked.ID,
 			ThreadID:     newNativeThreadID,
 			ForkHeadUUID: forkHeadUUID,
@@ -462,9 +462,9 @@ func (s *Service) rollbackClaudeSession(ctx context.Context, sess agentproto.Ses
 	if numTurns == 0 {
 		numTurns = 1
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	if len(hist.Turns) == 0 {
-		return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
+		return s.hydrateLocalSession(ctx, sess, LocalHistoryNamespaceClaude)
 	}
 	keep := len(hist.Turns) - int(numTurns)
 	if keep < 0 {
@@ -477,7 +477,7 @@ func (s *Service) revertClaudeSession(ctx context.Context, sess agentproto.Sessi
 	if s.isTurnActive(sess.ID) {
 		return agentproto.HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -519,7 +519,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess agentproto.Session
 		hist.ThreadID = ""
 		hist.TokenUsage = nil
 	}
-	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
+	s.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, hist)
 
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "idle"
@@ -534,7 +534,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess agentproto.Session
 		sess = updated
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
-	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
+	return s.hydrateLocalSession(ctx, sess, LocalHistoryNamespaceClaude)
 }
 
 type externalClaudeScanEntry struct {
@@ -721,8 +721,8 @@ func (s *Service) refreshExistingImportedClaudeSession(entry externalClaudeScanE
 	if len(importedTurns) == 0 {
 		return false
 	}
-	prev := s.loadLocalHistory(localHistoryNamespaceClaude, existingSess.ID)
-	s.saveLocalHistory(localHistoryNamespaceClaude, existingSess.ID, persistedSessionHistory{
+	prev := s.loadLocalHistory(LocalHistoryNamespaceClaude, existingSess.ID)
+	s.saveLocalHistory(LocalHistoryNamespaceClaude, existingSess.ID, persistedSessionHistory{
 		SessionID:    existingSess.ID,
 		ThreadID:     sid,
 		ForkHeadUUID: prev.ForkHeadUUID,
@@ -791,7 +791,7 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 		cfgDir := s.ResolveClaudeConfigDirForInstance(entry.instID)
 		importedTurns, _ := ReadClaudeTranscriptTurns(cfgDir, sid)
 		if len(importedTurns) > 0 {
-			s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+			s.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 				SessionID: sess.ID,
 				ThreadID:  sid,
 				Turns:     importedTurns,

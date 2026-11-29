@@ -200,11 +200,11 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Sess
 		}
 	}
 	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
-		if ns == localHistoryNamespaceAntigravity {
+		if ns == LocalHistoryNamespaceAntigravity {
 			return s.loadAntigravityPersistedHistory(sess), true, nil
 		}
 		eng := ""
-		if ns == localHistoryNamespaceClaude {
+		if ns == LocalHistoryNamespaceClaude {
 			eng = agentproto.EngineClaude
 		}
 		return s.loadLocalHistorySnapshot(ns, sess, eng), true, nil
@@ -223,7 +223,7 @@ func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine stri
 		}
 	}
 	if ns, ok := localHistoryNamespaceForEngine(eng); ok {
-		if ns == localHistoryNamespaceAntigravity {
+		if ns == LocalHistoryNamespaceAntigravity {
 			return s.loadAntigravityPersistedHistory(sess), true, nil
 		}
 		return s.loadLocalHistorySnapshot(ns, sess, eng), true, nil

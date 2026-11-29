@@ -353,7 +353,7 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess agentprot
 	if binPath == "" {
 		return "", errors.New("Claude Code CLI (`claude`) is not installed")
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 	turns := hist.Turns
 	var snippetParts []string
 	totalChars := 0
@@ -685,7 +685,7 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	if mode != agentproto.ClaudeIdleCompactionBeforeExpiry && mode != agentproto.ClaudeIdleCompactionAfterIdle {
 		return
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sid)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sid)
 	if lastClaudeTurnWasCompact(hist.Turns) {
 		return
 	}

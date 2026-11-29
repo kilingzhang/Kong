@@ -96,7 +96,7 @@ func (s *Service) steerAntigravityTurn(ctx context.Context, sess agentproto.Sess
 }
 
 func (s *Service) loadAntigravityPersistedHistory(sess agentproto.Session) HistorySnapshot {
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(agentproto.EngineAntigravity), hist.ThreadID)
 	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == agentproto.SubagentOriginProviderNative
 	if isNativeSubagent && threadID != "" {
@@ -105,7 +105,7 @@ func (s *Service) loadAntigravityPersistedHistory(sess agentproto.Session) Histo
 			hist.Turns = importedTurns
 			hist.ThreadID = threadID
 			if agentproto.IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
-				s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
+				s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, hist)
 			}
 		}
 	}
@@ -483,7 +483,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess agentproto.Se
 		title = ForkPlaceholderTitle(sess.Title)
 	}
 
-	srcHist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	srcHist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	sanitizeAntigravityTurnsControlComments(srcHist.Turns)
 	srcNativeID := sess.ActiveNativeThreadID()
 	forkedTurns, isForkAtHead := sliceTurnsForFork(srcHist.Turns, opts)
@@ -508,7 +508,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess agentproto.Se
 	if newNativeThreadID != "" {
 		s.bindAntigravityResourceMarker(forked.ID, newNativeThreadID)
 	}
-	forked, snap = s.finalizeForkedLocalHistory(sess.ID, forked, snap, localHistoryNamespaceAntigravity, newNativeThreadID, forkedTurns)
+	forked, snap = s.finalizeForkedLocalHistory(sess.ID, forked, snap, LocalHistoryNamespaceAntigravity, newNativeThreadID, forkedTurns)
 	s.notifyIndexChanged(snap)
 	return forked, s.withPendingCounts(snap), nil
 }
@@ -565,7 +565,7 @@ func (s *Service) rollbackAntigravitySession(ctx context.Context, sess agentprot
 	if numTurns == 0 {
 		numTurns = 1
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	sanitizeAntigravityTurnsControlComments(hist.Turns)
 	if len(hist.Turns) == 0 {
 		return s.hydrateAntigravitySession(ctx, sess)

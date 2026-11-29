@@ -17,7 +17,7 @@ import (
 )
 
 func (s *Service) revertAntigravitySession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	sanitizeAntigravityTurnsControlComments(hist.Turns)
 	keep := -1
 	for i, t := range hist.Turns {
@@ -49,7 +49,7 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess agentproto.Se
 	if keptMessageCount == 0 && keep > 0 {
 		keptMessageCount = keep
 	}
-	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
+	s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, hist)
 
 	if oldThreadID != "" {
 		var cancels []context.CancelFunc
@@ -203,7 +203,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 		}
 		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(item.project.ID, rec, agentproto.EngineAntigravity)
 		if iErr == nil {
-			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, impSess.ID)
+			hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, impSess.ID)
 			dirty := false
 			if sum.AppDataDir != "" && hist.ExternalAppDataDir == "" {
 				hist.ExternalAppDataDir = sum.AppDataDir
@@ -221,7 +221,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 				}
 			}
 			if dirty {
-				s.saveLocalHistory(localHistoryNamespaceAntigravity, impSess.ID, hist)
+				s.saveLocalHistory(LocalHistoryNamespaceAntigravity, impSess.ID, hist)
 			}
 			if len(hist.Turns) > 0 && impSess.MessageCount == 0 {
 				msgCount := countAntigravityUserTurns(hist.Turns)
@@ -264,7 +264,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 				st.UserSelection.Driver = agentproto.DriverACP
 				st.UserSelection.ProviderInstanceID = "acp:antigravity"
 			})
-			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, childSess.ID)
+			hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, childSess.ID)
 			dirty := false
 			if ch.AppDataDir != "" && hist.ExternalAppDataDir == "" {
 				hist.ExternalAppDataDir = ch.AppDataDir
@@ -282,7 +282,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 				}
 			}
 			if dirty {
-				s.saveLocalHistory(localHistoryNamespaceAntigravity, childSess.ID, hist)
+				s.saveLocalHistory(LocalHistoryNamespaceAntigravity, childSess.ID, hist)
 			}
 			if changed {
 				imported++

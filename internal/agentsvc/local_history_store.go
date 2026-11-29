@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	localHistoryNamespaceAntigravity = "antigravity"
-	localHistoryNamespaceClaude      = "claude"
-	localHistoryNamespaceACP         = "acp"
-	localHistoryNamespaceFake        = "fake"
+	LocalHistoryNamespaceAntigravity = "antigravity"
+	LocalHistoryNamespaceClaude      = "claude"
+	LocalHistoryNamespaceACP         = "acp"
+	LocalHistoryNamespaceFake        = "fake"
 )
 
 // persistedSessionHistory is the unified SQLite-backed history record shared by every
@@ -61,17 +61,49 @@ func clonePersistedSessionHistory(in persistedSessionHistory) persistedSessionHi
 	return out
 }
 
+func isNonAntigravityACPEngine(engine string) bool {
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EnginePi, agentproto.EngineKimi, agentproto.EngineCursor:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) usesSharedAntigravityRuntime(sess agentproto.Session) bool {
+	if sess.EffectiveEngine() != agentproto.EngineAntigravity {
+		return false
+	}
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(drv.Name()), DriverAntigravity)
+}
+
+func (s *Service) isGenericACPSession(sess agentproto.Session) bool {
+	if s.usesSharedAntigravityRuntime(sess) {
+		return false
+	}
+	drv := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
+	inst := strings.ToLower(strings.TrimSpace(sess.UserSelection.ProviderInstanceID))
+	if drv == agentproto.DriverACP || strings.HasPrefix(inst, "acp:") || drv == agentproto.DriverPi || strings.HasPrefix(inst, "pi:") {
+		return true
+	}
+	return isNonAntigravityACPEngine(sess.EffectiveEngine())
+}
+
 func localHistoryNamespaceForEngine(engine string) (string, bool) {
 	switch agentproto.NormalizeEngine(engine) {
 	case agentproto.EngineAntigravity:
-		return localHistoryNamespaceAntigravity, true
+		return LocalHistoryNamespaceAntigravity, true
 	case agentproto.EngineClaude:
-		return localHistoryNamespaceClaude, true
+		return LocalHistoryNamespaceClaude, true
 	case agentproto.EngineFake:
-		return localHistoryNamespaceFake, true
+		return LocalHistoryNamespaceFake, true
 	default:
 		if isNonAntigravityACPEngine(engine) {
-			return localHistoryNamespaceACP, true
+			return LocalHistoryNamespaceACP, true
 		}
 		return "", false
 	}
@@ -80,13 +112,13 @@ func localHistoryNamespaceForEngine(engine string) (string, bool) {
 func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (string, bool) {
 	switch {
 	case s.usesSharedAntigravityRuntime(sess):
-		return localHistoryNamespaceAntigravity, true
+		return LocalHistoryNamespaceAntigravity, true
 	case sess.EffectiveEngine() == agentproto.EngineClaude:
-		return localHistoryNamespaceClaude, true
+		return LocalHistoryNamespaceClaude, true
 	case sess.EffectiveEngine() == agentproto.EngineFake:
-		return localHistoryNamespaceFake, true
+		return LocalHistoryNamespaceFake, true
 	case s.isGenericACPSession(sess):
-		return localHistoryNamespaceACP, true
+		return LocalHistoryNamespaceACP, true
 	default:
 		return "", false
 	}

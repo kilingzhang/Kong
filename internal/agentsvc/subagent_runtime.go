@@ -60,9 +60,9 @@ func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []age
 	if s == nil || sid == "" {
 		return
 	}
-	ns := localHistoryNamespaceClaude
+	ns := LocalHistoryNamespaceClaude
 	if sess, _, ok := s.store.FindSessionAny(sid); ok {
-		if resolved, has := s.localHistoryNamespaceForSession(sess); has && resolved != localHistoryNamespaceAntigravity {
+		if resolved, has := s.localHistoryNamespaceForSession(sess); has && resolved != LocalHistoryNamespaceAntigravity {
 			ns = resolved
 		}
 	}
@@ -91,7 +91,7 @@ func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item 
 		return
 	}
 	ns, ok := s.localHistoryNamespaceForSession(sess)
-	if !ok || ns == localHistoryNamespaceAntigravity {
+	if !ok || ns == LocalHistoryNamespaceAntigravity {
 		return
 	}
 	doc := s.loadLocalHistory(ns, sid)

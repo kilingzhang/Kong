@@ -22,7 +22,7 @@ func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess agentproto
 	if _, err := os.Stat(dstDB); err == nil {
 		return
 	}
-	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
+	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	srcDir := strings.TrimSpace(hist.ExternalAppDataDir)
 	if srcDir == "" {
 		return

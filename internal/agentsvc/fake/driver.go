@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"kong/internal/agentsvc"
 
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 )
@@ -39,6 +39,7 @@ type Driver struct {
 	mu       sync.RWMutex
 	closed   bool
 	sessions map[*Session]struct{}
+	limits   *kongproto.ProviderAccountLimits
 
 	childMu  sync.Mutex
 	children map[string]*childSubagentRecord
@@ -114,12 +115,59 @@ func (d *Driver) notifyConfigChanged() {
 }
 
 func (d *Driver) maybeSeedDefaultRateLimits() {
-	if d == nil || d.svc == nil {
+	if d == nil {
 		return
 	}
 	if d.limitsSeeded.CompareAndSwap(false, true) {
-		d.svc.ReportFakeRateLimitWindow("5h window", 18, "")
+		d.reportRateLimitWindow("5h window", 18, "")
 	}
+}
+
+func (d *Driver) reportRateLimitWindow(label string, usedPct float64, resetAt string) {
+	if d == nil {
+		return
+	}
+	if strings.TrimSpace(label) == "" {
+		label = "5h window"
+	}
+	lim := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderKind(agentproto.EngineFake),
+		AccountKey: "fake-demo",
+		PlanType:   "sandbox",
+		CheckedAt:  time.Now().Format(time.RFC3339),
+		Windows: []kongproto.LimitWindow{{
+			ID:                 "session",
+			Kind:               kongproto.LimitWindowSession,
+			Label:              label,
+			UsedPercent:        usedPct,
+			WindowDurationMins: 300,
+			ResetsAt:           strings.TrimSpace(resetAt),
+		}},
+	}
+	d.mu.Lock()
+	cp := lim
+	cp.Windows = append([]kongproto.LimitWindow(nil), lim.Windows...)
+	d.limits = &cp
+	svc := d.svc
+	d.mu.Unlock()
+	if svc != nil {
+		svc.NotifyRateLimitsUpdated(lim)
+	}
+}
+
+// SyntheticUsageLimits returns the latest cached simulated Fake Agent quota window, if any.
+func (d *Driver) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.limits == nil {
+		return nil
+	}
+	cp := *d.limits
+	cp.Windows = append([]kongproto.LimitWindow(nil), d.limits.Windows...)
+	return &cp
 }
 
 // Client returns the wrapped fakeagent.Client.
