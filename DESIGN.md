@@ -73,7 +73,7 @@ In both light and dark modes, the main workspace always keeps three levels: **th
 
 ## 3. Default Cosmic Pixel Framework
 
-Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [cosmos.go](internal/ui/kit/cosmos.go), [onboarding.go](internal/ui/shell/onboarding.go), [screensaver.go](internal/ui/shell/screensaver.go), [app_icons.go](app_icons.go), [tray_menu.go](internal/ui/shell/tray_menu.go), [tray_panel.go](internal/ui/shell/tray_panel.go), [script/build-kong-icons.py](script/build-kong-icons.py)
+Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [cosmos.go](internal/ui/kit/cosmos.go), [onboarding.go](internal/ui/shell/onboarding.go), [screensaver.go](internal/ui/shell/screensaver.go), [app_icons.go](internal/ui/shell/app_icons.go), [tray_menu.go](internal/ui/shell/tray_menu.go), [tray_panel.go](internal/ui/shell/tray_panel.go), [script/build-kong-icons.py](script/build-kong-icons.py)
 
 Every pixel element is built from grid-aligned, right-angled square blocks around one brand motif: **"an eclipse-notched star ring + an escaping satellite at the upper right + diagonal trail sparks"**.
 
@@ -113,7 +113,7 @@ Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [a
 
 ## 4. Pure Color Theme System and Three-Color Linkage
 
-Related implementation: [themes.go](themes.go), [tokens.go](internal/ui/kit/tokens.go)
+Related implementation: [themes_palette.go](internal/ui/settings/themes_palette.go), [themes_catalog.go](internal/ui/settings/themes_catalog.go), [tokens.go](internal/ui/kit/tokens.go)
 
 - **Pure color naming**: built-in and custom themes express color atmosphere only. Theme names must not contain visual-framework words such as `"Pixel"` or `"Galactic"`.
   - **Default light `Starlight Mist` (`starlight-mist`)**: canvas `#f6f7fb`, sidebar `#eef0f7`, floating surface white `#ffffff`, body `#171926`, primary coral red `#cc5f43`, and default pixel accents `#7c4dff` (violet) and `#2589bd` (gemstone teal).

@@ -431,7 +431,7 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 	a.settings.Scope.TargetServerID = targetID
 	a.settings.Scope.HeaderTargetMenuOpen = false
 	a.settings.ClearTransientDialogs()
-	a.cancelShortcutRecording()
+	a.shortcuts().CancelRecording()
 	if targetID != localServerID && a.settings.Nav.Subpage == "creative_workshop" {
 		a.settings.Nav.Subpage = ""
 	}
@@ -793,9 +793,9 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 
 	a.setLanguage(a.prefs.Interface.Language)
-	a.cancelShortcutRecording()
-	a.updateAppIcon()
-	a.syncShortcutMenu()
+	a.shortcuts().CancelRecording()
+	a.shell().UpdateAppIcon()
+	a.shortcuts().SyncMenu()
 	if target != localServerID {
 		a.resetRemoteRuntimePolicies(target)
 		a.settings.ResetConfirm.DoneTarget = target

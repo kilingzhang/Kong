@@ -293,7 +293,8 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 
 	// 5. In-window Settings -> Theme Editor opens an in-window modal without NewWindow.
 	a.settings.Window.InWindowOpen = true
-	a.settings.OpenThemeEditor(a.subsystems.themes.builtin[0])
+	bundled, _ := settingsui.BundledThemes()
+	a.settings.OpenThemeEditor(bundled[0])
 	if !a.settings.ThemeEditor.InWindowOpen || a.settings.ThemeEditor.Editor != nil {
 		t.Fatalf("expected in-window theme editor modal, inWindow=%v win=%v", a.settings.ThemeEditor.InWindowOpen, a.settings.ThemeEditor.Editor)
 	}

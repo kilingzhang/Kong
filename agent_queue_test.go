@@ -21,6 +21,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	shortcutsui "kong/internal/ui/shortcuts"
 )
 
 func clickButtonAtRowIndex(t *testing.T, tt *testpreview.Tester, label string, rowIdx int) {
@@ -904,7 +905,7 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	initialBlocks := len(a.ensureLayout().Blocks)
 
-	if got := shortcutKey(a.prefs.Shortcuts, "pane.split.auto"); got != "" {
+	if got := shortcutsui.Key(a.prefs.Shortcuts, "pane.split.auto"); got != "" {
 		t.Fatalf("expected pane.split.auto default shortcut to be empty, got %q", got)
 	}
 

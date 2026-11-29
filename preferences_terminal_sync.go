@@ -265,11 +265,11 @@ func (a *app) preferencesChanged() {
 	}
 	if a.winLifecycle.runtimeReady && kit.PlatformDesktop {
 		wantTray := a.prefs.Interface.IconLocation != "Dock only"
-		if a.winLifecycle.appIcon == nil || a.winLifecycle.appIcon.palette != a.activeAppIconPalette() || wantTray != (a.subsystems.tray != nil) {
-			a.updateAppIcon()
+		if a.shell().AppIcon.Current == nil || a.shell().AppIcon.Current.Palette != a.shell().ActiveAppIconPalette() || wantTray != (a.shell().AppIcon.Tray != nil) {
+			a.shell().UpdateAppIcon()
 		}
-	} else if a.winLifecycle.appIcon != nil {
-		a.refreshThemedAppIcon()
+	} else if a.shell().AppIcon.Current != nil {
+		a.shell().RefreshThemedAppIcon()
 	}
 	a.term.ApplySettingsLive()
 	a.mobileRuntime().SyncKeepAlive()

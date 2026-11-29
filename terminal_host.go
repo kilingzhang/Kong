@@ -15,6 +15,7 @@ import (
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	shortcutsui "kong/internal/ui/shortcuts"
 	terminalui "kong/internal/ui/terminal"
 	"kong/locales"
 )
@@ -54,11 +55,11 @@ func (h *terminalHost) ActiveAppTheme(dark bool) (prefs.AppTheme, bool) {
 }
 
 func (h *terminalHost) ShortcutBinding(actionID string) (ui.Modifiers, ui.Key, bool) {
-	bound := shortcutKey(h.a.prefs.Shortcuts, actionID)
+	bound := shortcutsui.Key(h.a.prefs.Shortcuts, actionID)
 	if bound == "" {
 		return 0, ui.KeyUnknown, false
 	}
-	return parseShortcut(bound)
+	return shortcutsui.Parse(bound)
 }
 
 func (h *terminalHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }

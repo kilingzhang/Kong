@@ -600,7 +600,7 @@ func (a *app) openMainWindow() {
 	a.backgrounded = false
 	a.winLifecycle.windowMinimized = false
 	a.winLifecycle.windowUnfocused = false
-	a.updateDockVisibility()
+	a.shell().UpdateDockVisibility()
 	w := a.ensureMainWindow()
 	w.Show()
 	w.Focus()

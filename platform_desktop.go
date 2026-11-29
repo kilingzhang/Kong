@@ -59,7 +59,7 @@ func (a *app) openSettings() {
 		a.shell().SyncMetalHUDWindow(w, false)
 	}
 	w.OnClosed(func() {
-		a.cancelShortcutRecording()
+		a.shortcuts().CancelRecording()
 		if a.winLifecycle.settingsWin == w {
 			a.winLifecycle.settingsWin = nil
 			a.settings.Window.OnFullScreenSpace = false

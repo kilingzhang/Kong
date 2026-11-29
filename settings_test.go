@@ -332,9 +332,9 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	// Recording shortcut state + confirmation modal + theme editor modal
 	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	a.settings.NavigateSubpage("shortcuts")
-	a.subsystems.shortcuts.recording = "client.sidebar.toggle"
+	a.shortcuts().Recording = "client.sidebar.toggle"
 	save("purple-zh-shortcuts-recording")
-	a.subsystems.shortcuts.recording = ""
+	a.shortcuts().Recording = ""
 
 	// Reset-all-settings confirmation modal
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))

@@ -90,22 +90,22 @@ func TestInterfaceContentRemainsClearWhenInactive(t *testing.T) {
 
 func TestInterfaceDynamicIconFollowsColorScheme(t *testing.T) {
 	a := newApp()
-	a.winLifecycle.systemDark = true
-	if !a.currentAppIcon().palette.dark {
+	a.shell().AppIcon.SystemDark = true
+	if !a.shell().CurrentAppIcon().Palette.Dark {
 		t.Fatal("automatic scheme did not follow the dark host")
 	}
 	a.prefs.Interface.Scheme = 1
 	a.preferencesChanged()
-	if a.currentAppIcon().palette.dark {
+	if a.shell().CurrentAppIcon().Palette.Dark {
 		t.Fatal("Light scheme did not use the light icon on the dark host")
 	}
-	a.winLifecycle.systemDark = false
+	a.shell().AppIcon.SystemDark = false
 	a.prefs.Interface.Scheme = 2
 	a.preferencesChanged()
-	if !a.currentAppIcon().palette.dark {
+	if !a.shell().CurrentAppIcon().Palette.Dark {
 		t.Fatal("Dark scheme did not use the dark icon on the light host")
 	}
-	a.updateAppIcon()
+	a.shell().UpdateAppIcon()
 }
 
 func TestInterfaceFocusRenderArtifacts(t *testing.T) {

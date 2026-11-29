@@ -83,10 +83,10 @@ func (h *settingsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UI
 	return h.a.applyTheme(c)
 }
 
-func (h *settingsHost) RegisterShortcuts(c *ui.Context)         { h.a.registerShortcuts(c) }
+func (h *settingsHost) RegisterShortcuts(c *ui.Context)         { h.a.shortcuts().Register(c) }
 func (h *settingsHost) ShortcutSettingsDidNavigate()            { h.a.shortcutSettingsDidNavigate() }
-func (h *settingsHost) CancelShortcutRecording()                { h.a.cancelShortcutRecording() }
-func (h *settingsHost) ShortcutConfigurationMenu(c *ui.Context) { h.a.shortcutConfigurationMenu(c) }
+func (h *settingsHost) CancelShortcutRecording()                { h.a.shortcuts().CancelRecording() }
+func (h *settingsHost) ShortcutConfigurationMenu(c *ui.Context) { h.a.shortcuts().ConfigurationMenu(c) }
 
 func (h *settingsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
 	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
@@ -262,7 +262,7 @@ func (h *settingsHost) UpdateAutomationOptions(tx locales.Messages) []kit.Select
 	return shellui.UpdateAutomationOptions(tx)
 }
 func (h *settingsHost) RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.shortcutSettings(c, p, card)
+	h.a.shortcuts().RenderSettings(c, p, card)
 }
 func (h *settingsHost) RenderClaudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.claudeAccountMainSection(c, p, card)
@@ -303,7 +303,7 @@ func (h *settingsHost) RenderTranslationSummaryRow(c *ui.Context, p kit.Palette)
 }
 
 func (h *settingsHost) SetLanguage(lang string)         { h.a.setLanguage(lang) }
-func (h *settingsHost) UpdateAppIcon()                  { h.a.updateAppIcon() }
+func (h *settingsHost) UpdateAppIcon()                  { h.a.shell().UpdateAppIcon() }
 func (h *settingsHost) ContentFontSizeFloat() float32   { return float32(h.a.contentFontSizeFloat()) }
 func (h *settingsHost) ResolvedUIZoom() float32         { return h.a.resolvedUIZoom() }
 func (h *settingsHost) ContentMaxWidthSetting() float64 { return h.a.contentMaxWidthSetting() }
@@ -382,12 +382,33 @@ func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPre
 // Themes
 
 func (h *settingsHost) SortedThemesForAppearance(dark bool) []prefs.AppTheme {
-	return h.a.sortedThemesForAppearance(dark)
+	return h.a.subsystems.themes.SortedForAppearance(h.a.prefs.Themes, dark)
 }
 func (h *settingsHost) FindTheme(id string) (prefs.AppTheme, bool) { return h.a.findTheme(id) }
-func (h *settingsHost) SelectTheme(t prefs.AppTheme)               { h.a.selectTheme(t) }
-func (h *settingsHost) DeleteTheme(id string)                      { h.a.deleteTheme(id) }
-func (h *settingsHost) ImportThemeFile() (prefs.AppTheme, bool)    { return h.a.importThemeFile() }
+func (h *settingsHost) SelectTheme(t prefs.AppTheme) {
+	settingsui.SelectTheme(&h.a.prefs.Themes, t)
+	h.a.preferencesChanged()
+}
+func (h *settingsHost) DeleteTheme(id string) {
+	settingsui.DeleteTheme(&h.a.prefs.Themes, id)
+	h.a.preferencesChanged()
+}
+func (h *settingsHost) ImportThemeFile() (prefs.AppTheme, bool) {
+	a := h.a
+	t, ok, err := settingsui.OpenImportThemeDialog(a.winLifecycle.settingsWin, a.msg())
+	if err != nil {
+		a.setSettingsError(errImportTheme, err)
+		if a.winLifecycle.settingsWin != nil {
+			a.winLifecycle.settingsWin.Invalidate()
+		}
+		settingsui.ShowImportThemeError(a.winLifecycle.settingsWin, a.msg(), err)
+		return prefs.AppTheme{}, false
+	}
+	if ok {
+		a.clearSettingsError(errImportTheme)
+	}
+	return t, ok
+}
 func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window {
 	a := h.a
 	w := mygo.NewWindow(mygo.WindowOptions{

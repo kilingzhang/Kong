@@ -534,7 +534,7 @@ func (a *app) executeServerCommand(cmd kongproto.ClientCommand) error {
 		a.openMainWindow()
 	case "settings.show":
 		a.backgrounded = false
-		a.updateDockVisibility()
+		a.shell().UpdateDockVisibility()
 		a.openSettings()
 	case "sidebar.toggle":
 		a.toggleSidebar()
@@ -589,7 +589,7 @@ func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ j
 		switch action {
 		case "open_settings":
 			a.backgrounded = false
-			a.updateDockVisibility()
+			a.shell().UpdateDockVisibility()
 			a.openSettings()
 			done <- result{value: map[string]any{"opened": "settings"}}
 		case "open_main_window":

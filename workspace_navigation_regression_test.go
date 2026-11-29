@@ -127,7 +127,7 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	wl.addWindow(blockKindAgentChat)
 	a.bindActivePaneToSession(env.s3.ID)
-	if !a.cycleWorkspaceTab(-1) || wl.activeWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
+	if !(&shortcutsHost{a: a}).CycleWorkspaceTab(-1) || wl.activeWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
 		t.Fatal("setup failed to record side chat in workspace history")
 	}
 	tt.SetSize(1440, 860)

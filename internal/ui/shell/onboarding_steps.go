@@ -38,7 +38,7 @@ func (ctrl *Controller) renderOnboardingWelcomeStep(c *ui.Context, frame Overlay
 			}
 		})
 		heroBadge.Children(func() {
-			ui.Image(c, ctrl.host.CurrentAppIconBadge()).Size(badgeSize, badgeSize)
+			ui.Image(c, ctrl.CurrentAppIconBadge()).Size(badgeSize, badgeSize)
 		})
 
 		wordGap := float32(10)

@@ -168,7 +168,7 @@ func (ctl *Controller) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrame
 					chevronShift = b.AnimateTo("chev-x", chevTarget, kit.MotionMicroAnim(kit.MotionMode(motion)))
 				}
 				b.Padding(0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Image(c, ctl.host.CurrentAppIconBadge()).Size(32, 32)
+					ui.Image(c, ctl.CurrentAppIconBadge()).Size(32, 32)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, tx.ServerTitle()).FontSize(13).FontWeight(600).SingleLine().TextColor(fg)
 						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {

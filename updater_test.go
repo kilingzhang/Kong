@@ -13,6 +13,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"os"
 	"path/filepath"
 	"strings"
@@ -429,7 +430,7 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 		"client.update.set_automation",
 		"client.update.set_channel",
 	} {
-		if !shortcutSupported(id) {
+		if !shortcutsui.Supported(id) {
 			t.Fatalf("shortcutSupported(%q) = false, want true", id)
 		}
 	}

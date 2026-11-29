@@ -11,6 +11,25 @@ import (
 	"testing"
 )
 
+func bundledThemes() ([]prefs.AppTheme, error) { return settingsui.BundledThemes() }
+func importGhosttyTheme(name string, data []byte) (prefs.AppTheme, error) {
+	return settingsui.ImportGhosttyTheme(name, data)
+}
+func importITermTheme(name string, data []byte) (prefs.AppTheme, error) {
+	return settingsui.ImportITermTheme(name, data)
+}
+func themeCSSColor(t prefs.AppTheme, key string, fallback ui.Color) ui.Color {
+	return settingsui.ThemeCSSColor(t, key, fallback)
+}
+func (a *app) selectTheme(t prefs.AppTheme) {
+	settingsui.SelectTheme(&a.prefs.Themes, t)
+	a.preferencesChanged()
+}
+func (a *app) deleteTheme(id string) {
+	settingsui.DeleteTheme(&a.prefs.Themes, id)
+	a.preferencesChanged()
+}
+
 func TestBundledThemesSchema(t *testing.T) {
 	t.Parallel()
 	themes, err := bundledThemes()

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -90,7 +91,7 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 		version = m.ServerNotStarted()
 	}
 	versionInfo := ctl.VersionClipboardText(m.ServerNotStarted())
-	icon, _ := mygo.NewMenuIcon(ctl.host.CurrentAppIconDockData(), false)
+	icon, _ := mygo.NewMenuIcon(ctl.CurrentAppIconDockData(), false)
 	updateLabel := m.MenuCheckUpdates()
 	if ctl.Updater.Phase == UpdatePhaseReady {
 		updateLabel = m.MenuRestartToUpdate()
@@ -123,8 +124,12 @@ func (ctl *Controller) SyncTrayMenu() {
 	if ctl.host.DeferTraySync() {
 		return
 	}
-	if ctl.host.RuntimeReady() {
-		ctl.host.SyncTrayNativeMenu(ctl.TrayMenu())
+	if runtime.GOOS == "darwin" {
+		ctl.refreshTrayPanel()
+		return
+	}
+	if ctl.host.RuntimeReady() && ctl.AppIcon.Tray != nil {
+		ctl.AppIcon.Tray.SetMenu(ctl.TrayMenu())
 	}
 	ctl.refreshTrayPanel()
 }

@@ -115,11 +115,11 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	if appItem.Accelerator != "Ctrl+CmdOrCtrl+S" {
 		t.Fatalf("unexpected screensaver accelerator %q", appItem.Accelerator)
 	}
-	a.setShortcutRecording("client.sidebar.toggle")
+	a.shortcuts().SetRecording("client.sidebar.toggle")
 	if appItem.Accelerator != "" {
 		t.Fatalf("expected app menu accelerator suspended while recording, got %q", appItem.Accelerator)
 	}
-	a.setShortcutRecording("")
+	a.shortcuts().SetRecording("")
 	if appItem.Accelerator != "Ctrl+CmdOrCtrl+S" {
 		t.Fatalf("expected app menu accelerator restored after recording, got %q", appItem.Accelerator)
 	}

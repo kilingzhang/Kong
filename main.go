@@ -17,6 +17,7 @@ import (
 	extensionsui "kong/internal/ui/extensions"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/internal/ui/simdevices"
 	terminalui "kong/internal/ui/terminal"
 	usageui "kong/internal/ui/usage"
@@ -343,22 +344,22 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 	uiFont := a.uiFontFamily()
 	livePreview := a.themeEditorOpen() && a.settings.ThemeEditor.Preview &&
 		(a.settings.ThemeEditor.Draft.Appearance == "dark") == dark
-	key := appliedThemeCacheKey{
-		valid:        true,
-		cacheGen:     a.subsystems.themes.cacheGen,
-		dark:         dark,
-		themeID:      themeID,
-		extended:     extended,
-		customCount:  len(a.prefs.Themes.Custom),
-		density:      a.density,
-		uiFont:       uiFont,
-		prefAccent:   prefs.Accent,
-		highContrast: prefs.HighContrast,
-		textScale:    prefs.TextScale,
+	key := settingsui.AppliedThemeCacheKey{
+		Valid:        true,
+		CacheGen:     a.subsystems.themes.CacheGen,
+		Dark:         dark,
+		ThemeID:      themeID,
+		Extended:     extended,
+		CustomCount:  len(a.prefs.Themes.Custom),
+		Density:      a.density,
+		UIFont:       uiFont,
+		PrefAccent:   prefs.Accent,
+		HighContrast: prefs.HighContrast,
+		TextScale:    prefs.TextScale,
 	}
-	if !livePreview && a.subsystems.themes.appliedTheme != nil && a.subsystems.themes.appliedKey == key {
-		c.SetTheme(a.subsystems.themes.appliedTheme)
-		return a.subsystems.themes.appliedTheme, a.subsystems.themes.appliedPalette, a.subsystems.themes.appliedMetrics
+	if !livePreview && a.subsystems.themes.AppliedTheme != nil && a.subsystems.themes.AppliedKey == key {
+		c.SetTheme(a.subsystems.themes.AppliedTheme)
+		return a.subsystems.themes.AppliedTheme, a.subsystems.themes.AppliedPalette, a.subsystems.themes.AppliedMetrics
 	}
 	t := *cur
 	t.Dark = dark
@@ -396,10 +397,10 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 		p.Rim = resolved.Border
 	}
 	if !livePreview {
-		a.subsystems.themes.appliedKey = key
-		a.subsystems.themes.appliedTheme = resolved
-		a.subsystems.themes.appliedPalette = p
-		a.subsystems.themes.appliedMetrics = m
+		a.subsystems.themes.AppliedKey = key
+		a.subsystems.themes.AppliedTheme = resolved
+		a.subsystems.themes.AppliedPalette = p
+		a.subsystems.themes.AppliedMetrics = m
 	}
 	return resolved, p, m
 }
@@ -697,7 +698,7 @@ func (a *app) view(c *ui.Context) {
 		return
 	}
 	if !a.shell().Screensaver.Open {
-		a.registerShortcuts(c)
+		a.shortcuts().Register(c)
 	}
 	a.renderMainSafeInsetBands(c, t, p, vp, vp.UsableW)
 	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius)
@@ -779,14 +780,14 @@ func (a *app) applicationMenu() *mygo.Menu {
 		{ID: "send-feedback", Label: m.MenuSendFeedback(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().OpenFeedbackDialog(false, false)
 		}},
-		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.shell().Screensaver.Open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.shell().Screensaver.Open, Accelerator: a.shortcuts().MenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().ToggleScreensaver()
 		}},
-		{ID: "usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+		{ID: "usage", Label: m.MenuUsage(), Accelerator: a.shortcuts().MenuAccelerator("client.usage.open"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.usage.Toggle()
 		}},
 		mygo.Separator(),
-		a.settingsMenuItem(),
+		a.shortcuts().SettingsMenuItem(),
 		mygo.Separator(),
 	}
 	if runtime.GOOS == "darwin" {
@@ -796,14 +797,14 @@ func (a *app) applicationMenu() *mygo.Menu {
 		)
 	}
 	appSubmenu = append(appSubmenu, &mygo.MenuItem{Role: mygo.RoleQuit})
-	return a.attachShortcutMenu(mygo.NewMenu([]*mygo.MenuItem{
+	return a.shortcuts().AttachMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu, Submenu: appSubmenu},
 		// File > Close is Kong's own item: it gives ⌘W/Ctrl+W to the focused pane,
 		// and to the main window only when that pane was the last one.
 		{Label: m.MenuFile(), Submenu: []*mygo.MenuItem{
-			{ID: closePaneMenuItemID, Label: m.MenuClosePane(), Accelerator: a.shortcutMenuAccelerator("client.close"),
+			{ID: shortcutsui.ClosePaneMenuItemID, Label: m.MenuClosePane(), Accelerator: a.shortcuts().MenuAccelerator("client.close"),
 				Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-					a.performCloseShortcut(w)
+					a.shortcuts().PerformCloseShortcut(w)
 				}},
 		}},
 		{Role: mygo.RoleEditMenu}, {Role: mygo.RoleViewMenu}, {Role: mygo.RoleWindowMenu},

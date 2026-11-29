@@ -151,7 +151,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 	switch {
 	case pkgRel == ".":
 		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
-	case pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand":
+	case pkgRel == "resources" || pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Asset Catalog", zeroKong: true, uiOnly: true}, true
 	case pkgRel == "internal/ui/kit":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true

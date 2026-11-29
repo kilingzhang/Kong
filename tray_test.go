@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
+	shellui "kong/internal/ui/shell"
 )
 
 func TestTrayMenuEntries(t *testing.T) {
@@ -76,7 +77,7 @@ func TestTrayMenuEntries(t *testing.T) {
 
 func TestTrayIconPNG(t *testing.T) {
 	a := newApp()
-	img, err := png.Decode(bytes.NewReader(a.currentAppIcon().tray))
+	img, err := png.Decode(bytes.NewReader(a.shell().CurrentAppIcon().Tray))
 	if err != nil {
 		t.Fatalf("invalid tray icon png: %v", err)
 	}
@@ -106,14 +107,14 @@ func TestShouldAllowQuitGate(t *testing.T) {
 
 	// Automated or isolated test instances must exit cleanly instead of hiding to tray.
 	a = newApp()
-	a.subsystems.tray = &mygo.Tray{}
+	a.shell().AppIcon.Tray = &mygo.Tray{}
 	a.server.cfg.StateDir = t.TempDir()
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("isolated state dir test instance must allow quit without hiding to tray")
 	}
 
 	a = newApp()
-	a.subsystems.tray = &mygo.Tray{}
+	a.shell().AppIcon.Tray = &mygo.Tray{}
 	t.Setenv("MYGO_AUTOMATION", filepath.Join(t.TempDir(), "auto.sock"))
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("MYGO_AUTOMATION test instance must allow quit without hiding to tray")
@@ -127,26 +128,26 @@ func TestTrayQuitAndDockRecoveryFollowConfiguredLocation(t *testing.T) {
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("Dock-only app cannot quit without a tray")
 	}
-	if !a.dockVisible() {
+	if !a.shell().DockVisible() {
 		t.Fatal("last-window-close without tray lost its Dock recovery surface")
 	}
 	a.prefs.Interface.IconLocation = "Menu bar only"
-	if !a.dockVisible() || !a.shouldAllowQuit(&mygo.QuitEvent{}) {
+	if !a.shell().DockVisible() || !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("failed tray creation leaves no recovery or quit surface")
 	}
-	a.subsystems.tray = &mygo.Tray{}
+	a.shell().AppIcon.Tray = &mygo.Tray{}
 	if a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("Cmd+Q with a tray must keep the process alive")
 	}
-	if a.dockVisible() {
+	if a.shell().DockVisible() {
 		t.Fatal("menu-bar-only mode exposed a Dock icon")
 	}
 	a.prefs.Interface.IconLocation = "Dock and menu bar"
-	if !a.dockVisible() {
+	if !a.shell().DockVisible() {
 		t.Fatal("opening a normal window did not restore its Dock icon")
 	}
 	a.backgrounded = true
-	if a.dockVisible() {
+	if a.shell().DockVisible() {
 		t.Fatal("background tray app restored Dock before reopening a window")
 	}
 	a.allowQuit = true
@@ -180,63 +181,46 @@ func TestParseLaunchOptionsAndVersionClipboardText(t *testing.T) {
 	}
 }
 
-func stubNativeTrayHooks(t *testing.T, ready bool) (
+func stubNativeTrayHooks(t *testing.T, a *app, ready bool) (
 	policy *mygo.ActivationPolicy,
 	dockIconCalls, trayCreateCalls, traySetIconCalls, trayDestroyCalls, dockShowCalls, dockHideCalls, reinstallMenuCalls *int,
 ) {
 	t.Helper()
-	prevReady := nativeRuntimeReady
-	prevSetDock := setDockIconFn
-	prevCreate := createTrayFn
-	prevSetTray := setTrayIconFn
-	prevDestroy := destroyTrayFn
-	prevPolicy := dockPolicyFn
-	prevSetVisible := setDockVisibleFn
-	prevReinstall := reinstallAppMenuFn
-	t.Cleanup(func() {
-		nativeRuntimeReady = prevReady
-		setDockIconFn = prevSetDock
-		createTrayFn = prevCreate
-		setTrayIconFn = prevSetTray
-		destroyTrayFn = prevDestroy
-		dockPolicyFn = prevPolicy
-		setDockVisibleFn = prevSetVisible
-		reinstallAppMenuFn = prevReinstall
-	})
-
 	curPolicy := mygo.ActivationPolicyRegular
 	var dockIconN, createN, setTrayN, destroyN, showN, hideN, menuN int
-	nativeRuntimeReady = func() bool { return ready }
-	setDockIconFn = func([]byte) error {
-		dockIconN++
-		return nil
+	a.shell().AppIcon.Hooks = &shellui.AppIconHooks{
+		NativeRuntimeReady: func() bool { return ready },
+		SetDockIcon: func([]byte) error {
+			dockIconN++
+			return nil
+		},
+		CreateTray: func(*shellui.AppIconArtwork) (*mygo.Tray, error) {
+			createN++
+			tr := &mygo.Tray{}
+			a.shell().AppIcon.Tray = tr
+			return tr, nil
+		},
+		SetTrayIcon: func(*mygo.Tray, []byte) error {
+			setTrayN++
+			return nil
+		},
+		DestroyTray: func() {
+			destroyN++
+			a.shell().AppIcon.Tray = nil
+			a.shell().AppIcon.AppliedTray = nil
+		},
+		DockPolicy: func() mygo.ActivationPolicy { return curPolicy },
+		SetDockVisible: func(show bool) {
+			if show {
+				showN++
+				curPolicy = mygo.ActivationPolicyRegular
+			} else {
+				hideN++
+				curPolicy = mygo.ActivationPolicyAccessory
+			}
+		},
+		ReinstallAppMenu: func() { menuN++ },
 	}
-	createTrayFn = func(a *app, _ *appIconArtwork) (*mygo.Tray, error) {
-		createN++
-		tr := &mygo.Tray{}
-		a.subsystems.tray = tr
-		return tr, nil
-	}
-	setTrayIconFn = func(*mygo.Tray, []byte) error {
-		setTrayN++
-		return nil
-	}
-	destroyTrayFn = func(a *app) {
-		destroyN++
-		a.subsystems.tray = nil
-		a.winLifecycle.appliedTrayIcon = nil
-	}
-	dockPolicyFn = func() mygo.ActivationPolicy { return curPolicy }
-	setDockVisibleFn = func(show bool) {
-		if show {
-			showN++
-			curPolicy = mygo.ActivationPolicyRegular
-		} else {
-			hideN++
-			curPolicy = mygo.ActivationPolicyAccessory
-		}
-	}
-	reinstallAppMenuFn = func(*app) { menuN++ }
 	return &curPolicy, &dockIconN, &createN, &setTrayN, &destroyN, &showN, &hideN, &menuN
 }
 
@@ -255,19 +239,19 @@ func TestSetupTrayCreatesTrayBeforeMainWindowOpens(t *testing.T) {
 		{name: "background-launch", iconLocation: "Dock and menu bar", showOnLaunch: false, wantTray: true, wantBackground: true, wantPolicy: mygo.ActivationPolicyAccessory},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			policy, dockIconCalls, createCalls, _, _, _, _, _ := stubNativeTrayHooks(t, true)
 			a := newApp()
+			policy, dockIconCalls, createCalls, _, _, _, _, _ := stubNativeTrayHooks(t, a, true)
 			a.winLifecycle.runtimeReady = true
 			a.prefs.Interface.IconLocation = tc.iconLocation
 			a.prefs.Interface.ShowOnLaunch = tc.showOnLaunch
 			// Mirrors main.go WhenReady: setupTray runs before openMainWindow while a.win == nil.
-			a.setupTray()
+			a.shell().SetupTray()
 			if !tc.showOnLaunch {
-				a.backgrounded = a.subsystems.tray != nil
-				a.updateDockVisibility()
+				a.backgrounded = a.shell().AppIcon.Tray != nil
+				a.shell().UpdateDockVisibility()
 			}
-			if (a.subsystems.tray != nil) != tc.wantTray {
-				t.Fatalf("tray created=%t want %t (win=%v)", a.subsystems.tray != nil, tc.wantTray, a.win)
+			if (a.shell().AppIcon.Tray != nil) != tc.wantTray {
+				t.Fatalf("tray created=%t want %t (win=%v)", a.shell().AppIcon.Tray != nil, tc.wantTray, a.win)
 			}
 			if tc.wantTray && *createCalls != 1 {
 				t.Fatalf("createTrayFn calls=%d want 1", *createCalls)
@@ -289,16 +273,16 @@ func TestSetupTrayCreatesTrayBeforeMainWindowOpens(t *testing.T) {
 }
 
 func TestUpdateAppIconWorksWhileMainWindowClosedAndRestoresAppMenu(t *testing.T) {
-	policy, dockIconCalls, createCalls, setTrayCalls, destroyCalls, showCalls, hideCalls, menuCalls := stubNativeTrayHooks(t, true)
 	a := newApp()
+	policy, dockIconCalls, createCalls, setTrayCalls, destroyCalls, showCalls, hideCalls, menuCalls := stubNativeTrayHooks(t, a, true)
 	a.winLifecycle.runtimeReady = true
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.IconLocation = "Menu bar only"
 
 	// Startup with no main window yet: creates tray and enters Accessory mode.
-	a.setupTray()
-	if a.subsystems.tray == nil || *createCalls != 1 || *policy != mygo.ActivationPolicyAccessory || *hideCalls != 1 {
-		t.Fatalf("startup menu-bar-only state wrong: tray=%v create=%d policy=%q hide=%d", a.subsystems.tray != nil, *createCalls, *policy, *hideCalls)
+	a.shell().SetupTray()
+	if a.shell().AppIcon.Tray == nil || *createCalls != 1 || *policy != mygo.ActivationPolicyAccessory || *hideCalls != 1 {
+		t.Fatalf("startup menu-bar-only state wrong: tray=%v create=%d policy=%q hide=%d", a.shell().AppIcon.Tray != nil, *createCalls, *policy, *hideCalls)
 	}
 
 	// Scheme change while main window stays closed updates both Dock and tray icons without redundant policy flips.
@@ -311,13 +295,13 @@ func TestUpdateAppIconWorksWhileMainWindowClosedAndRestoresAppMenu(t *testing.T)
 	// Switching Menu bar only -> Dock and menu bar restores Regular policy and re-installs the macOS app menu.
 	a.prefs.Interface.IconLocation = "Dock and menu bar"
 	a.preferencesChanged()
-	a.updateAppIcon()
+	a.shell().UpdateAppIcon()
 	if *policy != mygo.ActivationPolicyRegular || *showCalls != 1 || *menuCalls != 1 {
 		t.Fatalf("menu-bar-only -> dock-and-menu-bar failed: policy=%q show=%d menu=%d", *policy, *showCalls, *menuCalls)
 	}
 
 	// Repeated updateAppIcon while already Regular must not call Dock.Show() again (avoids stealing focus).
-	a.updateAppIcon()
+	a.shell().UpdateAppIcon()
 	if *showCalls != 1 || *menuCalls != 1 {
 		t.Fatalf("redundant updateAppIcon re-applied Regular policy: show=%d menu=%d", *showCalls, *menuCalls)
 	}
@@ -325,27 +309,26 @@ func TestUpdateAppIconWorksWhileMainWindowClosedAndRestoresAppMenu(t *testing.T)
 	// Switching to Dock only while main window is closed destroys tray; switching back via preferencesChanged recreates it.
 	a.prefs.Interface.IconLocation = "Dock only"
 	a.preferencesChanged()
-	if a.subsystems.tray != nil || *destroyCalls != 1 {
-		t.Fatalf("Dock only did not destroy tray: tray=%v destroy=%d", a.subsystems.tray != nil, *destroyCalls)
+	if a.shell().AppIcon.Tray != nil || *destroyCalls != 1 {
+		t.Fatalf("Dock only did not destroy tray: tray=%v destroy=%d", a.shell().AppIcon.Tray != nil, *destroyCalls)
 	}
 	a.prefs.Interface.IconLocation = "Dock and menu bar"
 	a.preferencesChanged()
-	if a.subsystems.tray == nil || *createCalls != 2 {
-		t.Fatalf("Dock only -> Dock and menu bar did not recreate tray: tray=%v create=%d", a.subsystems.tray != nil, *createCalls)
+	if a.shell().AppIcon.Tray == nil || *createCalls != 2 {
+		t.Fatalf("Dock only -> Dock and menu bar did not recreate tray: tray=%v create=%d", a.shell().AppIcon.Tray != nil, *createCalls)
 	}
 }
 
 func TestUpdateAppIconSkipsNativeCallsInHeadlessTests(t *testing.T) {
-	_, dockIconCalls, createCalls, setTrayCalls, destroyCalls, showCalls, hideCalls, menuCalls := stubNativeTrayHooks(t, false)
-	// Restore the real default nativeRuntimeReady (mygo.App.IsReady(), false in headless unit tests).
-	nativeRuntimeReady = func() bool { return mygo.App.IsReady() }
-
 	a := newApp()
+	_, dockIconCalls, createCalls, setTrayCalls, destroyCalls, showCalls, hideCalls, menuCalls := stubNativeTrayHooks(t, a, false)
+	// Restore the real default NativeRuntimeReady (mygo.App.IsReady(), false in headless unit tests).
+	a.shell().AppIcon.Hooks.NativeRuntimeReady = func() bool { return mygo.App.IsReady() }
 	a.winLifecycle.runtimeReady = true
 	a.prefs.Interface.Scheme = 2
-	a.updateAppIcon()
-	if a.winLifecycle.appIcon == nil || !a.winLifecycle.appIcon.palette.dark {
-		t.Fatalf("headless updateAppIcon did not refresh themed app icon: %+v", a.winLifecycle.appIcon)
+	a.shell().UpdateAppIcon()
+	if a.shell().AppIcon.Current == nil || !a.shell().AppIcon.Current.Palette.Dark {
+		t.Fatalf("headless updateAppIcon did not refresh themed app icon: %+v", a.shell().AppIcon.Current)
 	}
 	if *dockIconCalls != 0 || *createCalls != 0 || *setTrayCalls != 0 || *destroyCalls != 0 || *showCalls != 0 || *hideCalls != 0 || *menuCalls != 0 {
 		t.Fatalf("headless updateAppIcon invoked native hooks: dock=%d create=%d setTray=%d destroy=%d show=%d hide=%d menu=%d",

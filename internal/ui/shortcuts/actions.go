@@ -1,19 +1,20 @@
-package main
+package shortcuts
 
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/egoist/mygo"
+	"runtime"
+	"sort"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/locales"
 	uiresources "kong/resources/ui"
-	"runtime"
-	"sort"
-	"strings"
 )
 
-type shortcutAction struct {
+// Action describes a declaratively registered keyboard shortcut entry loaded from bundled metadata.
+type Action struct {
 	ID                string `json:"id"`
 	Category          string `json:"category"`
 	Title             string `json:"title"`
@@ -22,54 +23,21 @@ type shortcutAction struct {
 	Default           string `json:"default"`
 }
 
-var shortcutActions = func() []shortcutAction {
+// Actions holds all shortcut actions bundled with Kong.
+var Actions = func() []Action {
 	data, err := uiresources.Shortcuts.ReadFile("shortcuts-actions.json")
 	if err != nil {
 		panic(err)
 	}
-	var actions []shortcutAction
+	var actions []Action
 	if err := json.Unmarshal(data, &actions); err != nil {
 		panic(err)
 	}
 	return actions
 }()
 
-type shortcutState struct {
-	query, recording, message string
-	recorder                  ui.Handle
-	menu                      *mygo.MenuItem
-	nativeKeys                []shortcutNativeKey
-
-	cacheValid         bool
-	cacheGen           uint64
-	snapRecorded       map[string]string
-	snapOrder          []string
-	snapFileBindings   []prefs.ShortcutBinding
-	compiledSpecs      []compiledShortcutSpec
-	compiledExtraCmdEq bool
-	ctxCaches          []*shortcutCtxCache
-}
-
-type compiledShortcutSpec struct {
-	id   string
-	mods ui.Modifiers
-	key  ui.Key
-}
-
-type compiledShortcutEntry struct {
-	mods ui.Modifiers
-	key  ui.Key
-	fn   func()
-}
-
-type shortcutCtxCache struct {
-	svcs    ui.Services
-	gen     uint64
-	entries []compiledShortcutEntry
-	extraFn func()
-}
-
-func shortcutKey(p prefs.ShortcutPreferences, id string) string {
+// Key returns the resolved canonical binding string for action id across recorded, file, and default layers.
+func Key(p prefs.ShortcutPreferences, id string) string {
 	if key, exists := p.Recorded[id]; exists {
 		return key
 	}
@@ -78,7 +46,7 @@ func shortcutKey(p prefs.ShortcutPreferences, id string) string {
 			return p.FileBindings[i].Key
 		}
 	}
-	for _, action := range shortcutActions {
+	for _, action := range Actions {
 		if action.ID == id {
 			return action.Default
 		}
@@ -86,7 +54,8 @@ func shortcutKey(p prefs.ShortcutPreferences, id string) string {
 	return ""
 }
 
-func shortcutPriority(p prefs.ShortcutPreferences, id string) int {
+// Priority returns precedence rank for conflict resolution (lower numbers win).
+func Priority(p prefs.ShortcutPreferences, id string) int {
 	if _, ok := p.Recorded[id]; ok {
 		for i, x := range p.Order {
 			if id == x {
@@ -100,13 +69,14 @@ func shortcutPriority(p prefs.ShortcutPreferences, id string) int {
 			return 10000 + len(p.FileBindings) - 1 - i
 		}
 	}
-	if shortcutSupported(id) {
+	if Supported(id) {
 		return 20000
 	}
 	return 30000
 }
 
-func shortcutCategoryTitle(tx locales.Messages, cat string) string {
+// CategoryTitle returns the localized heading for a shortcut category ID.
+func CategoryTitle(tx locales.Messages, cat string) string {
 	switch cat {
 	case "Global":
 		return tx.ShortcutCatGlobal()
@@ -133,7 +103,8 @@ func shortcutCategoryTitle(tx locales.Messages, cat string) string {
 	}
 }
 
-func shortcutActionTitle(locale string, a shortcutAction) string {
+// ActionTitle returns the localized label for a shortcut action.
+func ActionTitle(locale string, a Action) string {
 	key := "shortcutAction_" + strings.ReplaceAll(a.ID, ".", "_")
 	if _, _, ok := locales.Catalog.Message(locale, key); ok {
 		return locales.Catalog.Format(locale, key, nil)
@@ -141,21 +112,23 @@ func shortcutActionTitle(locale string, a shortcutAction) string {
 	return a.Title
 }
 
-func shortcutActionByID(id string) (shortcutAction, bool) {
-	for _, a := range shortcutActions {
+// ActionByID looks up a bundled shortcut action by ID.
+func ActionByID(id string) (Action, bool) {
+	for _, a := range Actions {
 		if a.ID == id {
 			return a, true
 		}
 	}
-	return shortcutAction{}, false
+	return Action{}, false
 }
 
-func shortcutSortedIn(p prefs.ShortcutPreferences, query, locale string) []shortcutAction {
+// SortedIn filters and sorts bundled actions matching query across localized titles and key combos.
+func SortedIn(p prefs.ShortcutPreferences, query, locale string) []Action {
 	query = strings.ToLower(strings.TrimSpace(query))
-	out := []shortcutAction{}
-	for _, a := range shortcutActions {
-		key := shortcutKey(p, a.ID)
-		display := shortcutDisplay(key)
+	out := []Action{}
+	for _, a := range Actions {
+		key := Key(p, a.ID)
+		display := Display(key)
 		var b strings.Builder
 		b.WriteString(a.Title)
 		b.WriteByte(' ')
@@ -171,9 +144,9 @@ func shortcutSortedIn(p prefs.ShortcutPreferences, query, locale string) []short
 		for _, loc := range append([]string{locale}, prefs.SupportedCatalogLocales()...) {
 			ltx := locales.In(loc)
 			b.WriteByte(' ')
-			b.WriteString(shortcutActionTitle(loc, a))
+			b.WriteString(ActionTitle(loc, a))
 			b.WriteByte(' ')
-			b.WriteString(shortcutCategoryTitle(ltx, a.Category))
+			b.WriteString(CategoryTitle(ltx, a.Category))
 		}
 		text := strings.ToLower(b.String())
 		if query == "" || strings.Contains(text, query) || (strings.Contains(query, "+") && prefs.NormalizeShortcut(query) == prefs.NormalizeShortcut(key)) {
@@ -181,32 +154,33 @@ func shortcutSortedIn(p prefs.ShortcutPreferences, query, locale string) []short
 		}
 	}
 	if strings.Contains(query, "+") {
-		sort.SliceStable(out, func(i, j int) bool { return shortcutPriority(p, out[i].ID) < shortcutPriority(p, out[j].ID) })
+		sort.SliceStable(out, func(i, j int) bool { return Priority(p, out[i].ID) < Priority(p, out[j].ID) })
 	}
 	return out
 }
 
-func shortcutWinner(p prefs.ShortcutPreferences, key string) string {
+// Winner returns the highest-priority action bound to key across all catalog entries.
+func Winner(p prefs.ShortcutPreferences, key string) string {
 	winner := ""
 	priority := int(^uint(0) >> 1)
-	for _, a := range shortcutActions {
-		if key != "" && prefs.NormalizeShortcut(shortcutKey(p, a.ID)) == prefs.NormalizeShortcut(key) && shortcutPriority(p, a.ID) < priority {
+	for _, a := range Actions {
+		if key != "" && prefs.NormalizeShortcut(Key(p, a.ID)) == prefs.NormalizeShortcut(key) && Priority(p, a.ID) < priority {
 			winner = a.ID
-			priority = shortcutPriority(p, a.ID)
+			priority = Priority(p, a.ID)
 		}
 	}
 	return winner
 }
 
-// shortcutExecutableWinner excludes disabled backend actions while retaining their
+// ExecutableWinner excludes disabled backend actions while retaining their
 // original bindings in the searchable reference inventory.
-func shortcutExecutableWinner(p prefs.ShortcutPreferences, key string) string {
+func ExecutableWinner(p prefs.ShortcutPreferences, key string) string {
 	winner := ""
 	priority := int(^uint(0) >> 1)
-	for _, action := range shortcutActions {
-		if shortcutSupported(action.ID) && key != "" && prefs.NormalizeShortcut(shortcutKey(p, action.ID)) == prefs.NormalizeShortcut(key) && shortcutPriority(p, action.ID) < priority {
+	for _, action := range Actions {
+		if Supported(action.ID) && key != "" && prefs.NormalizeShortcut(Key(p, action.ID)) == prefs.NormalizeShortcut(key) && Priority(p, action.ID) < priority {
 			winner = action.ID
-			priority = shortcutPriority(p, action.ID)
+			priority = Priority(p, action.ID)
 		}
 	}
 	return winner
@@ -219,7 +193,8 @@ const (
 	shortcutModShift
 )
 
-func shortcutDisplay(key string) string {
+// Display formats a normalized shortcut string with platform keycap glyphs or labels.
+func Display(key string) string {
 	key = prefs.NormalizeShortcut(key)
 	if key == "" {
 		return ""
@@ -347,7 +322,8 @@ var shortcutKeys = func() map[string]ui.Key {
 	return m
 }()
 
-func parseShortcut(key string) (ui.Modifiers, ui.Key, bool) {
+// Parse decodes a canonical shortcut binding into UI modifiers and key.
+func Parse(key string) (ui.Modifiers, ui.Key, bool) {
 	var mods ui.Modifiers
 	parts := strings.Split(prefs.NormalizeShortcut(key), "+")
 	for _, part := range parts[:len(parts)-1] {
@@ -366,7 +342,8 @@ func parseShortcut(key string) (ui.Modifiers, ui.Key, bool) {
 	return mods, k, ok
 }
 
-func shortcutUnavailableReason(tx locales.Messages, id string) string {
+// UnavailableReason explains why an inactive shortcut action cannot be bound or triggered.
+func UnavailableReason(tx locales.Messages, id string) string {
 	if id == "client.window.new" {
 		return tx.ShortcutsWindowNewUnavailable()
 	}
@@ -376,7 +353,8 @@ func shortcutUnavailableReason(tx locales.Messages, id string) string {
 	return tx.ShortcutsGenericUnavailable()
 }
 
-func shortcutSupported(id string) bool {
+// Supported reports whether Kong currently implements and dispatches shortcut action id.
+func Supported(id string) bool {
 	switch id {
 	case "client.settings", "client.shortcuts.edit", "client.sidebar.toggle", "client.sidebar.filter.focus",
 		"client.navigation.back", "client.navigation.forward",
@@ -402,12 +380,4 @@ func shortcutSupported(id string) bool {
 		return runtime.GOOS == "darwin"
 	}
 	return false
-}
-
-func (a *app) shortcutDisplayFor(id string) string {
-	key := shortcutKey(a.prefs.Shortcuts, id)
-	if key == "" || shortcutExecutableWinner(a.prefs.Shortcuts, key) != id {
-		return ""
-	}
-	return shortcutDisplay(key)
 }

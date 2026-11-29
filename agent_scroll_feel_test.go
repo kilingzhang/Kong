@@ -92,17 +92,17 @@ func TestScrollFeelShortcutRegisterZeroAlloc(t *testing.T) {
 	var svcs ui.Services
 	view := func(c *ui.Context) {
 		svcs = c.Services()
-		a.registerShortcuts(c)
+		a.shortcuts().Register(c)
 	}
 	stTester := ui.NewTester(view, 400, 300)
 	stTester.Frame()
 	stTester.Frame()
 
-	s := &a.subsystems.shortcuts
-	if got := testing.AllocsPerRun(50, func() { a.ensureCompiledShortcuts(s) }); got > 0 {
+	s := a.shortcuts()
+	if got := testing.AllocsPerRun(50, func() { s.EnsureCompiled() }); got > 0 {
 		t.Fatalf("expected 0 allocs in ensureCompiledShortcuts, got %.1f", got)
 	}
-	if got := testing.AllocsPerRun(50, func() { _ = a.shortcutCacheForContext(s, svcs) }); got > 0 {
+	if got := testing.AllocsPerRun(50, func() { _ = s.CacheForContext(svcs) }); got > 0 {
 		t.Fatalf("expected 0 allocs in shortcutCacheForContext, got %.1f", got)
 	}
 	runtime.KeepAlive(stTester)

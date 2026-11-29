@@ -308,7 +308,10 @@ type Host interface {
 
 	LanguageSelectOptions(tx locales.Messages) []kit.SelectOption
 	RenderAppearanceChoice(c *ui.Context, spec AppearanceChoiceSpec)
-	CurrentAppIconBadge() ui.ImageSource
+	ThemePaletteNoPreview(dark bool, base kit.Palette) kit.Palette
+	ReinstallApplicationMenu()
+	ClearAppIconErrors()
+	SetAppIconError(kind string, err error)
 	SparkIcon() kit.IconRef
 	FolderIcon() kit.IconRef
 	ForwardIcon() kit.IconRef
@@ -372,8 +375,6 @@ type Host interface {
 	LaunchEnv() LaunchEnvSnapshot
 	RenderEnv() RenderEnvSnapshot
 	DeferTraySync() bool
-	SyncTrayNativeMenu(menu *mygo.Menu)
-	CurrentAppIconDockData() []byte
 	ShowDevicesSettings()
 	CreateServerPairing()
 	ConnectServerAsync()

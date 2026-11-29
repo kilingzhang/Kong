@@ -429,7 +429,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.server.prefsSync.draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-local", Name: "Local Relay", URL: "https://local-relay.example", Enabled: true},
 	}
-	localCustom := newImportedTheme("Local Custom Dark")
+	localCustom := settingsui.NewImportedTheme("Local Custom Dark")
 	localCustom.ID = "custom-local"
 	localCustom.Appearance = "dark"
 	a.prefs.Themes.Custom = []prefs.AppTheme{localCustom}
@@ -518,10 +518,10 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	// 9. Shortcuts (under General -> shortcuts subpage): navigating away to agents must cancel recording.
 	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	a.settings.NavigateSubpage("shortcuts")
-	a.subsystems.shortcuts.recording = "client.font.increase"
+	a.shortcuts().Recording = "client.font.increase"
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	a.shortcutSettingsDidNavigate()
-	if a.subsystems.shortcuts.recording != "" {
+	if a.shortcuts().Recording != "" {
 		t.Fatalf("expected shortcutSettingsDidNavigate() to cancel recording on navigating to agents")
 	}
 

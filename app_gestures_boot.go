@@ -354,15 +354,15 @@ func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
 		return true
 	}
 	// With no tray recovery/quit surface, retain normal Cmd+Q semantics.
-	return a.allowQuit || a.winLifecycle.runtimeReady && a.subsystems.tray == nil
+	return a.allowQuit || a.winLifecycle.runtimeReady && a.shell().AppIcon.Tray == nil
 }
 
 func (a *app) configureLifecycle() {
 	mygo.App.OnWindowAllClosed(func() {
 		a.flushComposerDraftsNow()
 		if !a.allowQuit {
-			a.backgrounded = a.subsystems.tray != nil
-			a.updateDockVisibility()
+			a.backgrounded = a.shell().AppIcon.Tray != nil
+			a.shell().UpdateDockVisibility()
 		}
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
@@ -378,7 +378,7 @@ func (a *app) configureLifecycle() {
 		e.PreventDefault()
 		a.backgrounded = true
 		a.closeAllWindows()
-		a.updateDockVisibility()
+		a.shell().UpdateDockVisibility()
 	})
 	mygo.App.OnQuitCanceled(func() {
 		a.allowQuit = false
@@ -392,11 +392,7 @@ func (a *app) configureLifecycle() {
 		a.closeClientCache()
 		a.stopIsolatedServerIfIdle()
 		a.disconnectServerClient()
-		if a.subsystems.tray != nil {
-			a.shell().CloseTrayPanel()
-			a.subsystems.tray.Destroy()
-			a.subsystems.tray = nil
-		}
+		a.shell().DestroyTray()
 	})
 }
 
@@ -433,7 +429,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		a.shell().Onboarding.Open = false
 		a.shell().Screensaver.Open = false
 	}
-	a.refreshSystemAppearance()
+	a.shell().RefreshSystemAppearance()
 	a.syncNativeAppearance()
 	if !opts.Canary && os.Getenv("KONG_OPEN_ONBOARDING") == "1" && os.Getenv("KONG_SKIP_ONBOARDING") != "1" {
 		a.shell().Onboarding.PromptChecked = true
@@ -448,11 +444,11 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if kit.PlatformDesktop {
 		a.configureLifecycle()
 		mygo.Theme.OnUpdated(func() {
-			a.updateAppIcon()
+			a.shell().UpdateAppIcon()
 		})
 		hostsys.ObserveSystemAppearance(func() {
 			mygo.RunOnMain(func() {
-				a.updateAppIcon()
+				a.shell().UpdateAppIcon()
 			})
 		})
 	}
@@ -468,7 +464,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		a.winLifecycle.runtimeReady = true
 		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
-			a.setupTray()
+			a.shell().SetupTray()
 		}
 		if !opts.Canary {
 			a.startServerRuntime()
@@ -484,8 +480,8 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open {
 			a.openMainWindow()
 		} else {
-			a.backgrounded = a.subsystems.tray != nil
-			a.updateDockVisibility()
+			a.backgrounded = a.shell().AppIcon.Tray != nil
+			a.shell().UpdateDockVisibility()
 		}
 		if opts.Canary {
 			time.AfterFunc(150*time.Millisecond, func() {

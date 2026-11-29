@@ -5,6 +5,7 @@ import (
 	"errors"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,7 +246,7 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 		t.Fatal("expected Chinese shortcut title '切换侧栏' in Shortcuts settings")
 	}
 
-	matches := shortcutSortedIn(a.prefs.Shortcuts, "切换侧栏", "zh-Hans")
+	matches := shortcutsui.SortedIn(a.prefs.Shortcuts, "切换侧栏", "zh-Hans")
 	found := false
 	for _, action := range matches {
 		if action.ID == "client.sidebar.toggle" {
@@ -258,7 +259,7 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 	}
 
 	// Every shortcut action must have both en and zh-Hans catalog entries.
-	for _, action := range shortcutActions {
+	for _, action := range shortcutsui.Actions {
 		key := "shortcutAction_" + strings.ReplaceAll(action.ID, ".", "_")
 		for _, loc := range []string{"en", "zh-Hans"} {
 			if _, _, ok := locales.Catalog.Message(loc, key); !ok {
@@ -319,7 +320,7 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a := newApp()
 	a.prefs.Shortcuts.Set("client.settings", "cmd+shift+k")
 	a.prefs.Shortcuts.Set("client.sidebar.toggle", "cmd+shift+k")
-	a.subsystems.shortcuts.query = "cmd+shift+k"
+	a.shortcuts().Query = "cmd+shift+k"
 
 	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	a.settings.NavigateSubpage("shortcuts")
@@ -335,7 +336,7 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	}
 
 	// Cross-locale search from English UI must also match Chinese action title.
-	matches := shortcutSortedIn(a.prefs.Shortcuts, "切换侧栏", "en")
+	matches := shortcutsui.SortedIn(a.prefs.Shortcuts, "切换侧栏", "en")
 	found := false
 	for _, m := range matches {
 		if m.ID == "client.sidebar.toggle" {

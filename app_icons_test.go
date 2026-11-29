@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
+	"kong/resources"
+	"sync"
 )
 
 import (
@@ -21,8 +23,8 @@ import (
 
 func TestAppIconAssetsAndCaching(t *testing.T) {
 	dockVariants := []string{
-		appIconDefaultLight,
-		appIconDefaultDark,
+		shellui.AppIconDefaultLight,
+		shellui.AppIconDefaultDark,
 	}
 	type sample struct {
 		center color.NRGBA
@@ -30,7 +32,7 @@ func TestAppIconAssetsAndCaching(t *testing.T) {
 	}
 	samples := make(map[string]sample, len(dockVariants))
 	for _, variant := range dockVariants {
-		data := appIconDockData(variant)
+		data := shellui.AppIconDockData(variant)
 		img, err := png.Decode(bytes.NewReader(data))
 		if err != nil {
 			t.Fatalf("%s dock decode: %v", variant, err)
@@ -72,15 +74,15 @@ func TestAppIconAssetsAndCaching(t *testing.T) {
 	}
 
 	previewVariants := []string{
-		appIconDefaultLight,
-		appIconDefaultDark,
+		shellui.AppIconDefaultLight,
+		shellui.AppIconDefaultDark,
 	}
 	for _, variant := range previewVariants {
-		path := "resources/appicons/" + variant + "@preview.png"
+		path := "appicons/" + variant + "@preview.png"
 		if appIconBitmap(path) != appIconBitmap(path) {
 			t.Fatalf("%s preview bitmap is not cached", variant)
 		}
-		data, err := appIconAssets.ReadFile(path)
+		data, err := resources.AppIcons.ReadFile(path)
 		if err != nil {
 			t.Fatalf("%s preview read: %v", variant, err)
 		}
@@ -94,7 +96,7 @@ func TestAppIconAssetsAndCaching(t *testing.T) {
 	}
 
 	for _, variant := range dockVariants {
-		data, err := appIconAssets.ReadFile("resources/appicons/" + variant + "@badge.png")
+		data, err := resources.AppIcons.ReadFile("appicons/" + variant + "@badge.png")
 		if err != nil {
 			t.Fatalf("%s badge read: %v", variant, err)
 		}
@@ -112,8 +114,8 @@ func TestAppIconFollowsAppliedPalette(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Scheme = 1
-	initial := a.currentAppIcon()
-	if a.refreshThemedAppIcon() || a.currentAppIcon() != initial {
+	initial := a.shell().CurrentAppIcon()
+	if a.shell().RefreshThemedAppIcon() || a.shell().CurrentAppIcon() != initial {
 		t.Fatal("unchanged palette replaced the app icon")
 	}
 	warm, ok := a.findTheme("warm-clay-light")
@@ -121,9 +123,9 @@ func TestAppIconFollowsAppliedPalette(t *testing.T) {
 		t.Fatal("missing bundled warm light theme")
 	}
 	a.selectTheme(warm)
-	themed := a.currentAppIcon()
-	if themed.palette.dark || themed.palette.primary == initial.palette.primary ||
-		bytes.Equal(themed.dock, initial.dock) || bytes.Equal(themed.tray, initial.tray) || themed.badge == initial.badge {
+	themed := a.shell().CurrentAppIcon()
+	if themed.Palette.Dark || themed.Palette.Primary == initial.Palette.Primary ||
+		bytes.Equal(themed.Dock, initial.Dock) || bytes.Equal(themed.Tray, initial.Tray) || themed.Badge == initial.Badge {
 		t.Fatal("changing the applied light palette did not replace every rendition")
 	}
 	custom := prefs.CloneTheme(warm)
@@ -132,7 +134,7 @@ func TestAppIconFollowsAppliedPalette(t *testing.T) {
 	custom.CSSVariables = nil
 	a.prefs.Themes.Custom = []prefs.AppTheme{custom}
 	a.selectTheme(custom)
-	if got := a.currentAppIcon().palette.primary; got != ui.Hex("#16b39c") {
+	if got := a.shell().CurrentAppIcon().Palette.Primary; got != ui.Hex("#16b39c") {
 		t.Fatalf("custom palette icon accent = %v", got)
 	}
 }
@@ -153,7 +155,7 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.prefs.Interface.Scheme = 2
 	a.preferencesChanged()
-	if !a.currentAppIcon().palette.dark {
+	if !a.shell().CurrentAppIcon().Palette.Dark {
 		t.Fatal("Dark scheme ignored while Reduce Motion is enabled")
 	}
 
@@ -276,7 +278,7 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 		} else {
 			a.prefs.Interface.Scheme = 1
 		}
-		a.winLifecycle.systemDark = tc.dark
+		a.shell().AppIcon.SystemDark = tc.dark
 		tt := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 		tt.SetDark(tc.dark)
 		tt.Frame()
@@ -287,19 +289,21 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 		savePNG(tc.name, buf.Bytes())
 	}
 
-	savePNG("tray-themed-icon", newApp().currentAppIcon().tray)
+	savePNG("tray-themed-icon", newApp().shell().CurrentAppIcon().Tray)
 }
+
+var appIconBitmapCache sync.Map
 
 // appIconBadge returns the crisp 128px full-bleed squircle bitmap for tray headers.
 func appIconBadge(variant string) *ui.Bitmap {
-	return appIconBitmap("resources/appicons/" + variant + "@badge.png")
+	return appIconBitmap("appicons/" + variant + "@badge.png")
 }
 
 func appIconBitmap(path string) *ui.Bitmap {
 	if cached, ok := appIconBitmapCache.Load(path); ok {
 		return cached.(*ui.Bitmap)
 	}
-	data, err := appIconAssets.ReadFile(path)
+	data, err := resources.AppIcons.ReadFile(path)
 	if err != nil {
 		panic(fmt.Sprintf("app icon bitmap %q is not bundled: %v", path, err))
 	}

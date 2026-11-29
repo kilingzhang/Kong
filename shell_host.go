@@ -17,6 +17,7 @@ import (
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
@@ -100,7 +101,7 @@ func (h *shellHost) DefaultTitleBarHeight() float32      { return defaultTitleBa
 
 func (h *shellHost) ToggleMainWindowFullScreen() {
 	if h.a.win != nil && !h.a.win.IsDestroyed() {
-		if h.a.windowSupportsFullScreen(h.a.win) {
+		if h.a.shortcuts().WindowSupportsFullScreen(h.a.win) {
 			h.a.win.ToggleFullScreen()
 		}
 		return
@@ -126,11 +127,7 @@ func (h *shellHost) InvalidateSettingsWindow() {
 }
 
 func (h *shellHost) SyncScreensaverMenus(open bool) {
-	for _, native := range h.a.subsystems.shortcuts.nativeKeys {
-		if native.item != nil && native.item.ID == "screensaver" {
-			native.item.SetChecked(open)
-		}
-	}
+	h.a.shortcuts().SetNativeMenuChecked("screensaver", open)
 	h.a.shell().SyncTrayMenu()
 }
 
@@ -151,8 +148,13 @@ func (h *shellHost) RenderAppearanceChoice(c *ui.Context, spec shellui.Appearanc
 	})
 }
 
-func (h *shellHost) CurrentAppIconBadge() ui.ImageSource { return h.a.currentAppIconBadge() }
-func (h *shellHost) SparkIcon() kit.IconRef              { return agentSparkIcon }
+func (h *shellHost) ThemePaletteNoPreview(dark bool, base kit.Palette) kit.Palette {
+	return h.a.themePaletteWithPreview(dark, base, false)
+}
+func (h *shellHost) ReinstallApplicationMenu()         { mygo.App.SetMenu(h.a.applicationMenu()) }
+func (h *shellHost) ClearAppIconErrors()               { h.a.clearSettingsError(errCreateTrayIcon, errSetTrayIcon, errSetDockIcon) }
+func (h *shellHost) SetAppIconError(kind string, e error) { h.a.setSettingsError(settingsErrKind(kind), e) }
+func (h *shellHost) SparkIcon() kit.IconRef            { return agentSparkIcon }
 func (h *shellHost) FolderIcon() kit.IconRef             { return agentFolderIcon }
 func (h *shellHost) ForwardIcon() kit.IconRef            { return navForwardIcon }
 
@@ -280,7 +282,7 @@ func (h *shellHost) ShortcutDisplayFor(id string) string {
 }
 
 func (h *shellHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
-	return parseShortcut(shortcutKey(h.a.prefs.Shortcuts, id))
+	return shortcutsui.Parse(shortcutsui.Key(h.a.prefs.Shortcuts, id))
 }
 
 func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
@@ -337,7 +339,7 @@ func (h *shellHost) AllowQuit() bool          { return h.a.allowQuit }
 func (h *shellHost) AllowQuitBeforeRelaunch() { h.a.allowQuit = true }
 func (h *shellHost) UnhideForSettings() {
 	h.a.backgrounded = false
-	h.a.updateDockVisibility()
+	h.a.shell().UpdateDockVisibility()
 }
 func (h *shellHost) OpenSettings()                     { h.a.openSettings() }
 func (h *shellHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
@@ -348,7 +350,7 @@ func (h *shellHost) DefaultAppVersion() string { return kongproto.Version }
 func (h *shellHost) CoreBuildID() string       { return CoreBuildID }
 func (h *shellHost) CurrentLocale() string     { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
-	return h.a.shortcutMenuAccelerator(id)
+	return h.a.shortcuts().MenuAccelerator(id)
 }
 func (h *shellHost) FlushComposerDraftsNow() { h.a.flushComposerDraftsNow() }
 func (h *shellHost) OnPowerResumeCLICheck()  { h.a.autoCheckCLIRuntimesAsync() }
@@ -403,7 +405,7 @@ func (a *app) showDevicesSettings() {
 	a.settings.Navigate(0)
 	a.server.scroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
-	a.updateDockVisibility()
+	a.shell().UpdateDockVisibility()
 	a.openSettings()
 	a.subsystems.devices.DiscoverRemoteHostsAsync()
 }
@@ -453,12 +455,6 @@ func (h *shellHost) RenderEnv() shellui.RenderEnvSnapshot {
 }
 
 func (h *shellHost) DeferTraySync() bool            { return h.a.subsystems.uiDispatch.deferTraySync() }
-func (h *shellHost) SyncTrayNativeMenu(m *mygo.Menu) {
-	if h.a.subsystems.tray != nil {
-		h.a.subsystems.tray.SetMenu(m)
-	}
-}
-func (h *shellHost) CurrentAppIconDockData() []byte { return h.a.currentAppIconDockData() }
 func (h *shellHost) ShowDevicesSettings()           { h.a.showDevicesSettings() }
 func (h *shellHost) CreateServerPairing()           { h.a.subsystems.devices.CreateServerPairing() }
 func (h *shellHost) ConnectServerAsync()            { h.a.connectServerAsync() }
@@ -467,13 +463,13 @@ func (h *shellHost) ConfirmRestartServer()          { h.a.confirmRestartServer()
 func (h *shellHost) ShowServerUpdatePrompt()        { h.a.showServerUpdatePrompt() }
 func (h *shellHost) OpenUsageFromTray() {
 	h.a.backgrounded = false
-	h.a.updateDockVisibility()
+	h.a.shell().UpdateDockVisibility()
 	h.a.openMainWindow()
 	h.a.usage.OpenModal()
 }
 func (h *shellHost) OpenSettingsFromTray() {
 	h.a.backgrounded = false
-	h.a.updateDockVisibility()
+	h.a.shell().UpdateDockVisibility()
 	h.a.openSettings()
 }
 func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }

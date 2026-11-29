@@ -15,7 +15,9 @@ import (
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/remotedesktop"
+	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
 	"sync"
@@ -27,10 +29,6 @@ type appWindowLifecycleState struct {
 	gestureTime     time.Time
 	gestureIgnored  bool
 	runtimeReady    bool
-	systemDark      bool
-	appIcon         *appIconArtwork
-	appliedDockIcon *appIconArtwork
-	appliedTrayIcon *appIconArtwork
 	appliedVibrancy mygo.Vibrancy
 	settingsWin     *mygo.Window
 	desktopWin      *mygo.Window
@@ -94,8 +92,8 @@ type appWorkspacePaneMaps struct {
 }
 
 type appFeatureSubsystems struct {
-	themes             themeState
-	shortcuts          shortcutState
+	themes             settingsui.ThemeCache
+	shortcuts          *shortcutsui.Controller
 	extUI              *extensionsui.Controller
 	extDispatchMain    func(func())
 	selectionActions   chatSelectionActionRegistry
@@ -113,7 +111,6 @@ type appFeatureSubsystems struct {
 	outbox     *outboxui.Controller
 	qrScanner  mobileQRScannerState
 	pendingOpenURL     string
-	tray               *mygo.Tray
 	shell              *shellui.Controller
 	launchOpts         LaunchOptions
 }

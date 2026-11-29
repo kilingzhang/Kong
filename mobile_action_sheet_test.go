@@ -177,7 +177,7 @@ func TestMobileUnifiedBottomSheetsAcrossShortcutsAndThreadDialogs(t *testing.T) 
 	// 1. Shortcuts configuration menu opens as a bottom sheet on phone (never a floating popover menu).
 	ttShortcuts := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Box(c).Fill().Padding(16).Children(func() {
-			a.shortcutConfigurationMenu(c)
+			a.shortcuts().ConfigurationMenu(c)
 		})
 	}, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
 	ttShortcuts.SetInsets(59, 0, 34, 0)

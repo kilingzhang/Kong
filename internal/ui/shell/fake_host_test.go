@@ -107,8 +107,11 @@ func (f *fakeHost) SyncScreensaverMenus(bool)                               {}
 func (f *fakeHost) BindActivePaneToSession(string)                          {}
 func (f *fakeHost) LanguageSelectOptions(locales.Messages) []kit.SelectOption { return nil }
 func (f *fakeHost) RenderAppearanceChoice(*ui.Context, AppearanceChoiceSpec) {}
-func (f *fakeHost) CurrentAppIconBadge() ui.ImageSource           { return nil }
-func (f *fakeHost) SparkIcon() kit.IconRef                        { return kit.IconRef{} }
+func (f *fakeHost) ThemePaletteNoPreview(_ bool, base kit.Palette) kit.Palette { return base }
+func (f *fakeHost) ReinstallApplicationMenu()                                    {}
+func (f *fakeHost) ClearAppIconErrors()                                          {}
+func (f *fakeHost) SetAppIconError(string, error)                                {}
+func (f *fakeHost) SparkIcon() kit.IconRef                                       { return kit.IconRef{} }
 func (f *fakeHost) FolderIcon() kit.IconRef                       { return kit.IconRef{} }
 func (f *fakeHost) ForwardIcon() kit.IconRef                      { return kit.ForwardIcon }
 func (f *fakeHost) BootstrapOnboardingDismissed() (bool, bool)    { return f.dismissed, f.hasStore }
@@ -186,8 +189,6 @@ func (f *fakeHost) TrayServerSnapshot() TrayServerSnapshot { return f.serverSnap
 func (f *fakeHost) LaunchEnv() LaunchEnvSnapshot           { return f.launchEnv }
 func (f *fakeHost) RenderEnv() RenderEnvSnapshot           { return f.renderEnv }
 func (f *fakeHost) DeferTraySync() bool                    { return false }
-func (f *fakeHost) SyncTrayNativeMenu(*mygo.Menu)          {}
-func (f *fakeHost) CurrentAppIconDockData() []byte         { return nil }
 func (f *fakeHost) ShowDevicesSettings()                   {}
 func (f *fakeHost) CreateServerPairing()                   {}
 func (f *fakeHost) ConnectServerAsync()                    {}

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	shortcutsui "kong/internal/ui/shortcuts"
 	"math"
 	"time"
 )
@@ -420,10 +421,10 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		} else {
 			a.compactNavB.compactDrawerCloseOffset = ui.Point{}
 		}
-		keys := shortcutKey(a.prefs.Shortcuts, "client.sidebar.toggle")
-		mods, key, haveKey := parseShortcut(keys)
+		keys := shortcutsui.Key(a.prefs.Shortcuts, "client.sidebar.toggle")
+		mods, key, haveKey := shortcutsui.Parse(keys)
 		if backdrop.OverlayShortcut(0, ui.KeyEscape) ||
-			(haveKey && shortcutExecutableWinner(a.prefs.Shortcuts, keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
+			(haveKey && shortcutsui.ExecutableWinner(a.prefs.Shortcuts, keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
 			a.compactNavA.compactSidebarOpen = false
 			a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
 			a.markVisibleActiveSessionRead()
