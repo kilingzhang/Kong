@@ -19,8 +19,8 @@ func hasToastID(closes []string, id string) bool {
 }
 
 func pendingToastTexts(a *app) []string {
-	out := make([]string, 0, len(a.pendingToasts))
-	for _, t := range a.pendingToasts {
+	out := make([]string, 0, len(a.shell().Toasts.Pending))
+	for _, t := range a.shell().Toasts.Pending {
 		out = append(out, t.Title+" "+t.Description)
 	}
 	return out
@@ -50,12 +50,12 @@ func TestRegenerateTitleClickShowsProgressThenError(t *testing.T) {
 		}
 	}
 
-	a.pendingToasts = nil
-	a.pendingToastCloses = nil
+	a.shell().Toasts.Pending = nil
+	a.shell().Toasts.Closes = nil
 	a.agentRegenerateSessionTitle(sess.ID)
 
-	if !hasToastID(a.pendingToastCloses, agentTitleRegenToastID) {
-		t.Fatalf("expected the progress toast to be closed on failure, closes=%v", a.pendingToastCloses)
+	if !hasToastID(a.shell().Toasts.Closes, agentTitleRegenToastID) {
+		t.Fatalf("expected the progress toast to be closed on failure, closes=%v", a.shell().Toasts.Closes)
 	}
 	found := false
 	for _, text := range pendingToastTexts(a) {
@@ -82,16 +82,16 @@ func TestTitleEventsReportOutcomes(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 
-	a.pendingToasts = nil
-	a.pendingToastCloses = nil
+	a.shell().Toasts.Pending = nil
+	a.shell().Toasts.Closes = nil
 	a.handleAgentTitleEvent(agentproto.TitleEvent{
 		Kind:      agentproto.TitleEventSingle,
 		Status:    agentproto.TitleStatusFailed,
 		SessionID: "sess-1",
 		Error:     "sample failed",
 	})
-	if !hasToastID(a.pendingToastCloses, agentTitleRegenToastID) {
-		t.Fatalf("expected the progress toast to close, closes=%v", a.pendingToastCloses)
+	if !hasToastID(a.shell().Toasts.Closes, agentTitleRegenToastID) {
+		t.Fatalf("expected the progress toast to close, closes=%v", a.shell().Toasts.Closes)
 	}
 	if texts := pendingToastTexts(a); len(texts) != 1 || !strings.Contains(texts[0], "sample failed") {
 		t.Fatalf("expected the failure reason, got %v", texts)
@@ -127,14 +127,14 @@ func TestTitleRegenBlockedReasonOrderAndToast(t *testing.T) {
 	// The blocked click reports the reason through a toast instead of staying dead.
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.pendingToasts = nil
-	a.pendingToastCloses = nil
+	a.shell().Toasts.Pending = nil
+	a.shell().Toasts.Closes = nil
 	a.actionBlockedToast(tx.AgentRegenerateTitle(), tx.AgentTitleRegenBlockedRunning())
 	texts := pendingToastTexts(a)
 	if len(texts) != 1 || !strings.Contains(texts[0], tx.AgentTitleRegenBlockedRunning()) {
 		t.Fatalf("expected a toast carrying the blocked reason, got %v", texts)
 	}
-	if len(a.pendingToasts) == 1 && a.pendingToasts[0].Type != "blocked" {
-		t.Fatalf("expected the blocked toast tone, got %q", a.pendingToasts[0].Type)
+	if len(a.shell().Toasts.Pending) == 1 && a.shell().Toasts.Pending[0].Type != "blocked" {
+		t.Fatalf("expected the blocked toast tone, got %q", a.shell().Toasts.Pending[0].Type)
 	}
 }

@@ -410,7 +410,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		if !opts.Canary {
 			a.startServerRuntime()
 			a.startAppleCloudRuntime()
-			a.checkPendingCrashOnStartup()
+			a.shell().CheckPendingCrashOnStartup()
 			if kit.PlatformDesktop {
 				a.startDesktopWakeRecovery()
 			} else {
@@ -438,14 +438,14 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		}
 		if kit.PlatformDesktop {
 			a.clearCreationBootSentinel()
-			a.startUpdaterRuntime()
+			a.shell().StartUpdaterRuntime()
 		}
 		if os.Getenv("KONG_OPEN_SETTINGS") == "1" {
 			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			a.openSettings()
 		}
 		if os.Getenv("KONG_DEMO_PILL_WORKFLOW") == "1" {
-			a.startPillDemoWorkflow()
+			a.shell().StartPillDemoWorkflow()
 		}
 	})
 	if err := mygo.App.Run(); err != nil {

@@ -47,7 +47,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 			icon:  &copyIc,
 			run: func() {
 				services.WriteClipboard(root)
-				a.queueToast("success", tx.TdPathCopied(), "")
+				a.shell().QueueToast("success", tx.TdPathCopied(), "")
 			},
 		}})
 	}
@@ -143,7 +143,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 					})
 					copyBtn.OnClick(func() {
 						services.WriteClipboard(root)
-						a.queueToast("success", tx.TdPathCopied(), "")
+						a.shell().QueueToast("success", tx.TdPathCopied(), "")
 						pv.closeAllTDMenus()
 					})
 				}
@@ -176,7 +176,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 		})
 		openBtn.OnClick(func() {
 			if err := a.launchOpenInApp(defApp.ID, root); err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			}
 		})
 
@@ -227,7 +227,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 						a.preferencesChanged()
 						pv.closeAllTDMenus()
 						if err := a.launchOpenInApp(opt.ID, root); err != nil {
-							a.queueErrorToast(err)
+							a.shell().QueueErrorToast(err)
 						}
 					})
 				}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
@@ -17,23 +18,11 @@ import (
 	"time"
 )
 
-func TestNotificationPermissionDeniedIsRecognized(t *testing.T) {
-	if !notificationPermissionDenied(errors.New("mygo: the user does not allow notifications")) {
-		t.Fatal("expected notification permission denial")
-	}
-	if notificationPermissionDenied(errors.New("notification image is invalid")) {
-		t.Fatal("unrelated failures must stay visible")
-	}
-	if notificationPermissionDenied(nil) {
-		t.Fatal("nil error must not count as a denial")
-	}
-}
-
 func TestSystemNotificationRowsExplainMissingPermission(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.subsystems.notices.permission = "not-determined"
+	a.shell().Notices.Permission = "not-determined"
 	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) })
@@ -44,17 +33,6 @@ func TestSystemNotificationRowsExplainMissingPermission(t *testing.T) {
 	}
 }
 
-func TestTerminalNotifications(t *testing.T) {
-	for _, tt := range []struct {
-		input, title, body string
-		ok                 bool
-	}{{"\x1b]9;Finished\a", "Terminal", "Finished", true}, {"\x1b]777;notify;Build;Complete\x1b\\", "Build", "Complete", true}, {"777;notify;Build;Complete;extra", "Build", "Complete;extra", true}, {"777;notify;missing", "", "", false}, {"9;", "Terminal", "", false}, {"8;url", "", "", false}} {
-		e, ok := parseTerminalNotification(tt.input)
-		if ok != tt.ok || e.Title != tt.title || e.Body != tt.body {
-			t.Errorf("%q: %+v %v", tt.input, e, ok)
-		}
-	}
-}
 func TestStatusPreferencesAreIndependent(t *testing.T) {
 	p := prefs.DefaultNotificationPreferences()
 	p.Status("blocked").Enabled = false
@@ -78,20 +56,20 @@ func TestNotificationSoundsDefaultToSilent(t *testing.T) {
 func TestHeadlessActivityUsesMemoryWithoutNativeServices(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	a.HandleActivity(ActivityEvent{ID: "build", Title: "Build", Body: "Complete", Status: "done"})
-	if len(a.subsystems.notices.events) != 1 || a.subsystems.notices.toast == nil {
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "build", Title: "Build", Body: "Complete", Status: "done"})
+	if len(a.shell().Notices.Events) != 1 || a.shell().Notices.Toast == nil {
 		t.Fatal("headless activity was not consumed")
 	}
-	if a.subsystems.notices.service != nil {
+	if a.shell().Notices.Service != nil {
 		t.Fatal("headless activity created a native sound service")
 	}
-	a.ClearActivity("build")
-	if len(a.subsystems.notices.events) != 0 {
+	a.shell().ClearActivity("build")
+	if len(a.shell().Notices.Events) != 0 {
 		t.Fatal("activity was not cleared")
 	}
 	a.prefs.Notifications.Done.Enabled = false
-	a.HandleActivity(ActivityEvent{ID: "muted", Status: "done"})
-	if len(a.subsystems.notices.events) != 0 {
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "muted", Status: "done"})
+	if len(a.shell().Notices.Events) != 0 {
 		t.Fatal("disabled status was consumed")
 	}
 }
@@ -120,40 +98,26 @@ func TestDisablingStatusRetractsActivity(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.HandleActivity(ActivityEvent{ID: "done-1", Title: "Done", Status: "done"})
-	if a.subsystems.notices.toast == nil || len(a.subsystems.notices.events) != 1 {
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "done-1", Title: "Done", Status: "done"})
+	if a.shell().Notices.Toast == nil || len(a.shell().Notices.Events) != 1 {
 		t.Fatal("activity setup failed")
 	}
 
 	a.prefs.Notifications.Done.Enabled = false
-	a.notificationPreferencesChanged()
-	if a.subsystems.notices.toast != nil || len(a.subsystems.notices.events) != 0 {
+	a.shell().NotificationPreferencesChanged()
+	if a.shell().Notices.Toast != nil || len(a.shell().Notices.Events) != 0 {
 		t.Fatal("disabling the status did not retract its activity")
 	}
 
 	a.prefs.Notifications.Done.Enabled = true
-	a.HandleActivity(ActivityEvent{ID: "done-2", Title: "Done", Status: "done"})
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "done-2", Title: "Done", Status: "done"})
 	a.prefs.Notifications.Done.Tabs = false
-	a.notificationPreferencesChanged()
-	if a.subsystems.notices.toast != nil {
+	a.shell().NotificationPreferencesChanged()
+	if a.shell().Notices.Toast != nil {
 		t.Fatal("disabling in-app notifications did not hide the active card")
 	}
-	if len(a.subsystems.notices.events) != 1 {
+	if len(a.shell().Notices.Events) != 1 {
 		t.Fatal("in-app-only visibility should keep the event for other channels")
-	}
-}
-
-func TestEphemeralActivityExpiresFromDockCount(t *testing.T) {
-	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
-	a := newApp()
-	a.HandleActivity(ActivityEvent{ID: "ephemeral", Title: "Done", Status: "done"})
-	deadline, ok := a.subsystems.notices.eventUntil["ephemeral"]
-	if !ok {
-		t.Fatal("ephemeral activity has no expiry")
-	}
-	a.expireActivity("ephemeral", deadline)
-	if len(a.subsystems.notices.events) != 0 || a.subsystems.notices.toast != nil {
-		t.Fatal("expired activity still counts or renders")
 	}
 }
 
@@ -166,20 +130,20 @@ func TestAgentTurnDrivesWorkingActivity(t *testing.T) {
 		Sessions: []agentproto.Session{{ID: "s1", ProjectID: "p1", Title: "Fix notifications", Status: "idle"}},
 	})
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t1"})
-	id := agentWorkingActivityID("s1")
-	event, ok := a.subsystems.notices.events[id]
+	id := shellui.AgentWorkingActivityID("s1")
+	event, ok := a.shell().Notices.Events[id]
 	if !ok || event.Status != "working" || event.Body != "Fix notifications" {
 		t.Fatalf("turn start did not produce Working activity: %+v", event)
 	}
-	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != id {
+	if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.ID != id {
 		t.Fatal("Working activity did not render")
 	}
 
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: "s1", TurnID: "t1", Status: "completed"})
-	if _, ok := a.subsystems.notices.events[id]; ok {
+	if _, ok := a.shell().Notices.Events[id]; ok {
 		t.Fatal("turn completion left Working activity behind")
 	}
-	if a.subsystems.notices.toast != nil && a.subsystems.notices.toast.ID == id {
+	if a.shell().Notices.Toast != nil && a.shell().Notices.Toast.ID == id {
 		t.Fatal("turn completion left the Working card on screen")
 	}
 }
@@ -194,7 +158,7 @@ func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing
 	a.prefs.Notifications.Working.Sound = true
 	a.prefs.Notifications.Working.SoundName = "Loading"
 	svc := &recordingNoticeService{}
-	a.subsystems.notices.service = svc
+	a.shell().Notices.Service = svc
 
 	a.applyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p1", Name: "Kong"}},
@@ -213,11 +177,11 @@ func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing
 	}, true)
 
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t1"})
-	id := agentWorkingActivityID("s1")
-	if _, ok := a.subsystems.notices.events[id]; !ok {
+	id := shellui.AgentWorkingActivityID("s1")
+	if _, ok := a.shell().Notices.Events[id]; !ok {
 		t.Fatal("expected Working activity recorded on first turn_started")
 	}
-	if _, hasExpiry := a.subsystems.notices.eventUntil[id]; hasExpiry {
+	if _, hasExpiry := a.shell().Notices.EventUntil[id]; hasExpiry {
 		t.Fatal("expected Working activity to stay active until cleared rather than expiring in 4s")
 	}
 	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
@@ -233,9 +197,9 @@ func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing
 		WillContinue:        true,
 		BackgroundTaskCount: 1,
 	})
-	a.subsystems.notices.mu.Lock()
-	a.subsystems.notices.toast = nil
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	a.shell().Notices.Toast = nil
+	a.shell().Notices.Mu.Unlock()
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t2"})
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:                    "turn_completed",
@@ -249,8 +213,8 @@ func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing
 	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
 		t.Fatalf("expected no repeated Working sounds across continuation turns, got %v", svc.played)
 	}
-	if a.subsystems.notices.toast != nil {
-		t.Fatalf("expected continuation turn_started not to re-pop dismissed toast, got %+v", a.subsystems.notices.toast)
+	if a.shell().Notices.Toast != nil {
+		t.Fatalf("expected continuation turn_started not to re-pop dismissed toast, got %+v", a.shell().Notices.Toast)
 	}
 
 	// Pre-existing running session at connect must not chime on subsequent wakeup turn_started.
@@ -261,7 +225,7 @@ func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing
 
 	// Final settlement clears the working notification state.
 	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: "s1", TurnID: "t3", Status: "completed"})
-	if _, ok := a.subsystems.notices.events[id]; ok {
+	if _, ok := a.shell().Notices.Events[id]; ok {
 		t.Fatal("expected final turn_completed to clear Working activity")
 	}
 
@@ -293,15 +257,15 @@ func TestHandleActivityDeduplicatesSameActiveEventSound(t *testing.T) {
 	a.prefs.Notifications.Done.Sound = true
 	a.prefs.Notifications.Done.SoundName = "Success"
 	svc := &recordingNoticeService{}
-	a.subsystems.notices.service = svc
+	a.shell().Notices.Service = svc
 
-	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
-	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
 	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
 		t.Fatalf("expected repeated same-status HandleActivity to play sound once, got %v", svc.played)
 	}
 
-	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Done", Status: "done"})
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "job-1", Title: "Done", Status: "done"})
 	if runtime.GOOS == "darwin" && (len(svc.played) != 2 || svc.played[1] != "Success") {
 		t.Fatalf("expected status transition to done to play Success, got %v", svc.played)
 	}
@@ -354,7 +318,7 @@ func TestSoundMasterGatesPreview(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Sounds = false
 	service := &recordingNoticeService{}
-	a.subsystems.notices.service = service
+	a.shell().Notices.Service = service
 	a.previewNotificationSound(nil, "Attention")
 	if len(service.played) != 0 {
 		t.Fatal("preview bypassed the master sound switch")
@@ -367,7 +331,7 @@ func TestActivityShowsNotificationWithoutSidebarText(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
 
-	a.HandleActivity(ActivityEvent{ID: "workspace", Title: "Kong", Body: "Action completed", Status: "done"})
+	a.shell().HandleActivity(shellui.ActivityEvent{ID: "workspace", Title: "Kong", Body: "Action completed", Status: "done"})
 	tt.Frame()
 
 	if !tt.HasText("Action completed") {
@@ -382,15 +346,15 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.subsystems.notices.permission = "authorized"
+	a.shell().Notices.Permission = "authorized"
 	svc := &recordingNoticeService{authState: "authorized"}
-	a.subsystems.notices.service = svc
+	a.shell().Notices.Service = svc
 
 	var mu sync.Mutex
 	var shown []mygo.NotificationOptions
 	var showErr error
 	done := make(chan struct{}, 4)
-	a.subsystems.notices.showSystemNotification = func(opts mygo.NotificationOptions) error {
+	a.shell().Notices.ShowSystemNotification = func(opts mygo.NotificationOptions) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if showErr != nil {
@@ -399,7 +363,7 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 		shown = append(shown, opts)
 		return nil
 	}
-	a.subsystems.notices.runOnMain = func(fn func()) {
+	a.shell().Notices.RunOnMain = func(fn func()) {
 		fn()
 		done <- struct{}{}
 	}
@@ -478,8 +442,8 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 	}
 	waitAction()
 	tt.Frame()
-	if a.subsystems.notices.permission != "denied" || !tt.HasText(a.msg().NotifOpenSettings()) {
-		t.Fatalf("expected permission state to update to denied/Open Settings, got %q", a.subsystems.notices.permission)
+	if a.shell().Notices.Permission != "denied" || !tt.HasText(a.msg().NotifOpenSettings()) {
+		t.Fatalf("expected permission state to update to denied/Open Settings, got %q", a.shell().Notices.Permission)
 	}
 	mu.Lock()
 	if len(shown) != 4 {
@@ -525,5 +489,5 @@ func (s *recordingNoticeService) Play(name string, volume float64) error {
 }
 
 func (a *app) previewNotificationSound(c *ui.Context, name string) {
-	a.previewNotificationSoundWith(c, &a.prefs.Notifications, name)
+	a.shell().PreviewNotificationSoundWith(c, &a.prefs.Notifications, name)
 }

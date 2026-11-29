@@ -201,7 +201,7 @@ func (a *app) renderTDBranchLocalSection(
 			if hasOtherWT {
 				if blk != nil && blk.SessionID != "" {
 					if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.HasActiveWork() {
-						a.queueToast("warning", tx.WtBranchReuseBusyToast(), "")
+						a.shell().QueueToast("warning", tx.WtBranchReuseBusyToast(), "")
 						return
 					}
 				}
@@ -293,7 +293,7 @@ func (a *app) renderThreadDetailsBranchPickerPopover(c *ui.Context, args threadD
 				cur.wsGitA.wsBranchQuery = ""
 				cur.wsGitA.wsBranchesRoot = ""
 				cur.closeAllTDMenus()
-				a.queueToast("success", tx.WorkspaceBranchSwitchedTitle(), out.Branch)
+				a.shell().QueueToast("success", tx.WorkspaceBranchSwitchedTitle(), out.Branch)
 			}
 			a.invalidateAllWindows()
 		})
@@ -491,7 +491,7 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 				cur.wsGitB.wsGitBusy = false
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			} else {
 				a.toastGitActionSuccess(out, a.msg())
 			}

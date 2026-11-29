@@ -765,7 +765,7 @@ func (a *app) renderDesktopChatFloatingPills(
 	jumpProg := a.agentProgress(timelineWrap, "jump-pill", showJump, c)
 	jumpSize := kit.WorkspaceControlSize(c, 32)
 	if showJump || jumpProg > 0.01 {
-		disableMotion := a.pillMotionDisabled(c)
+		disableMotion := a.agentMotionDisabled(c)
 		jumpBottom := effComposerH + 16
 		liveStreamPill := pv.creating.streamingActive
 		pillH := jumpSize

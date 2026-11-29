@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongrpc"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 	"kong/locales"
 )
 
@@ -84,22 +85,23 @@ func (h *mediaHost) ReplaceComposerImage(target mediaui.EditTarget, savedPath st
 }
 
 func (h *mediaHost) LookupFeedbackAttachment(attID string) (string, []byte, bool, bool, bool) {
-	_, att := h.a.findFeedbackAttachmentByID(attID)
+	_, att := h.a.shell().FindFeedbackAttachmentByID(attID)
+	inSettings := h.a.shell().Feedback.OpenInSettings
 	if att == nil {
-		return "", nil, false, h.a.subsystems.feedback.openInSettings, false
+		return "", nil, false, inSettings, false
 	}
 	if !att.IsImage {
-		return att.Name, nil, false, h.a.subsystems.feedback.openInSettings, true
+		return att.Name, nil, false, inSettings, true
 	}
-	data, err := readFeedbackAttachmentBytes(att)
+	data, err := shellui.ReadFeedbackAttachmentBytes(att)
 	if err != nil || len(data) == 0 {
-		return att.Name, nil, true, h.a.subsystems.feedback.openInSettings, false
+		return att.Name, nil, true, inSettings, false
 	}
-	return att.Name, data, true, h.a.subsystems.feedback.openInSettings, true
+	return att.Name, data, true, inSettings, true
 }
 
 func (h *mediaHost) ReplaceFeedbackAttachment(attID string, pngBytes []byte, previewBmp *ui.Bitmap) bool {
-	return h.a.replaceFeedbackAttachmentImage(attID, pngBytes, previewBmp)
+	return h.a.shell().ReplaceFeedbackAttachmentImage(attID, pngBytes, previewBmp)
 }
 
 func (h *mediaHost) StopAudioPlayback()          { h.a.agentStopAudioPlayback() }

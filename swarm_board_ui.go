@@ -461,7 +461,7 @@ func (a *app) renderSwarmBoardBlock(
 ) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 	sessID := blk.OwnerSessionID
 	if sessID == "" {
 		sessID = blk.SessionID

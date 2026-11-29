@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"context"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
@@ -19,6 +21,8 @@ type fakeHost struct {
 	canary        bool
 	runtimeReady  bool
 	persist       bool
+	allowQuit     bool
+	activeTurn    bool
 	material      int
 	motion        int
 	motionSeg     int
@@ -29,6 +33,9 @@ type fakeHost struct {
 	proj          ReadyProjectSnapshot
 	mobileReady   MobileReadySnapshot
 	summary       ScreensaverSummary
+	crashCtx      CrashEnvContext
+	uiFont        string
+	monoFont      string
 	shortcuts     map[string]string
 	bindings      map[string]struct {
 		mods ui.Modifiers
@@ -119,5 +126,69 @@ func (f *fakeHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
 }
 func (f *fakeHost) ScreensaverSessionSummary() ScreensaverSummary { return f.summary }
 func (f *fakeHost) EnsureWindowChrome() windowchrome.Service      { return nil }
-func (f *fakeHost) MainWindow() *mygo.Window                      { return nil }
-func (f *fakeHost) AuxiliaryWindows() []*mygo.Window              { return nil }
+func (f *fakeHost) MainWindow() *mygo.Window         { return nil }
+func (f *fakeHost) SettingsWindow() *mygo.Window     { return nil }
+func (f *fakeHost) AuxiliaryWindows() []*mygo.Window { return nil }
+
+func (f *fakeHost) AllowQuit() bool                         { return f.allowQuit }
+func (f *fakeHost) AllowQuitBeforeRelaunch()                { f.allowQuit = true }
+func (f *fakeHost) UnhideForSettings()                      { f.backgrounded = false }
+func (f *fakeHost) OpenSettings()                           {}
+func (f *fakeHost) InvalidateAllWindows()                   {}
+func (f *fakeHost) RunOnMain(fn func())                     { fn() }
+func (f *fakeHost) RunHubUIUpdate(fn func())                { fn() }
+func (f *fakeHost) PaperclipIcon() kit.IconRef              { return kit.FileDocIcon }
+func (f *fakeHost) SessionNotifyTarget(string) (string, bool) { return "", false }
+func (f *fakeHost) NotificationPositionLabel(tx locales.Messages, pos int) string {
+	return ""
+}
+func (f *fakeHost) FormatAndRecordErrorToast(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+func (f *fakeHost) DefaultAppVersion() string                        { return "0.0.0-test" }
+func (f *fakeHost) CoreBuildID() string                              { return "test-core" }
+func (f *fakeHost) OSVersion() string                                { return "macOS-test" }
+func (f *fakeHost) CurrentLocale() string                            { return f.language }
+func (f *fakeHost) FeedbackEndpointDefaults() (string, string)       { return "", "" }
+func (f *fakeHost) DiagnosticsCrashContext() CrashEnvContext         { return f.crashCtx }
+func (f *fakeHost) BuildFeedbackDiagnosticsText() string             { return "" }
+func (f *fakeHost) ExportMobileCapture(context.Context, string) (string, error) {
+	return "", nil
+}
+func (f *fakeHost) OpenFeedbackImagePreview(FeedbackPreviewRequest) {}
+func (f *fakeHost) OpenFeedbackEditor(string)                       {}
+func (f *fakeHost) HasOpenMediaModal() bool                         { return false }
+func (f *fakeHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, float32) (bool, float32) {
+	return false, 400
+}
+func (f *fakeHost) StyleAdaptiveDialogPanel(*ui.Context, ui.Element, AdaptiveDialogPanelOpts) {}
+func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, AdaptiveSheetGestureOpts) bool {
+	return false
+}
+func (f *fakeHost) BindFeedbackAttachmentPicker(*ui.Context, kit.Palette, ui.Element) {}
+func (f *fakeHost) OnPowerResumeCLICheck()                                            {}
+func (f *fakeHost) IsGeneralUpdateSettingsVisible() bool                              { return false }
+func (f *fakeHost) NavigateToUpdateSettings()                                         {}
+func (f *fakeHost) SyncTrayMenu()                                                     {}
+func (f *fakeHost) ShortcutMenuAccelerator(id string) string                          { return f.shortcuts[id] }
+func (f *fakeHost) HasActiveLocalAgentTurn() bool                                     { return f.activeTurn }
+func (f *fakeHost) FlushComposerDraftsNow()                                           {}
+func (f *fakeHost) ConfigureMarkdownRichTokens(MarkdownRichTokensRequest)             {}
+func (f *fakeHost) UpdaterMarkdownTones(_ *ui.Theme, p kit.Palette) MarkdownToneColors {
+	return MarkdownToneColors{Secondary: p.Muted, CardBg: p.Hover, CardBorder: p.Border}
+}
+func (f *fakeHost) UIFontFamily() string {
+	if f.uiFont != "" {
+		return f.uiFont
+	}
+	return "Inter"
+}
+func (f *fakeHost) MonoFontFamily() string {
+	if f.monoFont != "" {
+		return f.monoFont
+	}
+	return "Menlo"
+}

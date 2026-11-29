@@ -77,15 +77,15 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 	case "client.layout_guides.toggle":
 		a.shell().ToggleLayoutGuides()
 	case "client.update.check":
-		a.checkForUpdatesInteractive(mygo.FocusedWindow())
+		a.shell().CheckForUpdatesInteractive(mygo.FocusedWindow())
 	case "client.update.install", "client.update.accept":
-		a.acceptOrInstallUpdate(mygo.FocusedWindow())
+		a.shell().AcceptOrInstallUpdate(mygo.FocusedWindow())
 	case "client.update.accept_when_idle":
-		a.acceptUpdateWhenIdle(mygo.FocusedWindow())
+		a.shell().AcceptUpdateWhenIdle(mygo.FocusedWindow())
 	case "client.update.status":
-		a.showUpdateStatus()
+		a.shell().ShowUpdateStatus()
 	case "client.update.set_automation", "client.update.set_channel":
-		a.openUpdateSettings()
+		a.shell().OpenUpdateSettings()
 	case "client.creation.open":
 		if runtime.GOOS != "darwin" {
 			return false, true

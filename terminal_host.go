@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	terminalui "kong/internal/ui/terminal"
 	"kong/locales"
 )
@@ -64,7 +65,7 @@ func (h *terminalHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }
 func (h *terminalHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *terminalHost) RecordWorkspaceNav()   { h.a.recordWorkspaceNav() }
 func (h *terminalHost) HandleActivity(ev terminalui.ActivityEvent) {
-	h.a.HandleActivity(ActivityEvent{
+	h.a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:          ev.ID,
 		Title:       ev.Title,
 		Body:        ev.Body,

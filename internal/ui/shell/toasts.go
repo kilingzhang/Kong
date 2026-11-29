@@ -1,78 +1,77 @@
-package main
+package shell
 
 import (
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	"strings"
-	"time"
 )
 
-func (a *app) pillMotionDisabled(c *ui.Context) bool {
-	return a.agentMotionDisabled(c)
+type ToastQueue struct {
+	Pending []ui.Toast
+	Closes  []string
 }
 
-// queueToast posts a toast from a callback that has no ui.Context, such as an
+// QueueToast posts a toast from a callback that has no ui.Context, such as an
 // RPC completion or a tray action. The next frame of whichever window renders
 // the toast viewport hands it to that window, so the result appears where the
 // user is looking instead of in a hidden or occluded window.
-func (a *app) queueToast(kind, title, body string) {
+func (ctl *Controller) QueueToast(kind, title, body string) {
 	if strings.TrimSpace(title) == "" && strings.TrimSpace(body) == "" {
 		return
 	}
-	a.pendingToasts = append(a.pendingToasts, ui.Toast{Type: kind, Title: title, Description: body})
-	a.invalidateAllWindows()
+	ctl.Toasts.Pending = append(ctl.Toasts.Pending, ui.Toast{Type: kind, Title: title, Description: body})
+	ctl.host.InvalidateAllWindows()
 }
 
-func (a *app) queueErrorToast(err error) {
+func (ctl *Controller) QueueErrorToast(err error) {
 	if err == nil {
 		return
 	}
-	if msg := a.formatAppError(err); msg != "" {
-		if a.diag.enabled.Load() {
-			a.recordDiag("ui", "error_toast", diagnosticErrorFields(err))
-		}
-		a.queueToast("error", a.msg().NotifStatusError(), msg)
+	if msg := ctl.host.FormatAndRecordErrorToast(err); msg != "" {
+		ctl.QueueToast("error", ctl.host.Messages(nil).NotifStatusError(), msg)
 	}
 }
 
-// queueToastID posts a toast that a later toast with the same ID replaces, as
+// QueueToastID posts a toast that a later toast with the same ID replaces, as
 // for work that reports its progress and then its result.
-func (a *app) queueToastID(id, kind, title, body string, timeout time.Duration) {
+func (ctl *Controller) QueueToastID(id, kind, title, body string, timeout time.Duration) {
 	if strings.TrimSpace(title) == "" && strings.TrimSpace(body) == "" {
 		return
 	}
-	a.dropPendingToast(id)
-	a.pendingToasts = append(a.pendingToasts, ui.Toast{ID: id, Type: kind, Title: title, Description: body, Timeout: timeout})
-	a.invalidateAllWindows()
+	ctl.dropPendingToast(id)
+	ctl.Toasts.Pending = append(ctl.Toasts.Pending, ui.Toast{ID: id, Type: kind, Title: title, Description: body, Timeout: timeout})
+	ctl.host.InvalidateAllWindows()
 }
 
-// closeToastID closes a toast posted with queueToastID, including one queued
+// CloseToastID closes a toast posted with QueueToastID, including one queued
 // but not yet handed to a window.
-func (a *app) closeToastID(id string) {
+func (ctl *Controller) CloseToastID(id string) {
 	if strings.TrimSpace(id) == "" {
 		return
 	}
-	a.dropPendingToast(id)
-	a.pendingToastCloses = append(a.pendingToastCloses, id)
-	a.invalidateAllWindows()
+	ctl.dropPendingToast(id)
+	ctl.Toasts.Closes = append(ctl.Toasts.Closes, id)
+	ctl.host.InvalidateAllWindows()
 }
 
-func (a *app) dropPendingToast(id string) {
-	if len(a.pendingToasts) == 0 {
+func (ctl *Controller) dropPendingToast(id string) {
+	if len(ctl.Toasts.Pending) == 0 {
 		return
 	}
-	kept := a.pendingToasts[:0]
-	for _, t := range a.pendingToasts {
+	kept := ctl.Toasts.Pending[:0]
+	for _, t := range ctl.Toasts.Pending {
 		if t.ID != id {
 			kept = append(kept, t)
 		}
 	}
-	a.pendingToasts = kept
+	ctl.Toasts.Pending = kept
 }
 
-func (a *app) flushQueuedToasts(c *ui.Context) {
-	if len(a.pendingToasts) == 0 && len(a.pendingToastCloses) == 0 {
+func (ctl *Controller) flushQueuedToasts(c *ui.Context) {
+	if len(ctl.Toasts.Pending) == 0 && len(ctl.Toasts.Closes) == 0 {
 		return
 	}
 	// A background window must not consume a toast the focused window should
@@ -80,29 +79,29 @@ func (a *app) flushQueuedToasts(c *ui.Context) {
 	if w := mygo.FocusedWindow(); w != nil && !w.IsDestroyed() && !c.WindowActive() {
 		return
 	}
-	closes := a.pendingToastCloses
-	a.pendingToastCloses = nil
+	closes := ctl.Toasts.Closes
+	ctl.Toasts.Closes = nil
 	for _, id := range closes {
 		c.CloseToast(id)
 	}
-	pending := a.pendingToasts
-	a.pendingToasts = nil
+	pending := ctl.Toasts.Pending
+	ctl.Toasts.Pending = nil
 	for _, t := range pending {
 		c.AddToast(t)
 	}
 }
 
-// renderWindowPillToasts replaces MyGo's default rectangular window toast viewport
+// RenderWindowPillToasts replaces MyGo's default rectangular window toast viewport
 // with the Lenso Pill Toast component for all c.Toast / c.ToastAction calls.
-func (a *app) renderWindowPillToasts(c *ui.Context, p kit.Palette) {
-	a.flushQueuedToasts(c)
-	tx := a.tx(c)
-	pos := a.prefs.Notifications.Position
-	disableMotion := a.pillMotionDisabled(c)
+func (ctl *Controller) RenderWindowPillToasts(c *ui.Context, p kit.Palette) {
+	ctl.flushQueuedToasts(c)
+	tx := ctl.host.Messages(c)
+	pos := ctl.host.Prefs().Notifications.Position
+	disableMotion := ctl.host.MotionDisabled(c)
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		vp := a.viewport
+		vp := ctl.host.Viewport()
 		if vp.WindowW == 0 {
-			vp = a.updateViewportProfile(c)
+			vp = ctl.host.UpdateViewportProfile(c)
 		}
 		if vp.IsCompact() {
 			// Compact phones dock the composer and Home Indicator along the bottom edge,
@@ -174,8 +173,8 @@ func (a *app) renderWindowPillToasts(c *ui.Context, p kit.Palette) {
 					Pos:            pos,
 					ShownAt:        *shown,
 					DisableMotion:  disableMotion,
-					GlassMaterial:  a.material == 0,
-					SheetAnim:      a.gestureSheetAnim(c),
+					GlassMaterial:  *ctl.host.MaterialPtr() == 0,
+					SheetAnim:      ctl.host.GestureSheetAnim(c),
 					AvailW:         availW,
 				})
 			})

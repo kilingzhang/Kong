@@ -330,7 +330,7 @@ func (a *app) renderMinimizedFloatDock(
 				Palette:          p,
 				Radius:           restoreH / 2,
 				GlassMaterial:    a.material == 0,
-				DisableMotion:    a.pillMotionDisabled(c),
+				DisableMotion:    a.agentMotionDisabled(c),
 				PressScaleTarget: 0.96,
 			})
 			restoreBtn.Children(func() {

@@ -1,61 +1,78 @@
-package main
+package shell
 
 import (
 	"context"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"os"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	settingsui "kong/internal/ui/settings"
 )
 
-func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
-	tx := a.tx(c)
-	a.subsystems.notices.mu.Lock()
+func (ctl *Controller) NotificationPermission() (string, string, error) {
+	return ctl.Notices.Permission, ctl.Notices.Problem, ctl.Notices.PermissionErr
+}
+
+func (ctl *Controller) SetNotificationPositionPreview(pos int, previewTitle, label string) {
+	n := &ctl.Notices
+	n.Mu.Lock()
+	n.PreviewPos = pos
+	n.InstanceSeq++
+	n.Expanded = false
+	n.Toast = &ActivityEvent{ID: "notif-pos-preview", Title: previewTitle, Body: label, Status: "info"}
+	n.ShownAt = time.Time{}
+	n.PendingReveal = true
+	n.Until = time.Now().Add(4 * time.Second)
+	n.Mu.Unlock()
+	ctl.host.RefreshMain()
+}
+
+func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
+	tx := ctl.host.Messages(c)
+	ctl.Notices.Mu.Lock()
 	var ev ActivityEvent
-	hasToast := a.subsystems.notices.toast != nil
+	hasToast := ctl.Notices.Toast != nil
 	if hasToast {
-		ev = *a.subsystems.notices.toast
-		if a.subsystems.notices.toast.Progress != nil {
-			pv := *a.subsystems.notices.toast.Progress
+		ev = *ctl.Notices.Toast
+		if ctl.Notices.Toast.Progress != nil {
+			pv := *ctl.Notices.Toast.Progress
 			ev.Progress = &pv
 		}
 	}
-	previewPos := a.subsystems.notices.previewPos
-	until := a.subsystems.notices.until
-	seq := a.subsystems.notices.instanceSeq
-	expanded := a.subsystems.notices.expanded
+	previewPos := ctl.Notices.PreviewPos
+	until := ctl.Notices.Until
+	seq := ctl.Notices.InstanceSeq
+	expanded := ctl.Notices.Expanded
 	var shownAt time.Time
 	expired := !hasToast || (!ev.Persist && time.Now().After(until))
 	if !expired && previewPos < 0 {
-		status, _ := a.prefs.Notifications.ActivityPolicy(ev.Status, ev.Progress != nil)
-		expired = !a.prefs.Notifications.Tabs || status == nil || !status.Enabled || !status.Tabs
+		status, _ := ctl.host.Prefs().Notifications.ActivityPolicy(ev.Status, ev.Progress != nil)
+		expired = !ctl.host.Prefs().Notifications.Tabs || status == nil || !status.Enabled || !status.Tabs
 	}
 	if !expired {
-		if a.subsystems.notices.pendingReveal || a.subsystems.notices.shownAt.IsZero() {
-			a.subsystems.notices.shownAt = c.Now()
-			a.subsystems.notices.pendingReveal = false
+		if ctl.Notices.PendingReveal || ctl.Notices.ShownAt.IsZero() {
+			ctl.Notices.ShownAt = c.Now()
+			ctl.Notices.PendingReveal = false
 		}
-		shownAt = a.subsystems.notices.shownAt
+		shownAt = ctl.Notices.ShownAt
 	}
-	a.subsystems.notices.mu.Unlock()
+	ctl.Notices.Mu.Unlock()
 	if expired {
 		return
 	}
 	title, body := ev.Title, ev.Body
 	if previewPos >= 0 {
 		title = tx.NotifPreviewTitle()
-		body = settingsui.NotificationPositionLabel(tx, previewPos)
+		body = ctl.host.NotificationPositionLabel(tx, previewPos)
 	}
-	pos := a.prefs.Notifications.Position
-	disableMotion := a.pillMotionDisabled(c)
-	vp := a.viewport
+	pos := ctl.host.Prefs().Notifications.Position
+	disableMotion := ctl.host.MotionDisabled(c)
+	vp := ctl.host.Viewport()
 	if vp.WindowW == 0 {
-		vp = a.updateViewportProfile(c)
+		vp = ctl.host.UpdateViewportProfile(c)
 	}
 	topPad := max(float32(16), vp.SafeTop+8)
 	rightPad := max(float32(16), vp.SafeRight+8)
@@ -94,23 +111,23 @@ func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
 				KeepOpenOnAction: ev.KeepOpenOnAction,
 				HideClose:        ev.HideClose,
 				OnClose: func() {
-					a.subsystems.notices.mu.Lock()
-					a.subsystems.notices.toast = nil
-					a.subsystems.notices.previewPos = -1
-					a.subsystems.notices.expanded = false
-					a.subsystems.notices.pendingReveal = false
-					a.subsystems.notices.shownAt = time.Time{}
-					a.subsystems.notices.mu.Unlock()
-					a.ClearActivity(ev.ID)
+					ctl.Notices.Mu.Lock()
+					ctl.Notices.Toast = nil
+					ctl.Notices.PreviewPos = -1
+					ctl.Notices.Expanded = false
+					ctl.Notices.PendingReveal = false
+					ctl.Notices.ShownAt = time.Time{}
+					ctl.Notices.Mu.Unlock()
+					ctl.ClearActivity(ev.ID)
 				},
 			},
 			Expanded: expanded,
 			OnToggleExpand: func() {
-				a.subsystems.notices.mu.Lock()
-				if a.subsystems.notices.toast != nil && a.subsystems.notices.instanceSeq == seq {
-					a.subsystems.notices.expanded = !a.subsystems.notices.expanded
+				ctl.Notices.Mu.Lock()
+				if ctl.Notices.Toast != nil && ctl.Notices.InstanceSeq == seq {
+					ctl.Notices.Expanded = !ctl.Notices.Expanded
 				}
-				a.subsystems.notices.mu.Unlock()
+				ctl.Notices.Mu.Unlock()
 			},
 			CloseLabel:    tx.NotifDismiss(),
 			ExpandHint:    tx.PillExpandDetails(),
@@ -118,40 +135,40 @@ func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
 			Pos:           pos,
 			ShownAt:       shownAt,
 			DisableMotion: disableMotion,
-			GlassMaterial: a.material == 0,
-			SheetAnim:     a.gestureSheetAnim(c),
+			GlassMaterial: *ctl.host.MaterialPtr() == 0,
+			SheetAnim:     ctl.host.GestureSheetAnim(c),
 			AvailW:        availW,
 			OnHoverOrFocus: func(held bool) {
 				if !held || ev.Persist || previewPos >= 0 {
 					return
 				}
 				minUntil := time.Now().Add(1500 * time.Millisecond)
-				a.subsystems.notices.mu.Lock()
-				if a.subsystems.notices.toast != nil && a.subsystems.notices.instanceSeq == seq {
-					if a.subsystems.notices.until.Before(minUntil) {
-						a.subsystems.notices.until = minUntil
+				ctl.Notices.Mu.Lock()
+				if ctl.Notices.Toast != nil && ctl.Notices.InstanceSeq == seq {
+					if ctl.Notices.Until.Before(minUntil) {
+						ctl.Notices.Until = minUntil
 					}
-					if a.subsystems.notices.holdRefreshAt.Before(minUntil) {
-						a.subsystems.notices.holdRefreshAt = minUntil.Add(120 * time.Millisecond)
+					if ctl.Notices.HoldRefreshAt.Before(minUntil) {
+						ctl.Notices.HoldRefreshAt = minUntil.Add(120 * time.Millisecond)
 						needHoldTimer = true
 					}
 				}
-				a.subsystems.notices.mu.Unlock()
+				ctl.Notices.Mu.Unlock()
 			},
 		})
 		if needHoldTimer {
-			time.AfterFunc(1700*time.Millisecond, func() { mygo.RunOnMain(a.refreshMain) })
+			time.AfterFunc(1700*time.Millisecond, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
 		}
 	})
 }
 
-// startPillDemoWorkflow drives the Lenso-style multi-stage interactive update pill
+// StartPillDemoWorkflow drives the Lenso-style multi-stage interactive update pill
 // sequence when KONG_DEMO_PILL_WORKFLOW=1 is set for remote GUI acceptance checks.
-func (a *app) startPillDemoWorkflow() {
-	if a == nil {
+func (ctl *Controller) StartPillDemoWorkflow() {
+	if ctl == nil {
 		return
 	}
-	tx := a.msg()
+	tx := ctl.host.Messages(nil)
 	const demoID = "kong-pill-demo"
 	stage := strings.TrimSpace(os.Getenv("KONG_DEMO_PILL_STAGE"))
 	autoAdvance := os.Getenv("KONG_DEMO_PILL_AUTO") == "1"
@@ -164,7 +181,7 @@ func (a *app) startPillDemoWorkflow() {
 				}
 				val := float64(pct)
 				mygo.RunOnMain(func() {
-					a.HandleActivity(ActivityEvent{
+					ctl.HandleActivity(ActivityEvent{
 						ID:       demoID,
 						Title:    tx.PillDemoDownloading(),
 						Status:   "progress",
@@ -176,7 +193,7 @@ func (a *app) startPillDemoWorkflow() {
 			}
 			val := 100.0
 			mygo.RunOnMain(func() {
-				a.HandleActivity(ActivityEvent{
+				ctl.HandleActivity(ActivityEvent{
 					ID:       demoID,
 					Title:    tx.PillDemoDownloading(),
 					Status:   "progress",
@@ -186,7 +203,7 @@ func (a *app) startPillDemoWorkflow() {
 			})
 			time.Sleep(240 * time.Millisecond)
 			mygo.RunOnMain(func() {
-				a.HandleActivity(ActivityEvent{
+				ctl.HandleActivity(ActivityEvent{
 					ID:          demoID,
 					Title:       tx.PillDemoInstalled(),
 					Body:        tx.PillDemoInstalledBody(),
@@ -199,7 +216,7 @@ func (a *app) startPillDemoWorkflow() {
 	}
 	switch stage {
 	case "available":
-		a.HandleActivity(ActivityEvent{
+		ctl.HandleActivity(ActivityEvent{
 			ID:               demoID,
 			Title:            tx.PillDemoAvailable(),
 			Status:           "available",
@@ -211,7 +228,7 @@ func (a *app) startPillDemoWorkflow() {
 		return
 	case "progress":
 		pct := 48.0
-		a.HandleActivity(ActivityEvent{
+		ctl.HandleActivity(ActivityEvent{
 			ID:       demoID,
 			Title:    tx.PillDemoDownloading(),
 			Status:   "progress",
@@ -220,7 +237,7 @@ func (a *app) startPillDemoWorkflow() {
 		})
 		return
 	case "done":
-		a.HandleActivity(ActivityEvent{
+		ctl.HandleActivity(ActivityEvent{
 			ID:          demoID,
 			Title:       tx.PillDemoInstalled(),
 			Body:        tx.PillDemoInstalledBody(),
@@ -230,7 +247,7 @@ func (a *app) startPillDemoWorkflow() {
 		})
 		return
 	}
-	a.HandleActivity(ActivityEvent{
+	ctl.HandleActivity(ActivityEvent{
 		ID:      demoID,
 		Title:   tx.PillDemoChecking(),
 		Status:  "working",
@@ -241,7 +258,7 @@ func (a *app) startPillDemoWorkflow() {
 	}
 	time.AfterFunc(950*time.Millisecond, func() {
 		mygo.RunOnMain(func() {
-			a.HandleActivity(ActivityEvent{
+			ctl.HandleActivity(ActivityEvent{
 				ID:               demoID,
 				Title:            tx.PillDemoAvailable(),
 				Status:           "available",
@@ -257,18 +274,18 @@ func (a *app) startPillDemoWorkflow() {
 	})
 }
 
-// runNotificationPermissionAction prompts only after the user asks for it.
+// RunNotificationPermissionAction prompts only after the user asks for it.
 // Querying the current state stays passive.
-func (a *app) runNotificationPermissionAction(c *ui.Context) {
-	svc, err := a.notificationService()
+func (ctl *Controller) RunNotificationPermissionAction(c *ui.Context) {
+	svc, err := ctl.notificationService()
 	if err != nil {
 		c.Toast(err.Error())
 		return
 	}
-	tx := a.tx(c)
+	tx := ctl.host.Messages(c)
 	testTitle := tx.NotifTestTitle()
 	testBody := tx.NotifTestBody()
-	state := a.subsystems.notices.permission
+	state := ctl.Notices.Permission
 	go func() {
 		next := state
 		var err error
@@ -281,95 +298,91 @@ func (a *app) runNotificationPermissionAction(c *ui.Context) {
 		default:
 			next, err = svc.Authorization(context.Background())
 			if err == nil && next == "authorized" {
-				notifyErr = a.sendSystemNotification(mygo.NotificationOptions{
+				notifyErr = ctl.sendSystemNotification(mygo.NotificationOptions{
 					Title:  testTitle,
 					Body:   testBody,
 					Silent: true,
 				})
 			}
 		}
-		a.runNoticesOnMain(func() {
+		ctl.runNoticesOnMain(func() {
 			if err != nil {
-				a.subsystems.notices.permission = ""
-				a.subsystems.notices.permissionErr = err
-				a.subsystems.notices.problem = ""
+				ctl.Notices.Permission = ""
+				ctl.Notices.PermissionErr = err
+				ctl.Notices.Problem = ""
 			} else {
 				if next != "" {
-					a.subsystems.notices.permission = next
+					ctl.Notices.Permission = next
 				}
-				a.subsystems.notices.permissionErr = nil
+				ctl.Notices.PermissionErr = nil
 				if notifyErr != nil {
 					if notificationPermissionDenied(notifyErr) {
-						a.subsystems.notices.permission = "denied"
-						a.subsystems.notices.problem = ""
+						ctl.Notices.Permission = "denied"
+						ctl.Notices.Problem = ""
 					} else {
-						a.subsystems.notices.problem = notifyErr.Error()
+						ctl.Notices.Problem = notifyErr.Error()
 					}
 				} else {
-					a.subsystems.notices.problem = ""
+					ctl.Notices.Problem = ""
 				}
 			}
-			if a.winLifecycle.settingsWin != nil {
-				a.winLifecycle.settingsWin.Invalidate()
-			}
+			ctl.host.InvalidateSettingsWindow()
 		})
 	}()
 }
 
-// refreshNotificationPermission reads system authorization once when settings opens.
-func (a *app) refreshNotificationPermission() {
+// RefreshNotificationPermission reads system authorization once when settings opens.
+func (ctl *Controller) RefreshNotificationPermission() {
 	if runtime.GOOS != "darwin" {
 		return
 	}
-	svc, err := a.notificationService()
+	svc, err := ctl.notificationService()
 	if err != nil {
-		a.subsystems.notices.permission = ""
-		a.subsystems.notices.permissionErr = err
+		ctl.Notices.Permission = ""
+		ctl.Notices.PermissionErr = err
 		return
 	}
 	go func() {
 		state, err := svc.Authorization(context.Background())
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.subsystems.notices.permission = ""
-				a.subsystems.notices.permissionErr = err
+				ctl.Notices.Permission = ""
+				ctl.Notices.PermissionErr = err
 			} else {
-				a.subsystems.notices.permission = state
-				a.subsystems.notices.permissionErr = nil
+				ctl.Notices.Permission = state
+				ctl.Notices.PermissionErr = nil
 			}
-			if a.winLifecycle.settingsWin != nil {
-				a.winLifecycle.settingsWin.Invalidate()
-			}
+			ctl.host.InvalidateSettingsWindow()
 		})
 	}()
 }
 
-func (a *app) notificationPreferencesChanged() {
-	a.preferencesChanged()
-	p := a.prefs.Notifications
-	a.subsystems.notices.mu.Lock()
-	for id, e := range a.subsystems.notices.events {
+func (ctl *Controller) NotificationPreferencesChanged() {
+	ctl.host.PreferencesChanged()
+	p := ctl.host.Prefs().Notifications
+	ctl.Notices.Mu.Lock()
+	for id, e := range ctl.Notices.Events {
 		s, _ := p.ActivityPolicy(e.Status, e.Progress != nil)
 		if s == nil || !s.Enabled {
-			delete(a.subsystems.notices.events, id)
-			delete(a.subsystems.notices.eventUntil, id)
+			delete(ctl.Notices.Events, id)
+			delete(ctl.Notices.EventUntil, id)
 		}
 	}
-	if a.subsystems.notices.toast != nil {
-		s, _ := p.ActivityPolicy(a.subsystems.notices.toast.Status, a.subsystems.notices.toast.Progress != nil)
+	if ctl.Notices.Toast != nil {
+		s, _ := p.ActivityPolicy(ctl.Notices.Toast.Status, ctl.Notices.Toast.Progress != nil)
 		if s == nil || !s.Enabled || !p.Tabs || !s.Tabs {
-			a.subsystems.notices.toast = nil
-			a.subsystems.notices.previewPos = -1
-			a.subsystems.notices.expanded = false
-			a.subsystems.notices.pendingReveal = false
-			a.subsystems.notices.shownAt = time.Time{}
+			ctl.Notices.Toast = nil
+			ctl.Notices.PreviewPos = -1
+			ctl.Notices.Expanded = false
+			ctl.Notices.PendingReveal = false
+			ctl.Notices.ShownAt = time.Time{}
 		}
 	}
-	count := a.notificationDockCountLocked()
-	a.subsystems.notices.mu.Unlock()
-	if a.win == nil {
+	count := ctl.notificationDockCountLocked()
+	ctl.Notices.Mu.Unlock()
+	if ctl.host.MainWindow() == nil {
 		return
 	}
 	mygo.App.SetBadgeCount(count)
-	a.refreshMain()
+	ctl.host.RefreshMain()
 }

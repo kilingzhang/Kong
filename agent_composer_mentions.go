@@ -480,7 +480,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 			}
 		}
 		if reason := a.agentAntigravitySendBlockReason(a.msg(), sid, effEngine, model); reason != "" {
-			a.queueToast("warning", reason, "")
+			a.shell().QueueToast("warning", reason, "")
 			return
 		}
 	}
@@ -523,11 +523,11 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 		hasNonText := len(atts) > 0 || len(media) > 0 || len(skills) > 0
 		if gCmd := agentproto.ParseGoalCommand(prompt, hasNonText); gCmd != nil {
 			if gCmd.Type != agentproto.GoalCommandSet {
-				a.queueToast("info", a.msg().AgentGoalNone(), "")
+				a.shell().QueueToast("info", a.msg().AgentGoalNone(), "")
 				return
 			}
 			if strings.TrimSpace(gCmd.Objective) == "" {
-				a.queueToast("info", a.msg().AgentGoalNone(), "")
+				a.shell().QueueToast("info", a.msg().AgentGoalNone(), "")
 				restoreAgentFailedDraft(pv, a.userOriginalPromptForSent(blk.SessionID, blockID, prompt), atts, media, skills, mentions)
 				return
 			}

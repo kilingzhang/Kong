@@ -494,7 +494,7 @@ func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
 					sv.contentSeq++
 					a.invalidateAllWindows()
 				}
-				a.queueToast("error", err.Error(), "")
+				a.shell().QueueToast("error", err.Error(), "")
 			}
 		})
 	}
@@ -518,7 +518,7 @@ func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSession
 					sv.contentSeq++
 					a.invalidateAllWindows()
 				}
-				a.queueToast("error", err.Error(), "")
+				a.shell().QueueToast("error", err.Error(), "")
 			}
 		})
 		return
@@ -544,7 +544,7 @@ func (a *app) triggerAgentGoalClear(blockID, sessionID string, sv *agentSessionV
 					sv.contentSeq++
 					a.invalidateAllWindows()
 				}
-				a.queueToast("error", err.Error(), "")
+				a.shell().QueueToast("error", err.Error(), "")
 			}
 		})
 		return
@@ -684,18 +684,18 @@ func (a *app) finishAgentGoalCommand(sessionID, prompt string, sv *agentSessionV
 		switch command.Type {
 		case agentproto.GoalCommandShow:
 			if sv.goal == nil {
-				a.queueToast("info", tx.AgentGoalNone(), "")
+				a.shell().QueueToast("info", tx.AgentGoalNone(), "")
 			} else {
 				presentation := a.agentGoalPresentation(tx, sv.goal, false)
 				summary := presentation.title
 				if presentation.objective != "" {
 					summary += ": " + presentation.objective
 				}
-				a.queueToast("info", summary, "")
+				a.shell().QueueToast("info", summary, "")
 			}
 		case agentproto.GoalCommandClear:
 			if sv.goal == nil {
-				a.queueToast("info", tx.AgentGoalNone(), "")
+				a.shell().QueueToast("info", tx.AgentGoalNone(), "")
 			}
 		}
 	}
@@ -719,7 +719,7 @@ func (a *app) finishAgentGoalCommandNotice(sessionID, notice string, sv *agentSe
 	sv.interrupted = false
 	a.setAgentSessionStatus(sessionID, "idle", "")
 	sv.contentSeq++
-	a.queueToast("info", notice, "")
+	a.shell().QueueToast("info", notice, "")
 	a.invalidateAllWindows()
 }
 

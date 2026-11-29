@@ -206,9 +206,9 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 								a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
 									delete(st.BusyTaskKeys, taskKey)
 									if err != nil {
-										a.queueErrorToast(err)
+										a.shell().QueueErrorToast(err)
 									} else {
-										a.queueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
+										a.shell().QueueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
 									}
 								})
 							})
@@ -222,7 +222,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
 								delete(st.BusyTaskKeys, taskKey)
 								if err != nil {
-									a.queueErrorToast(err)
+									a.shell().QueueErrorToast(err)
 								}
 							})
 						})

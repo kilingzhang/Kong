@@ -574,7 +574,7 @@ func (h *explorerHost) MotionDisabled(c *ui.Context) bool {
 }
 
 func (h *explorerHost) PillMotionDisabled(c *ui.Context) bool {
-	return h.a.pillMotionDisabled(c)
+	return h.a.agentMotionDisabled(c)
 }
 
 func (h *explorerHost) Language() string {
@@ -639,7 +639,7 @@ func (h *explorerHost) ProseLineHeight() float32 {
 }
 
 func (h *explorerHost) QueueToast(kind, title, body string) {
-	h.a.queueToast(kind, title, body)
+	h.a.shell().QueueToast(kind, title, body)
 }
 
 func (h *explorerHost) AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element) {

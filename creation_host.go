@@ -135,7 +135,7 @@ func (h *creationHost) CloseCreationPopoverOnFocusedPane() {
 }
 
 func (h *creationHost) HandleActivity(id, title, body, status string) {
-	h.a.HandleActivity(ActivityEvent{
+	h.a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:     id,
 		Title:  title,
 		Body:   body,
@@ -144,7 +144,7 @@ func (h *creationHost) HandleActivity(id, title, body, status string) {
 }
 
 func (h *creationHost) ClearActivity(id string) {
-	h.a.ClearActivity(id)
+	h.a.shell().ClearActivity(id)
 }
 
 func (h *creationHost) SaveUISnapshot(path string) error {
@@ -176,7 +176,7 @@ func (h *creationHost) ChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiar
 }
 
 func (h *creationHost) PillMotionDisabled(c *ui.Context) bool {
-	return h.a.pillMotionDisabled(c)
+	return h.a.agentMotionDisabled(c)
 }
 
 func (h *creationHost) HD2DEnergyScale(c *ui.Context) float32 {

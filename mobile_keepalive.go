@@ -269,7 +269,7 @@ func (a *app) handleMobileKeepAliveStatus(st mobilekeepalive.Status) {
 	case "user_screenshot", "screen_recording_started", "screen_recording_stopped":
 		a.recordDiag("mobile", "capture_event", map[string]any{"event": st.LastEvent})
 		a.runHubUIUpdate(func() {
-			a.onMobileCaptureEvent(st.LastEvent, time.Now())
+			a.shell().OnMobileCaptureEvent(st.LastEvent, time.Now())
 		})
 		return
 	}

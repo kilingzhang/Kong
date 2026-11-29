@@ -65,12 +65,12 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 2. Clicking worktree branch while session has active turn blocks with toast (does NOT reuse).
-	a.pendingToasts = nil
+	a.shell().Toasts.Pending = nil
 	clickButtonLabel(t, tt, "feat/other-wt")
 	if reusedWTPath != "" {
 		t.Fatalf("expected active turn to block worktree reuse, got %q", reusedWTPath)
 	}
-	if len(a.pendingToasts) == 0 {
+	if len(a.shell().Toasts.Pending) == 0 {
 		t.Fatalf("expected active-turn block toast when clicking worktree branch")
 	}
 

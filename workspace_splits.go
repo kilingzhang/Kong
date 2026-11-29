@@ -733,5 +733,5 @@ func (a *app) toastGitActionSuccess(out kongrpc.FSGitActionOutput, tx locales.Me
 		title = tx.WorkspaceGitFetchedTitle()
 		body = out.Branch
 	}
-	a.queueToast("success", title, body)
+	a.shell().QueueToast("success", title, body)
 }

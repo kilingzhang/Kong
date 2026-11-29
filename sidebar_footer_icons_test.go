@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"image"
 	"image/png"
 	"math"
@@ -122,8 +123,8 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 
 			// The transient update pill joins the same 32pt cluster at the same pitch.
 			tt.Move(140, 400)
-			a.subsystems.updater.phase = updatePhaseAvailable
-			a.subsystems.updater.availableVersion = "0.2.3"
+			a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+			a.shell().Updater.AvailableVersion = "0.2.3"
 			tt.Frame()
 			updImg := tt.Image()
 			updBtn, ok := tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 available — Click to download")

@@ -35,9 +35,9 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 
 	// 1. Feedback modal: attachment hint + error banner are selectable & copyable.
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, true)
-	a.openFeedbackDialog(false, false)
-	a.subsystems.feedback.errKind = "send_failed"
-	a.subsystems.feedback.errDetail = "HTTP 502 Bad Gateway: upstream timeout"
+	a.shell().OpenFeedbackDialog(false, false)
+	a.shell().Feedback.ErrKind = "send_failed"
+	a.shell().Feedback.ErrDetail = "HTTP 502 Bad Gateway: upstream timeout"
 
 	tt := ui.NewTesterWith(a.view, 1200, 820, ui.TesterOptions{Dark: true})
 	tt.Frame()
@@ -48,11 +48,13 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 		t.Fatalf("expected feedback attachment hint to be selectable/copyable, got %q (want %q)", got, hint)
 	}
 
-	fbErr := a.feedbackErrorText(a.msg())
+	fbErr := a.msg().FeedbackErrSendFailedFmt(a.shell().Feedback.ErrDetail)
 	if got := selectAndCopy(tt, fbErr, true); got != fbErr {
 		t.Fatalf("expected feedback error banner copy=%q, got %q", fbErr, got)
 	}
-	a.closeFeedbackDialog()
+	if err := tt.Click(a.msg().ServerCancel()); err != nil {
+		t.Fatalf("close feedback dialog: %v", err)
+	}
 	tt.Frame()
 
 	// 2. Agent daemon error banner is selectable & copyable.
@@ -80,7 +82,7 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 
 	// 4. Expanded error toast body is selectable & copyable.
 	toastBody := "ECONNRESET: TLS handshake failed while reaching relay"
-	a.queueToast("error", a.msg().NotifStatusError(), toastBody)
+	a.shell().QueueToast("error", a.msg().NotifStatusError(), toastBody)
 	tt.Frame()
 	tt.Frame()
 	toastTitleRect, ok := tt.Find(a.msg().NotifStatusError())

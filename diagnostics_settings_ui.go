@@ -31,12 +31,12 @@ func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
 				OnClick(func() { a.clearDiagnosticLogs() })
 		})
 	})
-	if a.subsystems.feedback.capture.pendingCrash != nil {
+	if a.shell().Feedback.Capture.PendingCrash != nil {
 		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
 			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
 				OnClick(func() {
-					a.openFeedbackDialog(true, true)
+					a.shell().OpenFeedbackDialog(true, true)
 				})
 		})
 	}

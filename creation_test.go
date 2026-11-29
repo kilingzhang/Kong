@@ -1072,8 +1072,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.creation.LastErr == "" {
 			t.Fatal("expected lastErr when clicking Enter Creation Mode while disconnected")
 		}
-		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" || a.subsystems.notices.toast.Body != a.creation.LastErr {
-			t.Fatalf("expected creation-open-error toast, got %+v", a.subsystems.notices.toast)
+		if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.ID != "creation-open-error" || a.shell().Notices.Toast.Body != a.creation.LastErr {
+			t.Fatalf("expected creation-open-error toast, got %+v", a.shell().Notices.Toast)
 		}
 		if a.settings.Nav.Selected != settingsui.CategoryIndex("advanced") {
 			t.Fatalf("expected navigation to Developer settings (%d), got %d", settingsui.CategoryIndex("advanced"), a.settings.Nav.Selected)
@@ -1113,8 +1113,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.creation.Opening || a.creation.LastErr == "" {
 			t.Fatalf("expected visible error after clicking Enter Creation Mode with missing archive; opening=%v err=%q", a.creation.Opening, a.creation.LastErr)
 		}
-		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" {
-			t.Fatalf("expected in-app error toast, got %+v", a.subsystems.notices.toast)
+		if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.ID != "creation-open-error" {
+			t.Fatalf("expected in-app error toast, got %+v", a.shell().Notices.Toast)
 		}
 		if a.settings.Nav.Selected != settingsui.CategoryIndex("advanced") {
 			t.Fatalf("expected Developer settings selected (%d), got %d", settingsui.CategoryIndex("advanced"), a.settings.Nav.Selected)

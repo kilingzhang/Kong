@@ -626,7 +626,7 @@ func (a *app) agentPromoteSideChat(sessionID string) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			apply(out.Session, out.Index)
@@ -645,7 +645,7 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 		a.recordMutationAgentIndex(sid, snap)
 		a.invalidateAllWindows()
 		_ = sess
-		a.queueToast("success", a.msg().AgentSideChatBringBackDone(), "")
+		a.shell().QueueToast("success", a.msg().AgentSideChatBringBackDone(), "")
 	}
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
@@ -661,7 +661,7 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			apply(out.Session, out.Index)

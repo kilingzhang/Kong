@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -100,8 +101,8 @@ func TestSidebarExtensionActions(t *testing.T) {
 	// at the minimum sidebar width while an app update is available.
 	desktop = true
 	a.sidebarWidth = 220
-	a.subsystems.updater.phase = updatePhaseAvailable
-	a.subsystems.updater.availableVersion = "0.2.3"
+	a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+	a.shell().Updater.AvailableVersion = "0.2.3"
 	moreActions := []kongrpc.ExtensionSidebarAction{other}
 	for _, label := range []string{"Builds", "Requests", "Reports", "History"} {
 		moreActions = append(moreActions, kongrpc.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})

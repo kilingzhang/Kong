@@ -51,7 +51,7 @@ func (a *app) openSettings() {
 	a.winLifecycle.settingsWin = w
 	a.settings.Window.OnFullScreenSpace = a.mainWindowFullScreen()
 	a.syncSettingsFullScreenSpace()
-	a.refreshNotificationPermission()
+	a.shell().RefreshNotificationPermission()
 	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
 		a.subsystems.devices.EnsureRemoteHostStatus(true)
 	}
@@ -71,7 +71,7 @@ func (a *app) openSettings() {
 		}
 		switch settingsui.Categories[a.settings.Nav.Selected].ID {
 		case "general":
-			a.refreshNotificationPermission()
+			a.shell().RefreshNotificationPermission()
 		case "devices":
 			a.subsystems.devices.EnsureRemoteHostStatus(true)
 		}
@@ -94,7 +94,7 @@ func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.
 }
 
 func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.Element) {
-	btn.OnClick(func() { a.openFeedbackFilePicker() })
+	btn.OnClick(func() { a.shell().OpenFeedbackFilePicker() })
 }
 
 func (a *app) openRemoteDesktopWindow(title string) bool {

@@ -432,7 +432,7 @@ func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bo
 		if err != nil {
 			a.agentRunMain(func() {
 				if a.serverGenFor(sid) == gen {
-					a.queueErrorToast(err)
+					a.shell().QueueErrorToast(err)
 				}
 			})
 		}

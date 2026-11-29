@@ -74,7 +74,7 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 	t, p, tones, tx, blockID, projectRoot, itemKey, count, cit :=
 		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.itemKey, args.count, args.cit
 	touch := kit.UsesTouchControls(c)
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 	citH := float32(20)
 	citPadX := float32(8)
 	citFont := float32(10.5)

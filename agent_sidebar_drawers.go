@@ -585,25 +585,25 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette
 		desktop := a.isDesktopPlatform()
 		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if desktop {
-				a.renderSidebarUpdateButton(c, t, p, tx)
+				a.shell().RenderSidebarUpdateButton(c, t, p, tx)
 				a.creation.DrainMain()
 			}
 
-			hasPendingCrash := a.subsystems.feedback.capture.pendingCrash != nil
+			hasPendingCrash := a.shell().Feedback.Capture.PendingCrash != nil
 			fbLabel := tx.SidebarSendFeedback()
 			if hasPendingCrash {
 				fbLabel = tx.FeedbackSidebarCrashTooltip()
 			}
 			fbBtn := ui.ButtonBase(c.Key("sidebar-feedback-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 				Label(fbLabel).Tooltip(fbLabel)
-			if fbBtn.Pressed() || a.subsystems.feedback.open {
+			if fbBtn.Pressed() || a.shell().Feedback.Open {
 				fbBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, fbBtn) {
 				fbBtn.Background(p.Hover)
 			}
 			kit.ApplyTouchPressScale(c, fbBtn, 0.92, disableMotion)
 			fbBtn.Children(func() {
-				kit.FeedbackIcon.StandardView(c, footerIconTone(kit.TouchHover(c, fbBtn) || fbBtn.Pressed() || a.subsystems.feedback.open))
+				kit.FeedbackIcon.StandardView(c, footerIconTone(kit.TouchHover(c, fbBtn) || fbBtn.Pressed() || a.shell().Feedback.Open))
 				if hasPendingCrash {
 					ui.Box(c.Key("sidebar-feedback-crash-dot")).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
 						Background(p.Warning).IgnoreInput(true)
@@ -612,7 +612,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette
 			fbBtn.OnClick(func() {
 				a.touchHapticSelection(c)
 				a.compactNavA.compactSidebarOpen = false
-				a.openFeedbackDialogWithTrigger(hasPendingCrash, false, "sidebar")
+				a.shell().OpenFeedbackDialogWithTrigger(hasPendingCrash, false, "sidebar")
 			})
 
 			if desktop {

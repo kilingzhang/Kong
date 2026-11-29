@@ -419,7 +419,7 @@ func (a *app) trayPanelView(c *ui.Context) {
 		},
 		checkUpdates: func(ui.Services) {
 			a.closeTrayPanel()
-			a.triggerTrayUpdateAction()
+			a.shell().TriggerTrayUpdateAction()
 		},
 		openSettings: func(ui.Services) {
 			a.closeTrayPanel()

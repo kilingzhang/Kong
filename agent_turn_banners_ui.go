@@ -54,7 +54,7 @@ func (a *app) renderAgentHistoryEarlierControl(c *ui.Context, sessionID string, 
 				return
 			}
 			if a.agentOlderUnsupported(sessionID, sv) {
-				a.queueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
+				a.shell().QueueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
 				return
 			}
 			a.agentLoadOlderSession(sessionID)
@@ -93,7 +93,7 @@ func (a *app) renderAgentTurnOmittedControl(c *ui.Context, args agentTurnOmitted
 				return
 			}
 			if a.agentPullUnsupported(sessionID, sv) {
-				a.queueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
+				a.shell().QueueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
 				return
 			}
 			a.agentLoadTurnItems(sessionID, turnID)
@@ -141,7 +141,7 @@ func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusA
 			return
 		}
 		if a.agentPullUnsupported(sessionID, sv) {
-			a.queueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
+			a.shell().QueueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
 			return
 		}
 		item.detailMeta.DetailError = false
@@ -154,7 +154,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg 
 	banner := ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 	})
 }
@@ -179,7 +179,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 	banner := ui.Row(c.Key("missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
@@ -340,7 +340,7 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.
 	if sv.hydration.hydrateError {
 		summary = tx.AgentSessionLoadFailed()
 	}
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 	copied := agentItemCopyState(c, sv, "__turn_error__")
 	canRetry := a.agentCanRetryTurnError(blk, sessID, sv)
 	verURL := kongproto.ValidateAntigravityVerificationURL(sv.turnErrorActionURL)
@@ -502,7 +502,7 @@ func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTone
 		}
 	}
 	tone := kit.ResolvePillTone("warning", p)
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 	bannerKey := "claude-pool-cooldown-" + firstNonEmptyString(blk.SessionID, blk.ID)
 	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(34).Padding(7, 12).Gap(9).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 17, false, a.material == 0)

@@ -194,7 +194,7 @@ func (h *wireInspectorHost) InvalidateAllWindows() {
 }
 
 func (h *wireInspectorHost) QueueToast(kind, title, detail string) {
-	h.a.queueToast(kind, title, detail)
+	h.a.shell().QueueToast(kind, title, detail)
 }
 
 func (h *wireInspectorHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {

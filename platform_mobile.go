@@ -199,7 +199,7 @@ func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.
 		{
 			label: tx.AgentAttachChooseFiles(),
 			icon:  &fileIc,
-			run:   func() { a.openFeedbackFilePicker() },
+			run:   func() { a.shell().OpenFeedbackFilePicker() },
 		},
 	}
 	a.attachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
@@ -238,7 +238,7 @@ func (a *app) feedbackPickImages(camera bool) {
 			})
 			return
 		}
-		a.agentRunOnMain(func() { a.addFeedbackAttachments(paths...) })
+		a.agentRunOnMain(func() { a.shell().AddFeedbackAttachments(paths...) })
 	}()
 }
 

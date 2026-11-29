@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"errors"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
@@ -270,7 +271,7 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
 	a := newApp()
-	a.subsystems.notices.permission = "authorized"
+	a.shell().Notices.Permission = "authorized"
 	a.setSettingsError(errImportTheme, errors.New("bad color"))
 
 	ttMain := newTester(t, a)
@@ -289,11 +290,11 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 		t.Fatal("expected localized Authorized permission label")
 	}
 	a.prefs.Notifications.Position = 0
-	a.subsystems.notices.mu.Lock()
-	a.subsystems.notices.previewPos = 0
-	a.subsystems.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: settingsui.NotificationPositionLabel(a.msg(), 0), Status: "info"}
-	a.subsystems.notices.until = time.Now().Add(4 * time.Second)
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	a.shell().Notices.PreviewPos = 0
+	a.shell().Notices.Toast = &shellui.ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: settingsui.NotificationPositionLabel(a.msg(), 0), Status: "info"}
+	a.shell().Notices.Until = time.Now().Add(4 * time.Second)
+	a.shell().Notices.Mu.Unlock()
 	ttMain.Frame()
 	if !ttMain.HasText("Notification preview") || !ttMain.HasText("Top left") {
 		t.Fatal("missing English preview toast in main window")

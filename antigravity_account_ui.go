@@ -308,7 +308,7 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx loca
 	banner := ui.Row(c.Key("ext-cli-auth-banner-"+serverID+"-"+engine)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 
 		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -348,7 +348,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 	banner := ui.Row(c.Key("agy-missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
@@ -393,7 +393,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette, tx loc
 	banner := ui.Row(c.Key("agy-auth-req-banner-"+serverID)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		kit.RenderPillStatusGlyph(c, "agy-auth-req-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "agy-auth-req-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		msg := tx.AgyStatusAuthRequired()
 		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
 			msg = st.AuthState.Message

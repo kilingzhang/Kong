@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
@@ -368,9 +369,9 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 
 func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
-	a.subsystems.notices.permission = "denied"
-	a.subsystems.updater.phase = updatePhaseAvailable
-	a.subsystems.updater.availableVersion = "9.9.9-local-only"
+	a.shell().Notices.Permission = "denied"
+	a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+	a.shell().Updater.AvailableVersion = "9.9.9-local-only"
 	a.prefs.Updates.Channel = "stable"
 	a.prefs.Notifications.System = true
 	a.prefs.Interface.FontSize = 15

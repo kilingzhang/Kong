@@ -36,7 +36,7 @@ func (a *app) configureMarkdownRichTokens(
 		}
 		if copyVal != "" {
 			services.WriteClipboard(copyVal)
-			a.queueToast("success", tx.MdTokenCopied(copyVal), "")
+			a.shell().QueueToast("success", tx.MdTokenCopied(copyVal), "")
 		}
 	}
 	opts.TokenPreview = func(c *ui.Context, tok markdown.InlineToken) func(tip ui.Element) {
@@ -64,7 +64,7 @@ func (a *app) configureMarkdownRichTokens(
 				if getServices != nil {
 					services.WriteClipboard(value)
 				}
-				a.queueToast("success", tx.MdTokenCopied(value), "")
+				a.shell().QueueToast("success", tx.MdTokenCopied(value), "")
 			}
 		}
 		switch tok.Kind {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -23,67 +24,11 @@ import (
 	"kong/internal/testpreview"
 )
 
-func TestComputeCrashSignatureStableAcrossHexAddresses(t *testing.T) {
-	traceA := "panic: runtime error: invalid memory address or nil pointer dereference\n" +
-		"goroutine 41 [running]:\n" +
-		"kong/internal/kongd.(*Client).Close(0x0, {0x104a01230, 0x105b02340})\n" +
-		"\tkong/internal/kongd/client.go:968 +0x24\n" +
-		"created by main.(*app).probeHigherRoutesForHost.func3 in goroutine 12\n" +
-		"\tkong/server_hub.go:1786 +0x1a0\n"
-	traceB := "panic: runtime error: invalid memory address or nil pointer dereference\n" +
-		"goroutine 99 [running]:\n" +
-		"kong/internal/kongd.(*Client).Close(0x0, {0x109c11110, 0x10ad22220})\n" +
-		"\tkong/internal/kongd/client.go:968 +0x24\n" +
-		"created by main.(*app).probeHigherRoutesForHost.func3 in goroutine 4\n" +
-		"\tkong/server_hub.go:1786 +0x1a0\n"
-	sigA := computeCrashSignature(traceA)
-	sigB := computeCrashSignature(traceB)
-	if len(sigA) != 12 {
-		t.Fatalf("expected 12-hex crash signature, got %q", sigA)
-	}
-	if sigA != sigB {
-		t.Fatalf("expected identical crash signatures across pointer addresses: %q vs %q", sigA, sigB)
-	}
-}
-
-func TestDetectPendingCrashReportRedactsAndDeduplicates(t *testing.T) {
-	tmp := t.TempDir()
-	stateDir := filepath.Join(tmp, "Kong")
-	diagDir := filepath.Join(stateDir, "diagnostics")
-	if err := os.MkdirAll(diagDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	fakeHome := "/Users/alice"
-	fakeProj := "/Users/alice/work/secret-repo"
-	crashPath := filepath.Join(diagDir, "go-crash.log.1")
-	rawTrace := "panic: nil pointer in " + fakeProj + "/server_hub.go\nAuthorization: Bearer sk-secret-token-12345678901234567890\n"
-	if err := os.WriteFile(crashPath, []byte(rawTrace), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	projects := []diagProjectRedaction{{ID: "proj-1", RootPath: fakeProj}}
-	found := detectPendingCrashReport(stateDir, "", fakeHome, projects, "", "0.2.29", time.Now())
-	if found == nil {
-		t.Fatal("expected pending crash report from go-crash.log.1")
-	}
-	if found.Source != "go-crash.log.1" || found.Signature == "" {
-		t.Fatalf("unexpected pending crash metadata: %+v", found)
-	}
-	if strings.Contains(found.Trace, fakeProj) || strings.Contains(found.Trace, "sk-secret-token") {
-		t.Fatalf("expected crash trace paths and secrets to be redacted, got %q", found.Trace)
-	}
-
-	// Same crash key must not be surfaced again.
-	if dup := detectPendingCrashReport(stateDir, "", fakeHome, projects, found.Key, "0.2.29", time.Now()); dup != nil {
-		t.Fatalf("expected already-reported crash key to be suppressed, got %+v", dup)
-	}
-}
-
 func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 	var (
 		gotPath    string
 		gotToken   string
-		gotPayload feedbackReportPayload
+		gotPayload shellui.FeedbackReportPayload
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
@@ -94,7 +39,7 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(feedbackSubmitResponse{OK: true, ID: "GH-101", IssueNumber: 101})
+		_ = json.NewEncoder(w).Encode(shellui.FeedbackSubmitResponse{OK: true, ID: "GH-101", IssueNumber: 101})
 	}))
 	defer srv.Close()
 
@@ -105,16 +50,16 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.server.cfg.StateDir = filepath.Join(tmp, "Kong")
-	a.subsystems.feedback.endpointOverride = srv.URL
-	a.subsystems.feedback.tokenOverride = "client-test-token"
-	a.subsystems.feedback.capture.pendingCrash = &pendingCrashReport{
+	a.shell().Feedback.EndpointOverride = srv.URL
+	a.shell().Feedback.TokenOverride = "client-test-token"
+	a.shell().Feedback.Capture.PendingCrash = &shellui.PendingCrashReport{
 		Key:       "go-crash.log.1|42|1700000000",
 		Source:    "go-crash.log.1",
 		SizeBytes: 42,
 		Signature: "a1b2c3d4e5f6",
 		Trace:     "panic: test crash",
 	}
-	a.subsystems.feedback.capture.crashBannerVisible = true
+	a.shell().Feedback.Capture.CrashBannerVisible = true
 
 	// Verify macOS menu item exists.
 	if item := a.applicationMenu().ItemByID("send-feedback"); item == nil || item.Label != "反馈问题…" {
@@ -133,8 +78,8 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 		t.Fatalf("click crash banner report: %v", err)
 	}
 	st.Frame()
-	if !a.subsystems.feedback.open || a.subsystems.feedback.kind != feedbackKindCrash {
-		t.Fatalf("expected feedback dialog open in crash mode, got open=%v kind=%d", a.subsystems.feedback.open, a.subsystems.feedback.kind)
+	if !a.shell().Feedback.Open || a.shell().Feedback.Kind != shellui.FeedbackKindCrash {
+		t.Fatalf("expected feedback dialog open in crash mode, got open=%v kind=%d", a.shell().Feedback.Open, a.shell().Feedback.Kind)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -152,8 +97,8 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 	}
 
 	// Submit the crash report via the dialog's primary Send Report button.
-	a.subsystems.feedback.message = "打开多台设备后闪退"
-	a.subsystems.feedback.contact = "tester@example.com"
+	a.shell().Feedback.Message = "打开多台设备后闪退"
+	a.shell().Feedback.Contact = "tester@example.com"
 	if err := st.Click(a.msg().FeedbackSendAction()); err != nil {
 		t.Fatalf("click send report: %v", err)
 	}
@@ -165,16 +110,16 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 	if gotPayload.Kind != "crash" || gotPayload.CrashSignature != "a1b2c3d4e5f6" || gotPayload.Message != "打开多台设备后闪退" {
 		t.Fatalf("unexpected submitted payload: %+v", gotPayload)
 	}
-	if a.subsystems.feedback.open || a.subsystems.feedback.capture.pendingCrash != nil || a.prefs.Developer.LastReportedCrashKey != "go-crash.log.1|42|1700000000" {
+	if a.shell().Feedback.Open || a.shell().Feedback.Capture.PendingCrash != nil || a.prefs.Developer.LastReportedCrashKey != "go-crash.log.1|42|1700000000" {
 		t.Fatalf("expected dialog closed and crash key recorded, got open=%v pending=%v key=%q",
-			a.subsystems.feedback.open, a.subsystems.feedback.capture.pendingCrash, a.prefs.Developer.LastReportedCrashKey)
+			a.shell().Feedback.Open, a.shell().Feedback.Capture.PendingCrash, a.prefs.Developer.LastReportedCrashKey)
 	}
 
 	// Verify mobile (iPhone Pro Max 440x956) renders feedback sheet cleanly as well.
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	am, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	am.prefs.Interface.Language = "zh-Hans"
-	am.openFeedbackDialog(false, false)
+	am.shell().OpenFeedbackDialog(false, false)
 	tm := ui.NewTesterWith(am.view, 440, 956, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tm.SetScale(2)
 	tm.SetInsets(62, 0, 34, 0)
@@ -199,7 +144,7 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 func TestDesktopAlwaysVisibleSidebarAndTrayFeedbackEntry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.subsystems.feedback.capture.pendingCrash = nil // No anomaly/crash present
+	a.shell().Feedback.Capture.PendingCrash = nil // No anomaly/crash present
 
 	// Tray menu always exposes Send Feedback on macOS.
 	if item := a.trayMenu().ItemByID("tray-send-feedback"); item == nil || item.Label != "反馈问题…" {
@@ -232,8 +177,8 @@ func TestDesktopAlwaysVisibleSidebarAndTrayFeedbackEntry(t *testing.T) {
 		t.Fatalf("click desktop sidebar feedback button: %v", err)
 	}
 	tt.Frame()
-	if !a.subsystems.feedback.open || a.subsystems.feedback.capture.submitTrigger != "sidebar" {
-		t.Fatalf("expected feedback dialog opened from sidebar, got open=%v trigger=%q", a.subsystems.feedback.open, a.subsystems.feedback.capture.submitTrigger)
+	if !a.shell().Feedback.Open || a.shell().Feedback.Capture.SubmitTrigger != "sidebar" {
+		t.Fatalf("expected feedback dialog opened from sidebar, got open=%v trigger=%q", a.shell().Feedback.Open, a.shell().Feedback.Capture.SubmitTrigger)
 	}
 }
 
@@ -268,8 +213,8 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 
 	ai.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	ti.Frame()
-	if !ai.subsystems.feedback.capture.capturePromptVisible || ai.subsystems.feedback.capture.captureTrigger != "screenshot" {
-		t.Fatalf("expected screenshot prompt visible, got visible=%v trigger=%q", ai.subsystems.feedback.capture.capturePromptVisible, ai.subsystems.feedback.capture.captureTrigger)
+	if !ai.shell().Feedback.Capture.CapturePromptVisible || ai.shell().Feedback.Capture.CaptureTrigger != "screenshot" {
+		t.Fatalf("expected screenshot prompt visible, got visible=%v trigger=%q", ai.shell().Feedback.Capture.CapturePromptVisible, ai.shell().Feedback.Capture.CaptureTrigger)
 	}
 	if !ti.HasText(ai.msg().FeedbackCaptureScreenshotTitle()) {
 		t.Fatalf("expected screenshot prompt title in UI, texts=%v", ti.Texts())
@@ -305,7 +250,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 		ti.Frame()
 	}
 	// Verify default 6s auto-dismiss TTL (prompt auto-hides after 6s).
-	if ttl := ai.subsystems.feedback.capture.capturePromptExpiresAt.Sub(time.Now()); ttl <= 4*time.Second || ttl > 7*time.Second {
+	if ttl := ai.shell().Feedback.Capture.CapturePromptExpiresAt.Sub(time.Now()); ttl <= 4*time.Second || ttl > 7*time.Second {
 		t.Fatalf("expected ~6s auto-dismiss TTL, got %v", ttl)
 	}
 
@@ -315,14 +260,16 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 		t.Fatalf("click screenshot prompt report button: %v", err)
 	}
 	ti.Frame()
-	if !ai.subsystems.feedback.open || ai.subsystems.feedback.kind != feedbackKindBug || ai.subsystems.feedback.capture.submitTrigger != "screenshot" || !ai.subsystems.feedback.includeDiagnostics {
+	if !ai.shell().Feedback.Open || ai.shell().Feedback.Kind != shellui.FeedbackKindBug || ai.shell().Feedback.Capture.SubmitTrigger != "screenshot" || !ai.shell().Feedback.IncludeDiagnostics {
 		t.Fatalf("expected feedback sheet opened in bug mode from screenshot, got open=%v kind=%d trigger=%q diag=%v",
-			ai.subsystems.feedback.open, ai.subsystems.feedback.kind, ai.subsystems.feedback.capture.submitTrigger, ai.subsystems.feedback.includeDiagnostics)
+			ai.shell().Feedback.Open, ai.shell().Feedback.Kind, ai.shell().Feedback.Capture.SubmitTrigger, ai.shell().Feedback.IncludeDiagnostics)
 	}
-	if len(ai.subsystems.feedback.attachments) != 1 || !ai.subsystems.feedback.attachments[0].IsImage || ai.subsystems.feedback.attachments[0].Name != "kong-screenshot-auto.png" {
-		t.Fatalf("expected auto-attached screenshot in feedback dialog, got %+v", ai.subsystems.feedback.attachments)
+	if len(ai.shell().Feedback.Attachments) != 1 || !ai.shell().Feedback.Attachments[0].IsImage || ai.shell().Feedback.Attachments[0].Name != "kong-screenshot-auto.png" {
+		t.Fatalf("expected auto-attached screenshot in feedback dialog, got %+v", ai.shell().Feedback.Attachments)
 	}
-	ai.closeFeedbackDialog()
+	if err := ti.Click(ai.msg().ServerCancel()); err != nil {
+		t.Fatalf("close feedback dialog: %v", err)
+	}
 	ti.Frame()
 
 	// 2. iPad screen recording & universal-page trigger flow:
@@ -341,16 +288,16 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_started"})
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
-	if !ap.subsystems.feedback.capture.capturePromptVisible || ap.subsystems.feedback.capture.captureTrigger != "screenshot" {
+	if !ap.shell().Feedback.Capture.CapturePromptVisible || ap.shell().Feedback.Capture.CaptureTrigger != "screenshot" {
 		t.Fatalf("expected screenshot prompt even while screen capture is active, got visible=%v trigger=%q",
-			ap.subsystems.feedback.capture.capturePromptVisible, ap.subsystems.feedback.capture.captureTrigger)
+			ap.shell().Feedback.Capture.CapturePromptVisible, ap.shell().Feedback.Capture.CaptureTrigger)
 	}
 
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
 	tp.Frame()
-	if !ap.subsystems.feedback.capture.capturePromptVisible || ap.subsystems.feedback.capture.captureTrigger != "screen_recording" {
+	if !ap.shell().Feedback.Capture.CapturePromptVisible || ap.shell().Feedback.Capture.CaptureTrigger != "screen_recording" {
 		t.Fatalf("expected screen_recording prompt visible after recording stopped, got visible=%v trigger=%q",
-			ap.subsystems.feedback.capture.capturePromptVisible, ap.subsystems.feedback.capture.captureTrigger)
+			ap.shell().Feedback.Capture.CapturePromptVisible, ap.shell().Feedback.Capture.CaptureTrigger)
 	}
 	if !tp.HasText(ap.msg().FeedbackCaptureRecordingTitle()) {
 		t.Fatalf("expected screen recording prompt title on iPad, texts=%v", tp.Texts())
@@ -372,7 +319,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 		t.Fatalf("click dismiss capture prompt: %v", err)
 	}
 	tp.Frame()
-	if ap.subsystems.feedback.capture.capturePromptVisible {
+	if ap.shell().Feedback.Capture.CapturePromptVisible {
 		t.Fatal("expected capture prompt dismissed after clicking dismiss")
 	}
 
@@ -380,34 +327,36 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	ap.settings.Window.InWindowOpen = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
-	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
-		t.Fatalf("expected capture prompt visible over mobile Settings, visible=%v texts=%v", ap.subsystems.feedback.capture.capturePromptVisible, tp.Texts())
+	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
+		t.Fatalf("expected capture prompt visible over mobile Settings, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())
 	}
 	ap.settings.Window.InWindowOpen = false
-	ap.dismissCapturePrompt(time.Now())
+	_ = tp.Click(ap.msg().FeedbackCrashBannerDismiss())
+	tp.Frame()
 
 	ap.shell().Onboarding.Open = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
-	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
-		t.Fatalf("expected capture prompt visible during Onboarding, visible=%v texts=%v", ap.subsystems.feedback.capture.capturePromptVisible, tp.Texts())
+	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
+		t.Fatalf("expected capture prompt visible during Onboarding, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())
 	}
 	ap.shell().Onboarding.Open = false
-	ap.dismissCapturePrompt(time.Now())
+	_ = tp.Click(ap.msg().FeedbackCrashBannerDismiss())
+	tp.Frame()
 
 	ap.shell().Screensaver.Open = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
 	tp.Frame()
-	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureRecordingTitle()) {
-		t.Fatalf("expected capture prompt visible during Screensaver, visible=%v texts=%v", ap.subsystems.feedback.capture.capturePromptVisible, tp.Texts())
+	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureRecordingTitle()) {
+		t.Fatalf("expected capture prompt visible during Screensaver, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())
 	}
 	// Clicking "反馈问题" from the screen recording prompt auto-attaches the screen recording video!
 	if err := tp.Click(ap.msg().FeedbackCaptureReportAction()); err != nil {
 		t.Fatalf("click recording prompt report button: %v", err)
 	}
 	tp.Frame()
-	if !ap.subsystems.feedback.open || len(ap.subsystems.feedback.attachments) != 1 || ap.subsystems.feedback.attachments[0].Name != "kong-recording-auto.mp4" {
-		t.Fatalf("expected auto-attached screen recording in feedback dialog, open=%v atts=%+v", ap.subsystems.feedback.open, ap.subsystems.feedback.attachments)
+	if !ap.shell().Feedback.Open || len(ap.shell().Feedback.Attachments) != 1 || ap.shell().Feedback.Attachments[0].Name != "kong-recording-auto.mp4" {
+		t.Fatalf("expected auto-attached screen recording in feedback dialog, open=%v atts=%+v", ap.shell().Feedback.Open, ap.shell().Feedback.Attachments)
 	}
 }
 
@@ -428,7 +377,7 @@ func makeTestPNGBytes(t *testing.T, w, h int, c color.RGBA) []byte {
 
 func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 	var (
-		gotPayload  feedbackReportPayload
+		gotPayload  shellui.FeedbackReportPayload
 		uploadedRaw = make(map[string][]byte)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -446,7 +395,7 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 			assetURL := fmt.Sprintf("https://github.com/kilingzhang/kong-feedback/blob/main/attachments/%s", url.PathEscape(name))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(feedbackAttachmentUploadResponse{
+			_ = json.NewEncoder(w).Encode(shellui.FeedbackAttachmentUploadResponse{
 				OK:        true,
 				Name:      name,
 				MimeType:  ct,
@@ -462,7 +411,7 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(feedbackSubmitResponse{
+			_ = json.NewEncoder(w).Encode(shellui.FeedbackSubmitResponse{
 				OK:                  true,
 				ID:                  "GH-202",
 				IssueNumber:         202,
@@ -497,17 +446,21 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.subsystems.feedback.endpointOverride = srv.URL
-	a.openFeedbackDialog(false, false)
+	a.shell().Feedback.EndpointOverride = srv.URL
+	a.shell().OpenFeedbackDialog(false, false)
 
 	// Add 2 images + 2 attachments (duplicate path must be deduplicated).
-	added := a.addFeedbackAttachments(img1, img2, img1, logFile, zipFile)
-	if added != 4 || len(a.subsystems.feedback.attachments) != 4 {
-		t.Fatalf("expected 4 unique attachments, added=%d len=%d err=%s", added, len(a.subsystems.feedback.attachments), a.subsystems.feedback.errKind)
+	added := a.shell().AddFeedbackAttachments(img1, img2, img1, logFile, zipFile)
+	if added != 4 || len(a.shell().Feedback.Attachments) != 4 {
+		t.Fatalf("expected 4 unique attachments, added=%d len=%d err=%s", added, len(a.shell().Feedback.Attachments), a.shell().Feedback.ErrKind)
 	}
-	// Add a pasted clipboard PNG too -> 5 total.
-	if !a.addFeedbackPastedImage(png1) || len(a.subsystems.feedback.attachments) != 5 {
-		t.Fatalf("expected pasted image added, len=%d", len(a.subsystems.feedback.attachments))
+	img3 := filepath.Join(tmp, "shot-3.png")
+	if err := os.WriteFile(img3, png1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Add a 3rd PNG file too -> 5 total.
+	if added := a.shell().AddFeedbackAttachments(img3); added != 1 || len(a.shell().Feedback.Attachments) != 5 {
+		t.Fatalf("expected 5th image added, added=%d len=%d", added, len(a.shell().Feedback.Attachments))
 	}
 
 	// Render desktop dialog with image thumbnails and file chips.
@@ -533,13 +486,13 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 	}
 
 	// Remove the pasted image via UI remove button, leaving 4 attachments.
-	pastedName := a.subsystems.feedback.attachments[4].Name
+	pastedName := a.shell().Feedback.Attachments[4].Name
 	if err := td.Click(a.msg().FeedbackRemoveAttachmentLabelFmt(pastedName)); err != nil {
 		t.Fatalf("click remove pasted attachment: %v", err)
 	}
 	td.Frame()
-	if len(a.subsystems.feedback.attachments) != 4 {
-		t.Fatalf("expected 4 attachments after remove, got %d", len(a.subsystems.feedback.attachments))
+	if len(a.shell().Feedback.Attachments) != 4 {
+		t.Fatalf("expected 4 attachments after remove, got %d", len(a.shell().Feedback.Attachments))
 	}
 
 	// Verify unlimited attachment count: attach 8 more files -> 12 total with zero error.
@@ -551,16 +504,16 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 		}
 		extraPaths = append(extraPaths, p)
 	}
-	if addedExtra := a.addFeedbackAttachments(extraPaths...); addedExtra != 8 || len(a.subsystems.feedback.attachments) != 12 {
-		t.Fatalf("expected 12 attachments with no count limit, added=%d len=%d err=%s", addedExtra, len(a.subsystems.feedback.attachments), a.subsystems.feedback.errKind)
+	if addedExtra := a.shell().AddFeedbackAttachments(extraPaths...); addedExtra != 8 || len(a.shell().Feedback.Attachments) != 12 {
+		t.Fatalf("expected 12 attachments with no count limit, added=%d len=%d err=%s", addedExtra, len(a.shell().Feedback.Attachments), a.shell().Feedback.ErrKind)
 	}
 
 	// Verify mobile (iPhone Pro Max) renders attachments sheet cleanly without clipping footer.
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	am, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	am.prefs.Interface.Language = "zh-Hans"
-	am.openFeedbackDialog(false, false)
-	am.addFeedbackAttachments(img1, img2, logFile)
+	am.shell().OpenFeedbackDialog(false, false)
+	am.shell().AddFeedbackAttachments(img1, img2, logFile)
 	tm := ui.NewTesterWith(am.view, 440, 956, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tm.SetScale(2)
 	tm.SetInsets(62, 0, 34, 0)
@@ -583,8 +536,11 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 
 	// Submit with 12 attachments even when message is empty -> must stream all 12 via /v1/attachments,
 	// redact .log, preserve .zip binary verbatim, and clear dialog on success.
-	a.subsystems.feedback.message = ""
-	a.submitFeedbackReportAsync()
+	a.shell().Feedback.Message = ""
+	if err := td.Click(a.msg().FeedbackSendAction()); err != nil {
+		t.Fatalf("click send feedback with 12 attachments: %v", err)
+	}
+	td.Frame()
 	if len(gotPayload.UploadedAttachments) != 12 {
 		t.Fatalf("expected 12 uploaded attachments in submitted payload, got %d", len(gotPayload.UploadedAttachments))
 	}
@@ -594,8 +550,8 @@ func TestFeedbackMultipleImagesAndAttachmentsUploadAndUI(t *testing.T) {
 	if rawZip, ok := uploadedRaw["trace-bundle.zip"]; !ok || string(rawZip) != "PK\x03\x04fake-zip-bytes" {
 		t.Fatalf("expected binary zip attachment streamed verbatim, ok=%v got=%q", ok, string(rawZip))
 	}
-	if len(a.subsystems.feedback.attachments) != 0 || a.subsystems.feedback.open {
-		t.Fatalf("expected attachments cleared and dialog closed after submit, len=%d open=%v", len(a.subsystems.feedback.attachments), a.subsystems.feedback.open)
+	if len(a.shell().Feedback.Attachments) != 0 || a.shell().Feedback.Open {
+		t.Fatalf("expected attachments cleared and dialog closed after submit, len=%d open=%v", len(a.shell().Feedback.Attachments), a.shell().Feedback.Open)
 	}
 }
 
@@ -609,11 +565,11 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.openFeedbackDialog(false, false)
-	if added := a.addFeedbackAttachments(imgPath); added != 1 {
+	a.shell().OpenFeedbackDialog(false, false)
+	if added := a.shell().AddFeedbackAttachments(imgPath); added != 1 {
 		t.Fatalf("expected 1 image attached, got %d", added)
 	}
-	attID := a.subsystems.feedback.attachments[0].ID
+	attID := a.shell().Feedback.Attachments[0].ID
 
 	tt := testpreview.NewTester(t, a.view, 1180, 780)
 	tt.SetDark(true)
@@ -661,10 +617,10 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 	if a.media().Editor.Open {
 		t.Fatal("expected image editor closed after save")
 	}
-	if !a.subsystems.feedback.open {
+	if !a.shell().Feedback.Open {
 		t.Fatal("expected feedback dialog to remain open after saving edited image")
 	}
-	updated := a.subsystems.feedback.attachments[0]
+	updated := a.shell().Feedback.Attachments[0]
 	if bytes.Equal(updated.Data, origPNG) {
 		t.Fatal("expected edited PNG bytes to replace original attachment data")
 	}
@@ -674,138 +630,5 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 	}
 	if imgCfg.Width != 160 || imgCfg.Height != 240 {
 		t.Fatalf("expected 90° rotated dimensions 160x240, got %dx%d", imgCfg.Width, imgCfg.Height)
-	}
-}
-
-func makeSyntheticIPSReport(appVer, bundleID, excSignal, procPath, extraPad string) []byte {
-	hdr := fmt.Sprintf(`{"app_name":"Kong","timestamp":"2026-11-23 18:49:33.00 +0800","app_version":%q,"build_version":"1","bundleID":%q,"os_version":"macOS 27.2 (26B123)","incident_id":"11111111-2222-3333-4444-555555555555"}`, appVer, bundleID)
-	body := fmt.Sprintf(`{
-  "captureTime": "2026-11-23 18:49:33.1234 +0800",
-  "procName": "Kong",
-  "procPath": %q,
-  "pid": 4242,
-  "parentProc": "launchd",
-  "codeSigningID": %q,
-  "codeSigningTeamID": "SD58V5WA54",
-  "exception": {"type": "EXC_CRASH", "signal": %q, "codes": "0x0, 0x0"},
-  "termination": {"flags": 0, "code": 6, "namespace": "SIGNAL", "indicator": "Abort trap: 6", "byProc": "Kong"},
-  "faultingThread": 1,
-  "threads": [
-    {"id": 100, "queue": "com.apple.main-thread", "frames": [
-      {"imageIndex": 1, "imageOffset": 17676, "symbol": "__psynch_cvwait", "symbolLocation": 8}
-    ]},
-    {"id": 200, "triggered": true, "frames": [
-      {"imageIndex": 1, "imageOffset": 38480, "symbol": "__pthread_kill", "symbolLocation": 8},
-      {"imageIndex": 2, "imageOffset": 556660}
-    ]}
-  ],
-  "usedImages": [
-    {"name": "Kong", "CFBundleShortVersionString": %q, "CFBundleIdentifier": %q, "uuid": "aaaa-bbbb", "path": "/Applications/Kong.app/Contents/MacOS/Kong"},
-    {"name": "libsystem_kernel.dylib", "uuid": "cccc-dddd", "path": "/usr/lib/system/libsystem_kernel.dylib"},
-    {"name": "libKongCore.dylib", "uuid": "eeee-ffff", "path": "/Applications/Kong.app/Contents/Frameworks/libKongCore.dylib"}
-  ],
-  "vmSummary": %q
-}`, procPath, bundleID, excSignal, appVer, bundleID, extraPad)
-	return []byte(hdr + "\n" + body)
-}
-
-func TestDetectPendingCrashReportParsesLargeIPSAndFiltersOlderVersion(t *testing.T) {
-	tmp := t.TempDir()
-	crashDir := filepath.Join(tmp, "DiagnosticReports")
-	if err := os.MkdirAll(crashDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	fakeHome := "/Users/alice"
-	fakeProj := "/Users/alice/work/secret-repo"
-	projects := []diagProjectRedaction{{ID: "proj-1", RootPath: fakeProj}}
-
-	// Build a >60 KiB .ips report (larger than maxFeedbackCrashTraceBytes = 40 KiB)
-	// so the old tail-read code would have truncated the version/exception header.
-	bigPad := strings.Repeat("REGION_PADDING_LINE_0123456789ABCDEF\n", 1800)
-
-	// 1. Stale older-version .ips (0.2.25) must be skipped when running 0.2.29.
-	oldPath := filepath.Join(crashDir, "Kong-2026-11-23-184933.ips")
-	oldBytes := makeSyntheticIPSReport("0.2.25", "app.kong", "SIGABRT", fakeHome+"/Applications/Kong.app/Contents/MacOS/Kong", bigPad)
-	if len(oldBytes) <= maxFeedbackCrashTraceBytes {
-		t.Fatalf("expected synthetic .ips > %d bytes, got %d", maxFeedbackCrashTraceBytes, len(oldBytes))
-	}
-	if err := os.WriteFile(oldPath, oldBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if found := detectPendingCrashReport("", crashDir, fakeHome, projects, "", "0.2.29", time.Now()); found != nil {
-		t.Fatalf("expected older-version 0.2.25 .ips crash to be filtered out under 0.2.29, got %+v", found)
-	}
-
-	// 2. Current-version .ips (0.2.29) must be detected with FULL header + faulting thread,
-	// redacted paths, and a deterministic signature independent of vmSummary / register noise.
-	curPath := filepath.Join(crashDir, "Kong-2026-11-24-015832.ips")
-	curBytesA := makeSyntheticIPSReport("0.2.29", "app.kong", "SIGABRT", fakeProj+"/Kong.app/Contents/MacOS/Kong", bigPad)
-	curBytesB := makeSyntheticIPSReport("0.2.29", "app.kong", "SIGABRT", fakeProj+"/Kong.app/Contents/MacOS/Kong", bigPad+"DIFFERENT_TAIL_NOISE_999")
-	if err := os.WriteFile(curPath, curBytesA, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	foundA := detectPendingCrashReport("", crashDir, fakeHome, projects, "", "0.2.29", time.Now())
-	if foundA == nil {
-		t.Fatal("expected current-version 0.2.29 .ips crash to be detected")
-	}
-	for _, want := range []string{
-		"=== macOS Crash Report (.ips) ===",
-		"App: Kong 0.2.29",
-		"Exception: EXC_CRASH / SIGABRT",
-		"Termination: SIGNAL 6 (Abort trap: 6)",
-		"Faulting Thread (thread 1",
-		"__pthread_kill",
-		"libKongCore.dylib",
-	} {
-		if !strings.Contains(foundA.Trace, want) {
-			t.Fatalf("expected summarized .ips trace to contain %q, got:\n%s", want, foundA.Trace)
-		}
-	}
-	if strings.Contains(foundA.Trace, fakeProj) || strings.Contains(foundA.Trace, fakeHome) {
-		t.Fatalf("expected home/project paths redacted in .ips summary, got:\n%s", foundA.Trace)
-	}
-	if len(foundA.Trace) > maxFeedbackCrashTraceBytes {
-		t.Fatalf("expected summarized .ips trace <= %d bytes, got %d", maxFeedbackCrashTraceBytes, len(foundA.Trace))
-	}
-
-	// Verify deterministic .ips signature across differing non-stack tail content.
-	parsedA, okA := parseAndSummarizeIPSCrash(curBytesA)
-	parsedB, okB := parseAndSummarizeIPSCrash(curBytesB)
-	if !okA || !okB || parsedA.signature == "" || parsedA.signature != parsedB.signature {
-		t.Fatalf("expected identical deterministic .ips signatures, got (%v %q) vs (%v %q)", okA, parsedA.signature, okB, parsedB.signature)
-	}
-}
-
-func TestDetectPendingCrashReportFiltersOlderIPSAcrossReadCap(t *testing.T) {
-	tmp := t.TempDir()
-	crashDir := filepath.Join(tmp, "DiagnosticReports")
-	if err := os.MkdirAll(crashDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	fakeHome := "/Users/alice"
-	hugePad := strings.Repeat("A", int(maxIPSReadBytes)+1)
-	oldPath := filepath.Join(crashDir, "Kong-2026-11-23-184933.ips")
-	oldBytes := makeSyntheticIPSReport(
-		"0.2.25",
-		"app.kong",
-		"SIGABRT",
-		fakeHome+"/Applications/Kong.app/Contents/MacOS/Kong",
-		hugePad,
-	)
-	if len(oldBytes) <= maxIPSReadBytes {
-		t.Fatalf("expected synthetic .ips to exceed %d-byte read cap, got %d", maxIPSReadBytes, len(oldBytes))
-	}
-	if err := os.WriteFile(oldPath, oldBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	head, err := readRegularHeadNoFollow(oldPath, maxIPSReadBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := parseAndSummarizeIPSCrash(head); ok {
-		t.Fatal("expected capped .ips body to be incomplete JSON")
-	}
-	if found := detectPendingCrashReport("", crashDir, fakeHome, nil, "", "0.2.29", time.Now()); found != nil {
-		t.Fatalf("expected older-version .ips beyond read cap to be filtered, got %+v", found)
 	}
 }

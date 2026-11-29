@@ -132,7 +132,7 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	sv.olderPull.olderUnsupportedGen = 3
 	tt.Frame()
 
-	a.pendingToasts = nil
+	a.shell().Toasts.Pending = nil
 	r, ok := tt.Find("Load earlier turns")
 	if !ok {
 		t.Fatalf("missing the load-earlier control, texts=%v", tt.Texts())

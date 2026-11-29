@@ -15,11 +15,18 @@ type Controller struct {
 	Screensaver  ScreensaverState
 	LayoutGuides LayoutGuidesState
 	MetalHUD     MetalHUDState
+	Notices      NotificationRuntime
+	Toasts       ToastQueue
+	Feedback     FeedbackReportState
+	Updater      UpdaterState
 }
 
 // New constructs a Controller bound to host.
 func New(host Host) *Controller {
-	return &Controller{host: host}
+	return &Controller{
+		host:    host,
+		Notices: NotificationRuntime{PreviewPos: -1},
+	}
 }
 
 func (ctrl *Controller) modalVisibilityProgress(root ui.Element, c *ui.Context, key string, open bool) float32 {

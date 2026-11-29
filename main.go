@@ -81,8 +81,6 @@ type app struct {
 	settingsErrKind     settingsErrKind
 	settingsErr         error
 	settingsErrServerID string
-	pendingToasts       []ui.Toast
-	pendingToastCloses  []string
 	subsystems          appFeatureSubsystems
 	server              serverRuntime
 	gw                  gatewayRuntime
@@ -125,9 +123,6 @@ func newApp() *app {
 		agent:        newAgentFrontendState(),
 		compactNavA: appCompactPhoneState{
 			phoneOnSessionList: true,
-		},
-		subsystems: appFeatureSubsystems{
-			notices: notificationRuntime{previewPos: -1},
 		},
 		paneMaps: appWorkspacePaneMaps{
 			rightPanels:          make(map[string]*rightPanelPane),
@@ -308,7 +303,7 @@ func (a *app) refreshLocalizedChrome() {
 		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
 			a.syncTrayMenu()
-			a.syncUpdateActivityPill()
+			a.shell().SyncUpdateActivityPill()
 		}
 		if a.win != nil && !a.win.IsDestroyed() {
 			a.win.SetTitle(m.AppName())
@@ -616,14 +611,14 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
-	a.renderFeedbackOverlay(c, p, false)
+	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)
 	a.renderMobileFloatingVoicePill(c, t, p, m, h)
 	a.serverUpdateOverlay(c, p)
-	a.renderMobileCapturePromptOverlay(c, p)
-	a.renderWindowPillToasts(c, p)
-	a.notificationOverlay(c, p)
+	a.shell().RenderMobileCapturePromptOverlay(c, p)
+	a.shell().RenderWindowPillToasts(c, p)
+	a.shell().NotificationOverlay(c, p)
 	hasTopTabBar := !a.compactNavA.compactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
 	hudTop := shellui.MetalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
 	a.shell().RenderMetalDebugHUD(c, a.tx(c), hudTop)
@@ -682,23 +677,23 @@ func (a *app) view(c *ui.Context) {
 		a.shell().OnboardingView(c, a.shellOverlayFrame(t, p, m, h, bar))
 		a.renderPlatformQRScanner(c, p)
 		a.renderGlobalRemoteModals(c, p, false)
-		a.renderFeedbackOverlay(c, p, false)
+		a.shell().RenderFeedbackOverlay(c, p, false)
 		a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 		a.media().RenderEditorOverlayForWindow(c, t, p, false)
-		a.renderMobileCapturePromptOverlay(c, p)
-		a.renderWindowPillToasts(c, p)
-		a.notificationOverlay(c, p)
+		a.shell().RenderMobileCapturePromptOverlay(c, p)
+		a.shell().RenderWindowPillToasts(c, p)
+		a.shell().NotificationOverlay(c, p)
 		return
 	}
 	saverProg := a.shell().ScreensaverVisibilityProgress(root, c)
 	if a.shell().Screensaver.Open && saverProg >= 0.999 {
 		a.shell().ScreensaverView(c, a.shellOverlayFrame(t, p, m, h, bar))
-		a.renderFeedbackOverlay(c, p, false)
+		a.shell().RenderFeedbackOverlay(c, p, false)
 		a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 		a.media().RenderEditorOverlayForWindow(c, t, p, false)
-		a.renderMobileCapturePromptOverlay(c, p)
-		a.renderWindowPillToasts(c, p)
-		a.notificationOverlay(c, p)
+		a.shell().RenderMobileCapturePromptOverlay(c, p)
+		a.shell().RenderWindowPillToasts(c, p)
+		a.shell().NotificationOverlay(c, p)
 		return
 	}
 	if !a.shell().Screensaver.Open {
@@ -777,12 +772,12 @@ func (a *app) applicationMenu() *mygo.Menu {
 	m := a.msg()
 	appSubmenu := []*mygo.MenuItem{
 		{Role: mygo.RoleAbout, Label: m.MenuAboutKong()},
-		a.checkUpdatesMenuItem(),
+		a.shell().CheckUpdatesMenuItem(),
 		{ID: "welcome-guide", Label: m.MenuWelcomeGuide(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().ReopenOnboarding()
 		}},
 		{ID: "send-feedback", Label: m.MenuSendFeedback(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-			a.openFeedbackDialog(false, false)
+			a.shell().OpenFeedbackDialog(false, false)
 		}},
 		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.shell().Screensaver.Open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().ToggleScreensaver()

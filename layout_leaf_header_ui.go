@@ -463,7 +463,7 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 				diffBtn := ui.ButtonBase(c.Key("turn-diff-hdr-"+blk.ID)).
 					Height(22).Padding(0, 9).Radius(11).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Label(diffLbl).Shrink(0)
-				kit.StylePillControl(c, diffBtn, p.Accent, false, a.pillMotionDisabled(c), false)
+				kit.StylePillControl(c, diffBtn, p.Accent, false, a.agentMotionDisabled(c), false)
 				diffBtn.Children(func() {
 					kit.DiffIcon.StandardView(c, p.Accent).Shrink(0)
 					ui.Text(c, diffLbl).FontSize(max(10.5, m.CaptionFont)).FontWeight(500).TextColor(p.Accent).SingleLine()

@@ -1404,7 +1404,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 
 	// 2. A cached local session remains visible while the disconnect toast uses the selected language.
 	a.prefs.Interface.Language = "zh-Hans"
-	a.queueErrorToast(hostNotConnectedError{serverID: localServerID})
+	a.shell().QueueErrorToast(hostNotConnectedError{serverID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("客户端与服务端日志位置确认") {
 		t.Fatalf("expected cached local session while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())

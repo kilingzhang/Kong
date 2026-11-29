@@ -83,7 +83,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 			if !errors.Is(err, context.Canceled) {
 				recordOpenFailure("first_turn", sess.ID, err)
 				a.agentDiscardUnusedSideChat(sess.ID)
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			}
 			restoreComposerDraft()
 			a.invalidateAllWindows()
@@ -180,7 +180,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 				recordOpenFailure("create", "", err)
 				a.finishAgentPendingOp(key)
 				restoreComposerDraft()
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}
@@ -252,7 +252,7 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 		pv.creating.creatingSessionView = nil
 		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 		if err != nil {
-			a.queueErrorToast(err)
+			a.shell().QueueErrorToast(err)
 		}
 		a.invalidateAllWindows()
 	}

@@ -231,7 +231,7 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 
 	return diagnosticAppSnapshot{
 		CapturedAt:    time.Now().UTC(),
-		AppVersion:    a.appVersion(),
+		AppVersion:    a.shell().AppVersion(),
 		CoreBuildID:   CoreBuildID,
 		Slot:          slot,
 		Fallback:      a.subsystems.launchOpts.BootFallbackReason,
@@ -713,26 +713,6 @@ func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
 		}
 	}
 	return io.ReadAll(io.LimitReader(f, maxBytes))
-}
-
-func readRegularHeadNoFollow(path string, maxBytes int64) ([]byte, error) {
-	lst, err := os.Lstat(path)
-	if err != nil || !lst.Mode().IsRegular() {
-		return nil, os.ErrNotExist
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		return nil, os.ErrNotExist
-	}
-	if maxBytes > 0 {
-		return io.ReadAll(io.LimitReader(f, maxBytes))
-	}
-	return io.ReadAll(f)
 }
 
 func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []diagProjectRedaction, now time.Time) {

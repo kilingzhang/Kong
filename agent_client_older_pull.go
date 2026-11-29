@@ -60,13 +60,13 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 					view.olderPull.olderUnsupportedGen = a.serverGenFor(ownerSID)
 					view.contentSeq++
 					a.invalidateAllWindows()
-					a.queueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
+					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
 				view.olderPull.olderError = true
 				view.contentSeq++
 				a.invalidateAllWindows()
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.applyAgentOlderTurns(sessionID, res)
@@ -251,7 +251,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 					view.olderPull.pullUnsupportedGen = a.serverGenFor(ownerSID)
 					view.contentSeq++
 					a.invalidateAllWindows()
-					a.queueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
+					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
 					return
 				}
 				if curOm != nil {
@@ -259,7 +259,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 				}
 				view.contentSeq++
 				a.invalidateAllWindows()
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.applyAgentTurnItems(sessionID, turnID, beforeItemID, res)

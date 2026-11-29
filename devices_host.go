@@ -73,7 +73,7 @@ func (h *devicesHost) RunHubUIUpdate(fn func())       { h.a.runHubUIUpdate(fn) }
 func (h *devicesHost) RunServerMain(fn func())        { h.a.runServerMain(fn) }
 func (h *devicesHost) RuntimeReady() bool             { return h.a.winLifecycle.runtimeReady }
 func (h *devicesHost) FormatAppError(err error) string { return h.a.formatAppError(err) }
-func (h *devicesHost) QueueErrorToast(err error)      { h.a.queueErrorToast(err) }
+func (h *devicesHost) QueueErrorToast(err error)      { h.a.shell().QueueErrorToast(err) }
 func (h *devicesHost) ActionBlockedToast(title, body string) {
 	h.a.actionBlockedToast(title, body)
 }
@@ -761,7 +761,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 			}
 			if err != nil {
 				a.subsystems.devices.RemoteHosts.PageErr = err.Error()
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}

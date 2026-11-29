@@ -43,7 +43,7 @@ func (h *simDeviceHost) PostUIUpdate(fn func()) {
 	h.a.postHubUIUpdate(fn)
 }
 func (h *simDeviceHost) QueueToast(kind, title, body string) {
-	h.a.queueToast(kind, title, body)
+	h.a.shell().QueueToast(kind, title, body)
 }
 func (h *simDeviceHost) HasControlBackendFor(serverID string) bool {
 	return h.a.hasControlBackendFor(serverID)

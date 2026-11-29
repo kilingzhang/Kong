@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	terminalui "kong/internal/ui/terminal"
 	"kong/locales"
 )
@@ -49,9 +50,9 @@ func (h *settingsHost) AppearanceMirrors() (*int, *int, *int, *int, *int) {
 	return &h.a.material, &h.a.density, &h.a.paneStyle, &h.a.motion, &h.a.motionSeg
 }
 func (h *settingsHost) PreferencesChanged()            { h.a.preferencesChanged() }
-func (h *settingsHost) UpdatePreferencesChanged()      { h.a.updatePreferencesChanged() }
+func (h *settingsHost) UpdatePreferencesChanged()      { h.a.shell().UpdatePreferencesChanged() }
 func (h *settingsHost) FollowUpBehavior() string       { return h.a.followUpBehavior() }
-func (h *settingsHost) AppVersion() string             { return h.a.appVersion() }
+func (h *settingsHost) AppVersion() string             { return h.a.shell().AppVersion() }
 func (h *settingsHost) PlatformDesktop() bool          { return h.a.isDesktopPlatform() }
 func (h *settingsHost) UsesTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
 func (h *settingsHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
@@ -65,7 +66,7 @@ func (h *settingsHost) TouchControlSize(c *ui.Context, base float32) float32 {
 	return h.a.touchControlSize(c, base)
 }
 func (h *settingsHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
-func (h *settingsHost) PillMotionDisabled(c *ui.Context) bool { return h.a.pillMotionDisabled(c) }
+func (h *settingsHost) PillMotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
 func (h *settingsHost) GestureNavAnim(c *ui.Context) ui.Animation {
 	return h.a.gestureNavAnim(c)
 }
@@ -133,7 +134,7 @@ func (h *settingsHost) ShowMainWindow() {
 		h.a.win.Focus()
 	}
 }
-func (h *settingsHost) QueueToast(kind, title, body string) { h.a.queueToast(kind, title, body) }
+func (h *settingsHost) QueueToast(kind, title, body string) { h.a.shell().QueueToast(kind, title, body) }
 func (h *settingsHost) OpenExternalURL(url string) {
 	if h.a.winLifecycle.runtimeReady && url != "" {
 		go func() { _ = mygo.Shell.OpenExternal(url) }()
@@ -163,10 +164,10 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette) {
 	a := h.a
 	a.renderGlobalRemoteModals(c, p, true)
-	a.renderFeedbackOverlay(c, p, true)
+	a.shell().RenderFeedbackOverlay(c, p, true)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, true)
 	a.media().RenderEditorOverlayForWindow(c, t, p, true)
-	a.renderWindowPillToasts(c, p)
+	a.shell().RenderWindowPillToasts(c, p)
 }
 
 func (h *settingsHost) SettingsErrorText(tx locales.Messages) string {
@@ -234,30 +235,30 @@ func (h *settingsHost) RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Pal
 	h.a.systemDebugAdvancedSection(c, p, card)
 }
 func (h *settingsHost) RenderPendingCrashBanner(c *ui.Context, p kit.Palette) {
-	h.a.renderPendingCrashBanner(c, p)
+	h.a.shell().RenderPendingCrashBanner(c, p)
 }
 func (h *settingsHost) RenderLogsSummaryRows(c *ui.Context, p kit.Palette) {
 	h.a.logsSummaryRows(c, p)
 }
 func (h *settingsHost) RenderUpdatesSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.updatesSubpageSettings(c, p, card)
+	h.a.shell().UpdatesSubpageSettings(c, p, card)
 }
 func (h *settingsHost) RenderUpdatesSettingsCard(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.renderUpdatesSettingsCard(c, p, card, first)
+	h.a.shell().RenderUpdatesSettingsCard(c, p, card, first)
 }
 func (h *settingsHost) UpdateStatusDetail(tx locales.Messages) string {
-	return h.a.updateStatusDetail(tx)
+	return h.a.shell().UpdateStatusDetail(tx)
 }
 func (h *settingsHost) UpdatePhase() (bool, bool) {
-	ph := h.a.subsystems.updater.phase
-	active := ph == updatePhaseAvailable || ph == updatePhaseDownloading || ph == updatePhaseReady
-	return active, ph == updatePhaseChecking
+	ph := h.a.shell().Updater.Phase
+	active := ph == shellui.UpdatePhaseAvailable || ph == shellui.UpdatePhaseDownloading || ph == shellui.UpdatePhaseReady
+	return active, ph == shellui.UpdatePhaseChecking
 }
 func (h *settingsHost) CheckForUpdatesInteractive() {
-	h.a.checkForUpdatesInteractive(h.a.winLifecycle.settingsWin)
+	h.a.shell().CheckForUpdatesInteractive(h.a.winLifecycle.settingsWin)
 }
 func (h *settingsHost) UpdateAutomationOptions(tx locales.Messages) []kit.SelectOption {
-	return updateAutomationOptions(tx)
+	return shellui.UpdateAutomationOptions(tx)
 }
 func (h *settingsHost) RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.shortcutSettings(c, p, card)
@@ -780,27 +781,19 @@ func (h *settingsHost) ConfigureTargetExtensionSetting(pluginID, key, value stri
 }
 
 func (h *settingsHost) NotificationPermission() (string, string, error) {
-	return h.a.subsystems.notices.permission, h.a.subsystems.notices.problem, h.a.subsystems.notices.permissionErr
+	return h.a.shell().NotificationPermission()
 }
 func (h *settingsHost) RunNotificationPermissionAction(c *ui.Context) {
-	h.a.runNotificationPermissionAction(c)
+	h.a.shell().RunNotificationPermissionAction(c)
 }
-func (h *settingsHost) NotificationPreferencesChanged() { h.a.notificationPreferencesChanged() }
+func (h *settingsHost) NotificationPreferencesChanged() {
+	h.a.shell().NotificationPreferencesChanged()
+}
 func (h *settingsHost) PreviewNotificationSound(c *ui.Context, n *prefs.NotificationPreferences, name string) {
-	h.a.previewNotificationSoundWith(c, n, name)
+	h.a.shell().PreviewNotificationSoundWith(c, n, name)
 }
 func (h *settingsHost) SetNotificationPositionPreview(pos int, previewTitle, label string) {
-	n := &h.a.subsystems.notices
-	n.mu.Lock()
-	n.previewPos = pos
-	n.instanceSeq++
-	n.expanded = false
-	n.toast = &ActivityEvent{ID: "notif-pos-preview", Title: previewTitle, Body: label, Status: "info"}
-	n.shownAt = time.Time{}
-	n.pendingReveal = true
-	n.until = time.Now().Add(4 * time.Second)
-	n.mu.Unlock()
-	h.a.refreshMain()
+	h.a.shell().SetNotificationPositionPreview(pos, previewTitle, label)
 }
 func (h *settingsHost) RenderNotificationStatusGlyph(c *ui.Context, p kit.Palette, statusName string) {
 	kit.NotificationStatusGlyph(c, p, statusName)
@@ -927,7 +920,7 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		mygo.RunOnMain(func() {
 			if err != nil {
 				a.settings.Worktrees.CleanupBusy = false
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			} else if onReport != nil {
 				onReport(rep)
 			}

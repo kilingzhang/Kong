@@ -101,7 +101,7 @@ func (a *app) resyncAgentIndexAsync(serverID string) {
 			if sid == localServerID {
 				a.recordLocalAgentIndex(snap)
 				a.syncLocalServerActiveTurnsFromIndex()
-				a.maybeApplyUpdateWhenIdle()
+				a.shell().MaybeApplyUpdateWhenIdle()
 				a.maybeAdvanceServerUpdate()
 				a.pruneStaleBlockSessions()
 				a.syncAgentAttachments()

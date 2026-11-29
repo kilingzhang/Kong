@@ -105,7 +105,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 
 	itemKey := agentItemKey(item)
 	copied := canCopy && agentItemCopyState(c, sv, itemKey)
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 
 	touchControls := kit.UsesTouchControls(c)
 	btnW, btnH := turnFooterActionSize(c)

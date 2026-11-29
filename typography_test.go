@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func saveTypographyRenderArtifact(t *testing.T, tt *testpreview.Tester, name string) {
@@ -375,7 +376,14 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		mdOpts := a.agentMarkdownOptions(c, tObj, nil, blkID, repoDir, a.tx(c), agentMarkdownChatStyle)
 		traceOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
 		cardOpts := a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, ct: ct, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
-		upOpts := a.updaterMarkdownOptions(c, pal)
+		a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+		a.shell().Updater.ReleaseNotes = "Release notes"
+		_, _, cardBg, _, _, _, _, _ := kit.SettingsSurfacesFor(tObj)
+		a.shell().RenderUpdatesSettingsCard(c, pal, cardBg, false)
+		upOpts := a.shell().Updater.MdOptsLight
+		if tObj.Dark {
+			upOpts = a.shell().Updater.MdOptsDark
+		}
 		for _, th := range []*struct {
 			name string
 			font string

@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
@@ -26,7 +27,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			}
 			a.recordLocalAgentIndex(snap)
 			a.syncLocalServerActiveTurnsFromIndex()
-			a.maybeApplyUpdateWhenIdle()
+			a.shell().MaybeApplyUpdateWhenIdle()
 			a.maybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
@@ -51,7 +52,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			}
 			a.recordLocalAgentIndex(next)
 			a.syncLocalServerActiveTurnsFromIndex()
-			a.maybeApplyUpdateWhenIdle()
+			a.shell().MaybeApplyUpdateWhenIdle()
 			a.maybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
@@ -234,7 +235,7 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 		}
 		if sess.Status != "" && !sess.HasActiveWork() {
 			sv.workingNotified = false
-			a.clearActivityIfPresent(agentWorkingActivityID(sess.ID))
+			a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sess.ID))
 		}
 		if sess.Status != "" && sess.Status != "running" {
 			sv.compacting = false
@@ -255,7 +256,7 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 		a.recordWorkspaceNav()
 	}
 	a.markVisibleActiveSessionRead()
-	a.maybeApplyUpdateWhenIdle()
+	a.shell().MaybeApplyUpdateWhenIdle()
 	a.maybeAdvanceServerUpdate()
 	a.flushPendingSessionDeepLink()
 	a.syncMobileLiveActivity()

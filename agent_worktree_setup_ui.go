@@ -515,7 +515,7 @@ func (a *app) agentCancelWorktreeSetup(blockID, sessionID string) {
 		}, &res)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.setAgentWorktreeSetupSnapshot(sid, nil)
@@ -546,7 +546,7 @@ func (a *app) agentWorkLocallyFromSetup(sessionID string) {
 		}, nil)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.setAgentWorktreeSetupSnapshot(sid, nil)
@@ -573,7 +573,7 @@ func (a *app) agentRetryWorktreeSetup(sessionID string) {
 		}, nil)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			}
 			a.invalidateAllWindows()
 		})
@@ -598,7 +598,7 @@ func (a *app) agentContinueWorktreeSetup(sessionID string) {
 		}, nil)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 			}
 			a.invalidateAllWindows()
 		})

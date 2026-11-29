@@ -17,6 +17,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func (a *app) reconnectLoop(gen uint64) {
@@ -198,22 +199,13 @@ func (a *app) disconnectServerClient() {
 	a.server.connLife.lost = false
 }
 
-func (a *app) clearActivityIfPresent(id string) {
-	a.subsystems.notices.mu.Lock()
-	_, exists := a.subsystems.notices.events[id]
-	a.subsystems.notices.mu.Unlock()
-	if exists {
-		a.ClearActivity(id)
-	}
-}
-
 func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongproto.NetworkStatus, settings kongproto.ServerSettings) {
 	tx := a.msg()
 	enabled := settings.TailscaleEnabled && settings.TailscaleMode != "off"
 
 	if enabled && next.State == "signed-out" {
 		if a.prefs.Notifications.TailscaleSignIn && (!wasObserved && next.AuthURL != "" || (wasObserved && prev.State != "signed-out")) {
-			a.HandleActivity(ActivityEvent{
+			a.shell().HandleActivity(shellui.ActivityEvent{
 				ID:     "tailscale-signin",
 				Title:  tx.NotifTailscaleSignIn(),
 				Body:   tx.TailscaleNotSignedIn(),
@@ -221,7 +213,7 @@ func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongpro
 			})
 		}
 	} else {
-		a.clearActivityIfPresent("tailscale-signin")
+		a.shell().ClearActivityIfPresent("tailscale-signin")
 	}
 
 	if enabled && next.NeedsMachineAuth {
@@ -230,7 +222,7 @@ func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongpro
 			if body == "" {
 				body = settings.Hostname
 			}
-			a.HandleActivity(ActivityEvent{
+			a.shell().HandleActivity(shellui.ActivityEvent{
 				ID:     "tailscale-approval",
 				Title:  tx.NotifTailscaleApproval(),
 				Body:   body,
@@ -238,12 +230,12 @@ func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongpro
 			})
 		}
 	} else {
-		a.clearActivityIfPresent("tailscale-approval")
+		a.shell().ClearActivityIfPresent("tailscale-approval")
 	}
 
 	if enabled && next.Error != "" {
 		if a.prefs.Notifications.TailscaleFailures && (!wasObserved || next.Error != prev.Error) {
-			a.HandleActivity(ActivityEvent{
+			a.shell().HandleActivity(shellui.ActivityEvent{
 				ID:     "tailscale-failure",
 				Title:  tx.NotifTailscaleFailures(),
 				Body:   next.Error,
@@ -251,7 +243,7 @@ func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongpro
 			})
 		}
 	} else {
-		a.clearActivityIfPresent("tailscale-failure")
+		a.shell().ClearActivityIfPresent("tailscale-failure")
 	}
 }
 

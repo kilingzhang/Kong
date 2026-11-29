@@ -382,7 +382,7 @@ func (a *app) agentRenameSession(sessionID, title string) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.recordMutationAgentIndex(sid, out.Index)
@@ -400,12 +400,12 @@ func (a *app) handleAgentTitleEvent(ev agentproto.TitleEvent) {
 		if ev.Kind != agentproto.TitleEventSingle {
 			return
 		}
-		a.closeToastID(agentTitleRegenToastID)
+		a.shell().CloseToastID(agentTitleRegenToastID)
 		switch ev.Status {
 		case agentproto.TitleStatusFailed:
-			a.queueToast("error", a.msg().NotifStatusError(), ev.Error)
+			a.shell().QueueToast("error", a.msg().NotifStatusError(), ev.Error)
 		case agentproto.TitleStatusUnchanged:
-			a.queueToast("info", a.msg().AgentTitleUnchangedToast(), "")
+			a.shell().QueueToast("info", a.msg().AgentTitleUnchangedToast(), "")
 		}
 	}
 	if a.winLifecycle.runtimeReady {
@@ -438,7 +438,7 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 		return
 	}
 	// The sample can take a while to start, so confirm the click right away.
-	a.queueToastID(agentTitleRegenToastID, "info", a.msg().AgentRegeneratingTitle(), "", 60*time.Second)
+	a.shell().QueueToastID(agentTitleRegenToastID, "info", a.msg().AgentRegeneratingTitle(), "", 60*time.Second)
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
@@ -456,8 +456,8 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 				return
 			}
 			if err != nil {
-				a.closeToastID(agentTitleRegenToastID)
-				a.queueErrorToast(err)
+				a.shell().CloseToastID(agentTitleRegenToastID)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.recordMutationAgentIndex(sid, out.Index)
@@ -483,7 +483,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.agentCleanupSessionPastedImages(sessionID)

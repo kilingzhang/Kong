@@ -270,7 +270,7 @@ func (a *app) agentRemoveWorktree(wtPath, projectRoot string, force bool) {
 		}, nil)
 		if err != nil {
 			mygo.RunOnMain(func() {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 			})
 		}
@@ -309,7 +309,7 @@ func (a *app) agentCheckoutPRInWorktree(blockID, serverID, repoRoot, projectID, 
 					if out.WorktreePath != "" {
 						a.recordLastWorktreeForProject(projectID, out.WorktreePath, out.Branch)
 					}
-					a.queueToast("success", a.msg().WorkspaceBranchSwitchedTitle(), out.Branch)
+					a.shell().QueueToast("success", a.msg().WorkspaceBranchSwitchedTitle(), out.Branch)
 				}
 			}
 			a.invalidateAllWindows()
@@ -345,7 +345,7 @@ func (a *app) agentRebindSessionToWorktree(blockID, serverID, sessionID, wtPath,
 			}, nil)
 			if err != nil {
 				mygo.RunOnMain(func() {
-					a.queueErrorToast(err)
+					a.shell().QueueErrorToast(err)
 					a.invalidateAllWindows()
 				})
 			}

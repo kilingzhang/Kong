@@ -135,7 +135,7 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 			}
 			if err != nil {
 				a.agent.providerStat.daemonErr = err.Error()
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}
@@ -189,7 +189,7 @@ func (a *app) agentRemoveProject(projectID string) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				return
 			}
 			a.recordMutationAgentIndex(sid, out.Index)

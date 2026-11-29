@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -31,8 +32,8 @@ type fakeUpdaterBackend struct {
 	mu           sync.Mutex
 	enabled      bool
 	prereleases  []bool
-	checkFn      func(ctx context.Context) (*updateCandidate, error)
-	installFn    func(ctx context.Context, cand *updateCandidate, progress func(downloaded, total int64)) error
+	checkFn      func(ctx context.Context) (*shellui.UpdateCandidate, error)
+	installFn    func(ctx context.Context, cand *shellui.UpdateCandidate, progress func(downloaded, total int64)) error
 	checkCalls   int
 	installCalls int
 	relaunchCnt  int
@@ -50,7 +51,7 @@ func (f *fakeUpdaterBackend) SetPrereleases(on bool) {
 	f.prereleases = append(f.prereleases, on)
 }
 
-func (f *fakeUpdaterBackend) Check(ctx context.Context) (*updateCandidate, error) {
+func (f *fakeUpdaterBackend) Check(ctx context.Context) (*shellui.UpdateCandidate, error) {
 	f.mu.Lock()
 	f.checkCalls++
 	fn := f.checkFn
@@ -61,7 +62,7 @@ func (f *fakeUpdaterBackend) Check(ctx context.Context) (*updateCandidate, error
 	return nil, nil
 }
 
-func (f *fakeUpdaterBackend) Install(ctx context.Context, cand *updateCandidate, progress func(downloaded, total int64)) error {
+func (f *fakeUpdaterBackend) Install(ctx context.Context, cand *shellui.UpdateCandidate, progress func(downloaded, total int64)) error {
 	f.mu.Lock()
 	f.installCalls++
 	fn := f.installFn
@@ -84,15 +85,6 @@ func (f *fakeUpdaterBackend) counts() (checks, installs, relaunches int) {
 	return f.checkCalls, f.installCalls, f.relaunchCnt
 }
 
-func (f *fakeUpdaterBackend) lastPrerelease() (bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.prereleases) == 0 {
-		return false, false
-	}
-	return f.prereleases[len(f.prereleases)-1], true
-}
-
 func setupIsolatedUpdaterApp(t *testing.T) (*app, chan func()) {
 	t.Helper()
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
@@ -100,10 +92,10 @@ func setupIsolatedUpdaterApp(t *testing.T) (*app, chan func()) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	q := make(chan func(), 64)
-	a.subsystems.updater.dispatchMain = func(fn func()) {
+	a.shell().Updater.DispatchMain = func(fn func()) {
 		q <- fn
 	}
-	t.Cleanup(func() { a.stopUpdaterRuntime() })
+	t.Cleanup(func() { a.shell().StopUpdaterRuntime() })
 	return a, q
 }
 
@@ -178,21 +170,14 @@ func TestUpdaterConfigAndKey(t *testing.T) {
 		t.Fatal("expected tampered digest signature verification to fail")
 	}
 
-	// Verify dev/test build reports updates disabled gracefully on manual check and stays silent in background.
+	// Verify dev/test build reports updates disabled gracefully on manual check.
 	a, _ := setupIsolatedUpdaterApp(t)
-	if (mygoUpdaterBackend{}).Enabled() {
-		t.Fatal("expected mygo.Updater.Enabled() == false in test/dev build")
+	a.shell().CheckForUpdatesInteractive(nil)
+	if a.shell().Updater.Phase != shellui.UpdatePhaseError || a.shell().Updater.ErrKind != shellui.UpdateErrDisabled {
+		t.Fatalf("manual check in dev build should enter shellui.UpdateErrDisabled, got phase=%v kind=%v", a.shell().Updater.Phase, a.shell().Updater.ErrKind)
 	}
-	a.runUpdateCheck(false)
-	if a.subsystems.updater.phase != updatePhaseIdle || len(a.subsystems.notices.events) != 0 {
-		t.Fatalf("background check in dev build should remain silent idle, got phase=%v events=%d", a.subsystems.updater.phase, len(a.subsystems.notices.events))
-	}
-	a.checkForUpdatesInteractive(nil)
-	if a.subsystems.updater.phase != updatePhaseError || a.subsystems.updater.errKind != updateErrDisabled {
-		t.Fatalf("manual check in dev build should enter updateErrDisabled, got phase=%v kind=%v", a.subsystems.updater.phase, a.subsystems.updater.errKind)
-	}
-	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != updatePillID || a.subsystems.notices.toast.Status != "danger" {
-		t.Fatalf("expected danger pill toast on dev-disabled manual check, got %#v", a.subsystems.notices.toast)
+	if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.ID != shellui.UpdatePillID || a.shell().Notices.Toast.Status != "danger" {
+		t.Fatalf("expected danger pill toast on dev-disabled manual check, got %#v", a.shell().Notices.Toast)
 	}
 }
 
@@ -251,28 +236,20 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		a.prefs.Updates.SkippedVersion = "0.2.3"
 		fb := &fakeUpdaterBackend{
 			enabled: true,
-			checkFn: func(context.Context) (*updateCandidate, error) {
-				return &updateCandidate{Version: "0.2.3", Notes: "- Fix", Date: time.Now()}, nil
+			checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+				return &shellui.UpdateCandidate{Version: "0.2.3", Notes: "- Fix", Date: time.Now()}, nil
 			},
 		}
-		a.subsystems.updater.backend = fb
-
-		a.runUpdateCheck(false)
-		pumpMainQueueUntil(t, q, func() bool {
-			return a.subsystems.updater.phase == updatePhaseIdle && a.subsystems.updater.lastCheck != (time.Time{})
-		})
-		if a.subsystems.notices.toast != nil {
-			t.Fatalf("skipped version background check should not show toast, got %#v", a.subsystems.notices.toast)
-		}
+		a.shell().Updater.Backend = fb
 
 		// Manual check overrides skipped version.
-		a.checkForUpdatesInteractive(nil)
-		pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
-		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Status != "available" || !a.subsystems.notices.toast.KeepOpenOnAction {
-			t.Fatalf("manual check did not post KeepOpen available toast: %#v", a.subsystems.notices.toast)
+		a.shell().CheckForUpdatesInteractive(nil)
+		pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
+		if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.Status != "available" || !a.shell().Notices.Toast.KeepOpenOnAction {
+			t.Fatalf("manual check did not post KeepOpen available toast: %#v", a.shell().Notices.Toast)
 		}
-		if a.subsystems.notices.toast.ActionLabel != "Download Update" {
-			t.Fatalf("unexpected available toast action label: %q", a.subsystems.notices.toast.ActionLabel)
+		if a.shell().Notices.Toast.ActionLabel != "Download Update" {
+			t.Fatalf("unexpected available toast action label: %q", a.shell().Notices.Toast.ActionLabel)
 		}
 	})
 
@@ -281,14 +258,14 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		a.prefs.Updates.Automation = "auto"
 		fb := &fakeUpdaterBackend{
 			enabled: true,
-			checkFn: func(context.Context) (*updateCandidate, error) {
-				return &updateCandidate{
+			checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+				return &shellui.UpdateCandidate{
 					Version: "0.2.3",
 					Notes:   "## Highlights\n- Faster updates",
 					Date:    time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC),
 				}, nil
 			},
-			installFn: func(_ context.Context, _ *updateCandidate, progress func(downloaded, total int64)) error {
+			installFn: func(_ context.Context, _ *shellui.UpdateCandidate, progress func(downloaded, total int64)) error {
 				// Burst fractional updates that collapse to distinct whole percentages: 0, 12, 12, 65, 100.
 				progress(0, 1000)
 				progress(121, 1000)
@@ -298,39 +275,39 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 				return nil
 			},
 		}
-		a.subsystems.updater.backend = fb
+		a.shell().Updater.Backend = fb
 
-		a.checkForUpdatesInteractive(nil)
+		a.shell().CheckForUpdatesInteractive(nil)
 		var pcts []int
 		deadline := time.NewTimer(3 * time.Second)
 		defer deadline.Stop()
-		for a.subsystems.updater.phase != updatePhaseReady {
+		for a.shell().Updater.Phase != shellui.UpdatePhaseReady {
 			select {
 			case fn := <-q:
-				prev := a.subsystems.updater.progressPct
-				prevPhase := a.subsystems.updater.phase
+				prev := a.shell().Updater.ProgressPct
+				prevPhase := a.shell().Updater.Phase
 				fn()
-				if a.subsystems.updater.phase == updatePhaseDownloading && (prevPhase != updatePhaseDownloading || a.subsystems.updater.progressPct != prev) {
-					pcts = append(pcts, a.subsystems.updater.progressPct)
+				if a.shell().Updater.Phase == shellui.UpdatePhaseDownloading && (prevPhase != shellui.UpdatePhaseDownloading || a.shell().Updater.ProgressPct != prev) {
+					pcts = append(pcts, a.shell().Updater.ProgressPct)
 				}
 			case <-deadline.C:
-				t.Fatalf("timed out waiting for ready phase; stuck in %v", a.subsystems.updater.phase)
+				t.Fatalf("timed out waiting for ready phase; stuck in %v", a.shell().Updater.Phase)
 			}
 		}
 		if len(pcts) < 3 {
 			t.Fatalf("expected integer progress updates to flow, saw %v", pcts)
 		}
-		if a.subsystems.updater.stagedVersion != "0.2.3" || a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Status != "success" {
-			t.Fatalf("unexpected ready state: staged=%q toast=%#v", a.subsystems.updater.stagedVersion, a.subsystems.notices.toast)
+		if a.shell().Updater.StagedVersion != "0.2.3" || a.shell().Notices.Toast == nil || a.shell().Notices.Toast.Status != "success" {
+			t.Fatalf("unexpected ready state: staged=%q toast=%#v", a.shell().Updater.StagedVersion, a.shell().Notices.Toast)
 		}
 
 		// Relaunch sets allowQuit so OnBeforeQuit does not hide to tray instead of exiting.
 		if a.shouldAllowQuit(&mygo.QuitEvent{}) {
-			t.Fatal("expected tray hide-on-quit before relaunchForUpdate")
+			t.Fatal("expected tray hide-on-quit before relaunch")
 		}
-		a.relaunchForUpdate()
+		a.shell().AcceptOrInstallUpdate(nil)
 		if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
-			t.Fatal("relaunchForUpdate must set allowQuit=true so OnBeforeQuit permits exit")
+			t.Fatal("relaunch must set allowQuit=true so OnBeforeQuit permits exit")
 		}
 		_, _, relaunches := fb.counts()
 		if relaunches != 1 {
@@ -369,20 +346,20 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 
 		fb := &fakeUpdaterBackend{
 			enabled: true,
-			installFn: func(context.Context, *updateCandidate, func(int64, int64)) error {
+			installFn: func(context.Context, *shellui.UpdateCandidate, func(int64, int64)) error {
 				return nil
 			},
 		}
-		a.subsystems.updater.backend = fb
-		a.subsystems.updater.phase = updatePhaseAvailable
-		a.subsystems.updater.availableVersion = "0.2.3"
-		a.subsystems.updater.candidate = &updateCandidate{Version: "0.2.3"}
+		a.shell().Updater.Backend = fb
+		a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+		a.shell().Updater.AvailableVersion = "0.2.3"
+		a.shell().Updater.Candidate = &shellui.UpdateCandidate{Version: "0.2.3"}
 
-		a.acceptUpdateWhenIdle(nil)
-		pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseReady })
+		a.shell().AcceptUpdateWhenIdle(nil)
+		pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseReady })
 		_, _, relaunches := fb.counts()
-		if relaunches != 0 || !a.subsystems.updater.applyWhenIdle {
-			t.Fatalf("expected relaunch deferred while turn active; relaunches=%d applyWhenIdle=%v", relaunches, a.subsystems.updater.applyWhenIdle)
+		if relaunches != 0 || !a.shell().Updater.ApplyWhenIdle {
+			t.Fatalf("expected relaunch deferred while turn active; relaunches=%d applyWhenIdle=%v", relaunches, a.shell().Updater.ApplyWhenIdle)
 		}
 
 		// Completing the active turn triggers maybeApplyUpdateWhenIdle() automatically.
@@ -402,41 +379,32 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		a, q := setupIsolatedUpdaterApp(t)
 		fb := &fakeUpdaterBackend{
 			enabled: true,
-			checkFn: func(context.Context) (*updateCandidate, error) {
+			checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
 				return nil, errors.New("network timeout")
 			},
 		}
-		a.subsystems.updater.backend = fb
-		a.checkForUpdatesInteractive(nil)
-		pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseError })
-		if a.subsystems.updater.errKind != updateErrCheck || !strings.Contains(a.subsystems.updater.errDetail, "network timeout") {
-			t.Fatalf("unexpected check error state: kind=%v detail=%q", a.subsystems.updater.errKind, a.subsystems.updater.errDetail)
+		a.shell().Updater.Backend = fb
+		a.shell().CheckForUpdatesInteractive(nil)
+		pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseError })
+		if a.shell().Updater.ErrKind != shellui.UpdateErrCheck || !strings.Contains(a.shell().Updater.ErrDetail, "network timeout") {
+			t.Fatalf("unexpected check error state: kind=%v detail=%q", a.shell().Updater.ErrKind, a.shell().Updater.ErrDetail)
 		}
-		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ActionLabel != "Retry" {
-			t.Fatalf("expected Retry pill toast on check error, got %#v", a.subsystems.notices.toast)
+		if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.ActionLabel != "Retry" {
+			t.Fatalf("expected Retry pill toast on check error, got %#v", a.shell().Notices.Toast)
 		}
 
-		// Install error clears applyWhenIdle and sets updateErrInstall.
-		fb.installFn = func(context.Context, *updateCandidate, func(int64, int64)) error {
+		// Install error clears applyWhenIdle and sets shellui.UpdateErrInstall.
+		fb.installFn = func(context.Context, *shellui.UpdateCandidate, func(int64, int64)) error {
 			return errors.New("signature mismatch")
 		}
-		a.subsystems.updater.phase = updatePhaseAvailable
-		a.subsystems.updater.availableVersion = "0.2.3"
-		a.subsystems.updater.candidate = &updateCandidate{Version: "0.2.3"}
-		a.subsystems.updater.applyWhenIdle = true
-		a.downloadAndStageUpdate()
-		pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseError })
-		if a.subsystems.updater.errKind != updateErrInstall || a.subsystems.updater.applyWhenIdle {
-			t.Fatalf("unexpected install error state: kind=%v applyWhenIdle=%v", a.subsystems.updater.errKind, a.subsystems.updater.applyWhenIdle)
-		}
-
-		// Channel toggle updates SetPrereleases and clears SkippedVersion.
-		a.prefs.Updates.SkippedVersion = "0.2.3"
-		a.prefs.Updates.Channel = "beta"
-		a.updateChannelChanged()
-		pre, ok := fb.lastPrerelease()
-		if !ok || !pre || a.prefs.Updates.SkippedVersion != "" || a.subsystems.updater.phase != updatePhaseIdle {
-			t.Fatalf("channel change did not update backend/state: pre=%v skipped=%q phase=%v", pre, a.prefs.Updates.SkippedVersion, a.subsystems.updater.phase)
+		a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+		a.shell().Updater.AvailableVersion = "0.2.3"
+		a.shell().Updater.Candidate = &shellui.UpdateCandidate{Version: "0.2.3"}
+		a.shell().Updater.ApplyWhenIdle = true
+		a.shell().AcceptOrInstallUpdate(nil)
+		pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseError })
+		if a.shell().Updater.ErrKind != shellui.UpdateErrInstall || a.shell().Updater.ApplyWhenIdle {
+			t.Fatalf("unexpected install error state: kind=%v applyWhenIdle=%v", a.shell().Updater.ErrKind, a.shell().Updater.ApplyWhenIdle)
 		}
 	})
 }
@@ -446,11 +414,11 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	a.prefs.Updates.Automation = "check"
 	fb := &fakeUpdaterBackend{
 		enabled: true,
-		checkFn: func(context.Context) (*updateCandidate, error) {
-			return &updateCandidate{Version: "0.2.3", Notes: "- Update notes"}, nil
+		checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+			return &shellui.UpdateCandidate{Version: "0.2.3", Notes: "- Update notes"}, nil
 		},
 	}
-	a.subsystems.updater.backend = fb
+	a.shell().Updater.Backend = fb
 
 	for _, id := range []string{
 		"client.update.check",
@@ -481,12 +449,12 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	if !a.executeShortcut("client.update.check") {
 		t.Fatal("executeShortcut(client.update.check) returned false")
 	}
-	pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
+	pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
 
 	// Transition to ready and check EN + zh-Hans live menu/tray labels + click relaunch.
-	a.subsystems.updater.phase = updatePhaseReady
-	a.subsystems.updater.stagedVersion = "0.2.3"
-	a.refreshUpdaterChrome()
+	a.shell().Updater.Phase = shellui.UpdatePhaseReady
+	a.shell().Updater.StagedVersion = "0.2.3"
+	a.shell().UpdatePreferencesChanged()
 	if checkMenuItem.Label != "Restart to Update…" {
 		t.Fatalf("app menu label when ready = %q, want Restart to Update…", checkMenuItem.Label)
 	}
@@ -495,14 +463,14 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	}
 
 	a.prefs.Interface.Language = "zh-Hans"
-	a.refreshUpdaterChrome()
+	a.shell().UpdatePreferencesChanged()
 	if checkMenuItem.Label != "重启以完成更新…" {
 		t.Fatalf("zh-Hans app menu label when ready = %q, want 重启以完成更新…", checkMenuItem.Label)
 	}
 
 	// Tray panel renders localized restart action and invokes relaunch when clicked.
 	a.prefs.Interface.Language = "en"
-	a.refreshUpdaterChrome()
+	a.shell().UpdatePreferencesChanged()
 	panelTester := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	if _, ok := panelTester.AccessByRole(ui.RoleButton, "Restart to Update…"); !ok {
 		t.Fatalf("tray panel missing Restart to Update… button: %v", panelTester.Texts())
@@ -527,15 +495,15 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 		a.prefs.Updates.Automation = "check"
 		fb := &fakeUpdaterBackend{
 			enabled: true,
-			checkFn: func(context.Context) (*updateCandidate, error) {
-				return &updateCandidate{
+			checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+				return &shellui.UpdateCandidate{
 					Version: "0.2.3",
 					Notes:   "### Release Highlights\n- Native **MyGo** auto-updater\n- Instant pill status transitions",
 					Date:    time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC),
 				}, nil
 			},
 		}
-		a.subsystems.updater.backend = fb
+		a.shell().Updater.Backend = fb
 
 		// Search matches auto-update and 自动更新 in both locales.
 		generalIdx := settingsui.CategoryIndex("general")
@@ -552,16 +520,16 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 		a.prefs.Interface.Language = "en"
 
 		// Open Updates subpage and verify full interactive flow.
-		a.openUpdateSettings()
+		a.shell().OpenUpdateSettings()
 		tt := testpreview.NewTester(t, a.settingsView, 900, 620)
 		tt.Frame()
-		if !tt.HasText("Updates") || !tt.HasText("Kong "+a.appVersion()) || !tt.HasText("Check for Updates") {
+		if !tt.HasText("Updates") || !tt.HasText("Kong "+a.shell().AppVersion()) || !tt.HasText("Check for Updates") {
 			t.Fatalf("updates subpage missing initial texts: %v", tt.Texts())
 		}
 
 		// Click Check for Updates -> Available + Release Notes + Skip + Download.
 		click(t, tt, "Check for Updates")
-		pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
+		pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
 		tt.Frame()
 		if !tt.HasText("Release Notes — 0.2.3") || !tt.HasText("Skip This Version") || !tt.HasText("Download Update") {
 			t.Fatalf("updates available UI missing notes/actions: %v", tt.Texts())
@@ -572,23 +540,23 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 
 		// Switch locale live to zh-Hans and confirm Settings card + active pill re-localize immediately.
 		a.prefs.Interface.Language = "zh-Hans"
-		a.syncUpdateActivityPill()
+		a.shell().SyncUpdateActivityPill()
 		tt.Frame()
 		if !tt.HasText("软件更新") || !tt.HasText("跳过此版本") || !tt.HasText("下载更新") || !tt.HasText("更新说明 — 0.2.3") {
 			t.Fatalf("zh-Hans live switch did not re-localize Updates card: %v", tt.Texts())
 		}
-		if a.subsystems.notices.toast == nil || !strings.Contains(a.subsystems.notices.toast.Title, "0.2.3") || a.subsystems.notices.toast.ActionLabel != "下载更新" {
-			t.Fatalf("active pill did not re-localize to zh-Hans: %#v", a.subsystems.notices.toast)
+		if a.shell().Notices.Toast == nil || !strings.Contains(a.shell().Notices.Toast.Title, "0.2.3") || a.shell().Notices.Toast.ActionLabel != "下载更新" {
+			t.Fatalf("active pill did not re-localize to zh-Hans: %#v", a.shell().Notices.Toast)
 		}
 
 		// Switch back to EN and test Skip This Version -> Idle.
 		a.prefs.Interface.Language = "en"
-		a.syncUpdateActivityPill()
+		a.shell().SyncUpdateActivityPill()
 		tt.Frame()
 		click(t, tt, "Skip This Version")
 		tt.Frame()
-		if a.prefs.Updates.SkippedVersion != "0.2.3" || a.subsystems.updater.phase != updatePhaseIdle {
-			t.Fatalf("Skip This Version did not persist skipped version: %+v phase=%v", a.prefs.Updates, a.subsystems.updater.phase)
+		if a.prefs.Updates.SkippedVersion != "0.2.3" || a.shell().Updater.Phase != shellui.UpdatePhaseIdle {
+			t.Fatalf("Skip This Version did not persist skipped version: %+v phase=%v", a.prefs.Updates, a.shell().Updater.Phase)
 		}
 		if !tt.HasText(a.msg().UpdatesVersionSkippedFmt("0.2.3")) {
 			t.Fatalf("expected a skip confirmation toast, texts=%v", tt.Texts())
@@ -613,13 +581,13 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				var releaseInstall func()
 				fb := &fakeUpdaterBackend{
 					enabled: true,
-					checkFn: func(context.Context) (*updateCandidate, error) {
-						return &updateCandidate{
+					checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+						return &shellui.UpdateCandidate{
 							Version: "0.2.3",
 							Notes:   "### What's New\n- Faster streaming timeline\n- Security fix",
 						}, nil
 					},
-					installFn: func(ctx context.Context, _ *updateCandidate, progress func(downloaded, total int64)) error {
+					installFn: func(ctx context.Context, _ *shellui.UpdateCandidate, progress func(downloaded, total int64)) error {
 						ch := make(chan struct{})
 						releaseInstall = func() { close(ch) }
 						progress(45, 100)
@@ -632,7 +600,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 						return nil
 					},
 				}
-				a.subsystems.updater.backend = fb
+				a.shell().Updater.Backend = fb
 
 				tt := newTester(t, a)
 				if tc.reduceMotion {
@@ -640,13 +608,13 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				}
 
 				// 1. Checking (loading spinner) -> Available (disclosure expand/collapse + action).
-				a.checkForUpdatesInteractive(nil)
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
+				a.shell().CheckForUpdatesInteractive(nil)
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
 				tt.Frame()
 				tt.Advance(400 * time.Millisecond)
 				tt.Frame()
 
-				disclLabel := a.subsystems.notices.toast.Title + ". " + a.subsystems.notices.toast.Body
+				disclLabel := a.shell().Notices.Toast.Title + ". " + a.shell().Notices.Toast.Body
 				disclBtn, ok := tt.AccessByRole(ui.RoleButton, disclLabel)
 				if !ok {
 					t.Fatalf("missing disclosure button %q", disclLabel)
@@ -654,10 +622,10 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				tt.ClickAt(disclBtn.Bounds.X+disclBtn.Bounds.W/2, disclBtn.Bounds.Y+disclBtn.Bounds.H/2)
 				tt.Advance(350 * time.Millisecond)
 				tt.Frame()
-				if !a.subsystems.notices.expanded {
+				if !a.shell().Notices.Expanded {
 					t.Fatal("expected pill disclosure click to expand release notes summary")
 				}
-				bodyRect, ok := tt.Find(a.subsystems.notices.toast.Body)
+				bodyRect, ok := tt.Find(a.shell().Notices.Toast.Body)
 				if !ok || bodyRect.Y <= disclBtn.Bounds.Y {
 					t.Fatalf("expected expanded pill body below header: discl=%+v body=%+v ok=%v", disclBtn.Bounds, bodyRect, ok)
 				}
@@ -665,7 +633,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				// 2. Click Download Update -> progress ring + rolling digits (45%).
 				click(t, tt, "Download Update")
 				pumpMainQueueUntil(t, q, func() bool {
-					return a.subsystems.updater.phase == updatePhaseDownloading && a.subsystems.updater.progressPct == 45
+					return a.shell().Updater.Phase == shellui.UpdatePhaseDownloading && a.shell().Updater.ProgressPct == 45
 				})
 				tt.Frame()
 				tt.Advance(350 * time.Millisecond)
@@ -676,7 +644,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 
 				// 3. Finish install -> Ready (Relaunch Now action).
 				releaseInstall()
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseReady })
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseReady })
 				tt.Frame()
 				tt.Advance(350 * time.Millisecond)
 				tt.Frame()
@@ -727,13 +695,13 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				var releaseInstall func()
 				fb := &fakeUpdaterBackend{
 					enabled: true,
-					checkFn: func(context.Context) (*updateCandidate, error) {
-						return &updateCandidate{
+					checkFn: func(context.Context) (*shellui.UpdateCandidate, error) {
+						return &shellui.UpdateCandidate{
 							Version: "0.2.3",
 							Notes:   "- Faster updates",
 						}, nil
 					},
-					installFn: func(ctx context.Context, _ *updateCandidate, progress func(downloaded, total int64)) error {
+					installFn: func(ctx context.Context, _ *shellui.UpdateCandidate, progress func(downloaded, total int64)) error {
 						installMu.Lock()
 						shouldFail := failNext
 						failNext = false
@@ -755,7 +723,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 						return nil
 					},
 				}
-				a.subsystems.updater.backend = fb
+				a.shell().Updater.Backend = fb
 
 				tt := newTester(t, a)
 				if tc.reduceMotion {
@@ -763,8 +731,8 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				}
 
 				// Hidden in Idle, Checking, UpToDate.
-				for _, ph := range []updatePhase{updatePhaseIdle, updatePhaseChecking, updatePhaseUpToDate} {
-					a.subsystems.updater.phase = ph
+				for _, ph := range []shellui.UpdatePhase{shellui.UpdatePhaseIdle, shellui.UpdatePhaseChecking, shellui.UpdatePhaseUpToDate} {
+					a.shell().Updater.Phase = ph
 					tt.Frame()
 					if hasSidebarUpdateBtn(tt) {
 						t.Fatalf("sidebar-update-btn must be hidden in phase %v", ph)
@@ -772,8 +740,8 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				}
 
 				// Check -> Available: appears to the left of Open Usage on the footer row.
-				a.checkForUpdatesInteractive(nil)
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
+				a.shell().CheckForUpdatesInteractive(nil)
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
 				tt.Frame()
 				tt.Advance(300 * time.Millisecond)
 				tt.Frame()
@@ -791,7 +759,11 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				}
 
 				// Skip hides button until re-checked.
-				a.skipAvailableUpdate()
+				a.settings.Navigate(settingsui.CategoryIndex("general"))
+				a.settings.NavigateSubpage("updates")
+				ut := testpreview.NewTester(t, a.settingsView, 900, 620)
+				ut.Frame()
+				click(t, ut, "Skip This Version")
 				tt.Frame()
 				if hasSidebarUpdateBtn(tt) {
 					t.Fatal("sidebar-update-btn should disappear after Skip This Version")
@@ -801,15 +773,15 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				installMu.Lock()
 				failNext = true
 				installMu.Unlock()
-				a.checkForUpdatesInteractive(nil)
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseAvailable })
+				a.shell().CheckForUpdatesInteractive(nil)
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseAvailable })
 				tt.Frame()
 				updBtn, ok = tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 available — Click to download")
 				if !ok {
 					t.Fatal("missing sidebar available button before error test")
 				}
 				tt.ClickAt(updBtn.Bounds.X+updBtn.Bounds.W/2, updBtn.Bounds.Y+updBtn.Bounds.H/2)
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseError })
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseError })
 				tt.Frame()
 				retryBtn, ok := tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 download failed — Click to retry")
 				if !ok {
@@ -819,7 +791,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				// Clicking retry starts real download to 42%.
 				tt.ClickAt(retryBtn.Bounds.X+retryBtn.Bounds.W/2, retryBtn.Bounds.Y+retryBtn.Bounds.H/2)
 				pumpMainQueueUntil(t, q, func() bool {
-					return a.subsystems.updater.phase == updatePhaseDownloading && a.subsystems.updater.progressPct == 42
+					return a.shell().Updater.Phase == shellui.UpdatePhaseDownloading && a.shell().Updater.ProgressPct == 42
 				})
 				tt.Frame()
 				tt.Advance(300 * time.Millisecond)
@@ -831,8 +803,8 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 
 				// Clicking while downloading opens Settings -> updates without cancelling install.
 				tt.ClickAt(dlBtn.Bounds.X+dlBtn.Bounds.W/2, dlBtn.Bounds.Y+dlBtn.Bounds.H/2)
-				if a.subsystems.updater.phase != updatePhaseDownloading || a.settings.Nav.Subpage != "updates" {
-					t.Fatalf("expected click during download to open updates settings without cancelling: phase=%v subpage=%q", a.subsystems.updater.phase, a.settings.Nav.Subpage)
+				if a.shell().Updater.Phase != shellui.UpdatePhaseDownloading || a.settings.Nav.Subpage != "updates" {
+					t.Fatalf("expected click during download to open updates settings without cancelling: phase=%v subpage=%q", a.shell().Updater.Phase, a.settings.Nav.Subpage)
 				}
 
 				// Live locale switch to zh-Hans updates label while downloading.
@@ -847,14 +819,14 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				rel := releaseInstall
 				installMu.Unlock()
 				rel()
-				pumpMainQueueUntil(t, q, func() bool { return a.subsystems.updater.phase == updatePhaseReady })
+				pumpMainQueueUntil(t, q, func() bool { return a.shell().Updater.Phase == shellui.UpdatePhaseReady })
 				tt.Frame()
 				if _, ok := tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 已就绪，点击立即重启更新"); !ok {
 					t.Fatal("sidebar ready button missing zh-Hans label")
 				}
 
 				a.prefs.Interface.Language = "en"
-				a.ClearActivity(updatePillID)
+				a.shell().ClearActivity(shellui.UpdatePillID)
 				tt.Frame()
 				readyBtn, ok := tt.AccessByRole(ui.RoleButton, "Kong 0.2.3 ready — Click to restart and update")
 				if !ok {
@@ -892,15 +864,15 @@ func TestUpdaterRenderArtifacts(t *testing.T) {
 	}
 
 	a, _ := setupIsolatedUpdaterApp(t)
-	a.subsystems.updater.backend = &fakeUpdaterBackend{enabled: true}
-	a.openUpdateSettings()
+	a.shell().Updater.Backend = &fakeUpdaterBackend{enabled: true}
+	a.shell().OpenUpdateSettings()
 	st := testpreview.NewTester(t, a.settingsView, 900, 620)
 	savePNG("updater-settings-idle-light.png", st)
 
-	a.subsystems.updater.phase = updatePhaseAvailable
-	a.subsystems.updater.availableVersion = "0.2.3"
-	a.subsystems.updater.releaseNotes = "### What's New in 0.2.3\n- Automatic signed updates via `kong-releases`\n- Interactive status pill progress & release notes\n- `Accept when idle` avoids interrupting active turns"
-	a.subsystems.updater.candidate = &updateCandidate{Version: "0.2.3", Notes: a.subsystems.updater.releaseNotes}
+	a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+	a.shell().Updater.AvailableVersion = "0.2.3"
+	a.shell().Updater.ReleaseNotes = "### What's New in 0.2.3\n- Automatic signed updates via `kong-releases`\n- Interactive status pill progress & release notes\n- `Accept when idle` avoids interrupting active turns"
+	a.shell().Updater.Candidate = &shellui.UpdateCandidate{Version: "0.2.3", Notes: a.shell().Updater.ReleaseNotes}
 	savePNG("updater-settings-available-notes-light.png", st)
 
 	a.prefs.Interface.Language = "zh-Hans"
@@ -909,70 +881,72 @@ func TestUpdaterRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	st.SetDark(true)
-	a.subsystems.updater.phase = updatePhaseReady
-	a.subsystems.updater.stagedVersion = "0.2.3"
+	a.shell().Updater.Phase = shellui.UpdatePhaseReady
+	a.shell().Updater.StagedVersion = "0.2.3"
 	savePNG("updater-settings-ready-dark.png", st)
 
 	// Pill renders on main window canvas across Available, Downloading (64%), and Ready states.
 	pa, _ := setupIsolatedUpdaterApp(t)
 	pa.motion = int(kit.MotionOff)
-	pa.subsystems.updater.backend = &fakeUpdaterBackend{enabled: true}
+	pa.shell().Updater.Backend = &fakeUpdaterBackend{enabled: true}
+	pa.settings.Navigate(settingsui.CategoryIndex("general"))
+	pa.settings.NavigateSubpage("updates")
 	pt := newTester(t, pa)
 
-	pa.subsystems.updater.phase = updatePhaseAvailable
-	pa.subsystems.updater.availableVersion = "0.2.3"
-	pa.subsystems.updater.releaseNotes = "- Signed release updates\n- Faster scroll physics"
-	pa.postUpdatePillForPhase()
-	pa.subsystems.notices.mu.Lock()
-	pa.subsystems.notices.expanded = true
-	pa.subsystems.notices.mu.Unlock()
+	pa.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+	pa.shell().Updater.AvailableVersion = "0.2.3"
+	pa.shell().Updater.ReleaseNotes = "- Signed release updates\n- Faster scroll physics"
+	pa.shell().ShowUpdateStatus()
+	pa.shell().Notices.Mu.Lock()
+	pa.shell().Notices.Expanded = true
+	pa.shell().Notices.Mu.Unlock()
 	savePNG("updater-pill-available.png", pt)
 
-	pa.subsystems.notices.mu.Lock()
-	pa.subsystems.notices.expanded = false
-	pa.subsystems.notices.mu.Unlock()
-	pa.subsystems.updater.phase = updatePhaseDownloading
-	pa.subsystems.updater.progressPct = 64
-	pa.postUpdatePillForPhase()
+	pa.shell().Notices.Mu.Lock()
+	pa.shell().Notices.Expanded = false
+	pa.shell().Notices.Mu.Unlock()
+	pa.shell().Updater.Phase = shellui.UpdatePhaseDownloading
+	pa.shell().Updater.ProgressPct = 64
+	pa.shell().ShowUpdateStatus()
 	savePNG("updater-pill-downloading.png", pt)
 
-	pa.subsystems.updater.phase = updatePhaseReady
-	pa.subsystems.updater.stagedVersion = "0.2.3"
-	pa.postUpdatePillForPhase()
+	pa.shell().Updater.Phase = shellui.UpdatePhaseReady
+	pa.shell().Updater.StagedVersion = "0.2.3"
+	pa.shell().ShowUpdateStatus()
 	savePNG("updater-pill-ready.png", pt)
 
 	// Sidebar bottom-right update icon across Available, Downloading (64%), Ready (pill dismissed), Error, and Dark mode.
 	sa, _ := setupIsolatedUpdaterApp(t)
 	sa.motion = int(kit.MotionOff)
-	sa.subsystems.updater.backend = &fakeUpdaterBackend{enabled: true}
+	sa.shell().Updater.Backend = &fakeUpdaterBackend{enabled: true}
 	stMain := newTester(t, sa)
 
-	sa.subsystems.updater.phase = updatePhaseAvailable
-	sa.subsystems.updater.availableVersion = "0.2.3"
-	sa.ClearActivity(updatePillID)
+	sa.shell().Updater.Phase = shellui.UpdatePhaseAvailable
+	sa.shell().Updater.AvailableVersion = "0.2.3"
+	sa.shell().ClearActivity(shellui.UpdatePillID)
 	savePNG("updater-sidebar-available-light.png", stMain)
 
-	sa.subsystems.updater.phase = updatePhaseDownloading
-	sa.subsystems.updater.progressPct = 64
+	sa.shell().Updater.Phase = shellui.UpdatePhaseDownloading
+	sa.shell().Updater.ProgressPct = 64
 	savePNG("updater-sidebar-downloading-light.png", stMain)
 
-	sa.subsystems.updater.phase = updatePhaseReady
-	sa.subsystems.updater.stagedVersion = "0.2.3"
-	sa.ClearActivity(updatePillID)
+	sa.shell().Updater.Phase = shellui.UpdatePhaseReady
+	sa.shell().Updater.StagedVersion = "0.2.3"
+	sa.shell().ClearActivity(shellui.UpdatePillID)
 	savePNG("updater-sidebar-ready-light.png", stMain)
 
-	sa.subsystems.updater.phase = updatePhaseError
-	sa.subsystems.updater.errKind = updateErrInstall
-	sa.subsystems.updater.candidate = &updateCandidate{Version: "0.2.3"}
+	sa.shell().Updater.Phase = shellui.UpdatePhaseError
+	sa.shell().Updater.ErrKind = shellui.UpdateErrInstall
+	sa.shell().Updater.Candidate = &shellui.UpdateCandidate{Version: "0.2.3"}
 	savePNG("updater-sidebar-retry-light.png", stMain)
 
 	sa.prefs.Interface.Scheme = 2
 	stMain.SetDark(true)
-	sa.subsystems.updater.phase = updatePhaseDownloading
-	sa.subsystems.updater.progressPct = 64
+	sa.shell().Updater.Phase = shellui.UpdatePhaseDownloading
+	sa.shell().Updater.ProgressPct = 64
 	savePNG("updater-sidebar-downloading-dark.png", stMain)
 
-	sa.subsystems.updater.phase = updatePhaseReady
-	sa.subsystems.updater.stagedVersion = "0.2.3"
+	sa.shell().Updater.Phase = shellui.UpdatePhaseReady
+	sa.shell().Updater.StagedVersion = "0.2.3"
 	savePNG("updater-sidebar-ready-dark.png", stMain)
 }

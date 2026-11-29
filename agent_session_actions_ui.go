@@ -212,7 +212,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 				a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
 				a.showAgentActionFailure(sessionID, err.Error())
 				if !a.agentSessionVisible(sessionID) {
-					a.queueErrorToast(err)
+					a.shell().QueueErrorToast(err)
 				}
 				a.invalidateAllWindows()
 				return
@@ -374,7 +374,7 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				finish(false)
 				return
 			}
@@ -474,7 +474,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 				return
 			}
 			if err != nil {
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				finish(false)
 				return
 			}
@@ -642,7 +642,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 					a.gw.mu.Unlock()
 					a.syncMobileLiveActivity()
 				}
-				a.queueErrorToast(err)
+				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}

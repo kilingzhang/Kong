@@ -92,8 +92,6 @@ type appWorkspacePaneMaps struct {
 type appFeatureSubsystems struct {
 	themes             themeState
 	shortcuts          shortcutState
-	notices            notificationRuntime
-	feedback           feedbackReportState
 	extUI              *extensionsui.Controller
 	extDispatchMain    func(func())
 	selectionActions   chatSelectionActionRegistry
@@ -114,6 +112,5 @@ type appFeatureSubsystems struct {
 	tray               *mygo.Tray
 	trayPanel          trayPanelState
 	shell              *shellui.Controller
-	updater            appUpdaterState
 	launchOpts         LaunchOptions
 }

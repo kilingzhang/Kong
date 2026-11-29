@@ -12,5 +12,5 @@ func (a *app) actionBlockedToast(title, reason string) {
 		title = reason
 		reason = ""
 	}
-	a.queueToast("blocked", title, reason)
+	a.shell().QueueToast("blocked", title, reason)
 }

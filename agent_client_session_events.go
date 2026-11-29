@@ -302,7 +302,7 @@ func (a *app) applyAgentTurnStartedEvent(sv *agentSessionView, ev agentproto.Ses
 	if a.agent.replayingEvents == 0 {
 		a.setAgentSessionStatus(ev.SessionID, "running", "")
 	}
-	if shouldNotifyWorking && a.notifyAgentTurnStarted(ev.SessionID) {
+	if shouldNotifyWorking && a.shell().NotifyAgentTurnStarted(ev.SessionID, a.msg().NotifStatusWorking()) {
 		sv.workingNotified = true
 	}
 	for _, it := range sv.items {

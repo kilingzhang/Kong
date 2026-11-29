@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -444,8 +445,8 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		}
 	}
 	a.recordLocalAgentIndex(snap)
-	a.notifyAgentTurnStarted(sess.ID)
-	actID := agentWorkingActivityID(sess.ID)
+	a.shell().NotifyAgentTurnStarted(sess.ID, a.msg().NotifStatusWorking())
+	actID := shellui.AgentWorkingActivityID(sess.ID)
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:                    "turn_completed",
 		SessionID:               sess.ID,
@@ -467,9 +468,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
 		t.Fatalf("expected rebuildMergedAgentIndex to preserve BackgroundTaskCount=1 & Status=running, got %+v", cur)
 	}
-	a.subsystems.notices.mu.Lock()
-	_, actActive := a.subsystems.notices.events[actID]
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	_, actActive := a.shell().Notices.Events[actID]
+	a.shell().Notices.Mu.Unlock()
 	if !actActive {
 		t.Fatal("expected working activity to remain active while BackgroundTaskCount=1")
 	}
@@ -495,9 +496,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		}
 	}
 	a.applyAgentIndex(snap)
-	a.subsystems.notices.mu.Lock()
-	_, actStillPresent := a.subsystems.notices.events[actID]
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	_, actStillPresent := a.shell().Notices.Events[actID]
+	a.shell().Notices.Mu.Unlock()
 	if actStillPresent {
 		t.Fatal("expected working activity to clear once background work settled")
 	}

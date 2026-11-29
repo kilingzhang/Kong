@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"math"
@@ -63,7 +64,7 @@ func (a *app) configureLifecycle() {
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.flushComposerDraftsNow()
 		a.closeSpeechRuntime()
-		a.stopUpdaterRuntime()
+		a.shell().StopUpdaterRuntime()
 		a.stopAppleCloudRuntime()
 		a.shutdownRemoteHub()
 		a.closeClientCache()
@@ -99,7 +100,7 @@ func (a *app) versionClipboardText(notStarted string) string {
 	if version == "" {
 		version = notStarted
 	}
-	text := fmt.Sprintf("Kong %s\nKong Server %s\nAPI %d", a.appVersion(), version, a.server.status.APIRevision)
+	text := fmt.Sprintf("Kong %s\nKong Server %s\nAPI %d", a.shell().AppVersion(), version, a.server.status.APIRevision)
 	if CoreBuildID != "" && CoreBuildID != "factory" {
 		text += "\nCore Build " + CoreBuildID
 	}
@@ -165,7 +166,7 @@ func (a *app) trayMenu() *mygo.Menu {
 	versionInfo := a.versionClipboardText(m.ServerNotStarted())
 	icon, _ := mygo.NewMenuIcon(a.currentAppIconDockData(), false)
 	updateLabel := m.MenuCheckUpdates()
-	if a.subsystems.updater.phase == updatePhaseReady {
+	if a.shell().Updater.Phase == shellui.UpdatePhaseReady {
 		updateLabel = m.MenuRestartToUpdate()
 	}
 	screensaverLabel := m.MenuScreensaver()
@@ -175,7 +176,7 @@ func (a *app) trayMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{ID: "tray-server-status", Label: m.ServerTitle(), Subtitle: subtitle, Icon: icon, Submenu: submenu},
 		mygo.Separator(),
-		{ID: "tray-version", Label: "Kong " + a.appVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
+		{ID: "tray-version", Label: "Kong " + a.shell().AppVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
 		mygo.Separator(),
 		{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { a.openMainWindow() }},
 		{ID: "tray-screensaver", Label: screensaverLabel, Checked: a.shell().Screensaver.Open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { a.shell().ToggleScreensaver() }},
@@ -186,12 +187,12 @@ func (a *app) trayMenu() *mygo.Menu {
 			a.usage.OpenModal()
 		}},
 		mygo.Separator(),
-		{ID: "tray-check-updates", Label: updateLabel, Accelerator: a.shortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { a.triggerTrayUpdateAction() }},
+		{ID: "tray-check-updates", Label: updateLabel, Accelerator: a.shortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { a.shell().TriggerTrayUpdateAction() }},
 		{ID: "tray-send-feedback", Label: m.MenuSendFeedback(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.backgrounded = false
 			a.updateDockVisibility()
 			a.openMainWindow()
-			a.openFeedbackDialogWithTrigger(a.subsystems.feedback.capture.pendingCrash != nil, false, "tray")
+			a.shell().OpenFeedbackDialogWithTrigger(a.shell().Feedback.Capture.PendingCrash != nil, false, "tray")
 		}},
 		{ID: "tray-settings", Label: m.SettingsEllipsis(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.backgrounded = false; a.updateDockVisibility(); a.openSettings() }},
 		mygo.Separator(),

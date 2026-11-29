@@ -492,7 +492,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 			emptyNewBtn := ui.ButtonBase(c.Key("empty-new-session-"+blk.ID)).
 				Height(32).Padding(0, 14, 0, 12).Gap(7).
 				AlignItems(ui.Center).Justify(ui.Center).Label(tx.AgentNewSession())
-			disableEmptyPillMotion := a.pillMotionDisabled(c)
+			disableEmptyPillMotion := a.agentMotionDisabled(c)
 			kit.ApplyPillButtonSurface(emptyNewBtn, c, kit.PillButtonOpts{
 				Palette:          p,
 				Radius:           16,

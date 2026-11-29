@@ -539,7 +539,7 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	tt.Frame()
 
 	// Toast notification enters over 180ms with status pixel sprite and dismisses cleanly.
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:      "gp-toast",
 		Title:   "Deploy Ready",
 		Body:    "All checks passed",
@@ -568,13 +568,13 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 
 	click(t, tt, a.msg().NotifDismiss())
 	tt.Frame()
-	if a.subsystems.notices.toast != nil || tt.HasText("Deploy Ready") {
+	if a.shell().Notices.Toast != nil || tt.HasText("Deploy Ready") {
 		t.Fatal("expected compact NotifDismiss button to clear toast")
 	}
 
 	// Under ReduceMotion, notification toast appears settled on frame 0 with zero animation diffs.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:      "gp-toast-rm",
 		Title:   "Build Finished",
 		Body:    "Static banner",
@@ -738,7 +738,7 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "Verified Obsidian Dusk `#10131E` and Starlight Mist `#F6F7FB` canvases with crisp square-pixel sprites."},
 	}
 	sv.contentSeq++
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:     "snap-toast",
 		Title:  "Verification Passed",
 		Body:   "Pixel framework checks green",
@@ -947,9 +947,9 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	// Switch to zh-Hans and set Overdrive for Settings + Updates dithered download bar verification.
 	sa.setLanguage("zh-Hans")
 	sa.motion = int(kit.MotionOverdrive)
-	sa.subsystems.updater.phase = updatePhaseDownloading
-	sa.subsystems.updater.availableVersion = "v2.4.0"
-	sa.subsystems.updater.progressPct = 68
+	sa.shell().Updater.Phase = shellui.UpdatePhaseDownloading
+	sa.shell().Updater.AvailableVersion = "v2.4.0"
+	sa.shell().Updater.ProgressPct = 68
 	st.SetSize(900, 717)
 	st.Frame()
 	if !st.HasText(sa.msg().MotionOverdrive()) || sa.msg().MotionOverdrive() != "超载" {

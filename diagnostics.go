@@ -272,7 +272,7 @@ func (a *app) syncDiagnosticsCollection() {
 			slot = "factory"
 		}
 		a.recordDiag("diagnostics", "collection_started", map[string]any{
-			"app_version":     a.appVersion(),
+			"app_version":     a.shell().AppVersion(),
 			"core_build_id":   CoreBuildID,
 			"slot":            slot,
 			"fallback_reason": a.subsystems.launchOpts.BootFallbackReason,

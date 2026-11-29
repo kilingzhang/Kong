@@ -498,14 +498,14 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	if !v.UnreadBell {
 		t.Fatal("expected unread bell dot state when terminal is unfocused")
 	}
-	if len(a.subsystems.notices.events) != 0 {
+	if len(a.shell().Notices.Events) != 0 {
 		t.Fatal("bell should not emit Kong notification when Notifications.Terminal is disabled")
 	}
 
 	a.prefs.Notifications.Terminal = true
 	a.term.HandleEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
-	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Title != "Build" || a.subsystems.notices.toast.Body != "All green" {
-		t.Fatalf("expected OSC notification toast, got %+v", a.subsystems.notices.toast)
+	if a.shell().Notices.Toast == nil || a.shell().Notices.Toast.Title != "Build" || a.shell().Notices.Toast.Body != "All green" {
+		t.Fatalf("expected OSC notification toast, got %+v", a.shell().Notices.Toast)
 	}
 
 	// Focusing terminal clears unread bell indicator

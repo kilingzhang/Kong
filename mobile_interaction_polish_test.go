@@ -403,11 +403,11 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	// 3. Bottom-anchored (default pos=5) notification toast swipe-down dismiss!
 	a.prefs.Notifications.Tabs = true
 	a.prefs.Notifications.Position = 5 // BottomRight (default)
-	a.subsystems.notices.mu.Lock()
-	a.subsystems.notices.toast = &ActivityEvent{ID: "bottom-swipe-test", Title: "Build Ready", Body: "Swipe down to dismiss", Status: "done"}
-	a.subsystems.notices.instanceSeq++
-	a.subsystems.notices.until = time.Now().Add(10 * time.Second)
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	a.shell().Notices.Toast = &shellui.ActivityEvent{ID: "bottom-swipe-test", Title: "Build Ready", Body: "Swipe down to dismiss", Status: "done"}
+	a.shell().Notices.InstanceSeq++
+	a.shell().Notices.Until = time.Now().Add(10 * time.Second)
+	a.shell().Notices.Mu.Unlock()
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 	tt.Frame()
 	tt.Frame()
@@ -418,9 +418,9 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "12-bottom-toast-visible", tt)
 	dragFingerSmooth(tt, toastNode.X+toastNode.W/2, toastNode.Y+toastNode.H/2, toastNode.X+toastNode.W/2, toastNode.Y+toastNode.H/2+90, nil)
 	advanceAndFrame(tt, 20*time.Millisecond, 10)
-	a.subsystems.notices.mu.Lock()
-	stillHasToast := a.subsystems.notices.toast != nil
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	stillHasToast := a.shell().Notices.Toast != nil
+	a.shell().Notices.Mu.Unlock()
 	if stillHasToast {
 		t.Fatal("expected downward swipe on bottom-anchored notification toast (pos=5) to dismiss it")
 	}
@@ -924,11 +924,11 @@ func mobileSheetSpring() ui.Animation {
 	// Show default bottom notification capsule -> swipe down to dismiss
 	a.prefs.Notifications.Tabs = true
 	a.prefs.Notifications.Position = 5
-	a.subsystems.notices.mu.Lock()
-	a.subsystems.notices.toast = &ActivityEvent{ID: "showcase-toast", Title: "构建就绪", Body: "下滑可关闭通知", Status: "done"}
-	a.subsystems.notices.instanceSeq++
-	a.subsystems.notices.until = time.Now().Add(15 * time.Second)
-	a.subsystems.notices.mu.Unlock()
+	a.shell().Notices.Mu.Lock()
+	a.shell().Notices.Toast = &shellui.ActivityEvent{ID: "showcase-toast", Title: "构建就绪", Body: "下滑可关闭通知", Status: "done"}
+	a.shell().Notices.InstanceSeq++
+	a.shell().Notices.Until = time.Now().Add(15 * time.Second)
+	a.shell().Notices.Mu.Unlock()
 	rec.hold60(34)
 	if toastR, ok := tt.Find("构建就绪"); ok {
 		rec.drag60(toastR.X+toastR.W/2, toastR.Y+toastR.H/2, toastR.X+toastR.W/2, toastR.Y+toastR.H/2+92, 18, 18)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"strings"
@@ -418,8 +419,8 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
 			sv.workingNotified = false
 		}
-		a.clearActivityIfPresent(agentWorkingActivityID(sessionID))
-		a.maybeApplyUpdateWhenIdle()
+		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
+		a.shell().MaybeApplyUpdateWhenIdle()
 		if ownerSID == localServerID {
 			a.maybeAdvanceServerUpdate()
 		}
@@ -571,8 +572,8 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 		if sv := a.agent.sessions[sessionID]; sv != nil {
 			sv.workingNotified = false
 		}
-		a.clearActivityIfPresent(agentWorkingActivityID(sessionID))
-		a.maybeApplyUpdateWhenIdle()
+		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
+		a.shell().MaybeApplyUpdateWhenIdle()
 		if ownerSID == localServerID {
 			a.maybeAdvanceServerUpdate()
 		}

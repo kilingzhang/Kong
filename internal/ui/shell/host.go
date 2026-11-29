@@ -1,8 +1,11 @@
 package shell
 
 import (
+	"context"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/internal/windowchrome"
@@ -61,8 +64,72 @@ type AppearanceChoiceSpec struct {
 	OnSelect      func()
 }
 
+// ProjectRedaction describes a project root path to mask in crash logs and feedback bundles.
+type ProjectRedaction struct {
+	ID       string
+	RootPath string
+}
+
+// CrashEnvContext supplies filesystem locations and workspace projects inspected
+// for pending crash logs without pulling root diagnostics state into shell.
+type CrashEnvContext struct {
+	StateDir string
+	CrashDir string
+	Home     string
+	Projects []ProjectRedaction
+}
+
+// AdaptiveDialogPanelOpts configures responsive dialog vs bottom-sheet styling.
+type AdaptiveDialogPanelOpts struct {
+	Sheet         bool
+	BorderColor   ui.Color
+	DesktopRadius float32
+	TopPad        float32
+	HorizPad      float32
+	BottomPad     float32
+}
+
+// AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive dialogs.
+type AdaptiveSheetGestureOpts struct {
+	Key         string
+	Sheet       bool
+	Open        *bool
+	OnDismiss   func()
+	BaseAlpha   float32
+	BorderColor ui.Color
+}
+
+// FeedbackPreviewRequest carries decoded thumbnail metadata to open lightbox preview.
+type FeedbackPreviewRequest struct {
+	AttID            string
+	AttName          string
+	Src              ui.ImageSource
+	Width            int
+	Height           int
+	Size             int64
+	GIFData          []byte
+	InSettingsWindow bool
+}
+
+// MarkdownRichTokensRequest configures interactive markdown tokens on opts.
+type MarkdownRichTokensRequest struct {
+	Opts        *markdown.Options
+	GetServices func() ui.Services
+	GetTx       func() locales.Messages
+	Dark        bool
+	Palette     kit.Palette
+}
+
+// MarkdownToneColors supplies theme colors for release-notes markdown rendering.
+type MarkdownToneColors struct {
+	Secondary  ui.Color
+	CardBg     ui.Color
+	CardBorder ui.Color
+}
+
 // Host supplies application services needed by onboarding, screensaver,
-// layout guides, and the Metal performance HUD without cross-feature imports.
+// layout guides, Metal HUD, notifications, toasts, feedback, and updates
+// without cross-feature imports.
 type Host interface {
 	Prefs() *prefs.Preferences
 	Messages(c *ui.Context) locales.Messages
@@ -92,16 +159,23 @@ type Host interface {
 	RuntimeReady() bool
 	PersistSettings() bool
 	DefaultTitleBarHeight() float32
+	AllowQuit() bool
+	AllowQuitBeforeRelaunch()
 
 	PreferencesChanged()
 	SetLanguage(lang string)
 	RefreshMain()
 	OpenMainWindow()
+	OpenSettings()
+	UnhideForSettings()
 	InvalidateSettingsWindow()
+	InvalidateAllWindows()
 	CloseQuickPalette()
 	MarkVisibleActiveSessionRead()
 	SyncScreensaverMenus(open bool)
 	BindActivePaneToSession(sessionID string)
+	RunOnMain(fn func())
+	RunHubUIUpdate(fn func())
 
 	LanguageSelectOptions(tx locales.Messages) []kit.SelectOption
 	RenderAppearanceChoice(c *ui.Context, spec AppearanceChoiceSpec)
@@ -109,6 +183,7 @@ type Host interface {
 	SparkIcon() kit.IconRef
 	FolderIcon() kit.IconRef
 	ForwardIcon() kit.IconRef
+	PaperclipIcon() kit.IconRef
 
 	BootstrapOnboardingDismissed() (dismissed bool, hasStore bool)
 	SetBootstrapOnboardingDismissed(v bool)
@@ -127,10 +202,43 @@ type Host interface {
 
 	ShortcutDisplayFor(id string) string
 	ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool)
+	ShortcutMenuAccelerator(id string) string
 
 	ScreensaverSessionSummary() ScreensaverSummary
 
 	EnsureWindowChrome() windowchrome.Service
 	MainWindow() *mygo.Window
+	SettingsWindow() *mygo.Window
 	AuxiliaryWindows() []*mygo.Window
+
+	SessionNotifyTarget(sessionID string) (title string, ok bool)
+	NotificationPositionLabel(tx locales.Messages, pos int) string
+	FormatAndRecordErrorToast(err error) string
+
+	DefaultAppVersion() string
+	CoreBuildID() string
+	OSVersion() string
+	CurrentLocale() string
+	FeedbackEndpointDefaults() (defaultURL, defaultToken string)
+	DiagnosticsCrashContext() CrashEnvContext
+	BuildFeedbackDiagnosticsText() string
+	ExportMobileCapture(ctx context.Context, kind string) (string, error)
+	OpenFeedbackImagePreview(req FeedbackPreviewRequest)
+	OpenFeedbackEditor(attID string)
+	HasOpenMediaModal() bool
+	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, bodyMaxH float32)
+	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts AdaptiveDialogPanelOpts)
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
+	BindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element)
+
+	OnPowerResumeCLICheck()
+	IsGeneralUpdateSettingsVisible() bool
+	NavigateToUpdateSettings()
+	SyncTrayMenu()
+	HasActiveLocalAgentTurn() bool
+	FlushComposerDraftsNow()
+	ConfigureMarkdownRichTokens(req MarkdownRichTokensRequest)
+	UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) MarkdownToneColors
+	UIFontFamily() string
+	MonoFontFamily() string
 }

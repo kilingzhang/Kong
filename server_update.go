@@ -81,7 +81,7 @@ func (a *app) noteServerUpdateStatus(st kongproto.ServerStatus) {
 	if !pending && s.domainUpd.updatePending && s.domainUpd.updateRestarting {
 		s.domainUpd.updateRestarting = false
 		s.domainUpd.updateRestartAt = time.Time{}
-		a.queueToast("success", a.msg().ServerUpdateAppliedTitle(), a.msg().ServerUpdateAppliedBody())
+		a.shell().QueueToast("success", a.msg().ServerUpdateAppliedTitle(), a.msg().ServerUpdateAppliedBody())
 	}
 	if !pending {
 		s.domainUpd.updateRestarting = false
@@ -277,7 +277,7 @@ var (
 // relaunchForInstall restarts the app into the bundle that was just installed
 // while the server keeps running across the relaunch.
 func (a *app) relaunchForInstall() {
-	a.stopUpdaterRuntime()
+	a.shell().StopUpdaterRuntime()
 	a.allowQuit = true
 	if relaunchInstalledBundleFn() {
 		relaunchQuitFn()

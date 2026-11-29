@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -138,7 +139,7 @@ func (a *app) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []tr
 	}
 	screensaverShortcut := shortcutDisplay(shortcutKey(a.prefs.Shortcuts, "client.screensaver"))
 	updateLabel := tx.MenuCheckUpdates()
-	if a.subsystems.updater.phase == updatePhaseReady {
+	if a.shell().Updater.Phase == shellui.UpdatePhaseReady {
 		updateLabel = tx.MenuRestartToUpdate()
 	}
 	updateShortcut := shortcutDisplay(shortcutKey(a.prefs.Shortcuts, "client.update.check"))
@@ -323,7 +324,7 @@ func (a *app) renderTrayPanelRootBody(
 		var copyBtn ui.Element
 		versionRow.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				trayPanelVersionRow(c, p.Text, p.Muted, "Kong", a.appVersion())
+				trayPanelVersionRow(c, p.Text, p.Muted, "Kong", a.shell().AppVersion())
 				trayPanelVersionRow(c, p.Text, p.Muted, "Kong Server", serverVersion)
 			})
 			copyBtn = ui.ButtonBase(c.Key("tray-panel-versions")).

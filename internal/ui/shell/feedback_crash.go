@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"bytes"
@@ -6,199 +6,27 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/redact"
-	"net/http"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"kong/internal/redact"
 )
 
-// DefaultFeedbackURL and DefaultFeedbackToken may be overridden at build time
-// via -ldflags "-X main.DefaultFeedbackURL=https://<worker>.workers.dev" or at
-// runtime via KONG_FEEDBACK_URL / KONG_FEEDBACK_TOKEN.
-var (
-	DefaultFeedbackURL   = "https://kong-feedback-worker.kylecianchi.workers.dev"
-	DefaultFeedbackToken = ""
-)
+const maxCrashReportAge = 7 * 24 * time.Hour
 
-const (
-	feedbackKindFeedback = 0
-	feedbackKindBug      = 1
-	feedbackKindCrash    = 2
-
-	maxFeedbackCrashTraceBytes  = 40 << 10 // 40 KiB redacted trace
-	maxIPSReadBytes             = 2 << 20  // 2 MiB safety cap for reading full macOS .ips JSON reports
-	maxFeedbackClientLogBytes   = 16 << 10 // 16 KiB redacted client.log tail
-	feedbackThumbDecodeMaxBytes = 32 << 20 // decode UI thumbnails for images <= 32 MiB; larger images still upload intact
-	feedbackTextRedactMaxBytes  = 4 << 20  // redact secrets/paths in text/log attachments <= 4 MiB before upload
-	feedbackHTTPTimeout         = 45 * time.Second
-	feedbackUploadTimeout       = 10 * time.Minute // generous per-attachment streaming timeout for large recordings
-	mobileCapturePromptTTL      = 6 * time.Second
-)
-
-type feedbackAttachment struct {
-	ID        string
-	Path      string
-	Name      string
-	MimeType  string
-	SizeBytes int64
-	IsImage   bool
-	Data      []byte // populated only for in-memory pasted or edited images; file-backed attachments stream from Path
-	Thumb     ui.ImageSource
-}
-
-type pendingCrashReport struct {
-	Key       string
-	Source    string
-	SizeBytes int64
-	ModTime   time.Time
-	Signature string
-	Trace     string
-}
-
-type feedbackReportState struct {
-	open               bool
-	openInSettings     bool
-	kind               int // 0=feedback, 1=bug, 2=crash
-	message            string
-	contact            string
-	includeDiagnostics bool
-	includeCrashTrace  bool
-	attachments        []feedbackAttachment
-	nextAttachmentSeq  int
-	sending            bool
-	uploadIndex        int
-	uploadTotal        int
-	capture            feedbackCapturePromptState
-	errKind            string // "", "message_required", "not_configured", "send_failed", "attachment_read_failed"
-	errDetail          string
-	lastReportID       string
-	// Optional test hooks:
-	endpointOverride string
-	tokenOverride    string
-	httpClient       *http.Client
-}
-
-type feedbackCapturePromptState struct {
-	capturingMedia     bool
-	pendingCrash       *pendingCrashReport
-	crashBannerVisible bool
-	startupChecked     bool
-	// Mobile (iPhone/iPad) screenshot & screen-recording prompt state:
-	captureTrigger         string // "", "screenshot", "screen_recording"
-	capturePromptVisible   bool
-	capturePromptExpiresAt time.Time
-	screenRecordingActive  bool
-	submitTrigger          string // "manual", "sidebar", "tray", "screenshot", "screen_recording", "crash_prompt"
-}
-
-type feedbackUploadedAttachment struct {
-	Name      string `json:"name"`
-	MimeType  string `json:"mime_type,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-	IsImage   bool   `json:"is_image,omitempty"`
-	URL       string `json:"url"`
-	RawURL    string `json:"raw_url,omitempty"`
-}
-
-type feedbackAttachmentUploadResponse struct {
-	OK        bool   `json:"ok"`
-	Name      string `json:"name,omitempty"`
-	MimeType  string `json:"mime_type,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-	IsImage   bool   `json:"is_image,omitempty"`
-	URL       string `json:"url,omitempty"`
-	RawURL    string `json:"raw_url,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-}
-
-type feedbackReportPayload struct {
-	Kind                string                       `json:"kind"`
-	Trigger             string                       `json:"trigger,omitempty"`
-	Title               string                       `json:"title,omitempty"`
-	Message             string                       `json:"message,omitempty"`
-	Contact             string                       `json:"contact,omitempty"`
-	Platform            string                       `json:"platform"`
-	AppVersion          string                       `json:"app_version,omitempty"`
-	CoreBuildID         string                       `json:"core_build_id,omitempty"`
-	OSVersion           string                       `json:"os_version,omitempty"`
-	Arch                string                       `json:"arch,omitempty"`
-	Locale              string                       `json:"locale,omitempty"`
-	DeviceModel         string                       `json:"device_model,omitempty"`
-	CrashSignature      string                       `json:"crash_signature,omitempty"`
-	CrashSource         string                       `json:"crash_source,omitempty"`
-	CrashTrace          string                       `json:"crash_trace,omitempty"`
-	DiagnosticsSummary  string                       `json:"diagnostics_summary,omitempty"`
-	UploadedAttachments []feedbackUploadedAttachment `json:"uploaded_attachments,omitempty"`
-}
-
-type feedbackSubmitResponse struct {
-	OK                  bool   `json:"ok"`
-	ID                  string `json:"id,omitempty"`
-	IssueNumber         int    `json:"issueNumber,omitempty"`
-	Deduplicated        bool   `json:"deduplicated,omitempty"`
-	UploadedAttachments int    `json:"uploadedAttachments,omitempty"`
-	Reason              string `json:"reason,omitempty"`
-}
-
-func (a *app) feedbackEndpointURL() string {
-	if s := strings.TrimSpace(a.subsystems.feedback.endpointOverride); s != "" {
-		return strings.TrimRight(s, "/")
-	}
-	if s := strings.TrimSpace(os.Getenv("KONG_FEEDBACK_URL")); s != "" {
-		return strings.TrimRight(s, "/")
-	}
-	return strings.TrimRight(strings.TrimSpace(DefaultFeedbackURL), "/")
-}
-
-func (a *app) feedbackAuthToken() string {
-	if s := strings.TrimSpace(a.subsystems.feedback.tokenOverride); s != "" {
-		return s
-	}
-	if s := strings.TrimSpace(os.Getenv("KONG_FEEDBACK_TOKEN")); s != "" {
-		return s
-	}
-	return strings.TrimSpace(DefaultFeedbackToken)
-}
-
-func (a *app) feedbackPlatformName() string {
-	switch runtime.GOOS {
-	case "darwin":
-		if !a.isDesktopPlatform() {
-			if a.viewport.WindowW >= 740 {
-				return "ipados"
-			}
-			return "ios"
-		}
-		return "macos"
-	case "ios":
-		if a.viewport.WindowW >= 740 {
-			return "ipados"
-		}
-		return "ios"
-	case "android":
-		return "android"
-	case "windows":
-		return "windows"
-	default:
-		return "linux"
-	}
-}
-
-func feedbackKindString(kind int) string {
-	switch kind {
-	case feedbackKindBug:
-		return "bug"
-	case feedbackKindCrash:
-		return "crash"
-	default:
-		return "feedback"
-	}
+type DetectCrashOpts struct {
+	StateDir          string
+	CrashDir          string
+	Home              string
+	Projects          []ProjectRedaction
+	LastReportedKey   string
+	CurrentAppVersion string
+	Now               time.Time
 }
 
 // computeCrashSignature hashes the panic/exception headline and top stack frames
@@ -215,7 +43,6 @@ func computeCrashSignature(trace string) string {
 		if strings.HasPrefix(line, "goroutine ") || strings.HasPrefix(line, "created by ") {
 			continue
 		}
-		// Strip trailing hex/offset noise such as +0x123 or (0x14000...)
 		norm := stripVolatileHex(line)
 		if norm == "" {
 			continue
@@ -259,7 +86,7 @@ func isHexDigit(c byte) bool {
 // detectPendingCrashReport inspects the rotated Go crash log (<stateDir>/diagnostics/go-crash.log.1)
 // and, on macOS, recent Kong*.ips/.crash files in crashDir. Returns nil if no newer crash
 // exists than lastReportedKey (or if only stale .ips reports from an older app version exist).
-func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagProjectRedaction, lastReportedKey, currentAppVersion string, now time.Time) *pendingCrashReport {
+func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 	type cand struct {
 		path   string
 		source string
@@ -267,11 +94,11 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		mtime  time.Time
 		key    string
 	}
-	cutoff := now.Add(-maxDiagCrashAge)
+	cutoff := opts.Now.Add(-maxCrashReportAge)
 	var candidates []cand
 
-	if strings.TrimSpace(stateDir) != "" {
-		goCrash := filepath.Join(stateDir, "diagnostics", "go-crash.log.1")
+	if strings.TrimSpace(opts.StateDir) != "" {
+		goCrash := filepath.Join(opts.StateDir, "diagnostics", "go-crash.log.1")
 		if info, err := os.Stat(goCrash); err == nil && info.Mode().IsRegular() && info.Size() > 0 && !info.ModTime().Before(cutoff) {
 			candidates = append(candidates, cand{
 				path:   goCrash,
@@ -283,18 +110,15 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		}
 	}
 
-	if strings.TrimSpace(crashDir) != "" {
-		if entries, err := os.ReadDir(crashDir); err == nil {
+	if strings.TrimSpace(opts.CrashDir) != "" {
+		if entries, err := os.ReadDir(opts.CrashDir); err == nil {
 			for _, ent := range entries {
 				if ent.IsDir() {
 					continue
 				}
 				name := ent.Name()
 				lower := strings.ToLower(name)
-				if !strings.HasPrefix(lower, "kong") {
-					continue
-				}
-				if !strings.HasSuffix(lower, ".ips") && !strings.HasSuffix(lower, ".crash") {
+				if !strings.HasPrefix(lower, "kong") || (!strings.HasSuffix(lower, ".ips") && !strings.HasSuffix(lower, ".crash")) {
 					continue
 				}
 				info, iErr := ent.Info()
@@ -302,7 +126,7 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 					continue
 				}
 				candidates = append(candidates, cand{
-					path:   filepath.Join(crashDir, name),
+					path:   filepath.Join(opts.CrashDir, name),
 					source: name,
 					size:   info.Size(),
 					mtime:  info.ModTime(),
@@ -316,7 +140,6 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		return nil
 	}
 	slices.SortFunc(candidates, func(a, b cand) int {
-		// Prefer Go panic traces when timestamps are within 60s because they carry full Go stacks.
 		diff := b.mtime.Sub(a.mtime)
 		if diff > -time.Minute && diff < time.Minute {
 			aGo := a.source == "go-crash.log.1"
@@ -331,33 +154,28 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		return b.mtime.Compare(a.mtime)
 	})
 
-	lastKey := strings.TrimSpace(lastReportedKey)
-	curVer := strings.TrimSpace(currentAppVersion)
+	lastKey := strings.TrimSpace(opts.LastReportedKey)
+	curVer := strings.TrimSpace(opts.CurrentAppVersion)
 	for _, c := range candidates {
 		if c.key == lastKey {
 			return nil
 		}
 		if strings.HasSuffix(strings.ToLower(c.source), ".ips") {
 			if rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes); err == nil && len(bytes.TrimSpace(rawIPS)) > 0 {
-				// Check the header before parsing the body. Large .ips files can exceed
-				// maxIPSReadBytes and fail the full JSON parse, but the header still
-				// carries the version needed to reject a stale report.
 				if hdr, _, ok := splitIPSCrashParts(rawIPS); ok && ipsCrashOlderThan(hdr.AppVersion, curVer) {
 					continue
 				}
 				if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
-					// Skip stale .ips crash reports from an older app version after upgrading
-					// so we never falsely attribute an old-version crash to the newly installed build.
 					if ipsCrashOlderThan(parsed.appVersion, curVer) {
 						continue
 					}
-					redacted := redact.Secrets(redactDiagnosticPaths(parsed.summary, home, projects))
+					redacted := redact.Secrets(redactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
 					redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
 					sig := parsed.signature
 					if sig == "" {
 						sig = computeCrashSignature(redacted)
 					}
-					return &pendingCrashReport{
+					return &PendingCrashReport{
 						Key:       c.key,
 						Source:    c.source,
 						SizeBytes: c.size,
@@ -372,8 +190,8 @@ func detectPendingCrashReport(stateDir, crashDir, home string, projects []diagPr
 		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
-		redacted := redact.Secrets(redactDiagnosticPaths(string(raw), home, projects))
-		return &pendingCrashReport{
+		redacted := redact.Secrets(redactDiagnosticPaths(string(raw), opts.Home, opts.Projects))
+		return &PendingCrashReport{
 			Key:       c.key,
 			Source:    c.source,
 			SizeBytes: c.size,
@@ -481,9 +299,6 @@ type ipsBodyJSON struct {
 	ReportNotes []string `json:"reportNotes"`
 }
 
-// parseAndSummarizeIPSCrash parses macOS v2 JSON .ips crash files so large reports
-// never lose their top-level version/exception/termination headers and always produce
-// a deterministic crash signature from the exception + faulting thread frames.
 func appendIPSCrashHeaderMetadata(b *strings.Builder, hdr ipsHeaderJSON, body ipsBodyJSON) (string, string) {
 	appVer := strings.TrimSpace(hdr.AppVersion)
 	if appVer == "" {
@@ -742,8 +557,6 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	return s[:cut]
 }
 
-// compareFeedbackSemver compares dotted numeric versions (e.g. "0.2.25" vs "0.2.29").
-// Pre-release suffixes after '-' are stripped for coarse ordering (e.g. "0.2.29-beta.1" -> 0.2.29).
 func compareFeedbackSemver(a, b string) (int, bool) {
 	pa, okA := parseFeedbackVersionTuple(a)
 	pb, okB := parseFeedbackVersionTuple(b)
@@ -793,4 +606,66 @@ func parseFeedbackVersionTuple(v string) ([]int, bool) {
 		out = append(out, n)
 	}
 	return out, true
+}
+
+func readRegularHeadNoFollow(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
+func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	size := info.Size()
+	if size > maxBytes {
+		if _, err := f.Seek(size-maxBytes, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
+func redactDiagnosticPaths(s, home string, projects []ProjectRedaction) string {
+	out := s
+	for _, p := range projects {
+		if p.RootPath != "" {
+			out = strings.ReplaceAll(out, p.RootPath, "<project:"+p.ID+">")
+		}
+	}
+	if home != "" {
+		out = strings.ReplaceAll(out, home, "~")
+	}
+	return out
+}
+
+func formatByteSize(bytes int64) string {
+	switch {
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
+	case bytes >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(bytes)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", bytes)
+	}
 }

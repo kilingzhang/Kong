@@ -36,7 +36,7 @@ func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorkt
 	})
 	lockedBtn.OnClick(func() {
 		c.Services().WriteClipboard(boundSess.WorktreePath)
-		a.queueToast("info", tx.WtCopyPath(), "")
+		a.shell().QueueToast("info", tx.WtCopyPath(), "")
 	})
 }
 

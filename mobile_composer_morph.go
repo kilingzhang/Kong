@@ -252,7 +252,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 	blk, pv, sessID := args.blk, args.pv, args.sessID
 	lane, colMaxW := args.lane, args.colMaxW
 	showJump, pendingLabel, noticeText := args.showJump, args.pendingLabel, args.noticeText
-	disableMotion := a.pillMotionDisabled(c)
+	disableMotion := a.agentMotionDisabled(c)
 	chipLabel := pendingLabel
 	chipError := false
 	if chipLabel == "" && noticeText != "" {

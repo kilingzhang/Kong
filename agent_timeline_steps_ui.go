@@ -209,7 +209,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		// Always reserve the 22pt footer slot so stream completion never shifts
 		// content height by +25pt; keep buttons unmounted until revealed so
 		// streaming messages expose no Copy/Fork controls prematurely.
-		disableMotion := a.pillMotionDisabled(c)
+		disableMotion := a.agentMotionDisabled(c)
 		footReady := terminalAnswer && item.Completed && revealed
 		if !footReady && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
 			// On compact/short mobile viewports, skip the invisible 44pt touch footer

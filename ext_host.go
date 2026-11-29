@@ -59,7 +59,7 @@ func (h *extHost) SidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool)
 func (h *extHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
 func (h *extHost) DismissCompactSidebar()            { h.a.compactNavA.compactSidebarOpen = false }
 func (h *extHost) QueueErrorToast(title, body string) {
-	h.a.queueToast("error", title, body)
+	h.a.shell().QueueToast("error", title, body)
 }
 
 func (h *extHost) CanOpenInLocalHostShell(serverID string) bool {

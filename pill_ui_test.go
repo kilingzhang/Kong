@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"image/png"
 	"kong/internal/agentproto"
 	"math"
@@ -89,7 +90,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 	tt.Frame()
 
 	// Stage 1: Working (8-spoke radial spinner, 40pt capsule, animates across frames).
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:      "pill-wf",
 		Title:   a.msg().PillDemoChecking(),
 		Status:  "working",
@@ -114,7 +115,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 
 	// Stage 2: Morph same ID -> Available (spring resize + PillSwap + action pill + close button).
 	downloadClicked := false
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:               "pill-wf",
 		Title:            a.msg().PillDemoAvailable(),
 		Status:           "available",
@@ -176,7 +177,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 
 	// Stage 3: Progress ring + rolling PillNumber digits (0 -> 48 -> 100).
 	pct := 0.0
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:       "pill-wf",
 		Title:    a.msg().PillDemoDownloading(),
 		Status:   "progress",
@@ -186,7 +187,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
 	pct = 48.0
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:       "pill-wf",
 		Title:    a.msg().PillDemoDownloading(),
 		Status:   "progress",
@@ -207,7 +208,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 	savePillSnap(t, tt, "pill-workflow-03-progress48-light.png")
 
 	pct = 100.0
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:       "pill-wf",
 		Title:    a.msg().PillDemoDownloading(),
 		Status:   "progress",
@@ -223,7 +224,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 	// Stage 4: Done with overflowing Title + Body (ping-pong marquee) + Disclosure Expand/Collapse + Close.
 	longTitle := "Kong 2.4 installed"
 	longBody := "Optical rim lighting, physical spring sizing, circular progress, and smooth collapsible details."
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:          "pill-wf",
 		Title:       longTitle,
 		Body:        longBody,
@@ -283,7 +284,7 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 
 	click(t, tt, a.msg().NotifDismiss())
 	tt.Frame()
-	if tt.HasText(longTitle) || a.subsystems.notices.toast != nil {
+	if tt.HasText(longTitle) || a.shell().Notices.Toast != nil {
 		t.Fatal("expected pill toast to dismiss and clear activity on close")
 	}
 }
@@ -305,7 +306,7 @@ func TestPillOpticalRimLightAndDark(t *testing.T) {
 		tt.SetVibrancy(false)
 		tt.Frame()
 
-		a.HandleActivity(ActivityEvent{
+		a.shell().HandleActivity(shellui.ActivityEvent{
 			ID:          "rim-check",
 			Title:       "Build verified cleanly",
 			Status:      "done",
@@ -538,7 +539,7 @@ func TestPillReduceMotionAndLocaleSwitch(t *testing.T) {
 		tt.Frame()
 
 		// Working spinner stays static when motion is disabled.
-		a.HandleActivity(ActivityEvent{ID: "rm", Title: a.msg().PillDemoChecking(), Status: "working", Persist: true})
+		a.shell().HandleActivity(shellui.ActivityEvent{ID: "rm", Title: a.msg().PillDemoChecking(), Status: "working", Persist: true})
 		tt.Frame()
 		f0 := tt.Image()
 		tt.Advance(140 * time.Millisecond)
@@ -549,7 +550,7 @@ func TestPillReduceMotionAndLocaleSwitch(t *testing.T) {
 
 		// Progress jumps immediately to 48% on frame 1 with 0 follow-up frame diffs.
 		pct := 48.0
-		a.HandleActivity(ActivityEvent{ID: "rm", Title: a.msg().PillDemoDownloading(), Status: "progress", Progress: &pct, Persist: true})
+		a.shell().HandleActivity(shellui.ActivityEvent{ID: "rm", Title: a.msg().PillDemoDownloading(), Status: "progress", Progress: &pct, Persist: true})
 		tt.Frame()
 		if !tt.HasText("4") || !tt.HasText("8") || !tt.HasText("%") {
 			t.Fatalf("%s: expected instant 48%% on first frame, texts=%v", name, tt.Texts())
@@ -562,7 +563,7 @@ func TestPillReduceMotionAndLocaleSwitch(t *testing.T) {
 		}
 
 		// Long inline text freezes marquee (ellipsis, zero frame diffs).
-		a.HandleActivity(ActivityEvent{
+		a.shell().HandleActivity(shellui.ActivityEvent{
 			ID:      "rm",
 			Title:   "Long title under reduced motion",
 			Body:    "Very long descriptive subtitle that would marquee horizontally when motion is active.",
@@ -598,7 +599,7 @@ func TestPillReduceMotionAndLocaleSwitch(t *testing.T) {
 	tt.SetDark(true)
 	tt.SetVibrancy(false)
 	a.setLanguage("zh-Hans")
-	a.HandleActivity(ActivityEvent{
+	a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:          "zh-pill",
 		Title:       a.msg().PillDemoInstalled(),
 		Body:        a.msg().PillDemoInstalledBody(),
