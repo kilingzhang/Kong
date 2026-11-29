@@ -39,6 +39,13 @@ func (d *fakeClaudeStopDriver) ListSkills(context.Context, string) ([]agentproto
 
 func (d *fakeClaudeStopDriver) Close() error { return nil }
 
+func (d *fakeClaudeStopDriver) StopTask(_ context.Context, _ string, taskID string) error {
+	d.mu.Lock()
+	d.stoppedTasks = append(d.stoppedTasks, taskID)
+	d.mu.Unlock()
+	return nil
+}
+
 type fakeClaudeStopSession struct {
 	driver  *fakeClaudeStopDriver
 	cfg     ProviderSessionConfig
@@ -69,12 +76,6 @@ func (s *fakeClaudeStopSession) ForkSession(context.Context, ProviderForkOptions
 	return "", ErrUnsupportedCapability
 }
 func (s *fakeClaudeStopSession) Close() error { return nil }
-func (s *fakeClaudeStopSession) StopTask(_ context.Context, taskID string) error {
-	s.driver.mu.Lock()
-	s.driver.stoppedTasks = append(s.driver.stoppedTasks, taskID)
-	s.driver.mu.Unlock()
-	return nil
-}
 func (s *fakeClaudeStopSession) StartTurn(_ context.Context, _ ProviderTurnRequest) (string, error) {
 	turnID := "claude-wf-turn-1"
 	if s.onEvent != nil {
