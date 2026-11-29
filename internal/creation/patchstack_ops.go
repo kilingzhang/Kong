@@ -1,9 +1,9 @@
 package creation
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +15,7 @@ type RecordFeatureRequest struct {
 	Slug          string
 	Title         string
 	PromptSummary string
-	Receipt       *GateReceipt
-}
-
-func randomHex8() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	Receipt       *kongproto.GateReceipt
 }
 
 func slugify(s string) string {
@@ -48,8 +42,8 @@ func slugify(s string) string {
 }
 
 // RecordFeatureFromWorktree saves current repo/ changes as an active FeaturePatch entry.
-func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*FeaturePatch, error) {
-	base, err := LoadActiveBaseline(stateDir)
+func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*kongproto.FeaturePatch, error) {
+	base, err := workshopslot.LoadActiveBaseline(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +54,7 @@ func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*Feat
 	if len(deltas) == 0 {
 		return nil, nil
 	}
-	idx, err := loadFeatureIndex(stateDir)
+	idx, err := workshopslot.LoadFeatureIndex(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +62,7 @@ func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*Feat
 	now := time.Now().UTC().Format(time.RFC3339)
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
-		id = fmt.Sprintf("feat-%s-%s", time.Now().UTC().Format("20060102-150405"), randomHex8())
+		id = fmt.Sprintf("feat-%s-%s", time.Now().UTC().Format("20060102-150405"), workshopslot.RandomHex8())
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -79,7 +73,7 @@ func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*Feat
 		slug = slugify(title)
 	}
 
-	fp := FeaturePatch{
+	fp := kongproto.FeaturePatch{
 		ID:            id,
 		Slug:          slug,
 		Title:         title,
@@ -87,14 +81,14 @@ func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*Feat
 		BaseVersion:   base.Version,
 		BaseSrcSHA256: base.SrcSHA256,
 		Enabled:       true,
-		Status:        FeatureStatusActive,
+		Status:        kongproto.FeatureStatusActive,
 		PatchID:       ComputePatchID(deltas),
 		Files:         deltas,
 		GateReceipt:   req.Receipt,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	if err := WriteJSONAtomic(FeaturePath(stateDir, fp.ID), fp); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturePath(stateDir, fp.ID), fp); err != nil {
 		return nil, err
 	}
 	found := false
@@ -109,23 +103,23 @@ func RecordFeatureFromWorktree(stateDir string, req RecordFeatureRequest) (*Feat
 	}
 	idx.Base = base.Version
 	idx.SrcSHA = base.SrcSHA256
-	if err := WriteJSONAtomic(FeaturesIndexPath(stateDir), idx); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturesIndexPath(stateDir), idx); err != nil {
 		return nil, err
 	}
 	return &fp, nil
 }
 
 // ToggleFeature enables or disables one FeaturePatch, checking merge conflicts cleanly and re-materializing repo/.
-func ToggleFeature(stateDir, featID string, enabled bool) (*FeaturePatch, error) {
-	base, err := LoadActiveBaseline(stateDir)
+func ToggleFeature(stateDir, featID string, enabled bool) (*kongproto.FeaturePatch, error) {
+	base, err := workshopslot.LoadActiveBaseline(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	features, err := ListFeatures(stateDir)
+	features, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	var target *FeaturePatch
+	var target *kongproto.FeaturePatch
 	for i := range features {
 		if features[i].ID == featID {
 			target = &features[i]
@@ -137,20 +131,20 @@ func ToggleFeature(stateDir, featID string, enabled bool) (*FeaturePatch, error)
 	}
 	if enabled {
 		target.Enabled = true
-		target.Status = FeatureStatusActive
+		target.Status = kongproto.FeatureStatusActive
 		if _, err := computeStackedTree(stateDir, base, features, ""); err != nil {
 			target.Enabled = false
-			target.Status = FeatureStatusDisabled
+			target.Status = kongproto.FeatureStatusDisabled
 			return nil, err
 		}
 	} else {
 		target.Enabled = false
-		if target.Status == FeatureStatusActive {
-			target.Status = FeatureStatusDisabled
+		if target.Status == kongproto.FeatureStatusActive {
+			target.Status = kongproto.FeatureStatusDisabled
 		}
 	}
 	target.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if err := WriteJSONAtomic(FeaturePath(stateDir, target.ID), target); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturePath(stateDir, target.ID), target); err != nil {
 		return nil, err
 	}
 	if err := MaterializeRepo(stateDir); err != nil {
@@ -161,16 +155,16 @@ func ToggleFeature(stateDir, featID string, enabled bool) (*FeaturePatch, error)
 
 // MigrateStackToBaseline replays each FeaturePatch against a new official baseline using 3-way merge.
 // Converged patches automatically retire to StatusUpstreamed; conflicting patches isolate as StatusNeedsAdaptation.
-func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*MigrationReport, error) {
-	idx, err := loadFeatureIndex(stateDir)
+func MigrateStackToBaseline(stateDir string, oldBase, newBase *kongproto.Baseline) (*kongproto.MigrationReport, error) {
+	idx, err := workshopslot.LoadFeatureIndex(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	features, err := ListFeatures(stateDir)
+	features, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	report := &MigrationReport{
+	report := &kongproto.MigrationReport{
 		OldVersion: oldBase.Version,
 		NewVersion: newBase.Version,
 		MigratedAt: time.Now().UTC().Format(time.RFC3339),
@@ -178,10 +172,10 @@ func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*Migra
 
 	for i := range features {
 		fp := &features[i]
-		if !fp.Enabled || fp.Status == FeatureStatusUpstreamed || fp.Status == FeatureStatusDisabled {
+		if !fp.Enabled || fp.Status == kongproto.FeatureStatusUpstreamed || fp.Status == kongproto.FeatureStatusDisabled {
 			continue
 		}
-		var nextDeltas []FileDelta
+		var nextDeltas []kongproto.FileDelta
 		allUpstreamed := true
 		hasConflict := false
 
@@ -208,7 +202,7 @@ func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*Migra
 					continue
 				}
 				hasConflict = true
-				delta.Conflicts = []ConflictHunk{{BaseStartLine: 1, BaseLines: splitLinesPreserve(string(newBytes))}}
+				delta.Conflicts = []kongproto.ConflictHunk{{BaseStartLine: 1, BaseLines: splitLinesPreserve(string(newBytes))}}
 				nextDeltas = append(nextDeltas, delta)
 				allUpstreamed = false
 				continue
@@ -239,7 +233,7 @@ func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*Migra
 			if newExists && newEnt.Mode != 0 {
 				mode = newEnt.Mode
 			}
-			nextDeltas = append(nextDeltas, FileDelta{
+			nextDeltas = append(nextDeltas, kongproto.FileDelta{
 				Path:         delta.Path,
 				BaseSHA256:   newEnt.SHA256,
 				TargetSHA256: mSHA,
@@ -253,30 +247,30 @@ func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*Migra
 		fp.UpdatedAt = report.MigratedAt
 
 		if allUpstreamed && len(nextDeltas) == 0 {
-			fp.Status = FeatureStatusUpstreamed
+			fp.Status = kongproto.FeatureStatusUpstreamed
 			fp.Enabled = false
 			fp.UpstreamedInVersion = newBase.Version
 			report.UpstreamIDs = append(report.UpstreamIDs, fp.ID)
 		} else if hasConflict {
-			fp.Status = FeatureStatusNeedsAdaptation
+			fp.Status = kongproto.FeatureStatusNeedsAdaptation
 			fp.Enabled = false
 			fp.Files = nextDeltas
 			report.ConflictIDs = append(report.ConflictIDs, fp.ID)
 		} else {
-			fp.Status = FeatureStatusActive
+			fp.Status = kongproto.FeatureStatusActive
 			fp.Enabled = true
 			fp.Files = nextDeltas
 			fp.PatchID = ComputePatchID(nextDeltas)
 			report.CleanIDs = append(report.CleanIDs, fp.ID)
 		}
-		if err := WriteJSONAtomic(FeaturePath(stateDir, fp.ID), fp); err != nil {
+		if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturePath(stateDir, fp.ID), fp); err != nil {
 			return nil, err
 		}
 	}
 
 	idx.Base = newBase.Version
 	idx.SrcSHA = newBase.SrcSHA256
-	if err := WriteJSONAtomic(FeaturesIndexPath(stateDir), idx); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturesIndexPath(stateDir), idx); err != nil {
 		return nil, err
 	}
 	if err := MaterializeRepo(stateDir); err != nil {
@@ -286,7 +280,7 @@ func MigrateStackToBaseline(stateDir string, oldBase, newBase *Baseline) (*Migra
 }
 
 // MarkFeatureAdapted updates or retires a conflicted FeaturePatch after AI adaptation succeeds in repo/.
-func MarkFeatureAdapted(stateDir, featID string, receipt *GateReceipt) (*FeaturePatch, error) {
+func MarkFeatureAdapted(stateDir, featID string, receipt *kongproto.GateReceipt) (*kongproto.FeaturePatch, error) {
 	recorded, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{
 		ID:      featID,
 		Receipt: receipt,
@@ -298,10 +292,10 @@ func MarkFeatureAdapted(stateDir, featID string, receipt *GateReceipt) (*Feature
 }
 
 // BuildAdaptationPrompt renders an AI prompt explaining how to semantically replay a conflicted FeaturePatch.
-func BuildAdaptationPrompt(stateDir string, fp FeaturePatch) string {
+func BuildAdaptationPrompt(stateDir string, fp kongproto.FeaturePatch) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Kong upgraded cleanly to %s. Your previous creation feature %q conflicted during 3-way merge and was safely isolated in %s.\n\n",
-		fp.BaseVersion, fp.Title, RepoDir(stateDir))
+		fp.BaseVersion, fp.Title, workshopslot.RepoDir(stateDir))
 	if fp.PromptSummary != "" {
 		fmt.Fprintf(&b, "Original user intent:\n%s\n\n", fp.PromptSummary)
 	}
@@ -331,15 +325,15 @@ func SanitizePatchText(text, stateDir string) string {
 }
 
 // ExportContributionBundle exports a sanitized git format-patch file and GateReceipt for upstream PRs.
-func ExportContributionBundle(stateDir, featID, destDir string) (*ExportResult, error) {
-	var fp FeaturePatch
-	if err := ReadJSONFile(FeaturePath(stateDir, featID), &fp); err != nil {
+func ExportContributionBundle(stateDir, featID, destDir string) (*kongproto.ExportResult, error) {
+	var fp kongproto.FeaturePatch
+	if err := workshopslot.ReadJSONFile(workshopslot.FeaturePath(stateDir, featID), &fp); err != nil {
 		return nil, err
 	}
 	if destDir == "" {
-		destDir = filepath.Join(ExportsDir(stateDir), sanitizeComponent(fp.Slug)+"-"+sanitizeComponent(fp.ID))
+		destDir = filepath.Join(workshopslot.ExportsDir(stateDir), workshopslot.SanitizeComponent(fp.Slug)+"-"+workshopslot.SanitizeComponent(fp.ID))
 	}
-	if err := EnsurePrivateDir(destDir); err != nil {
+	if err := workshopslot.EnsurePrivateDir(destDir); err != nil {
 		return nil, err
 	}
 
@@ -376,22 +370,22 @@ func ExportContributionBundle(stateDir, featID, destDir string) (*ExportResult, 
 		commitHash, fp.UpdatedAt, subject, summary, statBuf.String(), diffBuf.String())
 	sanitized := SanitizePatchText(rawPatch, stateDir)
 
-	patchName := "0001-" + sanitizeComponent(fp.Slug) + ".patch"
+	patchName := "0001-" + workshopslot.SanitizeComponent(fp.Slug) + ".patch"
 	patchPath := filepath.Join(destDir, patchName)
-	if err := WriteBytesAtomic(patchPath, []byte(sanitized), 0644); err != nil {
+	if err := workshopslot.WriteBytesAtomic(patchPath, []byte(sanitized), 0644); err != nil {
 		return nil, err
 	}
 
 	receiptPath := filepath.Join(destDir, "receipt.json")
 	receipt := fp.GateReceipt
 	if receipt == nil {
-		receipt = &GateReceipt{V: 1, BaseVersion: fp.BaseVersion}
+		receipt = &kongproto.GateReceipt{V: 1, BaseVersion: fp.BaseVersion}
 	}
-	if err := WriteJSONAtomic(receiptPath, receipt); err != nil {
+	if err := workshopslot.WriteJSONAtomic(receiptPath, receipt); err != nil {
 		return nil, err
 	}
 
-	return &ExportResult{
+	return &kongproto.ExportResult{
 		FeatureID:   fp.ID,
 		PatchPath:   patchPath,
 		ReceiptPath: receiptPath,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"net/url"
 	"sort"
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func usageSourceIDFromURL(rawURL string, existing map[string]usagesvc.LimitSourceConfig) string {
+func usageSourceIDFromURL(rawURL string, existing map[string]kongproto.LimitSourceConfig) string {
 	base := "cliproxy"
 	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil {
 		host := strings.ToLower(strings.TrimSpace(u.Hostname()))
@@ -85,7 +85,7 @@ type usageSourceCardOpts struct {
 	tx     locales.Messages
 	hostID string
 	id     string
-	src    usagesvc.LimitSourceConfig
+	src    kongproto.LimitSourceConfig
 	btnH   float32
 }
 
@@ -168,7 +168,7 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 					updated := srcCopy
 					updated.Enabled = !updated.Enabled
 					updated.ManagementKey = ""
-					a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
+					a.saveLimitSourcesPatch(hostID, map[string]*kongproto.LimitSourceConfig{
 						idCopy: &updated,
 					}, false)
 				})
@@ -198,7 +198,7 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 					})
 					settingsDangerButton(c, "usage-hub-rm-confirm-"+idCopy, p, tx.UsageHubsRemoveConfirmBtn()).
 						MinHeight(btnH).Disabled(a.usage.dialogs.hubsSaving).OnClick(func() {
-						a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
+						a.saveLimitSourcesPatch(hostID, map[string]*kongproto.LimitSourceConfig{
 							idCopy: nil,
 						}, false)
 					})
@@ -208,7 +208,7 @@ func (a *app) renderUsageLimitSourceCard(c *ui.Context, opts usageSourceCardOpts
 	})
 }
 
-func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p uiPalette, tx locales.Messages, hostID string, limitSources map[string]usagesvc.LimitSourceConfig, btnH float32) {
+func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p uiPalette, tx locales.Messages, hostID string, limitSources map[string]kongproto.LimitSourceConfig, btnH float32) {
 	ui.Column(c).FillWidth().Padding(13, 14).Radius(10).
 		Background(p.SurfaceRaised).Border(1, p.Border).Gap(10).Children(func() {
 		ui.Text(c, tx.UsageHubsAddTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
@@ -240,14 +240,14 @@ func (a *app) renderUsageLimitSourceAddForm(c *ui.Context, p uiPalette, tx local
 					lbl = u.Host
 				}
 				newID := usageSourceIDFromURL(normURL, limitSources)
-				cfg := usagesvc.LimitSourceConfig{
+				cfg := kongproto.LimitSourceConfig{
 					Kind:          "cliproxy",
 					Label:         lbl,
 					URL:           normURL,
 					ManagementKey: rawKey,
 					Enabled:       true,
 				}
-				a.saveLimitSourcesPatch(hostID, map[string]*usagesvc.LimitSourceConfig{
+				a.saveLimitSourcesPatch(hostID, map[string]*kongproto.LimitSourceConfig{
 					newID: &cfg,
 				}, true)
 			})
@@ -367,7 +367,7 @@ func (a *app) renderUsageLimitSourcesDialog(
 
 func (a *app) saveLimitSourcesPatch(
 	hostID string,
-	sources map[string]*usagesvc.LimitSourceConfig,
+	sources map[string]*kongproto.LimitSourceConfig,
 	clearAddForm bool,
 ) {
 	if hostID == "" {
@@ -376,13 +376,13 @@ func (a *app) saveLimitSourcesPatch(
 	}
 	a.usage.dialogs.hubsSaving = true
 	a.usage.dialogs.hubsErr = ""
-	patch := usagesvc.UsageSettingsPatch{LimitSources: sources}
+	patch := kongproto.UsageSettingsPatch{LimitSources: sources}
 
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		var updated usagesvc.UsageSettings
+		var updated kongproto.UsageSettings
 		err := a.callUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
 
 		a.publishUsage(func() {
@@ -408,14 +408,14 @@ func (a *app) saveLimitSourcesPatch(
 
 func (a *app) openUsageRedeemDialog(
 	hostID string,
-	prov usagesvc.ProviderKind,
-	seg usagesvc.PoolSegment,
-	opt *usagesvc.ResetCreditOption,
+	prov kongproto.ProviderKind,
+	seg kongproto.PoolSegment,
+	opt *kongproto.ResetCreditOption,
 ) {
 	if hostID == "" {
 		hostID = localServerID
 	}
-	in := usagesvc.ConsumeResetCreditInput{
+	in := kongproto.ConsumeResetCreditInput{
 		Driver:     prov,
 		AccountKey: seg.AccountKey,
 		SourceID:   seg.SourceID,
@@ -527,7 +527,7 @@ func (a *app) confirmUsageRedeem() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 
-		var res usagesvc.ConsumeResetCreditResult
+		var res kongproto.ConsumeResetCreditResult
 		err := a.callUsageRPC(ctx, hostID, "usage.limits.consumeResetCredit", in, &res)
 
 		a.publishUsage(func() {

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,16 +15,16 @@ import (
 
 type testArchiveCleanupMgr struct {
 	*fakeLaunchWorktreeMgr
-	cfg WorktreeSettings
+	cfg agentproto.WorktreeSettings
 }
 
-func (m *testArchiveCleanupMgr) WorktreeSettingsSnapshot() WorktreeSettings { return m.cfg }
-func (m *testArchiveCleanupMgr) UpdateWorktreeSettingsSnapshot(next WorktreeSettings) (WorktreeSettings, error) {
+func (m *testArchiveCleanupMgr) WorktreeSettingsSnapshot() agentproto.WorktreeSettings { return m.cfg }
+func (m *testArchiveCleanupMgr) UpdateWorktreeSettingsSnapshot(next agentproto.WorktreeSettings) (agentproto.WorktreeSettings, error) {
 	m.cfg = next
 	return m.cfg, nil
 }
-func (m *testArchiveCleanupMgr) ResolveWorktreeSettingsForProject(string) ResolvedWorktreeSettings {
-	return ResolvedWorktreeSettings{
+func (m *testArchiveCleanupMgr) ResolveWorktreeSettingsForProject(string) agentproto.ResolvedWorktreeSettings {
+	return agentproto.ResolvedWorktreeSettings{
 		WorktreesDirectory:          m.cfg.WorktreesDirectory,
 		FastCheckout:                m.cfg.FastCheckout,
 		NewWorktreesStartFromOrigin: m.cfg.NewWorktreesStartFromOrigin,
@@ -93,13 +94,13 @@ func TestWorktreeCleanupRulesAndKeepWhenTiers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wtIgnored, ".env"), []byte("SECRET=1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, WorktreeKeepAnyLocalFiles); !keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, agentproto.WorktreeKeepAnyLocalFiles); !keep {
 		t.Fatalf("expected any-local-files to KEEP worktree with ignored .env")
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, WorktreeKeepUncommittedChanges); keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, agentproto.WorktreeKeepUncommittedChanges); keep {
 		t.Fatalf("expected uncommitted-changes to ALLOW deleting worktree with only ignored .env")
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, WorktreeKeepTrackedChanges); keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtIgnored, agentproto.WorktreeKeepTrackedChanges); keep {
 		t.Fatalf("expected tracked-changes to ALLOW deleting worktree with only ignored .env")
 	}
 
@@ -109,13 +110,13 @@ func TestWorktreeCleanupRulesAndKeepWhenTiers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wtUntracked, "note.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, WorktreeKeepAnyLocalFiles); !keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, agentproto.WorktreeKeepAnyLocalFiles); !keep {
 		t.Fatalf("expected any-local-files to KEEP worktree with untracked file")
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, WorktreeKeepUncommittedChanges); !keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, agentproto.WorktreeKeepUncommittedChanges); !keep {
 		t.Fatalf("expected uncommitted-changes to KEEP worktree with untracked file")
 	}
-	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, WorktreeKeepTrackedChanges); keep {
+	if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtUntracked, agentproto.WorktreeKeepTrackedChanges); keep {
 		t.Fatalf("expected tracked-changes to ALLOW deleting worktree with only untracked file")
 	}
 
@@ -125,7 +126,7 @@ func TestWorktreeCleanupRulesAndKeepWhenTiers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wtTracked, "tracked.txt"), []byte("modified\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, tier := range []string{WorktreeKeepAnyLocalFiles, WorktreeKeepUncommittedChanges, WorktreeKeepTrackedChanges} {
+	for _, tier := range []string{agentproto.WorktreeKeepAnyLocalFiles, agentproto.WorktreeKeepUncommittedChanges, agentproto.WorktreeKeepTrackedChanges} {
 		if keep, _ := ShouldKeepWorktreeForDirtyRule(ctx, wtTracked, tier); !keep {
 			t.Fatalf("expected tier %q to KEEP worktree with modified tracked file", tier)
 		}
@@ -154,7 +155,7 @@ func TestAutoArchivePreservesLastSettledAtAndArchiveNeverDeletesWorktree(t *test
 	wtPath := filepath.Join(stateDir, "worktrees", "demo", "feat-archive")
 	createTempWorktreeForCleanup(t, repo, wtPath, "feat/archive")
 
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:    proj.ID,
 		Title:        "Settled WT",
 		WorktreePath: wtPath,
@@ -196,10 +197,10 @@ func TestAutoArchivePreservesLastSettledAtAndArchiveNeverDeletesWorktree(t *test
 	now = time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	days7 := 7
 	cleaner := NewWorktreeCleanupService(svc)
-	report := cleaner.RunWithRules(ctx, WorktreeCleanupRunOptions{
-		OverrideRules: &WorktreeCleanupRules{
+	report := cleaner.RunWithRules(ctx, agentproto.WorktreeCleanupRunOptions{
+		OverrideRules: &agentproto.WorktreeCleanupRules{
 			WorktreeSettledAfterDays: &days7,
-			WorktreeKeepWhen:         WorktreeKeepUncommittedChanges,
+			WorktreeKeepWhen:         agentproto.WorktreeKeepUncommittedChanges,
 		},
 		AllowRoots: []string{filepath.Join(stateDir, "worktrees")},
 	})
@@ -218,7 +219,7 @@ func TestWorktreeOnArchiveCleanupRespectsSettingAndDirtyProtection(t *testing.T)
 
 	mgr := &testArchiveCleanupMgr{
 		fakeLaunchWorktreeMgr: newFakeLaunchWorktreeMgr(),
-		cfg:                   DefaultWorktreeSettings(),
+		cfg:                   agentproto.DefaultWorktreeSettings(),
 	}
 	svc, err := New(Options{StateDir: stateDir, Worktrees: mgr})
 	if err != nil {
@@ -227,7 +228,7 @@ func TestWorktreeOnArchiveCleanupRespectsSettingAndDirtyProtection(t *testing.T)
 	defer svc.Close()
 
 	// Enable WorktreeOnDelete (archive/delete auto-cleanup)
-	cfg := DefaultWorktreeSettings()
+	cfg := agentproto.DefaultWorktreeSettings()
 	cfg.WorktreesDirectory = filepath.Join(stateDir, "worktrees")
 	cfg.Cleanup.WorktreeOnDelete = true
 	if _, err := svc.UpdateWorktreeSettings(cfg); err != nil {
@@ -242,11 +243,11 @@ func TestWorktreeOnArchiveCleanupRespectsSettingAndDirtyProtection(t *testing.T)
 	// 1. Clean worktree with 2 active sessions: archiving 1st keeps worktree; archiving 2nd removes it!
 	wtClean := filepath.Join(stateDir, "worktrees", "demo", "feat-clean-arch")
 	createTempWorktreeForCleanup(t, repo, wtClean, "feat/clean-arch")
-	s1, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S1", WorktreePath: wtClean})
+	s1, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "S1", WorktreePath: wtClean})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S2", WorktreePath: wtClean})
+	s2, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "S2", WorktreePath: wtClean})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +270,7 @@ func TestWorktreeOnArchiveCleanupRespectsSettingAndDirtyProtection(t *testing.T)
 	if err := os.WriteFile(filepath.Join(wtDirty, "wip.txt"), []byte("unsaved\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s3, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S3", WorktreePath: wtDirty})
+	s3, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "S3", WorktreePath: wtDirty})
 	if err != nil {
 		t.Fatal(err)
 	}

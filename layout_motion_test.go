@@ -2,10 +2,9 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"testing"
-
-	"kong/internal/agentsvc"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -82,11 +81,11 @@ func TestNarrowSplitPaneActionsStayInsidePane(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = locale
 			a.motion = int(motionOff)
-			proj := agentsvc.Project{ID: "proj-1", Name: "demo", RootPath: t.TempDir()}
-			sess := agentsvc.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Narrow Pane Session", Status: "idle"}
-			a.applyAgentIndex(agentsvc.IndexSnapshot{
-				Projects: []agentsvc.Project{proj},
-				Sessions: []agentsvc.Session{sess},
+			proj := agentproto.Project{ID: "proj-1", Name: "demo", RootPath: t.TempDir()}
+			sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Narrow Pane Session", Status: "idle"}
+			a.applyAgentIndex(agentproto.IndexSnapshot{
+				Projects: []agentproto.Project{proj},
+				Sessions: []agentproto.Session{sess},
 			})
 
 			a.ensureLayout().splitBlock("", "horizontal", blockKindAgentChat)

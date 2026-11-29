@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ import (
 type liveItemTrack struct {
 	phase        string
 	kind         string
-	changes      []agentsvc.FileChangeMeta
+	changes      []agentproto.FileChangeMeta
 	contentIndex int64
 	hasReasoning bool
 }
@@ -50,15 +51,15 @@ type Session struct {
 	rootPID            int
 	baselineDescendant map[int]bool
 	alive              bool
-	onEvent            func(agentsvc.SessionEvent)
+	onEvent            func(agentproto.SessionEvent)
 	onStep             func(agentsvc.StepEvent)
-	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 	liveItems          map[string]*liveItemTrack
-	tokenUsage         *agentsvc.TokenUsageSnapshot
+	tokenUsage         *agentproto.TokenUsageSnapshot
 	turnDiff           string
 }
 
-func (s *Session) Driver() string             { return agentsvc.DriverCodex }
+func (s *Session) Driver() string             { return agentproto.DriverCodex }
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 func (s *Session) ServerID() string           { return s.serverID }
 func (s *Session) NativeThreadID() string {
@@ -69,7 +70,7 @@ func (s *Session) NativeThreadID() string {
 	}
 	if s.driver != nil && s.driver.svc != nil && s.sessionID != "" {
 		if sess, _, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
-			if tid := sess.NativeThreadIDForEngine(agentsvc.EngineCodex); tid != "" {
+			if tid := sess.NativeThreadIDForEngine(agentproto.EngineCodex); tid != "" {
 				return tid
 			}
 		}
@@ -159,9 +160,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	effMode := s.runtimeMode
 	if strings.TrimSpace(req.RuntimeModeOverride) != "" {
-		effMode = agentsvc.NormalizeRuntimeMode(req.RuntimeModeOverride)
+		effMode = agentproto.NormalizeRuntimeMode(req.RuntimeModeOverride)
 	} else if strings.TrimSpace(req.RuntimeMode) != "" {
-		effMode = agentsvc.NormalizeRuntimeMode(req.RuntimeMode)
+		effMode = agentproto.NormalizeRuntimeMode(req.RuntimeMode)
 		s.runtimeMode = effMode
 	}
 	effModel := firstNonEmpty(req.Model, s.model)
@@ -214,9 +215,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			if cwd == "" {
 				cwd = latest.WorktreePath
 			}
-			if latest.NativeThreadIDForEngine(agentsvc.EngineCodex) != threadID {
-				_, _, _ = s.driver.svc.UpdateSessionAny(sid, false, func(st *agentsvc.Session) bool {
-					st.BindProviderThread(agentsvc.DriverCodex, s.providerInstanceID, s.serverID, threadID, time.Now().UnixMilli())
+			if latest.NativeThreadIDForEngine(agentproto.EngineCodex) != threadID {
+				_, _, _ = s.driver.svc.UpdateSessionAny(sid, false, func(st *agentproto.Session) bool {
+					st.BindProviderThread(agentproto.DriverCodex, s.providerInstanceID, s.serverID, threadID, time.Now().UnixMilli())
 					return true
 				})
 			}
@@ -580,7 +581,7 @@ func (s *Session) Close() error {
 
 // ProtocolPoliciesForRuntimeMode maps Kong's canonical RuntimeMode to Codex protocol sandbox and approval policies.
 func ProtocolPoliciesForRuntimeMode(mode string) (protocol.SandboxMode, protocol.SandboxPolicy, protocol.AskForApproval) {
-	sandboxStr, approvalStr := agentsvc.RuntimeModeToCodexPolicies(mode)
+	sandboxStr, approvalStr := agentproto.RuntimeModeToCodexPolicies(mode)
 	var approval protocol.AskForApproval
 	if approvalStr == "never" {
 		approval = protocol.AskForApproval(protocol.ApprovalPolicyNever)
@@ -610,7 +611,7 @@ func ResumeEffortConfigJSON(effort string) json.RawMessage {
 	return raw
 }
 
-func hasActiveSchedulerReusingDevInstr(sess agentsvc.Session) bool {
+func hasActiveSchedulerReusingDevInstr(sess agentproto.Session) bool {
 	if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
 		return true
 	}

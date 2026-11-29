@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -138,7 +139,7 @@ func unwrapShellArgv(argv []string) string {
 	if len(args) > 0 && filepath.Base(strings.TrimSpace(args[0])) == "env" {
 		args = args[1:]
 	}
-	if len(args) >= 3 && isRecognizedShell(args[0]) {
+	if len(args) >= 3 && agentproto.IsRecognizedShell(args[0]) {
 		flag := strings.TrimSpace(args[1])
 		switch {
 		case (flag == "-lc" || flag == "-c" || flag == "-ilc" || flag == "-ic") && len(args) == 3:
@@ -147,7 +148,7 @@ func unwrapShellArgv(argv []string) string {
 			return strings.TrimSpace(args[3])
 		}
 	}
-	return UnwrapShellCommand(strings.Join(argv, " "))
+	return agentproto.UnwrapShellCommand(strings.Join(argv, " "))
 }
 
 // IsNoRolloutError reports whether err indicates the Codex rollout file is not yet materialized.
@@ -163,7 +164,7 @@ func isNoRolloutError(err error) bool {
 	return strings.Contains(msg, "no rollout") || strings.Contains(msg, "not materialized yet")
 }
 
-func fullHydrateResultSize(res *HydrateResult) (int, bool) {
+func fullHydrateResultSize(res *agentproto.HydrateResult) (int, bool) {
 	if res == nil {
 		return 0, false
 	}
@@ -174,9 +175,9 @@ func fullHydrateResultSize(res *HydrateResult) (int, bool) {
 	return len(encoded), true
 }
 
-func cloneTurnForBudget(t HydrateTurn) HydrateTurn {
+func cloneTurnForBudget(t agentproto.HydrateTurn) agentproto.HydrateTurn {
 	cloned := t
-	cloned.Items = make([]TurnItem, len(t.Items))
+	cloned.Items = make([]agentproto.TurnItem, len(t.Items))
 	for i, it := range t.Items {
 		cloned.Items[i] = cloneTurnItem(it)
 	}
@@ -192,7 +193,7 @@ func isPrimaryTurnProseKind(kind string) bool {
 	}
 }
 
-func markExpandableItemDetails(items []TurnItem) {
+func markExpandableItemDetails(items []agentproto.TurnItem) {
 	for i := range items {
 		it := &items[i]
 		if it.HasDetail {
@@ -229,7 +230,7 @@ func markExpandableItemDetails(items []TurnItem) {
 // shrinkTurnTraceFields tightens collapsed tool/thought detail payloads while
 // leaving user prompts, assistant answers, commentary, plans, and compaction
 // dividers untouched.
-func shrinkTurnTraceFields(items []TurnItem, traceLimit, outputLimit, diffLimit, maxChanges int) {
+func shrinkTurnTraceFields(items []agentproto.TurnItem, traceLimit, outputLimit, diffLimit, maxChanges int) {
 	for i := range items {
 		it := &items[i]
 		for j := range it.Media {
@@ -311,7 +312,7 @@ func shrinkTurnTraceFields(items []TurnItem, traceLimit, outputLimit, diffLimit,
 	}
 }
 
-func shrinkTurnProseFields(items []TurnItem, textLimit int) {
+func shrinkTurnProseFields(items []agentproto.TurnItem, textLimit int) {
 	for i := range items {
 		it := &items[i]
 		if !isPrimaryTurnProseKind(it.Kind) {
@@ -324,12 +325,12 @@ func shrinkTurnProseFields(items []TurnItem, textLimit int) {
 	}
 }
 
-func shrinkTurnItemFields(items []TurnItem, textLimit, diffLimit, maxChanges int) {
+func shrinkTurnItemFields(items []agentproto.TurnItem, textLimit, diffLimit, maxChanges int) {
 	shrinkTurnTraceFields(items, textLimit, textLimit, diffLimit, maxChanges)
 	shrinkTurnProseFields(items, textLimit)
 }
 
-func trimHydrateResultToBudget(res *HydrateResult, budget int) {
+func trimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
 	if res == nil || budget <= 0 {
 		return
 	}
@@ -378,7 +379,7 @@ func trimHydrateResultToBudget(res *HydrateResult, budget int) {
 		res.Truncated = true
 		single := cloneTurnForBudget(res.Turns[0])
 		markExpandableItemDetails(single.Items)
-		res.Turns = []HydrateTurn{single}
+		res.Turns = []agentproto.HydrateTurn{single}
 
 		// Phase 1: shrink and strip collapsed tool/thought payloads first while
 		// keeping user prompts, assistant answers, commentary, plans, and
@@ -434,7 +435,7 @@ func trimHydrateResultToBudget(res *HydrateResult, budget int) {
 			}
 			mid = mid[drop:]
 			omitted += drop
-			rebuilt := make([]TurnItem, 0, prefixEnd+len(mid)+(len(items)-suffixStart))
+			rebuilt := make([]agentproto.TurnItem, 0, prefixEnd+len(mid)+(len(items)-suffixStart))
 			rebuilt = append(rebuilt, items[:prefixEnd]...)
 			rebuilt = append(rebuilt, mid...)
 			rebuilt = append(rebuilt, items[suffixStart:]...)
@@ -481,11 +482,11 @@ func trimHydrateResultToBudget(res *HydrateResult, budget int) {
 	}
 }
 
-func trimHydrateTurnsToBudget(sess Session, activeTurnID string, turns []HydrateTurn, budget int) ([]HydrateTurn, bool) {
+func trimHydrateTurnsToBudget(sess agentproto.Session, activeTurnID string, turns []agentproto.HydrateTurn, budget int) ([]agentproto.HydrateTurn, bool) {
 	if len(turns) == 0 || budget <= 0 {
 		return turns, false
 	}
-	res := HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:      sess,
 		Turns:        turns,
 		ActiveTurnID: activeTurnID,
@@ -512,12 +513,12 @@ func durationFromMsPtrs(startMs, endMs *int64) int64 {
 }
 
 // TrimHydrateResultToBudget caps res within byte budget (0 drops turn budget checks).
-func TrimHydrateResultToBudget(res *HydrateResult, budget int) {
+func TrimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
 	trimHydrateResultToBudget(res, budget)
 }
 
 // TrimHydrateTurnsToBudget trims turns within byte budget, returning the sliced turns and truncation flag.
-func TrimHydrateTurnsToBudget(sess Session, activeTurnID string, turns []HydrateTurn, budget int) ([]HydrateTurn, bool) {
+func TrimHydrateTurnsToBudget(sess agentproto.Session, activeTurnID string, turns []agentproto.HydrateTurn, budget int) ([]agentproto.HydrateTurn, bool) {
 	return trimHydrateTurnsToBudget(sess, activeTurnID, turns, budget)
 }
 

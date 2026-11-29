@@ -3,13 +3,13 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strings"
 )
 
-func (a *app) agentQueuedTurnLabel(tx locales.Messages, qt agentsvc.QueuedTurn) string {
+func (a *app) agentQueuedTurnLabel(tx locales.Messages, qt agentproto.QueuedTurn) string {
 	if refs := collectAgentPromptReferences(qt.Prompt); len(refs) > 0 {
 		return a.agentPromptReferenceLabel(tx, refs[0])
 	}
@@ -135,7 +135,7 @@ type agentQueueDeckBodyArgs struct {
 	blk           *UIBlock
 	st            *agentQueueDeckUIState
 	projectRoot   string
-	items         []agentsvc.QueuedTurn
+	items         []agentproto.QueuedTurn
 	running       bool
 	disableMotion bool
 	closing       bool
@@ -325,7 +325,7 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 	})
 }
 
-func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDeckBodyArgs, item agentsvc.QueuedTurn, rowIdx int) {
+func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDeckBodyArgs, item agentproto.QueuedTurn, rowIdx int) {
 	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
 	blk, items := args.blk, args.items
 	running, disableMotion, closing := args.running, args.disableMotion, args.closing
@@ -503,7 +503,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 }
 
 func (a *app) renderDesktopQueuedTurnRow(
-	c *ui.Context, args agentQueueDeckBodyArgs, item agentsvc.QueuedTurn, rowIdx, confirmed int,
+	c *ui.Context, args agentQueueDeckBodyArgs, item agentproto.QueuedTurn, rowIdx, confirmed int,
 ) (movedID, targetID string, moveBefore bool) {
 	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
 	blk, projectRoot, items := args.blk, args.projectRoot, args.items
@@ -521,7 +521,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 			drag, _ = ui.DragOver[agentQueueDrag](row)
 		}
 		if drag.blockID == blk.ID && drag.sessionID == sessionID && drag.queueID != item.ID {
-			from := slices.IndexFunc(items, func(qt agentsvc.QueuedTurn) bool { return qt.ID == drag.queueID })
+			from := slices.IndexFunc(items, func(qt agentproto.QueuedTurn) bool { return qt.ID == drag.queueID })
 			if from >= 0 {
 				before := from > rowIdx
 				if dropped {
@@ -611,7 +611,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 					Media: item.Media, Skills: item.Skills, Mentions: item.Mentions,
 				}
 				if qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt); qOv != nil {
-					qItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: qOv}
+					qItem.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: qOv}
 				}
 				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
 					tones: tones, p: p, tx: tx,
@@ -625,7 +625,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 	return movedID, targetID, moveBefore
 }
 
-func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDeckBodyArgs, item agentsvc.QueuedTurn, rowIdx int) {
+func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDeckBodyArgs, item agentproto.QueuedTurn, rowIdx int) {
 	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
 	blk := args.blk
 	running, disableMotion, closing := args.running, args.disableMotion, args.closing

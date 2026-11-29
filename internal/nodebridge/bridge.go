@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kong/internal/devicesvc"
 	"kong/internal/extbridge"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -46,7 +46,7 @@ type DeviceViewerEvent struct {
 	Width          int                      `json:"width,omitempty"`
 	Height         int                      `json:"height,omitempty"`
 	Orientation    string                   `json:"orientation,omitempty"`
-	ForegroundApp  *devicesvc.ForegroundApp `json:"foregroundApp,omitempty"`
+	ForegroundApp  *kongproto.ForegroundApp `json:"foregroundApp,omitempty"`
 	EventLogReset  bool                     `json:"eventLogReset,omitempty"`
 	EventLogItems  []DeviceEventLogEntry    `json:"eventLogItems,omitempty"`
 }
@@ -57,7 +57,7 @@ type DeviceViewerParams struct {
 	ViewID    string
 	HostID    string
 	DeviceID  string
-	Platform  devicesvc.Platform
+	Platform  kongproto.Platform
 	Name      string
 	Dark      bool
 	AccentHex string
@@ -82,7 +82,7 @@ type loopbackPortProxy struct {
 
 type deviceLoopbackProxy struct {
 	nodeID    string
-	ticket    atomic.Pointer[devicesvc.HubTicketOutput]
+	ticket    atomic.Pointer[kongproto.HubTicketOutput]
 	renewMu   sync.Mutex
 	transport kongrpc.ClientTransportCache
 	ln        net.Listener
@@ -394,7 +394,7 @@ func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProv
 }
 
 func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongrpc.Client) (string, error) {
-	fresh := func(t *devicesvc.HubTicketOutput) bool {
+	fresh := func(t *kongproto.HubTicketOutput) bool {
 		return t != nil && t.Ticket != "" && (t.ExpiresAtMs == 0 || time.Now().Add(15*time.Second).UnixMilli() < t.ExpiresAtMs)
 	}
 	if cur := inst.ticket.Load(); fresh(cur) {
@@ -407,7 +407,7 @@ func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongrpc.
 	}
 	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var out devicesvc.HubTicketOutput
+	var out kongproto.HubTicketOutput
 	targetNode := inst.nodeID
 	if isLocalToGateway(cli, targetNode) {
 		targetNode = ""
@@ -458,7 +458,7 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 			w.WriteHeader(http.StatusNoContent)
 			return
 
-		case strings.HasPrefix(cleanPath, devicesvc.HubRoutePrefix+"/"):
+		case strings.HasPrefix(cleanPath, kongproto.HubRoutePrefix+"/"):
 			cli := gateway()
 			if cli == nil {
 				http.Error(w, "gateway server is disconnected", http.StatusBadGateway)

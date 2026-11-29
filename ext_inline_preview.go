@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -61,7 +61,7 @@ func inlineArtideckTitleCacheKey(serverID, projectRoot, kind, id string) string 
 	return normalizeServerID(serverID) + "\x00" + strings.TrimSpace(projectRoot) + "\x00" + strings.ToLower(strings.TrimSpace(kind)) + "\x00" + id
 }
 
-func isPlaceholderArtifactTitle(card agentsvc.ArtifactCardMeta) bool {
+func isPlaceholderArtifactTitle(card agentproto.ArtifactCardMeta) bool {
 	title := strings.TrimSpace(card.Title)
 	if title == "" {
 		return true
@@ -109,13 +109,13 @@ func (a *app) resolvedInlineArtideckTitle(preview *extensionArtifactPreview) str
 	return firstNonEmptyString(card.Title, card.Slug)
 }
 
-func isInlineArtideckArtifact(card *agentsvc.ArtifactCardMeta) bool {
+func isInlineArtideckArtifact(card *agentproto.ArtifactCardMeta) bool {
 	if card == nil || strings.TrimSpace(card.Slug) == "" {
 		return false
 	}
 	pluginID := strings.TrimSpace(card.PluginID)
 	kind := strings.ToLower(strings.TrimSpace(card.Kind))
-	return (pluginID == "" || agentsvc.IsArtideckPluginID(pluginID)) && (kind == "document" || kind == "artboard")
+	return (pluginID == "" || agentproto.IsArtideckPluginID(pluginID)) && (kind == "document" || kind == "artboard")
 }
 
 func (a *app) inlineArtideckArtifactKey(p *extensionArtifactPreview) inlineArtideckKey {
@@ -135,7 +135,7 @@ func (a *app) inlineArtideckArtifactKey(p *extensionArtifactPreview) inlineArtid
 	return key
 }
 
-func artideckReviewRevision(card agentsvc.ArtifactCardMeta) inlineArtideckRevision {
+func artideckReviewRevision(card agentproto.ArtifactCardMeta) inlineArtideckRevision {
 	revision := inlineArtideckRevision{round: card.Round, submitted: card.Status == "submitted"}
 	if card.Feedback != nil {
 		revision.receiptID = card.Feedback.EventID
@@ -199,7 +199,7 @@ func (a *app) selectInlineArtideckArtifact(preview *extensionArtifactPreview, ex
 
 // openInlineArtideckArtifact selects an existing transcript card. The transcript
 // creates a page only when it actually renders the expanded card.
-func (a *app) openInlineArtideckArtifact(blockID, serverID string, card agentsvc.ArtifactCardMeta) bool {
+func (a *app) openInlineArtideckArtifact(blockID, serverID string, card agentproto.ArtifactCardMeta) bool {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil || !isInlineArtideckArtifact(&card) {
 		return false

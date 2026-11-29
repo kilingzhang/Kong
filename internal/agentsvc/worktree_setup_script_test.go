@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sync"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestSetupScriptSentinelCaptureAndTail(t *testing.T) {
 		WorktreePath: "/tmp/wt/proj/branch",
 		Branch:       "feat/demo",
 		BaseRef:      "main",
-		Script: ProjectScript{
+		Script: agentproto.ProjectScript{
 			ID:                  "scr-1",
 			Name:                "Setup Worktree",
 			Command:             "npm install",

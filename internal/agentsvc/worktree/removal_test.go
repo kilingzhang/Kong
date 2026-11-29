@@ -4,6 +4,7 @@ package worktree
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,7 +108,7 @@ func TestAcquireWithProgressLockSubmodulesAndBaseConfig(t *testing.T) {
 		ProjectID:         "proj-1",
 		ProjectRoot:       repo,
 		SessionID:         "sess-1",
-		Origin:            agentsvc.WorktreeOriginSession,
+		Origin:            agentproto.WorktreeOriginSession,
 		Branch:            "feat/progress-test",
 		BaseRef:           "main",
 		UseBranchHashPath: true,
@@ -147,7 +148,7 @@ func TestAcquireWithProgressLockSubmodulesAndBaseConfig(t *testing.T) {
 		ProjectID:         "proj-1",
 		ProjectRoot:       repo,
 		SessionID:         "sess-2",
-		Origin:            agentsvc.WorktreeOriginSession,
+		Origin:            agentproto.WorktreeOriginSession,
 		Branch:            "feat/second-wt",
 		BaseRef:           "main",
 		UseBranchHashPath: true,
@@ -155,7 +156,7 @@ func TestAcquireWithProgressLockSubmodulesAndBaseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second AcquireWithProgress: %v", err)
 	}
-	if lease2.Origin != agentsvc.WorktreeOriginSession {
+	if lease2.Origin != agentproto.WorktreeOriginSession {
 		t.Fatalf("lease2.Origin=%q, want session", lease2.Origin)
 	}
 

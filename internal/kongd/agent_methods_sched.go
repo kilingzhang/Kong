@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/goal"
@@ -30,7 +31,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 		}
 		wasActive := false
 		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
-			wasActive = agentsvc.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
+			wasActive = agentproto.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
 		}
 		res, err := s.sched.Goal.PauseGoal(ctx, in.SessionID, in.Reason)
 		if err != nil {
@@ -73,7 +74,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 			if s.agent.HasActiveTurn(in.SessionID) {
 				_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
 			}
-			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
+			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentproto.TurnOptions{
 				IsSchedulerTurn: true,
 				TitleSeed:       res.Goal.Objective,
 			})
@@ -103,7 +104,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 		}
 		wasActive := false
 		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
-			wasActive = agentsvc.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
+			wasActive = agentproto.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
 		}
 		res, err := s.sched.Goal.ClearGoal(ctx, in.SessionID)
 		if err != nil {
@@ -209,12 +210,12 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
-			SessionID string                     `json:"session_id"`
-			SwarmID   string                     `json:"swarm_id"`
-			Goal      string                     `json:"goal"`
-			Mode      string                     `json:"mode"`
-			Tasks     []agentsvc.SwarmTask       `json:"tasks"`
-			Threads   []agentsvc.SwarmThreadMeta `json:"threads"`
+			SessionID string                       `json:"session_id"`
+			SwarmID   string                       `json:"swarm_id"`
+			Goal      string                       `json:"goal"`
+			Mode      string                       `json:"mode"`
+			Tasks     []agentproto.SwarmTask       `json:"tasks"`
+			Threads   []agentproto.SwarmThreadMeta `json:"threads"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
@@ -384,14 +385,14 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 	}
 }
 
-func (s *Server) findActiveSession(sessionID string) (agentsvc.Session, bool) {
+func (s *Server) findActiveSession(sessionID string) (agentproto.Session, bool) {
 	snap := s.agent.Index()
 	for _, sess := range snap.Sessions {
 		if sess.ID == sessionID {
 			return sess, true
 		}
 	}
-	return agentsvc.Session{}, false
+	return agentproto.Session{}, false
 }
 
 func (s *Server) attachAgentSession(cc *controlConn, sessionID string) {
@@ -418,7 +419,7 @@ func (s *Server) attachAgentSessionLocked(cc *controlConn, sessionID string) {
 	sessions[sessionID] = struct{}{}
 }
 
-func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, afterSeq uint64, batchReplay bool) ([]agentsvc.SessionEvent, uint64, bool) {
+func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, afterSeq uint64, batchReplay bool) ([]agentproto.SessionEvent, uint64, bool) {
 	if s.agent == nil || sessionID == "" {
 		return nil, 0, false
 	}
@@ -537,7 +538,7 @@ func (s *Server) dropSessionSubscribers(sessionID string) {
 	delete(s.agentSubState.agentSubs, sessionID)
 }
 
-func (s *Server) pruneArchivedSessionSubs(snap agentsvc.IndexSnapshot) {
+func (s *Server) pruneArchivedSessionSubs(snap agentproto.IndexSnapshot) {
 	active := make(map[string]struct{}, len(snap.Sessions))
 	for _, sess := range snap.Sessions {
 		active[sess.ID] = struct{}{}
@@ -560,7 +561,7 @@ func (s *Server) pruneArchivedSessionSubs(snap agentsvc.IndexSnapshot) {
 	}
 }
 
-func (s *Server) emitAgentSessionEvent(ev agentsvc.SessionEvent) {
+func (s *Server) emitAgentSessionEvent(ev agentproto.SessionEvent) {
 	if ev.SessionID == "" {
 		return
 	}
@@ -588,8 +589,8 @@ func mapAgentError(err error) *kongproto.APIError {
 	switch {
 	case errors.Is(err, agentsvc.ErrProjectNotFound),
 		errors.Is(err, agentsvc.ErrSessionNotFound),
-		errors.Is(err, agentsvc.ErrRequestNotFound),
-		errors.Is(err, agentsvc.ErrItemNotFound),
+		errors.Is(err, agentproto.ErrRequestNotFound),
+		errors.Is(err, agentproto.ErrItemNotFound),
 		errors.Is(err, agentsvc.ErrProfileNotFound),
 		errors.Is(err, agentsvc.ErrScheduledTaskNotFound),
 		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound),

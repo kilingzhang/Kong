@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ func TestComputeHandoffBudgetMatchesT3Code(t *testing.T) {
 		ModelContextWindow: 40_000,
 		UsedTokens:         5_000,
 		UserText:           strings.Repeat("a", 1_000),
-		Media: []MediaInput{
+		Media: []agentproto.MediaInput{
 			{Kind: "localImage", Path: "/tmp/shot.png"},
 		},
 		Attachments: []string{"/tmp/shot.png", "/tmp/report.pdf"}, // shot.png deduplicated
@@ -57,7 +58,7 @@ func TestComputeHandoffBudgetMatchesT3Code(t *testing.T) {
 
 func TestSelectHistoryPriorityOrderAndStrictBudget(t *testing.T) {
 	// Build a synthetic 107-turn, >260 KB conversation (matching the real-world a719e727 incident).
-	var turns []HydrateTurn
+	var turns []agentproto.HydrateTurn
 	exitZero := int32(0)
 	for i := 1; i <= 107; i++ {
 		userText := fmt.Sprintf("Turn %d user request: inspect subsystem %d", i, i)
@@ -71,14 +72,14 @@ func TestSelectHistoryPriorityOrderAndStrictBudget(t *testing.T) {
 		if i == 107 {
 			assistText = "LATEST_ASSISTANT_TURN: 全设备已构建、正式签名并更新完成"
 		}
-		items := []TurnItem{
+		items := []agentproto.TurnItem{
 			{ID: fmt.Sprintf("u-%03d", i), Kind: "user", Text: userText, Status: "completed"},
 			{ID: fmt.Sprintf("t-%03d", i), Kind: "thought", ThoughtText: "internal reasoning should not be replayed", Status: "completed"},
 			{ID: fmt.Sprintf("c-%03d-1", i), Kind: "command", Command: fmt.Sprintf("git grep -n pattern_%d internal/ %s", i, strings.Repeat("x", 180)), Output: strings.Repeat("match\n", 80), ExitCode: &exitZero, Status: "completed"},
 			{ID: fmt.Sprintf("c-%03d-2", i), Kind: "command", Command: fmt.Sprintf("read internal/kongd/file_%d.go", i), Output: strings.Repeat("code\n", 80), ExitCode: &exitZero, Status: "completed"},
 			{ID: fmt.Sprintf("a-%03d", i), Kind: "assistant", Text: assistText, Status: "completed"},
 		}
-		turns = append(turns, HydrateTurn{
+		turns = append(turns, agentproto.HydrateTurn{
 			TurnID: fmt.Sprintf("turn-%03d", i),
 			Status: "completed",
 			Items:  items,
@@ -199,8 +200,8 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		}
 
 		svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-		if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-			Method: AntigravityAuthGeminiAPIKey,
+		if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+			Method: agentproto.AntigravityAuthGeminiAPIKey,
 			APIKey: "AIzaSyTestForkKey",
 		}); err != nil {
 			t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -210,10 +211,10 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Long Agy Session",
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -221,7 +222,7 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 
 		// Seed 107 turns (>250 KB) matching the real-world a719e727 incident.
 		exitZero := int32(0)
-		var bigTurns []HydrateTurn
+		var bigTurns []agentproto.HydrateTurn
 		for i := 1; i <= 107; i++ {
 			uText := fmt.Sprintf("Turn %d prompt", i)
 			if i == 1 {
@@ -234,10 +235,10 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 			if i == 107 {
 				aText = "AGY_LATEST_ASSISTANT: 全设备已构建并更新完成"
 			}
-			bigTurns = append(bigTurns, HydrateTurn{
+			bigTurns = append(bigTurns, agentproto.HydrateTurn{
 				TurnID: fmt.Sprintf("turn-%03d", i),
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: fmt.Sprintf("u-%03d", i), Kind: "user", Text: uText, Status: "completed"},
 					{ID: fmt.Sprintf("c-%03d", i), Kind: "command", Command: fmt.Sprintf("git grep -n sym_%d internal/ %s", i, strings.Repeat("z", 180)), Output: strings.Repeat("hit\n", 80), ExitCode: &exitZero, Status: "completed"},
 					{ID: fmt.Sprintf("a-%03d", i), Kind: "assistant", Text: aText, Status: "completed"},
@@ -249,15 +250,15 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 			ThreadID:  "agy-src-thread-1",
 			Turns:     bigTurns,
 		})
-		_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-src-thread-1", time.Now().UnixMilli())
+		_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+			st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-src-thread-1", time.Now().UnixMilli())
 		})
 		if err != nil {
 			t.Fatalf("UpdateSession: %v", err)
 		}
 
 		// Fork without sessionCapabilities.fork.
-		forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{
+		forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID: sess.ID,
 			Title:     "Forked Agy Long",
 		})
@@ -304,7 +305,7 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		for i := 0; i < 1600; i++ {
 			fmt.Fprintf(&legacy, "- Command: read internal/kongd/file_%04d.go %s\n", i, strings.Repeat("x", 120))
 		}
-		_, _, err = svc.store.UpdateSession(forked.ID, func(st *Session) {
+		_, _, err = svc.store.UpdateSession(forked.ID, func(st *agentproto.Session) {
 			sc := st.EnsureSideChatState()
 			sc.ContextDigest = legacy.String()
 			sc.ContextDelivered = false
@@ -314,8 +315,8 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		}
 
 		const userQuestion = "深度调研下 https://www.v2ex.com/t/1258592 这个方案"
-		if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, userQuestion, TurnOptions{
-			Engine: EngineAntigravity,
+		if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, userQuestion, agentproto.TurnOptions{
+			Engine: agentproto.EngineAntigravity,
 		}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
@@ -357,8 +358,8 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		}
 
 		svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-		if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-			Method: AntigravityAuthGeminiAPIKey,
+		if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+			Method: agentproto.AntigravityAuthGeminiAPIKey,
 			APIKey: "AIzaSyTestForkKey2",
 		}); err != nil {
 			t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -368,10 +369,10 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Native Fork Agy",
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -379,25 +380,25 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 			SessionID: sess.ID,
 			ThreadID:  "agy-thread-native-1",
-			Turns: []HydrateTurn{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "turn-1",
 					Status: "completed",
-					Items: []TurnItem{
+					Items: []agentproto.TurnItem{
 						{ID: "u-1", Kind: "user", Text: "hello", Status: "completed"},
 						{ID: "a-1", Kind: "assistant", Text: "world", Status: "completed"},
 					},
 				},
 			},
 		})
-		_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-thread-native-1", time.Now().UnixMilli())
+		_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+			st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thread-native-1", time.Now().UnixMilli())
 		})
 		if err != nil {
 			t.Fatalf("UpdateSession: %v", err)
 		}
 
-		forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{
+		forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID: sess.ID,
 			Title:     "Native Forked Agy",
 		})
@@ -425,11 +426,11 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	if len(bigReply) <= DefaultHandoffTokenCap {
 		t.Fatalf("expected bigReply > %d, got %d", DefaultHandoffTokenCap, len(bigReply))
 	}
-	handoff := BuildPortableHistoryHandoff("full_thread_summary", "sess-big-anchor", []HydrateTurn{
+	handoff := BuildPortableHistoryHandoff("full_thread_summary", "sess-big-anchor", []agentproto.HydrateTurn{
 		{
 			TurnID: "turn-1",
 			Status: "completed",
-			Items: []TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u-1", Kind: "user", Text: "Analyze full architecture", Status: "completed"},
 				{ID: "a-1", Kind: "assistant", Text: bigReply, Status: "completed"},
 			},
@@ -446,15 +447,15 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 
 	// 2. StripConversationContext and HistoricalMessagesFromTurns strip portable handoff banners
 	//    even when sc.ContextDigest has been overwritten by a later rewind or thread rotation (no recursive nesting).
-	wrapped := handoff + conversationContextSeparator + "Follow-up question after rotation"
-	if stripped := StripConversationContext(wrapped, Session{}); stripped != "Follow-up question after rotation" {
+	wrapped := handoff + agentproto.ConversationContextSeparator + "Follow-up question after rotation"
+	if stripped := agentproto.StripConversationContext(wrapped, agentproto.Session{}); stripped != "Follow-up question after rotation" {
 		t.Fatalf("StripConversationContext = %q, want %q", stripped, "Follow-up question after rotation")
 	}
-	msgs := HistoricalMessagesFromTurns("sess-2nd-gen", []HydrateTurn{
+	msgs := HistoricalMessagesFromTurns("sess-2nd-gen", []agentproto.HydrateTurn{
 		{
 			TurnID: "turn-2",
 			Status: "completed",
-			Items:  []TurnItem{{ID: "u-2", Kind: "user", Text: wrapped, Status: "completed"}},
+			Items:  []agentproto.TurnItem{{ID: "u-2", Kind: "user", Text: wrapped, Status: "completed"}},
 		},
 	})
 	if len(msgs) != 1 || msgs[0].Text != "Follow-up question after rotation" {
@@ -500,8 +501,8 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	}
 
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyTestDeepAuditKey",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -510,10 +511,10 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Busy Source Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -521,26 +522,26 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-busy-src-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "BUSY_SRC_GOAL", Status: "completed"},
 					{ID: "a-1", Kind: "assistant", Text: "BUSY_SRC_REPLY", Status: "completed"},
 				},
 			},
 		},
 	})
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-busy-src-1", time.Now().UnixMilli())
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-busy-src-1", time.Now().UnixMilli())
 		st.Status = "running" // source is actively running!
 	})
 	if err != nil {
 		t.Fatalf("mark running: %v", err)
 	}
 
-	forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{
+	forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 		SessionID: sess.ID,
 		Title:     "Fork While Source Busy",
 	})
@@ -555,7 +556,7 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	}
 
 	// First attempt fails before model output -> ContextDelivered must roll back to false.
-	if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, "First attempt fails", TurnOptions{Engine: EngineAntigravity}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, "First attempt fails", agentproto.TurnOptions{Engine: agentproto.EngineAntigravity}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -571,7 +572,7 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	}
 
 	// Retry succeeds -> must still carry the portable handoff context and mark ContextDelivered=true.
-	if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, "Second attempt succeeds", TurnOptions{Engine: EngineAntigravity}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, "Second attempt succeeds", agentproto.TurnOptions{Engine: agentproto.EngineAntigravity}); err != nil {
 		t.Fatalf("StartTurn 2: %v", err)
 	}
 	deadline = time.Now().Add(5 * time.Second)

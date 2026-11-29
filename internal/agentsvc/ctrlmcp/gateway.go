@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"slices"
@@ -33,7 +34,7 @@ type Options struct {
 	MonotonicNowMs func() int64
 	// SessionLookup resolves the latest live Session snapshot by session ID (e.g. Service.FindSession).
 	// When nil or not found, Gateway falls back to the snapshot captured at AttachSession/UpdateSession.
-	SessionLookup func(sessionID string) (*agentsvc.Session, bool)
+	SessionLookup func(sessionID string) (*agentproto.Session, bool)
 	// SwarmAuth resolves live Swarm membership and ownership state for lock-held TargetCheck validation.
 	SwarmAuth SwarmAuthLookup
 	// WithAuthLock optionally wraps lock-held authorization revalidation with a caller-supplied lock
@@ -42,9 +43,9 @@ type Options struct {
 	// OnToolsChanged is invoked whenever NotifyToolsChanged fires for a session.
 	OnToolsChanged func(sessionID string)
 	// WorktreeEligible reports whether a session should expose kong_worktree_status / kong_worktree_handoff.
-	WorktreeEligible func(sess *agentsvc.Session) bool
+	WorktreeEligible func(sess *agentproto.Session) bool
 	// DeviceEligible reports whether a session should expose device_list / device_open / device_screenshot / device_close.
-	DeviceEligible func(sess *agentsvc.Session) bool
+	DeviceEligible func(sess *agentproto.Session) bool
 	// DisableHTTP skips binding the loopback HTTP /mcp server (useful for in-process-only tests).
 	DisableHTTP bool
 	// LazyHTTP defers binding the loopback HTTP /mcp listener until the first non-default AttachSession call,
@@ -79,17 +80,17 @@ func (s *notificationSub) close() {
 // (VisibleTools / CallTool) for Codex RegisterDynamicTool.
 type Gateway struct {
 	tokens           *TokenRegistry
-	sessionLookup    func(sessionID string) (*agentsvc.Session, bool)
+	sessionLookup    func(sessionID string) (*agentproto.Session, bool)
 	swarmAuth        SwarmAuthLookup
 	withAuthLock     func(sessionID string, fn func() error) error
 	onToolsChanged   func(sessionID string)
-	worktreeEligible func(sess *agentsvc.Session) bool
-	deviceEligible   func(sess *agentsvc.Session) bool
+	worktreeEligible func(sess *agentproto.Session) bool
+	deviceEligible   func(sess *agentproto.Session) bool
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
 	toolOrder   []string
-	sessions    map[string]*agentsvc.Session
+	sessions    map[string]*agentproto.Session
 	gates       map[string]*toolGateState
 	subscribers map[string]map[*notificationSub]struct{}
 	closed      bool
@@ -119,7 +120,7 @@ func NewGateway(opts Options) (*Gateway, error) {
 		worktreeEligible: opts.WorktreeEligible,
 		deviceEligible:   opts.DeviceEligible,
 		tools:            make(map[string]*registeredTool),
-		sessions:         make(map[string]*agentsvc.Session),
+		sessions:         make(map[string]*agentproto.Session),
 		gates:            make(map[string]*toolGateState),
 		subscribers:      make(map[string]map[*notificationSub]struct{}),
 		listenAddr:       listenAddr,
@@ -133,7 +134,7 @@ func NewGateway(opts Options) (*Gateway, error) {
 			decl.ExposeToModel = eligibleFn
 		}
 		if isDeviceToolName(decl.Name) {
-			decl.ExposeToModel = func(sess *agentsvc.Session) bool {
+			decl.ExposeToModel = func(sess *agentproto.Session) bool {
 				return g.isDeviceEligible(sess)
 			}
 		}
@@ -190,7 +191,7 @@ func (g *Gateway) TokenRegistry() *TokenRegistry {
 }
 
 // SetSessionLookup updates the live session lookup callback used during tools/list and lock-held tools/call.
-func (g *Gateway) SetSessionLookup(fn func(sessionID string) (*agentsvc.Session, bool)) {
+func (g *Gateway) SetSessionLookup(fn func(sessionID string) (*agentproto.Session, bool)) {
 	g.mu.Lock()
 	g.sessionLookup = fn
 	g.mu.Unlock()
@@ -277,7 +278,7 @@ func (g *Gateway) SetToolHandler(name string, handler ToolHandler) error {
 // For default single-model sessions (all three SessionSchedulers pointers nil), AttachSession
 // returns ("", "", nil) with zero token minted so no MCP server is attached.
 // SetDeviceEligible updates the dynamic predicate controlling whether device_* tools are exposed.
-func (g *Gateway) SetDeviceEligible(fn func(sess *agentsvc.Session) bool) {
+func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 	g.mu.Lock()
 	g.deviceEligible = fn
 	sids := make([]string, 0, len(g.sessions))
@@ -299,7 +300,7 @@ func isDeviceToolName(name string) bool {
 	}
 }
 
-func (g *Gateway) isDeviceEligible(sess *agentsvc.Session) bool {
+func (g *Gateway) isDeviceEligible(sess *agentproto.Session) bool {
 	if g == nil || sess == nil || sess.IsHiddenChild() {
 		return false
 	}
@@ -312,18 +313,18 @@ func (g *Gateway) isDeviceEligible(sess *agentsvc.Session) bool {
 	return fn(sess)
 }
 
-func (g *Gateway) isWorktreeEligible(sess *agentsvc.Session) bool {
+func (g *Gateway) isWorktreeEligible(sess *agentproto.Session) bool {
 	if g == nil || sess == nil || g.worktreeEligible == nil {
 		return false
 	}
 	return g.worktreeEligible(sess)
 }
 
-func (g *Gateway) hasAnyToolsForSession(sess *agentsvc.Session) bool {
+func (g *Gateway) hasAnyToolsForSession(sess *agentproto.Session) bool {
 	return hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess) || g.isDeviceEligible(sess)
 }
 
-func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+func (g *Gateway) AttachSession(sess *agentproto.Session) (string, string, error) {
 	if sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return "", "", errors.New("valid session with non-empty ID is required")
 	}
@@ -357,7 +358,7 @@ func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) 
 
 // UpdateSessionSnapshot updates the cached session state snapshot stored in the gateway
 // and emits notifications/tools/list_changed for sess.ID.
-func (g *Gateway) UpdateSessionSnapshot(sess *agentsvc.Session) {
+func (g *Gateway) UpdateSessionSnapshot(sess *agentproto.Session) {
 	if sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return
 	}
@@ -379,7 +380,7 @@ func (g *Gateway) TouchSession(sessionID string) {
 
 // TouchToken verifies rawToken is still active for sessionID, refreshes its dual-clock liveness,
 // and updates the cached session snapshot without revoking the token or forcing MCP reconnects.
-func (g *Gateway) TouchToken(sessionID, rawToken string, sess *agentsvc.Session) bool {
+func (g *Gateway) TouchToken(sessionID, rawToken string, sess *agentproto.Session) bool {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" || strings.TrimSpace(rawToken) == "" {
 		return false
@@ -422,7 +423,7 @@ func (g *Gateway) RevokeSession(sessionID string) {
 // VisibleTools evaluates the live dynamic tool list for sess, applying ExposeToModel rules,
 // role-narrowed schemas, and any active GateToolsUntil soft gate.
 // Returns nil/empty for default single-model sessions (all three SessionSchedulers pointers nil).
-func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
+func (g *Gateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
 	if sess == nil || !g.hasAnyToolsForSession(sess) {
 		return nil
 	}
@@ -439,7 +440,7 @@ func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor
 	gate := g.gates[sid]
 	g.mu.RUnlock()
 
-	out := make([]agentsvc.ToolDescriptor, 0, len(decls))
+	out := make([]agentproto.ToolDescriptor, 0, len(decls))
 	for _, decl := range decls {
 		if decl.ExposeToModel != nil && !decl.ExposeToModel(sess) {
 			continue
@@ -455,7 +456,7 @@ func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
-		out = append(out, agentsvc.ToolDescriptor{
+		out = append(out, agentproto.ToolDescriptor{
 			Name:        decl.Name,
 			Description: desc,
 			InputSchema: slices.Clone(schema),
@@ -639,7 +640,7 @@ func (g *Gateway) executeToolCall(
 		lookup := g.sessionLookup
 		g.mu.RUnlock()
 
-		var externalSess *agentsvc.Session
+		var externalSess *agentproto.Session
 		if lookup != nil {
 			if s, ok := lookup(sid); ok && s != nil {
 				externalSess = cloneSession(s)
@@ -755,7 +756,7 @@ func (g *Gateway) executeToolCall(
 	return handler(ctx, caller, args)
 }
 
-func (g *Gateway) resolveLiveSession(sessionID string) (*agentsvc.Session, bool) {
+func (g *Gateway) resolveLiveSession(sessionID string) (*agentproto.Session, bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return nil, false
@@ -771,7 +772,7 @@ func (g *Gateway) resolveLiveSession(sessionID string) (*agentsvc.Session, bool)
 	}
 	g.mu.RLock()
 	cached := g.sessions[sid]
-	var cloned *agentsvc.Session
+	var cloned *agentproto.Session
 	if cached != nil {
 		cloned = cloneSession(cached)
 	}
@@ -788,7 +789,7 @@ func (g *Gateway) Close() error {
 	}
 	g.closed = true
 	g.tokens.RevokeAll()
-	g.sessions = make(map[string]*agentsvc.Session)
+	g.sessions = make(map[string]*agentproto.Session)
 	g.gates = make(map[string]*toolGateState)
 	allSubs := g.subscribers
 	g.subscribers = make(map[string]map[*notificationSub]struct{})
@@ -814,7 +815,7 @@ func (g *Gateway) Close() error {
 	return shutdownErr
 }
 
-func cloneSession(s *agentsvc.Session) *agentsvc.Session {
+func cloneSession(s *agentproto.Session) *agentproto.Session {
 	if s == nil {
 		return nil
 	}

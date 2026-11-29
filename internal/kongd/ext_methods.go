@@ -6,9 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -55,7 +55,7 @@ func (s *Server) registerExtensionCatalogMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
 		}
 		var in kongrpc.PluginCheckUpdateInput
-		if err := json.Unmarshal(payload, &in); err != nil || agentsvc.CanonicalArtideckPluginID(in.ID) != "artideck" {
+		if err := json.Unmarshal(payload, &in); err != nil || agentproto.CanonicalArtideckPluginID(in.ID) != "artideck" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id must be artideck")
 		}
 		status, err := s.extMgr.Status(ctx, "artideck")
@@ -217,7 +217,7 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "plugin_id is required")
 		}
-		in.PluginID = agentsvc.CanonicalArtideckPluginID(in.PluginID)
+		in.PluginID = agentproto.CanonicalArtideckPluginID(in.PluginID)
 		if in.SidebarActionID != "" {
 			out, apiErr := s.extMgr.issueSidebarViewTicket(ctx, in, p)
 			if apiErr != nil {
@@ -252,12 +252,12 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
-		pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
+		pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
 		if pid == "" {
-			pid = agentsvc.CanonicalArtideckPluginID(in.Event.PluginID)
+			pid = agentproto.CanonicalArtideckPluginID(in.Event.PluginID)
 		}
 		if pid == "" {
-			pid = agentsvc.ArtideckPluginID
+			pid = agentproto.ArtideckPluginID
 		}
 		in.Event.PluginID = pid
 		if s.extMgr == nil {
@@ -276,12 +276,12 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if !sameUserManagement(p) && p.Transport != "internal" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "plugin.notify_artifact requires a local Unix peer.")
 		}
-		var in agentsvc.NotifyArtifactInput
+		var in agentproto.NotifyArtifactInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.extMgr == nil || s.agent == nil {
-			return agentsvc.NotifyArtifactOutput{}, nil
+			return agentproto.NotifyArtifactOutput{}, nil
 		}
 		out, err := s.extMgr.NotifyArtifact(ctx, s.agent, in)
 		if err != nil {
@@ -307,12 +307,12 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if !ok {
 			return map[string]any{"captured": false}, nil
 		}
-		notifyIn := agentsvc.NotifyArtifactInput{
+		notifyIn := agentproto.NotifyArtifactInput{
 			PluginID:         "artideck",
 			SessionID:        strings.TrimSpace(in.SessionID),
 			ProviderThreadID: strings.TrimSpace(in.ProviderThreadID),
 			ProjectRoot:      strings.TrimSpace(in.ProjectRoot),
-			Artifact: agentsvc.ArtifactCardMeta{
+			Artifact: agentproto.ArtifactCardMeta{
 				PluginID:   "artideck",
 				PluginName: "Artideck",
 				Kind:       kind,
@@ -359,10 +359,10 @@ func (s *Server) registerExtensionOverlayMethods() {
 		if err := s.overlays.Put(pid, sid, in.ItemID, in.ContentHash, in.Overlay); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
-		s.emitAgentSessionEvent(agentsvc.SessionEvent{
+		s.emitAgentSessionEvent(agentproto.SessionEvent{
 			SessionID: sid,
 			ItemID:    strings.TrimSpace(in.ItemID),
-			Type:      agentsvc.SessionEventExtensionOverlay,
+			Type:      agentproto.SessionEventExtensionOverlay,
 			Overlay:   in.Overlay.Clone(),
 		})
 		return kongrpc.PluginOverlayPutOutput{

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -98,7 +99,7 @@ func classifyCliproxyTransportError(err error) error {
 	}
 }
 
-func cliproxySourceLabel(id string, cfg LimitSourceConfig) string {
+func cliproxySourceLabel(id string, cfg kongproto.LimitSourceConfig) string {
 	if lbl := strings.TrimSpace(cfg.Label); lbl != "" {
 		return lbl
 	}
@@ -111,7 +112,7 @@ func cliproxySourceLabel(id string, cfg LimitSourceConfig) string {
 	return "Usage limit source"
 }
 
-func cliproxyManagementRequest(ctx context.Context, client *http.Client, hub LimitSourceConfig, relPath string, body any) ([]byte, error) {
+func cliproxyManagementRequest(ctx context.Context, client *http.Client, hub kongproto.LimitSourceConfig, relPath string, body any) ([]byte, error) {
 	targetURL, err := cliproxyManagementURL(hub.URL, relPath)
 	if err != nil {
 		return nil, err
@@ -176,7 +177,7 @@ func extractCliproxyErrorDetail(raw []byte) string {
 	return ""
 }
 
-func cliproxyFetchAuthFileModels(ctx context.Context, client *http.Client, hub LimitSourceConfig, authFileID string) []string {
+func cliproxyFetchAuthFileModels(ctx context.Context, client *http.Client, hub kongproto.LimitSourceConfig, authFileID string) []string {
 	if strings.TrimSpace(authFileID) == "" {
 		return nil
 	}
@@ -207,7 +208,7 @@ func cliproxyFetchAuthFileModels(ctx context.Context, client *http.Client, hub L
 	return out
 }
 
-func cliproxyListAuthFiles(ctx context.Context, client *http.Client, hub LimitSourceConfig) ([]cliproxyAuthFile, error) {
+func cliproxyListAuthFiles(ctx context.Context, client *http.Client, hub kongproto.LimitSourceConfig) ([]cliproxyAuthFile, error) {
 	raw, err := cliproxyManagementRequest(ctx, client, hub, "auth-files", nil)
 	if err != nil {
 		return nil, err
@@ -224,7 +225,7 @@ func cliproxyListAuthFiles(ctx context.Context, client *http.Client, hub LimitSo
 func cliproxyAPICall(
 	ctx context.Context,
 	client *http.Client,
-	hub LimitSourceConfig,
+	hub kongproto.LimitSourceConfig,
 	acct cliproxyAuthFile,
 	headers map[string]string,
 	targetURL string,
@@ -290,12 +291,12 @@ type cliproxyHubAccountInput struct {
 	HubID    string
 	HubLabel string
 	Endpoint string
-	Hub      LimitSourceConfig
+	Hub      kongproto.LimitSourceConfig
 	Acct     cliproxyAuthFile
 	Now      time.Time
 }
 
-func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (ProviderAccountLimits, bool) {
+func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (kongproto.ProviderAccountLimits, bool) {
 	client, hubID, hubLabel, endpoint := in.Client, in.HubID, in.HubLabel, in.Endpoint
 	hub, acct, now := in.Hub, in.Acct, in.Now
 	checkedAt := now.UTC().Format(time.RFC3339)
@@ -303,7 +304,7 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 	if acct.IDToken != nil {
 		wsID = strings.TrimSpace(acct.IDToken.ChatGPTAccountID)
 	}
-	base := ProviderAccountLimits{
+	base := kongproto.ProviderAccountLimits{
 		Email:          strings.TrimSpace(acct.Email),
 		WorkspaceID:    wsID,
 		CheckedAt:      checkedAt,
@@ -318,7 +319,7 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 		base.AccountKey = "hub:" + hubID + ":" + acct.ID
 	}
 
-	failReading := func(driver ProviderKind, cause error) ProviderAccountLimits {
+	failReading := func(driver kongproto.ProviderKind, cause error) kongproto.ProviderAccountLimits {
 		cp := base
 		cp.Driver = driver
 		cp.UnavailableReason = "probeFailed"
@@ -340,7 +341,7 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 		return cliproxyReadCodexHubAccount(ctx, in, base, failReading)
 
 	case "claude":
-		base.Driver = ProviderClaude
+		base.Driver = kongproto.ProviderClaude
 		base.PlanType = "Claude Subscription"
 		hdr := map[string]string{
 			"Authorization":  "Bearer $TOKEN$",
@@ -349,11 +350,11 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 		}
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, "https://api.anthropic.com/api/oauth/usage", nil)
 		if err != nil {
-			return failReading(ProviderClaude, err), true
+			return failReading(kongproto.ProviderClaude, err), true
 		}
 		var rawMap map[string]any
 		if json.Unmarshal([]byte(body), &rawMap) != nil {
-			return failReading(ProviderClaude, nil), true
+			return failReading(kongproto.ProviderClaude, nil), true
 		}
 		wins, zeroCap := claudeUsageToWindows(rawMap)
 		base.Windows = wins
@@ -361,7 +362,7 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 		return base, true
 
 	case "xai":
-		base.Driver = ProviderGrok
+		base.Driver = kongproto.ProviderGrok
 		hdr := map[string]string{
 			"Authorization":         "Bearer $TOKEN$",
 			"x-xai-token-auth":      "xai-grok-cli",
@@ -370,32 +371,32 @@ func cliproxyReadHubAccount(ctx context.Context, in cliproxyHubAccountInput) (Pr
 		}
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, defaultGrokUsageURL, nil)
 		if err != nil {
-			return failReading(ProviderGrok, err), true
+			return failReading(kongproto.ProviderGrok, err), true
 		}
 		wins, okG := parseGrokUsageResponse([]byte(body), checkedAt)
 		if !okG {
-			return failReading(ProviderGrok, nil), true
+			return failReading(kongproto.ProviderGrok, nil), true
 		}
 		base.Windows = wins
 		return base, true
 
 	default:
-		return ProviderAccountLimits{}, false
+		return kongproto.ProviderAccountLimits{}, false
 	}
 }
 
 func cliproxyReadCodexHubAccount(
 	ctx context.Context,
 	in cliproxyHubAccountInput,
-	base ProviderAccountLimits,
-	failReading func(ProviderKind, error) ProviderAccountLimits,
-) (ProviderAccountLimits, bool) {
+	base kongproto.ProviderAccountLimits,
+	failReading func(kongproto.ProviderKind, error) kongproto.ProviderAccountLimits,
+) (kongproto.ProviderAccountLimits, bool) {
 	client, hub, acct, now := in.Client, in.Hub, in.Acct, in.Now
-	base.Driver = ProviderCodex
+	base.Driver = kongproto.ProviderCodex
 	hdr := cliproxyCodexHeaders(acct)
 	body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCodexBase+"/usage", nil)
 	if err != nil {
-		return failReading(ProviderCodex, err), true
+		return failReading(kongproto.ProviderCodex, err), true
 	}
 	var usage struct {
 		PlanType  string `json:"plan_type"`
@@ -418,7 +419,7 @@ func cliproxyReadCodexHubAccount(
 		} `json:"credits"`
 	}
 	if json.Unmarshal([]byte(body), &usage) != nil {
-		return failReading(ProviderCodex, nil), true
+		return failReading(kongproto.ProviderCodex, nil), true
 	}
 	planType := strings.TrimSpace(usage.PlanType)
 	if planType == "" && acct.IDToken != nil {
@@ -430,17 +431,17 @@ func cliproxyReadCodexHubAccount(
 	}
 	base.PlanType = planType
 
-	var windows []LimitWindow
+	var windows []kongproto.LimitWindow
 	isMonthlyFallback := strings.EqualFold(planType, "free") || strings.EqualFold(planType, "go")
 	if usage.RateLimit != nil {
 		if pw := usage.RateLimit.PrimaryWindow; pw != nil {
-			kind := LimitWindowSession
+			kind := kongproto.LimitWindowSession
 			label := "Session"
 			var mins int64 = 5 * 60
 			if pw.LimitWindowSeconds != nil && *pw.LimitWindowSeconds > 0 {
 				mins = *pw.LimitWindowSeconds / 60
 			} else if isMonthlyFallback {
-				kind = LimitWindowMonthly
+				kind = kongproto.LimitWindowMonthly
 				label = "Monthly"
 				mins = 30 * 24 * 60
 			}
@@ -448,11 +449,11 @@ func cliproxyReadCodexHubAccount(
 			if pw.ResetAt != nil && *pw.ResetAt > 0 {
 				res = time.Unix(*pw.ResetAt, 0).UTC().Format(time.RFC3339)
 			}
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 "primary",
 				Kind:               kind,
 				Label:              label,
-				UsedPercent:        ClampPercent(pw.UsedPercent),
+				UsedPercent:        kongproto.ClampPercent(pw.UsedPercent),
 				WindowDurationMins: mins,
 				ResetsAt:           res,
 			})
@@ -466,11 +467,11 @@ func cliproxyReadCodexHubAccount(
 			if sw.ResetAt != nil && *sw.ResetAt > 0 {
 				res = time.Unix(*sw.ResetAt, 0).UTC().Format(time.RFC3339)
 			}
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 "secondary",
-				Kind:               LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
-				UsedPercent:        ClampPercent(sw.UsedPercent),
+				UsedPercent:        kongproto.ClampPercent(sw.UsedPercent),
 				WindowDurationMins: mins,
 				ResetsAt:           res,
 			})
@@ -478,12 +479,12 @@ func cliproxyReadCodexHubAccount(
 	}
 	base.Windows = windows
 	if usage.Credits != nil {
-		cand := &AccountCredits{
+		cand := &kongproto.AccountCredits{
 			HasCredits: usage.Credits.HasCredits,
 			Unlimited:  usage.Credits.Unlimited,
-			Balance:    NormalizeCreditsBalance(usage.Credits.Balance),
+			Balance:    kongproto.NormalizeCreditsBalance(usage.Credits.Balance),
 		}
-		if HasDisplayableCredits(cand) {
+		if kongproto.HasDisplayableCredits(cand) {
 			base.Credits = cand
 		}
 	}
@@ -521,7 +522,7 @@ func cliproxyReadCodexHubAccount(
 						}
 					}
 				}
-				base.ResetCredits = &ResetCredits{
+				base.ResetCredits = &kongproto.ResetCredits{
 					AvailableCount: len(avail),
 					NextCreditID:   avail[0].id,
 					NextExpiresAt:  avail[0].iso,
@@ -533,11 +534,11 @@ func cliproxyReadCodexHubAccount(
 	return base, true
 }
 
-func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccountLimits) []ProviderAccountLimits {
+func keepLastGoodHubReadings(prev []kongproto.ProviderAccountLimits, next []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
 	if len(prev) == 0 {
 		return next
 	}
-	out := make([]ProviderAccountLimits, len(next))
+	out := make([]kongproto.ProviderAccountLimits, len(next))
 	copy(out, next)
 	for i := range out {
 		cur := out[i]
@@ -556,7 +557,7 @@ func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccoun
 				p.WorkspaceID == cur.WorkspaceID &&
 				p.WorkspaceName == cur.WorkspaceName &&
 				p.UnavailableReason == "" &&
-				(len(p.Windows) > 0 || HasDisplayableCredits(p.Credits)) {
+				(len(p.Windows) > 0 || kongproto.HasDisplayableCredits(p.Credits)) {
 				out[i] = p
 				break
 			}
@@ -565,18 +566,18 @@ func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccoun
 	return out
 }
 
-func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) ([]ProviderAccountLimits, []string) {
+func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) ([]kongproto.ProviderAccountLimits, []string) {
 	now := s.now()
 	s.mu.Lock()
 	client := s.httpClient
 	if !refresh && !s.quotas.hubLimitsAt.IsZero() && now.Sub(s.quotas.hubLimitsAt) < 60*time.Second && s.quotas.hubLastLimits != nil {
-		accts := append([]ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
+		accts := append([]kongproto.ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
 		errs := append([]string(nil), s.quotas.hubLastErrors...)
 		s.mu.Unlock()
 		return accts, errs
 	}
 	sources := mapsCloneLimitSources(s.settings.LimitSources)
-	prevGood := append([]ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
+	prevGood := append([]kongproto.ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
 	s.mu.Unlock()
 
 	if len(sources) == 0 {
@@ -605,7 +606,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	}
 
 	type hubResult struct {
-		accounts []ProviderAccountLimits
+		accounts []kongproto.ProviderAccountLimits
 		errMsg   string
 	}
 	results := make([]hubResult, len(ids))
@@ -613,7 +614,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	for idx, id := range ids {
 		cfg := sources[id]
 		wg.Add(1)
-		go func(i int, sourceID string, hub LimitSourceConfig) {
+		go func(i int, sourceID string, hub kongproto.LimitSourceConfig) {
 			defer wg.Done()
 			lbl := cliproxySourceLabel(sourceID, hub)
 			if strings.TrimSpace(hub.ManagementKey) == "" {
@@ -640,7 +641,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 				results[i] = hubResult{errMsg: lbl + ": No accounts reported."}
 				return
 			}
-			out := make([]ProviderAccountLimits, len(enabled))
+			out := make([]kongproto.ProviderAccountLimits, len(enabled))
 			keep := make([]bool, len(enabled))
 			sem := make(chan struct{}, 4)
 			var fwg sync.WaitGroup
@@ -658,7 +659,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 				}(j, af)
 			}
 			fwg.Wait()
-			var filtered []ProviderAccountLimits
+			var filtered []kongproto.ProviderAccountLimits
 			for j, ok := range keep {
 				if ok {
 					filtered = append(filtered, out[j])
@@ -669,7 +670,7 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	}
 	wg.Wait()
 
-	var allAccounts []ProviderAccountLimits
+	var allAccounts []kongproto.ProviderAccountLimits
 	var allErrors []string
 	for _, r := range results {
 		if r.errMsg != "" {
@@ -680,23 +681,23 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	allAccounts = keepLastGoodHubReadings(prevGood, allAccounts)
 
 	s.mu.Lock()
-	s.quotas.hubLastLimits = append([]ProviderAccountLimits(nil), allAccounts...)
+	s.quotas.hubLastLimits = append([]kongproto.ProviderAccountLimits(nil), allAccounts...)
 	s.quotas.hubLastErrors = append([]string(nil), allErrors...)
 	s.quotas.hubLimitsAt = now
 	s.mu.Unlock()
 	return allAccounts, allErrors
 }
 
-func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeResetCreditInput) (ConsumeResetCreditResult, error) {
+func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
 	s.mu.Lock()
 	hub, ok := s.settings.LimitSources[in.SourceID]
 	client := s.httpClient
 	s.mu.Unlock()
 	if !ok || !hub.Enabled {
-		return ConsumeResetCreditResult{}, errors.New("The CLIProxyAPI hub was not found or is disabled.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("The CLIProxyAPI hub was not found or is disabled.")
 	}
 	if strings.TrimSpace(hub.ManagementKey) == "" {
-		return ConsumeResetCreditResult{}, errors.New("No management key configured.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("No management key configured.")
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 25 * time.Second}
@@ -704,7 +705,7 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 
 	files, err := cliproxyListAuthFiles(ctx, client, hub)
 	if err != nil {
-		return ConsumeResetCreditResult{}, err
+		return kongproto.ConsumeResetCreditResult{}, err
 	}
 	var target *cliproxyAuthFile
 	for i := range files {
@@ -714,7 +715,7 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 		}
 	}
 	if target == nil {
-		return ConsumeResetCreditResult{}, errors.New("The Codex hub account is missing or disabled.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("The Codex hub account is missing or disabled.")
 	}
 
 	acctKey := target.ID
@@ -736,13 +737,13 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 		},
 	)
 	if err != nil {
-		return ConsumeResetCreditResult{}, err
+		return kongproto.ConsumeResetCreditResult{}, err
 	}
 	var res struct {
 		Code string `json:"code"`
 	}
 	if json.Unmarshal([]byte(body), &res) != nil {
-		return ConsumeResetCreditResult{}, errors.New("The hub returned an unexpected reset-credit response.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("The hub returned an unexpected reset-credit response.")
 	}
 	var outcome string
 	switch res.Code {
@@ -755,11 +756,11 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 	case "already_redeemed":
 		outcome = "alreadyRedeemed"
 	default:
-		return ConsumeResetCreditResult{}, errors.New("The hub returned an unexpected reset-credit response.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("The hub returned an unexpected reset-credit response.")
 	}
 
 	if outcome != "reset" && outcome != "alreadyRedeemed" {
-		return ConsumeResetCreditResult{Outcome: outcome}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: outcome}, nil
 	}
 
 	warning := ""
@@ -773,17 +774,17 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in ConsumeRese
 	s.mu.Lock()
 	s.quotas.hubLimitsAt = time.Time{}
 	s.mu.Unlock()
-	return ConsumeResetCreditResult{
+	return kongproto.ConsumeResetCreditResult{
 		Outcome: outcome,
 		Warning: warning,
 	}, nil
 }
 
-func mapsCloneLimitSources(m map[string]LimitSourceConfig) map[string]LimitSourceConfig {
+func mapsCloneLimitSources(m map[string]kongproto.LimitSourceConfig) map[string]kongproto.LimitSourceConfig {
 	if len(m) == 0 {
 		return nil
 	}
-	cp := make(map[string]LimitSourceConfig, len(m))
+	cp := make(map[string]kongproto.LimitSourceConfig, len(m))
 	for k, v := range m {
 		cp[k] = v
 	}

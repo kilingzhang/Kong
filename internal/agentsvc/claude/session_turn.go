@@ -9,6 +9,7 @@ import (
 	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
@@ -58,9 +59,9 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
 	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.SettingsMap, reqModel)
 	reqCW := strings.TrimSpace(contextWindow)
-	wireModel := agentsvc.ApplyClaudeContextWindowSuffix(routedModel, reqCW)
+	wireModel := agentproto.ApplyClaudeContextWindowSuffix(routedModel, reqCW)
 	reqEffort := strings.TrimSpace(effort)
-	cliEffort, _ := agentsvc.NormalizeClaudeEffortForModel(reqModel, reqEffort)
+	cliEffort, _ := agentproto.NormalizeClaudeEffortForModel(reqModel, reqEffort)
 	sel := claudeSelectionSwitchSpec{
 		reqModel:       reqModel,
 		routedModel:    routedModel,
@@ -300,7 +301,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	injectClaudePromptEffort(&req.Prompt, effModel, effEffort)
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -509,7 +510,7 @@ func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nati
 	s.usage.curMsgStepCounted = false
 	s.usage.curMsgUsage = nil
 	s.usage.lastStepUsage = nil
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.turnStepCum = agentproto.TokenUsageSnapshot{}
 	s.usage.compactionTokens = 0
 	s.usage.hasCompactionTokens = false
 	s.usage.stepStartedAt = time.Time{}
@@ -523,7 +524,7 @@ func injectClaudePromptEffort(prompt *string, model, effort string) {
 	if prompt == nil {
 		return
 	}
-	_, promptEff := agentsvc.NormalizeClaudeEffortForModel(model, effort)
+	_, promptEff := agentproto.NormalizeClaudeEffortForModel(model, effort)
 	if promptEff == "" {
 		return
 	}
@@ -654,7 +655,7 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 		return nil
 	}
 	out := make(map[string]protocol.SkillTarget, len(skills)*2)
-	byExt := make(map[string][]agentsvc.SkillMeta)
+	byExt := make(map[string][]agentproto.SkillMeta)
 	var extOrder []string
 	for _, sk := range skills {
 		if !sk.Enabled {

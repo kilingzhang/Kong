@@ -7,13 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
 // SubagentSyncInput carries vendor-free metadata for syncing a native provider subagent session.
 type SubagentSyncInput struct {
-	ParentSess     Session
+	ParentSess     agentproto.Session
 	ParentThreadID string
 	ParentTurnID   string
 	ChildThreadID  string
@@ -78,54 +79,54 @@ func NewEntityID(prefix string) string {
 }
 
 // FindSessionByThreadID looks up an active session bound to native threadID.
-func (s *Service) FindSessionByThreadID(threadID string) (Session, Project, bool) {
+func (s *Service) FindSessionByThreadID(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	if s == nil || s.store == nil {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return s.store.FindSessionByThreadID(threadID)
 }
 
 // FindSessionByThreadIDAny looks up an active or archived session bound to native threadID.
-func (s *Service) FindSessionByThreadIDAny(threadID string) (Session, Project, bool) {
+func (s *Service) FindSessionByThreadIDAny(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	if s == nil || s.store == nil {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return s.store.FindSessionByThreadIDAny(threadID)
 }
 
 // ResolveSessionByThreadID resolves a parent or subagent session by native threadID.
-func (s *Service) ResolveSessionByThreadID(threadID string) (Session, Project, bool) {
+func (s *Service) ResolveSessionByThreadID(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	return s.resolveSessionByThreadID(threadID)
 }
 
 // StoreSnapshot returns a consistent snapshot of all projects and sessions.
-func (s *Service) StoreSnapshot() IndexSnapshot {
+func (s *Service) StoreSnapshot() agentproto.IndexSnapshot {
 	if s == nil || s.store == nil {
-		return IndexSnapshot{}
+		return agentproto.IndexSnapshot{}
 	}
 	return s.store.Snapshot()
 }
 
 // CreateForkedSession persists a forked child session linked to src and notifies listeners.
-func (s *Service) CreateForkedSession(src Session, newThreadID, title, model, effort, runtimeMode string, titleAuto bool) (Session, IndexSnapshot, error) {
+func (s *Service) CreateForkedSession(src agentproto.Session, newThreadID, title, model, effort, runtimeMode string, titleAuto bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	forked, snap, err := s.store.CreateForkedSession(src, newThreadID, title, model, effort, runtimeMode, titleAuto)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return forked, s.withPendingCounts(snap), nil
 }
 
 // ImportExternalCodexThread inserts or updates an imported Codex thread under projID.
-func (s *Service) ImportExternalCodexThread(projID string, rec ThreadImportRecord) (Session, bool, error) {
+func (s *Service) ImportExternalCodexThread(projID string, rec agentproto.ThreadImportRecord) (agentproto.Session, bool, error) {
 	return s.store.ImportExternalThread(projID, rec)
 }
 
 // UpdateSessionAny mutates an active or archived session atomically and notifies index listeners when changed.
-func (s *Service) UpdateSessionAny(sessionID string, touchUpdatedAt bool, fn func(*Session) bool) (Session, bool, error) {
+func (s *Service) UpdateSessionAny(sessionID string, touchUpdatedAt bool, fn func(*agentproto.Session) bool) (agentproto.Session, bool, error) {
 	updated, snap, changed, err := s.store.UpdateSessionAny(sessionID, touchUpdatedAt, fn)
 	if err != nil {
-		return Session{}, false, err
+		return agentproto.Session{}, false, err
 	}
 	if changed {
 		s.notifyIndexChanged(snap)
@@ -145,11 +146,11 @@ func (s *Service) HasBackgroundWorkOrQueuedTurns(sessionID string) bool {
 
 // SideChatFramingConstant returns the canonical framing text marker used on forked sidechats.
 func SideChatFramingConstant() string {
-	return sideChatFraming
+	return agentproto.SideChatFraming
 }
 
 // EmitSessionEvent delivers a SessionEvent through Service's ordered batcher.
-func (s *Service) EmitSessionEvent(ev SessionEvent) {
+func (s *Service) EmitSessionEvent(ev agentproto.SessionEvent) {
 	s.emitEvent(ev)
 }
 
@@ -159,7 +160,7 @@ func (s *Service) DiagEvent(category, event string, fields map[string]any) {
 }
 
 // DiagOperationFailure records a categorized operation failure diagnostic entry.
-func (s *Service) DiagOperationFailure(event, stage string, sess Session, err error) {
+func (s *Service) DiagOperationFailure(event, stage string, sess agentproto.Session, err error) {
 	s.diagOperationFailure(event, stage, sess, err)
 }
 
@@ -169,7 +170,7 @@ func (s *Service) ResolveRuntimeEnvironment(ctx context.Context) (string, []stri
 }
 
 // ResolveSessionCwd returns the effective working directory (leased worktree, worktree path, or project root).
-func (s *Service) ResolveSessionCwd(sess Session, proj Project) string {
+func (s *Service) ResolveSessionCwd(sess agentproto.Session, proj agentproto.Project) string {
 	return s.resolveSessionCwd(sess, proj)
 }
 
@@ -219,7 +220,7 @@ func (s *Service) ClearAllSharedMCPAttachments() {
 }
 
 // ComposeCodexDeveloperInstructions builds the creation/scheduler developerInstructions block for a thread.
-func (s *Service) ComposeCodexDeveloperInstructions(sess Session, proj Project, plan TurnPlan, effProfile ExecutionProfile) (string, bool) {
+func (s *Service) ComposeCodexDeveloperInstructions(sess agentproto.Session, proj agentproto.Project, plan TurnPlan, effProfile agentproto.ExecutionProfile) (string, bool) {
 	return s.composeCodexDeveloperInstructions(sess, proj, plan, effProfile)
 }
 
@@ -234,7 +235,7 @@ func CodexResumeEffortConfig(effort string) json.RawMessage {
 }
 
 // WaitPendingRequest registers req, awaits a UI decision, and returns the resolved response payload.
-func (s *Service) WaitPendingRequest(ctx context.Context, req PendingRequest, defaultResp any, resolve func(RequestDecision) (any, string, error)) (any, error) {
+func (s *Service) WaitPendingRequest(ctx context.Context, req agentproto.PendingRequest, defaultResp any, resolve func(agentproto.RequestDecision) (any, string, error)) (any, error) {
 	return s.waitPendingRequest(ctx, req, defaultResp, resolve)
 }
 
@@ -244,12 +245,12 @@ func (s *Service) CancelPendingRequestsForSession(sessionID, outcome string) {
 }
 
 // ResolveApprovalOwnerByThreadID maps threadID to its owning session, project, and optional subagent metadata.
-func (s *Service) ResolveApprovalOwnerByThreadID(threadID string) (Session, Project, *Session, bool) {
+func (s *Service) ResolveApprovalOwnerByThreadID(threadID string) (agentproto.Session, agentproto.Project, *agentproto.Session, bool) {
 	return s.resolveApprovalOwnerByThreadID(threadID)
 }
 
 // EvaluateSchedulerApproval runs synchronous HookChain approval policies before queuing a UI request.
-func (s *Service) EvaluateSchedulerApproval(ctx context.Context, sess Session, req ApprovalRequest) (ApprovalDecision, error) {
+func (s *Service) EvaluateSchedulerApproval(ctx context.Context, sess agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
 	return s.evaluateSchedulerApproval(ctx, sess, req)
 }
 
@@ -304,7 +305,7 @@ func (s *Service) RecordItemApproval(sessionID, itemID, outcome, attribution str
 }
 
 // RecordAnsweredInput persists an answered interactive prompt summary for hydration matching.
-func (s *Service) RecordAnsweredInput(sessionID string, rec AnsweredInputRecord) {
+func (s *Service) RecordAnsweredInput(sessionID string, rec agentproto.AnsweredInputRecord) {
 	s.recordAnsweredInput(sessionID, rec)
 }
 
@@ -319,7 +320,7 @@ func (s *Service) OnNotificationTurnStarted(sessionID, turnID string) bool {
 }
 
 // ResolveTurnIDForThread resolves a notification's turnID onto the active turn for sessionID when omitted.
-func (s *Service) ResolveTurnIDForThread(sess Session, rawThreadID, rawTurnID string) string {
+func (s *Service) ResolveTurnIDForThread(sess agentproto.Session, rawThreadID, rawTurnID string) string {
 	return s.resolveTurnIDForThread(sess, rawThreadID, rawTurnID)
 }
 
@@ -334,7 +335,7 @@ func (s *Service) RecordTurnSpeedTier(sessionID, turnID, tier string) {
 }
 
 // RecordCodexTokenUsage stores updated token counters and emits token_usage_updated events.
-func (s *Service) RecordCodexTokenUsage(threadID string, snap TokenUsageSnapshot) {
+func (s *Service) RecordCodexTokenUsage(threadID string, snap agentproto.TokenUsageSnapshot) {
 	s.recordTokenUsageSnapshot(threadID, snap)
 }
 
@@ -344,7 +345,7 @@ func (s *Service) HydrateTokenUsageFromRollout(sessionID, rolloutPath string) {
 }
 
 // SeedTokenUsageIfAbsent seeds in-memory token usage from hydrated turns when not already populated.
-func (s *Service) SeedTokenUsageIfAbsent(sessionID string, usage *TokenUsageSnapshot) {
+func (s *Service) SeedTokenUsageIfAbsent(sessionID string, usage *agentproto.TokenUsageSnapshot) {
 	s.seedTokenUsageIfAbsent(sessionID, usage)
 }
 
@@ -359,22 +360,22 @@ func (s *Service) HasLiveUserItemForTurn(sessionID, turnID, excludeItemID string
 }
 
 // ApplyTrackedItemMeta merges tracked local metadata onto ti during hydration or live conversion.
-func (s *Service) ApplyTrackedItemMeta(sessionID, turnID, clientID string, ti *TurnItem) {
+func (s *Service) ApplyTrackedItemMeta(sessionID, turnID, clientID string, ti *agentproto.TurnItem) {
 	s.applyTrackedItemMeta(sessionID, turnID, clientID, ti)
 }
 
 // OverlayHydratedTurnMeta applies tracked item metadata and running-compaction flags across turns.
-func (s *Service) OverlayHydratedTurnMeta(sessionID string, clientIDByItemID map[string]string, turns []HydrateTurn) {
+func (s *Service) OverlayHydratedTurnMeta(sessionID string, clientIDByItemID map[string]string, turns []agentproto.HydrateTurn) {
 	s.overlayHydratedTurnMetaByClientID(sessionID, clientIDByItemID, turns)
 }
 
 // LookupLiveFileChanges returns streamed file-change entries buffered for sessionID/turnID/itemID.
-func (s *Service) LookupLiveFileChanges(sessionID, turnID, itemID string) []FileChangeMeta {
+func (s *Service) LookupLiveFileChanges(sessionID, turnID, itemID string) []agentproto.FileChangeMeta {
 	return s.lookupLiveFileChanges(sessionID, turnID, itemID)
 }
 
 // SetLiveFileChanges buffers streamed file-change entries until item completion.
-func (s *Service) SetLiveFileChanges(sessionID, turnID, itemID string, changes []FileChangeMeta) {
+func (s *Service) SetLiveFileChanges(sessionID, turnID, itemID string, changes []agentproto.FileChangeMeta) {
 	s.setLiveFileChanges(sessionID, turnID, itemID, changes)
 }
 
@@ -409,7 +410,7 @@ func (s *Service) MaterializeInlineImage(sessionID, source, itemID, rawResult st
 }
 
 // RestoreViewedImagesFromRollout recovers image media paths from rollout files for image_view items.
-func (s *Service) RestoreViewedImagesFromRollout(ctx context.Context, sessionID, rolloutPath string, turns []HydrateTurn) bool {
+func (s *Service) RestoreViewedImagesFromRollout(ctx context.Context, sessionID, rolloutPath string, turns []agentproto.HydrateTurn) bool {
 	return s.restoreViewedImagesFromRollout(ctx, sessionID, rolloutPath, turns)
 }
 
@@ -419,12 +420,12 @@ func (s *Service) NoteCompactionRequested(sessionID string) {
 }
 
 // NoteCompactionItemStarted records pre-compaction token metrics for a compaction item.
-func (s *Service) NoteCompactionItemStarted(sessionID string, ti *TurnItem) {
+func (s *Service) NoteCompactionItemStarted(sessionID string, ti *agentproto.TurnItem) {
 	s.noteCompactionItemStarted(sessionID, ti)
 }
 
 // NoteCompactionItemCompleted records post-compaction token metrics for a compaction item.
-func (s *Service) NoteCompactionItemCompleted(sessionID string, ti *TurnItem) {
+func (s *Service) NoteCompactionItemCompleted(sessionID string, ti *agentproto.TurnItem) {
 	s.noteCompactionItemCompleted(sessionID, ti)
 }
 
@@ -464,12 +465,12 @@ func (s *Service) StreamSeq(sessionID string) (uint64, string) {
 }
 
 // OverlayLiveStreamOnHydrateWithSeq overlays live streaming items on top of hydrated turns without sequence races.
-func (s *Service) OverlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID string, turns []HydrateTurn, preLoadSeq uint64, preActiveTurnID string) ([]HydrateTurn, string, uint64) {
+func (s *Service) OverlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID string, turns []agentproto.HydrateTurn, preLoadSeq uint64, preActiveTurnID string) ([]agentproto.HydrateTurn, string, uint64) {
 	return s.overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID, turns, preLoadSeq, preActiveTurnID)
 }
 
 // OverlayPersistedSchedulerEvents merges persisted scheduler timeline cards into hydrated turns.
-func (s *Service) OverlayPersistedSchedulerEvents(sessionID string, turns []HydrateTurn) []HydrateTurn {
+func (s *Service) OverlayPersistedSchedulerEvents(sessionID string, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	return s.overlayPersistedSchedulerEvents(sessionID, turns)
 }
 
@@ -514,7 +515,7 @@ func (s *Service) ApplyServerPredictionText(threadID, sourceTurnID, rawText stri
 }
 
 // ApplyGoalUpdate updates stored Goal metadata and optionally emits a goal_updated event.
-func (s *Service) ApplyGoalUpdate(sessionID, threadID string, goal *GoalState, emit bool) {
+func (s *Service) ApplyGoalUpdate(sessionID, threadID string, goal *agentproto.GoalState, emit bool) {
 	s.applyGoalUpdate(sessionID, threadID, goal, emit)
 }
 
@@ -556,17 +557,17 @@ func (s *Service) SyncSubagentAndEmit(p SubagentSyncInput) {
 }
 
 // HandleChildTurnStarted updates subagent turn-start state and triggers prompt backfill.
-func (s *Service) HandleChildTurnStarted(sess Session, threadID, turnID string) {
+func (s *Service) HandleChildTurnStarted(sess agentproto.Session, threadID, turnID string) {
 	s.handleChildTurnStarted(sess, threadID, turnID)
 }
 
 // HandleChildTurnCompleted finalizes subagent completion state and optional parent wakeup.
-func (s *Service) HandleChildTurnCompleted(sess Session, turnStatus string, completedItems []TurnItem, errMsg string) {
+func (s *Service) HandleChildTurnCompleted(sess agentproto.Session, turnStatus string, completedItems []agentproto.TurnItem, errMsg string) {
 	s.handleChildTurnCompleted(sess, turnStatus, completedItems, errMsg)
 }
 
 // HydrateSubagentInputItemsFromRollout fills subagent user prompt items from rollout logs.
-func (s *Service) HydrateSubagentInputItemsFromRollout(sess Session, rolloutPath, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, Session) {
+func (s *Service) HydrateSubagentInputItemsFromRollout(sess agentproto.Session, rolloutPath, activeTurnID string, turns []agentproto.HydrateTurn) ([]agentproto.HydrateTurn, agentproto.Session) {
 	return s.hydrateSubagentInputItemsFromRollout(sess, rolloutPath, activeTurnID, turns)
 }
 
@@ -590,7 +591,7 @@ func ResolveCodexRolloutSegments(threadID string, createdAtMs int64) []string {
 	return resolveCodexRolloutSegmentsFromDisk(threadID, createdAtMs)
 }
 
-func HydrateCompactionItemsFromRollout(rolloutPath string, turns []HydrateTurn) {
+func HydrateCompactionItemsFromRollout(rolloutPath string, turns []agentproto.HydrateTurn) {
 	hydrateCompactionItemsFromRollout(rolloutPath, turns)
 }
 
@@ -606,13 +607,13 @@ func NormalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, 
 	return normalizeFileChangeDiffWithLimit(kind, raw, rawIsPlainContent, diffCap)
 }
 
-func StripConversationContextFromTurns(turns []HydrateTurn, sess Session) {
+func StripConversationContextFromTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) {
 	stripConversationContextFromTurns(turns, sess)
 }
 
-func (s *Service) ProbeProviderBinaryVersion(ctx context.Context, binPath string, env []string) Semver {
+func (s *Service) ProbeProviderBinaryVersion(ctx context.Context, binPath string, env []string) agentproto.Semver {
 	if s == nil {
-		return Semver{}
+		return agentproto.Semver{}
 	}
 	return s.probeBinaryVersionCached(ctx, binPath, env)
 }
@@ -628,7 +629,7 @@ func (s *Service) ClearCachedCodexModels() {
 	s.clearCachedCodexModels()
 }
 
-func (s *Service) HydrateWithoutProviderHistory(res HydrateResult) HydrateResult {
+func (s *Service) HydrateWithoutProviderHistory(res agentproto.HydrateResult) agentproto.HydrateResult {
 	return s.hydrateWithoutProviderHistory(res)
 }
 
@@ -640,19 +641,19 @@ func HydrateBudgetBytes() int {
 	return hydrateBudgetBytes
 }
 
-func FilterSideChatTurns(turns []HydrateTurn, sess Session) []HydrateTurn {
+func FilterSideChatTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) []agentproto.HydrateTurn {
 	return filterSideChatTurns(turns, sess)
 }
 
-func SideChatOwnsTurn(sess Session, turnID string) bool {
+func SideChatOwnsTurn(sess agentproto.Session, turnID string) bool {
 	return sideChatOwnsTurn(sess, turnID)
 }
 
-func (s *Service) BuildSideChatContext(ctx context.Context, sess Session) (string, string) {
+func (s *Service) BuildSideChatContext(ctx context.Context, sess agentproto.Session) (string, string) {
 	return s.buildSideChatContext(ctx, sess)
 }
 
-func ApplySubagentAttribution(req *PendingRequest, sub *Session) {
+func ApplySubagentAttribution(req *agentproto.PendingRequest, sub *agentproto.Session) {
 	applySubagentAttribution(req, sub)
 }
 
@@ -664,11 +665,11 @@ func (s *Service) ClearInterruptedThreadMarker(threadID string) {
 	s.clearInterruptedThreadMarker(threadID)
 }
 
-func (s *Service) ReportSubagentProgress(childSess Session, ti TurnItem) {
+func (s *Service) ReportSubagentProgress(childSess agentproto.Session, ti agentproto.TurnItem) {
 	s.reportSubagentProgress(childSess, ti)
 }
 
-func (s *Service) UpdateSubagentTitleAndEmit(sess Session, newTitle string) {
+func (s *Service) UpdateSubagentTitleAndEmit(sess agentproto.Session, newTitle string) {
 	s.updateSubagentTitleAndEmit(sess, newTitle)
 }
 
@@ -696,14 +697,14 @@ func IsBuiltInControlToolName(name string) bool {
 	return isBuiltInControlToolName(name)
 }
 
-func (s *Service) ListLocalAndAntigravitySkills(projectRoot string) []SkillMeta {
+func (s *Service) ListLocalAndAntigravitySkills(projectRoot string) []agentproto.SkillMeta {
 	return s.listLocalAndAntigravitySkills(projectRoot)
 }
 
-func ExistingNativeThreadSet(snap IndexSnapshot, engine string) map[string]bool {
+func ExistingNativeThreadSet(snap agentproto.IndexSnapshot, engine string) map[string]bool {
 	return existingNativeThreadSet(snap, engine)
 }
 
-func DiagTurnItemStats(items []TurnItem) (map[string]int, bool, int, string) {
+func DiagTurnItemStats(items []agentproto.TurnItem) (map[string]int, bool, int, string) {
 	return diagTurnItemStats(items)
 }

@@ -2,6 +2,7 @@ package usagesvc
 
 import (
 	"fmt"
+	"kong/internal/kongproto"
 	"regexp"
 	"sort"
 	"strings"
@@ -637,7 +638,7 @@ func buildAntigravityCandidates(
 				}
 
 				outTok := max(protoNumberAt(usage, 3), protoNumberAt(usage, 9)+protoNumberAt(usage, 10))
-				totals := TokenTotals{
+				totals := kongproto.TokenTotals{
 					UncachedInputTokens: protoNumberAt(usage, 2),
 					CachedInputTokens:   protoNumberAt(usage, 5),
 					CacheCreationTokens: protoNumberAt(usage, 4),
@@ -689,12 +690,12 @@ func buildAntigravityCandidates(
 				}
 				records = append(records, antigravityCandidate{
 					Record: UsageRecord{
-						Provider:    ProviderAntigravity,
+						Provider:    kongproto.ProviderAntigravity,
 						TimestampMs: tsMs,
 						Model:       model,
 						SessionID:   sessionID,
 						Totals:      totals,
-						Speed:       SpeedStandard,
+						Speed:       kongproto.SpeedStandard,
 						DedupeKey:   dk,
 					},
 					StepIdx:          stepIdx,

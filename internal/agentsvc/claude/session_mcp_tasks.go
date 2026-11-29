@@ -7,7 +7,7 @@ import (
 	"errors"
 	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -63,7 +63,7 @@ func (s *Session) checkExternalMCPAuthAsync(proc *claudeSDK.Session) {
 		if s.driver != nil && !s.driver.markMCPAuthAnnounced(instID, scopeKey, name) {
 			continue
 		}
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "mcp_auth_required",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
@@ -161,7 +161,7 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	delete(s.tasks.monitorTasks, tid)
 	delete(s.tasks.scheduledWakeups, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
-	hasActiveSub := s.tasks.subagents[tid] != nil && agentsvc.IsSubagentActiveStatus(s.tasks.subagents[tid].status)
+	hasActiveSub := s.tasks.subagents[tid] != nil && agentproto.IsSubagentActiveStatus(s.tasks.subagents[tid].status)
 	s.mu.Unlock()
 	if hasActiveSub {
 		s.onClaudeTaskNotificationSubagent(claudeTaskNotificationInput{
@@ -171,7 +171,7 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 		})
 	}
 	if nextBgCount != prevBgCount {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                "background_tasks_changed",
 			SessionID:           s.sessionID,
 			ThreadID:            nativeID,
@@ -202,7 +202,7 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 		tails := s.clearBackgroundTasksLocked()
 		s.mu.Unlock()
 		drainDetachedTaskTails(tails)
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                "background_tasks_changed",
 			SessionID:           s.sessionID,
 			ThreadID:            nativeID,
@@ -245,7 +245,7 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 		s.mu.Unlock()
 		_ = proc.Close()
 		drainDetachedTaskTails(tails)
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                "background_tasks_changed",
 			SessionID:           s.sessionID,
 			ThreadID:            nativeID,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"slices"
 	"strings"
@@ -114,9 +114,9 @@ const maxClosedRightPanelTabs = 10
 type closedSideChatDraftSnapshot struct {
 	Draft           string
 	Attachments     []string
-	Media           []agentsvc.MediaInput
-	SelectedSkills  []agentsvc.SkillInput
-	Mentions        []agentsvc.MentionInput
+	Media           []agentproto.MediaInput
+	SelectedSkills  []agentproto.SkillInput
+	Mentions        []agentproto.MentionInput
 	ModelOverride   string
 	EffortOverride  string
 	SandboxOverride string

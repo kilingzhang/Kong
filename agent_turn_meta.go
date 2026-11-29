@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"math"
 	"time"
 )
@@ -17,9 +17,9 @@ type agentRestoreDraft struct {
 	blockID     string
 	text        string
 	attachments []string
-	media       []agentsvc.MediaInput
-	skills      []agentsvc.SkillInput
-	mentions    []agentsvc.MentionInput
+	media       []agentproto.MediaInput
+	skills      []agentproto.SkillInput
+	mentions    []agentproto.MentionInput
 }
 
 type agentRollbackFile struct {
@@ -29,7 +29,7 @@ type agentRollbackFile struct {
 	Kind       string
 	Additions  int
 	Deletions  int
-	Changes    []agentsvc.FileChangeMeta
+	Changes    []agentproto.FileChangeMeta
 	Rows       []agentDiffRow
 	RowsLoaded bool
 	Truncated  int
@@ -179,8 +179,8 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 			}
 		} else {
 			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-				it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent &&
-				it.Kind != agentsvc.TurnItemKindAnsweredInput && !activeSeen[tid] {
+				it.Kind != agentproto.TurnItemKindExtensionArtifact && it.Kind != agentproto.TurnItemKindExtensionEvent &&
+				it.Kind != agentproto.TurnItemKindAnsweredInput && !activeSeen[tid] {
 				activeSeen[tid] = true
 				activeChain = append(activeChain, tid)
 			}
@@ -249,8 +249,8 @@ func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]stri
 			break
 		}
 		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-			it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent &&
-			it.Kind != agentsvc.TurnItemKindAnsweredInput && !seen[it.TurnID] {
+			it.Kind != agentproto.TurnItemKindExtensionArtifact && it.Kind != agentproto.TurnItemKindExtensionEvent &&
+			it.Kind != agentproto.TurnItemKindAnsweredInput && !seen[it.TurnID] {
 			seen[it.TurnID] = true
 			chain = append(chain, it.TurnID)
 		}
@@ -331,7 +331,7 @@ func agentTurnStartMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	return startMs
 }
 
-func agentTurnWorkedMsWithSession(sv *agentSessionView, sess agentsvc.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
+func agentTurnWorkedMsWithSession(sv *agentSessionView, sess agentproto.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
 	if sv == nil || item == nil {
 		return 0, false
 	}
@@ -467,7 +467,7 @@ func agentTurnHasMidTurnSteer(sv *agentSessionView, turnID string) bool {
 	return false
 }
 
-func agentUserMetaWorkedMsWithSession(sv *agentSessionView, sess agentsvc.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
+func agentUserMetaWorkedMsWithSession(sv *agentSessionView, sess agentproto.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
 	if sv == nil || item == nil || agentIsMidTurnSteer(sv, item) {
 		return 0, false
 	}

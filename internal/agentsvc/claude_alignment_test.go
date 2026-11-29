@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +119,7 @@ func TestResolveClaudeResumeSessionAtUnwindsRejectedToolUse(t *testing.T) {
 }
 
 func TestEffortCapFamilyAliasAndPerSourceOverride(t *testing.T) {
-	sources := []ClaudeSettingsEffortSource{
+	sources := []agentproto.ClaudeSettingsEffortSource{
 		{
 			TopLevelMax: "medium",
 			PerModelMax: map[string]string{
@@ -129,7 +130,7 @@ func TestEffortCapFamilyAliasAndPerSourceOverride(t *testing.T) {
 			TopLevelMax: "high",
 		},
 	}
-	models := applyClaudeEffortCaps(BuiltInClaudeModels(), "", nil, sources...)
+	models := applyClaudeEffortCaps(agentproto.BuiltInClaudeModels(), "", nil, sources...)
 	for _, m := range models {
 		if m.Model == "claude-opus-4-6" {
 			// Source 1 gave opus "max" (uncapped), Source 2 gave top-level "high" -> effective cap is "high".
@@ -156,22 +157,22 @@ func TestPerInstanceProbeCacheIsolation(t *testing.T) {
 
 	workDir := t.TempDir()
 	svc.claude.mu.Lock()
-	svc.claude.cfg = normalizeClaudeConfig(ClaudeConfig{
+	svc.claude.cfg = normalizeClaudeConfig(agentproto.ClaudeConfig{
 		ActiveInstanceID: "default",
-		Instances: []ClaudeAccountInstance{
+		Instances: []agentproto.ClaudeAccountInstance{
 			{ID: "default", Name: "Default"},
 			{ID: "bedrock", Name: "Bedrock", ConfigDir: workDir},
 		},
 	})
 	svc.claude.probesByInstance["default"] = &claudeInstanceProbeEntry{
-		status: ClaudeStatus{
-			Models:      BuiltInClaudeModels(),
+		status: agentproto.ClaudeStatus{
+			Models:      agentproto.BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "claude-opus-4-6"},
 		},
 	}
 	svc.claude.probesByInstance["bedrock"] = &claudeInstanceProbeEntry{
-		status: ClaudeStatus{
-			Models:      BuiltInClaudeModels(),
+		status: agentproto.ClaudeStatus{
+			Models:      agentproto.BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1:0"},
 		},
 	}
@@ -184,7 +185,7 @@ func TestPerInstanceProbeCacheIsolation(t *testing.T) {
 	}
 
 	// Verify channel-aware Homebrew upgrade guidance.
-	msg := FormatClaudeVersionUpgradeMessageForChannel("2.0.5", BinarySourceHomebrew, "2.0.9")
+	msg := FormatClaudeVersionUpgradeMessageForChannel("2.0.5", agentproto.BinarySourceHomebrew, "2.0.9")
 	if !strings.Contains(msg, "claude-code@latest") {
 		t.Fatalf("expected Homebrew stable cask guidance, got %q", msg)
 	}
@@ -193,21 +194,21 @@ func TestPerInstanceProbeCacheIsolation(t *testing.T) {
 }
 
 func TestClaudeCatalog14ModelsEffortNormalizationAndCompatibility(t *testing.T) {
-	models := BuiltInClaudeModels()
+	models := agentproto.BuiltInClaudeModels()
 	if len(models) < 14 {
 		t.Fatalf("expected all 14 T3 Code manifest models, got %d", len(models))
 	}
 	// opus-4-7 maps xhigh -> max.
-	eff, promptEff := NormalizeClaudeEffortForModel("claude-opus-4-7", "xhigh")
+	eff, promptEff := agentproto.NormalizeClaudeEffortForModel("claude-opus-4-7", "xhigh")
 	if eff != "max" || promptEff != "" {
 		t.Fatalf("expected opus-4-7 xhigh -> max, got eff=%q promptEffort=%q", eff, promptEff)
 	}
 	// sonnet-4-6 maps max -> high and has NO fastMode.
-	effS, _ := NormalizeClaudeEffortForModel("claude-sonnet-4-6", "max")
+	effS, _ := agentproto.NormalizeClaudeEffortForModel("claude-sonnet-4-6", "max")
 	if effS != "high" {
 		t.Fatalf("expected sonnet-4-6 max -> high, got %q", effS)
 	}
-	if m, ok := FindModelOption(models, "claude-sonnet-4-6"); !ok || m.SupportsFast() {
+	if m, ok := agentproto.FindModelOption(models, "claude-sonnet-4-6"); !ok || m.SupportsFast() {
 		t.Fatalf("expected sonnet-4-6 to exist and NOT support fast tier, ok=%v tiers=%v", ok, m.ServiceTiers)
 	}
 	// ResolveClaudeUpdateRequiredModels must list models requiring newer CLI version.

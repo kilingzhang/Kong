@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"strings"
 	"time"
@@ -61,9 +61,9 @@ type agentPaneDraft struct {
 	scrollY                  float32
 	pinnedBottom             bool
 	attachments              []string
-	media                    []agentsvc.MediaInput
-	selectedSkills           []agentsvc.SkillInput
-	mentions                 []agentsvc.MentionInput
+	media                    []agentproto.MediaInput
+	selectedSkills           []agentproto.SkillInput
+	mentions                 []agentproto.MentionInput
 	reqQuestionIdx           int
 	reqActiveID              string
 	reqScopeSession          bool
@@ -88,8 +88,8 @@ type agentRenderItem struct {
 	Cwd            string
 	Output         string
 	ExitCode       *int32
-	Actions        []agentsvc.CommandActionMeta
-	Changes        []agentsvc.FileChangeMeta
+	Actions        []agentproto.CommandActionMeta
+	Changes        []agentproto.FileChangeMeta
 	ToolServer     string
 	ToolName       string
 	Query          string
@@ -103,16 +103,16 @@ type agentRenderItem struct {
 	// already moved on while the process keeps running in its PTY session.
 	Background         bool
 	Attachments        []string
-	Media              []agentsvc.MediaInput
-	Skills             []agentsvc.SkillInput
-	Mentions           []agentsvc.MentionInput
-	Citations          *agentsvc.MemoryCitationMeta
-	Subagents          []agentsvc.SubagentStateMeta
-	SchedulerEvent     *agentsvc.SchedulerEventMeta
-	ArtifactCard       *agentsvc.ArtifactCardMeta
-	ExtensionEvent     *agentsvc.ExtensionEventMeta
-	AnsweredInput      *agentsvc.AnsweredInputRecord
-	ExtensionOverlays  map[string]*agentsvc.TurnItemOverlay
+	Media              []agentproto.MediaInput
+	Skills             []agentproto.SkillInput
+	Mentions           []agentproto.MentionInput
+	Citations          *agentproto.MemoryCitationMeta
+	Subagents          []agentproto.SubagentStateMeta
+	SchedulerEvent     *agentproto.SchedulerEventMeta
+	ArtifactCard       *agentproto.ArtifactCardMeta
+	ExtensionEvent     *agentproto.ExtensionEventMeta
+	AnsweredInput      *agentproto.AnsweredInputRecord
+	ExtensionOverlays  map[string]*agentproto.TurnItemOverlay
 	ApprovalOutcome    string
 	HandlerAttribution string
 	detailMeta         agentRenderDetailMeta
@@ -153,8 +153,8 @@ type agentSessionView struct {
 	itemByTurnAndID         map[string]*agentRenderItem
 	lastSeq                 uint64
 	pendingItemApprovals    map[string]agentPendingItemApproval
-	pendingRequests         []agentsvc.PendingRequest
-	tokenUsage              *agentsvc.TokenUsageSnapshot
+	pendingRequests         []agentproto.PendingRequest
+	tokenUsage              *agentproto.TokenUsageSnapshot
 	preCompactTokens        int64
 	compacting              bool
 	compactedAt             time.Time
@@ -179,12 +179,12 @@ type agentSessionView struct {
 	copiedAt                time.Time
 	savedPane               agentSessionSavedPaneState
 	turnDiff                string
-	goal                    *agentsvc.GoalState
-	orchestrator            *agentsvc.OrchestratorState
+	goal                    *agentproto.GoalState
+	orchestrator            *agentproto.OrchestratorState
 	schedUI                 agentSessionSchedUIState
 	warnings                []string
 	modelReroute            string
-	promptSuggestion        *agentsvc.PromptSuggestion
+	promptSuggestion        *agentproto.PromptSuggestion
 	latestTurnID            string
 	rewindInFlight          int
 	diagTraceSig            map[string]string
@@ -231,7 +231,7 @@ type agentRemoteStatEntry struct {
 
 type agentRuntimeModeLimitEntry struct {
 	supported []string
-	limits    []agentsvc.RuntimeModeLimit
+	limits    []agentproto.RuntimeModeLimit
 	fetchedAt time.Time
 	inFlight  bool
 }
@@ -283,10 +283,10 @@ type agentPaneView struct {
 	effortChangedAt          time.Time
 	effortSlider             agentEffortSliderState
 	attachments              []string
-	media                    []agentsvc.MediaInput
+	media                    []agentproto.MediaInput
 	triggerUI                paneTriggerSearchState
-	selectedSkills           []agentsvc.SkillInput
-	mentions                 []agentsvc.MentionInput
+	selectedSkills           []agentproto.SkillInput
+	mentions                 []agentproto.MentionInput
 	skillCard                agentSkillCardState
 	reqDeck                  paneReqDeckInputState
 	wsGitA                   paneWorkspaceBranchState
@@ -393,14 +393,14 @@ type workspaceNavEntry struct {
 }
 
 type agentFrontendState struct {
-	index agentsvc.IndexSnapshot
+	index agentproto.IndexSnapshot
 	// indexLoaded reports that the local server's codex index has arrived
 	// since the last connect. Until then the session list is empty, so
 	// restart policies must not treat that emptiness as "no running turns".
 	indexLoaded          bool
 	statCaches           agentFrontendCaches
 	providerStat         agentProviderStatusState
-	claude               agentsvc.ClaudeStatus
+	claude               agentproto.ClaudeStatus
 	sessions             map[string]*agentSessionView
 	panes                map[string]*agentPaneView
 	collapsedProjects    map[string]bool
@@ -424,10 +424,10 @@ type agentFrontendState struct {
 	localOptimistic      int
 	cosmosSeedOverride   uint64
 	binCodex             agentCodexBinUIState
-	agyBinary            agentsvc.ProviderBinaryState
+	agyBinary            agentproto.ProviderBinaryState
 	binExtA              agentAgyBinUIState
 	binExtB              agentExtCLIBinUIState
-	kongCLI              agentsvc.KongCLICommandState
+	kongCLI              agentproto.KongCLICommandState
 	kongCLILoaded        bool
 	kongCLILoading       bool
 	kongCLIReqBusy       bool
@@ -435,7 +435,7 @@ type agentFrontendState struct {
 	dismissedSuggestions map[string]bool
 	experimentalSyncSeq  uint64
 	archivePolicySyncSeq uint64
-	profiles             []agentsvc.ExecutionProfile
+	profiles             []agentproto.ExecutionProfile
 	prefetchActive       map[string]bool
 	composerDrafts       composerDraftsState
 }
@@ -464,21 +464,21 @@ func newAgentFrontendState() agentFrontendState {
 			gitBranchCache:          make(map[string]*agentGitBranchEntry),
 			gitSummaryCache:         make(map[string]*agentGitSummaryEntry),
 			imageThumbCache:         make(map[string]*agentThumbEntry),
-			skillsByProject:         make(map[string][]agentsvc.SkillMeta),
+			skillsByProject:         make(map[string][]agentproto.SkillMeta),
 			skillsLoading:           make(map[string]bool),
 			skillsCacheGen:          make(map[string]uint64),
 			runtimeModeLimits:       make(map[string]*agentRuntimeModeLimitEntry),
 			audioMetaCache:          make(map[string]agentAudioMeta),
 		},
 		binExtB: agentExtCLIBinUIState{
-			extBinaries:               make(map[string]agentsvc.ProviderBinaryState),
+			extBinaries:               make(map[string]agentproto.ProviderBinaryState),
 			extBinaryLoaded:           make(map[string]bool),
 			extBinaryReqBusy:          make(map[string]bool),
-			extBinariesByServer:       make(map[string]map[string]agentsvc.ProviderBinaryState),
+			extBinariesByServer:       make(map[string]map[string]agentproto.ProviderBinaryState),
 			extBinariesServerLoaded:   make(map[string]bool),
 			extBinariesServerLoading:  make(map[string]bool),
 			extBinariesServerFailedAt: make(map[string]time.Time),
-			extModels:                 make(map[string][]agentsvc.ModelOption),
+			extModels:                 make(map[string][]agentproto.ModelOption),
 			extModelsLoaded:           make(map[string]bool),
 			extModelsLoading:          make(map[string]bool),
 			extModelsFailedAt:         make(map[string]time.Time),

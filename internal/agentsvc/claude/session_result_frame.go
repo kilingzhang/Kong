@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
@@ -93,7 +94,7 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 			bgCount := s.runningBackgroundTaskCountLocked()
 			s.mu.Unlock()
 			if wasWakeup {
-				s.emitEvent(agentsvc.SessionEvent{
+				s.emitEvent(agentproto.SessionEvent{
 					Type:                    "background_tasks_changed",
 					SessionID:               s.sessionID,
 					ThreadID:                nativeID,
@@ -196,7 +197,7 @@ func (s *Session) flushOpenStreamItemWithStatus(nativeID, turnID, finalStatus st
 	}
 }
 
-func (s *Session) closeOpenStreamLocked(nativeID, turnID, finalStatus string) (agentsvc.SessionEvent, bool) {
+func (s *Session) closeOpenStreamLocked(nativeID, turnID, finalStatus string) (agentproto.SessionEvent, bool) {
 	ev, hadText, ok := s.stream.textStream.Close(s.sessionID, nativeID, turnID, finalStatus)
 	if ok && hadText {
 		s.stream.emittedAssistantText = true
@@ -204,7 +205,7 @@ func (s *Session) closeOpenStreamLocked(nativeID, turnID, finalStatus string) (a
 	return ev, ok
 }
 
-func (s *Session) emitEvent(ev agentsvc.SessionEvent) {
+func (s *Session) emitEvent(ev agentproto.SessionEvent) {
 	if s.onEvent != nil {
 		s.onEvent(ev)
 	}
@@ -332,7 +333,7 @@ func (s *Session) handleRateLimitInfo(info *protocol.RateLimitInfo) {
 	} else if s.driver.resolveScopedLim != nil {
 		scopedName = s.driver.resolveScopedLim()
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "warning",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -362,7 +363,7 @@ type claudeResultUsageCommit struct {
 	rawCacheRead   int64
 	ctxWindow      *int64
 	usageStatus    string
-	otherUsage     *agentsvc.TokenUsagePair
+	otherUsage     *agentproto.TokenUsagePair
 	cacheTTL       int64
 	hasSubagents   bool
 	rootModels     []string
@@ -402,7 +403,7 @@ func (s *Session) commitAndEmitResultTokenUsage(p claudeResultUsageCommit) {
 	s.usage.curMsgUsage = nil
 	s.usage.lastStepUsage = nil
 	s.tasks.turnStepCount = 0
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.turnStepCum = agentproto.TokenUsageSnapshot{}
 	s.usage.compactionTokens = 0
 	s.usage.hasCompactionTokens = false
 	s.usage.stepStartedAt = time.Time{}
@@ -451,7 +452,7 @@ func (s *Session) commitAndEmitResultTokenUsage(p claudeResultUsageCommit) {
 		evDurationMs = p.durationAPIMs
 	}
 
-	snap := &agentsvc.TokenUsageSnapshot{
+	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               cum.TotalTokens,
 		InputTokens:               cum.InputTokens,
 		CachedInputTokens:         cum.CachedInputTokens,
@@ -475,7 +476,7 @@ func (s *Session) commitAndEmitResultTokenUsage(p claudeResultUsageCommit) {
 	s.mu.Lock()
 	s.usage.lastTurnUsage = snap
 	s.mu.Unlock()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   p.nativeID,

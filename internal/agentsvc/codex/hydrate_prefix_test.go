@@ -3,11 +3,10 @@
 package codex
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
-	"kong/internal/agentsvc"
 )
 
 func TestMatchPaginatedKnownTurnPrefix(t *testing.T) {
@@ -21,7 +20,7 @@ func TestMatchPaginatedKnownTurnPrefix(t *testing.T) {
 		mk("t2", protocol.TurnStatusCompleted),
 		mk("t1", protocol.TurnStatusCompleted),
 	}
-	known := []agentsvc.KnownTurnFingerprint{
+	known := []agentproto.KnownTurnFingerprint{
 		{TurnID: "t0", Status: "completed", ItemCount: 2},
 		{TurnID: "t1", Status: "completed", ItemCount: 3},
 		{TurnID: "t2", Status: "completed", ItemCount: 4},

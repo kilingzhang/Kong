@@ -7,6 +7,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
@@ -17,8 +18,8 @@ import (
 
 type codexThreadEnsureParams struct {
 	proc                 *appserver.Process
-	sess                 agentsvc.Session
-	proj                 agentsvc.Project
+	sess                 agentproto.Session
+	proj                 agentproto.Project
 	model                string
 	effort               string
 	runtimeMode          string
@@ -65,8 +66,8 @@ func (d *Driver) devInstrFor(sessionID, threadID string) (string, bool) {
 func (d *Driver) ensureThreadForSession(
 	ctx context.Context,
 	proc *appserver.Process,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	model string,
 	effort string,
 	runtimeMode string,
@@ -80,7 +81,7 @@ func (d *Driver) ensureThreadForSession(
 	})
 }
 
-func (d *Driver) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Process, sess agentsvc.Session, proj agentsvc.Project) error {
+func (d *Driver) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Process, sess agentproto.Session, proj agentproto.Project) error {
 	tid := sess.ActiveNativeThreadID()
 	if tid == "" {
 		return errors.New("codex session has no native thread id")
@@ -90,11 +91,11 @@ func (d *Driver) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Pr
 }
 
 // BeforeTurnPrepare executes sidechat thread/fork before prompt preparation so forked sessions use ContextFraming.
-func (d *Driver) BeforeTurnPrepare(ctx context.Context, sess agentsvc.Session, cfg *agentsvc.ProviderSessionConfig) {
+func (d *Driver) BeforeTurnPrepare(ctx context.Context, sess agentproto.Session, cfg *agentsvc.ProviderSessionConfig) {
 	if d == nil || d.svc == nil || !sess.IsSideChat() || sess.SideChat == nil || !sess.SideChat.ForkPending {
 		return
 	}
-	if sess.NativeThreadIDForEngine(agentsvc.EngineCodex) != "" {
+	if sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" {
 		return
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
@@ -144,7 +145,7 @@ func (d *Driver) ensureThreadForSessionWithMCP(ctx context.Context, p codexThrea
 	if d.svc != nil {
 		shellEnv, toolSig = d.svc.SessionToolConfig(p.sess.ID)
 	}
-	curThreadID := p.sess.NativeThreadIDForEngine(agentsvc.EngineCodex)
+	curThreadID := p.sess.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if curThreadID == "" {
 		if id, m, e, ok, fErr := d.tryForkSideChatThread(ctx, p, shellEnv, toolSig); fErr != nil || ok {
 			return id, m, e, fErr
@@ -207,8 +208,8 @@ func (d *Driver) tryForkSideChatThread(
 	d.svc.RecordToolConfig(sess.ID, resp.Thread.ID, toolSig)
 	d.recordDevInstr(sess.ID, resp.Thread.ID, devInstr)
 	d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", firstNonEmpty(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
-	if _, _, updateErr := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
-		st.BindProviderThread(agentsvc.DriverCodex, firstNonEmpty(st.UserSelection.ProviderInstanceID, "codex:default"), st.UserSelection.ServerID, resp.Thread.ID, 0)
+	if _, _, updateErr := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		st.BindProviderThread(agentproto.DriverCodex, firstNonEmpty(st.UserSelection.ProviderInstanceID, "codex:default"), st.UserSelection.ServerID, resp.Thread.ID, 0)
 		sc := st.EnsureSideChatState()
 		sc.ForkPending = false
 		sc.ForkedFromParent = true
@@ -231,7 +232,7 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 	sess := p.sess
 	if d.svc != nil && sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && sess.SideChat.ContextDigest == "")) {
 		framing, digest := d.svc.BuildSideChatContext(ctx, sess)
-		if _, _, err := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+		if _, _, err := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 			sc := st.EnsureSideChatState()
 			sc.ContextFraming = framing
 			sc.ContextDigest = digest

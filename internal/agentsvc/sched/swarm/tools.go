@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 
@@ -74,8 +75,8 @@ func (m *Module) HandleToolCall(ctx context.Context, callerSessionID, toolName s
 }
 
 type callerIdentity struct {
-	session       agentsvc.Session
-	project       agentsvc.Project
+	session       agentproto.Session
+	project       agentproto.Project
 	swarmID       string
 	member        MemberRecord
 	isCoordinator bool
@@ -108,7 +109,7 @@ func (m *Module) authenticateCaller(callerSessionID string) (callerIdentity, err
 		project:       proj,
 		swarmID:       swarmID,
 		member:        member,
-		isCoordinator: isCoordinatorSession(&sess) || member.Role == agentsvc.SessionRoleCoordinator,
+		isCoordinator: isCoordinatorSession(&sess) || member.Role == agentproto.SessionRoleCoordinator,
 	}, nil
 }
 
@@ -169,13 +170,13 @@ func (m *Module) HandleManage(ctx context.Context, callerSessionID string, args 
 		}
 		plan, err := m.board.Plan(caller.swarmID)
 		if err != nil || plan == nil {
-			plan = &agentsvc.SwarmPlan{Mode: caller.member.Mode}
+			plan = &agentproto.SwarmPlan{Mode: caller.member.Mode}
 		}
 		plan.Goal = title
 		if err := m.board.WritePlan(caller.swarmID, *plan); err != nil {
 			return ManageResult{}, err
 		}
-		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentproto.Session) {
 			s.Title = title
 		})
 		head, _ := m.board.HeadSeq(caller.swarmID)
@@ -220,13 +221,13 @@ func (m *Module) HandleManage(ctx context.Context, callerSessionID string, args 
 		nextMode := NormalizeMode(args.Mode)
 		plan, err := m.board.Plan(caller.swarmID)
 		if err != nil || plan == nil {
-			plan = &agentsvc.SwarmPlan{}
+			plan = &agentproto.SwarmPlan{}
 		}
 		plan.Mode = nextMode
 		if err := m.board.WritePlan(caller.swarmID, *plan); err != nil {
 			return ManageResult{}, err
 		}
-		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentproto.Session) {
 			if s.Schedulers.Swarm != nil {
 				s.Schedulers.Swarm.Mode = nextMode
 			}
@@ -262,7 +263,7 @@ func (m *Module) HandleManage(ctx context.Context, callerSessionID string, args 
 	}
 }
 
-func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor string) (*agentsvc.ExecutionProfile, string) {
+func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor string) (*agentproto.ExecutionProfile, string) {
 	if name := strings.TrimSpace(explicitAuthor); name != "" {
 		if rec, found, err := m.board.FindMember(caller.swarmID, name); err == nil && found {
 			prof := rec.Profile.Clone()
@@ -282,7 +283,7 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 		var best *MemberRecord
 		for i := range members {
 			rec := members[i]
-			if rec.Killed || rec.Role == agentsvc.SessionRoleCoordinator || rec.Archetype == ArchetypeVerify {
+			if rec.Killed || rec.Role == agentproto.SessionRoleCoordinator || rec.Archetype == ArchetypeVerify {
 				continue
 			}
 			if rec.Archetype == ArchetypeScopedEdit || rec.Archetype == ArchetypeComplexModule {
@@ -304,7 +305,7 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 	return &prof, caller.session.ID
 }
 
-func hasProfileIdentity(p agentsvc.ExecutionProfile) bool {
+func hasProfileIdentity(p agentproto.ExecutionProfile) bool {
 	return strings.TrimSpace(p.Driver) != "" ||
 		strings.TrimSpace(p.ProviderInstanceID) != "" ||
 		strings.TrimSpace(p.Model) != ""
@@ -315,7 +316,7 @@ func (m *Module) handleKill(ctx context.Context, caller callerIdentity, args Man
 	if targetName == "" {
 		return ManageResult{}, fmt.Errorf("%w: target member name is required", ErrInvalidArgument)
 	}
-	if targetName == agentsvc.SessionRoleCoordinator {
+	if targetName == agentproto.SessionRoleCoordinator {
 		return ManageResult{}, fmt.Errorf("%w: coordinator cannot be killed", ErrCapabilityDenied)
 	}
 	target, found, err := m.board.FindMember(caller.swarmID, targetName)
@@ -362,7 +363,7 @@ func (m *Module) handleKill(ctx context.Context, caller callerIdentity, args Man
 		m.emitDeltaToCoordinator(caller.swarmID, coordID, head)
 	}
 
-	status := agentsvc.SwarmMemberStatus{
+	status := agentproto.SwarmMemberStatus{
 		Name:            updated.Name,
 		SessionID:       updated.SessionID,
 		Role:            updated.Role,
@@ -422,9 +423,9 @@ func (m *Module) handleModelSwitch(ctx context.Context, caller callerIdentity, a
 	if effort := strings.TrimSpace(args.Effort); effort != "" {
 		nextProf.Effort = effort
 	}
-	nextProf = agentsvc.NormalizeExecutionProfile(nextProf)
+	nextProf = agentproto.NormalizeExecutionProfile(nextProf)
 
-	if _, err := m.host.UpdateSession(target.SessionID, func(s *agentsvc.Session) {
+	if _, err := m.host.UpdateSession(target.SessionID, func(s *agentproto.Session) {
 		s.UserSelection = nextProf.Clone()
 	}); err != nil {
 		return ManageResult{}, err
@@ -442,7 +443,7 @@ func (m *Module) handleModelSwitch(ctx context.Context, caller callerIdentity, a
 		m.emitDeltaToCoordinator(caller.swarmID, coordID, head)
 	}
 
-	status := agentsvc.SwarmMemberStatus{
+	status := agentproto.SwarmMemberStatus{
 		Name:            updated.Name,
 		SessionID:       updated.SessionID,
 		Role:            updated.Role,
@@ -472,7 +473,7 @@ func (m *Module) HandlePostMessage(ctx context.Context, callerSessionID string, 
 		return PostMessageResult{}, fmt.Errorf("%w: text is required", ErrInvalidArgument)
 	}
 
-	msg, err := m.board.AppendMessage(caller.swarmID, agentsvc.SwarmBoardMessage{
+	msg, err := m.board.AppendMessage(caller.swarmID, agentproto.SwarmBoardMessage{
 		Sender:          caller.member.Name,
 		SenderSessionID: caller.session.ID,
 		Text:            text,
@@ -538,7 +539,7 @@ func (m *Module) HandleReadBoard(ctx context.Context, callerSessionID string, ar
 	}
 
 	var (
-		msgs    []agentsvc.SwarmBoardMessage
+		msgs    []agentproto.SwarmBoardMessage
 		headSeq int64
 		hasMore bool
 	)
@@ -561,7 +562,7 @@ func (m *Module) HandleReadBoard(ctx context.Context, callerSessionID string, ar
 	if len(args.Seqs) == 0 && len(msgs) > 0 {
 		if highest := msgs[len(msgs)-1].Seq; highest > lastRead {
 			lastRead = highest
-			_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentsvc.Session) {
+			_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentproto.Session) {
 				if s.Schedulers.Swarm != nil && lastRead > s.Schedulers.Swarm.LastReadSeq {
 					s.Schedulers.Swarm.LastReadSeq = lastRead
 				}
@@ -569,7 +570,7 @@ func (m *Module) HandleReadBoard(ctx context.Context, callerSessionID string, ar
 		}
 	}
 	if msgs == nil {
-		msgs = []agentsvc.SwarmBoardMessage{}
+		msgs = []agentproto.SwarmBoardMessage{}
 	}
 	return ReadBoardResult{
 		SwarmID:     caller.swarmID,
@@ -596,12 +597,12 @@ func (m *Module) HandleWait(ctx context.Context, callerSessionID string, args Wa
 		since = 0
 	}
 
-	var matched []agentsvc.SwarmBoardMessage
+	var matched []agentproto.SwarmBoardMessage
 	var headSeq int64
 	if mentionsOnly {
 		matched, headSeq, err = m.board.UnreadMentionsFor(caller.swarmID, caller.member, since)
 	} else {
-		var all []agentsvc.SwarmBoardMessage
+		var all []agentproto.SwarmBoardMessage
 		all, headSeq, _, err = m.board.ReadMessagesSince(caller.swarmID, since, DefaultReadLimit)
 		for _, msg := range all {
 			if !strings.EqualFold(msg.Sender, caller.member.Name) {
@@ -617,7 +618,7 @@ func (m *Module) HandleWait(ctx context.Context, callerSessionID string, args Wa
 	if len(matched) > 0 {
 		if highest := matched[len(matched)-1].Seq; highest > lastRead {
 			lastRead = highest
-			_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentsvc.Session) {
+			_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentproto.Session) {
 				if s.Schedulers.Swarm != nil && lastRead > s.Schedulers.Swarm.LastReadSeq {
 					s.Schedulers.Swarm.LastReadSeq = lastRead
 				}
@@ -640,7 +641,7 @@ func (m *Module) HandleWait(ctx context.Context, callerSessionID string, args Wa
 	}
 	if ackSeq > lastRead {
 		lastRead = ackSeq
-		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(caller.session.ID, func(s *agentproto.Session) {
 			if s.Schedulers.Swarm != nil && lastRead > s.Schedulers.Swarm.LastReadSeq {
 				s.Schedulers.Swarm.LastReadSeq = lastRead
 			}
@@ -658,14 +659,14 @@ func (m *Module) HandleWait(ctx context.Context, callerSessionID string, args Wa
 	}, nil
 }
 
-func capMessageSliceBytes(msgs []agentsvc.SwarmBoardMessage, hasMore bool, limit int) ([]agentsvc.SwarmBoardMessage, bool) {
+func capMessageSliceBytes(msgs []agentproto.SwarmBoardMessage, hasMore bool, limit int) ([]agentproto.SwarmBoardMessage, bool) {
 	if limit <= 0 || len(msgs) == 0 {
 		return msgs, hasMore
 	}
 	if sz, ok := marshaledSize(msgs); ok && sz <= limit {
 		return msgs, hasMore
 	}
-	out := make([]agentsvc.SwarmBoardMessage, 0, len(msgs))
+	out := make([]agentproto.SwarmBoardMessage, 0, len(msgs))
 	for i, msg := range msgs {
 		cand := append(slices.Clone(out), msg)
 		if sz, ok := marshaledSize(cand); ok && sz <= limit {

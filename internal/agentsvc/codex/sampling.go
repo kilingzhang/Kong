@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -112,8 +113,8 @@ func (d *Driver) CancelThreadSample(reqID string) {
 }
 
 // LatestCompletedTurnID finds the newest settled turn ID for sess via paginated thread inspection.
-func (d *Driver) LatestCompletedTurnID(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project) (string, error) {
-	threadID := sess.NativeThreadIDForEngine(agentsvc.EngineCodex)
+func (d *Driver) LatestCompletedTurnID(ctx context.Context, sess agentproto.Session, proj agentproto.Project) (string, error) {
+	threadID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if threadID == "" {
 		threadID = sess.ActiveNativeThreadID()
 	}

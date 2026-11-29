@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 )
 
@@ -22,10 +23,10 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	_ = h
 
 	threadID := "01a1f806-1283-77f1-8712-7e62886c82b0"
-	a.agent.index.Sessions = append([]agentsvc.Session(nil), a.agent.index.Sessions...)
+	a.agent.index.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].BindProviderThread(agentsvc.DriverCodex, "codex:default", "local", threadID, 0)
+			a.agent.index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 		}
 	}
 
@@ -54,7 +55,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	st := a.ensureWireInspectorUIState(sess.ID)
 	st.loadedOnce = true
 	st.loadErr = ""
-	st.snapshot = agentsvc.CodexWireTraceSnapshot{
+	st.snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		RolloutPath:     "/Users/dev/.codex/sessions/2026/11/20/rollout-" + threadID + ".jsonl",
@@ -64,7 +65,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 		TotalCostUSD:    99.98,
 		TotalCacheSaved: 534.38,
 		TotalTurns:      8,
-		ModelStats: []agentsvc.CodexWireModelStats{
+		ModelStats: []agentproto.CodexWireModelStats{
 			{
 				Model:               "gpt-6.2-astra",
 				Calls:               478,
@@ -102,7 +103,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				CostSource:          "builtin",
 			},
 		},
-		Turns: []agentsvc.CodexWireTurnSummary{
+		Turns: []agentproto.CodexWireTurnSummary{
 			{
 				Index: 146, TurnID: "turn-146", StartedAt: "2026-11-21T03:20:00Z", EndedAt: "2026-11-21T03:26:14Z",
 				Model: "gpt-6.2-sol", Models: []string{"gpt-6.2-astra", "gpt-6.2-sol"}, Effort: "medium",
@@ -126,14 +127,14 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Calls:         14, ToolCalls: 14, DeveloperCount: 2, CompactionCount: 1, CompactionPreTok: 245100, CompactionPostTok: 110000,
 				InputTokens: 520000, CachedTokens: 478400, OutputTokens: 4200,
 				NetDeltaTokens: -121500, CacheHitRate: 0.92, HasCacheRate: true, CostUSD: 0.436, CostSource: "builtin",
-				Entries: []agentsvc.CodexWireTraceEntry{
+				Entries: []agentproto.CodexWireTraceEntry{
 					{
 						ID: "t148-cmp", Seq: 11500, Line: 21200, Timestamp: "2026-11-21T03:29:40Z",
 						Kind: "compaction", Direction: "sys", Model: "gpt-6.2-astra",
 						Title: "Compaction #59 (3 retained items)", Preview: "245.1K → 110.0K tokens",
 						Content: "replacement_history breakdown (3 items, 2600 bytes)", RawBytes: 2600,
 						DeltaInputTokens: -121500, CompactionPreTok: 245100, CompactionPostTok: 110000,
-						CompactionSummary: []agentsvc.CodexCompactionBucket{
+						CompactionSummary: []agentproto.CodexCompactionBucket{
 							{Label: "compaction_encrypted", Count: 1, Bytes: 2400, EstTokens: 101530, SharePct: 92.3},
 							{Label: "kong_scheduler_context (developer)", Count: 1, Bytes: 110, EstTokens: 4620, SharePct: 4.2},
 							{Label: "AGENTS.md (user)", Count: 1, Bytes: 90, EstTokens: 3850, SharePct: 3.5},
@@ -180,7 +181,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 				Calls:         17, ToolCalls: 17, ReasoningCount: 2, DeveloperCount: 1, RPCCount: 1,
 				InputTokens: 880000, CachedTokens: 871200, OutputTokens: 1850,
 				NetDeltaTokens: 29600, PeakDeltaTokens: 29600, CacheHitRate: 0.99, HasCacheRate: true, CostUSD: 1.70, CostSource: "builtin",
-				Entries: []agentsvc.CodexWireTraceEntry{
+				Entries: []agentproto.CodexWireTraceEntry{
 					{
 						ID: "t153-rpc", Seq: 11591, Timestamp: "2026-11-21T03:43:35Z",
 						Kind: "rpc", Direction: "out", Role: "kong", Model: "gpt-6.2-astra", Effort: "high",
@@ -332,7 +333,7 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	st.filterMode = ""
 	delete(st.expandedTurns, t153Key)
 	for i := 1; i <= 25; i++ {
-		st.snapshot.Turns = append(st.snapshot.Turns, agentsvc.CodexWireTurnSummary{
+		st.snapshot.Turns = append(st.snapshot.Turns, agentproto.CodexWireTurnSummary{
 			Index:         i,
 			TurnID:        fmt.Sprintf("turn-pad-%d", i),
 			Model:         "gpt-6.2-astra",
@@ -377,7 +378,7 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 		Text: "排查 P2P 发现与多线路组网", Status: "completed", Completed: true,
 	})
 	sv.contentSeq++
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:               505_320_000,
 		InputTokens:               503_730_000,
 		CachedInputTokens:         470_150_000,
@@ -393,7 +394,7 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 
 	st := a.ensureWireInspectorUIState(sess.ID)
 	st.loadedOnce = true
-	st.snapshot = agentsvc.CodexWireTraceSnapshot{
+	st.snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        "01a1f806-1283-77f1-8712-7e62886c82b0",
 		ContextWindow:   258400,
@@ -401,7 +402,7 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 		CompactionCount: 59,
 		TotalCostUSD:    102.66,
 		TotalCacheSaved: 573.40,
-		ModelStats: []agentsvc.CodexWireModelStats{
+		ModelStats: []agentproto.CodexWireModelStats{
 			{
 				Model: "gpt-6.2-astra", Calls: 504,
 				InputTokens: 81_370_000, UncachedInputTokens: 8_320_000, CachedInputTokens: 73_050_000, OutputTokens: 123_900,
@@ -546,8 +547,8 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].UserSelection = agentsvc.ExecutionProfile{
-				Driver:             agentsvc.DriverACP,
+			a.agent.index.Sessions[i].UserSelection = agentproto.ExecutionProfile{
+				Driver:             agentproto.DriverACP,
 				ProviderInstanceID: "acp:antigravity",
 			}
 		}
@@ -576,10 +577,10 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	a.motion = int(motionOff)
 
 	threadID := "01a1fa52-4120-7c10-9100-abcdef123456"
-	a.agent.index.Sessions = append([]agentsvc.Session(nil), a.agent.index.Sessions...)
+	a.agent.index.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].BindProviderThread(agentsvc.DriverCodex, "codex:default", "local", threadID, 0)
+			a.agent.index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 		}
 	}
 
@@ -592,7 +593,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	st.loadedOnce = true
 
 	// Case A: Fully-priced mixed orchestration session (exact Mix vs Solo delta comparison + diagnostic badges + model filter + cost sort).
-	st.snapshot = agentsvc.CodexWireTraceSnapshot{
+	st.snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		ContextWindow:   258400,
@@ -601,7 +602,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 		TotalCostUSD:    18.42,
 		TotalCacheSaved: 94.10,
 		TotalTurns:      24,
-		Diagnostics: agentsvc.CodexWireDiagnostics{
+		Diagnostics: agentproto.CodexWireDiagnostics{
 			PricedTokenShare:   1.0,
 			ModelSwitchCount:   19,
 			SwitchCacheDrops:   2,
@@ -612,7 +613,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 			AvgCostPerTurnUSD:  0.77,
 			EffectiveCostPer1M: 0.24,
 		},
-		ModelStats: []agentsvc.CodexWireModelStats{
+		ModelStats: []agentproto.CodexWireModelStats{
 			{
 				Model: "gpt-6.2-astra", Calls: 42,
 				InputTokens: 9_200_000, UncachedInputTokens: 920_000, CachedInputTokens: 8_280_000, OutputTokens: 32_000,
@@ -624,11 +625,11 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 				CacheHitRate: 0.979, CostUSD: 4.30, CacheSavingsUSD: 19.58, CostSource: "builtin",
 			},
 		},
-		SingleModelEstimates: []agentsvc.CodexWireSingleModelEstimate{
+		SingleModelEstimates: []agentproto.CodexWireSingleModelEstimate{
 			{Model: "gpt-6.2-astra", InSession: true, EstCostUSD: 108.15, EstCacheSavedUSD: 664.92, CostPer1MTokens: 1.42, DeltaUSD: 89.73, DeltaPct: 83.0, HasDelta: true},
 			{Model: "gpt-6.2-sol", InSession: true, EstCostUSD: 14.20, EstCacheSavedUSD: 140.37, CostPer1MTokens: 0.19, DeltaUSD: -4.22, DeltaPct: -22.9, HasDelta: true},
 		},
-		Turns: []agentsvc.CodexWireTurnSummary{
+		Turns: []agentproto.CodexWireTurnSummary{
 			{
 				Index: 22, TurnID: "t22", EndedAt: "2026-11-21T04:12:00Z",
 				Model: "gpt-6.2-astra", Models: []string{"gpt-6.2-sol", "gpt-6.2-astra"}, ModelSwitched: true,
@@ -693,7 +694,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	// Case B: 100% unpriced single-model session (like deepseek-v4.1-flash in 01a1fa52) -> displays "— 未定价" instead of "$0.00" + reference benchmarks!
 	st.modelFilter = ""
 	st.sortMode = ""
-	st.snapshot = agentsvc.CodexWireTraceSnapshot{
+	st.snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		ContextWindow:   996000,
@@ -702,13 +703,13 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 		TotalCostUSD:    0,
 		TotalCacheSaved: 0,
 		TotalTurns:      48,
-		Diagnostics: agentsvc.CodexWireDiagnostics{
+		Diagnostics: agentproto.CodexWireDiagnostics{
 			PricedTokenShare:  0,
 			HasUnpricedModels: true,
 			AllUnpriced:       true,
 			AvgCallsPerTurn:   7.8,
 		},
-		ModelStats: []agentsvc.CodexWireModelStats{
+		ModelStats: []agentproto.CodexWireModelStats{
 			{
 				Model: "auto/deepseek-v4.1-flash", Calls: 374,
 				InputTokens: 54_800_000, UncachedInputTokens: 1_600_000, CachedInputTokens: 53_200_000, OutputTokens: 295_000,

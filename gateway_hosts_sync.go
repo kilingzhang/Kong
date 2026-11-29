@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -193,7 +193,7 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary,
 				if appliedAll {
 					for _, d := range summary.AgentIndexDeltas {
 						qDelta := qualifyAgentIndexDelta(id, d)
-						next, ok := agentsvc.ApplyIndexDelta(cur, qDelta)
+						next, ok := agentproto.ApplyIndexDelta(cur, qDelta)
 						if !ok {
 							appliedAll = false
 							break

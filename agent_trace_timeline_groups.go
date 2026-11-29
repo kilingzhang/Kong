@@ -2,13 +2,13 @@ package main
 
 import (
 	"cmp"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strings"
 )
 
-func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource *agentsvc.ResourceProtection) [][]agentTurnSegment {
+func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource *agentproto.ResourceProtection) [][]agentTurnSegment {
 	if sv == nil {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) 
 		if it.TurnID != "" {
 			presentTurnIDs[it.TurnID] = true
 		}
-		if it.Kind == agentsvc.TurnItemKindAnsweredInput {
+		if it.Kind == agentproto.TurnItemKindAnsweredInput {
 			markAnsweredInputItemSeen(existingIDs, it)
 		}
 	}
@@ -93,14 +93,14 @@ func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) 
 			atMs = rec.At.UnixMilli()
 		}
 		synth := &agentRenderItem{
-			ID:            agentsvc.AnsweredInputTurnItemID(entry.id),
+			ID:            agentproto.AnsweredInputTurnItemID(entry.id),
 			TurnID:        rec.TurnID,
-			Kind:          agentsvc.TurnItemKindAnsweredInput,
+			Kind:          agentproto.TurnItemKindAnsweredInput,
 			Status:        "completed",
 			StartedAtMs:   atMs,
 			CompletedAtMs: atMs,
 			Completed:     true,
-			AnsweredInput: &agentsvc.AnsweredInputRecord{
+			AnsweredInput: &agentproto.AnsweredInputRecord{
 				ID:        entry.id,
 				TurnID:    rec.TurnID,
 				ItemID:    rec.ItemID,
@@ -234,7 +234,7 @@ func (sv *agentSessionView) cachedTimelineGroupsFor(traceKey string, seg agentTu
 				case agentTimelineSubagents:
 					stillRunning := false
 					for _, it := range groups[i].items {
-						if it != nil && (agentsvc.IsSubagentActiveStatus(it.Status) || !it.Completed) {
+						if it != nil && (agentproto.IsSubagentActiveStatus(it.Status) || !it.Completed) {
 							stillRunning = true
 							break
 						}
@@ -485,7 +485,7 @@ func agentTraceSummaryLabel(tx locales.Messages, items []*agentRenderItem) strin
 func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 	var coveredAskItemIDs map[string]bool
 	for _, it := range items {
-		if it == nil || it.Kind != agentsvc.TurnItemKindAnsweredInput || it.AnsweredInput == nil {
+		if it == nil || it.Kind != agentproto.TurnItemKindAnsweredInput || it.AnsweredInput == nil {
 			continue
 		}
 		if coveredAskItemIDs == nil {
@@ -558,7 +558,7 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 				running:    false,
 				durationMs: it.DurationMs,
 			})
-		case agentsvc.TurnItemKindExtensionArtifact, agentsvc.TurnItemKindExtensionEvent:
+		case agentproto.TurnItemKindExtensionArtifact, agentproto.TurnItemKindExtensionEvent:
 			flushSpan()
 			flushSubagents()
 			groups = append(groups, agentTimelineGroup{
@@ -568,7 +568,7 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 				running:    false,
 				durationMs: it.DurationMs,
 			})
-		case agentsvc.TurnItemKindAnsweredInput:
+		case agentproto.TurnItemKindAnsweredInput:
 			if it.AnsweredInput == nil || len(it.AnsweredInput.Questions) == 0 {
 				continue
 			}
@@ -624,7 +624,7 @@ func buildTimelineSubagentGroup(subagentSpan []*agentRenderItem) agentTimelineGr
 	running := false
 	var minStart, maxEnd, maxDur int64
 	for _, it := range batch {
-		if agentsvc.IsSubagentActiveStatus(it.Status) || !it.Completed {
+		if agentproto.IsSubagentActiveStatus(it.Status) || !it.Completed {
 			running = true
 		}
 		if it.StartedAtMs > 0 && (minStart == 0 || it.StartedAtMs < minStart) {

@@ -22,44 +22,44 @@ type CapabilitiesProvider interface {
 // preparation (such as cancelling idle compaction timers or populating ResumeAtTurnID)
 // before a ProviderSession is opened or reused.
 type SessionTurnPrepHook interface {
-	BeforeTurnPrepare(ctx context.Context, sess Session, cfg *ProviderSessionConfig)
+	BeforeTurnPrepare(ctx context.Context, sess agentproto.Session, cfg *ProviderSessionConfig)
 }
 
 // StatusProvider is optionally implemented by a ProviderDriver that exposes readiness,
 // refresh, and provider-level configuration.
 type StatusProvider interface {
-	Status(ctx context.Context, opts ProviderStatusOptions) (ProviderStatusSnapshot, error)
-	RefreshStatus(ctx context.Context, opts ProviderStatusOptions) (ProviderStatusSnapshot, error)
-	Configure(ctx context.Context, cfg json.RawMessage) (ProviderStatusSnapshot, error)
+	Status(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error)
+	RefreshStatus(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error)
+	Configure(ctx context.Context, cfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error)
 }
 
 // BinaryManagerProvider is optionally implemented by a ProviderDriver that manages
 // installing, updating, configuring, and removing its CLI runtime binary.
 type BinaryManagerProvider interface {
-	BinaryStatus(ctx context.Context) (ProviderBinaryState, error)
-	ConfigureBinary(ctx context.Context, cfg ProviderBinaryConfig) (ProviderBinaryState, error)
-	CheckBinaryUpdates(ctx context.Context) (ProviderBinaryState, error)
-	AutoCheckBinary(ctx context.Context, force bool) (ProviderBinaryState, error)
-	StartBinaryInstall(ctx context.Context, opts ProviderInstallOptions) (ProviderBinaryState, error)
-	StartBinaryUpdate(ctx context.Context) (ProviderBinaryState, error)
-	CancelBinaryOp(ctx context.Context, operationID string) (ProviderBinaryState, error)
-	UninstallBinary(ctx context.Context) (ProviderBinaryState, error)
+	BinaryStatus(ctx context.Context) (agentproto.ProviderBinaryState, error)
+	ConfigureBinary(ctx context.Context, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error)
+	CheckBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error)
+	AutoCheckBinary(ctx context.Context, force bool) (agentproto.ProviderBinaryState, error)
+	StartBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error)
+	StartBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error)
+	CancelBinaryOp(ctx context.Context, operationID string) (agentproto.ProviderBinaryState, error)
+	UninstallBinary(ctx context.Context) (agentproto.ProviderBinaryState, error)
 }
 
 // AuthProvider is optionally implemented by a ProviderDriver with interactive login/logout flows.
 type AuthProvider interface {
-	ConfigureAuth(ctx context.Context, cfg json.RawMessage) (ProviderStatusSnapshot, error)
-	StartLogin(ctx context.Context, instanceID string) (ProviderStatusSnapshot, error)
-	SubmitAuthCallback(ctx context.Context, callbackURL string) (ProviderStatusSnapshot, error)
-	CancelLogin(ctx context.Context) (ProviderStatusSnapshot, error)
-	Logout(ctx context.Context, instanceID string) (ProviderStatusSnapshot, error)
+	ConfigureAuth(ctx context.Context, cfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error)
+	StartLogin(ctx context.Context, instanceID string) (agentproto.ProviderStatusSnapshot, error)
+	SubmitAuthCallback(ctx context.Context, callbackURL string) (agentproto.ProviderStatusSnapshot, error)
+	CancelLogin(ctx context.Context) (agentproto.ProviderStatusSnapshot, error)
+	Logout(ctx context.Context, instanceID string) (agentproto.ProviderStatusSnapshot, error)
 }
 
 // ExternalSessionProvider is optionally implemented by a ProviderDriver that discovers and
 // imports native external CLI conversations into Kong.
 type ExternalSessionProvider interface {
-	ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error)
-	SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error)
+	ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error)
+	SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error)
 }
 
 // HistoryLoadOptions controls persisted turn loading via HistoryProvider.
@@ -69,31 +69,31 @@ type HistoryLoadOptions struct {
 
 // HistorySnapshot carries persisted turns and lightweight metadata returned by HistoryProvider.
 type HistorySnapshot struct {
-	Turns      []HydrateTurn
+	Turns      []agentproto.HydrateTurn
 	ThreadID   string
-	TokenUsage *TokenUsageSnapshot
+	TokenUsage *agentproto.TokenUsageSnapshot
 	TurnDiff   string
 }
 
 // HistoryProvider is optionally implemented by a ProviderDriver that supplies native
 // session history hydration and persisted turn loading.
 type HistoryProvider interface {
-	HydrateSession(ctx context.Context, sess Session, proj Project, known []KnownTurnFingerprint) (HydrateResult, error)
-	LoadPersistedTurns(ctx context.Context, sess Session, proj Project, opts HistoryLoadOptions) (HistorySnapshot, error)
+	HydrateSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error)
+	LoadPersistedTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, error)
 }
 
 // SessionForkDriver is optionally implemented by a ProviderDriver that forks an existing
 // Kong session into a new session linked via Lineage.ForkedFromID.
 type SessionForkDriver interface {
-	ForkSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error)
+	ForkSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error)
 }
 
 // ProviderHandoffRequest supplies context for generating a read-only cross-engine handoff summary.
 type ProviderHandoffRequest struct {
-	Session Session
-	Project Project
+	Session agentproto.Session
+	Project agentproto.Project
 	Cwd     string
-	Binding ProviderThreadBinding
+	Binding agentproto.ProviderThreadBinding
 	Prompt  string
 }
 
@@ -106,13 +106,13 @@ type HandoffSampler interface {
 // CompactableDriver is optionally implemented by a ProviderDriver that triggers manual
 // context compaction for a session.
 type CompactableDriver interface {
-	CompactSession(ctx context.Context, sess Session, proj Project) error
+	CompactSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error
 }
 
 // SessionInterruptDriver is optionally implemented by a ProviderDriver to interrupt a session
 // even when no live ProviderSession handle is cached in Service (e.g. after daemon restart).
 type SessionInterruptDriver interface {
-	InterruptSession(ctx context.Context, sess Session) error
+	InterruptSession(ctx context.Context, sess agentproto.Session) error
 }
 
 // CustomTransportACPDriver is implemented by acp.Driver so DriverForProfile can route
@@ -125,9 +125,9 @@ type CustomTransportACPDriver interface {
 // InstanceManagerProvider is optionally implemented by a ProviderDriver supporting multiple
 // isolated account/config instances.
 type InstanceManagerProvider interface {
-	UpsertInstance(ctx context.Context, raw json.RawMessage) (ProviderStatusSnapshot, error)
-	RemoveInstance(ctx context.Context, id string) (ProviderStatusSnapshot, error)
-	SelectInstance(ctx context.Context, id string) (ProviderStatusSnapshot, error)
+	UpsertInstance(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error)
+	RemoveInstance(ctx context.Context, id string) (agentproto.ProviderStatusSnapshot, error)
+	SelectInstance(ctx context.Context, id string) (agentproto.ProviderStatusSnapshot, error)
 }
 
 // SessionMCPController is optionally implemented by a ProviderDriver that exposes per-session
@@ -147,19 +147,19 @@ type BackgroundTaskController interface {
 // TextGeneratorProvider is optionally implemented by a ProviderDriver supporting one-shot
 // stateless text generation.
 type TextGeneratorProvider interface {
-	GenerateText(ctx context.Context, req ProviderTextGenRequest) (ProviderTextGenResult, error)
+	GenerateText(ctx context.Context, req agentproto.ProviderTextGenRequest) (agentproto.ProviderTextGenResult, error)
 }
 
 // SkillsForInstanceProvider is optionally implemented by a ProviderDriver whose skill catalog
 // depends on providerInstanceID (such as isolated account config directories).
 type SkillsForInstanceProvider interface {
-	ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]SkillMeta, error)
+	ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]agentproto.SkillMeta, error)
 }
 
 // RuntimeModeLimitsProvider is optionally implemented by a ProviderDriver that reports
 // supported permission modes and per-directory mode limits.
 type RuntimeModeLimitsProvider interface {
-	RuntimeModeLimits(ctx context.Context, instanceID, cwd string) (RuntimeModeLimitsResponse, error)
+	RuntimeModeLimits(ctx context.Context, instanceID, cwd string) (agentproto.RuntimeModeLimitsResponse, error)
 }
 
 // CapabilitiesForDriver returns the declared ProviderCapabilities for drv, falling back to
@@ -171,26 +171,26 @@ func CapabilitiesForDriver(drv ProviderDriver) agentproto.ProviderCapabilities {
 	if cp, ok := drv.(CapabilitiesProvider); ok {
 		return cp.Capabilities()
 	}
-	if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverCodex) {
-		return agentproto.DefaultCapabilitiesForEngine(EngineCodex)
+	if strings.EqualFold(strings.TrimSpace(drv.Name()), agentproto.DriverCodex) {
+		return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineCodex)
 	}
-	if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverClaude) {
-		return agentproto.DefaultCapabilitiesForEngine(EngineClaude)
+	if strings.EqualFold(strings.TrimSpace(drv.Name()), agentproto.DriverClaude) {
+		return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude)
 	}
 	return agentproto.ProviderCapabilities{}
 }
 
 // DriverForEngine resolves the registered ProviderDriver handling the logical engine slug.
 func (s *Service) DriverForEngine(engine string) (ProviderDriver, bool) {
-	eng := NormalizeEngine(engine)
-	drvName, instID := DriverAndInstanceForEngine(eng)
-	return s.DriverForProfile(ExecutionProfile{
+	eng := agentproto.NormalizeEngine(engine)
+	drvName, instID := agentproto.DriverAndInstanceForEngine(eng)
+	return s.DriverForProfile(agentproto.ExecutionProfile{
 		Driver:             drvName,
 		ProviderInstanceID: instID,
 	})
 }
 
-func (s *Service) loadPersistedHistory(ctx context.Context, sess Session, proj Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
+func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
 			snap, err := hp.LoadPersistedTurns(ctx, sess, proj, opts)
@@ -205,15 +205,15 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess Session, proj P
 		}
 		eng := ""
 		if ns == localHistoryNamespaceClaude {
-			eng = EngineClaude
+			eng = agentproto.EngineClaude
 		}
 		return s.loadLocalHistorySnapshot(ns, sess, eng), true, nil
 	}
 	return HistorySnapshot{}, false, nil
 }
 
-func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine string, sess Session, proj Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
-	eng := NormalizeEngine(engine)
+func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine string, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
+	eng := agentproto.NormalizeEngine(engine)
 	if drv, ok := s.DriverForEngine(eng); ok && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
 			snap, err := hp.LoadPersistedTurns(ctx, sess, proj, opts)
@@ -232,66 +232,66 @@ func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine stri
 }
 
 // ProviderStatus returns a unified ProviderStatusSnapshot for driver.
-func (s *Service) ProviderStatus(ctx context.Context, driver string, opts ProviderStatusOptions) (ProviderStatusSnapshot, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderStatus(ctx context.Context, driver string, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if sp, ok := drv.(StatusProvider); ok {
 			return sp.Status(ctx, opts)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		if opts.Cached {
-			return BuildCodexProviderStatusSnapshot(s.CachedStatus(ctx)), nil
+			return agentproto.BuildCodexProviderStatusSnapshot(s.CachedStatus(ctx)), nil
 		}
-		return BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
+		return agentproto.BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
 	}
 	return s.externalProviderStatus(ctx, eng, false)
 }
 
 // ProviderRefreshStatus refreshes provider readiness/models for driver.
-func (s *Service) ProviderRefreshStatus(ctx context.Context, driver string, opts ProviderStatusOptions) (ProviderStatusSnapshot, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderRefreshStatus(ctx context.Context, driver string, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if sp, ok := drv.(StatusProvider); ok {
 			return sp.RefreshStatus(ctx, opts)
 		}
 	}
-	if eng == EngineCodex {
-		return BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
+	if eng == agentproto.EngineCodex {
+		return agentproto.BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
 	}
 	return s.externalProviderStatus(ctx, eng, true)
 }
 
 // ProviderConfigure updates provider-level configuration for driver.
-func (s *Service) ProviderConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (ProviderStatusSnapshot, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	drv, ok := s.DriverForEngine(eng)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	sp, ok := drv.(StatusProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return sp.Configure(ctx, rawCfg)
 }
 
-func (s *Service) externalProviderStatus(ctx context.Context, eng string, refresh bool) (ProviderStatusSnapshot, error) {
+func (s *Service) externalProviderStatus(ctx context.Context, eng string, refresh bool) (agentproto.ProviderStatusSnapshot, error) {
 	bin, err := s.ExternalCLIBinaryStatus(ctx, eng)
 	if err != nil {
-		return ProviderStatusSnapshot{}, err
+		return agentproto.ProviderStatusSnapshot{}, err
 	}
 	models, _ := s.ExternalEngineModels(ctx, eng, refresh)
-	return BuildExternalProviderStatusSnapshot(eng, bin, models), nil
+	return agentproto.BuildExternalProviderStatusSnapshot(eng, bin, models), nil
 }
 
 // ProviderModels lists or refreshes available models for driver/instanceID.
-func (s *Service) ProviderModels(ctx context.Context, driver, instanceID string, refresh bool) ([]ModelOption, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderModels(ctx context.Context, driver, instanceID string, refresh bool) ([]agentproto.ModelOption, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if refresh {
 			if sp, ok := drv.(StatusProvider); ok {
-				snap, err := sp.RefreshStatus(ctx, ProviderStatusOptions{
+				snap, err := sp.RefreshStatus(ctx, agentproto.ProviderStatusOptions{
 					InstanceID:    instanceID,
 					Force:         true,
 					RefreshModels: true,
@@ -309,7 +309,7 @@ func (s *Service) ProviderModels(ctx context.Context, driver, instanceID string,
 			return models, nil
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		if refresh {
 			return s.Status(ctx).Models, nil
 		}
@@ -319,8 +319,8 @@ func (s *Service) ProviderModels(ctx context.Context, driver, instanceID string,
 }
 
 // ProviderSkills lists skills for driver/instanceID and cwd.
-func (s *Service) ProviderSkills(ctx context.Context, driver, instanceID, cwd string) ([]SkillMeta, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderSkills(ctx context.Context, driver, instanceID, cwd string) ([]agentproto.SkillMeta, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if sp, ok := drv.(SkillsForInstanceProvider); ok {
 			return sp.ListSkillsForInstance(ctx, instanceID, cwd)
@@ -330,15 +330,15 @@ func (s *Service) ProviderSkills(ctx context.Context, driver, instanceID, cwd st
 			return skills, err
 		}
 	}
-	if eng == EngineClaude {
+	if eng == agentproto.EngineClaude {
 		return s.ListClaudeSkillsForInstance(ctx, instanceID, cwd)
 	}
 	return s.ListUniversalSkills(ctx, cwd)
 }
 
 // ProviderRuntimeModeLimits reports supported runtime modes and per-directory mode limits for a provider.
-func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanceID, cwd string) (RuntimeModeLimitsResponse, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanceID, cwd string) (agentproto.RuntimeModeLimitsResponse, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	cleanCwd := strings.TrimSpace(cwd)
 	cleanInst := strings.TrimSpace(instanceID)
 	if drv, ok := s.DriverForEngine(eng); ok {
@@ -347,46 +347,46 @@ func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanc
 		}
 	}
 	switch eng {
-	case EngineClaude:
-		return RuntimeModeLimitsResponse{
+	case agentproto.EngineClaude:
+		return agentproto.RuntimeModeLimitsResponse{
 			Driver:     eng,
 			InstanceID: cleanInst,
 			Cwd:        cleanCwd,
 			SupportedModes: []string{
-				RuntimeModeFullAccess,
-				RuntimeModeAuto,
-				RuntimeModeWorkspaceWrite,
-				RuntimeModeReadOnly,
+				agentproto.RuntimeModeFullAccess,
+				agentproto.RuntimeModeAuto,
+				agentproto.RuntimeModeWorkspaceWrite,
+				agentproto.RuntimeModeReadOnly,
 			},
 		}, nil
-	case EngineAntigravity:
-		return RuntimeModeLimitsResponse{
+	case agentproto.EngineAntigravity:
+		return agentproto.RuntimeModeLimitsResponse{
 			Driver:         eng,
 			InstanceID:     cleanInst,
 			Cwd:            cleanCwd,
 			SupportedModes: s.antigravitySupportedRuntimeModes(),
 		}, nil
 	default:
-		return RuntimeModeLimitsResponse{
+		return agentproto.RuntimeModeLimitsResponse{
 			Driver:     eng,
 			InstanceID: cleanInst,
 			Cwd:        cleanCwd,
 			SupportedModes: []string{
-				RuntimeModeFullAccess,
-				RuntimeModeWorkspaceWrite,
-				RuntimeModeReadOnly,
+				agentproto.RuntimeModeFullAccess,
+				agentproto.RuntimeModeWorkspaceWrite,
+				agentproto.RuntimeModeReadOnly,
 			},
 		}, nil
 	}
 }
 
 // ProviderBinaryList returns binary statuses for all supported managed/external CLI runtimes.
-func (s *Service) ProviderBinaryList(ctx context.Context) map[string]ProviderBinaryState {
+func (s *Service) ProviderBinaryList(ctx context.Context) map[string]agentproto.ProviderBinaryState {
 	out := s.ExternalCLIRuntimesStatus(ctx)
 	if out == nil {
-		out = make(map[string]ProviderBinaryState)
+		out = make(map[string]agentproto.ProviderBinaryState)
 	}
-	for _, eng := range []string{EngineCodex, EngineAntigravity} {
+	for _, eng := range []string{agentproto.EngineCodex, agentproto.EngineAntigravity} {
 		if st, err := s.ProviderBinaryStatus(ctx, eng); err == nil {
 			out[eng] = st
 		}
@@ -395,21 +395,21 @@ func (s *Service) ProviderBinaryList(ctx context.Context) map[string]ProviderBin
 }
 
 // ProviderBinaryStatus returns the binary state for driver.
-func (s *Service) ProviderBinaryStatus(ctx context.Context, driver string) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryStatus(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.BinaryStatus(ctx)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.ManagedProviderBinaryStatus(ctx), nil
 	}
 	return s.ExternalCLIBinaryStatus(ctx, eng)
 }
 
 // ProviderBinaryConfigure updates binary configuration for driver (or "*" for shared external CLI policy).
-func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg ProviderBinaryConfig, sharedPolicy string, sharedHours float64) (any, error) {
+func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg agentproto.ProviderBinaryConfig, sharedPolicy string, sharedHours float64) (any, error) {
 	trimmed := strings.TrimSpace(driver)
 	if trimmed == "" || trimmed == "*" {
 		pol := sharedPolicy
@@ -422,27 +422,27 @@ func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cf
 		}
 		return s.ConfigureExternalCLISharedPolicy(ctx, pol, hrs), nil
 	}
-	eng := NormalizeEngine(trimmed)
+	eng := agentproto.NormalizeEngine(trimmed)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.ConfigureBinary(ctx, cfg)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.ConfigureManagedProviderBinary(ctx, cfg)
 	}
 	return s.ConfigureExternalCLIBinary(ctx, eng, cfg)
 }
 
 // ProviderBinaryCheckUpdates checks for binary updates for driver.
-func (s *Service) ProviderBinaryCheckUpdates(ctx context.Context, driver string) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryCheckUpdates(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.CheckBinaryUpdates(ctx)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.CheckManagedProviderBinaryUpdates(ctx)
 	}
 	return s.CheckExternalCLIBinaryUpdates(ctx, eng)
@@ -454,9 +454,9 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 	if trimmed == "" || trimmed == "*" {
 		out := s.MaybeAutoCheckExternalCLIBinaries(ctx, force)
 		if out == nil {
-			out = make(map[string]ProviderBinaryState)
+			out = make(map[string]agentproto.ProviderBinaryState)
 		}
-		for _, eng := range []string{EngineCodex, EngineAntigravity} {
+		for _, eng := range []string{agentproto.EngineCodex, agentproto.EngineAntigravity} {
 			if drv, ok := s.DriverForEngine(eng); ok {
 				if bm, ok := drv.(BinaryManagerProvider); ok {
 					if st, err := bm.AutoCheckBinary(ctx, force); err == nil {
@@ -465,7 +465,7 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 					continue
 				}
 			}
-			if eng == EngineCodex {
+			if eng == agentproto.EngineCodex {
 				if st, err := s.MaybeAutoCheckManagedProviderBinary(ctx, force); err == nil {
 					out[eng] = st
 				}
@@ -473,13 +473,13 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 		}
 		return out, nil
 	}
-	eng := NormalizeEngine(trimmed)
+	eng := agentproto.NormalizeEngine(trimmed)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.AutoCheckBinary(ctx, force)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.MaybeAutoCheckManagedProviderBinary(ctx, force)
 	}
 	m := s.MaybeAutoCheckExternalCLIBinaries(ctx, force)
@@ -490,128 +490,128 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 }
 
 // ProviderBinaryInstall starts installing the CLI binary for driver.
-func (s *Service) ProviderBinaryInstall(ctx context.Context, driver string, opts ProviderInstallOptions) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryInstall(ctx context.Context, driver string, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.StartBinaryInstall(ctx, opts)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.StartManagedProviderBinaryInstall(ctx, opts)
 	}
 	return s.StartExternalCLIBinaryInstall(ctx, eng)
 }
 
 // ProviderBinaryUpdate starts updating the CLI binary for driver.
-func (s *Service) ProviderBinaryUpdate(ctx context.Context, driver string) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryUpdate(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.StartBinaryUpdate(ctx)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.StartManagedProviderBinaryUpdate(ctx)
 	}
 	return s.StartExternalCLIBinaryUpdate(ctx, eng)
 }
 
 // ProviderBinaryCancel cancels an in-flight binary install/update operation for driver.
-func (s *Service) ProviderBinaryCancel(ctx context.Context, driver, operationID string) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryCancel(ctx context.Context, driver, operationID string) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.CancelBinaryOp(ctx, operationID)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.CancelManagedProviderBinaryInstall(ctx, operationID)
 	}
 	return s.CancelExternalCLIBinaryOp(ctx, eng, operationID)
 }
 
 // ProviderBinaryUninstall uninstalls the CLI binary for driver.
-func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (ProviderBinaryState, error) {
-	eng := NormalizeEngine(driver)
+func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
+	eng := agentproto.NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.UninstallBinary(ctx)
 		}
 	}
-	if eng == EngineCodex {
+	if eng == agentproto.EngineCodex {
 		return s.UninstallManagedProviderBinary(ctx)
 	}
 	return s.UninstallCLIRuntime(ctx, eng)
 }
 
 // ProviderAuthConfigure updates authentication configuration for driver.
-func (s *Service) ProviderAuthConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderAuthConfigure(ctx context.Context, driver string, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	ap, ok := drv.(AuthProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return ap.ConfigureAuth(ctx, rawCfg)
 }
 
 // ProviderAuthLogin begins interactive login for driver/instanceID.
-func (s *Service) ProviderAuthLogin(ctx context.Context, driver, instanceID string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderAuthLogin(ctx context.Context, driver, instanceID string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	ap, ok := drv.(AuthProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return ap.StartLogin(ctx, instanceID)
 }
 
 // ProviderAuthCallback completes an interactive OAuth callback for driver.
-func (s *Service) ProviderAuthCallback(ctx context.Context, driver, callbackURL string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderAuthCallback(ctx context.Context, driver, callbackURL string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	ap, ok := drv.(AuthProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return ap.SubmitAuthCallback(ctx, callbackURL)
 }
 
 // ProviderAuthCancel cancels an in-flight interactive login flow for driver.
-func (s *Service) ProviderAuthCancel(ctx context.Context, driver string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderAuthCancel(ctx context.Context, driver string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	ap, ok := drv.(AuthProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return ap.CancelLogin(ctx)
 }
 
 // ProviderAuthLogout logs out driver/instanceID.
-func (s *Service) ProviderAuthLogout(ctx context.Context, driver, instanceID string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderAuthLogout(ctx context.Context, driver, instanceID string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	ap, ok := drv.(AuthProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return ap.Logout(ctx, instanceID)
 }
 
 // ProviderExternalSessionsList lists external native sessions for driver.
-func (s *Service) ProviderExternalSessionsList(ctx context.Context, driver, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error) {
+func (s *Service) ProviderExternalSessionsList(ctx context.Context, driver, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
 		return nil, ErrUnsupportedCapability
@@ -624,53 +624,53 @@ func (s *Service) ProviderExternalSessionsList(ctx context.Context, driver, proj
 }
 
 // ProviderExternalSessionsSync imports external native sessions for driver.
-func (s *Service) ProviderExternalSessionsSync(ctx context.Context, driver, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error) {
+func (s *Service) ProviderExternalSessionsSync(ctx context.Context, driver, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return 0, IndexSnapshot{}, ErrUnsupportedCapability
+		return 0, agentproto.IndexSnapshot{}, ErrUnsupportedCapability
 	}
 	ep, ok := drv.(ExternalSessionProvider)
 	if !ok {
-		return 0, IndexSnapshot{}, ErrUnsupportedCapability
+		return 0, agentproto.IndexSnapshot{}, ErrUnsupportedCapability
 	}
 	return ep.SyncExternalThreads(ctx, projectID, includeArchived, threadIDs)
 }
 
 // ProviderInstancesUpsert creates or updates a provider account instance.
-func (s *Service) ProviderInstancesUpsert(ctx context.Context, driver string, raw json.RawMessage) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderInstancesUpsert(ctx context.Context, driver string, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	im, ok := drv.(InstanceManagerProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return im.UpsertInstance(ctx, raw)
 }
 
 // ProviderInstancesRemove deletes a provider account instance.
-func (s *Service) ProviderInstancesRemove(ctx context.Context, driver, id string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderInstancesRemove(ctx context.Context, driver, id string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	im, ok := drv.(InstanceManagerProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return im.RemoveInstance(ctx, id)
 }
 
 // ProviderInstancesSelect activates a provider account instance.
-func (s *Service) ProviderInstancesSelect(ctx context.Context, driver, id string) (ProviderStatusSnapshot, error) {
+func (s *Service) ProviderInstancesSelect(ctx context.Context, driver, id string) (agentproto.ProviderStatusSnapshot, error) {
 	drv, ok := s.DriverForEngine(driver)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	im, ok := drv.(InstanceManagerProvider)
 	if !ok {
-		return ProviderStatusSnapshot{}, ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, ErrUnsupportedCapability
 	}
 	return im.SelectInstance(ctx, id)
 }
@@ -739,26 +739,26 @@ func (s *Service) driverForSessionOrName(driver, sessionID string) (ProviderDriv
 
 type managedLifecycleTurnInput struct {
 	ps                  ProviderSession
-	sess                Session
+	sess                agentproto.Session
 	prompt              string
-	opts                TurnOptions
+	opts                agentproto.TurnOptions
 	plan                TurnPlan
-	effProfile          ExecutionProfile
-	handoff             *HandoffBundle
+	effProfile          agentproto.ExecutionProfile
+	handoff             *agentproto.HandoffBundle
 	cleanAttachments    []string
-	cleanMedia          []MediaInput
-	cleanSkills         []SkillInput
-	cleanMentions       []MentionInput
+	cleanMedia          []agentproto.MediaInput
+	cleanSkills         []agentproto.SkillInput
+	cleanMentions       []agentproto.MentionInput
 	mcpEndpoint         string
 	mcpToken            string
 	toolsSig            string
 	isScheduledOverride bool
 }
 
-func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in managedLifecycleTurnInput) (Session, string, error) {
+func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in managedLifecycleTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
-	s.beginTurnTracking(sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.opts.resourceDiagnosticID)
-	var profOverride *ExecutionProfile
+	s.beginTurnTracking(sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.opts.ResourceDiagnosticID)
+	var profOverride *agentproto.ExecutionProfile
 	if in.plan.ProfileOverride != nil {
 		cp := in.plan.ProfileOverride.Clone()
 		profOverride = &cp
@@ -767,14 +767,14 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 		SessionID:            sessionID,
 		Prompt:               in.prompt,
 		RawPrompt:            in.prompt,
-		TitleSeed:            firstNonEmptyString(in.opts.TitleSeed, in.opts.titleSeed),
+		TitleSeed:            firstNonEmptyString(in.opts.TitleSeed, in.opts.FallbackTitleSeed),
 		Model:                in.effProfile.Model,
 		Effort:               in.effProfile.Effort,
 		ServiceTier:          firstNonEmptyString(in.effProfile.ServiceTier, in.opts.ServiceTier),
 		ContextWindow:        firstNonEmptyString(in.opts.ContextWindow, in.effProfile.ContextWindow),
 		AlwaysThinking:       firstNonNilBool(in.opts.AlwaysThinking, in.effProfile.AlwaysThinking),
 		Ultracode:            in.opts.Ultracode || in.effProfile.Ultracode,
-		RuntimeMode:          NormalizeRuntimeMode(firstNonEmptyString(in.opts.RuntimeMode, in.sess.RuntimeMode)),
+		RuntimeMode:          agentproto.NormalizeRuntimeMode(firstNonEmptyString(in.opts.RuntimeMode, in.sess.RuntimeMode)),
 		RuntimeModeOverride:  in.plan.RuntimeModeOverride,
 		DeveloperInstr:       in.effProfile.AppendPrompt,
 		AppendPrompt:         in.effProfile.AppendPrompt,
@@ -791,14 +791,14 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 		ProfileOverride:      profOverride,
 		IsSchedulerTurn:      in.opts.IsSchedulerTurn,
 		IsScheduledOverride:  in.isScheduledOverride,
-		ResourceDiagnosticID: in.opts.resourceDiagnosticID,
+		ResourceDiagnosticID: in.opts.ResourceDiagnosticID,
 		MCPEndpointURL:       in.mcpEndpoint,
 		MCPBearerToken:       in.mcpToken,
 		ToolsSignature:       in.toolsSig,
 	}
 	turnID, startErr := in.ps.StartTurn(ctx, turnReq)
 	if startErr != nil {
-		return Session{}, "", startErr
+		return agentproto.Session{}, "", startErr
 	}
 	updatedSess := in.sess
 	if latest, _, found := s.store.FindSession(sessionID); found {

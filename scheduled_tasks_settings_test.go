@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,20 +91,20 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	}
 
 	// 3. Create a webhook task and trigger a delivery so we can inspect Deliveries dialog.
-	whTask, err := svc.UpsertScheduledTask(context.Background(), agentsvc.ScheduledTaskUpsertInput{
+	whTask, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "Sentry Alerts",
 		Prompt:     "Triage {{body.event}}",
 		Enabled:    true,
 		ProjectID:  proj.ID,
-		ThreadMode: agentsvc.ScheduledThreadModeNewThread,
-		Schedule: agentsvc.ScheduledTaskUpsertSchedule{
-			Type: agentsvc.ScheduleTypeWebhook,
-			Filters: []agentsvc.ScheduledTaskWebhookFilter{
-				{Path: "body.env", Op: agentsvc.WebhookFilterOpEquals, Value: "prod"},
+		ThreadMode: agentproto.ScheduledThreadModeNewThread,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type: agentproto.ScheduleTypeWebhook,
+			Filters: []agentproto.ScheduledTaskWebhookFilter{
+				{Path: "body.env", Op: agentproto.WebhookFilterOpEquals, Value: "prod"},
 			},
 			HasFilters: true,
 		},
-		WorkspaceStrategy: agentsvc.ScheduledTaskWorkspaceStrategy{Type: agentsvc.ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("Upsert webhook task: %v", err)
@@ -237,7 +238,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schedIdle, _, err := env.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	schedIdle, _, err := env.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       env.proj1.ID,
 		Title:           "每日 PR 巡检",
 		ScheduledTaskID: "stask-pr",
@@ -245,7 +246,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schedRun, snap, err := env.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	schedRun, snap, err := env.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       env.proj1.ID,
 		Title:           "告警 Webhook 处理",
 		ScheduledTaskID: "stask-alert",
@@ -359,15 +360,15 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 	tx := a.msg()
 
 	// 1. Bind a scheduled task to env.s1 and verify Thread Details Automations section renders it.
-	boundTask, err := env.svc.UpsertScheduledTask(context.Background(), agentsvc.ScheduledTaskUpsertInput{
+	boundTask, err := env.svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:             "每小时依赖巡检",
 		Prompt:            "检查依赖漏洞并输出简洁报告\n第二行详细说明",
 		Enabled:           true,
 		ProjectID:         env.proj1.ID,
 		SessionID:         env.s1.ID,
-		ThreadMode:        agentsvc.ScheduledThreadModeFreshSession,
-		Schedule:          agentsvc.ScheduledTaskUpsertSchedule{Type: agentsvc.ScheduleTypeInterval, EveryMs: 3600_000},
-		WorkspaceStrategy: agentsvc.ScheduledTaskWorkspaceStrategy{Type: agentsvc.ScheduledWorkspaceRoot},
+		ThreadMode:        agentproto.ScheduledThreadModeFreshSession,
+		Schedule:          agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: 3600_000},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask: %v", err)
@@ -428,7 +429,7 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 			Completed:  true,
 		},
 	}
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 		{
 			ID:              "qt-sched-1",
 			Prompt:          "下一轮巡检提示词",
@@ -500,7 +501,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	defer func() { _ = svc.Close() }()
 
 	// Seed 28 projects to exercise settingsSelect popup scrolling/clipping inside the modal.
-	var snap agentsvc.IndexSnapshot
+	var snap agentproto.IndexSnapshot
 	for i := 0; i < 28; i++ {
 		repoDir := t.TempDir()
 		_, s, addErr := svc.AddProject(fmt.Sprintf("project-%02d-long-name", i), repoDir)
@@ -515,13 +516,13 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	a.setTestAgentService(svc)
 	a.recordLocalAgentIndex(snap)
 
-	models := make([]agentsvc.ModelOption, 0, 12)
+	models := make([]agentproto.ModelOption, 0, 12)
 	for i := 0; i < 12; i++ {
 		name := fmt.Sprintf("Model %02d · routing group", i)
 		if i == 5 {
 			name = "DeepSeek V4.1 Flash Fast (latest) · Command Code Plan"
 		}
-		models = append(models, agentsvc.ModelOption{
+		models = append(models, agentproto.ModelOption{
 			ID:                     fmt.Sprintf("model-%02d", i),
 			Model:                  fmt.Sprintf("model-%02d", i),
 			DisplayName:            name,
@@ -643,8 +644,8 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	tt.Frame()
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	tt.Frame()
-	if a.settings.schedTasks.editorUI.draft.runtimeMode != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("draft.runtimeMode = %q, want %q", a.settings.schedTasks.editorUI.draft.runtimeMode, agentsvc.RuntimeModeReadOnly)
+	if a.settings.schedTasks.editorUI.draft.runtimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("draft.runtimeMode = %q, want %q", a.settings.schedTasks.editorUI.draft.runtimeMode, agentproto.RuntimeModeReadOnly)
 	}
 }
 
@@ -675,31 +676,31 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 		return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	}
 
-	whTask, err := svc.UpsertScheduledTask(context.Background(), agentsvc.ScheduledTaskUpsertInput{
+	whTask, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "Feedback Auto-Fix",
 		Prompt:     "Handle {{body.event}}",
 		Enabled:    true,
 		ProjectID:  proj.ID,
-		ThreadMode: agentsvc.ScheduledThreadModeNewThread,
-		Schedule: agentsvc.ScheduledTaskUpsertSchedule{
-			Type: agentsvc.ScheduleTypeWebhook,
-			Signature: &agentsvc.ScheduledTaskWebhookSignatureInput{
+		ThreadMode: agentproto.ScheduledThreadModeNewThread,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type: agentproto.ScheduleTypeWebhook,
+			Signature: &agentproto.ScheduledTaskWebhookSignatureInput{
 				Header:   "x-hub-signature-256",
 				Encoding: "hex",
 				Prefix:   "sha256=",
 				Secret:   hookSecret,
 			},
-			Dedupe: &agentsvc.ScheduledTaskWebhookDedupe{
+			Dedupe: &agentproto.ScheduledTaskWebhookDedupe{
 				ReplayKey:             "{{headers.x-delivery-id}}",
 				CoalesceKey:           "{{body.group}}",
 				CoalesceWindowSeconds: 120,
 			},
-			Filters: []agentsvc.ScheduledTaskWebhookFilter{
-				{Path: "body.env", Op: agentsvc.WebhookFilterOpEquals, Value: "prod"},
+			Filters: []agentproto.ScheduledTaskWebhookFilter{
+				{Path: "body.env", Op: agentproto.WebhookFilterOpEquals, Value: "prod"},
 			},
 			HasFilters: true,
 		},
-		WorkspaceStrategy: agentsvc.ScheduledTaskWorkspaceStrategy{Type: agentsvc.ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask: %v", err)
@@ -735,7 +736,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 			Headers:  map[string]string{"x-hub-signature-256": signBody(filtBody), "x-delivery-id": "d-filt"},
 			BodyText: filtBody,
 		},
-	}); res.Outcome != agentsvc.WebhookOutcomeFiltered {
+	}); res.Outcome != agentproto.WebhookOutcomeFiltered {
 		t.Fatalf("expected filtered, got %+v", res)
 	}
 	// 3. Pending coalescing window (POST)
@@ -751,7 +752,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 			BodyText: pendBody,
 		},
 	})
-	if resPend.Outcome != agentsvc.WebhookOutcomeAccepted {
+	if resPend.Outcome != agentproto.WebhookOutcomeAccepted {
 		t.Fatalf("expected accepted pending, got %+v", resPend)
 	}
 	// 4. Coalesced follower (POST)
@@ -766,7 +767,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 			Headers:  map[string]string{"x-hub-signature-256": signBody(coalBody), "x-delivery-id": "d-coal"},
 			BodyText: coalBody,
 		},
-	}); res.Outcome != agentsvc.WebhookOutcomeCoalesced {
+	}); res.Outcome != agentproto.WebhookOutcomeCoalesced {
 		t.Fatalf("expected coalesced, got %+v", res)
 	}
 	// 5. Second Invalid signature (POST)
@@ -825,8 +826,8 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	tt.ClickAt(invChip.Bounds.X+invChip.Bounds.W/2, invChip.Bounds.Y+invChip.Bounds.H/2)
 	tt.Frame()
-	if a.settings.schedTasks.delivUI.deliveriesFilterOutcome != agentsvc.WebhookOutcomeRejectedSignature {
-		t.Fatalf("deliveriesFilterOutcome = %q, want %q", a.settings.schedTasks.delivUI.deliveriesFilterOutcome, agentsvc.WebhookOutcomeRejectedSignature)
+	if a.settings.schedTasks.delivUI.deliveriesFilterOutcome != agentproto.WebhookOutcomeRejectedSignature {
+		t.Fatalf("deliveriesFilterOutcome = %q, want %q", a.settings.schedTasks.delivUI.deliveriesFilterOutcome, agentproto.WebhookOutcomeRejectedSignature)
 	}
 	if !tt.HasText("GET") || tt.HasText("staging") {
 		t.Fatalf("expected Invalid signature filter to show GET row and hide Filtered staging row")
@@ -880,7 +881,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	// 5. Single-row delete on the Filtered record directly from list.
 	var filtID string
 	for _, d := range a.settings.schedTasks.delivUI.deliveries {
-		if d.Outcome == agentsvc.WebhookOutcomeFiltered {
+		if d.Outcome == agentproto.WebhookOutcomeFiltered {
 			filtID = d.ID
 			break
 		}

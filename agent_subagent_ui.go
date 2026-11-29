@@ -1,17 +1,17 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func formatAgentSubagentDisplayTitle(meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) string {
+func formatAgentSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	agentPath := meta.AgentPath
 	role := meta.Role
 	title := meta.Title
@@ -30,16 +30,16 @@ func formatAgentSubagentDisplayTitle(meta agentsvc.SubagentStateMeta, sess *agen
 			threadID = sess.ActiveNativeThreadID()
 		}
 	}
-	return agentsvc.FormatSubagentDisplayTitle(agentPath, role, title, threadID)
+	return agentproto.FormatSubagentDisplayTitle(agentPath, role, title, threadID)
 }
 
-func formatAgentSubagentSessionTitle(sess agentsvc.Session) string {
+func formatAgentSubagentSessionTitle(sess agentproto.Session) string {
 	var agentPath, role string
 	if sess.ProviderSubagent != nil {
 		agentPath = sess.ProviderSubagent.AgentPath
 		role = sess.ProviderSubagent.Role
 	}
-	return agentsvc.FormatSubagentDisplayTitle(agentPath, role, sess.Title, sess.ActiveNativeThreadID())
+	return agentproto.FormatSubagentDisplayTitle(agentPath, role, sess.Title, sess.ActiveNativeThreadID())
 }
 
 func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
@@ -59,10 +59,10 @@ func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:head])) + "..." + strings.TrimSpace(string(runes[len(runes)-tail:]))
 }
 
-func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) string {
+func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	if sess != nil && sess.ProviderSubagent != nil && sess.ProviderSubagent.Status != "" {
 		st := sess.ProviderSubagent.Status
-		if agentsvc.IsSubagentSettledStatus(st) || meta.Status == "" || agentsvc.IsSubagentActiveStatus(st) {
+		if agentproto.IsSubagentSettledStatus(st) || meta.Status == "" || agentproto.IsSubagentActiveStatus(st) {
 			return st
 		}
 	}
@@ -72,20 +72,20 @@ func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentsvc.SubagentSta
 	if it != nil && it.Status != "" {
 		return it.Status
 	}
-	return agentsvc.SubagentStatusCompleted
+	return agentproto.SubagentStatusCompleted
 }
 
 func agentSubagentStatusLabel(tx locales.Messages, status string) string {
 	switch status {
-	case agentsvc.SubagentStatusSpawning:
+	case agentproto.SubagentStatusSpawning:
 		return tx.AgentSubagentStatusSpawning()
-	case agentsvc.SubagentStatusRunning:
+	case agentproto.SubagentStatusRunning:
 		return tx.AgentSubagentStatusRunning()
-	case agentsvc.SubagentStatusWaiting:
+	case agentproto.SubagentStatusWaiting:
 		return tx.AgentSubagentStatusWaiting()
-	case agentsvc.SubagentStatusFailed:
+	case agentproto.SubagentStatusFailed:
 		return tx.AgentSubagentStatusFailed()
-	case agentsvc.SubagentStatusInterrupted:
+	case agentproto.SubagentStatusInterrupted:
 		return tx.AgentSubagentStatusInterrupted()
 	default:
 		return tx.AgentSubagentStatusCompleted()
@@ -94,34 +94,34 @@ func agentSubagentStatusLabel(tx locales.Messages, status string) string {
 
 func agentSubagentStatusTone(p uiPalette, tones agentTones, status string) ui.Color {
 	switch status {
-	case agentsvc.SubagentStatusSpawning, agentsvc.SubagentStatusRunning:
+	case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
 		return p.Accent
-	case agentsvc.SubagentStatusWaiting:
+	case agentproto.SubagentStatusWaiting:
 		return p.Warning
-	case agentsvc.SubagentStatusCompleted:
+	case agentproto.SubagentStatusCompleted:
 		return p.Success
-	case agentsvc.SubagentStatusFailed:
+	case agentproto.SubagentStatusFailed:
 		return p.Danger
-	case agentsvc.SubagentStatusInterrupted:
+	case agentproto.SubagentStatusInterrupted:
 		return tones.Tertiary
 	default:
 		return tones.Secondary
 	}
 }
 
-func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agentsvc.SubagentStateMeta, sess *agentsvc.Session, status string) string {
+func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) string {
 	promptSource := strings.TrimSpace(meta.Message)
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
-	if agentsvc.IsSubagentActiveStatus(status) {
+	if agentproto.IsSubagentActiveStatus(status) {
 		if progress := strings.TrimSpace(meta.Progress); progress != "" {
 			return agentSubagentMiddleTruncate(progress, 68)
 		}
-		if status == agentsvc.SubagentStatusWaiting {
+		if status == agentproto.SubagentStatusWaiting {
 			return tx.AgentSubagentWaitingApproval()
 		}
-		if clean := agentsvc.CleanSubagentResultPreview(promptSource, 120); clean != "" {
+		if clean := agentproto.CleanSubagentResultPreview(promptSource, 120); clean != "" {
 			return agentSubagentMiddleTruncate(clean, 68)
 		}
 	}
@@ -135,13 +135,13 @@ func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agen
 	if rawResult == "" {
 		rawResult = promptSource
 	}
-	if clean := agentsvc.CleanSubagentResultPreview(rawResult, 120); clean != "" {
+	if clean := agentproto.CleanSubagentResultPreview(rawResult, 120); clean != "" {
 		return agentSubagentMiddleTruncate(clean, 72)
 	}
 	return agentSubagentStatusLabel(tx, status)
 }
 
-func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentsvc.SubagentStateMeta, sess *agentsvc.Session, status string) (startMs, endMs, elapsedMs int64, active bool) {
+func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) (startMs, endMs, elapsedMs int64, active bool) {
 	startMs = meta.StartedAtMs
 	if startMs <= 0 && it != nil {
 		startMs = it.StartedAtMs
@@ -161,7 +161,7 @@ func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentsvc.Subagen
 		endMs = *sess.ProviderSubagent.CompletedAt
 	}
 
-	active = agentsvc.IsSubagentActiveStatus(status)
+	active = agentproto.IsSubagentActiveStatus(status)
 	if active {
 		if startMs > 0 && nowMs > startMs {
 			elapsedMs = nowMs - startMs
@@ -214,8 +214,8 @@ func renderAgentSubagentAvatar(c *ui.Context, opts agentSubagentAvatarOpts) ui.E
 	return avatar
 }
 
-func agentSubagentMetaForItem(a *app, it *agentRenderItem) (agentsvc.SubagentStateMeta, *agentsvc.Session) {
-	var meta agentsvc.SubagentStateMeta
+func agentSubagentMetaForItem(a *app, it *agentRenderItem) (agentproto.SubagentStateMeta, *agentproto.Session) {
+	var meta agentproto.SubagentStateMeta
 	if it != nil && len(it.Subagents) > 0 {
 		meta = it.Subagents[0]
 	}
@@ -305,7 +305,7 @@ func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args age
 	})
 }
 
-func agentSubagentEffectiveEngine(meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) string {
+func agentSubagentEffectiveEngine(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	if sess != nil {
 		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
 			return eng
@@ -313,12 +313,12 @@ func agentSubagentEffectiveEngine(meta agentsvc.SubagentStateMeta, sess *agentsv
 	}
 	lowerID := strings.ToLower(strings.TrimSpace(meta.SubagentID))
 	if strings.HasPrefix(lowerID, "antigravity:") || strings.HasPrefix(lowerID, "agy:") {
-		return agentsvc.EngineAntigravity
+		return agentproto.EngineAntigravity
 	}
 	if strings.HasPrefix(lowerID, "claude:") || strings.HasPrefix(lowerID, "claudecode:") {
-		return agentsvc.EngineClaude
+		return agentproto.EngineClaude
 	}
-	return agentsvc.EngineCodex
+	return agentproto.EngineCodex
 }
 
 func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
@@ -357,7 +357,7 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
-	promptPreview := agentsvc.CleanSubagentResultPreview(promptSource, 220)
+	promptPreview := agentproto.CleanSubagentResultPreview(promptSource, 220)
 	previewSource := meta.Result
 	if previewSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		previewSource = sess.ProviderSubagent.Result
@@ -365,7 +365,7 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	if previewSource == "" {
 		previewSource = firstNonEmptyString(it.Text, promptSource)
 	}
-	tooltipPreview := agentsvc.CleanSubagentResultPreview(previewSource, 280)
+	tooltipPreview := agentproto.CleanSubagentResultPreview(previewSource, 280)
 
 	targetID := ""
 	if sess != nil && sess.ID != "" {
@@ -428,7 +428,7 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 			row.Children(func() {
 				if active {
 					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), rowFont, dark, p, a.agentMotionDisabled(c))
-				} else if status == agentsvc.SubagentStatusFailed || status == agentsvc.SubagentStatusWaiting {
+				} else if status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
 					agentTraceStatusGutter(c).Children(func() {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, status))
 					})
@@ -450,7 +450,7 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 				}
 
 				statusColor := metaCol
-				if active || status == agentsvc.SubagentStatusFailed || status == agentsvc.SubagentStatusWaiting {
+				if active || status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
 					statusColor = agentSubagentStatusTone(p, tones, status)
 				}
 				ui.Text(c, statusLabel).FontSize(rowFont).TextColor(statusColor).SingleLine().Shrink(0)
@@ -507,15 +507,15 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 		meta, sess := agentSubagentMetaForItem(a, it)
 		status := agentSubagentEffectiveStatus(it, meta, sess)
 		switch status {
-		case agentsvc.SubagentStatusSpawning, agentsvc.SubagentStatusRunning:
+		case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
 			workingCount++
 			anyActive = true
-		case agentsvc.SubagentStatusWaiting:
+		case agentproto.SubagentStatusWaiting:
 			waitingCount++
 			anyActive = true
-		case agentsvc.SubagentStatusFailed:
+		case agentproto.SubagentStatusFailed:
 			failedCount++
-		case agentsvc.SubagentStatusInterrupted:
+		case agentproto.SubagentStatusInterrupted:
 			stoppedCount++
 		default:
 			doneCount++

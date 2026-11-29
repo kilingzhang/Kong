@@ -1,0 +1,605 @@
+package kongproto
+
+import (
+	"fmt"
+	"math"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// HostLimitAccount binds a ProviderAccountLimits snapshot to the Kong host(s) that reported it.
+type HostLimitAccount struct {
+	ServerID       string
+	ServerLabel    string
+	ServerLabels   []string
+	RedeemServerID string
+	Account        ProviderAccountLimits
+}
+
+// PaceDirection indicates spending pace relative to elapsed window time.
+type PaceDirection string
+
+const (
+	PaceAhead PaceDirection = "ahead"
+	PaceOn    PaceDirection = "on"
+	PaceUnder PaceDirection = "under"
+)
+
+// PaceInfo summarizes window pace vs elapsed wall-clock time.
+type PaceInfo struct {
+	Valid                bool
+	ElapsedShare         float64
+	PaceRemainingPercent int
+	Gap                  float64
+	Direction            PaceDirection
+}
+
+// PoolSegment represents one account's quota slice within a pooled window bar.
+type PoolSegment struct {
+	AccountKey          string
+	ServerID            string
+	ServerLabel         string
+	ServerLabels        []string
+	RedeemServerID      string
+	Email               string
+	WorkspaceID         string
+	WorkspaceName       string
+	AuthMode            string
+	PlanType            string
+	SubscriptionSharing bool
+	RemainingPercent    int
+	UsedPercent         float64
+	WindowDurationMins  int64
+	ResetsAt            string
+	ResetsAtMs          int64
+	RefillPercent       int
+	ZeroSpendCap        bool
+	ResetCredits        *ResetCredits
+	Credits             *AccountCredits
+	Pace                PaceInfo
+	CapacityWeight      float64
+	SourceID            string
+	SourceLabel         string
+	SourceEndpoint      string
+	HubAccountID        string
+	Redeemable          bool
+}
+
+// PoolWindow pools matching quota windows across all deduplicated accounts for a provider.
+type PoolWindow struct {
+	PoolKey          string
+	ID               string
+	Kind             LimitWindowKind
+	Label            string
+	RemainingPercent int
+	NextRefillAt     string
+	NextRefillPct    int
+	Pace             PaceInfo
+	Segments         []PoolSegment
+}
+
+// LimitPool groups deduplicated accounts, windows, and external usage links for one provider.
+type LimitPool struct {
+	Driver              ProviderKind
+	Accounts            []HostLimitAccount
+	Windows             []PoolWindow
+	HasChatGPTSharing   bool
+	HasCredits          bool
+	CreditsUnlimited    bool
+	TotalCreditsBalance string
+	Errors              []string
+}
+
+func parseCreditsAmount(raw string) (float64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, false
+	}
+	val, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, false
+	}
+	return val, true
+}
+
+func parsePositiveCredits(raw string) bool {
+	val, ok := parseCreditsAmount(raw)
+	if !ok {
+		return false
+	}
+	return math.Round(max(0, val)*100)/100 > 0
+}
+
+// NormalizeCreditsBalance rounds valid numeric credit balances to 2 decimal places so
+// sub-cent fluctuations do not cause spurious snapshot diffs.
+func NormalizeCreditsBalance(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	val, ok := parseCreditsAmount(trimmed)
+	if !ok {
+		return trimmed
+	}
+	if val < 0 {
+		val = 0
+	}
+	rounded := math.Round(val*100) / 100
+	if rounded < 0.005 {
+		return "0"
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
+func addThousandsCommas(intPart string) string {
+	n := len(intPart)
+	if n <= 3 {
+		return intPart
+	}
+	var b strings.Builder
+	b.Grow(n + (n-1)/3)
+	rem := n % 3
+	if rem == 0 {
+		rem = 3
+	}
+	b.WriteString(intPart[:rem])
+	for i := rem; i < n; i += 3 {
+		b.WriteByte(',')
+		b.WriteString(intPart[i : i+3])
+	}
+	return b.String()
+}
+
+// FormatCreditsBalance formats a credit balance with comma thousands separators and constant
+// 2-decimal precision for non-integer values so live tnum displays do not jitter in width.
+func FormatCreditsBalance(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "0"
+	}
+	val, ok := parseCreditsAmount(trimmed)
+	if !ok {
+		return trimmed
+	}
+	rounded := math.Round(max(0, val)*100) / 100
+	if math.Abs(rounded-math.Round(rounded)) < 0.005 {
+		return addThousandsCommas(strconv.FormatInt(int64(math.Round(rounded)), 10))
+	}
+	s := fmt.Sprintf("%.2f", rounded)
+	dot := strings.IndexByte(s, '.')
+	if dot < 0 {
+		return addThousandsCommas(s)
+	}
+	return addThousandsCommas(s[:dot]) + s[dot:]
+}
+
+// HasDisplayableCredits reports whether account credits should be shown in Limits UI.
+func HasDisplayableCredits(c *AccountCredits) bool {
+	return c != nil && (c.Unlimited || c.HasCredits || parsePositiveCredits(c.Balance))
+}
+
+// IsDepletedCredits reports whether an account with credits has zero spendable balance left.
+func IsDepletedCredits(c *AccountCredits) bool {
+	return c != nil && !c.Unlimited && c.HasCredits && !parsePositiveCredits(c.Balance)
+}
+
+func ClampPercent(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return max(0, min(100, v))
+}
+
+// ComputePace calculates T3 Code's even-pace marker and directional pace status.
+func ComputePace(usedPercent float64, windowDurationMins int64, resetsAt string, now time.Time) PaceInfo {
+	if windowDurationMins <= 0 || strings.TrimSpace(resetsAt) == "" {
+		return PaceInfo{}
+	}
+	resetT, err := time.Parse(time.RFC3339, resetsAt)
+	if err != nil {
+		if t2, err2 := time.Parse(time.RFC3339Nano, resetsAt); err2 == nil {
+			resetT = t2
+		} else {
+			return PaceInfo{}
+		}
+	}
+	length := time.Duration(windowDurationMins) * time.Minute
+	if length <= 0 {
+		return PaceInfo{}
+	}
+	remaining := resetT.Sub(now)
+	elapsedShare := 1.0 - float64(remaining)/float64(length)
+	elapsedShare = max(0, min(1, elapsedShare))
+	paceRemaining := int(math.Round((1.0 - elapsedShare) * 100.0))
+	gap := ClampPercent(usedPercent) - elapsedShare*100.0
+	dir := PaceOn
+	if gap > 5 {
+		dir = PaceAhead
+	} else if gap < -5 {
+		dir = PaceUnder
+	}
+	return PaceInfo{
+		Valid:                true,
+		ElapsedShare:         elapsedShare,
+		PaceRemainingPercent: max(0, min(100, paceRemaining)),
+		Gap:                  gap,
+		Direction:            dir,
+	}
+}
+
+func isGenericFallbackAccountKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "", "codex-default", "claude-default", "claude:default", "default":
+		return true
+	default:
+		return false
+	}
+}
+
+func baseAccountKey(acct ProviderAccountLimits) string {
+	if email := strings.ToLower(strings.TrimSpace(acct.Email)); email != "" {
+		return string(acct.Driver) + ":" + email
+	}
+	key := strings.TrimSpace(acct.AccountKey)
+	if !isGenericFallbackAccountKey(key) && !strings.HasPrefix(key, "hub:") {
+		return string(acct.Driver) + ":key:" + key
+	}
+	return ""
+}
+
+func isLocalHubHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified()
+}
+
+// hubIdentity matches T3 Code's hubIdentity: source IDs are host-local, so only a non-local
+// remote endpoint identifies the same hub across multiple hosts.
+func hubIdentity(serverID, sourceID, endpoint string) string {
+	ep := strings.TrimSpace(endpoint)
+	if ep != "" {
+		if u, err := url.Parse(ep); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			if host := u.Hostname(); host != "" && !isLocalHubHost(host) {
+				return ep
+			}
+		}
+	}
+	return serverID + ":" + sourceID
+}
+
+// newAccountKeyResolver builds a T3 Code-aligned two-pass identity resolver across all raw reports
+// (including unreadable logins) so single-workspace accounts merge cleanly while multi-workspace
+// accounts under the same email stay distinct.
+func newAccountKeyResolver(raw []HostLimitAccount) func(HostLimitAccount) string {
+	workspacesByBase := make(map[string]map[string]struct{})
+	for _, item := range raw {
+		base := baseAccountKey(item.Account)
+		ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+		if base != "" && ws != "" {
+			if workspacesByBase[base] == nil {
+				workspacesByBase[base] = make(map[string]struct{})
+			}
+			workspacesByBase[base][ws] = struct{}{}
+		}
+	}
+	return func(item HostLimitAccount) string {
+		if base := baseAccountKey(item.Account); base != "" {
+			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+			if ws != "" {
+				return base + ":" + ws
+			}
+			known := workspacesByBase[base]
+			if len(known) == 0 {
+				return base
+			}
+			if len(known) == 1 {
+				for only := range known {
+					return base + ":" + only
+				}
+			}
+		}
+		if item.Account.SourceID != "" {
+			hub := hubIdentity(item.ServerID, item.Account.SourceID, item.Account.SourceEndpoint)
+			id := strings.TrimSpace(item.Account.HubAccountID)
+			if id == "" {
+				id = strings.TrimSpace(item.Account.AccountKey)
+			}
+			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+			if ws != "" {
+				return string(item.Account.Driver) + ":hub:" + hub + ":" + id + ":" + ws
+			}
+			return string(item.Account.Driver) + ":hub:" + hub + ":" + id
+		}
+		key := strings.TrimSpace(item.Account.AccountKey)
+		if key == "" {
+			key = "default"
+		}
+		return string(item.Account.Driver) + ":host:" + item.ServerID + ":" + key
+	}
+}
+
+func planCapacityWeight(driver ProviderKind, planType string, kind LimitWindowKind) (float64, bool) {
+	p := strings.ToLower(strings.TrimSpace(planType))
+	switch driver {
+	case ProviderCodex:
+		if kind != LimitWindowSession && kind != LimitWindowWeekly {
+			return 0, false
+		}
+		switch {
+		case p == "plus" || p == "edu_plus" || p == "sci_plus" || strings.Contains(p, "plus"):
+			return 1, true
+		case p == "prolite" || strings.Contains(p, "pro 100") || strings.Contains(p, "pro_100"):
+			return 5, true
+		case p == "promax" || p == "pro" || p == "edu_pro" || strings.Contains(p, "pro 200") || strings.Contains(p, "pro_200"):
+			return 20, true
+		}
+	case ProviderClaude:
+		if kind != LimitWindowSession {
+			return 0, false
+		}
+		switch p {
+		case "pro":
+			return 1, true
+		case "max":
+			return 5, true
+		case "ultra":
+			return 20, true
+		}
+	}
+	return 0, false
+}
+
+func ParseTimeMs(iso string) int64 {
+	if strings.TrimSpace(iso) == "" {
+		return 0
+	}
+	if t, err := time.Parse(time.RFC3339Nano, iso); err == nil {
+		return t.UnixMilli()
+	}
+	if t, err := time.Parse(time.RFC3339, iso); err == nil {
+		return t.UnixMilli()
+	}
+	return 0
+}
+
+// CollectLimitPools deduplicates multi-host provider accounts and builds pooled quota windows.
+func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	byDriver, errorsByDriver, dedupKeyByHost := deduplicateHostLimitAccounts(raw)
+
+	var pools []LimitPool
+	for _, driver := range AllProviders {
+		accs := byDriver[driver]
+		errs := errorsByDriver[driver]
+		if len(accs) == 0 && len(errs) == 0 {
+			continue
+		}
+		sortDriverLimitAccounts(driver, accs, dedupKeyByHost, now.UnixMilli())
+		pool := initDriverLimitPool(driver, accs, errs)
+		winOrder, segByWin := collectProviderWindowSegments(driver, accs, now)
+		for _, wo := range winOrder {
+			pool.Windows = append(pool.Windows, aggregateLimitPoolWindow(wo, segByWin[wo.key]))
+		}
+		pool.Windows = displayPoolWindows(driver, accs, pool.Windows)
+		pools = append(pools, pool)
+	}
+	return pools
+}
+
+func displayPoolWindows(driver ProviderKind, accs []HostLimitAccount, windows []PoolWindow) []PoolWindow {
+	kindRank := func(k LimitWindowKind) int {
+		switch k {
+		case LimitWindowSession:
+			return 0
+		case LimitWindowWeekly:
+			return 1
+		case LimitWindowMonthly:
+			return 2
+		default:
+			return 3
+		}
+	}
+	switch driver {
+	case ProviderAntigravity:
+		out := append([]PoolWindow(nil), windows...)
+		sort.SliceStable(out, func(i, j int) bool {
+			li, rj := out[i], out[j]
+			lg := strings.HasPrefix(li.ID, "gemini-")
+			rg := strings.HasPrefix(rj.ID, "gemini-")
+			if lg != rg {
+				return lg
+			}
+			strip := func(id string) string {
+				for _, s := range []string{"-5h", "-weekly", "-quota"} {
+					if strings.HasSuffix(id, s) {
+						return strings.TrimSuffix(id, s)
+					}
+				}
+				return id
+			}
+			bi, bj := strip(li.ID), strip(rj.ID)
+			if bi != bj {
+				return bi < bj
+			}
+			return kindRank(li.Kind) < kindRank(rj.Kind)
+		})
+		return out
+
+	case ProviderCursor:
+		hasAuto, hasApi := false, false
+		var totalWin, autoWin *PoolWindow
+		for i := range windows {
+			switch windows[i].ID {
+			case "totalPercentUsed":
+				totalWin = &windows[i]
+			case "autoPercentUsed":
+				hasAuto = true
+				autoWin = &windows[i]
+			case "apiPercentUsed":
+				hasApi = true
+			}
+		}
+		hasDupTotal := false
+		if len(windows) == 2 && totalWin != nil && autoWin != nil && len(totalWin.Segments) == len(autoWin.Segments) {
+			hasDupTotal = true
+			for _, seg := range totalWin.Segments {
+				matched := false
+				for _, h := range accs {
+					if h.Account.AccountKey != seg.AccountKey {
+						continue
+					}
+					for _, cw := range h.Account.Windows {
+						if cw.ID == autoWin.ID && cw.Kind == autoWin.Kind &&
+							math.Abs(ClampPercent(cw.UsedPercent)-seg.UsedPercent) < 0.01 &&
+							cw.ResetsAt == seg.ResetsAt {
+							matched = true
+							break
+						}
+					}
+				}
+				if !matched {
+					hasDupTotal = false
+					break
+				}
+			}
+		}
+		hideTotal := (hasAuto && hasApi) || hasDupTotal
+		rank := func(id string) int {
+			switch id {
+			case "totalPercentUsed":
+				return 0
+			case "autoPercentUsed":
+				return 1
+			case "apiPercentUsed":
+				return 2
+			default:
+				return 3
+			}
+		}
+		out := make([]PoolWindow, 0, len(windows))
+		for _, w := range windows {
+			if hideTotal && w.ID == "totalPercentUsed" {
+				continue
+			}
+			out = append(out, w)
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			return rank(out[i].ID) < rank(out[j].ID)
+		})
+		return out
+
+	default:
+		out := append([]PoolWindow(nil), windows...)
+		sort.SliceStable(out, func(i, j int) bool {
+			return kindRank(out[i].Kind) < kindRank(out[j].Kind)
+		})
+		return out
+	}
+}
+
+// MaskEmail obscures the local part of an email address for privacy until revealed.
+func MaskEmail(email string) string {
+	trimmed := strings.TrimSpace(email)
+	at := strings.IndexByte(trimmed, '@')
+	if at <= 0 {
+		return trimmed
+	}
+	local := trimmed[:at]
+	domain := trimmed[at:]
+	if len([]rune(local)) <= 2 {
+		return local[:1] + "***" + domain
+	}
+	runes := []rune(local)
+	return string(runes[:2]) + "***" + domain
+}
+
+var agyVerificationURLRe = regexp.MustCompile(`^https://accounts\.google\.com/(?:v3/)?signin/continue\?[^\s\\#]+$`)
+
+// ValidateAntigravityVerificationURL returns raw if it is a trusted Google account verification URL.
+func ValidateAntigravityVerificationURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 4096 {
+		return ""
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return ""
+		}
+	}
+	if !agyVerificationURLRe.MatchString(trimmed) {
+		return ""
+	}
+	return trimmed
+}
+
+// HubPoolResetAt computes the earliest recovery timestamp across a pool of routed accounts
+// when all accounts matching `modelID` are currently rate-limited (matching T3 Code `hubPoolResetAt`).
+func HubPoolResetAt(accounts []ProviderAccountLimits, modelID string, now time.Time) string {
+	var earliest time.Time
+	for _, acct := range accounts {
+		var acctReset time.Time
+		acctLimited := false
+		for _, w := range acct.Windows {
+			if w.UsedPercent < 100 || !WindowLimitsModel(w.ID, modelID) {
+				continue
+			}
+			acctLimited = true
+			if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(w.ResetsAt)); err == nil && ts.After(now) {
+				if acctReset.IsZero() || ts.After(acctReset) {
+					acctReset = ts
+				}
+			}
+		}
+		if !acctLimited {
+			// At least one account in the pool is not limited.
+			return ""
+		}
+		if !acctReset.IsZero() && (earliest.IsZero() || acctReset.Before(earliest)) {
+			earliest = acctReset
+		}
+	}
+	if earliest.IsZero() {
+		return ""
+	}
+	return earliest.UTC().Format(time.RFC3339)
+}
+
+// WindowLimitsModel reports whether a Claude rate-limit window restricts `modelID`
+// (matching T3 Code claudeUsageLimits.ts `windowLimitsModel`): generic windows (`five_hour`,
+// `seven_day`, `monthly_spend`) apply to every model, whereas model-scoped weekly buckets
+// (`seven_day_opus`, `seven_day_sonnet`, `seven_day_fable`, etc.) only block matching models.
+func WindowLimitsModel(windowID, modelID string) bool {
+	wid := strings.ToLower(strings.TrimSpace(windowID))
+	if wid == "" || wid == "five_hour" || wid == "seven_day" || wid == "monthly_spend" {
+		return true
+	}
+	if !strings.HasPrefix(wid, "seven_day_") {
+		return true
+	}
+	scope := strings.TrimPrefix(wid, "seven_day_")
+	if scope == "" || scope == "all" || scope == "overall" {
+		return true
+	}
+	m := strings.ToLower(strings.TrimSpace(modelID))
+	if m == "" {
+		return false
+	}
+	// Normalize punctuation so "claude-opus-4-6" matches "opus" or "opus_4_6".
+	normModel := strings.NewReplacer("-", "_", ".", "_", "/", "_").Replace(m)
+	return strings.Contains(normModel, scope)
+}

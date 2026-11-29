@@ -4,6 +4,7 @@ package devicesvc
 
 import (
 	"context"
+	"kong/internal/kongproto"
 	"time"
 )
 
@@ -33,26 +34,26 @@ type AgentEndpoint struct {
 }
 
 type HostDevice struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Version  string   `json:"version"`
-	Platform Platform `json:"platform"`
-	Booted   bool     `json:"booted"`
-	Physical bool     `json:"physical"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	Version  string             `json:"version"`
+	Platform kongproto.Platform `json:"platform"`
+	Booted   bool               `json:"booted"`
+	Physical bool               `json:"physical"`
 }
 
 type ListDevicesResult struct {
 	Devices                    []HostDevice
 	Detail                     string
 	AndroidDiscoveryIncomplete bool
-	IncompletePlatforms        []Platform
+	IncompletePlatforms        []kongproto.Platform
 }
 
 type DeviceOperations interface {
 	List(ctx context.Context) (ListDevicesResult, error)
 	Boot(ctx context.Context, device HostDevice) (string, error)
 	Attach(ctx context.Context, device HostDevice) error
-	Shutdown(ctx context.Context, deviceID string, platform Platform) error
+	Shutdown(ctx context.Context, deviceID string, platform kongproto.Platform) error
 	Screenshot(ctx context.Context, device HostDevice) ([]byte, error)
 }
 
@@ -67,15 +68,15 @@ type HostReady struct {
 	ReleaseAgentSession func(ctx context.Context, session string) error
 }
 
-type PhaseCallback func(phase HostStatus, detail string)
+type PhaseCallback func(phase kongproto.HostStatus, detail string)
 
 type DeviceHost interface {
 	ID() string
 	Label() string
-	Kind() HostKind
-	Summary(ctx context.Context) HostSummary
-	Inspect(ctx context.Context) (HostSummary, error)
-	PlatformAvailability(ctx context.Context, platform Platform) PlatformAvailability
+	Kind() kongproto.HostKind
+	Summary(ctx context.Context) kongproto.HostSummary
+	Inspect(ctx context.Context) (kongproto.HostSummary, error)
+	PlatformAvailability(ctx context.Context, platform kongproto.Platform) kongproto.PlatformAvailability
 	EnsureReady(ctx context.Context, onPhase PhaseCallback) (*HostReady, error)
 	EnsureAgentReady(ctx context.Context, onPhase PhaseCallback) (*HostReady, error)
 	Current() *HostReady

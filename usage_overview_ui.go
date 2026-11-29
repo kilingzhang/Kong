@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -14,11 +14,11 @@ type usageViewCtx struct {
 	t      *ui.Theme
 	p      uiPalette
 	tx     locales.Messages
-	win    usagesvc.Window
-	merged usagesvc.MergedUsage
+	win    kongproto.Window
+	merged kongproto.MergedUsage
 }
 
-func renderUsageNoticesCard(c *ui.Context, p uiPalette, tx locales.Messages, merged usagesvc.MergedUsage, hostErrors []string) {
+func renderUsageNoticesCard(c *ui.Context, p uiPalette, tx locales.Messages, merged kongproto.MergedUsage, hostErrors []string) {
 	if len(hostErrors) == 0 && len(merged.Warnings) == 0 && len(merged.DuplicateSources) == 0 && len(merged.ContractMismatches) == 0 {
 		return
 	}
@@ -54,9 +54,9 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 		}
 		col.Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				headline := usagesvc.FormatTokens(merged.Totals.Total())
+				headline := kongproto.FormatTokens(merged.Totals.Total())
 				if isCost {
-					headline = usagesvc.FormatUSD(merged.CostUSD)
+					headline = kongproto.FormatUSD(merged.CostUSD)
 				}
 				applyNumericRollTransition(c, ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 
@@ -64,7 +64,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(12).TextColor(p.Muted).SingleLine()
 					if isCost && merged.UnpricedShare > 0 {
 						infoBtn := ui.ButtonBase(c.Key("usage-unpriced-info")).Size(18, 18).Radius(9).Center().
-							Label(tx.UsageUnpriced()).Tooltip(tx.UsageUnpricedInfo(usagesvc.FormatPercent(merged.UnpricedShare)))
+							Label(tx.UsageUnpriced()).Tooltip(tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare)))
 						if infoBtn.Hovered() {
 							infoBtn.Background(p.Hover)
 						}
@@ -75,7 +75,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 							if sheet {
 								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
 									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)
-									ui.Text(c, tx.UsageUnpricedInfo(usagesvc.FormatPercent(merged.UnpricedShare))).
+									ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
 										FontSize(13).TextColor(p.Muted).LineHeight(1.45)
 								})
 								return
@@ -83,7 +83,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 							panel.Width(240).Padding(10, 12).Radius(8).
 								Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
 								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
-								ui.Text(c, tx.UsageUnpricedInfo(usagesvc.FormatPercent(merged.UnpricedShare))).
+								ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
 									FontSize(11.5).TextColor(p.Text)
 							})
 						})
@@ -91,26 +91,26 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 				})
 			})
 
-			ranked := usagesvc.RankProvidersByMetric(merged, a.prefs.Usage.Metric)
+			ranked := kongproto.RankProvidersByMetric(merged, a.prefs.Usage.Metric)
 			if len(ranked) > 0 {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					for _, pt := range ranked {
 						col := usageProviderSeriesColor(t, p, pt.Provider)
-						primary := usagesvc.FormatTokens(pt.Totals.Total())
+						primary := kongproto.FormatTokens(pt.Totals.Total())
 						var secondary string
 						if isCost {
-							primary = usagesvc.FormatUSD(pt.CostUSD)
+							primary = kongproto.FormatUSD(pt.CostUSD)
 							share := 0.0
 							if merged.CostUSD > 0 {
 								share = pt.CostUSD / merged.CostUSD
 							}
-							secondary = tx.UsageProviderSecondaryCost(usagesvc.FormatPercent(share), usagesvc.FormatTokens(pt.Totals.Total()))
+							secondary = tx.UsageProviderSecondaryCost(kongproto.FormatPercent(share), kongproto.FormatTokens(pt.Totals.Total()))
 						} else {
 							share := 0.0
 							if tot := merged.Totals.Total(); tot > 0 {
 								share = float64(pt.Totals.Total()) / float64(tot)
 							}
-							secondary = tx.UsageProviderSecondaryTokens(usagesvc.FormatPercent(share), usagesvc.FormatUSD(pt.CostUSD))
+							secondary = tx.UsageProviderSecondaryTokens(kongproto.FormatPercent(share), kongproto.FormatUSD(pt.CostUSD))
 						}
 						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(9).
 							Background(p.SurfaceRaised).Border(1, p.Border).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -135,7 +135,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 
 	heroRight := func() {
 		chartTitle := tx.UsageDailyCostTitle()
-		if win.Resolution == usagesvc.ResolutionHour {
+		if win.Resolution == kongproto.ResolutionHour {
 			if isCost {
 				chartTitle = tx.UsageHourlyCostTitle()
 			} else {
@@ -195,11 +195,11 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 	a.renderUsageOverviewHero(c, uv, isCost, compact)
 
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-		renderUsageStatCard(c, p, tx.UsageStatProcessed(), usagesvc.FormatTokens(merged.Totals.Total()))
-		renderUsageStatCard(c, p, tx.UsageStatCachedInput(), usagesvc.FormatTokens(merged.Totals.CachedInputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatUncachedInput(), usagesvc.FormatTokens(merged.Totals.UncachedInputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatOutput(), usagesvc.FormatTokens(merged.Totals.OutputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatCacheSavings(), usagesvc.FormatUSD(merged.CacheSavingsUSD))
+		renderUsageStatCard(c, p, tx.UsageStatProcessed(), kongproto.FormatTokens(merged.Totals.Total()))
+		renderUsageStatCard(c, p, tx.UsageStatCachedInput(), kongproto.FormatTokens(merged.Totals.CachedInputTokens))
+		renderUsageStatCard(c, p, tx.UsageStatUncachedInput(), kongproto.FormatTokens(merged.Totals.UncachedInputTokens))
+		renderUsageStatCard(c, p, tx.UsageStatOutput(), kongproto.FormatTokens(merged.Totals.OutputTokens))
+		renderUsageStatCard(c, p, tx.UsageStatCacheSavings(), kongproto.FormatUSD(merged.CacheSavingsUSD))
 	})
 
 	if merged.Totals.Total() > 0 {
@@ -226,38 +226,38 @@ func renderUsageStatCard(c *ui.Context, p uiPalette, label, value string) {
 	})
 }
 
-func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, tot usagesvc.TokenTotals) {
+func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, tot kongproto.TokenTotals) {
 	segs := []usageShareSegment{
-		{key: "in", label: tx.UsageSegInput(), value: float64(tot.UncachedInputTokens), valueLabel: usagesvc.FormatTokens(tot.UncachedInputTokens), color: p.Text.Mix(p.Canvas, 0.40)},
-		{key: "cr", label: tx.UsageSegCacheRead(), value: float64(tot.CachedInputTokens), valueLabel: usagesvc.FormatTokens(tot.CachedInputTokens), color: p.Text.Mix(p.Canvas, 0.70)},
-		{key: "cw", label: tx.UsageSegCacheWrite(), value: float64(tot.CacheCreationTokens), valueLabel: usagesvc.FormatTokens(tot.CacheCreationTokens), color: p.Text.Mix(p.Canvas, 0.28)},
-		{key: "out", label: tx.UsageSegOutput(), value: float64(tot.OutputTokens), valueLabel: usagesvc.FormatTokens(tot.OutputTokens), color: p.Text},
+		{key: "in", label: tx.UsageSegInput(), value: float64(tot.UncachedInputTokens), valueLabel: kongproto.FormatTokens(tot.UncachedInputTokens), color: p.Text.Mix(p.Canvas, 0.40)},
+		{key: "cr", label: tx.UsageSegCacheRead(), value: float64(tot.CachedInputTokens), valueLabel: kongproto.FormatTokens(tot.CachedInputTokens), color: p.Text.Mix(p.Canvas, 0.70)},
+		{key: "cw", label: tx.UsageSegCacheWrite(), value: float64(tot.CacheCreationTokens), valueLabel: kongproto.FormatTokens(tot.CacheCreationTokens), color: p.Text.Mix(p.Canvas, 0.28)},
+		{key: "out", label: tx.UsageSegOutput(), value: float64(tot.OutputTokens), valueLabel: kongproto.FormatTokens(tot.OutputTokens), color: p.Text},
 	}
 	renderUsageShareBar(c, t, p, key, tx.UsageTokensByType(), "", segs)
 }
 
-func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, cat usagesvc.MergedCategoryCost) {
+func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, cat kongproto.MergedCategoryCost) {
 	segs := []usageShareSegment{
-		{key: "in", label: tx.UsageSegInput(), value: cat.Input, valueLabel: usagesvc.FormatUSD(cat.Input), color: p.Text.Mix(p.Canvas, 0.40)},
-		{key: "cr", label: tx.UsageSegCacheRead(), value: cat.CacheRead, valueLabel: usagesvc.FormatUSD(cat.CacheRead), color: p.Text.Mix(p.Canvas, 0.70)},
-		{key: "cw", label: tx.UsageSegCacheWrite(), value: cat.CacheWrite, valueLabel: usagesvc.FormatUSD(cat.CacheWrite), color: p.Text.Mix(p.Canvas, 0.28)},
-		{key: "out", label: tx.UsageSegOutput(), value: cat.Output, valueLabel: usagesvc.FormatUSD(cat.Output), color: p.Text},
+		{key: "in", label: tx.UsageSegInput(), value: cat.Input, valueLabel: kongproto.FormatUSD(cat.Input), color: p.Text.Mix(p.Canvas, 0.40)},
+		{key: "cr", label: tx.UsageSegCacheRead(), value: cat.CacheRead, valueLabel: kongproto.FormatUSD(cat.CacheRead), color: p.Text.Mix(p.Canvas, 0.70)},
+		{key: "cw", label: tx.UsageSegCacheWrite(), value: cat.CacheWrite, valueLabel: kongproto.FormatUSD(cat.CacheWrite), color: p.Text.Mix(p.Canvas, 0.28)},
+		{key: "out", label: tx.UsageSegOutput(), value: cat.Output, valueLabel: kongproto.FormatUSD(cat.Output), color: p.Text},
 	}
 	if cat.Unsplit >= 0.005 {
-		segs = append(segs, usageShareSegment{key: "other", label: tx.UsageSegOther(), value: cat.Unsplit, valueLabel: usagesvc.FormatUSD(cat.Unsplit), color: p.Text.Mix(p.Canvas, 0.56)})
+		segs = append(segs, usageShareSegment{key: "other", label: tx.UsageSegOther(), value: cat.Unsplit, valueLabel: kongproto.FormatUSD(cat.Unsplit), color: p.Text.Mix(p.Canvas, 0.56)})
 	}
 	renderUsageShareBar(c, t, p, key, tx.UsageCostByType(), "", segs)
 }
 
-func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, sp usagesvc.MergedSpeedCost) {
+func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, key string, sp kongproto.MergedSpeedCost) {
 	aside := ""
 	if sp.Premium > 0.005 {
-		aside = tx.UsageSpeedPremium(usagesvc.FormatUSD(sp.Premium))
+		aside = tx.UsageSpeedPremium(kongproto.FormatUSD(sp.Premium))
 	}
 	segs := []usageShareSegment{
-		{key: "std", label: tx.UsageSegStandard(), value: sp.Standard, valueLabel: usagesvc.FormatUSD(sp.Standard), color: p.Text.Mix(p.Canvas, 0.66)},
-		{key: "fast", label: tx.UsageSegFast(), value: sp.Fast, valueLabel: usagesvc.FormatUSD(sp.Fast), color: p.Text.Mix(p.Canvas, 0.34)},
-		{key: "ultra", label: tx.UsageSegUltrafast(), value: sp.Ultrafast, valueLabel: usagesvc.FormatUSD(sp.Ultrafast), color: p.Text},
+		{key: "std", label: tx.UsageSegStandard(), value: sp.Standard, valueLabel: kongproto.FormatUSD(sp.Standard), color: p.Text.Mix(p.Canvas, 0.66)},
+		{key: "fast", label: tx.UsageSegFast(), value: sp.Fast, valueLabel: kongproto.FormatUSD(sp.Fast), color: p.Text.Mix(p.Canvas, 0.34)},
+		{key: "ultra", label: tx.UsageSegUltrafast(), value: sp.Ultrafast, valueLabel: kongproto.FormatUSD(sp.Ultrafast), color: p.Text},
 	}
 	renderUsageShareBar(c, t, p, key, tx.UsageCostBySpeed(), aside, segs)
 }
@@ -295,7 +295,7 @@ func renderUsageShareBar(
 		ui.Row(c).FillWidth().Height(8).Gap(2).Radius(4).Clip().Children(func() {
 			for _, s := range nonZero {
 				w := max(float32(0.01), float32(s.value/total))
-				tip := fmt.Sprintf("%s · %s · %s", s.label, s.valueLabel, usagesvc.FormatPercent(s.value/total))
+				tip := fmt.Sprintf("%s · %s · %s", s.label, s.valueLabel, kongproto.FormatPercent(s.value/total))
 				ui.Box(c.Key(key + "-bar-" + s.key)).Grow(w).FillHeight().Background(s.color).Tooltip(tip)
 			}
 		})
@@ -314,7 +314,7 @@ func renderUsageShareBar(
 
 func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
-	models := usagesvc.SortModelsByMetric(merged.Models, a.prefs.Usage.Metric)
+	models := kongproto.SortModelsByMetric(merged.Models, a.prefs.Usage.Metric)
 	if len(models) == 0 {
 		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
 			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
@@ -357,17 +357,17 @@ func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isC
 			if peak > 0 && val > 0 {
 				barFrac = max(0.02, float32(val/peak))
 			}
-			costTxt := usagesvc.FormatUSD(m.CostUSD)
+			costTxt := kongproto.FormatUSD(m.CostUSD)
 			if m.IsCostUnknown() {
 				costTxt = tx.UsageUnpriced()
 			}
 			shareTxt := "—"
 			if isCost {
 				if !m.IsCostUnknown() && merged.CostUSD > 0 {
-					shareTxt = usagesvc.FormatPercent(m.CostUSD / merged.CostUSD)
+					shareTxt = kongproto.FormatPercent(m.CostUSD / merged.CostUSD)
 				}
 			} else if merged.Totals.Total() > 0 {
-				shareTxt = usagesvc.FormatPercent(float64(m.Totals.Total()) / float64(merged.Totals.Total()))
+				shareTxt = kongproto.FormatPercent(float64(m.Totals.Total()) / float64(merged.Totals.Total()))
 			}
 			rowKey := fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, idx)
 			btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(8).Label(m.Model)
@@ -392,7 +392,7 @@ func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isC
 					if !compact {
 						ui.Text(c, shareTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
 					}
-					ui.Text(c, usagesvc.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(78).TextAlign(ui.End).SingleLine()
+					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(78).TextAlign(ui.End).SingleLine()
 				})
 			})
 			provCopy, modelCopy := m.Provider, m.Model
@@ -404,10 +404,10 @@ func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isC
 func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel string, compact bool) {
 	p, tx, win, merged := uv.p, uv.tx, uv.win, uv.merged
 	var keys []string
-	if win.Resolution == usagesvc.ResolutionHour {
-		keys = usagesvc.EnumerateHourStarts(win.SinceTime, win.UntilTime)
+	if win.Resolution == kongproto.ResolutionHour {
+		keys = kongproto.EnumerateHourStarts(win.SinceTime, win.UntilTime)
 	} else {
-		keys = usagesvc.EnumerateDays(win.SinceDay, win.UntilDay)
+		keys = kongproto.EnumerateDays(win.SinceDay, win.UntilDay)
 	}
 	if len(keys) == 0 {
 		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
@@ -429,14 +429,14 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 		for i := len(keys) - 1; i >= 0; i-- {
 			k := keys[i]
 			lbl := usageFormatDayLabel(k, tx)
-			if win.Resolution == usagesvc.ResolutionHour {
+			if win.Resolution == kongproto.ResolutionHour {
 				lbl = usageFormatHourLabel(k, tx)
 			}
 			per := merged.Periods[k]
 			totalStr, tokStr := "—", "—"
 			if per.Totals.Total() > 0 || math.Abs(per.CostUSD) > 0 {
-				totalStr = usagesvc.FormatUSD(per.CostUSD)
-				tokStr = usagesvc.FormatTokens(per.Totals.Total())
+				totalStr = kongproto.FormatUSD(per.CostUSD)
+				tokStr = kongproto.FormatTokens(per.Totals.Total())
 			}
 			ui.Row(c.Key("time-row-"+k)).FillWidth().Padding(6, 8).Radius(6).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, lbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(80).SingleLine()
@@ -445,7 +445,7 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 						pp := per.ByProvider[prov]
 						pStr := "—"
 						if pp.Totals.Total() > 0 || math.Abs(pp.CostUSD) > 0 {
-							pStr = usagesvc.FormatUSD(pp.CostUSD)
+							pStr = kongproto.FormatUSD(pp.CostUSD)
 						}
 						ui.Text(c, pStr).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(76).TextAlign(ui.End).SingleLine()
 					}
@@ -460,7 +460,7 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 func (a *app) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	p, tx, win := uv.p, uv.tx, uv.win
 	timeLabel := tx.UsageBreakdownTabDay()
-	if win.Resolution == usagesvc.ResolutionHour {
+	if win.Resolution == kongproto.ResolutionHour {
 		timeLabel = tx.UsageBreakdownTabHour()
 	}
 	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(13).

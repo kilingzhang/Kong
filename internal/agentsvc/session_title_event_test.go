@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -15,7 +16,7 @@ import (
 
 // newTitleEventHarness builds a service whose app-server answers title samples
 // with sampleReply, and records the title events it reports.
-func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, req agentsvc.MockJSONRPCRequest, params threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, string, func() []agentsvc.TitleEvent) {
+func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, req agentsvc.MockJSONRPCRequest, params threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, string, func() []agentproto.TitleEvent) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -45,7 +46,7 @@ func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, re
 
 	var (
 		mu     sync.Mutex
-		events []agentsvc.TitleEvent
+		events []agentproto.TitleEvent
 	)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:      tmp,
@@ -53,7 +54,7 @@ func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, re
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "mock-codex", nil
 		},
-		OnTitleEvent: func(ev agentsvc.TitleEvent) {
+		OnTitleEvent: func(ev agentproto.TitleEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -68,17 +69,17 @@ func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, re
 	if err := drv.EnsureProcessReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	takeEvents := func() []agentsvc.TitleEvent {
+	takeEvents := func() []agentproto.TitleEvent {
 		mu.Lock()
 		defer mu.Unlock()
-		out := append([]agentsvc.TitleEvent(nil), events...)
+		out := append([]agentproto.TitleEvent(nil), events...)
 		events = nil
 		return out
 	}
 	return svc, repoDir, takeEvents
 }
 
-func seedThreadSession(t *testing.T, svc *agentsvc.Service, repoDir, title string) agentsvc.Session {
+func seedThreadSession(t *testing.T, svc *agentsvc.Service, repoDir, title string) agentproto.Session {
 	t.Helper()
 	proj, _, err := svc.AddProject("Repo", repoDir)
 	if err != nil {
@@ -88,7 +89,7 @@ func seedThreadSession(t *testing.T, svc *agentsvc.Service, repoDir, title strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID("thr-title")
 	}); err != nil {
 		t.Fatal(err)
@@ -96,7 +97,7 @@ func seedThreadSession(t *testing.T, svc *agentsvc.Service, repoDir, title strin
 	return sess
 }
 
-func waitTitleEvent(t *testing.T, take func() []agentsvc.TitleEvent, wantStatus string) agentsvc.TitleEvent {
+func waitTitleEvent(t *testing.T, take func() []agentproto.TitleEvent, wantStatus string) agentproto.TitleEvent {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -108,7 +109,7 @@ func waitTitleEvent(t *testing.T, take func() []agentsvc.TitleEvent, wantStatus 
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for a %q title event", wantStatus)
-	return agentsvc.TitleEvent{}
+	return agentproto.TitleEvent{}
 }
 
 func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
@@ -133,7 +134,7 @@ func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	waitTitleEvent(t, takeEvents, agentsvc.TitleStatusUpdated)
+	waitTitleEvent(t, takeEvents, agentproto.TitleStatusUpdated)
 
 	mu.Lock()
 	got := prompt
@@ -161,8 +162,8 @@ func TestManualTitleFailureReportsEvent(t *testing.T) {
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	ev := waitTitleEvent(t, takeEvents, agentsvc.TitleStatusFailed)
-	if ev.SessionID != sess.ID || ev.Kind != agentsvc.TitleEventSingle {
+	ev := waitTitleEvent(t, takeEvents, agentproto.TitleStatusFailed)
+	if ev.SessionID != sess.ID || ev.Kind != agentproto.TitleEventSingle {
 		t.Fatalf("unexpected event: %+v", ev)
 	}
 	if !strings.Contains(ev.Error, "sample failed") {
@@ -187,7 +188,7 @@ func TestManualTitleUnchangedReportsEvent(t *testing.T) {
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	ev := waitTitleEvent(t, takeEvents, agentsvc.TitleStatusUnchanged)
+	ev := waitTitleEvent(t, takeEvents, agentproto.TitleStatusUnchanged)
 	if ev.SessionID != sess.ID {
 		t.Fatalf("unexpected event: %+v", ev)
 	}

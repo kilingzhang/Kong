@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -46,12 +47,12 @@ func (s *Service) handleAntigravityOutOfBandSessionUpdate(notif agySessionNotifi
 			if cleanTitle != "" {
 				if sess, _, ok := s.store.FindSessionByThreadID(notif.SessionID); ok {
 					if sess.Title == "" || sess.TitleAuto {
-						if _, snap, uErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+						if _, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 							st.Title = capSessionTitle(cleanTitle)
 							st.TitleAuto = false
 						}); uErr == nil {
 							s.notifyIndexChanged(snap)
-							s.emitEvent(SessionEvent{
+							s.emitEvent(agentproto.SessionEvent{
 								Type:      "thread_name_updated",
 								SessionID: sess.ID,
 								ThreadID:  notif.SessionID,
@@ -157,8 +158,8 @@ func (s *Service) handleAntigravityThoughtChunk(ts *agyActiveTurnState, rawUpdat
 	}
 	delta := chunk.Content.Text
 	ts.mu.Lock()
-	var preClose *SessionEvent
-	var started *TurnItem
+	var preClose *agentproto.SessionEvent
+	var started *agentproto.TurnItem
 	if ts.curStreamKind != "thought" {
 		if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 			preClose = &ev
@@ -166,7 +167,7 @@ func (s *Service) handleAntigravityThoughtChunk(ts *agyActiveTurnState, rawUpdat
 		ts.itemSeq++
 		itemID := fmt.Sprintf("%s-thought-%d", ts.turnID, ts.itemSeq)
 		s.markThoughtStarted(ts.sessionID, ts.turnID, itemID)
-		ti := TurnItem{
+		ti := agentproto.TurnItem{
 			ID:          itemID,
 			Kind:        "thought",
 			ThoughtText: delta,
@@ -196,7 +197,7 @@ func (s *Service) handleAntigravityThoughtChunk(ts *agyActiveTurnState, rawUpdat
 	if started != nil {
 		startCopy := cloneTurnItem(*started)
 		startCopy.ThoughtText = ""
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
@@ -206,7 +207,7 @@ func (s *Service) handleAntigravityThoughtChunk(ts *agyActiveTurnState, rawUpdat
 			Item:      &startCopy,
 		})
 	}
-	s.batcher.Add(SessionEvent{
+	s.batcher.Add(agentproto.SessionEvent{
 		Type:      "reasoning_text_delta",
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,
@@ -230,8 +231,8 @@ func (s *Service) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdat
 	}
 	delta := chunk.Content.Text
 	ts.mu.Lock()
-	var preClose *SessionEvent
-	var started *TurnItem
+	var preClose *agentproto.SessionEvent
+	var started *agentproto.TurnItem
 	if ts.curStreamKind != "assistant" {
 		if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 			preClose = &ev
@@ -239,7 +240,7 @@ func (s *Service) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdat
 		ts.itemSeq++
 		itemID := fmt.Sprintf("%s-msg-%d", ts.turnID, ts.itemSeq)
 		s.markThoughtStarted(ts.sessionID, ts.turnID, itemID)
-		ti := TurnItem{
+		ti := agentproto.TurnItem{
 			ID:          itemID,
 			Kind:        "assistant",
 			Text:        delta,
@@ -269,7 +270,7 @@ func (s *Service) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdat
 	if started != nil {
 		startCopy := cloneTurnItem(*started)
 		startCopy.Text = ""
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
@@ -279,7 +280,7 @@ func (s *Service) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdat
 			Item:      &startCopy,
 		})
 	}
-	s.batcher.Add(SessionEvent{
+	s.batcher.Add(agentproto.SessionEvent{
 		Type:      "agent_delta",
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -56,15 +56,15 @@ func (a *app) favoriteComposerModelRows(
 		if catalogLoaded && !hasRealModels {
 			keepPending := false
 			switch eng {
-			case agentsvc.EngineAntigravity:
+			case agentproto.EngineAntigravity:
 				if st, ok := a.antigravityStatusForServer(sid); ok && st.Installed && st.Account.SignedIn && sid == localServerID && catalogLoading {
 					keepPending = true
 				}
-			case agentsvc.EngineClaude:
-				if clSt, ok := a.claudeStatusForServer(sid); ok && clSt.Installed && clSt.AuthStatus != agentsvc.ClaudeAuthStatusUnauthenticated && (catalogLoading || !clSt.Probed) {
+			case agentproto.EngineClaude:
+				if clSt, ok := a.claudeStatusForServer(sid); ok && clSt.Installed && clSt.AuthStatus != agentproto.ClaudeAuthStatusUnauthenticated && (catalogLoading || !clSt.Probed) {
 					keepPending = true
 				}
-			case agentsvc.EngineCodex:
+			case agentproto.EngineCodex:
 				keepPending = sid == localServerID && catalogLoading
 			}
 			if !keepPending {
@@ -86,7 +86,7 @@ func (a *app) favoriteComposerModelRows(
 			}
 		}
 		allowGhostFilter := catalogLoaded && hasRealModels
-		if allowGhostFilter && eng == agentsvc.EngineClaude {
+		if allowGhostFilter && eng == agentproto.EngineClaude {
 			// Before claude.refresh finishes probing, claudeModelsForServer falls back to
 			// built-in Anthropic slugs only; do not hide custom-provider Claude favorites.
 			if clSt, ok := a.claudeStatusForServer(sid); ok && clSt.Installed && !clSt.Probed {
@@ -118,16 +118,16 @@ func (a *app) favoriteComposerModelRows(
 }
 
 func (a *app) agentComposerModelRows(tx locales.Messages, serverID, engine string) []composerModelRowItem {
-	normEngine := agentsvc.NormalizeEngine(engine)
-	if normEngine != agentsvc.EngineCodex {
+	normEngine := agentproto.NormalizeEngine(engine)
+	if normEngine != agentproto.EngineCodex {
 		if len(a.modelsForEngine(serverID, normEngine)) == 0 {
 			return nil
 		}
 	} else {
-		if inst, known := a.engineInstalledStatusForServer(serverID, agentsvc.EngineCodex); known && !inst {
+		if inst, known := a.engineInstalledStatusForServer(serverID, agentproto.EngineCodex); known && !inst {
 			return nil
 		}
-		if len(a.modelsForEngine(serverID, normEngine)) == 0 && a.modelCatalogLoadingForEngine(serverID, agentsvc.EngineCodex) {
+		if len(a.modelsForEngine(serverID, normEngine)) == 0 && a.modelCatalogLoadingForEngine(serverID, agentproto.EngineCodex) {
 			return nil
 		}
 	}
@@ -174,8 +174,8 @@ func (a *app) searchComposerModelRows(
 
 	var matches []composerModelRowItem
 	for _, ag := range ordered {
-		if ag.ID == agentsvc.EngineCodex {
-			if inst, known := a.engineInstalledStatusForServer(serverID, agentsvc.EngineCodex); known && !inst {
+		if ag.ID == agentproto.EngineCodex {
+			if inst, known := a.engineInstalledStatusForServer(serverID, agentproto.EngineCodex); known && !inst {
 				continue
 			}
 		} else if len(a.modelsForEngine(serverID, ag.ID)) == 0 {
@@ -207,8 +207,8 @@ func (a *app) renderRuntimeSetupBanners(
 	blk *UIBlock, effEngine, serverID string,
 ) {
 	sid := normalizeServerID(serverID)
-	normEngine := agentsvc.NormalizeEngine(effEngine)
-	if normEngine == agentsvc.EngineClaude {
+	normEngine := agentproto.NormalizeEngine(effEngine)
+	if normEngine == agentproto.EngineClaude {
 		a.renderClaudeComposerBanner(c, p, tones, tx, blk, sid)
 		return
 	}
@@ -221,17 +221,17 @@ func (a *app) renderRuntimeSetupBanners(
 			return
 		}
 	}
-	if normEngine == agentsvc.EngineFake {
+	if normEngine == agentproto.EngineFake {
 		return
 	}
 	if isSecondaryOptionalCLIDriver(normEngine) {
 		st, loaded := a.externalCLIBinaryStateForServer(sid, normEngine)
-		if loaded && st.Installed && st.AuthStatus == agentsvc.ExternalCLIAuthUnauthenticated {
+		if loaded && st.Installed && st.AuthStatus == agentproto.ExternalCLIAuthUnauthenticated {
 			a.renderSecondaryCLIAuthBanner(c, p, tx, sid, normEngine)
 		}
 		return
 	}
-	if normEngine != agentsvc.EngineAntigravity {
+	if normEngine != agentproto.EngineAntigravity {
 		if sid == localServerID {
 			if a.agent.providerStat.daemonLoaded {
 				if a.agent.providerStat.daemon.CodexPath == "" {
@@ -260,7 +260,7 @@ func (a *app) renderRuntimeSetupBanners(
 		return
 	}
 	phase := agySt.AuthState.Phase
-	if phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying {
+	if phase == agentproto.AntigravityAuthPhaseStarting || phase == agentproto.AntigravityAuthPhaseWaiting || phase == agentproto.AntigravityAuthPhaseVerifying {
 		a.renderAntigravityWaitingAuthBanner(c, p, tones, tx, blk, sid, agySt)
 		return
 	}
@@ -282,16 +282,16 @@ func (a *app) renderRuntimeSetupBanners(
 }
 
 func secondaryCLILoginCommand(engine string) string {
-	switch agentsvc.NormalizeEngine(engine) {
-	case agentsvc.EngineCursor:
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineCursor:
 		return "cursor-agent login"
-	case agentsvc.EngineGrok:
+	case agentproto.EngineGrok:
 		return "grok login"
-	case agentsvc.EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		return "opencode auth login"
-	case agentsvc.EnginePi:
+	case agentproto.EnginePi:
 		return "pi (/login)"
-	case agentsvc.EngineKimi:
+	case agentproto.EngineKimi:
 		return "kimi login"
 	default:
 		return ""
@@ -339,7 +339,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 	msg := tx.AgyStatusMissingBinary()
 	if active {
 		msg = msg + " · " + agyBinStatusSummary(tx, binSt)
-	} else if errMsg := agyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentsvc.BinaryPhaseFailed {
+	} else if errMsg := agyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
 	}
 
@@ -349,7 +349,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 		renderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
 
-		if binSt.Phase == agentsvc.BinaryPhaseDownloading || binSt.Phase == agentsvc.BinaryPhaseUpdating {
+		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction()).
 				Disabled(a.agent.binExtA.agyBinaryReqBusy)
@@ -362,7 +362,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 
 		if hasControlBackend && binSt.CanInstallManaged {
 			lbl := tx.AgyBinInstallAction()
-			if binSt.Phase == agentsvc.BinaryPhaseFailed || binSt.Phase == agentsvc.BinaryPhaseCancelled {
+			if binSt.Phase == agentproto.BinaryPhaseFailed || binSt.Phase == agentproto.BinaryPhaseCancelled {
 				lbl = tx.CodexBinRetryAction()
 			}
 			installBtn := ui.ButtonBase(c.Key("agy-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -386,14 +386,14 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, t
 	})
 }
 
-func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx locales.Messages, serverID string, st agentsvc.AntigravityStatus) {
+func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx locales.Messages, serverID string, st agentproto.AntigravityStatus) {
 	tone := resolvePillTone("warning", p)
 	banner := ui.Row(c.Key("agy-auth-req-banner-"+serverID)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "agy-auth-req-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
 		msg := tx.AgyStatusAuthRequired()
-		if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
+		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
 			msg = st.AuthState.Message
 		}
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
@@ -404,7 +404,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 			ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		signInBtn.OnClick(func() {
-			a.runAntigravityAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second)
+			a.runAntigravityAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
 		})
 
 		settingsBtn := ui.ButtonBase(c.Key("agy-banner-auth-settings-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -420,7 +420,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 
 func (a *app) renderAntigravityWaitingAuthBanner(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, serverID string, st agentsvc.AntigravityStatus,
+	blk *UIBlock, serverID string, st agentproto.AntigravityStatus,
 ) {
 	services := c.Services()
 	authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
@@ -441,9 +441,9 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 			renderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, a.agentMotionDisabled(c))
 			msg := tx.AgyStatusWaitingAuth()
 			switch st.AuthState.Phase {
-			case agentsvc.AntigravityAuthPhaseStarting:
+			case agentproto.AntigravityAuthPhaseStarting:
 				msg = tx.AgyStatusStartingAuth()
-			case agentsvc.AntigravityAuthPhaseVerifying:
+			case agentproto.AntigravityAuthPhaseVerifying:
 				msg = tx.AgyStatusVerifyingAuth()
 			}
 			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
@@ -474,11 +474,11 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			cancelBtn.OnClick(func() {
-				a.runAntigravityAuthRPCForServer(serverID, "provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second)
+				a.runAntigravityAuthRPCForServer(serverID, "provider.auth.cancel", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second)
 			})
 		})
 
-		if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseWaiting {
+		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseWaiting {
 			ui.Row(c.Key("agy-wait-cb-row-" + blkKey)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				in := ui.TextInputBase(c.Key("agy-wait-cb-in-"+blkKey), &a.agent.providerStat.antigravityCallbackIn).
 					Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(7).
@@ -490,7 +490,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 					if cb == "" {
 						return
 					}
-					a.runAntigravityAuthRPCForServer(serverID, "provider.auth.callback", map[string]any{"driver": agentsvc.EngineAntigravity, "callback_url": cb}, 15*time.Second)
+					a.runAntigravityAuthRPCForServer(serverID, "provider.auth.callback", map[string]any{"driver": agentproto.EngineAntigravity, "callback_url": cb}, 15*time.Second)
 				}
 				in.OnSubmit(submitCallback)
 
@@ -510,7 +510,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 }
 
 type antigravityAuthFieldsProps struct {
-	st                agentsvc.AntigravityStatus
+	st                agentproto.AntigravityStatus
 	form              *antigravitySettingsFormState
 	needsKey          bool
 	needsGCP          bool
@@ -545,8 +545,8 @@ func renderAntigravityAuthCredentialFields(
 					key := strings.TrimSpace(form.apiKeyDraft)
 					form.apiKeyDraft = ""
 					runTargetAgy("provider.auth.configure", map[string]any{
-						"driver": agentsvc.EngineAntigravity,
-						"config": agentsvc.AntigravityAuthConfig{
+						"driver": agentproto.EngineAntigravity,
+						"config": agentproto.AntigravityAuthConfig{
 							Method:      form.authMethod,
 							APIKey:      key,
 							GCPProject:  form.gcpProject,
@@ -560,8 +560,8 @@ func renderAntigravityAuthCredentialFields(
 					clearBtn.OnClick(func() {
 						form.apiKeyDraft = ""
 						runTargetAgy("provider.auth.configure", map[string]any{
-							"driver": agentsvc.EngineAntigravity,
-							"config": agentsvc.AntigravityAuthConfig{
+							"driver": agentproto.EngineAntigravity,
+							"config": agentproto.AntigravityAuthConfig{
 								Method:      form.authMethod,
 								ClearAPIKey: true,
 								GCPProject:  form.gcpProject,
@@ -584,8 +584,8 @@ func renderAntigravityAuthCredentialFields(
 						Disabled(busy || !hasControlBackend)
 					saveGCP.OnClick(func() {
 						runTargetAgy("provider.auth.configure", map[string]any{
-							"driver": agentsvc.EngineAntigravity,
-							"config": agentsvc.AntigravityAuthConfig{
+							"driver": agentproto.EngineAntigravity,
+							"config": agentproto.AntigravityAuthConfig{
 								Method:      form.authMethod,
 								GCPProject:  strings.TrimSpace(form.gcpProject),
 								GCPLocation: strings.TrimSpace(form.gcpLocation),
@@ -606,8 +606,8 @@ func renderAntigravityAuthCredentialFields(
 					Disabled(busy || !hasControlBackend)
 				saveLoc.OnClick(func() {
 					runTargetAgy("provider.auth.configure", map[string]any{
-						"driver": agentsvc.EngineAntigravity,
-						"config": agentsvc.AntigravityAuthConfig{
+						"driver": agentproto.EngineAntigravity,
+						"config": agentproto.AntigravityAuthConfig{
 							Method:      form.authMethod,
 							GCPProject:  strings.TrimSpace(form.gcpProject),
 							GCPLocation: strings.TrimSpace(form.gcpLocation),
@@ -620,7 +620,7 @@ func renderAntigravityAuthCredentialFields(
 }
 
 type antigravityAccountActionProps struct {
-	st                agentsvc.AntigravityStatus
+	st                agentproto.AntigravityStatus
 	authURL           string
 	waiting           bool
 	needsKey          bool
@@ -629,16 +629,16 @@ type antigravityAccountActionProps struct {
 	runTargetAgy      func(method string, payload any, timeout time.Duration, invalidate bool)
 }
 
-func antigravityAccountStatusDisplay(tx locales.Messages, p uiPalette, st agentsvc.AntigravityStatus) (string, ui.Color, bool) {
+func antigravityAccountStatusDisplay(tx locales.Messages, p uiPalette, st agentproto.AntigravityStatus) (string, ui.Color, bool) {
 	phase := st.AuthState.Phase
-	waiting := phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying
+	waiting := phase == agentproto.AntigravityAuthPhaseStarting || phase == agentproto.AntigravityAuthPhaseWaiting || phase == agentproto.AntigravityAuthPhaseVerifying
 	switch {
 	case waiting:
 		statusText := tx.AgyStatusWaitingAuth()
 		switch phase {
-		case agentsvc.AntigravityAuthPhaseStarting:
+		case agentproto.AntigravityAuthPhaseStarting:
 			statusText = tx.AgyStatusStartingAuth()
-		case agentsvc.AntigravityAuthPhaseVerifying:
+		case agentproto.AntigravityAuthPhaseVerifying:
 			statusText = tx.AgyStatusVerifyingAuth()
 		}
 		return statusText, p.Info, true
@@ -665,7 +665,7 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p uiPalette, tx locale
 			}
 			settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
 				OnClick(func() {
-					props.runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
+					props.runTargetAgy("provider.auth.cancel", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second, false)
 				})
 			return
 		}
@@ -674,12 +674,12 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p uiPalette, tx locale
 			settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
 				Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
 				OnClick(func() {
-					props.runTargetAgy("provider.refresh", map[string]any{"driver": agentsvc.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
+					props.runTargetAgy("provider.refresh", map[string]any{"driver": agentproto.EngineAntigravity, "refresh_models": true}, 30*time.Second, true)
 				})
 			settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
 				Disabled(props.busy || !props.hasControlBackend).
 				OnClick(func() {
-					props.runTargetAgy("provider.auth.logout", map[string]any{"driver": agentsvc.EngineAntigravity}, 10*time.Second, false)
+					props.runTargetAgy("provider.auth.logout", map[string]any{"driver": agentproto.EngineAntigravity}, 10*time.Second, false)
 				})
 			return
 		}
@@ -691,7 +691,7 @@ func renderAntigravityAccountStatusActions(c *ui.Context, p uiPalette, tx locale
 		settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
 			Disabled(props.busy || !props.hasControlBackend || !props.st.Installed).
 			OnClick(func() {
-				props.runTargetAgy("provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second, false)
+				props.runTargetAgy("provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second, false)
 			})
 	})
 }
@@ -715,19 +715,19 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 	if !form.inited || form.lastSynced != st.AuthConfig {
 		form.inited = true
 		form.lastSynced = st.AuthConfig
-		form.authMethod = agentsvc.NormalizeAntigravityAuthMethod(st.AuthConfig.Method)
+		form.authMethod = agentproto.NormalizeAntigravityAuthMethod(st.AuthConfig.Method)
 		form.gcpProject = st.AuthConfig.GCPProject
 		form.gcpLocation = st.AuthConfig.GCPLocation
 	}
 	if form.authMethod == "" {
-		form.authMethod = agentsvc.AntigravityAuthOAuthPersonal
+		form.authMethod = agentproto.AntigravityAuthOAuthPersonal
 	}
 
 	methodOpts := []selectOption{
-		{Value: agentsvc.AntigravityAuthOAuthPersonal, Label: tx.AgyAccountMethodPersonal()},
-		{Value: agentsvc.AntigravityAuthOAuthBusiness, Label: tx.AgyAccountMethodBusiness()},
-		{Value: agentsvc.AntigravityAuthGeminiAPIKey, Label: tx.AgyAccountMethodApiKey()},
-		{Value: agentsvc.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
+		{Value: agentproto.AntigravityAuthOAuthPersonal, Label: tx.AgyAccountMethodPersonal()},
+		{Value: agentproto.AntigravityAuthOAuthBusiness, Label: tx.AgyAccountMethodBusiness()},
+		{Value: agentproto.AntigravityAuthGeminiAPIKey, Label: tx.AgyAccountMethodApiKey()},
+		{Value: agentproto.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
 	}
 
 	hasControlBackend := a.hasControlBackendFor(previewSID)
@@ -744,8 +744,8 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
 			sel.OnChange(func() {
 				runTargetAgy("provider.auth.configure", map[string]any{
-					"driver": agentsvc.EngineAntigravity,
-					"config": agentsvc.AntigravityAuthConfig{
+					"driver": agentproto.EngineAntigravity,
+					"config": agentproto.AntigravityAuthConfig{
 						Method:      form.authMethod,
 						GCPProject:  form.gcpProject,
 						GCPLocation: form.gcpLocation,
@@ -754,8 +754,8 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 			})
 		})
 
-		needsKey := form.authMethod == agentsvc.AntigravityAuthGeminiAPIKey || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
-		needsGCP := form.authMethod == agentsvc.AntigravityAuthOAuthBusiness || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
+		needsKey := form.authMethod == agentproto.AntigravityAuthGeminiAPIKey || form.authMethod == agentproto.AntigravityAuthAgentPlatform
+		needsGCP := form.authMethod == agentproto.AntigravityAuthOAuthBusiness || form.authMethod == agentproto.AntigravityAuthAgentPlatform
 		renderAntigravityAuthCredentialFields(c, p, tx, antigravityAuthFieldsProps{
 			st:                st,
 			form:              form,
@@ -794,7 +794,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 			})
 		})
 
-		if phase == agentsvc.AntigravityAuthPhaseWaiting {
+		if phase == agentproto.AntigravityAuthPhaseWaiting {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -804,7 +804,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 						if cb == "" {
 							return
 						}
-						runTargetAgy("provider.auth.callback", map[string]any{"driver": agentsvc.EngineAntigravity, "callback_url": cb}, 15*time.Second, false)
+						runTargetAgy("provider.auth.callback", map[string]any{"driver": agentproto.EngineAntigravity, "callback_url": cb}, 15*time.Second, false)
 					}
 					in.OnSubmit(submitCB)
 					settingsPrimaryButton(c, "agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).
@@ -815,7 +815,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		}
 
 		errText := firstNonEmptyUIString(form.feedbackErr, st.AuthState.Message, st.Error)
-		if errText != "" && (form.feedbackErr != "" || st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed || st.Error != "") {
+		if errText != "" && (form.feedbackErr != "" || st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed || st.Error != "") {
 			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
 				ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
 			})

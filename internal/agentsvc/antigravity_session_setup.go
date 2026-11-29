@@ -6,13 +6,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
+func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess agentproto.Session) {
 	threadID := sess.ActiveNativeThreadID()
 	if acpDir == "" || !isSafeAntigravityThreadID(threadID) {
 		return
@@ -166,7 +167,7 @@ func neutralizeAntigravitySlashCommands(text string, commands []string) string {
 			b.Grow(len(text) + 16)
 		}
 		b.WriteString(text[lastCopied : i+1])
-		b.WriteString(antigravitySlashNeutralizer)
+		b.WriteString(agentproto.AntigravitySlashNeutralizer)
 		lastCopied = i + 1
 	}
 	if b.Len() == 0 {
@@ -345,7 +346,7 @@ func stripAntigravityControlCommentsInLine(line string, inCodeTicks *int) (strin
 	return b.String(), true
 }
 
-func sanitizeAntigravityTurnsControlComments(turns []HydrateTurn) {
+func sanitizeAntigravityTurnsControlComments(turns []agentproto.HydrateTurn) {
 	for ti := range turns {
 		for ii := range turns[ti].Items {
 			if turns[ti].Items[ii].Kind == "assistant" {
@@ -415,7 +416,7 @@ func wrapAntigravityPromptWithInstructions(
 	}
 	var sections []string
 	if baseChanged {
-		if curState.sandboxMode == RuntimeModeReadOnly {
+		if curState.sandboxMode == agentproto.RuntimeModeReadOnly {
 			sections = append(sections, "## Kong interaction mode: Read-only\n\nInvestigate with read-only actions and do not edit files or run destructive commands. Resolve discoverable facts before asking questions. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
 		} else {
 			sections = append(sections, "## Kong interaction mode: Default\n\nPrefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
@@ -440,7 +441,7 @@ func (s *Service) resolveAntigravityModelDisplayName(modelID string) string {
 		return ""
 	}
 	s.agy.rt.mu.Lock()
-	cached := append([]ModelOption(nil), s.agy.rt.cachedModels...)
+	cached := append([]agentproto.ModelOption(nil), s.agy.rt.cachedModels...)
 	s.agy.rt.mu.Unlock()
 	for _, m := range cached {
 		if m.ID == want || m.Model == want {
@@ -450,29 +451,29 @@ func (s *Service) resolveAntigravityModelDisplayName(modelID string) string {
 	return ""
 }
 
-func (s *Service) resolveAntigravitySessionMCPServers(ctx context.Context, client *agyACPClient, sess Session, proj Project, mcpEndpoint, mcpToken string) []map[string]any {
-	cfg := AntigravitySessionMCPConfig{MCPOverHTTP: true}
+func (s *Service) resolveAntigravitySessionMCPServers(ctx context.Context, client *agyACPClient, sess agentproto.Session, proj agentproto.Project, mcpEndpoint, mcpToken string) []map[string]any {
+	cfg := agentproto.AntigravitySessionMCPConfig{MCPOverHTTP: true}
 	if s.agy.rt.mcpProvider != nil {
 		cfg = s.agy.rt.mcpProvider(ctx, sess, proj)
 	}
 	if ep := strings.TrimSpace(mcpEndpoint); ep != "" && strings.TrimSpace(mcpToken) != "" {
 		tok := strings.TrimSpace(mcpToken)
 		cfg.MCPOverHTTP = true
-		cfg.HTTPServers = append(slices.Clone(cfg.HTTPServers), AntigravityMCPServer{
+		cfg.HTTPServers = append(slices.Clone(cfg.HTTPServers), agentproto.AntigravityMCPServer{
 			Type: "http",
 			Name: "kong-ctrlmcp",
 			URL:  ep,
-			Headers: []AntigravityMCPKeyValue{
+			Headers: []agentproto.AntigravityMCPKeyValue{
 				{Name: "Authorization", Value: "Bearer " + tok},
 			},
 		})
 		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
-			cfg.StdioServers = append(slices.Clone(cfg.StdioServers), AntigravityMCPServer{
+			cfg.StdioServers = append(slices.Clone(cfg.StdioServers), agentproto.AntigravityMCPServer{
 				Type:    "stdio",
 				Name:    "kong-ctrlmcp",
 				Command: exe,
 				Args:    []string{"__internal", "mcp-bridge", "--endpoint", ep, "--token-env", "KONG_MCP_TOKEN"},
-				Env: []AntigravityMCPKeyValue{
+				Env: []agentproto.AntigravityMCPKeyValue{
 					{Name: "KONG_MCP_TOKEN", Value: tok},
 				},
 			})
@@ -513,20 +514,20 @@ func resolveAntigravityTargetMode(runtimeMode string, available []string) string
 		}
 		return ""
 	}
-	switch NormalizeRuntimeMode(runtimeMode) {
-	case RuntimeModeFullAccess:
+	switch agentproto.NormalizeRuntimeMode(runtimeMode) {
+	case agentproto.RuntimeModeFullAccess:
 		for _, cand := range []string{"yolo", "auto", "auto_edit", "accept-edits"} {
 			if m := find(cand); m != "" {
 				return m
 			}
 		}
-	case RuntimeModeAuto:
+	case agentproto.RuntimeModeAuto:
 		for _, cand := range []string{"auto", "default"} {
 			if m := find(cand); m != "" {
 				return m
 			}
 		}
-	case RuntimeModeWorkspaceWrite:
+	case agentproto.RuntimeModeWorkspaceWrite:
 		for _, cand := range []string{"auto_edit", "accept-edits", "default"} {
 			if m := find(cand); m != "" {
 				return m
@@ -580,14 +581,14 @@ func (s *Service) recordAntigravitySupportedModesLocked(availModes []string) boo
 			break
 		}
 	}
-	next := []string{RuntimeModeFullAccess, RuntimeModeWorkspaceWrite, RuntimeModeReadOnly}
+	next := []string{agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly}
 	if hasAuto {
-		next = []string{RuntimeModeFullAccess, RuntimeModeAuto, RuntimeModeWorkspaceWrite, RuntimeModeReadOnly}
+		next = []string{agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeAuto, agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly}
 	}
 	if s.agy.rt.supportedRuntimeModes == nil {
 		s.agy.rt.supportedRuntimeModes = make(map[string][]string)
 	}
-	method := NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
+	method := agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
 	if slices.Equal(s.agy.rt.supportedRuntimeModes[method], next) {
 		return false
 	}
@@ -597,11 +598,11 @@ func (s *Service) recordAntigravitySupportedModesLocked(availModes []string) boo
 
 // mergeAntigravityModelCatalog preserves each model's cached thinking options across restarts
 // and prevents resumed/live session overrides from overwriting catalog defaults (#41699, #42931).
-func mergeAntigravityModelCatalog(existing, discovered []ModelOption, cfgOpts []agyConfigOption, authoritative bool) []ModelOption {
+func mergeAntigravityModelCatalog(existing, discovered []agentproto.ModelOption, cfgOpts []agyConfigOption, authoritative bool) []agentproto.ModelOption {
 	if len(discovered) == 0 {
-		return CloneModelOptions(existing)
+		return agentproto.CloneModelOptions(existing)
 	}
-	prevByID := make(map[string]ModelOption, len(existing))
+	prevByID := make(map[string]agentproto.ModelOption, len(existing))
 	for _, m := range existing {
 		prevByID[m.ID] = m
 	}
@@ -611,7 +612,7 @@ func mergeAntigravityModelCatalog(existing, discovered []ModelOption, cfgOpts []
 		curMod = currentModelFromConfigOptions(cfgOpts)
 		defEff, curEfforts = parseThoughtEffortsFromConfigOptions(cfgOpts)
 	}
-	out := make([]ModelOption, 0, len(discovered))
+	out := make([]agentproto.ModelOption, 0, len(discovered))
 	for _, m := range discovered {
 		cp := m
 		cp.SupportedEfforts = append([]string(nil), m.SupportedEfforts...)
@@ -660,7 +661,7 @@ func (s *Service) updateAntigravityCatalogFromSession(cfgOpts []agyConfigOption,
 	s.agy.rt.mu.Unlock()
 }
 
-func antigravityModelsEqual(a, b []ModelOption) bool {
+func antigravityModelsEqual(a, b []agentproto.ModelOption) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -677,8 +678,8 @@ func antigravityModelsEqual(a, b []ModelOption) bool {
 
 type antigravitySessionSetupParams struct {
 	client          *agyACPClient
-	sess            Session
-	proj            Project
+	sess            agentproto.Session
+	proj            agentproto.Project
 	wantModel       string
 	wantEffort      string
 	wantRuntimeMode string

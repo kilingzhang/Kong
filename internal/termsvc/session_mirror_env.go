@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo/plugins/terminal"
-	"io"
+	"kong/internal/kongproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,11 +20,11 @@ import (
 	"time"
 )
 
-func (s *session) attach(rwc FrameReadWriteCloser) (*mirrorSub, SessionInfo, error) {
+func (s *session) attach(rwc kongproto.FrameReadWriteCloser) (*mirrorSub, kongproto.SessionInfo, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil, SessionInfo{}, ErrSessionNotFound
+		return nil, kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	info := s.infoLocked()
 	sub := &mirrorSub{
@@ -48,13 +48,13 @@ func (s *session) detach(sub *mirrorSub) {
 
 type mirrorSub struct {
 	sess *session
-	rwc  FrameReadWriteCloser
+	rwc  kongproto.FrameReadWriteCloser
 	wake chan struct{}
 	done chan struct{}
 
 	mu          sync.Mutex
 	closed      bool
-	pendingMeta *SessionInfo
+	pendingMeta *kongproto.SessionInfo
 	mirror      *terminal.Mirror
 	mirrorTerm  *terminal.Terminal
 	needReset   bool
@@ -70,7 +70,7 @@ func (sub *mirrorSub) notify() {
 	}
 }
 
-func (sub *mirrorSub) enqueueMeta(info SessionInfo) {
+func (sub *mirrorSub) enqueueMeta(info kongproto.SessionInfo) {
 	cp := info
 	sub.mu.Lock()
 	if !sub.closed {
@@ -80,7 +80,7 @@ func (sub *mirrorSub) enqueueMeta(info SessionInfo) {
 	sub.notify()
 }
 
-func (sub *mirrorSub) takeMeta() *SessionInfo {
+func (sub *mirrorSub) takeMeta() *kongproto.SessionInfo {
 	sub.mu.Lock()
 	defer sub.mu.Unlock()
 	m := sub.pendingMeta
@@ -136,7 +136,7 @@ func (sub *mirrorSub) sendFrameChunks(cols, rows int, frame []byte) error {
 		if len(chunk) > maxFrameChunkBytes {
 			chunk = frame[:maxFrameChunkBytes]
 		}
-		if err := sub.writeFrame(encodeFrameMsg(cols, rows, chunk)); err != nil {
+		if err := sub.writeFrame(kongproto.EncodeFrameMsg(cols, rows, chunk)); err != nil {
 			return err
 		}
 		frame = frame[len(chunk):]
@@ -214,18 +214,18 @@ func (sub *mirrorSub) readLoop() {
 			continue
 		}
 		switch msg[0] {
-		case OpInput:
+		case kongproto.OpInput:
 			if len(msg) > 1 {
 				sub.sess.sendInput(msg[1:])
 			}
-		case OpResize:
+		case kongproto.OpResize:
 			if len(msg) >= 9 {
 				cols := int(binary.BigEndian.Uint16(msg[1:3]))
 				rows := int(binary.BigEndian.Uint16(msg[3:5]))
 				cellW := int(binary.BigEndian.Uint16(msg[5:7]))
 				cellH := int(binary.BigEndian.Uint16(msg[7:9]))
 				if cols > 0 && rows > 0 {
-					_, _ = sub.sess.svc.Resize(ResizeParams{
+					_, _ = sub.sess.svc.Resize(kongproto.ResizeParams{
 						TerminalID: sub.sess.id,
 						Cols:       cols,
 						Rows:       rows,
@@ -234,16 +234,16 @@ func (sub *mirrorSub) readLoop() {
 					})
 				}
 			}
-		case OpClear:
+		case kongproto.OpClear:
 			sub.sess.clearScreen()
-		case OpTheme:
+		case kongproto.OpTheme:
 			if len(msg) > 1 {
-				var wt wireTheme
+				var wt kongproto.WireTheme
 				if json.Unmarshal(msg[1:], &wt) == nil {
 					sub.sess.useTheme(wireToTheme(wt))
 				}
 			}
-		case OpReset:
+		case kongproto.OpReset:
 			sub.markReset()
 		}
 	}
@@ -293,7 +293,7 @@ func (sub *mirrorSub) pump() {
 
 	for {
 		if meta := sub.takeMeta(); meta != nil {
-			if err := sub.writeFrame(encodeMetaMsg(*meta)); err != nil {
+			if err := sub.writeFrame(kongproto.EncodeMetaMsg(*meta)); err != nil {
 				return
 			}
 		}
@@ -346,52 +346,6 @@ func (sub *mirrorSub) pump() {
 			dirty = true
 		}
 	}
-}
-
-type inMemoryFrameEndpoint struct {
-	in      <-chan []byte
-	out     chan<- []byte
-	closed  <-chan struct{}
-	closeFn func()
-}
-
-func newInMemoryFramePipe() (FrameReadWriteCloser, FrameReadWriteCloser) {
-	s2c := make(chan []byte, 256)
-	c2s := make(chan []byte, 256)
-	closed := make(chan struct{})
-	var closeOnce sync.Once
-	closeFn := func() {
-		closeOnce.Do(func() {
-			close(closed)
-		})
-	}
-	serverEnd := &inMemoryFrameEndpoint{in: c2s, out: s2c, closed: closed, closeFn: closeFn}
-	clientEnd := &inMemoryFrameEndpoint{in: s2c, out: c2s, closed: closed, closeFn: closeFn}
-	return serverEnd, clientEnd
-}
-
-func (e *inMemoryFrameEndpoint) ReadFrame() ([]byte, error) {
-	select {
-	case <-e.closed:
-		return nil, io.EOF
-	case b := <-e.in:
-		return b, nil
-	}
-}
-
-func (e *inMemoryFrameEndpoint) WriteFrame(b []byte) error {
-	cp := append([]byte(nil), b...)
-	select {
-	case <-e.closed:
-		return io.ErrClosedPipe
-	case e.out <- cp:
-		return nil
-	}
-}
-
-func (e *inMemoryFrameEndpoint) Close() error {
-	e.closeFn()
-	return nil
 }
 
 func resolveCwd(dir string) (string, error) {

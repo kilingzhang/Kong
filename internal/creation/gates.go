@@ -4,14 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"debug/macho"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"kong/internal/workshopslot"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,13 +15,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-)
-
-const (
-	machoCodeSigCmd = macho.LoadCmd(0x1d) // LC_CODE_SIGNATURE
-	csMagicEmbedded = 0xfade0cc0
-	csMagicCodeDir  = 0xfade0c02
-	csSlotCodeDir   = 0
 )
 
 // VerifyBuildConfig configures Gates 0-2 executed by `kong creation` (never touching Keychain K_host).
@@ -42,83 +31,6 @@ type VerifyBuildConfig struct {
 	WithE2E       bool
 	OnStage       func(stage string, detail string)
 	OnProgress    func(stage string, progress float64, detail string, logChunk string)
-}
-
-func FileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// ExtractMachOCDHash parses LC_CODE_SIGNATURE directly in pure Go (zero codesign CLI)
-// and computes the SHA-256 CDHash prefix (20 bytes) matching kSecCodeInfoUnique.
-func ExtractMachOCDHash(path string) (string, error) {
-	mf, err := macho.Open(path)
-	if err != nil {
-		return "", fmt.Errorf("open mach-o: %w", err)
-	}
-	defer mf.Close()
-
-	var dataOff, dataSize uint32
-	for _, load := range mf.Loads {
-		raw := load.Raw()
-		if len(raw) < 16 {
-			continue
-		}
-		cmd := macho.LoadCmd(mf.ByteOrder.Uint32(raw[0:4]))
-		if cmd == machoCodeSigCmd {
-			dataOff = mf.ByteOrder.Uint32(raw[8:12])
-			dataSize = mf.ByteOrder.Uint32(raw[12:16])
-			break
-		}
-	}
-	if dataOff == 0 || dataSize < 12 {
-		return "", errors.New("missing LC_CODE_SIGNATURE")
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	blob := make([]byte, dataSize)
-	if _, err := f.ReadAt(blob, int64(dataOff)); err != nil {
-		return "", fmt.Errorf("read code signature blob: %w", err)
-	}
-	if binary.BigEndian.Uint32(blob[0:4]) != csMagicEmbedded {
-		return "", errors.New("unexpected SuperBlob magic")
-	}
-	count := binary.BigEndian.Uint32(blob[8:12])
-	for i := uint32(0); i < count; i++ {
-		idxOff := 12 + int(i)*8
-		if idxOff+8 > len(blob) {
-			break
-		}
-		slotType := binary.BigEndian.Uint32(blob[idxOff : idxOff+4])
-		offset := binary.BigEndian.Uint32(blob[idxOff+4 : idxOff+8])
-		if slotType != csSlotCodeDir {
-			continue
-		}
-		if int(offset)+16 > len(blob) {
-			return "", errors.New("truncated CodeDirectory")
-		}
-		cdMagic := binary.BigEndian.Uint32(blob[offset : offset+4])
-		cdLen := binary.BigEndian.Uint32(blob[offset+4 : offset+8])
-		if cdMagic != csMagicCodeDir || int(offset+cdLen) > len(blob) {
-			return "", errors.New("invalid CodeDirectory blob")
-		}
-		sum := sha256.Sum256(blob[offset : offset+cdLen])
-		// macOS kSecCodeInfoUnique uses the first 20 bytes of SHA-256(CodeDirectory).
-		return hex.EncodeToString(sum[:20]), nil
-	}
-	return "", errors.New("CodeDirectory slot not found in LC_CODE_SIGNATURE")
 }
 
 func runCommandCapture(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
@@ -278,8 +190,8 @@ func buildCoreLDFlags(repo, buildID, bundleID, bundleVersion string) string {
 }
 
 func buildCreationEnv(stateDir string, tc ResolvedToolchain, extra ...string) []string {
-	cacheRoot := filepath.Join(RootDir(stateDir), "cache")
-	_ = EnsurePrivateDir(cacheRoot)
+	cacheRoot := filepath.Join(workshopslot.RootDir(stateDir), "cache")
+	_ = workshopslot.EnsurePrivateDir(cacheRoot)
 	goCache := filepath.Join(cacheRoot, "gocache")
 	goPath := filepath.Join(cacheRoot, "gopath")
 	zigCache := filepath.Join(cacheRoot, "zigcache")
@@ -324,7 +236,7 @@ func syncLocalesCatalogGen(ctx context.Context, stateDir, repo, mygoBin string, 
 		return "", nil
 	}
 
-	workDir := filepath.Join(RootDir(stateDir), "cache", "i18ngen-work")
+	workDir := filepath.Join(workshopslot.RootDir(stateDir), "cache", "i18ngen-work")
 	_ = os.RemoveAll(workDir)
 	workLocales := filepath.Join(workDir, "locales")
 	if err := os.MkdirAll(workLocales, 0700); err != nil {
@@ -377,7 +289,7 @@ func syncLocalesCatalogGen(ctx context.Context, stateDir, repo, mygoBin string, 
 	dstCatalog := filepath.Join(localesDir, "catalog_gen.go")
 	oldBytes, oldErr := os.ReadFile(dstCatalog)
 	if oldErr != nil || !bytes.Equal(oldBytes, genBytes) {
-		if wErr := WriteBytesAtomic(dstCatalog, genBytes, 0644); wErr != nil {
+		if wErr := workshopslot.WriteBytesAtomic(dstCatalog, genBytes, 0644); wErr != nil {
 			return out, wErr
 		}
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/promptref"
 	"kong/locales"
 )
@@ -30,7 +30,7 @@ const sessionReferenceClose = promptref.SessionClose
 
 var sessionReferencePattern = regexp.MustCompile(sessionReferenceOpen + `(\{[^\r\n<\[]*\})` + sessionReferenceClose)
 
-func newAgentSessionReference(sess agentsvc.Session, project string) agentSessionReference {
+func newAgentSessionReference(sess agentproto.Session, project string) agentSessionReference {
 	_, sessionID := splitServerEntityID(sess.ID)
 	return agentSessionReference{
 		SessionID: sessionID,
@@ -102,7 +102,7 @@ func (a *app) sessionReferenceHostID(serverID string) string {
 	return ""
 }
 
-func (a *app) buildAgentSessionReference(sess agentsvc.Session, project string) agentSessionReference {
+func (a *app) buildAgentSessionReference(sess agentproto.Session, project string) agentSessionReference {
 	ref := newAgentSessionReference(sess, project)
 	if hostID := a.sessionReferenceHostID(ref.ServerID); hostID != "" {
 		ref.ServerID = hostID

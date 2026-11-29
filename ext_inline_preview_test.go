@@ -2,13 +2,13 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -20,10 +20,10 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = "review-session"
 	root := t.TempDir()
-	history := &agentRenderItem{ID: "old", ArtifactCard: &agentsvc.ArtifactCardMeta{
+	history := &agentRenderItem{ID: "old", ArtifactCard: &agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "artboard", Slug: "old", Title: "Previous review", ProjectRoot: root,
 	}}
-	latest := &agentRenderItem{ID: "current", ArtifactCard: &agentsvc.ArtifactCardMeta{
+	latest := &agentRenderItem{ID: "current", ArtifactCard: &agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "document", Slug: "current", Title: "Current review", ProjectRoot: root,
 	}}
 	sv := a.agent.ensureSessionView(blk.SessionID)
@@ -94,7 +94,7 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	}
 	autoOpen = false
 	history.ArtifactCard.Status = "submitted"
-	history.ArtifactCard.Feedback = &agentsvc.ArtifactFeedbackReceipt{EventID: "submitted-review", SubmittedAtMs: 1}
+	history.ArtifactCard.Feedback = &agentproto.ArtifactFeedbackReceipt{EventID: "submitted-review", SubmittedAtMs: 1}
 	tt.Frame()
 	if tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatal("a submitted review stayed open after explicit disclosure")
@@ -121,8 +121,8 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
-	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "opaque", ProjectRoot: root}
-	makePage := func(card agentsvc.ArtifactCardMeta) *inlineArtideckPreview {
+	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "opaque", ProjectRoot: root}
+	makePage := func(card agentproto.ArtifactCardMeta) *inlineArtideckPreview {
 		p := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
 		return a.ensureInlineArtideckPreview(p, a.inlineArtideckArtifactKey(p))
 	}
@@ -145,7 +145,7 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		page.surface.BrowserURL = u
 	}
 	for i := 0; i < maxCachedInlineArtideckPreviews-1; i++ {
-		makePage(agentsvc.ArtifactCardMeta{
+		makePage(agentproto.ArtifactCardMeta{
 			PluginID: "artideck", Kind: "document", Slug: fmt.Sprintf("new-%d", i), ProjectRoot: root,
 		})
 	}
@@ -171,7 +171,7 @@ func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 	blk.SessionID = "adaptive-height-session"
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
+	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
 	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
 	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
 
@@ -227,7 +227,7 @@ func TestInlineArtideckCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
-	card := agentsvc.ArtifactCardMeta{
+	card := agentproto.ArtifactCardMeta{
 		PluginID:    "artideck",
 		Kind:        "document",
 		Slug:        "E4eV65etY9OClkCE0JjMC",
@@ -256,10 +256,10 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		ID:        "art-doc-1",
 		uiKey:     "art-doc-1",
 		TurnID:    "t-0",
-		Kind:      agentsvc.TurnItemKindExtensionArtifact,
+		Kind:      agentproto.TurnItemKindExtensionArtifact,
 		Completed: true,
 		Status:    "completed",
-		ArtifactCard: &agentsvc.ArtifactCardMeta{
+		ArtifactCard: &agentproto.ArtifactCardMeta{
 			ID:          "art-artideck-document-SdS69ImT5fQoRBwZzVboX",
 			PluginID:    "artideck",
 			Kind:        "document",
@@ -267,7 +267,7 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 			Title:       "document / SdS69ImT5fQoRBwZzVboX",
 			ProjectRoot: proj.RootPath,
 			Status:      "submitted",
-			Feedback:    &agentsvc.ArtifactFeedbackReceipt{EventID: "ev-1", SubmittedAtMs: 1000, Summary: "submitted"},
+			Feedback:    &agentproto.ArtifactFeedbackReceipt{EventID: "ev-1", SubmittedAtMs: 1000, Summary: "submitted"},
 		},
 	}
 	items := []*agentRenderItem{
@@ -359,10 +359,10 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 				ID:        "art-doc-offscreen",
 				uiKey:     "art-doc-offscreen",
 				TurnID:    tid,
-				Kind:      agentsvc.TurnItemKindExtensionArtifact,
+				Kind:      agentproto.TurnItemKindExtensionArtifact,
 				Completed: true,
 				Status:    "completed",
-				ArtifactCard: &agentsvc.ArtifactCardMeta{
+				ArtifactCard: &agentproto.ArtifactCardMeta{
 					ID:          "art-artideck-document-OffscreenDoc123",
 					PluginID:    "artideck",
 					Kind:        "document",
@@ -370,7 +370,7 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 					Title:       "Offscreen Artideck Spec",
 					ProjectRoot: proj.RootPath,
 					Status:      "submitted",
-					Feedback:    &agentsvc.ArtifactFeedbackReceipt{EventID: "ev-off", SubmittedAtMs: 1000, Summary: "submitted"},
+					Feedback:    &agentproto.ArtifactFeedbackReceipt{EventID: "ev-off", SubmittedAtMs: 1000, Summary: "submitted"},
 				},
 			})
 		}
@@ -413,7 +413,7 @@ func TestRightPanelArtideckReloadInUnifiedHeader(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 
-	card := agentsvc.ArtifactCardMeta{
+	card := agentproto.ArtifactCardMeta{
 		ID:          "art-artideck-document-m0vmlAU333SpnIo2784GS",
 		PluginID:    "artideck",
 		Kind:        "document",
@@ -457,7 +457,7 @@ func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
 	blkID := wl.activeWindow().FocusedBlockID
 	wl.Blocks[blkID].SessionID = "sess-crash"
 
-	preview := a.extensionArtifactPreviewFor(blkID, localServerID, agentsvc.ArtifactCardMeta{
+	preview := a.extensionArtifactPreviewFor(blkID, localServerID, agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "document", Slug: "daily-review", Title: "Daily Review",
 		ProjectRoot: t.TempDir(), SessionID: "sess-crash",
 	})

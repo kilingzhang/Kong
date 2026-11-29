@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/locales"
 	"strings"
@@ -91,7 +91,7 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeRowSpec {
 	a.ensureExtCLIMaps()
 	previewSID := a.settingsPreviewServerID()
-	var st agentsvc.ProviderBinaryState
+	var st agentproto.ProviderBinaryState
 	var reqBusy, loading bool
 	if previewSID == localServerID {
 		st = a.currentExternalCLIBinaryState(driver)
@@ -101,7 +101,7 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 		st = r.extKongBins.extCLIs[driver]
 		if st.Driver == "" {
 			st.Driver = driver
-			st.Phase = agentsvc.BinaryPhaseIdle
+			st.Phase = agentproto.BinaryPhaseIdle
 		}
 		reqBusy = r.extKongBins.extCLIBusy[driver]
 		loading = r.extKongBins.extCLILoading
@@ -113,32 +113,32 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 		installLabel string
 	)
 	switch driver {
-	case agentsvc.EngineClaude:
+	case agentproto.EngineClaude:
 		keyPrefix = "claude-bin"
 		icon = claudeCodeBrandIcon
 		title = tx.ClaudeBinTitle()
 		installLabel = tx.ClaudeBinInstallAction()
-	case agentsvc.EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		keyPrefix = "opencode-bin"
 		icon = openCodeBrandIcon
 		title = tx.OpenCodeBinTitle()
 		installLabel = tx.OpenCodeBinInstallAction()
-	case agentsvc.EngineGrok:
+	case agentproto.EngineGrok:
 		keyPrefix = "grok-bin"
 		icon = grokBrandIcon
 		title = tx.GrokBinTitle()
 		installLabel = tx.GrokBinInstallAction()
-	case agentsvc.EnginePi:
+	case agentproto.EnginePi:
 		keyPrefix = "pi-bin"
 		icon = piBrandIcon
 		title = tx.PiBinTitle()
 		installLabel = tx.PiBinInstallAction()
-	case agentsvc.EngineCursor:
+	case agentproto.EngineCursor:
 		keyPrefix = "cursor-bin"
 		icon = cursorBrandIcon
 		title = tx.CursorBinTitle()
 		installLabel = tx.CursorBinInstallAction()
-	case agentsvc.EngineKimi:
+	case agentproto.EngineKimi:
 		keyPrefix = "kimi-bin"
 		icon = kimiBrandIcon
 		title = tx.KimiBinTitle()
@@ -181,20 +181,20 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 
 func isSecondaryOptionalCLIDriver(driver string) bool {
 	switch driver {
-	case agentsvc.EnginePi, agentsvc.EngineOpenCode, agentsvc.EngineGrok, agentsvc.EngineCursor, agentsvc.EngineKimi:
+	case agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi:
 		return true
 	default:
 		return false
 	}
 }
 
-func shouldAutoShowSecondaryCLI(st agentsvc.ProviderBinaryState) bool {
+func shouldAutoShowSecondaryCLI(st agentproto.ProviderBinaryState) bool {
 	return st.Installed || codexBinaryPhaseActive(st.Phase) || st.ErrorKind != ""
 }
 
 func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	previewSID := a.settingsPreviewServerID()
-	var agentSt agentsvc.ProviderBinaryState
+	var agentSt agentproto.ProviderBinaryState
 	var agentBusy, agentLoading bool
 	if previewSID == localServerID {
 		agentSt = a.currentCodexBinaryState()
@@ -202,8 +202,8 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
 		agentSt = r.codexAgyBins.codexBinary
 		if agentSt.Driver == "" {
-			agentSt.Driver = agentsvc.EngineCodex
-			agentSt.Phase = agentsvc.BinaryPhaseIdle
+			agentSt.Driver = agentproto.EngineCodex
+			agentSt.Phase = agentproto.BinaryPhaseIdle
 		}
 		agentBusy, agentLoading = r.codexAgyBins.codexBinaryBusy, r.codexAgyBins.codexBinaryLoading
 	}
@@ -218,16 +218,16 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 		statusSummary: codexBinStatusSummary(tx, agentSt),
 		errorText:     codexBinErrorMessage(tx, agentSt),
 		onInstall: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex}, 15*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.install", map[string]any{"driver": agentproto.EngineCodex}, 15*time.Second)
 		},
 		onUpdate: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.update", map[string]any{"driver": agentsvc.EngineCodex}, 15*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.update", map[string]any{"driver": agentproto.EngineCodex}, 15*time.Second)
 		},
 		onCheck: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineCodex}, 25*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineCodex}, 25*time.Second)
 		},
 		onCancel: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.cancel", map[string]any{"driver": agentsvc.EngineCodex, "operation_id": agentSt.OperationID}, 10*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.cancel", map[string]any{"driver": agentproto.EngineCodex, "operation_id": agentSt.OperationID}, 10*time.Second)
 		},
 		onConfirmUninstall: a.confirmCodexBinaryUninstall,
 	}
@@ -235,7 +235,7 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 
 func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	previewSID := a.settingsPreviewServerID()
-	var agySt agentsvc.ProviderBinaryState
+	var agySt agentproto.ProviderBinaryState
 	var agyBusy, agyLoading bool
 	if previewSID == localServerID {
 		agySt = a.currentAntigravityBinaryState()
@@ -243,8 +243,8 @@ func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
 		agySt = r.codexAgyBins.agyBinary
 		if agySt.Driver == "" {
-			agySt.Driver = agentsvc.EngineAntigravity
-			agySt.Phase = agentsvc.BinaryPhaseIdle
+			agySt.Driver = agentproto.EngineAntigravity
+			agySt.Phase = agentproto.BinaryPhaseIdle
 		}
 		agyBusy, agyLoading = r.codexAgyBins.agyBinaryBusy, r.codexAgyBins.agyBinaryLoading
 	}
@@ -264,16 +264,16 @@ func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 		statusSummary:      agyBinStatusSummary(tx, agySt),
 		errorText:          agyBinErrorMessage(tx, agySt),
 		onInstall: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.install", map[string]any{"driver": agentsvc.EngineAntigravity}, 15*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.install", map[string]any{"driver": agentproto.EngineAntigravity}, 15*time.Second)
 		},
 		onUpdate: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.update", map[string]any{"driver": agentsvc.EngineAntigravity}, 15*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.update", map[string]any{"driver": agentproto.EngineAntigravity}, 15*time.Second)
 		},
 		onCheck: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineAntigravity}, 25*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineAntigravity}, 25*time.Second)
 		},
 		onCancel: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.cancel", map[string]any{"driver": agentsvc.EngineAntigravity, "operation_id": agySt.OperationID}, 10*time.Second)
+			a.runTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.cancel", map[string]any{"driver": agentproto.EngineAntigravity, "operation_id": agySt.OperationID}, 10*time.Second)
 		},
 		onConfirmUninstall: a.confirmAntigravityBinaryUninstall,
 	}
@@ -283,9 +283,9 @@ func (a *app) cliRuntimeSingleSubpage(c *ui.Context, p uiPalette, card ui.Color,
 	tx := a.tx(c)
 	var spec cliRuntimeRowSpec
 	switch driver {
-	case agentsvc.EngineCodex:
+	case agentproto.EngineCodex:
 		spec = a.codexCLIRowSpec(tx)
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		spec = a.agyCLIRowSpec(tx)
 	default:
 		spec = a.externalCLIRowSpec(tx, driver)
@@ -363,7 +363,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if active {
-				if st.Phase == agentsvc.BinaryPhaseDownloading || st.Phase == agentsvc.BinaryPhaseUpdating {
+				if st.Phase == agentproto.BinaryPhaseDownloading || st.Phase == agentproto.BinaryPhaseUpdating {
 					btn := settingsButton(c, spec.keyPrefix+"-cancel", p, tx.CodexBinCancelAction()).
 						Disabled(spec.reqBusy || !hasControlBackend).
 						OnClick(spec.onCancel)
@@ -376,7 +376,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 
 			if !st.Installed {
 				label := spec.installLabel
-				isRetry := st.Phase == agentsvc.BinaryPhaseFailed || st.Phase == agentsvc.BinaryPhaseCancelled
+				isRetry := st.Phase == agentproto.BinaryPhaseFailed || st.Phase == agentproto.BinaryPhaseCancelled
 				if isRetry {
 					label = tx.CodexBinRetryAction()
 				}
@@ -429,7 +429,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p uiPalette, spec cliRuntim
 		})
 	})
 
-	showProgressBar := st.Phase == agentsvc.BinaryPhaseDownloading && st.TotalBytes > 0
+	showProgressBar := st.Phase == agentproto.BinaryPhaseDownloading && st.TotalBytes > 0
 	errText := spec.errorText
 	if showProgressBar || (active && st.ProgressLine != "") || (errText != "" && !active) {
 		ui.Column(c.Key(spec.keyPrefix+"-feedback")).FillWidth().Padding(0, 0, 8, 0).Gap(4).Children(func() {
@@ -457,7 +457,7 @@ func (a *app) cliRuntimesMainSection(c *ui.Context, p uiPalette, card ui.Color) 
 	claudeHint := ""
 	claudeAllowManage := false
 	if cst, cloaded := a.claudeStatusForServer(previewSID); cloaded {
-		if cst.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated {
+		if cst.AuthStatus == agentproto.ClaudeAuthStatusAuthenticated {
 			claudeHint = strings.TrimSpace(cst.Account.AccountLabel)
 			if claudeHint == "" {
 				claudeHint = tx.ClaudeAccountStatusSignedIn()
@@ -486,13 +486,13 @@ func (a *app) cliRuntimesMainSection(c *ui.Context, p uiPalette, card ui.Color) 
 		// Primary always-visible CLIs in fixed order: Codex -> Claude Code -> Antigravity
 		a.renderCLIRuntimeSummaryRow(c, p, a.codexCLIRowSpec(tx), "agent_codex", "", false)
 		settingsRule(c, p)
-		a.renderCLIRuntimeSummaryRow(c, p, a.externalCLIRowSpec(tx, agentsvc.EngineClaude), "agent_claude", claudeHint, claudeAllowManage)
+		a.renderCLIRuntimeSummaryRow(c, p, a.externalCLIRowSpec(tx, agentproto.EngineClaude), "agent_claude", claudeHint, claudeAllowManage)
 		settingsRule(c, p)
 		a.renderCLIRuntimeSummaryRow(c, p, a.agyCLIRowSpec(tx), "agent_antigravity", agyHint, agyAllowManage)
 
 		// Secondary optional CLIs in fixed order: Pi -> OpenCode -> Grok CLI -> Cursor CLI -> Kimi CLI
 		hiddenOptionalCount := 0
-		for _, drv := range []string{agentsvc.EnginePi, agentsvc.EngineOpenCode, agentsvc.EngineGrok, agentsvc.EngineCursor, agentsvc.EngineKimi} {
+		for _, drv := range []string{agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi} {
 			spec := a.externalCLIRowSpec(tx, drv)
 			if shouldAutoShowSecondaryCLI(spec.state) {
 				settingsRule(c, p)
@@ -549,10 +549,10 @@ func (a *app) cliRuntimesUpdatePolicyRow(c *ui.Context, p uiPalette) {
 		}
 	}
 	if policyVal == "" {
-		policyVal = agentsvc.BinaryUpdatePolicyCheck
+		policyVal = agentproto.BinaryUpdatePolicyCheck
 	}
 	if intervalVal <= 0 {
-		intervalVal = agentsvc.DefaultBinaryCheckIntervalHours
+		intervalVal = agentproto.DefaultBinaryCheckIntervalHours
 	}
 	settingsRow(c, p, tx.CliRuntimesAutoLabel(), tx.CliRuntimesAutoDesc(), func() {
 		settingsSelect(c.Key("cli-runtimes-update-policy"), &policyVal, cliRuntimeUpdatePolicyOptions(tx)).
@@ -572,7 +572,7 @@ func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
 		keyPrefix: "codex-bin", open: &a.agent.binCodex.binaryConfirmOpen,
 		title: tx.CodexBinUninstallConfirmTitle(), detail: tx.CodexBinUninstallConfirmDetail(), confirmLabel: tx.CodexBinUninstallConfirmBtn(),
 		onConfirm: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineCodex}, 2*time.Minute)
+			a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.uninstall", map[string]any{"driver": agentproto.EngineCodex}, 2*time.Minute)
 		},
 	})
 }
@@ -583,7 +583,7 @@ func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
 		keyPrefix: "agy-bin", open: &a.agent.binExtA.agyConfirmOpen,
 		title: tx.AgyBinUninstallConfirmTitle(), detail: tx.AgyBinUninstallConfirmDetail(), confirmLabel: tx.CodexBinUninstallConfirmBtn(),
 		onConfirm: func() {
-			a.runTargetBinaryRPC(agentsvc.EngineAntigravity, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineAntigravity}, 2*time.Minute)
+			a.runTargetBinaryRPC(agentproto.EngineAntigravity, "provider.binary.uninstall", map[string]any{"driver": agentproto.EngineAntigravity}, 2*time.Minute)
 		},
 	})
 }
@@ -598,22 +598,22 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 	st := a.externalCLIRowSpec(tx, driver).state
 	if previewSID == localServerID {
 		switch driver {
-		case agentsvc.EngineCodex:
+		case agentproto.EngineCodex:
 			if local := a.currentCodexBinaryState(); local.Installed || local.RemoveCommand != "" || st.RemoveCommand == "" {
 				st = local
 			}
-		case agentsvc.EngineAntigravity:
+		case agentproto.EngineAntigravity:
 			if local := a.currentAntigravityBinaryState(); local.Installed || local.RemoveCommand != "" || st.RemoveCommand == "" {
 				st = local
 			}
 		}
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
 		switch driver {
-		case agentsvc.EngineCodex:
+		case agentproto.EngineCodex:
 			if r.codexAgyBins.codexBinary.Installed || r.codexAgyBins.codexBinary.RemoveCommand != "" || st.RemoveCommand == "" {
 				st = r.codexAgyBins.codexBinary
 			}
-		case agentsvc.EngineAntigravity:
+		case agentproto.EngineAntigravity:
 			if r.codexAgyBins.agyBinary.Installed || r.codexAgyBins.agyBinary.RemoveCommand != "" || st.RemoveCommand == "" {
 				st = r.codexAgyBins.agyBinary
 			}
@@ -632,21 +632,21 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 
 func externalCLIRuntimeName(tx locales.Messages, driver string) string {
 	switch driver {
-	case agentsvc.EngineCodex:
+	case agentproto.EngineCodex:
 		return tx.CodexBinTitle()
-	case agentsvc.EngineClaude:
+	case agentproto.EngineClaude:
 		return tx.ClaudeBinTitle()
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		return tx.AgyBinTitle()
-	case agentsvc.EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		return tx.OpenCodeBinTitle()
-	case agentsvc.EngineGrok:
+	case agentproto.EngineGrok:
 		return tx.GrokBinTitle()
-	case agentsvc.EnginePi:
+	case agentproto.EnginePi:
 		return tx.PiBinTitle()
-	case agentsvc.EngineCursor:
+	case agentproto.EngineCursor:
 		return tx.CursorBinTitle()
-	case agentsvc.EngineKimi:
+	case agentproto.EngineKimi:
 		return tx.KimiBinTitle()
 	default:
 		return driver

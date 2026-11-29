@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,11 +192,11 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -220,10 +221,10 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootSess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	rootSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Root Claude",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-sonnet-4-6",
 	})
 	if err != nil {
@@ -231,8 +232,8 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	_, turnID, err := svc.StartTurnWithOptions(ctx, rootSess.ID, "Run security audit workflow", agentsvc.TurnOptions{
-		Engine: agentsvc.EngineClaude,
+	_, turnID, err := svc.StartTurnWithOptions(ctx, rootSess.ID, "Run security audit workflow", agentproto.TurnOptions{
+		Engine: agentproto.EngineClaude,
 		Model:  "claude-sonnet-4-6",
 	})
 	if err != nil {
@@ -306,12 +307,12 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 		},
 	})
 
-	var coordSess, scanMemberSess, evilMemberSess agentsvc.Session
+	var coordSess, scanMemberSess, evilMemberSess agentproto.Session
 	waitForCondition(t, 4*time.Second, "coordinator and member sessions", func() bool {
 		snap := svc.Index()
-		coordSess = agentsvc.Session{}
-		scanMemberSess = agentsvc.Session{}
-		evilMemberSess = agentsvc.Session{}
+		coordSess = agentproto.Session{}
+		scanMemberSess = agentproto.Session{}
+		evilMemberSess = agentproto.Session{}
 		for _, s := range snap.Sessions {
 			if s.ProviderSubagent == nil {
 				continue
@@ -399,7 +400,7 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 
 	waitForCondition(t, 3*time.Second, "root turn completion and interrupted workflow", func() bool {
 		cs, _, ok := svc.FindSession(coordSess.ID)
-		return ok && cs.ProviderSubagent != nil && cs.ProviderSubagent.Status == agentsvc.SubagentStatusInterrupted
+		return ok && cs.ProviderSubagent != nil && cs.ProviderSubagent.Status == agentproto.SubagentStatusInterrupted
 	})
 	finalCoord, _, _ := svc.FindSession(coordSess.ID)
 	if finalCoord.ProviderSubagent.Workflow == nil || finalCoord.ProviderSubagent.Workflow.TotalTokens != 4200 {
@@ -424,11 +425,11 @@ func TestClaudeWorkflowProcessExitSettlesAndOrdinarySubagentRouting(t *testing.T
 	tmp := t.TempDir()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -452,10 +453,10 @@ func TestClaudeWorkflowProcessExitSettlesAndOrdinarySubagentRouting(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootSess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	rootSess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Root",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-sonnet-4-6",
 	})
 	if err != nil {
@@ -463,7 +464,7 @@ func TestClaudeWorkflowProcessExitSettlesAndOrdinarySubagentRouting(t *testing.T
 	}
 
 	ctx := context.Background()
-	if _, _, err := svc.StartTurnWithOptions(ctx, rootSess.ID, "Run helper agent", agentsvc.TurnOptions{Engine: agentsvc.EngineClaude}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, rootSess.ID, "Run helper agent", agentproto.TurnOptions{Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 2*time.Second, "process pipe", func() bool {
@@ -485,7 +486,7 @@ func TestClaudeWorkflowProcessExitSettlesAndOrdinarySubagentRouting(t *testing.T
 		"description":   "Inspect handlers",
 		"prompt":        "Find route handlers",
 	})
-	var subSess agentsvc.Session
+	var subSess agentproto.Session
 	waitForCondition(t, 3*time.Second, "ordinary subagent child session", func() bool {
 		for _, s := range svc.Index().Sessions {
 			if s.ProviderSubagent != nil && s.ProviderSubagent.SubagentID == "claude:sub-1" {
@@ -547,6 +548,6 @@ func TestClaudeWorkflowProcessExitSettlesAndOrdinarySubagentRouting(t *testing.T
 	fp.closeOut()
 	waitForCondition(t, 3*time.Second, "unexpected exit settles active subagent as failed", func() bool {
 		cur, _, ok := svc.FindSession(subSess.ID)
-		return ok && cur.ProviderSubagent != nil && cur.ProviderSubagent.Status == agentsvc.SubagentStatusFailed
+		return ok && cur.ProviderSubagent != nil && cur.ProviderSubagent.Status == agentproto.SubagentStatusFailed
 	})
 }

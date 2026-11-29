@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -18,17 +19,17 @@ func TestAuditRegression1_EndCollaborationNeverResurrectsDisabledOrchestrator(t 
 
 	for _, tc := range []struct {
 		name    string
-		disable func(s *agentsvc.Session)
+		disable func(s *agentproto.Session)
 	}{
 		{
 			name: "nil_orchestrator_without_before_turn_start",
-			disable: func(s *agentsvc.Session) {
+			disable: func(s *agentproto.Session) {
 				s.Schedulers.Orchestrator = nil
 			},
 		},
 		{
 			name: "enabled_false_without_before_turn_start",
-			disable: func(s *agentsvc.Session) {
+			disable: func(s *agentproto.Session) {
 				s.Schedulers.Orchestrator.Enabled = false
 			},
 		},
@@ -36,13 +37,13 @@ func TestAuditRegression1_EndCollaborationNeverResurrectsDisabledOrchestrator(t 
 		t.Run(tc.name, func(t *testing.T) {
 			host := newMockSchedulerHost(t.TempDir())
 			mod := New(host)
-			coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
-			_, _ = host.UpdateSession(coord.ID, func(s *agentsvc.Session) {
-				s.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+			coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+			_, _ = host.UpdateSession(coord.ID, func(s *agentproto.Session) {
+				s.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 					Enabled:      true,
 					Phase:        "execute",
-					PlannerSlot:  agentsvc.ProfileSlotPlanner,
-					ExecutorSlot: agentsvc.ProfileSlotExecutor,
+					PlannerSlot:  agentproto.ProfileSlotPlanner,
+					ExecutorSlot: agentproto.ProfileSlotExecutor,
 					ActivePlan:   "original plan",
 				}
 			})
@@ -73,7 +74,7 @@ func TestAuditRegression2_PeerDoneBroadcastDoesNotReopenFinishedWorker(t *testin
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	swarmID, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Peer done broadcast test"})
 	if err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
@@ -137,14 +138,14 @@ func TestAuditRegression3_MetadataOnlyDeltaCapsHugeNeedsYouReason(t *testing.T) 
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	swarmID, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Oversized NeedsYouReason test"})
 	if err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
 
 	hugeErr := strings.Repeat("错", 16*1024) // 48 KiB multi-byte UTF-8 (> 32 KiB cap)
-	_, _ = host.UpdateSession(coord.ID, func(s *agentsvc.Session) {
+	_, _ = host.UpdateSession(coord.ID, func(s *agentproto.Session) {
 		s.Status = "error"
 		s.LastError = hugeErr
 	})
@@ -174,7 +175,7 @@ func TestAuditRegression4_OnStepObservedDeduplicatesCommandItemID(t *testing.T) 
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "ItemID dedup test", Mode: ModeAdaptive}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -225,7 +226,7 @@ func TestAuditRegression5_P4WakeWatermarkRollbackAndMentionsOnlyFalseRecovery(t 
 	t.Run("transient_wake_error_rolls_back_watermark_for_retry", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		swarmID, _ := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Wake rollback test"})
 		res, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{
 			Action: "add", Name: "worker-1", Archetype: ArchetypeResearch, Brief: "check",
@@ -235,7 +236,7 @@ func TestAuditRegression5_P4WakeWatermarkRollbackAndMentionsOnlyFalseRecovery(t 
 		_ = mod.BeforeTurnStart(ctx, &wSess, &agentsvc.TurnPlan{})
 
 		// Inject a missed mention directly into board.
-		_, _ = mod.Board().AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+		_, _ = mod.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 			Sender: "coordinator",
 			Text:   "@worker-1 retry after transient wake failure",
 		}, false)
@@ -274,7 +275,7 @@ func TestAuditRegression5_P4WakeWatermarkRollbackAndMentionsOnlyFalseRecovery(t 
 	t.Run("mentions_only_false_waiter_recovers_on_sleep_boundary_while_sibling_runs", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		swarmID, _ := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "mentions_only=false sleep boundary"})
 		rScout, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{Action: "add", Name: "scout", Archetype: ArchetypeResearch, Brief: "hunt work"})
 		rBusy, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{Action: "add", Name: "busy", Archetype: ArchetypeScopedEdit, Brief: "running"})
@@ -282,7 +283,7 @@ func TestAuditRegression5_P4WakeWatermarkRollbackAndMentionsOnlyFalseRecovery(t 
 		busyID := rBusy.Added[0].SessionID
 
 		// Keep sibling busy running throughout.
-		_, _ = host.UpdateSession(busyID, func(s *agentsvc.Session) { s.Status = "running" })
+		_, _ = host.UpdateSession(busyID, func(s *agentproto.Session) { s.Status = "running" })
 
 		// Scout reads initial messages and registers swarm_wait(mentions_only=false).
 		head, _ := mod.Board().HeadSeq(swarmID)
@@ -295,7 +296,7 @@ func TestAuditRegression5_P4WakeWatermarkRollbackAndMentionsOnlyFalseRecovery(t 
 		}
 
 		// Unaddressed post arrives at the sleep boundary (bypassing doorbell as if scout was still flipping idle).
-		_, _ = mod.Board().AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+		_, _ = mod.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 			Sender: "coordinator",
 			Text:   "new unassigned task available on board",
 		}, false)
@@ -316,7 +317,7 @@ func TestAuditRegression6_ResolveAuthorPreservesMemberProfileWhenUserSelectionEm
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Verifier author profile preservation"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -328,8 +329,8 @@ func TestAuditRegression6_ResolveAuthorPreservesMemberProfileWhenUserSelectionEm
 	}
 	authorID := resAuthor.Added[0].SessionID
 	// Blank out live UserSelection on the author session to confirm fallback preserves persisted rec.Profile (claude).
-	_, _ = host.UpdateSession(authorID, func(s *agentsvc.Session) {
-		s.UserSelection = agentsvc.ExecutionProfile{}
+	_, _ = host.UpdateSession(authorID, func(s *agentproto.Session) {
+		s.UserSelection = agentproto.ExecutionProfile{}
 	})
 
 	resVer, err := mod.HandleManage(ctx, coord.ID, ManageArgs{
@@ -339,7 +340,7 @@ func TestAuditRegression6_ResolveAuthorPreservesMemberProfileWhenUserSelectionEm
 		t.Fatalf("add verifier-hetero: %v", err)
 	}
 	verSess, _, _ := host.FindSession(resVer.Added[0].SessionID)
-	if agentsvc.VendorFamily(verSess.UserSelection) == agentsvc.DriverClaude {
+	if agentproto.VendorFamily(verSess.UserSelection) == agentproto.DriverClaude {
 		t.Fatalf("expected PreferHeteroAuthor to preserve claude author profile and pick non-claude verifier, got %+v", verSess.UserSelection)
 	}
 }

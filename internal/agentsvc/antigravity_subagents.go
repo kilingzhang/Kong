@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
@@ -19,8 +20,8 @@ type agyDetachedUpdateCommitArgs struct {
 	preStepIdx    int64
 	toolCallID    string
 	ref           *agyDetachedToolRef
-	prev          TurnItem
-	merged        TurnItem
+	prev          agentproto.TurnItem
+	merged        agentproto.TurnItem
 	newCachedEdit *agyCachedEditDiff
 	settled       bool
 	isDaemon      bool
@@ -274,13 +275,13 @@ func (s *Service) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs
 	s.updatePersistedAntigravityTurnItem(in.sessionID, in.turnID, in.merged)
 }
 
-func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, sessionID, threadID, turnID string, prev, merged TurnItem, settled bool) {
+func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, sessionID, threadID, turnID string, prev, merged agentproto.TurnItem, settled bool) {
 	cp := cloneTurnItem(merged)
 	if settled {
 		ref.emitMu.Lock()
 		ref.settled = true
 		if merged.Kind == "subagent" {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "subagent_updated",
 				SessionID:  sessionID,
 				ThreadID:   threadID,
@@ -292,7 +293,7 @@ func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, ses
 				Item:       &cp,
 			})
 		} else {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "item_completed",
 				SessionID:  sessionID,
 				ThreadID:   threadID,
@@ -309,7 +310,7 @@ func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, ses
 	}
 	switch {
 	case merged.Kind == "subagent":
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  sessionID,
 			ThreadID:   threadID,
@@ -323,7 +324,7 @@ func (s *Service) emitAntigravityDetachedToolEvents(ref *agyDetachedToolRef, ses
 	case merged.Kind == "command" && len(merged.Output) > len(prev.Output) && strings.HasPrefix(merged.Output, prev.Output):
 		ref.emitMu.Lock()
 		if !ref.settled {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "command_output_delta",
 				SessionID: sessionID,
 				ThreadID:  threadID,
@@ -390,7 +391,7 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 				it.CompletedAtMs = nowMs
 			}
 			for j := range it.Subagents {
-				if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+				if agentproto.IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
 					it.Subagents[j].Status = status
 					if it.Subagents[j].CompletedAtMs <= 0 {
 						it.Subagents[j].CompletedAtMs = nowMs
@@ -414,7 +415,7 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 		ref.emitMu.Lock()
 		ref.settled = true
 		if it.Kind == "subagent" {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "subagent_updated",
 				SessionID:  ref.sessionID,
 				ThreadID:   tid,
@@ -426,7 +427,7 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 				Item:       &cp,
 			})
 		} else {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "item_completed",
 				SessionID:  ref.sessionID,
 				ThreadID:   tid,
@@ -454,7 +455,7 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 
 	var tailCancel context.CancelFunc
 	var curClient *agyACPClient
-	var it TurnItem
+	var it agentproto.TurnItem
 	otherFiniteOnThread := false
 	otherFiniteOnSession := false
 	sessionID := ref.sessionID
@@ -527,7 +528,7 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 	cp := cloneTurnItem(it)
 	ref.emitMu.Lock()
 	ref.settled = true
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  sessionID,
 		ThreadID:   tid,
@@ -717,7 +718,7 @@ func (s *Service) readAntigravityDetachedLogChunk(st *agyDetachedLogTailState) (
 	}
 	s.agy.rt.mu.Unlock()
 	if delta != "" {
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "command_output_delta",
 			SessionID: st.sessionID,
 			ThreadID:  st.threadID,
@@ -757,7 +758,7 @@ func (s *Service) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (b
 	now := time.Now()
 	var startedAt, lastOutputAt, extendedUntil time.Time
 	var wasStalled bool
-	var prevStall *SessionStallState
+	var prevStall *agentproto.SessionStallState
 	var cmdTitle string
 	s.agy.rt.mu.Lock()
 	if s.agy.rt.detachedTools[st.threadID] == nil || s.agy.rt.detachedTools[st.threadID][st.toolCallID] != st.ref {
@@ -778,7 +779,7 @@ func (s *Service) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (b
 	lastOutputAt = st.ref.lastOutputAt
 	extendedUntil = st.ref.extendedUntil
 	wasStalled = st.ref.stalledSinceMs != 0
-	prevStall = cloneSessionStallState(st.ref.stallState)
+	prevStall = agentproto.CloneSessionStallState(st.ref.stallState)
 	cmdTitle = strings.TrimSpace(firstNonEmptyString(st.ref.item.Command, st.ref.item.Text))
 	s.agy.rt.mu.Unlock()
 
@@ -802,7 +803,7 @@ type agyDetachedLogStallInput struct {
 	lastOutputAt  time.Time
 	extendedUntil time.Time
 	wasStalled    bool
-	prevStall     *SessionStallState
+	prevStall     *agentproto.SessionStallState
 	cmdTitle      string
 	readNewBytes  bool
 }
@@ -840,7 +841,7 @@ func (s *Service) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInpu
 
 	if stallTimeout > 0 && silentFor >= stallTimeout {
 		reason := formatDetachedStallTimeoutReason(buildSessionStallState(stallKind, lastOutputAt, now, lastOutputAt.Add(stallTimeout), cmdTitle, act, actOK), stallTimeout)
-		s.emitSchedulerEvent(st.sessionID, newID("stall"), SchedulerEventMeta{
+		s.emitSchedulerEvent(st.sessionID, newID("stall"), agentproto.SchedulerEventMeta{
 			Module:       "turn_stall",
 			EventKind:    "stall_timeout",
 			TargetTurnID: st.turnID,

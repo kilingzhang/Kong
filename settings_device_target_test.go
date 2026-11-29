@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 
@@ -128,18 +128,18 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 		AutoUnlockPasswordSet: true,
 	}
 	studioSt.codexAgyBins.codexBinaryLoaded = true
-	studioSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
-		Driver:           agentsvc.EngineCodex,
+	studioSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.99.0-studio",
-		Phase:            agentsvc.BinaryPhaseIdle,
+		Phase:            agentproto.BinaryPhaseIdle,
 	}
 	studioSt.extCatalogState.profilesLoaded = true
-	studioSt.profiles = []agentsvc.ExecutionProfile{
+	studioSt.profiles = []agentproto.ExecutionProfile{
 		{
-			ID:                 agentsvc.ProfileSlotPlanner,
+			ID:                 agentproto.ProfileSlotPlanner,
 			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			Model:              "claude-opus-4-6",
 			Effort:             "high",
 		},
@@ -467,7 +467,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.prefs.Terminal.FontSize = 17
 	a.prefs.Notifications.Position = 2
-	a.prefs.Archive.AutoArchiveSettledAfter = agentsvc.AutoArchiveSettled30d
+	a.prefs.Archive.AutoArchiveSettledAfter = agentproto.AutoArchiveSettled30d
 	a.prefs.Developer.PromptSuggestions = true
 	a.preferencesChanged()
 
@@ -476,13 +476,13 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	for time.Now().Before(deadline) {
 		if _, err := cliA.Call(ctx, "config.mesh.get", struct{}{}, &mpA); err == nil &&
 			mpA.Interface.Scheme == 2 && mpA.Terminal.FontSize == 17 && mpA.Notifications.Position == 2 &&
-			mpA.Archive.AutoArchiveSettledAfter == agentsvc.AutoArchiveSettled30d && mpA.Developer.PromptSuggestions {
+			mpA.Archive.AutoArchiveSettledAfter == agentproto.AutoArchiveSettled30d && mpA.Developer.PromptSuggestions {
 			break
 		}
 		time.Sleep(35 * time.Millisecond)
 	}
 	if mpA.Interface.Scheme != 2 || mpA.Terminal.FontSize != 17 || mpA.Notifications.Position != 2 ||
-		mpA.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled30d || !mpA.Developer.PromptSuggestions {
+		mpA.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled30d || !mpA.Developer.PromptSuggestions {
 		t.Fatalf("MeshProfile edit did not reach kongd: scheme=%d termFont=%v notifPos=%d archive=%q prompt=%v",
 			mpA.Interface.Scheme, mpA.Terminal.FontSize, mpA.Notifications.Position,
 			mpA.Archive.AutoArchiveSettledAfter, mpA.Developer.PromptSuggestions)
@@ -491,7 +491,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	appB := newApp()
 	appB.applyServerMeshProfileLive(mpA)
 	if appB.prefs.Interface.Scheme != 2 || appB.prefs.Terminal.FontSize != 17 || appB.prefs.Notifications.Position != 2 ||
-		appB.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled30d || !appB.prefs.Developer.PromptSuggestions {
+		appB.prefs.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled30d || !appB.prefs.Developer.PromptSuggestions {
 		t.Fatalf("appB did not live-apply incoming MeshProfile: %+v", appB.prefs.Interface)
 	}
 }
@@ -536,11 +536,11 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	a.gw.mu.Unlock()
 	officeSt := a.remoteDeviceSettings("office-mac")
 	officeSt.codexAgyBins.codexBinaryLoaded = true
-	officeSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
-		Driver:           agentsvc.EngineCodex,
+	officeSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.98.0-office",
-		Phase:            agentsvc.BinaryPhaseIdle,
+		Phase:            agentproto.BinaryPhaseIdle,
 	}
 	tt.Frame()
 	if got := a.effectiveSettingsTarget(); got != "office-mac" {
@@ -734,14 +734,14 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	remSt.extCatalogState.profilesLoaded = true
 	remSt.extCatalogState.extLoaded = true
 	remSt.codexAgyBins.agyBinaryLoaded = true
-	remSt.codexAgyBins.agyBinary = agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, Phase: agentsvc.BinaryPhaseIdle}
+	remSt.codexAgyBins.agyBinary = agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Phase: agentproto.BinaryPhaseIdle}
 	remSt.extKongBins.extCLILoaded = true
-	remSt.extKongBins.extCLIs = map[string]agentsvc.ProviderBinaryState{
-		agentsvc.EngineClaude: {Driver: agentsvc.EngineClaude, Phase: agentsvc.BinaryPhaseIdle},
+	remSt.extKongBins.extCLIs = map[string]agentproto.ProviderBinaryState{
+		agentproto.EngineClaude: {Driver: agentproto.EngineClaude, Phase: agentproto.BinaryPhaseIdle},
 	}
-	a.applyCodexStatus("dev-remote", agentsvc.DaemonStatus{Models: []agentsvc.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
-	a.applyClaudeStatus("dev-remote", agentsvc.ClaudeStatus{})
-	a.applyAntigravityStatus("dev-remote", agentsvc.AntigravityStatus{})
+	a.applyCodexStatus("dev-remote", agentproto.DaemonStatus{Models: []agentproto.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
+	a.applyClaudeStatus("dev-remote", agentproto.ClaudeStatus{})
+	a.applyAntigravityStatus("dev-remote", agentproto.AntigravityStatus{})
 
 	a.selectSettingsTargetDevice("dev-remote")
 	a.settings.navigate(settingsCategoryIndex("agents"))
@@ -781,7 +781,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	pumpUntil(6*time.Second, func() bool {
 		r := a.remoteDeviceSettings("dev-remote")
 		return r.codexAgyBins.codexBinary.InstalledVersion == "0.172.0" &&
-			r.codexAgyBins.codexBinary.Source == agentsvc.BinarySourceManaged &&
+			r.codexAgyBins.codexBinary.Source == agentproto.BinarySourceManaged &&
 			!r.codexAgyBins.codexBinary.UpdateAvailable &&
 			tt.HasText("v0.172.0 · Ready")
 	})
@@ -789,12 +789,12 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	// 4. Verify stale RPC response does not overwrite a newer terminal state and RPC errors are surfaced.
 	r := a.remoteDeviceSettings("dev-remote")
 	if shouldApplyBinaryRPCState(
-		agentsvc.ProviderBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseSucceeded},
-		agentsvc.ProviderBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseDownloading},
+		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseSucceeded},
+		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseDownloading},
 	) {
 		t.Fatal("stale active RPC response must not overwrite terminal state")
 	}
-	a.runTargetBinaryRPC(agentsvc.EngineCodex, "provider.binary.nonexistent_method", map[string]any{"driver": agentsvc.EngineCodex}, 5*time.Second)
+	a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.nonexistent_method", map[string]any{"driver": agentproto.EngineCodex}, 5*time.Second)
 	pumpUntil(5*time.Second, func() bool {
 		return !r.codexAgyBins.codexBinaryBusy && r.codexAgyBins.codexBinary.ErrorKind != "" && r.codexAgyBins.codexBinary.ErrorDetail != ""
 	})
@@ -1082,13 +1082,13 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 		mu.Lock()
 		statusNode = nodeID
 		mu.Unlock()
-		return agentsvc.KongCLICommandState{Supported: true}, nil
+		return agentproto.KongCLICommandState{Supported: true}, nil
 	})
 	fg.HandleNode("peer-remote", "kong.cli.install", func(_ context.Context, nodeID string, _ json.RawMessage) (any, error) {
 		mu.Lock()
 		installedNode = nodeID
 		mu.Unlock()
-		return agentsvc.KongCLICommandState{
+		return agentproto.KongCLICommandState{
 			Supported:     true,
 			InstalledPath: "/Users/dev/.local/bin/kong",
 			OnPath:        true,

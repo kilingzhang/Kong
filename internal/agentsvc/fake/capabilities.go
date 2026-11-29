@@ -51,10 +51,10 @@ func toProtoCapabilities(c fakeagent.Capabilities) agentproto.ProviderCapabiliti
 	}
 }
 
-func toModelOptions(models []fakeagent.ModelInfo) []agentsvc.ModelOption {
-	out := make([]agentsvc.ModelOption, 0, len(models))
+func toModelOptions(models []fakeagent.ModelInfo) []agentproto.ModelOption {
+	out := make([]agentproto.ModelOption, 0, len(models))
 	for _, m := range models {
-		out = append(out, agentsvc.ModelOption{
+		out = append(out, agentproto.ModelOption{
 			ID:                     m.ID,
 			Model:                  m.Model,
 			DisplayName:            m.DisplayName,
@@ -75,31 +75,31 @@ func toModelOptions(models []fakeagent.ModelInfo) []agentsvc.ModelOption {
 // Capabilities maps the configured fakeagent.Capabilities into Kong's ProviderCapabilities.
 func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
 	if d == nil || d.client == nil {
-		return agentproto.DefaultCapabilitiesForEngine(agentsvc.EngineFake)
+		return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineFake)
 	}
 	return toProtoCapabilities(d.client.Capabilities())
 }
 
 // Status returns an always-ready unified ProviderStatusSnapshot backed by fakeagent.
-func (d *Driver) Status(_ context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Status(_ context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	if d == nil || d.client == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	inst := strings.TrimSpace(opts.InstanceID)
 	if inst == "" {
 		inst = "fake:default"
 	}
 	sdkCmds := d.client.SlashCommands()
-	slashCmds := make([]agentsvc.ProviderSlashCommand, 0, len(sdkCmds))
+	slashCmds := make([]agentproto.ProviderSlashCommand, 0, len(sdkCmds))
 	for _, cmd := range sdkCmds {
-		slashCmds = append(slashCmds, agentsvc.ProviderSlashCommand{
+		slashCmds = append(slashCmds, agentproto.ProviderSlashCommand{
 			Name:         cmd.Name,
 			Description:  cmd.Description,
 			ArgumentHint: cmd.ArgumentHint,
 		})
 	}
-	return agentsvc.ProviderStatusSnapshot{
-		Driver:                agentsvc.EngineFake,
+	return agentproto.ProviderStatusSnapshot{
+		Driver:                agentproto.EngineFake,
 		InstanceID:            inst,
 		Running:               true,
 		Installed:             true,
@@ -115,14 +115,14 @@ func (d *Driver) Status(_ context.Context, opts agentsvc.ProviderStatusOptions) 
 }
 
 // RefreshStatus returns Status without launching external probes.
-func (d *Driver) RefreshStatus(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) RefreshStatus(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	return d.Status(ctx, opts)
 }
 
 // Configure updates fake capabilities, locale, or stream pacing from JSON and returns updated status.
-func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	if d == nil || d.client == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	if len(raw) > 0 {
 		var patch struct {
@@ -131,7 +131,7 @@ func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentsvc.P
 			StreamTickMs *int64                  `json:"stream_tick_ms,omitempty"`
 		}
 		if err := json.Unmarshal(raw, &patch); err != nil {
-			return agentsvc.ProviderStatusSnapshot{}, err
+			return agentproto.ProviderStatusSnapshot{}, err
 		}
 		if patch.Capabilities != nil {
 			d.client.SetCapabilities(*patch.Capabilities)
@@ -144,19 +144,19 @@ func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentsvc.P
 			d.setStreamTick(time.Duration(ms) * time.Millisecond)
 		}
 	}
-	return d.Status(ctx, agentsvc.ProviderStatusOptions{})
+	return d.Status(ctx, agentproto.ProviderStatusOptions{})
 }
 
 // HydrateSession delegates session hydration to Kong's localHistoryNamespaceFake store when wired to Service.
-func (d *Driver) HydrateSession(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project, _ []agentsvc.KnownTurnFingerprint) (agentsvc.HydrateResult, error) {
+func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	if d == nil || d.svc == nil {
-		return agentsvc.HydrateResult{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.HydrateFakeDriverSession(ctx, sess)
 }
 
 // LoadPersistedTurns loads persisted turns from Kong's localHistoryNamespaceFake store when wired to Service.
-func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project, _ agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
+func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
 	if d == nil || d.svc == nil {
 		return agentsvc.HistorySnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
@@ -164,15 +164,15 @@ func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, 
 }
 
 // ForkSession forks an EngineFake session when SupportsNativeFork is enabled.
-func (d *Driver) ForkSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.ForkSessionOptions) (agentsvc.Session, agentsvc.IndexSnapshot, error) {
+func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	if !d.Capabilities().SupportsNativeFork || d.svc == nil {
-		return agentsvc.Session{}, agentsvc.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.ForkFakeDriverSession(ctx, sess, proj, opts)
 }
 
 // InterruptSession interrupts any matching active fakeagent session when no live handle is cached in Service.
-func (d *Driver) InterruptSession(_ context.Context, sess agentsvc.Session) error {
+func (d *Driver) InterruptSession(_ context.Context, sess agentproto.Session) error {
 	if d == nil || d.client == nil {
 		return nil
 	}
@@ -186,7 +186,7 @@ func (d *Driver) InterruptSession(_ context.Context, sess agentsvc.Session) erro
 }
 
 // CompactSession delegates manual compaction to fakeagent and persists/emits a compaction timeline item.
-func (d *Driver) CompactSession(_ context.Context, sess agentsvc.Session, _ agentsvc.Project) error {
+func (d *Driver) CompactSession(_ context.Context, sess agentproto.Session, _ agentproto.Project) error {
 	if d == nil || d.client == nil {
 		return agentsvc.ErrUnsupportedCapability
 	}
@@ -249,18 +249,18 @@ func (d *Driver) SubmitMCPOAuthCallback(_ context.Context, sessionID, serverName
 }
 
 // RuntimeModeLimits reports the dynamically configured Fake Agent runtime modes.
-func (d *Driver) RuntimeModeLimits(_ context.Context, _, _ string) (agentsvc.RuntimeModeLimitsResponse, error) {
+func (d *Driver) RuntimeModeLimits(_ context.Context, _, _ string) (agentproto.RuntimeModeLimitsResponse, error) {
 	if d == nil || d.client == nil {
-		return agentsvc.RuntimeModeLimitsResponse{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.RuntimeModeLimitsResponse{}, agentsvc.ErrUnsupportedCapability
 	}
 	if !d.Capabilities().SupportsRuntimeModeLimits {
-		return agentsvc.RuntimeModeLimitsResponse{
-			Driver:         agentsvc.EngineFake,
+		return agentproto.RuntimeModeLimitsResponse{
+			Driver:         agentproto.EngineFake,
 			SupportedModes: slices.Clone(d.client.SupportedRuntimeModes()),
 		}, nil
 	}
-	return agentsvc.RuntimeModeLimitsResponse{
-		Driver:         agentsvc.EngineFake,
+	return agentproto.RuntimeModeLimitsResponse{
+		Driver:         agentproto.EngineFake,
 		SupportedModes: slices.Clone(d.client.SupportedRuntimeModes()),
 	}, nil
 }

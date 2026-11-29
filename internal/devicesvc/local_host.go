@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
 
@@ -90,9 +91,9 @@ func NewLocalHost(stateDir string, toolchain *Toolchain, logger *log.Logger, bas
 	}
 }
 
-func (h *LocalHost) ID() string     { return LocalHostID }
-func (h *LocalHost) Label() string  { return LocalHostLabel }
-func (h *LocalHost) Kind() HostKind { return HostKindLocal }
+func (h *LocalHost) ID() string               { return kongproto.LocalHostID }
+func (h *LocalHost) Label() string            { return kongproto.LocalHostLabel }
+func (h *LocalHost) Kind() kongproto.HostKind { return kongproto.HostKindLocal }
 
 func (h *LocalHost) agentStateDir() string {
 	return filepath.Join(h.stateDir, "device", "agent-device")
@@ -113,14 +114,14 @@ func (h *LocalHost) hostEnv(ctx context.Context, nodePath string) []string {
 	return BuildHostEnvironment(base, devDir, sdk.Root, nodePath)
 }
 
-func (h *LocalHost) PlatformAvailability(ctx context.Context, platform Platform) PlatformAvailability {
+func (h *LocalHost) PlatformAvailability(ctx context.Context, platform kongproto.Platform) kongproto.PlatformAvailability {
 	return LocalPlatformAvailability(ctx, h.baseEnvFn(), platform)
 }
 
-func (h *LocalHost) Summary(ctx context.Context) HostSummary {
-	platforms := []PlatformAvailability{
-		h.PlatformAvailability(ctx, PlatformIOS),
-		h.PlatformAvailability(ctx, PlatformAndroid),
+func (h *LocalHost) Summary(ctx context.Context) kongproto.HostSummary {
+	platforms := []kongproto.PlatformAvailability{
+		h.PlatformAvailability(ctx, kongproto.PlatformIOS),
+		h.PlatformAvailability(ctx, kongproto.PlatformAndroid),
 	}
 	h.mu.RLock()
 	hub := h.hub
@@ -142,10 +143,10 @@ func (h *LocalHost) Summary(ctx context.Context) HostSummary {
 		}
 	}
 	tools := h.toolchain.InspectVersions(runningHub, runningAgent)
-	return HostSummary{
-		ID:                   LocalHostID,
-		Label:                LocalHostLabel,
-		Kind:                 HostKindLocal,
+	return kongproto.HostSummary{
+		ID:                   kongproto.LocalHostID,
+		Label:                kongproto.LocalHostLabel,
+		Kind:                 kongproto.HostKindLocal,
 		Platforms:            platforms,
 		Tools:                tools,
 		HubInstalled:         h.toolchain.IsDeviceHubInstalled(),
@@ -153,7 +154,7 @@ func (h *LocalHost) Summary(ctx context.Context) HostSummary {
 	}
 }
 
-func (h *LocalHost) Inspect(ctx context.Context) (HostSummary, error) {
+func (h *LocalHost) Inspect(ctx context.Context) (kongproto.HostSummary, error) {
 	return h.Summary(ctx), nil
 }
 
@@ -413,11 +414,11 @@ func (h *LocalHost) ensureHubLocked(ctx context.Context, onPhase PhaseCallback) 
 	if !h.toolchain.IsDeviceHubInstalled() {
 		if onPhase != nil {
 			summary := h.Summary(ctx)
-			var hubVer *ToolVersion
+			var hubVer *kongproto.ToolVersion
 			if summary.Tools != nil {
 				hubVer = &summary.Tools.Hub
 			}
-			onPhase(HostStatusInstalling, ToolInstallMessage("device hub", hubVer))
+			onPhase(kongproto.HostStatusInstalling, kongproto.ToolInstallMessage("device hub", hubVer))
 		}
 	}
 	hubTool, err := h.toolchain.EnsureDeviceHub(ctx, hostEnv)
@@ -425,7 +426,7 @@ func (h *LocalHost) ensureHubLocked(ctx context.Context, onPhase PhaseCallback) 
 		return nil, err
 	}
 	if onPhase != nil {
-		onPhase(HostStatusStarting, "")
+		onPhase(kongproto.HostStatusStarting, "")
 	}
 	hubEnv := BuildHubEnvironment(ctx, hostEnv)
 	rh, err := h.spawnHub(ctx, hubTool, nodePath, hubEnv)
@@ -588,14 +589,14 @@ func (h *LocalHost) buildReady(rh *runningLocalHub, agent *AgentEndpoint, helper
 		return nil
 	}
 	r := &HostReady{
-		HostID:      LocalHostID,
+		HostID:      kongproto.LocalHostID,
 		NodePath:    rh.nodePath,
 		HubOrigin:   rh.origin,
 		Run:         h.runCmd,
 		Helpers:     helpers,
 		AgentDevice: agent,
 	}
-	r.Devices = NewHubOperations(LocalHostID, rh.origin, h.httpClient, h.runCmd, func(ctx context.Context, p Platform) bool {
+	r.Devices = NewHubOperations(kongproto.LocalHostID, rh.origin, h.httpClient, h.runCmd, func(ctx context.Context, p kongproto.Platform) bool {
 		return h.PlatformAvailability(ctx, p).Available
 	})
 	if agent != nil {
@@ -647,11 +648,11 @@ func (h *LocalHost) EnsureAgentReady(ctx context.Context, onPhase PhaseCallback)
 	if !h.toolchain.IsAgentDeviceInstalled() {
 		if onPhase != nil {
 			summary := h.Summary(ctx)
-			var agentVer *ToolVersion
+			var agentVer *kongproto.ToolVersion
 			if summary.Tools != nil {
 				agentVer = &summary.Tools.Agent
 			}
-			onPhase(HostStatusInstalling, ToolInstallMessage("agent tools", agentVer))
+			onPhase(kongproto.HostStatusInstalling, kongproto.ToolInstallMessage("agent tools", agentVer))
 		}
 	}
 	hostEnv := h.hostEnv(ctx, rh.nodePath)
@@ -660,7 +661,7 @@ func (h *LocalHost) EnsureAgentReady(ctx context.Context, onPhase PhaseCallback)
 		return nil, err
 	}
 	if onPhase != nil {
-		onPhase(HostStatusStarting, "")
+		onPhase(kongproto.HostStatusStarting, "")
 	}
 	ep, err := h.startAgentDaemonLocked(ctx, agentTool.EntryPath, rh.nodePath)
 	if err != nil {

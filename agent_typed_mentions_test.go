@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,11 +46,11 @@ func TestAgentMergeTypedFileMentions(t *testing.T) {
 		t.Fatalf("email or missing file became mentions: %+v", got)
 	}
 
-	selected := agentsvc.MentionInput{Name: "README.md", Path: filepath.Join(root, "README.md")}
+	selected := agentproto.MentionInput{Name: "README.md", Path: filepath.Join(root, "README.md")}
 	got = agentMergeTypedFileMentions(
 		"Read @README.md and @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md",
 		root,
-		[]agentsvc.MentionInput{selected},
+		[]agentproto.MentionInput{selected},
 	)
 	if len(got) != 2 || got[0] != selected || got[1].Path != abs {
 		t.Fatalf("selected and typed mentions did not merge uniquely: %+v", got)
@@ -89,7 +90,7 @@ func TestAgentTypedFileReferenceReachesTurnInput(t *testing.T) {
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("按照 @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md 审查下当前实现")
 	tt.Key(0, ui.KeyEnter)
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "turn_started" && ev.SessionID == sess.ID
 	})
 
@@ -144,20 +145,20 @@ func TestAgentUserMessageRendersFileMentionOnce(t *testing.T) {
 	if err := os.WriteFile(abs, []byte("# Spec\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 1,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-mention-display",
 			Status: "completed",
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{
 					ID:       "user-mention-display",
 					Kind:     "user",
 					Status:   "completed",
 					Text:     "按照 @" + rel + " 审查下当前实现",
-					Mentions: []agentsvc.MentionInput{{Name: rel, Path: abs}},
-					Media:    []agentsvc.MediaInput{{Kind: agentsvc.MediaKindFile, Name: rel, Path: abs}},
+					Mentions: []agentproto.MentionInput{{Name: rel, Path: abs}},
+					Media:    []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Name: rel, Path: abs}},
 				},
 				{ID: "assistant-mention-display", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Done"},
 			},

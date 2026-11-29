@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
@@ -130,7 +130,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var kSt agentsvc.KongCLICommandState
+	var kSt agentproto.KongCLICommandState
 	if _, err := cl.Call(ctx, "kong.cli.install", nil, &kSt); err != nil {
 		t.Fatalf("kong.cli.install: %v", err)
 	}
@@ -144,15 +144,15 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatalf("expected uninstalled Kong CLI over RPC, got %+v", kSt)
 	}
 
-	var listMap map[string]agentsvc.ProviderBinaryState
+	var listMap map[string]agentproto.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.list", nil, &listMap); err != nil {
 		t.Fatalf("provider.binary.list: %v", err)
 	}
-	if !listMap[agentsvc.EngineClaude].Installed || listMap[agentsvc.EngineClaude].InstalledVersion != "2.0.70" {
-		t.Fatalf("unexpected claude state in list: %+v", listMap[agentsvc.EngineClaude])
+	if !listMap[agentproto.EngineClaude].Installed || listMap[agentproto.EngineClaude].InstalledVersion != "2.0.70" {
+		t.Fatalf("unexpected claude state in list: %+v", listMap[agentproto.EngineClaude])
 	}
 
-	var cSt agentsvc.ProviderBinaryState
+	var cSt agentproto.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
 		t.Fatalf("provider.binary.check_updates(claude): %v", err)
 	}
@@ -160,7 +160,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatalf("expected claude update 2.0.81 available, got %+v", cSt)
 	}
 
-	var uninstallSt agentsvc.ProviderBinaryState
+	var uninstallSt agentproto.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
 		t.Fatalf("provider.binary.uninstall(claude): %v", err)
 	}

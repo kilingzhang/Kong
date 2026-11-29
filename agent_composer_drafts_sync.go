@@ -3,11 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 type composerDraftRPCMutation struct {
@@ -15,7 +14,7 @@ type composerDraftRPCMutation struct {
 	nodeID       string
 	key          string
 	put          bool
-	draft        agentsvc.ComposerDraft
+	draft        agentproto.ComposerDraft
 }
 
 func unqualifyComposerDraftKey(key string) string {
@@ -64,10 +63,10 @@ func qualifyComposerDraftKey(serverID, key string) string {
 	return k
 }
 
-func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentsvc.ComposerDraft {
+func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentproto.ComposerDraft {
 	_, rawSession := splitServerEntityID(d.SessionID)
 	_, rawProject := splitServerEntityID(d.ProjectID)
-	return agentsvc.ComposerDraft{
+	return agentproto.ComposerDraft{
 		Key:                      unqualifyComposerDraftKey(d.Key),
 		SessionID:                rawSession,
 		ProjectID:                rawProject,
@@ -276,7 +275,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 	if a == nil || len(raw) == 0 {
 		return
 	}
-	var ev agentsvc.DraftEvent
+	var ev agentproto.DraftEvent
 	if err := json.Unmarshal(raw, &ev); err != nil || strings.TrimSpace(ev.Key) == "" {
 		return
 	}
@@ -300,7 +299,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 	if a.isStaleComposerDraftEvent(qKey, d.UpdatedAtMs) {
 		return
 	}
-	a.applyServerDraftsSnapshot(sid, map[string]agentsvc.ComposerDraft{ev.Key: d})
+	a.applyServerDraftsSnapshot(sid, map[string]agentproto.ComposerDraft{ev.Key: d})
 	if updated, ok := a.getPersistedComposerDraft(qKey); ok {
 		a.applyLiveComposerDraftToOpenPanes(qKey, updated, true)
 	}

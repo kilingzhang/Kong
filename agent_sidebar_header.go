@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -57,7 +57,7 @@ func (a *app) sidebarChromeIconTone(t *ui.Theme, p uiPalette, active bool) ui.Co
 // Mode workspace is stored as the internal creation project "Kong", but every
 // surface presents it as the mode name, translated at render time so a live
 // language switch updates it without touching the stored project.
-func (a *app) projectDisplayName(tx locales.Messages, proj agentsvc.Project) string {
+func (a *app) projectDisplayName(tx locales.Messages, proj agentproto.Project) string {
 	if proj.IsCreation() {
 		return tx.CreationSessionTitle()
 	}
@@ -142,14 +142,14 @@ func sidebarEngineBrandColor(engine string, dark bool, fallback ui.Color, emphas
 		alpha = 0.92
 	}
 	switch normalizeFavoriteAgentID(engine) {
-	case agentsvc.EngineCodex, "openai":
+	case agentproto.EngineCodex, "openai":
 		if dark {
 			return ui.Hex("#7c6df0").Alpha(alpha)
 		}
 		return ui.Hex("#6c63ff").Alpha(alpha)
 	case "claudecode", "claude":
 		return ui.Hex("#d97757").Alpha(alpha)
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		return ui.Hex("#5b87bf").Alpha(alpha)
 	case "gemini", "geminicli":
 		return ui.Hex("#4c8bf5").Alpha(alpha)
@@ -212,7 +212,7 @@ type sidebarHeaderActionsArgs struct {
 	surf           agentSurfaceSpec
 	m              UIMetrics
 	tx             locales.Messages
-	scopedProjects []agentsvc.Project
+	scopedProjects []agentproto.Project
 	spec           sidebarHeaderLayoutSpec
 }
 
@@ -556,7 +556,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	})
 }
 
-func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, projects []agentsvc.Project) {
+func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, projects []agentproto.Project) {
 	var scope []string
 	switch count := len(a.agent.sidebarSearch.machineFilterIDs); {
 	case count == 1:

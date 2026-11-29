@@ -6,23 +6,23 @@ import (
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
-func workflowHandlesFromProtocol(h *protocol.WorkflowRunHandles) *agentsvc.SubagentWorkflowRunHandles {
+func workflowHandlesFromProtocol(h *protocol.WorkflowRunHandles) *agentproto.SubagentWorkflowRunHandles {
 	if h == nil {
 		return nil
 	}
-	return &agentsvc.SubagentWorkflowRunHandles{
+	return &agentproto.SubagentWorkflowRunHandles{
 		RunID:         h.RunID,
 		TranscriptDir: h.TranscriptDir,
 		ScriptPath:    h.ScriptPath,
 	}
 }
 
-func workflowHandlesToProtocol(h *agentsvc.SubagentWorkflowRunHandles) *protocol.WorkflowRunHandles {
+func workflowHandlesToProtocol(h *agentproto.SubagentWorkflowRunHandles) *protocol.WorkflowRunHandles {
 	if h == nil {
 		return nil
 	}
@@ -33,7 +33,7 @@ func workflowHandlesToProtocol(h *agentsvc.SubagentWorkflowRunHandles) *protocol
 	}
 }
 
-func workflowMetaToProtocol(meta *agentsvc.SubagentWorkflowMeta) *protocol.WorkflowState {
+func workflowMetaToProtocol(meta *agentproto.SubagentWorkflowMeta) *protocol.WorkflowState {
 	if meta == nil {
 		return nil
 	}
@@ -83,11 +83,11 @@ func workflowMetaToProtocol(meta *agentsvc.SubagentWorkflowMeta) *protocol.Workf
 	return st
 }
 
-func workflowStateToAgentMeta(st *protocol.WorkflowState) *agentsvc.SubagentWorkflowMeta {
+func workflowStateToAgentMeta(st *protocol.WorkflowState) *agentproto.SubagentWorkflowMeta {
 	if st == nil {
 		return nil
 	}
-	meta := &agentsvc.SubagentWorkflowMeta{
+	meta := &agentproto.SubagentWorkflowMeta{
 		Name:        st.Name,
 		RunHandles:  workflowHandlesFromProtocol(st.RunHandles),
 		TotalTokens: st.TotalTokens,
@@ -95,20 +95,20 @@ func workflowStateToAgentMeta(st *protocol.WorkflowState) *agentsvc.SubagentWork
 		DurationMs:  st.DurationMs,
 	}
 	if len(st.Phases) > 0 {
-		meta.Phases = make([]agentsvc.SubagentWorkflowPhase, len(st.Phases))
+		meta.Phases = make([]agentproto.SubagentWorkflowPhase, len(st.Phases))
 		for i, p := range st.Phases {
-			meta.Phases[i] = agentsvc.SubagentWorkflowPhase{Index: p.Index, Title: p.Title}
+			meta.Phases[i] = agentproto.SubagentWorkflowPhase{Index: p.Index, Title: p.Title}
 		}
 	}
 	if len(st.Agents) > 0 {
-		meta.Agents = make([]agentsvc.SubagentWorkflowAgent, len(st.Agents))
+		meta.Agents = make([]agentproto.SubagentWorkflowAgent, len(st.Agents))
 		for i, a := range st.Agents {
 			var phaseIdx *int
 			if a.PhaseIndex != nil {
 				v := *a.PhaseIndex
 				phaseIdx = &v
 			}
-			meta.Agents[i] = agentsvc.SubagentWorkflowAgent{
+			meta.Agents[i] = agentproto.SubagentWorkflowAgent{
 				Index:          a.Index,
 				Label:          a.Label,
 				State:          a.State,
@@ -134,12 +134,12 @@ func workflowStateToAgentMeta(st *protocol.WorkflowState) *agentsvc.SubagentWork
 }
 
 func mergeWorkflowProgress(
-	prev *agentsvc.SubagentWorkflowMeta,
+	prev *agentproto.SubagentWorkflowMeta,
 	name string,
-	runHandles *agentsvc.SubagentWorkflowRunHandles,
+	runHandles *agentproto.SubagentWorkflowRunHandles,
 	entries []protocol.WorkflowProgressEntry,
 	usage *protocol.TaskUsage,
-) *agentsvc.SubagentWorkflowMeta {
+) *agentproto.SubagentWorkflowMeta {
 	merged := protocol.MergeWorkflowProgress(
 		workflowMetaToProtocol(prev),
 		name,
@@ -170,12 +170,12 @@ type workflowMemberTranscriptDrainOpts struct {
 	resultPreview     string
 }
 
-func (s *Session) drainWorkflowMemberTranscript(opts workflowMemberTranscriptDrainOpts) ([]agentsvc.TurnItem, bool) {
+func (s *Session) drainWorkflowMemberTranscript(opts workflowMemberTranscriptDrainOpts) ([]agentproto.TurnItem, bool) {
 	ms := opts.memberState
 	if opts.transcriptDir == "" || opts.agentID == "" || ms == nil {
 		return nil, true
 	}
-	var changed []agentsvc.TurnItem
+	var changed []agentproto.TurnItem
 	drained := false
 	drainOnce := func() {
 		for i := 0; i < workflowMaxDrainReads; i++ {
@@ -216,7 +216,7 @@ func (s *Session) drainWorkflowMemberTranscript(opts workflowMemberTranscriptDra
 
 func (s *Session) upsertWorkflowMemberChildSession(
 	coordSessionID, coordNativeID, coordModel string,
-	member agentsvc.SubagentWorkflowAgent,
+	member agentproto.SubagentWorkflowAgent,
 	effStatus string,
 	restarted bool,
 ) string {
@@ -226,13 +226,13 @@ func (s *Session) upsertWorkflowMemberChildSession(
 	subID := fmt.Sprintf("claude-wf-member:%s:%d", coordSessionID, member.Index)
 	prompt := firstNonEmptyString(member.Prompt, member.Label)
 	model := firstNonEmptyString(member.Model, coordModel)
-	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: coordSessionID,
 		ParentThreadID:  coordNativeID,
 		SubagentID:      subID,
 		TaskType:        "workflow_member",
 		Title:           member.Label,
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          protocol.WorkflowMemberStatusToSubagentStatus(effStatus),
 		Model:           model,
 		ReasoningEffort: member.Effort,
@@ -262,7 +262,7 @@ type workflowMemberProjectContext struct {
 
 func (s *Session) projectOneClaudeWorkflowMember(
 	ctx workflowMemberProjectContext,
-	member *agentsvc.SubagentWorkflowAgent,
+	member *agentproto.SubagentWorkflowAgent,
 	prev *claudeWorkflowMemberState,
 ) *claudeWorkflowMemberState {
 	prevStatus := ""
@@ -273,7 +273,7 @@ func (s *Session) projectOneClaudeWorkflowMember(
 	}
 	effStatus := protocol.ResolveEffectiveWorkflowMemberStatus(ctx.coordStatus, member.State, ctx.stopRequestedAtMs, prevStatus)
 	member.State = effStatus
-	memberSettled := agentsvc.IsWorkflowMemberSettled(effStatus)
+	memberSettled := agentproto.IsWorkflowMemberSettled(effStatus)
 	attempt := max(1, member.Attempt)
 	restarted := prev != nil && attempt > prevAttempt
 	agentChanged := prev != nil && member.AgentID != "" && prev.agentID != "" && prev.agentID != member.AgentID
@@ -304,7 +304,7 @@ func (s *Session) projectOneClaudeWorkflowMember(
 	}
 
 	prompt := firstNonEmptyString(member.Prompt, member.Label)
-	var liveItems []agentsvc.TurnItem
+	var liveItems []agentproto.TurnItem
 	if openIt, openChanged := ms.projector.ensureOpeningItem(fmt.Sprintf("wf-member-%d-prompt-%d", member.Index, attempt), prompt, "", member.StartedAtMs); openChanged {
 		liveItems = append(liveItems, openIt)
 	}
@@ -375,7 +375,7 @@ func (s *Session) projectOneClaudeWorkflowMember(
 	return ms
 }
 
-func (s *Session) applyProjectedWorkflowMembersLocked(tid string, wf *agentsvc.SubagentWorkflowMeta, updatedStates map[int]*claudeWorkflowMemberState) {
+func (s *Session) applyProjectedWorkflowMembersLocked(tid string, wf *agentproto.SubagentWorkflowMeta, updatedStates map[int]*claudeWorkflowMemberState) {
 	cur := s.tasks.subagents[tid]
 	if cur == nil || cur.workflow == nil {
 		return
@@ -429,10 +429,10 @@ func (s *Session) projectClaudeWorkflowMembers(taskID string) {
 		coordSessionID:    sub.childSessionID,
 		coordNativeID:     firstNonEmptyString(sub.nativeSessionID, s.nativeThreadID),
 		coordModel:        firstNonEmptyString(sub.model, s.model),
-		coordStatus:       firstNonEmptyString(sub.status, agentsvc.SubagentStatusRunning),
+		coordStatus:       firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning),
 		stopRequestedAtMs: sub.stopRequestedAtMs,
 	}
-	ctx.coordSettled = agentsvc.IsSubagentSettledStatus(ctx.coordStatus)
+	ctx.coordSettled = agentproto.IsSubagentSettledStatus(ctx.coordStatus)
 	wf := sub.workflow.Clone()
 	procEnv := s.procState.procEnv
 	if sub.members == nil {
@@ -460,9 +460,9 @@ func (s *Session) projectClaudeWorkflowMembers(taskID string) {
 	s.mu.Unlock()
 }
 
-func buildChildTranscriptEvents(turnID string, changedItems []agentsvc.TurnItem, settled bool, settledStatus string, reset bool) []agentsvc.SessionEvent {
+func buildChildTranscriptEvents(turnID string, changedItems []agentproto.TurnItem, settled bool, settledStatus string, reset bool) []agentproto.SessionEvent {
 	if reset {
-		return []agentsvc.SessionEvent{{
+		return []agentproto.SessionEvent{{
 			Type:   "session_history_refreshed",
 			TurnID: turnID,
 		}}
@@ -470,14 +470,14 @@ func buildChildTranscriptEvents(turnID string, changedItems []agentsvc.TurnItem,
 	if len(changedItems) == 0 && !settled {
 		return nil
 	}
-	evs := make([]agentsvc.SessionEvent, 0, len(changedItems)+1)
+	evs := make([]agentproto.SessionEvent, 0, len(changedItems)+1)
 	for i := range changedItems {
 		it := changedItems[i]
 		evType := "item_completed"
 		if it.Status == "running" {
 			evType = "item_started"
 		}
-		evs = append(evs, agentsvc.SessionEvent{
+		evs = append(evs, agentproto.SessionEvent{
 			Type:       evType,
 			TurnID:     turnID,
 			ItemID:     it.ID,
@@ -490,12 +490,12 @@ func buildChildTranscriptEvents(turnID string, changedItems []agentsvc.TurnItem,
 	if settled {
 		turnStatus := "completed"
 		switch settledStatus {
-		case agentsvc.SubagentStatusFailed:
+		case agentproto.SubagentStatusFailed:
 			turnStatus = "failed"
-		case agentsvc.SubagentStatusInterrupted, "cancelled":
+		case agentproto.SubagentStatusInterrupted, "cancelled":
 			turnStatus = "interrupted"
 		}
-		evs = append(evs, agentsvc.SessionEvent{
+		evs = append(evs, agentproto.SessionEvent{
 			Type:   "turn_completed",
 			TurnID: turnID,
 			Status: turnStatus,

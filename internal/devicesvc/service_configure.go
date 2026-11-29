@@ -7,11 +7,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 )
 
-func (s *Service) Configure(ctx context.Context, in ConfigureInput) (ServiceState, error) {
+func (s *Service) Configure(ctx context.Context, in kongproto.ConfigureInput) (kongproto.ServiceState, error) {
 	s.lifecycleMu.Lock()
 	s.mu.Lock()
 	nextEnabled := s.settings.Enabled
@@ -51,17 +52,17 @@ func (s *Service) Configure(ctx context.Context, in ConfigureInput) (ServiceStat
 		}
 	}
 
-	s.publish(func(st *ServiceState) {
+	s.publish(func(st *kongproto.ServiceState) {
 		if nextEnabled {
-			if st.HostStatus == HostStatusDisabled {
-				st.HostStatus = HostStatusIdle
+			if st.HostStatus == kongproto.HostStatusDisabled {
+				st.HostStatus = kongproto.HostStatusIdle
 			}
 		} else {
-			st.HostStatus = HostStatusDisabled
+			st.HostStatus = kongproto.HostStatusDisabled
 			st.HostStatusDetail = ""
-			st.HostStatuses = map[string]HostStatusEntry{}
-			st.Devices = []DeviceSummary{}
-			st.Sessions = []DeviceSession{}
+			st.HostStatuses = map[string]kongproto.HostStatusEntry{}
+			st.Devices = []kongproto.DeviceSummary{}
+			st.Sessions = []kongproto.DeviceSession{}
 			st.BootingDevices = nil
 		}
 		st.AgentAccessEnabled = nextAgent
@@ -70,14 +71,14 @@ func (s *Service) Configure(ctx context.Context, in ConfigureInput) (ServiceStat
 	s.lifecycleMu.Unlock()
 
 	if nextEnabled && nextAgent && in.AgentAccessEnabled != nil && *in.AgentAccessEnabled {
-		if _, err := s.agentReadinessIfSupported(ctx, LocalHostID); err != nil {
+		if _, err := s.agentReadinessIfSupported(ctx, kongproto.LocalHostID); err != nil {
 			return s.State(), err
 		}
 	}
-	return s.List(ctx, ListInput{})
+	return s.List(ctx, kongproto.ListInput{})
 }
 
-func (s *Service) findDevice(hostID, deviceID string) (DeviceSummary, bool) {
+func (s *Service) findDevice(hostID, deviceID string) (kongproto.DeviceSummary, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, d := range s.state.Devices {
@@ -85,39 +86,39 @@ func (s *Service) findDevice(hostID, deviceID string) (DeviceSummary, bool) {
 			return d, true
 		}
 	}
-	return DeviceSummary{}, false
+	return kongproto.DeviceSummary{}, false
 }
 
-func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error) {
+func (s *Service) Open(ctx context.Context, in kongproto.OpenInput) (kongproto.DeviceSession, error) {
 	h, err := s.resolveHost(in.HostID)
 	if err != nil {
-		return DeviceSession{}, err
+		return kongproto.DeviceSession{}, err
 	}
 	avail := h.PlatformAvailability(ctx, in.Platform)
 	if !avail.Available {
-		return DeviceSession{}, fmt.Errorf("%s devices are unavailable on %s: %s", in.Platform, h.Label(), avail.Reason)
+		return kongproto.DeviceSession{}, fmt.Errorf("%s devices are unavailable on %s: %s", in.Platform, h.Label(), avail.Reason)
 	}
 	ready, err := s.readiness(ctx, h.ID())
 	if err != nil {
-		return DeviceSession{}, err
+		return kongproto.DeviceSession{}, err
 	}
 	if _, err := s.refreshHost(ctx, ready); err != nil {
-		return DeviceSession{}, err
+		return kongproto.DeviceSession{}, err
 	}
 	dev, ok := s.findDevice(h.ID(), in.DeviceID)
 	if !ok {
-		return DeviceSession{}, fmt.Errorf("device %s was not found on %s", in.DeviceID, h.Label())
+		return kongproto.DeviceSession{}, fmt.Errorf("device %s was not found on %s", in.DeviceID, h.Label())
 	}
-	if dev.Platform == PlatformAndroid && !dev.Physical {
+	if dev.Platform == kongproto.PlatformAndroid && !dev.Physical {
 		if err := CheckAndroidFFmpegLibx264(ctx, ready.NodePath, ready.Run); err != nil {
-			return DeviceSession{}, err
+			return kongproto.DeviceSession{}, err
 		}
 	}
 
 	shouldBoot := in.Boot == nil || *in.Boot
 	if !dev.Booted && shouldBoot {
-		bootEntry := BootingDevice{DeviceSummary: dev, ThreadID: in.ThreadID}
-		s.publish(func(st *ServiceState) {
+		bootEntry := kongproto.BootingDevice{DeviceSummary: dev, ThreadID: in.ThreadID}
+		s.publish(func(st *kongproto.ServiceState) {
 			filtered := st.BootingDevices[:0]
 			for _, b := range st.BootingDevices {
 				if b.HostID != bootEntry.HostID || b.ID != bootEntry.ID {
@@ -134,7 +135,7 @@ func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error)
 			Booted:   dev.Booted,
 			Physical: dev.Physical,
 		})
-		s.publish(func(st *ServiceState) {
+		s.publish(func(st *kongproto.ServiceState) {
 			filtered := st.BootingDevices[:0]
 			for _, b := range st.BootingDevices {
 				if b.HostID != bootEntry.HostID || b.ID != bootEntry.ID {
@@ -144,17 +145,17 @@ func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error)
 			st.BootingDevices = filtered
 		})
 		if bootErr != nil {
-			return DeviceSession{}, bootErr
+			return kongproto.DeviceSession{}, bootErr
 		}
 		if _, err := s.refreshHost(ctx, ready); err != nil {
-			return DeviceSession{}, err
+			return kongproto.DeviceSession{}, err
 		}
 		if updated, found := s.findDevice(h.ID(), bootedID); found {
 			dev = updated
 		} else if updated, found := s.findDevice(h.ID(), dev.ID); found {
 			dev = updated
 		} else {
-			return DeviceSession{}, fmt.Errorf("device %s was not found after boot", bootedID)
+			return kongproto.DeviceSession{}, fmt.Errorf("device %s was not found after boot", bootedID)
 		}
 	} else if dev.Booted {
 		if err := ready.Devices.Attach(ctx, HostDevice{
@@ -165,11 +166,11 @@ func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error)
 			Booted:   dev.Booted,
 			Physical: dev.Physical,
 		}); err != nil {
-			return DeviceSession{}, err
+			return kongproto.DeviceSession{}, err
 		}
 	}
 
-	sess := DeviceSession{
+	sess := kongproto.DeviceSession{
 		ThreadID:      in.ThreadID,
 		HostID:        h.ID(),
 		DeviceID:      dev.ID,
@@ -183,10 +184,10 @@ func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error)
 	s.mu.RUnlock()
 	if !enabled {
 		s.lifecycleMu.Unlock()
-		return DeviceSession{}, errors.New("device support was turned off while opening the device")
+		return kongproto.DeviceSession{}, errors.New("device support was turned off while opening the device")
 	}
-	s.publish(func(st *ServiceState) {
-		kept := make([]DeviceSession, 0, len(st.Sessions)+1)
+	s.publish(func(st *kongproto.ServiceState) {
+		kept := make([]kongproto.DeviceSession, 0, len(st.Sessions)+1)
 		for _, ex := range st.Sessions {
 			if ex.ThreadID == sess.ThreadID && ex.HostID == sess.HostID && ex.DeviceID == sess.DeviceID {
 				continue
@@ -199,10 +200,10 @@ func (s *Service) Open(ctx context.Context, in OpenInput) (DeviceSession, error)
 	return sess, nil
 }
 
-func (s *Service) Close(ctx context.Context, in CloseInput) error {
+func (s *Service) Close(ctx context.Context, in kongproto.CloseInput) error {
 	s.lifecycleMu.Lock()
 	st := s.State()
-	var closing []DeviceSession
+	var closing []kongproto.DeviceSession
 	for _, sess := range st.Sessions {
 		if sess.ThreadID != in.ThreadID {
 			continue
@@ -252,8 +253,8 @@ func (s *Service) Close(ctx context.Context, in CloseInput) error {
 			}
 		}
 	}
-	s.publish(func(cur *ServiceState) {
-		kept := make([]DeviceSession, 0, len(cur.Sessions))
+	s.publish(func(cur *kongproto.ServiceState) {
+		kept := make([]kongproto.DeviceSession, 0, len(cur.Sessions))
 		for _, sess := range cur.Sessions {
 			removed := false
 			for _, e := range ending {
@@ -291,13 +292,13 @@ func (s *Service) Close(ctx context.Context, in CloseInput) error {
 	return nil
 }
 
-func (s *Service) Shutdown(ctx context.Context, in ShutdownInput) error {
+func (s *Service) Shutdown(ctx context.Context, in kongproto.ShutdownInput) error {
 	h, err := s.resolveHost(in.HostID)
 	if err != nil {
 		return err
 	}
-	s.publish(func(cur *ServiceState) {
-		kept := make([]DeviceSession, 0, len(cur.Sessions))
+	s.publish(func(cur *kongproto.ServiceState) {
+		kept := make([]kongproto.DeviceSession, 0, len(cur.Sessions))
 		for _, sess := range cur.Sessions {
 			if sess.HostID == h.ID() && sess.DeviceID == in.DeviceID {
 				continue
@@ -313,7 +314,7 @@ func (s *Service) Shutdown(ctx context.Context, in ShutdownInput) error {
 	if err := ready.Devices.Shutdown(ctx, in.DeviceID, in.Platform); err != nil {
 		return err
 	}
-	s.publish(func(cur *ServiceState) {
+	s.publish(func(cur *kongproto.ServiceState) {
 		for i := range cur.Devices {
 			if cur.Devices[i].HostID == h.ID() && cur.Devices[i].ID == in.DeviceID {
 				cur.Devices[i].Booted = false
@@ -324,14 +325,14 @@ func (s *Service) Shutdown(ctx context.Context, in ShutdownInput) error {
 	return nil
 }
 
-func (s *Service) resolveDevice(ctx context.Context, hostID, deviceID string) (*HostReady, DeviceSummary, error) {
+func (s *Service) resolveDevice(ctx context.Context, hostID, deviceID string) (*HostReady, kongproto.DeviceSummary, error) {
 	h, err := s.resolveHost(hostID)
 	if err != nil {
-		return nil, DeviceSummary{}, err
+		return nil, kongproto.DeviceSummary{}, err
 	}
 	ready, err := s.readiness(ctx, h.ID())
 	if err != nil {
-		return nil, DeviceSummary{}, err
+		return nil, kongproto.DeviceSummary{}, err
 	}
 	dev, ok := s.findDevice(h.ID(), deviceID)
 	if !ok {
@@ -340,18 +341,18 @@ func (s *Service) resolveDevice(ctx context.Context, hostID, deviceID string) (*
 		}
 	}
 	if !ok {
-		return nil, DeviceSummary{}, fmt.Errorf("device %s was not found on %s", deviceID, h.Label())
+		return nil, kongproto.DeviceSummary{}, fmt.Errorf("device %s was not found on %s", deviceID, h.Label())
 	}
 	return ready, dev, nil
 }
 
-func (s *Service) Detail(ctx context.Context, in DetailInput) (DeviceDetail, error) {
+func (s *Service) Detail(ctx context.Context, in kongproto.DetailInput) (kongproto.DeviceDetail, error) {
 	ready, dev, err := s.resolveDevice(ctx, in.HostID, in.DeviceID)
 	if err != nil {
-		return DeviceDetail{}, err
+		return kongproto.DeviceDetail{}, err
 	}
 	settings, fg := ReadDeviceDetail(ctx, ready, dev.Platform, dev.ID)
-	return DeviceDetail{
+	return kongproto.DeviceDetail{
 		HostID:        ready.HostID,
 		DeviceID:      dev.ID,
 		Settings:      settings,
@@ -360,21 +361,21 @@ func (s *Service) Detail(ctx context.Context, in DetailInput) (DeviceDetail, err
 	}, nil
 }
 
-func (s *Service) Action(ctx context.Context, in ActionInput) (DeviceDetail, error) {
+func (s *Service) Action(ctx context.Context, in kongproto.ActionInput) (kongproto.DeviceDetail, error) {
 	ready, dev, err := s.resolveDevice(ctx, in.HostID, in.DeviceID)
 	if err != nil {
-		return DeviceDetail{}, err
+		return kongproto.DeviceDetail{}, err
 	}
 	if err := RunDeviceAction(ctx, ready, dev.Platform, in); err != nil {
-		return DeviceDetail{}, err
+		return kongproto.DeviceDetail{}, err
 	}
-	return s.Detail(ctx, DetailInput{HostID: ready.HostID, DeviceID: dev.ID})
+	return s.Detail(ctx, kongproto.DetailInput{HostID: ready.HostID, DeviceID: dev.ID})
 }
 
-func (s *Service) ScreenshotRaw(ctx context.Context, in ScreenshotInput) (DeviceSummary, []byte, int, int, error) {
+func (s *Service) ScreenshotRaw(ctx context.Context, in kongproto.ScreenshotInput) (kongproto.DeviceSummary, []byte, int, int, error) {
 	ready, dev, err := s.resolveDevice(ctx, in.HostID, in.DeviceID)
 	if err != nil {
-		return DeviceSummary{}, nil, 0, 0, err
+		return kongproto.DeviceSummary{}, nil, 0, 0, err
 	}
 	raw, err := ready.Devices.Screenshot(ctx, HostDevice{
 		ID:       dev.ID,
@@ -385,21 +386,21 @@ func (s *Service) ScreenshotRaw(ctx context.Context, in ScreenshotInput) (Device
 		Physical: dev.Physical,
 	})
 	if err != nil {
-		return DeviceSummary{}, nil, 0, 0, err
+		return kongproto.DeviceSummary{}, nil, 0, 0, err
 	}
 	pngBytes, w, h, ok := ExtractPNG(raw)
 	if !ok {
-		return DeviceSummary{}, nil, 0, 0, fmt.Errorf("hub returned %d bytes without a complete PNG", len(raw))
+		return kongproto.DeviceSummary{}, nil, 0, 0, fmt.Errorf("hub returned %d bytes without a complete PNG", len(raw))
 	}
 	return dev, pngBytes, w, h, nil
 }
 
-func (s *Service) Screenshot(ctx context.Context, in ScreenshotInput) (ScreenshotOutput, error) {
+func (s *Service) Screenshot(ctx context.Context, in kongproto.ScreenshotInput) (kongproto.ScreenshotOutput, error) {
 	dev, pngBytes, w, h, err := s.ScreenshotRaw(ctx, in)
 	if err != nil {
-		return ScreenshotOutput{}, err
+		return kongproto.ScreenshotOutput{}, err
 	}
-	return ScreenshotOutput{
+	return kongproto.ScreenshotOutput{
 		Device:   dev,
 		MimeType: "image/png",
 		Data:     base64.StdEncoding.EncodeToString(pngBytes),
@@ -409,30 +410,30 @@ func (s *Service) Screenshot(ctx context.Context, in ScreenshotInput) (Screensho
 }
 
 // AgentOpen boots/opens a device for an agent session and returns a bound agent-device launcher & quickStart.
-func (s *Service) AgentOpen(ctx context.Context, threadID, hostID, deviceID string, platform Platform) (AgentOpenResult, error) {
-	st, err := s.List(ctx, ListInput{})
+func (s *Service) AgentOpen(ctx context.Context, threadID, hostID, deviceID string, platform kongproto.Platform) (kongproto.AgentOpenResult, error) {
+	st, err := s.List(ctx, kongproto.ListInput{})
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
-	if st.HostStatus == HostStatusDisabled {
-		return AgentOpenResult{}, errors.New("Device support is off. Ask the user to enable it in the Device panel.")
+	if st.HostStatus == kongproto.HostStatusDisabled {
+		return kongproto.AgentOpenResult{}, errors.New("Device support is off. Ask the user to enable it in the Device panel.")
 	}
 	if !s.AgentAccessEnabled() {
-		return AgentOpenResult{}, errors.New("Agent device access is turned off. Ask the user to enable Agent device access in Settings → Integrations → Mobile Devices.")
+		return kongproto.AgentOpenResult{}, errors.New("Agent device access is turned off. Ask the user to enable Agent device access in Settings → Integrations → Mobile Devices.")
 	}
 	resolvedHostID := s.resolveHostIDOrLabel(st.Hosts, hostID)
 	target, err := s.pickAgentDevice(st, resolvedHostID, deviceID, platform)
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
 	ready, err := s.agentReadinessIfSupported(ctx, target.HostID)
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
 	if ready == nil || ready.AgentDevice == nil {
-		return AgentOpenResult{}, errors.New("Agent device access requires enabled device support, agent access, and an available simulator platform on this host.")
+		return kongproto.AgentOpenResult{}, errors.New("Agent device access requires enabled device support, agent access, and an available simulator platform on this host.")
 	}
-	sess, err := s.Open(ctx, OpenInput{
+	sess, err := s.Open(ctx, kongproto.OpenInput{
 		ThreadID:      threadID,
 		HostID:        target.HostID,
 		DeviceID:      target.ID,
@@ -440,7 +441,7 @@ func (s *Service) AgentOpen(ctx context.Context, threadID, hostID, deviceID stri
 		OpenedByAgent: true,
 	})
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
 	dev, ok := s.findDevice(sess.HostID, sess.DeviceID)
 	if !ok {
@@ -452,27 +453,27 @@ func (s *Service) AgentOpen(ctx context.Context, threadID, hostID, deviceID stri
 	// Ensure agent-device config & local CLI entry point exist.
 	cfgPath := AgentDeviceConfigPath(s.stateDir, sess.HostID)
 	if err := WriteAgentDeviceConfig(cfgPath, *ready.AgentDevice); err != nil {
-		return AgentOpenResult{}, fmt.Errorf("writing agent-device config: %w", err)
+		return kongproto.AgentOpenResult{}, fmt.Errorf("writing agent-device config: %w", err)
 	}
 	localEnv := BuildHostEnvironment(s.baseEnvFn(), "", "", "")
 	localNode, err := ResolveNodeExecutable(localEnv)
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
 	localEnv = BuildHostEnvironment(s.baseEnvFn(), "", "", localNode)
 	agentTool, err := s.toolchain.EnsureAgentDevice(ctx, localEnv)
 	if err != nil {
-		return AgentOpenResult{}, err
+		return kongproto.AgentOpenResult{}, err
 	}
 	sessionName := AgentDeviceSessionName(threadID, sess.HostID, sess.DeviceID)
 	targetArgs := append(AgentDeviceTargetArgs(dev), "--config", cfgPath, "--session", sessionName)
 	launcherCmd, err := BindAgentDeviceLauncher(s.stateDir, localNode, agentTool.EntryPath, sessionName, targetArgs)
 	if err != nil {
-		return AgentOpenResult{}, fmt.Errorf("binding agent-device launcher: %w", err)
+		return kongproto.AgentOpenResult{}, fmt.Errorf("binding agent-device launcher: %w", err)
 	}
-	return AgentOpenResult{
+	return kongproto.AgentOpenResult{
 		Device: dev,
-		AgentDevice: AgentDeviceCLIInfo{
+		AgentDevice: kongproto.AgentDeviceCLIInfo{
 			Command:    launcherCmd,
 			TargetArgs: targetArgs,
 			Session:    sessionName,
@@ -481,7 +482,7 @@ func (s *Service) AgentOpen(ctx context.Context, threadID, hostID, deviceID stri
 	}, nil
 }
 
-func (s *Service) resolveHostIDOrLabel(hosts []HostSummary, selector string) string {
+func (s *Service) resolveHostIDOrLabel(hosts []kongproto.HostSummary, selector string) string {
 	sel := strings.TrimSpace(selector)
 	if sel == "" {
 		return ""
@@ -499,9 +500,9 @@ func (s *Service) resolveHostIDOrLabel(hosts []HostSummary, selector string) str
 	return sel
 }
 
-func (s *Service) pickAgentDevice(st ServiceState, hostID, deviceID string, platform Platform) (DeviceSummary, error) {
+func (s *Service) pickAgentDevice(st kongproto.ServiceState, hostID, deviceID string, platform kongproto.Platform) (kongproto.DeviceSummary, error) {
 	if strings.TrimSpace(deviceID) != "" {
-		var matches []DeviceSummary
+		var matches []kongproto.DeviceSummary
 		for _, d := range st.Devices {
 			if d.ID == deviceID && (hostID == "" || d.HostID == hostID) {
 				matches = append(matches, d)
@@ -511,16 +512,16 @@ func (s *Service) pickAgentDevice(st ServiceState, hostID, deviceID string, plat
 			return matches[0], nil
 		}
 		if len(matches) > 1 {
-			return DeviceSummary{}, fmt.Errorf("device %s exists on multiple hosts; pass hostId", deviceID)
+			return kongproto.DeviceSummary{}, fmt.Errorf("device %s exists on multiple hosts; pass hostId", deviceID)
 		}
-		return DeviceSummary{}, fmt.Errorf("no device %s found. Call device_list for current ids", deviceID)
+		return kongproto.DeviceSummary{}, fmt.Errorf("no device %s found. Call device_list for current ids", deviceID)
 	}
 	targetHost := hostID
 	if targetHost == "" {
-		targetHost = LocalHostID
+		targetHost = kongproto.LocalHostID
 	}
-	var cands []DeviceSummary
-	platforms := map[Platform]struct{}{}
+	var cands []kongproto.DeviceSummary
+	platforms := map[kongproto.Platform]struct{}{}
 	for _, d := range st.Devices {
 		if d.HostID != targetHost {
 			continue
@@ -532,13 +533,13 @@ func (s *Service) pickAgentDevice(st ServiceState, hostID, deviceID string, plat
 		platforms[d.Platform] = struct{}{}
 	}
 	if len(cands) == 0 {
-		if entry, ok := st.HostStatuses[targetHost]; ok && entry.Status == HostStatusFailed && entry.Detail != "" {
-			return DeviceSummary{}, errors.New(entry.Detail)
+		if entry, ok := st.HostStatuses[targetHost]; ok && entry.Status == kongproto.HostStatusFailed && entry.Detail != "" {
+			return kongproto.DeviceSummary{}, errors.New(entry.Detail)
 		}
-		return DeviceSummary{}, errors.New("No simulators or emulators were found. Call device_list to see why.")
+		return kongproto.DeviceSummary{}, errors.New("No simulators or emulators were found. Call device_list to see why.")
 	}
 	if platform == "" && len(platforms) > 1 {
-		return DeviceSummary{}, errors.New("Both iOS and Android devices are available; pass platform or deviceId.")
+		return kongproto.DeviceSummary{}, errors.New("Both iOS and Android devices are available; pass platform or deviceId.")
 	}
 	for _, d := range cands {
 		if d.Booted {
@@ -548,10 +549,10 @@ func (s *Service) pickAgentDevice(st ServiceState, hostID, deviceID string, plat
 	return cands[0], nil
 }
 
-func (s *Service) SessionsForThread(threadID string) []DeviceSession {
+func (s *Service) SessionsForThread(threadID string) []kongproto.DeviceSession {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []DeviceSession
+	var out []kongproto.DeviceSession
 	for _, sess := range s.state.Sessions {
 		if sess.ThreadID == threadID {
 			out = append(out, sess)
@@ -568,17 +569,17 @@ func (s *Service) CurrentReadiness(hostID string) *HostReady {
 	return h.Current()
 }
 
-func (s *Service) TestSSHHost(ctx context.Context, cfg SSHHostConfig) (HostSummary, error) {
+func (s *Service) TestSSHHost(ctx context.Context, cfg kongproto.SSHHostConfig) (kongproto.HostSummary, error) {
 	c := normalizeSSHHostConfig(cfg)
 	if err := ValidateSSHHostConfig(c); err != nil {
-		return HostSummary{}, err
+		return kongproto.HostSummary{}, err
 	}
 	return ProbeSSHHost(ctx, s.stateDir, c)
 }
 
-func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (ServiceState, error) {
+func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []kongproto.SSHHostConfig) (kongproto.ServiceState, error) {
 	seen := map[string]struct{}{}
-	cleaned := make([]SSHHostConfig, 0, len(cfgs))
+	cleaned := make([]kongproto.SSHHostConfig, 0, len(cfgs))
 	for _, raw := range cfgs {
 		c := normalizeSSHHostConfig(raw)
 		if err := ValidateSSHHostConfig(c); err != nil {
@@ -595,7 +596,7 @@ func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (Servi
 	var removed []DeviceHost
 	s.mu.Lock()
 	for id, h := range s.hosts {
-		if id == LocalHostID {
+		if id == kongproto.LocalHostID {
 			continue
 		}
 		if _, stillPresent := seen[id]; !stillPresent {
@@ -603,7 +604,7 @@ func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (Servi
 			delete(s.hosts, id)
 		}
 	}
-	s.hostOrder = []string{LocalHostID}
+	s.hostOrder = []string{kongproto.LocalHostID}
 	for id := range s.localSSHCache {
 		if _, stillPresent := seen[id]; !stillPresent {
 			delete(s.localSSHCache, id)
@@ -637,13 +638,13 @@ func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (Servi
 		h.Stop(ctx)
 	}
 	summaries := s.collectAllHostSummaries(ctx)
-	s.publish(func(st *ServiceState) {
+	s.publish(func(st *kongproto.ServiceState) {
 		st.Hosts = summaries
 		st.SSHHosts = cloneSSHHostConfigs(cleaned)
 		// Drop sessions & devices belonging to removed hosts.
 		keptDevs := st.Devices[:0]
 		for _, d := range st.Devices {
-			if d.HostID == LocalHostID {
+			if d.HostID == kongproto.LocalHostID {
 				keptDevs = append(keptDevs, d)
 			} else if _, ok := seen[d.HostID]; ok {
 				keptDevs = append(keptDevs, d)
@@ -652,7 +653,7 @@ func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (Servi
 		st.Devices = keptDevs
 		keptSess := st.Sessions[:0]
 		for _, sess := range st.Sessions {
-			if sess.HostID == LocalHostID {
+			if sess.HostID == kongproto.LocalHostID {
 				keptSess = append(keptSess, sess)
 			} else if _, ok := seen[sess.HostID]; ok {
 				keptSess = append(keptSess, sess)
@@ -660,15 +661,15 @@ func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []SSHHostConfig) (Servi
 		}
 		st.Sessions = keptSess
 		for k := range st.HostStatuses {
-			if k != LocalHostID {
+			if k != kongproto.LocalHostID {
 				if _, ok := seen[k]; !ok {
 					delete(st.HostStatuses, k)
 				}
 			}
 		}
 	})
-	if s.State().HostStatus != HostStatusDisabled {
-		return s.List(ctx, ListInput{})
+	if s.State().HostStatus != kongproto.HostStatusDisabled {
+		return s.List(ctx, kongproto.ListInput{})
 	}
 	return s.State(), nil
 }

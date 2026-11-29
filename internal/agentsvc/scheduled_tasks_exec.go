@@ -6,22 +6,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
 
-func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTask, trigger string, promptOverride string) (ScheduledTask, string, error) {
+func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.ScheduledTask, trigger string, promptOverride string) (agentproto.ScheduledTask, string, error) {
 	m := s.schedTasks
 	startedAt := s.currentTime()
-	startedAtISO := FormatScheduledISO(startedAt)
+	startedAtISO := agentproto.FormatScheduledISO(startedAt)
 
 	m.mu.Lock()
 	if m.activeRuns[snapshot.ID] {
 		m.mu.Unlock()
 		if trigger != "scheduled" {
-			return ScheduledTask{}, "", ErrScheduledTaskRunning
+			return agentproto.ScheduledTask{}, "", ErrScheduledTaskRunning
 		}
 		return snapshot, "", nil
 	}
@@ -40,13 +41,13 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 	if !ok {
 		m.mu.Unlock()
 		if trigger != "scheduled" {
-			return ScheduledTask{}, "", ErrScheduledTaskNotFound
+			return agentproto.ScheduledTask{}, "", ErrScheduledTaskNotFound
 		}
 		return snapshot, "", nil
 	}
 	active := s.decorateTaskLocked(rec)
 	if trigger == "scheduled" {
-		dueAt, parsedOK := ParseScheduledISO(active.NextRunAt)
+		dueAt, parsedOK := agentproto.ParseScheduledISO(active.NextRunAt)
 		if !active.Enabled || !parsedOK || dueAt.After(startedAt) {
 			m.mu.Unlock()
 			return active, "", nil
@@ -55,12 +56,12 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 	m.mu.Unlock()
 
 	// Anti-pileup & held occurrence detection for bound recurring tasks.
-	if trigger == "scheduled" && active.Schedule.Type != ScheduleTypeOnce && active.SessionID != "" {
+	if trigger == "scheduled" && active.Schedule.Type != agentproto.ScheduleTypeOnce && active.SessionID != "" {
 		occ := s.queuedOccurrenceStatus(active.ID, active.SessionID)
 		if occ != "" {
 			errMsg := ""
 			if occ == "held" {
-				errMsg = HeldScheduledOccurrenceError
+				errMsg = agentproto.HeldScheduledOccurrenceError
 			}
 			s.rescheduleMissedTask(active, startedAt, errMsg)
 			return active, "", nil
@@ -76,7 +77,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 	}
 	rec.Task.UpdatedAt = startedAtISO
 	rec.Task.LastRunAt = startedAtISO
-	rec.Task.LastRunStatus = ScheduledRunStatusRunning
+	rec.Task.LastRunStatus = agentproto.ScheduledRunStatusRunning
 	rec.Task.LastRunError = ""
 	_ = s.saveScheduledTasksLocked()
 	m.mu.Unlock()
@@ -86,23 +87,23 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 	if promptOverride != "" {
 		prompt = promptOverride
 	}
-	threadMode := EffectiveScheduledTaskThreadMode(active.ThreadMode, active.SessionID)
+	threadMode := agentproto.EffectiveScheduledTaskThreadMode(active.ThreadMode, active.SessionID)
 
 	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, prompt)
 
 	completedAt := s.currentTime()
-	completedAtISO := FormatScheduledISO(completedAt)
-	status := ScheduledRunStatusSucceeded
+	completedAtISO := agentproto.FormatScheduledISO(completedAt)
+	status := agentproto.ScheduledRunStatusSucceeded
 	errText := ""
 	if dispatchErr != nil {
-		status = ScheduledRunStatusFailed
+		status = agentproto.ScheduledRunStatusFailed
 		errText = dispatchErr.Error()
 	}
 
 	m.mu.Lock()
 	rec, exists := m.tasks[active.ID]
-	var out ScheduledTask
-	if exists && rec.Task.LastRunStatus == ScheduledRunStatusRunning && rec.Task.LastRunAt == startedAtISO {
+	var out agentproto.ScheduledTask
+	if exists && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusRunning && rec.Task.LastRunAt == startedAtISO {
 		rec.Task.UpdatedAt = completedAtISO
 		rec.Task.LastRunStatus = status
 		rec.Task.LastRunError = errText
@@ -110,11 +111,11 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 		if rec.Task.Enabled {
 			// A manual run before a one-time run's scheduled instant must not consume it.
 			nextBase := completedAt
-			if rec.Task.Schedule.Type == ScheduleTypeOnce {
+			if rec.Task.Schedule.Type == agentproto.ScheduleTypeOnce {
 				nextBase = startedAt
 			}
-			if next := NextScheduledRunAt(rec.Task.Schedule, nextBase); next != nil {
-				rec.Task.NextRunAt = FormatScheduledISO(*next)
+			if next := agentproto.NextScheduledRunAt(rec.Task.Schedule, nextBase); next != nil {
+				rec.Task.NextRunAt = agentproto.FormatScheduledISO(*next)
 			} else {
 				rec.Task.NextRunAt = ""
 			}
@@ -133,10 +134,10 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 		tracked := trackedScheduledTurn{
 			taskID:       active.ID,
 			startedAtISO: startedAtISO,
-			isOnce:       active.Schedule.Type == ScheduleTypeOnce,
+			isOnce:       active.Schedule.Type == agentproto.ScheduleTypeOnce,
 		}
 		if tracked.isOnce {
-			if runAt, ok := ParseScheduledISO(active.Schedule.RunAt); ok {
+			if runAt, ok := agentproto.ParseScheduledISO(active.Schedule.RunAt); ok {
 				tracked.onceRunAt = runAt
 			}
 		}
@@ -153,21 +154,21 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot ScheduledTa
 	return out, sessionID, nil
 }
 
-func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTask, threadMode, prompt string) (sessionID, turnID string, err error) {
+func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task agentproto.ScheduledTask, threadMode, prompt string) (sessionID, turnID string, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	// Bound session dispatch (continue or fresh_session with existing session_id).
-	if task.SessionID != "" && threadMode != ScheduledThreadModeNewThread {
+	if task.SessionID != "" && threadMode != agentproto.ScheduledThreadModeNewThread {
 		if snap, tagged, tagErr := s.store.SetSessionScheduledTaskID(task.SessionID, task.ID); tagErr == nil && tagged {
 			s.notifyIndexChanged(snap)
 		}
-		res, enqErr := s.EnqueueTurn(ctx, StartTurnOptions{
+		res, enqErr := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       task.SessionID,
 			Prompt:          prompt,
 			ScheduledTaskID: task.ID,
-			FreshContext:    threadMode == ScheduledThreadModeFreshSession,
+			FreshContext:    threadMode == agentproto.ScheduledThreadModeFreshSession,
 			SkipTranslation: true,
 		})
 		if enqErr != nil {
@@ -184,9 +185,9 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 
 	var leaseID string
 	var worktreePath string
-	ws := NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
+	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
 	switch ws.Type {
-	case ScheduledWorkspaceExistingWorktree:
+	case agentproto.ScheduledWorkspaceExistingWorktree:
 		if strings.TrimSpace(ws.WorktreePath) == "" {
 			return "", "", errors.New("checkout path is required")
 		}
@@ -194,7 +195,7 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 			return "", "", fmt.Errorf("checkout path unavailable: %w", statErr)
 		}
 		worktreePath = ws.WorktreePath
-	case ScheduledWorkspaceWorktree:
+	case agentproto.ScheduledWorkspaceWorktree:
 		if wt := s.Worktrees(); wt != nil && !s.isNonGitOrSystemProject(task.ProjectID) {
 			lease, leaseErr := wt.Acquire(ctx, WorktreeAcquireOptions{
 				ProjectID:       proj.ID,
@@ -209,7 +210,7 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 		}
 	}
 
-	sess, _, createErr := s.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, createErr := s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           task.Title,
 		Engine:          task.Engine,
@@ -229,11 +230,11 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 	}
 
 	// Auto-bind first-run session for continue / fresh_session modes.
-	if threadMode != ScheduledThreadModeNewThread {
+	if threadMode != agentproto.ScheduledThreadModeNewThread {
 		s.bindScheduledTaskSession(task, sess.ID)
 	}
 
-	_, tid, turnErr := s.StartTurnWithOptions(ctx, sess.ID, prompt, TurnOptions{
+	_, tid, turnErr := s.StartTurnWithOptions(ctx, sess.ID, prompt, agentproto.TurnOptions{
 		Engine:          task.Engine,
 		Model:           task.Model,
 		ReasoningEffort: task.ReasoningEffort,
@@ -248,13 +249,13 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 	return sess.ID, tid, nil
 }
 
-func (s *Service) bindScheduledTaskSession(task ScheduledTask, sessionID string) {
+func (s *Service) bindScheduledTaskSession(task agentproto.ScheduledTask, sessionID string) {
 	m := s.schedTasks
 	m.mu.Lock()
 	rec, ok := m.tasks[task.ID]
 	changed := false
 	if ok && rec.Task.CreatedAt == task.CreatedAt && rec.Task.ProjectID == task.ProjectID &&
-		rec.Task.SessionID == "" && EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, "") != ScheduledThreadModeNewThread {
+		rec.Task.SessionID == "" && agentproto.EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, "") != agentproto.ScheduledThreadModeNewThread {
 		rec.Task.SessionID = sessionID
 		_ = s.saveScheduledTasksLocked()
 		changed = true
@@ -307,8 +308,8 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 	if exists && rec.Task.LastRunAt == tracked.startedAtISO {
 		switch strings.ToLower(strings.TrimSpace(turnStatus)) {
 		case "completed", "idle", "":
-			if tracked.isOnce && rec.Task.LastRunStatus == ScheduledRunStatusSucceeded && rec.Task.NextRunAt == "" {
-				if started, ok := ParseScheduledISO(rec.Task.LastRunAt); ok && !started.Before(tracked.onceRunAt) {
+			if tracked.isOnce && rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded && rec.Task.NextRunAt == "" {
+				if started, ok := agentproto.ParseScheduledISO(rec.Task.LastRunAt); ok && !started.Before(tracked.onceRunAt) {
 					m.forgetTaskLocked(tracked.taskID)
 					_ = s.saveScheduledTasksLocked()
 					changed = true
@@ -326,9 +327,9 @@ func (s *Service) handleScheduledTaskTurnCompleted(sessionID, turnID, turnStatus
 					reason = "The run failed."
 				}
 			}
-			if rec.Task.LastRunStatus == ScheduledRunStatusSucceeded ||
-				(rec.Task.LastRunStatus == ScheduledRunStatusFailed && rec.Task.LastRunError == HeldScheduledOccurrenceError) {
-				rec.Task.LastRunStatus = ScheduledRunStatusFailed
+			if rec.Task.LastRunStatus == agentproto.ScheduledRunStatusSucceeded ||
+				(rec.Task.LastRunStatus == agentproto.ScheduledRunStatusFailed && rec.Task.LastRunError == agentproto.HeldScheduledOccurrenceError) {
+				rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
 				rec.Task.LastRunError = reason
 				_ = s.saveScheduledTasksLocked()
 				changed = true
@@ -390,7 +391,7 @@ func (s *Service) RecordScheduledTurnAttribution(sessionID, turnID, taskID strin
 }
 
 // DecorateTurnItemAttribution stamps scheduled-task and fresh-context metadata onto a user TurnItem.
-func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *TurnItem) {
+func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *agentproto.TurnItem) {
 	if s == nil || item == nil || item.Kind != "user" {
 		return
 	}
@@ -429,7 +430,7 @@ func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *Tu
 }
 
 // DecorateHydrateResultAttribution stamps persisted scheduled-task & fresh-context metadata onto hydrated user turns.
-func (s *Service) DecorateHydrateResultAttribution(res *HydrateResult) {
+func (s *Service) DecorateHydrateResultAttribution(res *agentproto.HydrateResult) {
 	if s == nil || s.schedTasks == nil || res == nil || len(res.Turns) == 0 {
 		return
 	}
@@ -466,9 +467,9 @@ func truncateWebhookUTF8Bytes(s string, maxBytes int) (string, bool) {
 
 func webhookDeliveryBucket(outcome, errMsg string) string {
 	switch outcome {
-	case WebhookOutcomeFiltered:
+	case agentproto.WebhookOutcomeFiltered:
 		return "filtered"
-	case WebhookOutcomeDuplicate, WebhookOutcomeCoalesced, WebhookOutcomeRateLimited:
+	case agentproto.WebhookOutcomeDuplicate, agentproto.WebhookOutcomeCoalesced, agentproto.WebhookOutcomeRateLimited:
 		return "dedupe"
 	default:
 		if errMsg == webhookPromptTooLongErr {

@@ -3,14 +3,14 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strings"
 	"time"
 )
 
-func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages) []agentsvc.Project {
+func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages) []agentproto.Project {
 	_, _, cardColor, searchBg, _, _, _, _ := settingsSurfacesFor(t)
 	st := &a.settings.schedTasks
 	d := &st.editorUI.draft
@@ -51,22 +51,22 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 
 	// Destination thread mode
 	threadModeOpts := []selectOption{
-		{Value: agentsvc.ScheduledThreadModeNewThread, Label: tx.SchedTaskThreadModeNew()},
-		{Value: agentsvc.ScheduledThreadModeContinue, Label: tx.SchedTaskThreadModeContinue()},
-		{Value: agentsvc.ScheduledThreadModeFreshSession, Label: tx.SchedTaskThreadModeFresh()},
+		{Value: agentproto.ScheduledThreadModeNewThread, Label: tx.SchedTaskThreadModeNew()},
+		{Value: agentproto.ScheduledThreadModeContinue, Label: tx.SchedTaskThreadModeContinue()},
+		{Value: agentproto.ScheduledThreadModeFreshSession, Label: tx.SchedTaskThreadModeFresh()},
 	}
 	a.schedEditorField(c, p, tx.SchedTaskFieldDestination(), func() {
 		sel := settingsSelect(c.Key("sched-ed-thread-mode"), &d.threadMode, threadModeOpts).
 			Label(tx.SchedTaskFieldDestination()).FillWidth().Disabled(st.editorUI.editorSaving)
 		sel.OnChange(func() {
-			if d.threadMode == agentsvc.ScheduledThreadModeNewThread {
+			if d.threadMode == agentproto.ScheduledThreadModeNewThread {
 				d.sessionID = ""
 			}
 		})
 	})
 
 	// Destination thread picker (for continue / fresh_session)
-	if d.threadMode != agentsvc.ScheduledThreadModeNewThread {
+	if d.threadMode != agentproto.ScheduledThreadModeNewThread {
 		sessList := a.destinationSessionsForProject(d.serverID, d.projectID)
 		sessOpts := make([]selectOption, 0, len(sessList)+1)
 		sessOpts = append(sessOpts, selectOption{Value: "", Label: tx.SchedTaskThreadCreateOnFirstRun()})
@@ -92,9 +92,9 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 		projOpts = append(projOpts, selectOption{Value: rawPID, Label: a.projectDisplayName(tx, proj)})
 	}
 	wsOpts := []selectOption{
-		{Value: agentsvc.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
-		{Value: agentsvc.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
-		{Value: agentsvc.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
+		{Value: agentproto.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
+		{Value: agentproto.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
+		{Value: agentproto.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
 	}
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -119,7 +119,7 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 	})
 
 	// Workspace details (Base branch or Checkout path)
-	if d.workspaceMode == agentsvc.ScheduledWorkspaceWorktree {
+	if d.workspaceMode == agentproto.ScheduledWorkspaceWorktree {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				a.schedEditorField(c, p, tx.SchedTaskFieldBaseBranch(), func() {
@@ -133,7 +133,7 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 					Label(tx.SchedTaskFieldStartFromOrigin()).Disabled(st.editorUI.editorSaving)
 			})
 		})
-	} else if d.workspaceMode == agentsvc.ScheduledWorkspaceExistingWorktree {
+	} else if d.workspaceMode == agentproto.ScheduledWorkspaceExistingWorktree {
 		a.schedEditorField(c, p, tx.SchedTaskFieldCheckoutPath(), func() {
 			settingsTextField(c, "sched-ed-checkout-path", &d.checkoutPath, tx.SchedTaskFieldCheckoutPath(), tx.SchedTaskFieldCheckoutPathPlaceholder(), 0).
 				FillWidth().Disabled(st.editorUI.editorSaving)
@@ -162,11 +162,11 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 	return projs
 }
 
-func (a *app) renderSchedEditorModelAndRuntimeRow(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, projs []agentsvc.Project) {
+func (a *app) renderSchedEditorModelAndRuntimeRow(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, projs []agentproto.Project) {
 	st := &a.settings.schedTasks
 	d := &st.editorUI.draft
 	// Shared Agent · Model · Effort + Runtime Mode row (disabled when bound to an existing thread)
-	boundToExisting := d.threadMode != agentsvc.ScheduledThreadModeNewThread && d.sessionID != ""
+	boundToExisting := d.threadMode != agentproto.ScheduledThreadModeNewThread && d.sessionID != ""
 	controlsDisabled := st.editorUI.editorSaving || boundToExisting
 	if controlsDisabled && st.editorUI.pickerOpen {
 		st.closePicker()
@@ -196,10 +196,10 @@ func (a *app) renderSchedEditorCadenceFields(c *ui.Context, p uiPalette, tx loca
 				if d.scheduleModeIdx == 1 && strings.TrimSpace(d.onceRunAtLocal) == "" {
 					suggested := time.Now().Truncate(time.Hour).Add(time.Hour)
 					d.onceRunAtLocal = suggested.Format("2006-01-02 15:04")
-					d.savedOnceRunAtISO = agentsvc.FormatScheduledISO(suggested)
+					d.savedOnceRunAtISO = agentproto.FormatScheduledISO(suggested)
 				}
 				if d.scheduleModeIdx == 3 && strings.TrimSpace(d.prompt) == "" && prevMode != 3 {
-					d.prompt = agentsvc.DefaultWebhookPrompt
+					d.prompt = agentproto.DefaultWebhookPrompt
 				}
 			})
 		})

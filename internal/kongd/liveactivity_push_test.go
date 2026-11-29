@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -116,9 +116,9 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	}
 
 	// 2. Session starts running -> pusher sends remote APNs event="start" with localized zh-Hans ContentState!
-	runningSnap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p1", Name: "Kong"}},
-		Sessions: []agentsvc.Session{{
+	runningSnap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p1", Name: "Kong"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-a",
 			ProjectID: "p1",
 			Title:     "修复推送中继",
@@ -155,7 +155,7 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 		t.Fatalf("Register update token: %v", err)
 	}
 	approvalSnap := runningSnap
-	approvalSnap.Sessions = []agentsvc.Session{{
+	approvalSnap.Sessions = []agentproto.Session{{
 		ID:                   "sess-a",
 		ProjectID:            "p1",
 		Title:                "修复推送中继",
@@ -182,9 +182,9 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	}
 
 	// 4. Session finishes -> sends event="end" with dismissal-date and clears activity token (keeps start token).
-	idleSnap := agentsvc.IndexSnapshot{
+	idleSnap := agentproto.IndexSnapshot{
 		Projects: runningSnap.Projects,
-		Sessions: []agentsvc.Session{{
+		Sessions: []agentproto.Session{{
 			ID:        "sess-a",
 			ProjectID: "p1",
 			Title:     "修复推送中继",
@@ -316,9 +316,9 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 		t.Fatalf("Register multi-host device: %v", err)
 	}
 
-	runningSnap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p1", Name: "sampledata"}},
-		Sessions: []agentsvc.Session{{
+	runningSnap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p1", Name: "sampledata"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-r1",
 			ProjectID: "p1",
 			Title:     "示例模板迁到新仓库",
@@ -375,9 +375,9 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 	}
 
 	// 2. Multi-host going idle must NOT send event="end" and must preserve PushToken.
-	idleSnap := agentsvc.IndexSnapshot{
+	idleSnap := agentproto.IndexSnapshot{
 		Projects: runningSnap.Projects,
-		Sessions: []agentsvc.Session{{
+		Sessions: []agentproto.Session{{
 			ID:        "sess-r1",
 			ProjectID: "p1",
 			Title:     "示例模板迁到新仓库",
@@ -409,7 +409,7 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 		return len(hits)
 	}()
 	approvalSnap := runningSnap
-	approvalSnap.Sessions = []agentsvc.Session{{
+	approvalSnap.Sessions = []agentproto.Session{{
 		ID:                   "sess-r1",
 		ProjectID:            "p1",
 		Title:                "示例模板迁到新仓库",
@@ -422,7 +422,7 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 	pusher.lastSnap = approvalSnap
 	pusher.hasSnap = true
 	pusher.mu.Unlock()
-	pusher.NotifySessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: "sess-r1"})
+	pusher.NotifySessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: "sess-r1"})
 
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -521,9 +521,9 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 
 	settledAt := fixedNow.Add(-time.Hour).UnixMilli()
 	// 1. Read or settled error sessions produce 0 active candidates and 0 pushes.
-	pusher.NotifyIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
-		Sessions: []agentsvc.Session{{
+	pusher.NotifyIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-read-err",
 			ProjectID: "p1",
 			Title:     "Reply with ONLY: WIN_OK",
@@ -543,9 +543,9 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	mu.Unlock()
 
 	// 2. Unread, unsettled error session pushes phase="failed" with attentionCount=1.
-	pusher.NotifyIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
-		Sessions: []agentsvc.Session{{
+	pusher.NotifyIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-unread-err",
 			ProjectID: "p1",
 			Title:     "Reply with ONLY: WIN_OK",
@@ -568,9 +568,9 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	}
 
 	// 3. Marking the failed session read (HasUnread=false) pushes event="end" with immediate dismissal-date.
-	pusher.NotifyIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p1", Name: "ComfyUI-aki"}},
-		Sessions: []agentsvc.Session{{
+	pusher.NotifyIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p1", Name: "ComfyUI-aki"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-unread-err",
 			ProjectID: "p1",
 			Title:     "Reply with ONLY: WIN_OK",

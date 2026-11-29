@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -302,12 +303,12 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	const prompt = "Review @queue-notes.txt\nKeep the second line."
 	a.agentEnqueueTurn(agentTurnEnqueueReq{
 		blockID: blockID, sessionID: sess.ID, prompt: prompt, attachments: []string{filePath},
-		media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imagePath, Detail: agentsvc.ImageDetailHigh},
-			{Kind: agentsvc.MediaKindLocalAudio, Path: audioPath, DurationMs: 2300},
+		media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imagePath, Detail: agentproto.ImageDetailHigh},
+			{Kind: agentproto.MediaKindLocalAudio, Path: audioPath, DurationMs: 2300},
 		},
-		skills:   []agentsvc.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
-		mentions: []agentsvc.MentionInput{{Name: "queue-notes.txt", Path: filePath}},
+		skills:   []agentproto.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
+		mentions: []agentproto.MentionInput{{Name: "queue-notes.txt", Path: filePath}},
 	})
 	h.pump(a, tt)
 
@@ -320,7 +321,7 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	if control, ok := tt.AccessByRole(ui.RoleButton, "queue-notes.txt"); ok {
 		t.Fatalf("queued file mention rendered a duplicate attachment chip: %+v", control)
 	}
-	for _, label := range []string{prompt, "$review", "0:02", agentImageDetailShortLabel(tx, agentsvc.ImageDetailHigh)} {
+	for _, label := range []string{prompt, "$review", "0:02", agentImageDetailShortLabel(tx, agentproto.ImageDetailHigh)} {
 		if !tt.HasText(label) {
 			t.Fatalf("expected queued content %q, texts=%v", label, tt.Texts())
 		}
@@ -766,7 +767,7 @@ func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
 			"error":  map[string]any{"message": failure},
 		},
 	})
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.SessionID == sess.ID && ev.Type == "turn_completed" && ev.Status == "failed"
 	})
 	if button, ok := tt.AccessByRole(ui.RoleButton, tx.AgentContinue()); !ok || button.Disabled {
@@ -777,7 +778,7 @@ func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
 	}
 
 	click(t, tt, tx.AgentContinue())
-	resumed := waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	resumed := waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.SessionID == sess.ID && ev.Type == "turn_started"
 	})
 	req := <-starts
@@ -990,10 +991,10 @@ func (d *uiCrossEngineMockDriver) OpenSession(_ context.Context, cfg agentsvc.Pr
 	d.mu.Unlock()
 	return s, nil
 }
-func (d *uiCrossEngineMockDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+func (d *uiCrossEngineMockDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, nil
 }
-func (d *uiCrossEngineMockDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+func (d *uiCrossEngineMockDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
 }
 func (d *uiCrossEngineMockDriver) Close() error { return nil }
@@ -1036,7 +1037,7 @@ func (s *uiCrossEngineMockSession) StartTurn(_ context.Context, req agentsvc.Pro
 	s.mu.Unlock()
 
 	if s.cfg.OnEvent != nil {
-		s.cfg.OnEvent(agentsvc.SessionEvent{
+		s.cfg.OnEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.NativeThreadID(),
@@ -1058,7 +1059,7 @@ func (s *uiCrossEngineMockSession) InterruptTurn(_ context.Context, _ string) er
 	s.activeTurnID = ""
 	s.mu.Unlock()
 	if tid != "" && s.cfg.OnEvent != nil {
-		go s.cfg.OnEvent(agentsvc.SessionEvent{
+		go s.cfg.OnEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.NativeThreadID(),
@@ -1124,7 +1125,7 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 
-	claudeDrv := &uiCrossEngineMockDriver{name: agentsvc.DriverClaude}
+	claudeDrv := &uiCrossEngineMockDriver{name: agentproto.DriverClaude}
 	h.svc.RegisterDriver(claudeDrv)
 
 	tx := a.msg()
@@ -1132,7 +1133,7 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 
 	// 1. Switch composer engine to Claude while Codex turn is running, queue via Enter, then click Steer.
-	pv.pickerUI.engineOverride = agentsvc.EngineClaude
+	pv.pickerUI.engineOverride = agentproto.EngineClaude
 	pv.pickerUI.modelOverride = "claude-opus-4-6"
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Switch to Claude via queued steer")
@@ -1169,7 +1170,7 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	}
 
 	// 2. While Claude turn is running, switch composer back to Codex and press Cmd+Enter for direct cross-engine steer.
-	pv.pickerUI.engineOverride = agentsvc.EngineCodex
+	pv.pickerUI.engineOverride = agentproto.EngineCodex
 	pv.pickerUI.modelOverride = "gpt-5.4"
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Direct steer back to Codex")

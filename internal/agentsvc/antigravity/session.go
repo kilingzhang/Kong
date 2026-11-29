@@ -5,6 +5,7 @@ package antigravity
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ type Session struct {
 }
 
 // Driver preserves `"acp"` wire persistence compatibility for Antigravity sessions.
-func (s *Session) Driver() string { return agentsvc.DriverACP }
+func (s *Session) Driver() string { return agentproto.DriverACP }
 
 func (s *Session) ProviderInstanceID() string {
 	s.mu.RLock()
@@ -122,7 +123,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.effort = strings.TrimSpace(req.Effort)
 	}
 	if strings.TrimSpace(req.RuntimeMode) != "" {
-		s.runtimeMode = agentsvc.NormalizeRuntimeMode(req.RuntimeMode)
+		s.runtimeMode = agentproto.NormalizeRuntimeMode(req.RuntimeMode)
 	}
 	effModel := s.model
 	effEffort := s.effort
@@ -132,13 +133,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	toolsSig := agentsvc.FirstNonEmptyString(req.ToolsSignature, s.toolsSig)
 	s.mu.Unlock()
 
-	var profOverride *agentsvc.ExecutionProfile
+	var profOverride *agentproto.ExecutionProfile
 	if req.ProfileOverride != nil {
 		cp := req.ProfileOverride.Clone()
 		profOverride = &cp
 	}
 	appendCtx := append(slices.Clone(req.AppendContext), req.UserTurnContext...)
-	turnOpts := agentsvc.TurnOptions{
+	turnOpts := agentproto.TurnOptions{
 		Model:           effModel,
 		ReasoningEffort: effEffort,
 		RuntimeMode:     effMode,
@@ -147,9 +148,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		AppendContext:   appendCtx,
 		Handoff:         req.Handoff,
 		Attachments:     append([]string(nil), req.Attachments...),
-		Media:           append([]agentsvc.MediaInput(nil), req.Media...),
-		Skills:          append([]agentsvc.SkillInput(nil), req.Skills...),
-		Mentions:        append([]agentsvc.MentionInput(nil), req.Mentions...),
+		Media:           append([]agentproto.MediaInput(nil), req.Media...),
+		Skills:          append([]agentproto.SkillInput(nil), req.Skills...),
+		Mentions:        append([]agentproto.MentionInput(nil), req.Mentions...),
 		IsSchedulerTurn: req.IsSchedulerTurn,
 	}
 	agyPrompt := req.RawPrompt
@@ -192,7 +193,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if rawPrompt == "" {
 		rawPrompt = req.Prompt
 	}
-	_, turnID, steered, err := s.svc.SteerAntigravityDriverTurn(ctx, sess, agentsvc.StartTurnOptions{
+	_, turnID, steered, err := s.svc.SteerAntigravityDriverTurn(ctx, sess, agentproto.StartTurnOptions{
 		SessionID:    s.sessionID,
 		Prompt:       rawPrompt,
 		Attachments:  req.Attachments,

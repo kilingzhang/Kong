@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ var (
 	rolloutCompactionsCache = make(map[string]cachedRolloutCompactions)
 )
 
-func snapshotContextUsedTokens(u TokenUsageSnapshot) int64 {
+func snapshotContextUsedTokens(u agentproto.TokenUsageSnapshot) int64 {
 	if u.LastTurnTotalTokens > 0 {
 		return u.LastTurnTotalTokens
 	}
@@ -42,7 +43,7 @@ func snapshotContextUsedTokens(u TokenUsageSnapshot) int64 {
 // when Codex emits a post-compaction tokenUsage snapshot (where LastInputTokens
 // and LastOutputTokens drop to 0) immediately before item/completed.
 // Caller must hold s.tokenMu.
-func (s *Service) notePreCompactionFromUsageLocked(sessionID string, hasPrev bool, prev, next TokenUsageSnapshot) int64 {
+func (s *Service) notePreCompactionFromUsageLocked(sessionID string, hasPrev bool, prev, next agentproto.TokenUsageSnapshot) int64 {
 	nextUsed := snapshotContextUsedTokens(next)
 	if hasPrev {
 		prevUsed := snapshotContextUsedTokens(prev)
@@ -231,14 +232,14 @@ func (s *Service) settleAbortedCompactionItems(sessionID, threadID, turnID, term
 		delete(s.streams.pendingCompactToItemBySess, sessionID)
 		s.streams.itemMetaMu.Unlock()
 
-		ti := TurnItem{
+		ti := agentproto.TurnItem{
 			ID:                  itemID,
 			Kind:                "compaction",
 			Status:              termStatus,
 			DurationMs:          durMs,
 			CompactedFromTokens: from,
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "item_completed",
 			SessionID:  sessionID,
 			ThreadID:   threadID,
@@ -345,7 +346,7 @@ func (s *Service) restoreCompactedDeveloperContext(sessionID, threadID string, i
 		drv, _ = s.DriverForProfile(sess.UserSelection)
 	}
 	if drv == nil {
-		drv, _ = s.DriverForEngine(EngineCodex)
+		drv, _ = s.DriverForEngine(agentproto.EngineCodex)
 	}
 	cd, ok := drv.(CompactionHistoryDriver)
 	if !ok || cd == nil {
@@ -363,7 +364,7 @@ func (s *Service) restoreCompactedDeveloperContext(sessionID, threadID string, i
 	}
 }
 
-func (s *Service) noteCompactionItemStarted(sessionID string, ti *TurnItem) {
+func (s *Service) noteCompactionItemStarted(sessionID string, ti *agentproto.TurnItem) {
 	if sessionID == "" || ti == nil || ti.Kind != "compaction" {
 		return
 	}
@@ -405,7 +406,7 @@ func (s *Service) noteCompactionItemStarted(sessionID string, ti *TurnItem) {
 	}
 }
 
-func (s *Service) noteCompactionItemCompleted(sessionID string, ti *TurnItem) {
+func (s *Service) noteCompactionItemCompleted(sessionID string, ti *agentproto.TurnItem) {
 	if sessionID == "" || ti == nil || ti.Kind != "compaction" {
 		return
 	}
@@ -670,7 +671,7 @@ func readRolloutCompactionRecords(rolloutPath string) []rolloutCompactionRecord 
 	return records
 }
 
-func hydrateCompactionItemsFromRollout(rolloutPath string, turns []HydrateTurn) {
+func hydrateCompactionItemsFromRollout(rolloutPath string, turns []agentproto.HydrateTurn) {
 	if strings.TrimSpace(rolloutPath) == "" || len(turns) == 0 {
 		return
 	}

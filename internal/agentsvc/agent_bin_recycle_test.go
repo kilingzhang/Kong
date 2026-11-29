@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,8 +56,8 @@ func TestAgentBinIdleRecycleVsActiveRestartFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: binA,
 	}); err != nil {
 		t.Fatal(err)
@@ -64,8 +65,8 @@ func TestAgentBinIdleRecycleVsActiveRestartFlag(t *testing.T) {
 
 	// Active turn blocks immediate process close and sets RestartRequired=true.
 	svc.TestSetActiveTurn("sess-active", "turn-active")
-	stActive, err := svc.ConfigureManagedProviderBinary(context.Background(), agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	stActive, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: binB,
 	})
 	if err != nil {
@@ -162,7 +163,7 @@ printf '%%s\n' '#!/bin/sh' \
 	defer srv.Close()
 
 	var evMu sync.Mutex
-	var events []agentsvc.ProviderBinaryState
+	var events []agentproto.ProviderBinaryState
 	var curBinMu sync.Mutex
 	curBin := linkCodex
 
@@ -177,7 +178,7 @@ printf '%%s\n' '#!/bin/sh' \
 			curBinMu.Unlock()
 			return &codexMockTransport{}, bin, nil
 		},
-		OnBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
+		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			evMu.Lock()
 			events = append(events, st)
 			evMu.Unlock()
@@ -206,14 +207,14 @@ printf '%%s\n' '#!/bin/sh' \
 	if err != nil {
 		t.Fatalf("CheckManagedProviderBinaryUpdates(0.170.0): %v", err)
 	}
-	if chk1.Source != agentsvc.BinarySourceNpm || !chk1.UpdateAvailable || !chk1.CanUpdate {
+	if chk1.Source != agentproto.BinarySourceNpm || !chk1.UpdateAvailable || !chk1.CanUpdate {
 		t.Fatalf("expected npm update available, got %+v", chk1)
 	}
 	if _, err := svc.StartManagedProviderBinaryUpdate(context.Background()); err != nil {
 		t.Fatalf("StartManagedProviderBinaryUpdate(idle): %v", err)
 	}
-	idleUpgraded := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentsvc.ProviderBinaryState) bool {
-		return st.Phase == agentsvc.BinaryPhaseSucceeded && st.InstalledVersion == "0.170.0"
+	idleUpgraded := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.170.0"
 	})
 	if idleUpgraded.DaemonRunning || idleUpgraded.RestartRequired {
 		t.Fatalf("expected same-path idle upgrade to recycle daemon immediately, got %+v", idleUpgraded)
@@ -237,8 +238,8 @@ printf '%%s\n' '#!/bin/sh' \
 	if _, err := svc.StartManagedProviderBinaryUpdate(context.Background()); err != nil {
 		t.Fatalf("StartManagedProviderBinaryUpdate(active): %v", err)
 	}
-	deferredSt := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentsvc.ProviderBinaryState) bool {
-		return st.Phase == agentsvc.BinaryPhaseSucceeded && st.InstalledVersion == "0.171.0"
+	deferredSt := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.171.0"
 	})
 	if !deferredSt.DaemonRunning || !deferredSt.RestartRequired {
 		t.Fatalf("expected active turn to keep daemon running with RestartRequired=true after same-path upgrade, got %+v", deferredSt)
@@ -246,13 +247,13 @@ printf '%%s\n' '#!/bin/sh' \
 
 	// Ending the active turn without calling resolveAndSyncDaemon must auto-recycle and broadcast!
 	svc.TestClearActiveTurn("sess-busy")
-	settledAfterClear := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentsvc.ProviderBinaryState) bool {
+	settledAfterClear := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
 		return !st.DaemonRunning && !st.RestartRequired
 	})
 	if settledAfterClear.InstalledVersion != "0.171.0" {
 		t.Fatalf("unexpected version after deferred recycle: %+v", settledAfterClear)
 	}
-	var lastBroadcast agentsvc.ProviderBinaryState
+	var lastBroadcast agentproto.ProviderBinaryState
 	evDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(evDeadline) {
 		evMu.Lock()
@@ -279,8 +280,8 @@ printf '%%s\n' '#!/bin/sh' \
 	svc.TestSetActiveTurn("sess-turn", "turn-99")
 
 	// Switching custom path -> RestartRequired=true; switching back without in-place upgrade -> RestartRequired=false.
-	swSt, err := svc.ConfigureManagedProviderBinary(context.Background(), agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	swSt, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: altBin,
 	})
 	if err != nil {
@@ -289,8 +290,8 @@ printf '%%s\n' '#!/bin/sh' \
 	if !swSt.DaemonRunning || !swSt.RestartRequired {
 		t.Fatalf("expected RestartRequired=true after path switch during active turn, got %+v", swSt)
 	}
-	revertSt, err := svc.ConfigureManagedProviderBinary(context.Background(), agentsvc.ProviderBinaryConfig{
-		Mode: agentsvc.BinaryModeAuto,
+	revertSt, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode: agentproto.BinaryModeAuto,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -300,8 +301,8 @@ printf '%%s\n' '#!/bin/sh' \
 	}
 
 	// Switch again to altBin during active turn, then complete turn via runPostTurnWithDeferredRecycle.
-	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: altBin,
 	}); err != nil {
 		t.Fatal(err)
@@ -309,7 +310,7 @@ printf '%%s\n' '#!/bin/sh' \
 	_ = svc.TestCompleteTurnRuntime("sess-turn", "turn-99")
 	_ = svc.TestMaybeRecycleDeferredDaemon()
 
-	settledAfterTurn := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentsvc.ProviderBinaryState) bool {
+	settledAfterTurn := agentsvc.TestWaitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
 		return !st.DaemonRunning && !st.RestartRequired
 	})
 	if settledAfterTurn.InstalledVersion != "0.172.0" {

@@ -492,6 +492,63 @@ var _ = workbench.ComposerStyle{}
 			},
 			want: "UI 原语隔离违规",
 		},
+		{
+			name: "L1-Wire importing L1 agentsvc or creation blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/kongrpc/bad_domain.go": `package kongrpc
+
+import (
+	"kong/internal/agentsvc"
+	"kong/internal/creation"
+)
+
+var _ = agentsvc.ID
+var _ = creation.ID
+`,
+				"internal/agentsvc/a.go": "package agentsvc\n\nconst ID = 1\n",
+				"internal/creation/c.go": "package creation\n\nconst ID = 1\n",
+			},
+			want: "L1-Wire 协议",
+		},
+		{
+			name: "L3-Client importing L1 agentsvc blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"internal/client/agentchat/bad.go": `package agentchat
+
+import "kong/internal/agentsvc"
+
+var _ = agentsvc.ID
+`,
+				"internal/agentsvc/a.go": "package agentsvc\n\nconst ID = 1\n",
+			},
+			want: "L3-Client 分支隔离违规",
+		},
+		{
+			name: "root main importing L1 agentsvc, creation, or archlint blocked",
+			files: map[string]string{
+				"go.mod": "module kong\n\ngo 1.24\n",
+				"main.go": `package main
+
+import (
+	"kong/internal/agentsvc"
+	"kong/internal/archlint"
+	"kong/internal/creation"
+)
+
+func main() {
+	_ = agentsvc.ID
+	_ = archlint.ID
+	_ = creation.ID
+}
+`,
+				"internal/agentsvc/a.go": "package agentsvc\n\nconst ID = 1\n",
+				"internal/archlint/x.go": "package archlint\n\nconst ID = 1\n",
+				"internal/creation/c.go": "package creation\n\nconst ID = 1\n",
+			},
+			want: "L4 UI 入口（main）",
+		},
 	}
 
 	for _, tc := range cases {

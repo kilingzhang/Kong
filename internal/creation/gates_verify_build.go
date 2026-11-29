@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,16 +128,16 @@ func isBuildVerbosePkgLine(line string) bool {
 
 // RunVerifyAndBuild executes Gate 0 (protected boundary), Gate 1 (i18n/generate/vet/test),
 // and Gate 2 (CLT-free libKongCore.dylib + conditional kong) into builds/pending/.
-func RunVerifyAndBuild(ctx context.Context, cfg VerifyBuildConfig) (*GateReceipt, string, error) {
+func RunVerifyAndBuild(ctx context.Context, cfg VerifyBuildConfig) (*kongproto.GateReceipt, string, error) {
 	r := &verifyBuildRunner{cfg: cfg}
-	repo := RepoDir(cfg.StateDir)
+	repo := workshopslot.RepoDir(cfg.StateDir)
 	if _, err := os.Stat(filepath.Join(repo, "go.mod")); err != nil {
 		return nil, "", fmt.Errorf("creation repo not bootstrapped: %w", err)
 	}
 	r.repo = repo
 	r.buildID = strings.TrimSpace(cfg.BuildID)
 	if r.buildID == "" {
-		r.buildID = fmt.Sprintf("sd-%s-%s", time.Now().UTC().Format("20060102-150405"), randomHex8())
+		r.buildID = fmt.Sprintf("sd-%s-%s", time.Now().UTC().Format("20060102-150405"), workshopslot.RandomHex8())
 	}
 	defer func() {
 		persistBuildLog(cfg.StateDir, r.buildID, r.logSnapshot())
@@ -145,7 +147,7 @@ func RunVerifyAndBuild(ctx context.Context, cfg VerifyBuildConfig) (*GateReceipt
 	if err != nil {
 		return nil, r.logSnapshot(), err
 	}
-	steps := []GateStepStatus{step0}
+	steps := []kongproto.GateStepStatus{step0}
 
 	tc := ResolveToolchain(cfg.StateDir)
 	if !tc.Ready && os.Getenv("KONG_CREATION_ALLOW_HOST_GO") == "1" {
@@ -169,7 +171,7 @@ func RunVerifyAndBuild(ctx context.Context, cfg VerifyBuildConfig) (*GateReceipt
 	}
 	steps = append(steps, step2)
 
-	receipt := &GateReceipt{
+	receipt := &kongproto.GateReceipt{
 		V:             1,
 		BuildID:       r.buildID,
 		BaseVersion:   art.baseVer,
@@ -184,11 +186,11 @@ func RunVerifyAndBuild(ctx context.Context, cfg VerifyBuildConfig) (*GateReceipt
 		Steps:         steps,
 		BuiltAt:       time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := WriteJSONAtomic(filepath.Join(art.pendingDir, "receipt.json"), receipt); err != nil {
+	if err := workshopslot.WriteJSONAtomic(filepath.Join(art.pendingDir, "receipt.json"), receipt); err != nil {
 		return nil, r.logSnapshot(), err
 	}
 	if baseDeltas, dErr := DiffWorktreeAgainstBaseline(cfg.StateDir); dErr == nil {
-		_ = WriteJSONAtomic(SlotSourceDeltasPath(cfg.StateDir, SlotPending), baseDeltas)
+		_ = workshopslot.WriteJSONAtomic(workshopslot.SlotSourceDeltasPath(cfg.StateDir, kongproto.SlotPending), baseDeltas)
 	}
 	r.emitProgress(art.finalStage, 1.0, r.buildID, fmt.Sprintf("== Verification & build complete (%s) ==", r.buildID))
 	return receipt, r.logSnapshot(), nil
@@ -212,11 +214,11 @@ func persistBuildLog(stateDir, buildID, logText string) {
 		text = "...\n" + text[len(text)-maxPersistedBuildLogBytes:]
 	}
 	dir := filepath.Join(stateDir, "diagnostics", "builds")
-	if err := EnsurePrivateDir(dir); err != nil {
+	if err := workshopslot.EnsurePrivateDir(dir); err != nil {
 		return
 	}
-	path := filepath.Join(dir, sanitizeComponent(buildID)+".log")
-	_ = WriteBytesAtomic(path, []byte(text+"\n"), 0600)
+	path := filepath.Join(dir, workshopslot.SanitizeComponent(buildID)+".log")
+	_ = workshopslot.WriteBytesAtomic(path, []byte(text+"\n"), 0600)
 	pruneBuildLogs(dir, time.Now())
 }
 

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -122,8 +123,8 @@ func (m *scheduledTaskManager) recordWebhookDeliveryLocked(in webhookDeliveryRec
 	bodyStr, truncated := truncateWebhookUTF8Bytes(req.BodyText, webhookDeliveryBodyLogLimit)
 	promptLogged, _ := truncateWebhookUTF8Bytes(renderedPrompt, webhookDeliveryPromptLogLimit)
 	redactedHeaders := RedactWebhookHeaders(req.Headers)
-	entry := ScheduledTaskWebhookDelivery{
-		ScheduledTaskWebhookDeliverySummary: ScheduledTaskWebhookDeliverySummary{
+	entry := agentproto.ScheduledTaskWebhookDelivery{
+		ScheduledTaskWebhookDeliverySummary: agentproto.ScheduledTaskWebhookDeliverySummary{
 			ID:                deliveryID,
 			TaskID:            taskID,
 			ReceivedAt:        receivedAtISO,
@@ -151,12 +152,12 @@ func (m *scheduledTaskManager) recordWebhookDeliveryLocked(in webhookDeliveryRec
 		}
 	}
 	if !replaced {
-		list = append([]ScheduledTaskWebhookDelivery{entry}, list...)
+		list = append([]agentproto.ScheduledTaskWebhookDelivery{entry}, list...)
 	}
 
 	// Prune each retention bucket independently so floods never erase real run history.
 	mainCount, filtCount, dedupeCount := 0, 0, 0
-	pruned := make([]ScheduledTaskWebhookDelivery, 0, len(list))
+	pruned := make([]agentproto.ScheduledTaskWebhookDelivery, 0, len(list))
 	for _, d := range list {
 		b := webhookDeliveryBucket(d.Outcome, d.Error)
 		switch b {
@@ -191,7 +192,7 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 
 	m.mu.Lock()
 	rec, ok := m.tasks[req.HookID]
-	if !ok || rec.Task.Schedule.Type != ScheduleTypeWebhook || rec.WebhookToken == "" || !ConstantTimeTokenEquals(req.Token, rec.WebhookToken) {
+	if !ok || rec.Task.Schedule.Type != agentproto.ScheduleTypeWebhook || rec.WebhookToken == "" || !ConstantTimeTokenEquals(req.Token, rec.WebhookToken) {
 		m.mu.Unlock()
 		return WebhookTriggerResult{Tag: "not_found"}, nil
 	}
@@ -200,11 +201,11 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 
 	receivedAt := now
 	if req.ReceivedAt != "" {
-		if parsed, ok := ParseScheduledISO(req.ReceivedAt); ok && parsed.Before(now) {
+		if parsed, ok := agentproto.ParseScheduledISO(req.ReceivedAt); ok && parsed.Before(now) {
 			receivedAt = parsed
 		}
 	}
-	receivedAtISO := FormatScheduledISO(receivedAt)
+	receivedAtISO := agentproto.FormatScheduledISO(receivedAt)
 	deliveryID := "delivery:" + generateRandomHex(12)
 
 	// Guard against rejected-request floods before HMAC verification.
@@ -212,17 +213,17 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 	if rejSlot != "allowed" {
 		if rejSlot == "first_rejected" {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
-				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: WebhookOutcomeRateLimited,
+				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: agentproto.WebhookOutcomeRateLimited,
 			})
 			_ = s.saveScheduledTasksLocked()
 		}
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "rate_limited", Outcome: WebhookOutcomeRateLimited}, nil
+		return WebhookTriggerResult{Tag: "rate_limited", Outcome: agentproto.WebhookOutcomeRateLimited}, nil
 	}
 
 	if !task.Enabled {
 		m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
-			taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: WebhookOutcomeDisabled,
+			taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: agentproto.WebhookOutcomeDisabled,
 		})
 		_ = s.saveScheduledTasksLocked()
 		m.mu.Unlock()
@@ -233,7 +234,7 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 	if task.Schedule.Signature != nil {
 		if !VerifyWebhookSignature(*task.Schedule.Signature, secret, req.Headers, req.Body) {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
-				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: WebhookOutcomeRejectedSignature,
+				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req, outcome: agentproto.WebhookOutcomeRejectedSignature,
 			})
 			_ = s.saveScheduledTasksLocked()
 			m.mu.Unlock()
@@ -247,7 +248,7 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 		if now.Sub(receivedAt) > maxAge {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeExpired, sigVerified: sigVerified,
+				outcome: agentproto.WebhookOutcomeExpired, sigVerified: sigVerified,
 			})
 			_ = s.saveScheduledTasksLocked()
 			m.mu.Unlock()
@@ -263,17 +264,17 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 		if m.takeLogSlotLocked(m.webhookFilterLogs, task.ID, nowMs, webhookFilteredLogPerMinute) {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeFiltered, sigVerified: sigVerified, errMsg: DescribeFailedWebhookFilter(*failed),
+				outcome: agentproto.WebhookOutcomeFiltered, sigVerified: sigVerified, errMsg: DescribeFailedWebhookFilter(*failed),
 			})
 			_ = s.saveScheduledTasksLocked()
 		}
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: WebhookOutcomeFiltered}, nil
+		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: agentproto.WebhookOutcomeFiltered}, nil
 	}
 
 	// Check ReplayKey & CoalesceKey.
 	var replayKey, coalesceKey string
-	coalesceWinSec := DefaultWebhookCoalesceWindowSeconds
+	coalesceWinSec := agentproto.DefaultWebhookCoalesceWindowSeconds
 	if task.Schedule.Dedupe != nil {
 		replayKey = webhookDedupeKeyHash(task.Schedule.Dedupe.ReplayKey, req.WebhookRequest)
 		coalesceKey = webhookDedupeKeyHash(task.Schedule.Dedupe.CoalesceKey, req.WebhookRequest)
@@ -286,12 +287,12 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 		if m.takeLogSlotLocked(m.webhookDedupeLogs, task.ID, nowMs, webhookDedupeLogPerMinute) {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeDuplicate, sigVerified: sigVerified,
+				outcome: agentproto.WebhookOutcomeDuplicate, sigVerified: sigVerified,
 			})
 			_ = s.saveScheduledTasksLocked()
 		}
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: WebhookOutcomeDuplicate}, nil
+		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: agentproto.WebhookOutcomeDuplicate}, nil
 	}
 
 	queueKey := task.ID + "\x00" + task.CreatedAt
@@ -314,7 +315,7 @@ func (s *Service) TriggerScheduledTaskWebhook(ctx context.Context, req WebhookTr
 }
 
 type webhookDispatchArgs struct {
-	task           ScheduledTask
+	task           agentproto.ScheduledTask
 	req            WebhookTriggerRequest
 	deliveryID     string
 	receivedAtISO  string
@@ -359,12 +360,12 @@ func (s *Service) coalesceWebhookDeliveryLocked(d webhookDispatchArgs) WebhookTr
 		if m.takeLogSlotLocked(m.webhookDedupeLogs, task.ID, nowMs, webhookDedupeLogPerMinute) {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeCoalesced, sigVerified: sigVerified,
+				outcome: agentproto.WebhookOutcomeCoalesced, sigVerified: sigVerified,
 			})
 		}
 		_ = s.saveScheduledTasksLocked()
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: WebhookOutcomeCoalesced}
+		return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: agentproto.WebhookOutcomeCoalesced}
 	}
 
 	if pendingCount >= webhookMaxQueuedPerTask {
@@ -376,12 +377,12 @@ func (s *Service) coalesceWebhookDeliveryLocked(d webhookDispatchArgs) WebhookTr
 		if rateSlot == "first_rejected" {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeRateLimited, sigVerified: sigVerified,
+				outcome: agentproto.WebhookOutcomeRateLimited, sigVerified: sigVerified,
 			})
 			_ = s.saveScheduledTasksLocked()
 		}
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "rate_limited", Outcome: WebhookOutcomeRateLimited}
+		return WebhookTriggerResult{Tag: "rate_limited", Outcome: agentproto.WebhookOutcomeRateLimited}
 	}
 
 	m.claimReplayKeyLocked(task.ID, replayKey, deliveryID, nowMs)
@@ -397,12 +398,12 @@ func (s *Service) coalesceWebhookDeliveryLocked(d webhookDispatchArgs) WebhookTr
 	}
 	m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 		taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-		outcome: WebhookOutcomeAccepted, sigVerified: sigVerified,
+		outcome: agentproto.WebhookOutcomeAccepted, sigVerified: sigVerified,
 	})
 	_ = s.saveScheduledTasksLocked()
 	m.mu.Unlock()
 	s.rescheduleScheduledTasks()
-	return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: WebhookOutcomeAccepted}
+	return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: agentproto.WebhookOutcomeAccepted}
 }
 
 func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookTriggerResult {
@@ -419,12 +420,12 @@ func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookT
 		if rateSlot == "first_rejected" {
 			m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 				taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-				outcome: WebhookOutcomeRateLimited, sigVerified: sigVerified,
+				outcome: agentproto.WebhookOutcomeRateLimited, sigVerified: sigVerified,
 			})
 			_ = s.saveScheduledTasksLocked()
 		}
 		m.mu.Unlock()
-		return WebhookTriggerResult{Tag: "rate_limited", Outcome: WebhookOutcomeRateLimited}
+		return WebhookTriggerResult{Tag: "rate_limited", Outcome: agentproto.WebhookOutcomeRateLimited}
 	}
 
 	frameID := generateRandomHex(6)
@@ -432,7 +433,7 @@ func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookT
 	if len(strings.TrimSpace(rendered.Prompt)) > webhookMaxPromptChars {
 		m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 			taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-			outcome: WebhookOutcomeDispatchFailed, sigVerified: sigVerified,
+			outcome: agentproto.WebhookOutcomeDispatchFailed, sigVerified: sigVerified,
 			missing: rendered.Missing, renderedPrompt: rendered.Prompt, errMsg: webhookPromptTooLongErr,
 		})
 		_ = s.saveScheduledTasksLocked()
@@ -443,7 +444,7 @@ func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookT
 	m.claimReplayKeyLocked(task.ID, replayKey, deliveryID, nowMs)
 	m.recordWebhookDeliveryLocked(webhookDeliveryRecordInput{
 		taskID: task.ID, deliveryID: deliveryID, receivedAtISO: receivedAtISO, req: req,
-		outcome: WebhookOutcomeAccepted, sigVerified: sigVerified,
+		outcome: agentproto.WebhookOutcomeAccepted, sigVerified: sigVerified,
 		missing: rendered.Missing, renderedPrompt: rendered.Prompt,
 	})
 	m.webhookQueued[queueKey]++
@@ -465,7 +466,7 @@ func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookT
 		runCtx, cancel := context.WithTimeout(s.serviceRunCtx(), scheduledTaskDispatchTimeout)
 		defer cancel()
 		updated, _, err := s.executeScheduledTask(runCtx, task, "webhook", rendered.Prompt)
-		if err != nil || updated.LastRunStatus == ScheduledRunStatusFailed {
+		if err != nil || updated.LastRunStatus == agentproto.ScheduledRunStatusFailed {
 			msg := "The run failed to start."
 			if err != nil {
 				msg = err.Error()
@@ -476,18 +477,18 @@ func (s *Service) dispatchImmediateWebhookLocked(d webhookDispatchArgs) WebhookT
 		}
 	}()
 
-	return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: WebhookOutcomeAccepted}
+	return WebhookTriggerResult{Tag: "accepted", DeliveryID: deliveryID, Outcome: agentproto.WebhookOutcomeAccepted}
 }
 
 func (s *Service) dispatchPendingWebhookEntry(ctx context.Context, pending persistedWebhookPending) {
 	m := s.schedTasks
 	m.mu.Lock()
 	rec, exists := m.tasks[pending.TaskID]
-	var task ScheduledTask
+	var task agentproto.ScheduledTask
 	if exists {
 		task = s.decorateTaskLocked(rec)
 		// Preserve snapshot identity while picking up the latest saved prompt if same task.
-		if task.CreatedAt != pending.TaskSnap.CreatedAt || task.Schedule.Type != ScheduleTypeWebhook || !task.Enabled {
+		if task.CreatedAt != pending.TaskSnap.CreatedAt || task.Schedule.Type != agentproto.ScheduleTypeWebhook || !task.Enabled {
 			delete(m.pending, pending.DeliveryID)
 			m.releaseReplayKeyLocked(pending.DeliveryID)
 			_ = s.saveScheduledTasksLocked()
@@ -538,7 +539,7 @@ func (s *Service) dispatchPendingWebhookEntry(ctx context.Context, pending persi
 	_ = s.saveScheduledTasksLocked()
 	m.mu.Unlock()
 
-	if err != nil || updated.LastRunStatus == ScheduledRunStatusFailed {
+	if err != nil || updated.LastRunStatus == agentproto.ScheduledRunStatusFailed {
 		msg := "The run failed to start."
 		if err != nil {
 			msg = err.Error()
@@ -555,7 +556,7 @@ func (s *Service) markWebhookDeliveryFailed(taskID, deliveryID, msg string) {
 	m.releaseReplayKeyLocked(deliveryID)
 	for i := range m.deliveries[taskID] {
 		if m.deliveries[taskID][i].ID == deliveryID {
-			m.deliveries[taskID][i].Outcome = WebhookOutcomeDispatchFailed
+			m.deliveries[taskID][i].Outcome = agentproto.WebhookOutcomeDispatchFailed
 			m.deliveries[taskID][i].Error = msg
 			break
 		}

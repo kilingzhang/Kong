@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"slices"
 	"strings"
@@ -25,20 +26,20 @@ func sideChatFooter(parentSessionID string) string {
 }
 
 // CreateSideChat opens a hidden side chat beside opts.ParentSessionID.
-func (s *Service) CreateSideChat(opts CreateSideChatOptions) (Session, IndexSnapshot, error) {
+func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	parentID := strings.TrimSpace(opts.ParentSessionID)
-	reject := func(stage string, parent Session, err error) (Session, IndexSnapshot, error) {
-		s.diagOperationFailure("sidechat.create_failed", stage, Session{
-			Lineage: SessionLineage{ParentSessionID: parent.ID},
+	reject := func(stage string, parent agentproto.Session, err error) (agentproto.Session, agentproto.IndexSnapshot, error) {
+		s.diagOperationFailure("sidechat.create_failed", stage, agentproto.Session{
+			Lineage: agentproto.SessionLineage{ParentSessionID: parent.ID},
 		}, err)
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if parentID == "" {
-		return reject("missing_parent_id", Session{}, errors.New("parent_session_id is required"))
+		return reject("missing_parent_id", agentproto.Session{}, errors.New("parent_session_id is required"))
 	}
 	parent, proj, ok := s.store.FindSession(parentID)
 	if !ok {
-		return reject("find_parent", Session{}, ErrSessionNotFound)
+		return reject("find_parent", agentproto.Session{}, ErrSessionNotFound)
 	}
 	if parent.IsHiddenChild() {
 		return reject("nested_sidechat", parent, errors.New("a side chat or subagent cannot start another side chat"))
@@ -81,79 +82,79 @@ func (s *Service) DescendantSessionIDs(parentID string) []string {
 }
 
 // PromoteSideChat turns a fleeting side chat into a kept branch in place.
-func (s *Service) PromoteSideChat(sessionID string) (Session, IndexSnapshot, error) {
+func (s *Service) PromoteSideChat(sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	if !sess.IsSideChat() {
-		return Session{}, IndexSnapshot{}, errors.New("session is not a side chat")
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session is not a side chat")
 	}
-	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.Lineage.Kind = LineageKindSideChatRetained
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		st.Lineage.Kind = agentproto.LineageKindSideChatRetained
 	})
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return updated, s.withPendingCounts(snap), nil
 }
 
 // CloseSideChat deletes an unused, unretained side chat. Other side chats stay available under their parent.
-func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (IndexSnapshot, bool, error) {
+func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, bool, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return IndexSnapshot{}, false, ErrSessionNotFound
+		return agentproto.IndexSnapshot{}, false, ErrSessionNotFound
 	}
 	var ownTurnCount int
 	if sess.SideChat != nil {
 		ownTurnCount = len(sess.SideChat.OwnTurnIDs)
 	}
 	if !sess.IsSideChat() || sess.IsRetainedSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
-		return IndexSnapshot{}, false, nil
+		return agentproto.IndexSnapshot{}, false, nil
 	}
 	snap, err := s.DeleteSession(ctx, sessionID)
 	if err != nil {
-		return IndexSnapshot{}, false, err
+		return agentproto.IndexSnapshot{}, false, err
 	}
 	return snap, true, nil
 }
 
 // MergeBackSideChat queues the side chat's visible delta for the parent's next turn.
-func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Session, IndexSnapshot, error) {
+func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	side, _, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	if !side.IsSideChat() || strings.TrimSpace(side.Lineage.ParentSessionID) == "" {
-		return Session{}, IndexSnapshot{}, errors.New("session is not a side chat")
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session is not a side chat")
 	}
 	parent, _, ok := s.store.FindSession(side.Lineage.ParentSessionID)
 	if !ok {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	if err := mergeBackTargetError(parent, side.ID); err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if side.Status == "running" || s.hasBackgroundWorkForSession(side.ID, time.Now()) || side.ActiveNativeThreadID() == "" || s.hasQueuedTurns(side.ID) {
-		return Session{}, IndexSnapshot{}, errSideChatNeedsCompletedTurn
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	hyd, err := s.HydrateSession(ctx, side.ID)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	turns := hyd.Turns
 	lastCompleted := latestSideChatCompletedTurn(turns)
 	if lastCompleted < 0 || hyd.ActiveTurnID != "" || hyd.Session.HasActiveWork() || len(hyd.QueuedTurns) > 0 {
-		return Session{}, IndexSnapshot{}, errSideChatNeedsCompletedTurn
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	digest := buildMergeBackDigest(turns[:lastCompleted+1])
 	if strings.TrimSpace(digest) == "" {
-		return Session{}, IndexSnapshot{}, errors.New("the side chat has no visible messages to bring back")
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("the side chat has no visible messages to bring back")
 	}
 	now := time.Now().UnixMilli()
 	var blocked error
-	updated, snap, _, err := s.store.UpdateSessionAny(parent.ID, true, func(st *Session) bool {
+	updated, snap, _, err := s.store.UpdateSessionAny(parent.ID, true, func(st *agentproto.Session) bool {
 		blocked = mergeBackTargetError(*st, side.ID)
 		if blocked != nil {
 			return false
@@ -166,12 +167,12 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 		return true
 	})
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if blocked != nil {
-		return Session{}, IndexSnapshot{}, blocked
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, blocked
 	}
-	_, sideSnap, err := s.store.UpdateSession(side.ID, func(st *Session) {
+	_, sideSnap, err := s.store.UpdateSession(side.ID, func(st *agentproto.Session) {
 		st.EnsureSideChatState().MergedBackAt = &now
 	})
 	if err == nil {
@@ -183,7 +184,7 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 
 var errSideChatNeedsCompletedTurn = errors.New("Available after a finished reply.")
 
-func mergeBackTargetError(parent Session, sourceID string) error {
+func mergeBackTargetError(parent agentproto.Session, sourceID string) error {
 	if parent.ArchivedAt != nil {
 		return ErrSessionNotFound
 	}
@@ -193,7 +194,7 @@ func mergeBackTargetError(parent Session, sourceID string) error {
 	return nil
 }
 
-func latestSideChatCompletedTurn(turns []HydrateTurn) int {
+func latestSideChatCompletedTurn(turns []agentproto.HydrateTurn) int {
 	for index := len(turns) - 1; index >= 0; index-- {
 		if turns[index].Status == "completed" {
 			return index
@@ -202,8 +203,8 @@ func latestSideChatCompletedTurn(turns []HydrateTurn) int {
 	return -1
 }
 
-func (s *Service) buildSideChatContext(ctx context.Context, sess Session) (framing, full string) {
-	framing = sideChatFraming
+func (s *Service) buildSideChatContext(ctx context.Context, sess agentproto.Session) (framing, full string) {
+	framing = agentproto.SideChatFraming
 	parentID := strings.TrimSpace(sess.Lineage.ParentSessionID)
 	if parentID == "" {
 		return framing, framing
@@ -223,7 +224,7 @@ func (s *Service) buildSideChatContext(ctx context.Context, sess Session) (frami
 
 func makeSideChatContext(framing, digest, parentSessionID string) string {
 	if strings.TrimSpace(framing) == "" {
-		framing = sideChatFraming
+		framing = agentproto.SideChatFraming
 	}
 	header := sideChatDigestHeader()
 	truncated := "- Earlier items truncated."
@@ -264,11 +265,11 @@ func splitSideChatDigest(digest string) []string {
 	return strings.Split(digest, "\n")
 }
 
-func buildSideChatDigest(turns []HydrateTurn) string {
+func buildSideChatDigest(turns []agentproto.HydrateTurn) string {
 	return strings.Join(sideChatDigestLines(turns), "\n")
 }
 
-func sideChatDigestLines(turns []HydrateTurn) []string {
+func sideChatDigestLines(turns []agentproto.HydrateTurn) []string {
 	var lines []string
 	for _, turn := range turns {
 		for _, item := range turn.Items {
@@ -280,7 +281,7 @@ func sideChatDigestLines(turns []HydrateTurn) []string {
 	return lines
 }
 
-func buildMergeBackDigest(turns []HydrateTurn) string {
+func buildMergeBackDigest(turns []agentproto.HydrateTurn) string {
 	lines := sideChatDigestLines(turns)
 	kept := []string{}
 	omitted := false
@@ -300,10 +301,10 @@ func buildMergeBackDigest(turns []HydrateTurn) string {
 	return strings.Join(kept, "\n")
 }
 
-func summarizeSideChatItem(item TurnItem) string {
+func summarizeSideChatItem(item agentproto.TurnItem) string {
 	switch item.Kind {
 	case "user":
-		if compacted := compactSideChatText(StripHandoffContext(item.Text)); compacted != "" {
+		if compacted := compactSideChatText(agentproto.StripHandoffContext(item.Text)); compacted != "" {
 			return "- User: " + compacted
 		}
 	case "assistant":
@@ -338,14 +339,14 @@ func compactSideChatText(text string) string {
 	return string(runes[:237]) + "..."
 }
 
-func stripConversationContextFromTurns(turns []HydrateTurn, sess Session) {
+func stripConversationContextFromTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) {
 	for turnIndex := range turns {
 		kept := turns[turnIndex].Items[:0]
 		for itemIndex := range turns[turnIndex].Items {
 			item := turns[turnIndex].Items[itemIndex]
 			if item.Kind == "user" {
 				raw := strings.TrimSpace(item.Text)
-				item.Text = StripConversationContext(item.Text, sess)
+				item.Text = agentproto.StripConversationContext(item.Text, sess)
 				if strings.HasPrefix(raw, schedulerContextOpenTag) &&
 					strings.TrimSpace(item.Text) == "" &&
 					len(item.Media) == 0 &&
@@ -361,13 +362,13 @@ func stripConversationContextFromTurns(turns []HydrateTurn, sess Session) {
 	}
 }
 
-func filterSideChatTurns(turns []HydrateTurn, sess Session) []HydrateTurn {
-	return slices.DeleteFunc(turns, func(turn HydrateTurn) bool {
+func filterSideChatTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) []agentproto.HydrateTurn {
+	return slices.DeleteFunc(turns, func(turn agentproto.HydrateTurn) bool {
 		return !sideChatOwnsTurn(sess, turn.TurnID)
 	})
 }
 
-func sideChatOwnsTurn(sess Session, turnID string) bool {
+func sideChatOwnsTurn(sess agentproto.Session, turnID string) bool {
 	var ownTurnIDs []string
 	if sess.SideChat != nil {
 		ownTurnIDs = sess.SideChat.OwnTurnIDs

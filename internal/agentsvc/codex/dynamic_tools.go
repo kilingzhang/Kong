@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -67,7 +68,7 @@ func (d *Driver) handleDynamicToolCall(ctx context.Context, params protocol.Dyna
 	if dec, aErr := d.svc.EvaluateSchedulerApproval(ctx, sess, agentsvc.ApprovalRequest{
 		TurnID:        turnID,
 		ItemID:        params.CallID,
-		Kind:          agentsvc.PendingRequestDynamicToolCall,
+		Kind:          agentproto.PendingRequestDynamicToolCall,
 		ToolName:      toolName,
 		ToolNamespace: derefStr(params.Namespace),
 		Arguments:     rawArgs,
@@ -84,8 +85,8 @@ func (d *Driver) handleDynamicToolCall(ctx context.Context, params protocol.Dyna
 		}, nil
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:          agentsvc.PendingRequestDynamicToolCall,
+	req := agentproto.PendingRequest{
+		Kind:          agentproto.PendingRequestDynamicToolCall,
 		SessionID:     sess.ID,
 		ThreadID:      params.ThreadID,
 		TurnID:        turnID,
@@ -96,7 +97,7 @@ func (d *Driver) handleDynamicToolCall(ctx context.Context, params protocol.Dyna
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
-	rawResp, err := d.svc.WaitPendingRequest(ctx, req, declinedResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	rawResp, err := d.svc.WaitPendingRequest(ctx, req, declinedResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
 		case "accept":
 			outText := ""

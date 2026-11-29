@@ -5,13 +5,13 @@ package kongd
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -94,7 +94,7 @@ func (tp *translatePlugin) enabledFor(sessionID, engine string) bool {
 			}
 		}
 	}
-	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(mp.AgentOverrides) > 0 {
+	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(mp.AgentOverrides) > 0 {
 		if v, ok := mp.AgentOverrides[eng]; ok {
 			return v
 		}
@@ -194,7 +194,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		}
 	}
 
-	ov := agentsvc.TurnItemOverlay{
+	ov := agentproto.TurnItemOverlay{
 		PluginID:     kongrpc.TranslationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -443,7 +443,7 @@ func (tp *translatePlugin) invokeBorrow(ctx context.Context, in kongrpc.MeshTran
 // ObserveSessionEvent inspects completed assistant/commentary items directly on
 // the server so background turns produce persisted bilingual overlays even when
 // zero clients are connected.
-func (tp *translatePlugin) ObserveSessionEvent(ev agentsvc.SessionEvent) {
+func (tp *translatePlugin) ObserveSessionEvent(ev agentproto.SessionEvent) {
 	if tp == nil || tp.server == nil || ev.Item == nil {
 		return
 	}
@@ -479,7 +479,7 @@ func (tp *translatePlugin) TranslateAssistantItemAsync(sessionID, itemID, text s
 	_, _ = tp.translateAssistantItem(sessionID, itemID, text, force)
 }
 
-func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string, force bool) (*agentsvc.TurnItemOverlay, bool) {
+func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string, force bool) (*agentproto.TurnItemOverlay, bool) {
 	sid := strings.TrimSpace(sessionID)
 	iid := strings.TrimSpace(itemID)
 	srcText := strings.TrimSpace(text)
@@ -489,7 +489,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 	mp := tp.server.MeshProfileSnapshot().Translation
 	if !force {
 		if cached, ok := tp.lookupAnalyzeChinese(srcText, mp.LearningEnabled); ok {
-			ov := agentsvc.TurnItemOverlay{
+			ov := agentproto.TurnItemOverlay{
 				PluginID:    kongrpc.TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
@@ -545,7 +545,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		nc := tp.server.RedactedNodeConfig().Translation
 
 		// Emit transient translating indicator to attached clients.
-		tp.emitFlightOverlay(flight, sid, iid, agentsvc.TurnItemOverlay{
+		tp.emitFlightOverlay(flight, sid, iid, agentproto.TurnItemOverlay{
 			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
@@ -554,7 +554,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			UpdatedAtMs: time.Now().UnixMilli(),
 		})
 
-		var ov agentsvc.TurnItemOverlay
+		var ov agentproto.TurnItemOverlay
 		var contentHash string
 		var resolvedModel string
 		var done bool
@@ -580,7 +580,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 				Force:    force,
 			})
 			if bErr == nil && strings.TrimSpace(peerRes.Translated) != "" {
-				ov = agentsvc.TurnItemOverlay{
+				ov = agentproto.TurnItemOverlay{
 					PluginID:    kongrpc.TranslationPluginID,
 					Kind:        "assistant_translation",
 					Status:      "ready",
@@ -609,7 +609,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			if lastErr != nil && strings.TrimSpace(lastErr.Error()) != "" {
 				errMsg = strings.TrimSpace(lastErr.Error())
 			}
-			tp.finishFlight(flight, sid, iid, "", agentsvc.TurnItemOverlay{
+			tp.finishFlight(flight, sid, iid, "", agentproto.TurnItemOverlay{
 				PluginID:    kongrpc.TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "error",
@@ -628,7 +628,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 // is still live. The cancel flag check and the emit share tp.mu with
 // CancelAssistantItem so a stopped translation can never publish a frame after
 // the "canceled" event.
-func (tp *translatePlugin) emitFlightOverlay(flight *translationFlight, sessionID, itemID string, ov agentsvc.TurnItemOverlay) bool {
+func (tp *translatePlugin) emitFlightOverlay(flight *translationFlight, sessionID, itemID string, ov agentproto.TurnItemOverlay) bool {
 	if tp == nil || flight == nil {
 		return false
 	}
@@ -643,7 +643,7 @@ func (tp *translatePlugin) emitFlightOverlay(flight *translationFlight, sessionI
 
 // finishFlight persists and broadcasts a terminal overlay only when the flight
 // was not canceled, so a stopped translation never resurfaces from storage.
-func (tp *translatePlugin) finishFlight(flight *translationFlight, sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) bool {
+func (tp *translatePlugin) finishFlight(flight *translationFlight, sessionID, itemID, contentHash string, ov agentproto.TurnItemOverlay) bool {
 	if tp == nil || flight == nil {
 		return false
 	}
@@ -676,7 +676,7 @@ func (tp *translatePlugin) CancelAssistantItem(sessionID, itemID string) bool {
 		return false
 	}
 	flight.canceled = true
-	tp.broadcastOverlayOnly(sid, iid, agentsvc.TurnItemOverlay{
+	tp.broadcastOverlayOnly(sid, iid, agentproto.TurnItemOverlay{
 		PluginID:    kongrpc.TranslationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "canceled",
@@ -704,12 +704,12 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	mp kongproto.MeshTranslationPrefs,
 	force bool,
 	flight *translationFlight,
-) (agentsvc.TurnItemOverlay, string, string, error) {
+) (agentproto.TurnItemOverlay, string, string, error) {
 	nc := tp.server.RedactedNodeConfig().Translation
 	cl, base, _ := tp.localClient("", "", "")
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
-		return agentsvc.TurnItemOverlay{}, "", "", err
+		return agentproto.TurnItemOverlay{}, "", "", err
 	}
 	tp.cacheResolvedModel(base, nc.Model, resolvedModel)
 	provKey := translate.ProviderKey(base, resolvedModel, mp.LearningEnabled)
@@ -730,7 +730,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 			return
 		}
 		lastFlush = now
-		tp.emitFlightOverlay(flight, sessionID, itemID, agentsvc.TurnItemOverlay{
+		tp.emitFlightOverlay(flight, sessionID, itemID, agentproto.TurnItemOverlay{
 			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
@@ -743,18 +743,18 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		})
 	})
 	if err != nil {
-		return agentsvc.TurnItemOverlay{}, "", "", err
+		return agentproto.TurnItemOverlay{}, "", "", err
 	}
 
-	phrases := make([]agentsvc.TranslationPhrase, 0, len(res.Phrases))
+	phrases := make([]agentproto.TranslationPhrase, 0, len(res.Phrases))
 	for _, p := range res.Phrases {
-		phrases = append(phrases, agentsvc.TranslationPhrase{
+		phrases = append(phrases, agentproto.TranslationPhrase{
 			Expression: p.Expression,
 			Meaning:    p.Meaning,
 			Example:    p.Example,
 		})
 	}
-	return agentsvc.TurnItemOverlay{
+	return agentproto.TurnItemOverlay{
 		PluginID:    kongrpc.TranslationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "ready",
@@ -768,22 +768,22 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	}, contentHash, resolvedModel, nil
 }
 
-func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov agentsvc.TurnItemOverlay) {
+func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov agentproto.TurnItemOverlay) {
 	if tp == nil || tp.server == nil {
 		return
 	}
 	// Deliver overlay updates strictly to clients subscribed to this session
 	// (including remote UI clients via peerHub session forwarding) instead of
 	// double-broadcasting full translation payloads to every node in the mesh.
-	tp.server.emitAgentSessionEvent(agentsvc.SessionEvent{
+	tp.server.emitAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessionID,
 		ItemID:    itemID,
-		Type:      agentsvc.SessionEventExtensionOverlay,
+		Type:      agentproto.SessionEventExtensionOverlay,
 		Overlay:   ov.Clone(),
 	})
 }
 
-func (tp *translatePlugin) persistAndBroadcastOverlay(sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) {
+func (tp *translatePlugin) persistAndBroadcastOverlay(sessionID, itemID, contentHash string, ov agentproto.TurnItemOverlay) {
 	if tp == nil || tp.server == nil {
 		return
 	}

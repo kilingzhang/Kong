@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/redact"
+	"kong/internal/workshopslot"
 )
 
 // redactValue walks JSON-shaped values and redacts strings. Structs are
@@ -65,14 +66,14 @@ func runStatus(ctx context.Context, args []string) error {
 	serverStatus, probeErr := daemonctl.ProbeStatus(probeCtx, cfg.SocketPath)
 	cancel()
 
-	active, _ := creation.ReadActiveSlotState(cfg.StateDir)
+	active, _ := workshopslot.ReadActiveSlotState(cfg.StateDir)
 	tc := creation.ResolveToolchain(cfg.StateDir)
-	features, _ := creation.ListFeatures(cfg.StateDir)
-	versions, versionIdx, _ := creation.ListSavedVersions(cfg.StateDir, "", "")
-	baseline, _ := creation.LoadActiveBaseline(cfg.StateDir)
+	features, _ := workshopslot.ListFeatures(cfg.StateDir)
+	versions, versionIdx, _ := workshopslot.ListSavedVersions(cfg.StateDir, "", "")
+	baseline, _ := workshopslot.LoadActiveBaseline(cfg.StateDir)
 
 	root := creationRoot(cfg.StateDir)
-	repoDir := creation.RepoDir(cfg.StateDir)
+	repoDir := workshopslot.RepoDir(cfg.StateDir)
 	_, repoErr := os.Stat(filepath.Join(repoDir, "go.mod"))
 
 	bundleInfo := map[string]any{}
@@ -130,7 +131,7 @@ func runStatus(ctx context.Context, args []string) error {
 		"versions":         versionSummary,
 		"bundle_info":      redactValue(bundleInfo),
 	}
-	if receipt, receiptErr := creation.PendingReceipt(cfg.StateDir); receiptErr == nil && receipt != nil {
+	if receipt, receiptErr := workshopslot.PendingReceipt(cfg.StateDir); receiptErr == nil && receipt != nil {
 		steps := make([]map[string]any, 0, len(receipt.Steps))
 		for _, step := range receipt.Steps {
 			steps = append(steps, map[string]any{
@@ -196,7 +197,7 @@ func runStatus(ctx context.Context, args []string) error {
 	return writeJSON(out)
 }
 
-func baselineVersion(base *creation.Baseline) string {
+func baselineVersion(base *kongproto.Baseline) string {
 	if base == nil {
 		return ""
 	}

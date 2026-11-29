@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"math"
 	"sort"
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func (a *app) openUsageModelDialog(provider usagesvc.ProviderKind, model string) {
+func (a *app) openUsageModelDialog(provider kongproto.ProviderKind, model string) {
 	a.usage.dialogs.activeModelProvider = provider
 	a.usage.dialogs.activeModelID = model
 	a.usage.dialogs.modelDialogOpen = true
@@ -149,23 +149,23 @@ func (a *app) renderUsageModelDialog(
 	t *ui.Theme,
 	p uiPalette,
 	tx locales.Messages,
-	win usagesvc.Window,
-	mergedAll usagesvc.MergedUsage,
+	win kongproto.Window,
+	mergedAll kongproto.MergedUsage,
 ) {
 	if !a.usage.dialogs.modelDialogOpen {
 		return
 	}
-	var envs []usagesvc.EnvSummaryInput
+	var envs []kongproto.EnvSummaryInput
 	for _, sid := range a.usageSelectedHostIDs() {
 		if sum, ok := a.usage.hostData.summaries[sid]; ok {
-			envs = append(envs, usagesvc.EnvSummaryInput{
+			envs = append(envs, kongproto.EnvSummaryInput{
 				ServerID:    sid,
 				ServerLabel: a.serverLabel(sid),
 				Summary:     sum,
 			})
 		}
 	}
-	modelMerged := usagesvc.MergeModelSummary(envs, a.usage.dialogs.activeModelProvider, a.usage.dialogs.activeModelID)
+	modelMerged := kongproto.MergeModelSummary(envs, a.usage.dialogs.activeModelProvider, a.usage.dialogs.activeModelID)
 	if len(modelMerged.Models) == 0 {
 		a.usage.dialogs.modelDialogOpen = false
 		return
@@ -179,9 +179,9 @@ func (a *app) renderUsageModelDialog(
 
 	var shareText string
 	if isCost && !model.IsCostUnknown() && mergedAll.CostUSD > 0 {
-		shareText = tx.UsageShareOfCost(usagesvc.FormatPercent(model.CostUSD / mergedAll.CostUSD))
+		shareText = tx.UsageShareOfCost(kongproto.FormatPercent(model.CostUSD / mergedAll.CostUSD))
 	} else if tot := mergedAll.Totals.Total(); tot > 0 {
-		shareText = tx.UsageShareOfTokens(usagesvc.FormatPercent(float64(model.Totals.Total()) / float64(tot)))
+		shareText = tx.UsageShareOfTokens(kongproto.FormatPercent(float64(model.Totals.Total()) / float64(tot)))
 	}
 
 	specs := a.agentSurfaces(t, p)
@@ -227,15 +227,15 @@ func (a *app) renderUsageModelDialog(
 						ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 							costVal := tx.UsageUnpriced()
 							if !model.IsCostUnknown() {
-								costVal = usagesvc.FormatUSD(model.CostUSD)
+								costVal = kongproto.FormatUSD(model.CostUSD)
 							}
 							renderUsageStatCard(c, p, tx.UsageColCost(), costVal)
-							renderUsageStatCard(c, p, tx.UsageColTokens(), usagesvc.FormatTokens(model.Totals.Total()))
+							renderUsageStatCard(c, p, tx.UsageColTokens(), kongproto.FormatTokens(model.Totals.Total()))
 							if per1M, ok := model.Per1MTokensUSD(); ok {
-								renderUsageStatCard(c, p, tx.UsageModelPer1M(), usagesvc.FormatUSD(per1M))
+								renderUsageStatCard(c, p, tx.UsageModelPer1M(), kongproto.FormatUSD(per1M))
 							}
 							if hit, ok := model.CacheHitShare(); ok {
-								renderUsageStatCard(c, p, tx.UsageModelCacheHit(), usagesvc.FormatPercent(hit))
+								renderUsageStatCard(c, p, tx.UsageModelCacheHit(), kongproto.FormatPercent(hit))
 							}
 						})
 
@@ -261,7 +261,7 @@ func (a *app) renderUsageModelDialog(
 				if model.UnpricedTokens > 0 {
 					ui.Row(c).FillWidth().Padding(10, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 						AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Shrink(0).Children(func() {
-						ui.Text(c, tx.UsageModelUnpricedNote(usagesvc.FormatTokens(model.UnpricedTokens))).
+						ui.Text(c, tx.UsageModelUnpricedNote(kongproto.FormatTokens(model.UnpricedTokens))).
 							FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
 						settingsPrimaryButton(c, "usage-model-set-price", p, tx.UsageSetPrice()).MinHeight(btnH).OnClick(func() {
 							mID := model.Model
@@ -520,7 +520,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 	}
 
 	aliasesOut := make(map[string]string)
-	overridesOut := make(map[string]usagesvc.ModelPriceOverride)
+	overridesOut := make(map[string]kongproto.ModelPriceOverride)
 	mixedKept := make(map[string]bool)
 
 	for _, row := range a.usage.dialogs.priceDialogRows {
@@ -560,7 +560,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 			a.usage.dialogs.priceDialogErr = tx.UsagePriceErrNumber()
 			return
 		}
-		ov := usagesvc.ModelPriceOverride{
+		ov := kongproto.ModelPriceOverride{
 			InputCostPerMillionTokens:  inVal,
 			OutputCostPerMillionTokens: outVal,
 		}
@@ -605,8 +605,8 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 	for _, sid := range targetIDs {
 		hostID := sid
 		prev := a.usage.hostData.settingsByHost[hostID]
-		patch := usagesvc.UsageSettingsPatch{
-			PriceOverrides: make(map[string]*usagesvc.ModelPriceOverride),
+		patch := kongproto.UsageSettingsPatch{
+			PriceOverrides: make(map[string]*kongproto.ModelPriceOverride),
 			ModelAliases:   make(map[string]*string),
 		}
 		for oldM := range prev.PriceOverrides {
@@ -637,7 +637,7 @@ func (a *app) savePriceOverrideDialog(tx locales.Messages) {
 		}
 
 		run := func() {
-			var updated usagesvc.UsageSettings
+			var updated kongproto.UsageSettings
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			err := a.callUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
 			cancel()

@@ -5,6 +5,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"maps"
 	"os"
 	"strings"
@@ -50,7 +51,7 @@ type trackedTurnStall struct {
 	taskLogPaths   map[string]string
 	taskLogStats   map[string]agyTaskLogStat
 	childStepIdx   map[string]int64
-	stall          *SessionStallState
+	stall          *agentproto.SessionStallState
 	endedCh        chan struct{}
 }
 
@@ -256,7 +257,7 @@ func (m *turnStallMonitor) untrack(sessionID string) {
 	m.noteTurnEnded(sessionID, "")
 }
 
-func (m *turnStallMonitor) noteSessionEvent(ev SessionEvent) {
+func (m *turnStallMonitor) noteSessionEvent(ev agentproto.SessionEvent) {
 	if m == nil || strings.TrimSpace(ev.SessionID) == "" {
 		return
 	}
@@ -333,7 +334,7 @@ func isStallTrackedToolKind(kind string) bool {
 	}
 }
 
-func updateTrackedToolStateLocked(cur *trackedTurnStall, ev SessionEvent) {
+func updateTrackedToolStateLocked(cur *trackedTurnStall, ev agentproto.SessionEvent) {
 	if ev.Item == nil || ev.Item.ID == "" {
 		return
 	}
@@ -370,14 +371,14 @@ func updateTrackedToolStateLocked(cur *trackedTurnStall, ev SessionEvent) {
 	}
 }
 
-func (m *turnStallMonitor) snapshot(sessionID string) *SessionStallState {
+func (m *turnStallMonitor) snapshot(sessionID string) *agentproto.SessionStallState {
 	if m == nil || sessionID == "" {
 		return nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if cur := m.sessions[sessionID]; cur != nil && cur.stall != nil {
-		return cloneSessionStallState(cur.stall)
+		return agentproto.CloneSessionStallState(cur.stall)
 	}
 	return nil
 }
@@ -503,7 +504,7 @@ type stallEvalOutcome struct {
 	logStats      map[string]agyTaskLogStat
 	childSteps    map[string]int64
 	activeCommand string
-	nextStall     *SessionStallState
+	nextStall     *agentproto.SessionStallState
 	timedOut      bool
 	timeoutAfter  time.Duration
 }
@@ -511,7 +512,7 @@ type stallEvalOutcome struct {
 type stallTimeoutAction struct {
 	sessionID    string
 	turnID       string
-	stall        *SessionStallState
+	stall        *agentproto.SessionStallState
 	timeoutAfter time.Duration
 	endedCh      chan struct{}
 }
@@ -579,11 +580,11 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 		out.untrack = true
 		return out
 	}
-	if binding, bOK := sess.ActiveThread(); bOK && binding.Driver == DriverRemote {
+	if binding, bOK := sess.ActiveThread(); bOK && binding.Driver == agentproto.DriverRemote {
 		out.untrack = true
 		return out
 	}
-	if strings.TrimSpace(sess.UserSelection.Driver) == DriverRemote {
+	if strings.TrimSpace(sess.UserSelection.Driver) == agentproto.DriverRemote {
 		out.untrack = true
 		return out
 	}
@@ -643,16 +644,16 @@ func (m *turnStallMonitor) classifyStall(
 ) (kind string, warnAfter, timeoutAfter time.Duration) {
 	if actOK {
 		if m.highConfWarnAfter > 0 && act.SingleCoreSpinFor >= m.highConfWarnAfter && silentFor >= m.highConfWarnAfter {
-			return StallKindSingleCoreSpin, m.highConfWarnAfter, m.highConfTimeout
+			return agentproto.StallKindSingleCoreSpin, m.highConfWarnAfter, m.highConfTimeout
 		}
 		if m.highConfWarnAfter > 0 && act.IdleHungFor >= m.highConfWarnAfter && silentFor >= m.highConfWarnAfter {
-			return StallKindIdleProcess, m.highConfWarnAfter, m.highConfTimeout
+			return agentproto.StallKindIdleProcess, m.highConfWarnAfter, m.highConfTimeout
 		}
 	}
 	if !hasOpenTools && (!actOK || act.ProcessCount == 0) {
-		return StallKindChannelSilent, m.generalWarnAfter, m.channelTimeout
+		return agentproto.StallKindChannelSilent, m.generalWarnAfter, m.channelTimeout
 	}
-	return StallKindSilentOutput, m.generalWarnAfter, m.generalTimeout
+	return agentproto.StallKindSilentOutput, m.generalWarnAfter, m.generalTimeout
 }
 
 func (m *turnStallMonitor) commitOutcomes(outcomes []stallEvalOutcome, now time.Time) (indexDirty bool, timeouts []stallTimeoutAction, empty bool) {
@@ -775,7 +776,7 @@ func (s *Service) probeAntigravityActiveTurnActivity(
 	preStepIdx := ts.preStepIdx
 	activeCmd := ""
 	for _, it := range ts.items {
-		if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != SubagentStatusWaiting {
+		if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != agentproto.SubagentStatusWaiting {
 			continue
 		}
 		if ts.toolIsDaemonByID[it.ID] {
@@ -873,7 +874,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 	if s == nil || s.closed.Load() {
 		return
 	}
-	kind := StallKindSilentOutput
+	kind := agentproto.StallKindSilentOutput
 	if act.stall != nil && act.stall.Kind != "" {
 		kind = act.stall.Kind
 	}
@@ -884,7 +885,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 		"kind":       kind,
 		"timeout_s":  int(act.timeoutAfter.Seconds()),
 	})
-	s.emitSchedulerEvent(act.sessionID, newID("stall"), SchedulerEventMeta{
+	s.emitSchedulerEvent(act.sessionID, newID("stall"), agentproto.SchedulerEventMeta{
 		Module:       "turn_stall",
 		EventKind:    "stall_timeout",
 		TargetTurnID: act.turnID,
@@ -899,7 +900,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 		return
 	}
 
-	pauseGoal := kind != StallKindChannelSilent
+	pauseGoal := kind != agentproto.StallKindChannelSilent
 	ctx, cancel := context.WithTimeout(s.serviceRunCtx(), 10*time.Second)
 	_ = s.interruptTurn(ctx, act.sessionID, pauseGoal)
 	cancel()
@@ -918,7 +919,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 	}
 
 	if s.hasActiveOrStartingTurn(act.sessionID) {
-		s.finishDriverTurn(act.sessionID, SessionEvent{
+		s.finishDriverTurn(act.sessionID, agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: act.sessionID,
 			TurnID:    act.turnID,
@@ -926,7 +927,7 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 			Error:     reason,
 		})
 	} else if _, consumedReason, stillPending := s.stallMonitor.consumeTimeoutReason(act.sessionID, act.turnID); stillPending && consumedReason != "" {
-		if _, snap, changed, err := s.store.UpdateSessionAny(act.sessionID, true, func(st *Session) bool {
+		if _, snap, changed, err := s.store.UpdateSessionAny(act.sessionID, true, func(st *agentproto.Session) bool {
 			if st.Status != "interrupted" && st.Status != "error" {
 				return false
 			}

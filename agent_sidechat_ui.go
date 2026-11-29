@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -55,7 +55,7 @@ func (a *app) renderAgentSideChatHeader(c *ui.Context, args agentCompanionHeader
 	a.renderAgentSideChatHeaderActions(c, args, parent, hasParent, parentTitle)
 }
 
-func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanionHeaderArgs, parent agentsvc.Session, hasParent bool, parentTitle string) {
+func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanionHeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
 	p, tones, tx, wl, blk, sess, leafW, headerActionTone, showUnzoom, showClose :=
 		args.p, args.tones, args.tx, args.wl, args.blk, args.sess, args.leafW, args.headerActionTone, args.showUnzoom, args.showClose
 	narrow := leafW > 0 && leafW < 360
@@ -218,7 +218,7 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 // renderCodexSideChatContextBanner shows T3's "Context from <parent>" system
 // line centered at the top of a side chat's timeline and navigates back to the
 // parent on click.
-func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
+func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
@@ -265,11 +265,11 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 
 // renderCodexSideChatWaitingBanner surfaces side chats waiting on approvals or
 // questions at the end of the parent timeline, matching T3's childInputNowItem.
-func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
+func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if sess.IsSideChat() || a.agentSideChatPendingRequestKind(sess) != "" {
 		return
 	}
-	var waiting []agentsvc.Session
+	var waiting []agentproto.Session
 	approvalCount := 0
 	firstKind := ""
 	for _, chat := range a.agentSideChatsFor(sess.ID) {
@@ -416,7 +416,7 @@ func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette
 
 // renderCodexMergeBackNotice tells the parent that a side chat's delta rides
 // its next message.
-func (a *app) renderAgentMergeBackNotice(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
+func (a *app) renderAgentMergeBackNotice(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	if sess.SideChat == nil || !sess.SideChat.MergeBackPending {
 		return
 	}
@@ -428,10 +428,10 @@ func (a *app) renderAgentMergeBackNotice(c *ui.Context, p uiPalette, tones agent
 	})
 }
 
-func (a *app) agentSideChatPendingRequestKind(chat agentsvc.Session) string {
+func (a *app) agentSideChatPendingRequestKind(chat agentproto.Session) string {
 	if sv := a.agent.sessions[chat.ID]; sv != nil && len(sv.pendingRequests) > 0 {
 		for _, req := range sv.pendingRequests {
-			if req.Kind != agentsvc.PendingRequestUserInput {
+			if req.Kind != agentproto.PendingRequestUserInput {
 				return "approval"
 			}
 		}
@@ -446,7 +446,7 @@ func (a *app) agentSideChatPendingRequestKind(chat agentsvc.Session) string {
 	return ""
 }
 
-func (a *app) agentSideChatAttentionKind(chat agentsvc.Session) string {
+func (a *app) agentSideChatAttentionKind(chat agentproto.Session) string {
 	if kind := a.agentSideChatPendingRequestKind(chat); kind != "" {
 		return kind
 	}

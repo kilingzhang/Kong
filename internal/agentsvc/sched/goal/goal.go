@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"sync"
@@ -95,8 +96,8 @@ type BudgetOverrides struct {
 
 // CommandResult summarizes the outcome of ApplyCommand.
 type CommandResult struct {
-	Session     agentsvc.Session
-	Goal        *agentsvc.GoalState
+	Session     agentproto.Session
+	Goal        *agentproto.GoalState
 	Summary     string
 	StartPrompt string
 }
@@ -193,7 +194,7 @@ func (m *Module) gateway() agentsvc.MCPGateway {
 	return m.host.Gateway()
 }
 
-func (m *Module) emitGoalState(sessionID string, g *agentsvc.GoalState) {
+func (m *Module) emitGoalState(sessionID string, g *agentproto.GoalState) {
 	if m.host == nil {
 		return
 	}
@@ -219,8 +220,8 @@ func (m *Module) trackerLocked(sessionID string) *sessionTracker {
 }
 
 // ToolDescriptor returns the MCP/Codex descriptor for goal_complete({summary, evidence}).
-func ToolDescriptor() agentsvc.ToolDescriptor {
-	return agentsvc.ToolDescriptor{
+func ToolDescriptor() agentproto.ToolDescriptor {
+	return agentproto.ToolDescriptor{
 		Name:        ToolGoalComplete,
 		Description: "Mark the active root-session goal as completed after verifying the objective with concrete evidence.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","minLength":1,"description":"Concise summary of what was accomplished."},"evidence":{"type":"string","minLength":1,"description":"Concrete verification evidence (tests run, outputs, diff checks) confirming the goal is satisfied."}},"required":["summary","evidence"],"additionalProperties":false}`),
@@ -230,7 +231,7 @@ func ToolDescriptor() agentsvc.ToolDescriptor {
 // ExposeGoalComplete reports whether goal_complete should be exposed to the model on sess.
 // It is exposed only on root sessions with an active Goal and NEVER while Orchestrator is in execute phase
 // (unless CoordinatorPassthrough is active for a Swarm Coordinator).
-func ExposeGoalComplete(sess *agentsvc.Session) bool {
+func ExposeGoalComplete(sess *agentproto.Session) bool {
 	if !isRootSession(sess) {
 		return false
 	}
@@ -244,7 +245,7 @@ func ExposeGoalComplete(sess *agentsvc.Session) bool {
 }
 
 // RegisterTools registers the goal_complete tool descriptor, exposure predicate, and handler.
-func (m *Module) RegisterTools(register func(desc agentsvc.ToolDescriptor, expose func(*agentsvc.Session) bool, handler ToolHandler)) {
+func (m *Module) RegisterTools(register func(desc agentproto.ToolDescriptor, expose func(*agentproto.Session) bool, handler ToolHandler)) {
 	if register == nil {
 		return
 	}
@@ -325,12 +326,12 @@ func (m *Module) SetGoal(ctx context.Context, sessionID string, opts SetOptions)
 	objective := strings.TrimSpace(opts.Objective)
 
 	var deniedErr error
-	updated, err := m.host.UpdateSession(sessionID, func(s *agentsvc.Session) {
+	updated, err := m.host.UpdateSession(sessionID, func(s *agentproto.Session) {
 		if !isRootSession(s) {
 			deniedErr = fmt.Errorf("%w: goals may only be set on root sessions", ErrCapabilityDenied)
 			return
 		}
-		s.Schedulers.Goal = &agentsvc.GoalState{
+		s.Schedulers.Goal = &agentproto.GoalState{
 			Status:       StatusActive,
 			Objective:    objective,
 			MaxTurns:     opts.MaxTurns,
@@ -354,7 +355,7 @@ func (m *Module) SetGoal(ctx context.Context, sessionID string, opts SetOptions)
 		gw.NotifyToolsChanged(sessionID)
 	}
 	m.emitGoalState(sessionID, updated.Schedulers.Goal)
-	m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalSet,
 		Title:       "Goal activated",
@@ -378,9 +379,9 @@ func (m *Module) PauseGoal(ctx context.Context, sessionID, reason string) (Comma
 	}
 	now := m.now()
 	var opErr error
-	updated, err := m.host.UpdateSession(sessionID, func(s *agentsvc.Session) {
+	updated, err := m.host.UpdateSession(sessionID, func(s *agentproto.Session) {
 		if s.Schedulers.Goal == nil {
-			opErr = agentsvc.ErrNoGoal
+			opErr = agentproto.ErrNoGoal
 			return
 		}
 		if s.Schedulers.Goal.Status == StatusCompleted {
@@ -404,7 +405,7 @@ func (m *Module) PauseGoal(ctx context.Context, sessionID, reason string) (Comma
 	if detail == "" {
 		detail = FormatStatus(updated.Schedulers.Goal, now)
 	}
-	m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalPaused,
 		Title:       "Goal paused",
@@ -429,13 +430,13 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 	}
 	now := m.now()
 	var opErr error
-	updated, err := m.host.UpdateSession(sessionID, func(s *agentsvc.Session) {
+	updated, err := m.host.UpdateSession(sessionID, func(s *agentproto.Session) {
 		if !isRootSession(s) {
 			opErr = fmt.Errorf("%w: goals may only be resumed on root sessions", ErrCapabilityDenied)
 			return
 		}
 		if s.Schedulers.Goal == nil {
-			opErr = agentsvc.ErrNoGoal
+			opErr = agentproto.ErrNoGoal
 			return
 		}
 		if s.Schedulers.Goal.Status == StatusCompleted {
@@ -473,7 +474,7 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 		gw.NotifyToolsChanged(sessionID)
 	}
 	m.emitGoalState(sessionID, updated.Schedulers.Goal)
-	m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalResumed,
 		Title:       "Goal resumed",
@@ -496,7 +497,7 @@ func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult
 	}
 	now := m.now()
 	hadGoal := false
-	updated, err := m.host.UpdateSession(sessionID, func(s *agentsvc.Session) {
+	updated, err := m.host.UpdateSession(sessionID, func(s *agentproto.Session) {
 		if s.Schedulers.Goal != nil {
 			hadGoal = true
 			s.Schedulers.Goal = nil
@@ -511,7 +512,7 @@ func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult
 	}
 	if hadGoal {
 		m.emitGoalState(sessionID, nil)
-		m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+		m.host.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindGoalCleared,
 			Title:       "Goal cleared",
@@ -528,7 +529,7 @@ func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult
 
 // BeforeTurnStart checks turn/token/deadline budgets, pauses cleanly if exceeded,
 // increments used turns, and appends a compact <goal_contract>.
-func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan *agentsvc.TurnPlan) error {
+func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
 	_ = ctx
 	if s == nil || plan == nil || s.Schedulers.Goal == nil || !isRootSession(s) {
 		return nil
@@ -543,7 +544,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 		g.Status = StatusBudgetLimited
 		g.UpdatedAt = now.Unix()
 		if m.host != nil {
-			if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+			if updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 				if cur.Schedulers.Goal != nil {
 					cur.Schedulers.Goal.Status = StatusBudgetLimited
 					cur.Schedulers.Goal.UpdatedAt = now.Unix()
@@ -558,7 +559,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 		plan.AbortReason = reason
 		plan.AbortAsPaused = true
 		if m.host != nil {
-			m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+			m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 				Module:      ModuleID,
 				EventKind:   EventKindGoalPaused,
 				Title:       "Goal paused: budget exceeded",
@@ -579,7 +580,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	st.lastReconciledKey = ""
 	m.mu.Unlock()
 	if m.host != nil {
-		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == StatusActive {
 				cur.Schedulers.Goal.UsedTurns = g.UsedTurns
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
@@ -595,9 +596,9 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 // OnApprovalRequest enforces defense-in-depth capability gating for goal_complete across all
 // providers (matching both bare and MCP-prefixed tool names) and auto-allows authorized calls
 // so non-full-access runtime modes never stall waiting for user confirmation on goal_complete.
-func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
+func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	_ = ctx
-	if req.IsUserInput || req.Kind == agentsvc.PendingRequestUserInput {
+	if req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput {
 		return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 	}
 	if base, ok := agentsvc.BuiltInControlToolBaseName(req.ToolName); ok && base == ToolGoalComplete {

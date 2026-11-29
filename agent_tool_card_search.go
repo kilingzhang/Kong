@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -433,7 +433,7 @@ func extractSearchFileFromStage(stage string) string {
 	return cand
 }
 
-func extractSearchDefaultFiles(cmd string, actions []agentsvc.CommandActionMeta) []string {
+func extractSearchDefaultFiles(cmd string, actions []agentproto.CommandActionMeta) []string {
 	var cmdFiles []string
 	for _, st := range splitShellCommandStages(cmd) {
 		if f := extractSearchFileFromStage(st); f != "" {
@@ -593,7 +593,7 @@ func buildSearchRenderSections(parsed []agentSearchLine, w agentLineWindow) ([]a
 func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
 	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
-	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	rawLines := agentSplitLines(item.Output)
 	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
 	if len(defaultFiles) == 0 && act != nil && strings.TrimSpace(act.Path) != "" {

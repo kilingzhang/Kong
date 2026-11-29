@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	_ "kong/internal/fdlimit"
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 	"os"
 	"path/filepath"
@@ -77,8 +78,8 @@ func ghosttyLibFilename() string {
 }
 
 type Service struct {
-	onIndex       func([]SessionInfo)
-	onEvent       func(Event)
+	onIndex       func([]kongproto.SessionInfo)
+	onEvent       func(kongproto.Event)
 	resourceEvent func(resourcediag.Event)
 	toolLaunch    func(sessionID, path string, argv []string) (string, []string, bool, error)
 	toolLimitExit func(resourcediag.ToolLimitExit)
@@ -88,12 +89,12 @@ type Service struct {
 	sessions map[string]*session
 }
 
-func NewService(onIndex func([]SessionInfo), onEvent func(Event)) *Service {
+func NewService(onIndex func([]kongproto.SessionInfo), onEvent func(kongproto.Event)) *Service {
 	return NewServiceWithResourceEvents(onIndex, onEvent, nil)
 }
 
 // NewServiceWithResourceEvents reports PTY process ownership when configured.
-func NewServiceWithResourceEvents(onIndex func([]SessionInfo), onEvent func(Event), resourceEvent func(resourcediag.Event)) *Service {
+func NewServiceWithResourceEvents(onIndex func([]kongproto.SessionInfo), onEvent func(kongproto.Event), resourceEvent func(resourcediag.Event)) *Service {
 	return &Service{
 		onIndex:       onIndex,
 		onEvent:       onEvent,
@@ -111,7 +112,7 @@ func (s *Service) ConfigureToolLaunch(
 	s.toolLimitExit = onLimitExit
 }
 
-func (s *Service) Create(p CreateParams) (SessionInfo, error) {
+func (s *Service) Create(p kongproto.CreateParams) (kongproto.SessionInfo, error) {
 	ensureGhosttyLibraryEnv()
 
 	id := strings.TrimSpace(p.ID)
@@ -121,11 +122,11 @@ func (s *Service) Create(p CreateParams) (SessionInfo, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return SessionInfo{}, ErrServiceClosed
+		return kongproto.SessionInfo{}, ErrServiceClosed
 	}
 	if _, exists := s.sessions[id]; exists {
 		s.mu.Unlock()
-		return SessionInfo{}, fmt.Errorf("%w: %s", ErrSessionExists, id)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: %s", ErrSessionExists, id)
 	}
 	s.mu.Unlock()
 
@@ -139,7 +140,7 @@ func (s *Service) Create(p CreateParams) (SessionInfo, error) {
 	}
 	cwd, err := resolveCwd(p.Cwd)
 	if err != nil {
-		return SessionInfo{}, fmt.Errorf("%w: %v", ErrInvalidParams, err)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: %v", ErrInvalidParams, err)
 	}
 	cursorStyle := parseCursorStyle(p.Cursor)
 
@@ -166,19 +167,19 @@ func (s *Service) Create(p CreateParams) (SessionInfo, error) {
 	}
 
 	if err := sess.startProcess(cwd, p.Command, true); err != nil {
-		return SessionInfo{}, err
+		return kongproto.SessionInfo{}, err
 	}
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		sess.close()
-		return SessionInfo{}, ErrServiceClosed
+		return kongproto.SessionInfo{}, ErrServiceClosed
 	}
 	if _, exists := s.sessions[id]; exists {
 		s.mu.Unlock()
 		sess.close()
-		return SessionInfo{}, fmt.Errorf("%w: %s", ErrSessionExists, id)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: %s", ErrSessionExists, id)
 	}
 	s.sessions[id] = sess
 	info := sess.snapshotInfo()
@@ -188,9 +189,9 @@ func (s *Service) Create(p CreateParams) (SessionInfo, error) {
 	return info, nil
 }
 
-func (s *Service) List() []SessionInfo {
+func (s *Service) List() []kongproto.SessionInfo {
 	s.mu.Lock()
-	list := make([]SessionInfo, 0, len(s.sessions))
+	list := make([]kongproto.SessionInfo, 0, len(s.sessions))
 	for _, sess := range s.sessions {
 		list = append(list, sess.snapshotInfo())
 	}
@@ -204,21 +205,21 @@ func (s *Service) List() []SessionInfo {
 	return list
 }
 
-func (s *Service) Get(id string) (SessionInfo, bool) {
+func (s *Service) Get(id string) (kongproto.SessionInfo, bool) {
 	sess := s.getSession(id)
 	if sess == nil {
-		return SessionInfo{}, false
+		return kongproto.SessionInfo{}, false
 	}
 	return sess.snapshotInfo(), true
 }
 
-func (s *Service) Resize(p ResizeParams) (SessionInfo, error) {
+func (s *Service) Resize(p kongproto.ResizeParams) (kongproto.SessionInfo, error) {
 	if p.Cols <= 0 || p.Rows <= 0 {
-		return SessionInfo{}, fmt.Errorf("%w: cols and rows must be positive", ErrInvalidParams)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: cols and rows must be positive", ErrInvalidParams)
 	}
 	sess := s.getSession(p.TerminalID)
 	if sess == nil {
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	info, changed := sess.resize(p.Cols, p.Rows, p.CellWidth, p.CellHeight)
 	if changed {
@@ -235,40 +236,40 @@ func (s *Service) Clear(id string) (bool, error) {
 	return sess.clearScreen(), nil
 }
 
-func (s *Service) Restart(p RestartParams) (SessionInfo, error) {
+func (s *Service) Restart(p kongproto.RestartParams) (kongproto.SessionInfo, error) {
 	sess := s.getSession(p.TerminalID)
 	if sess == nil {
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	info, err := sess.restart(p.Cwd, p.Command)
 	if err != nil {
-		return SessionInfo{}, err
+		return kongproto.SessionInfo{}, err
 	}
 	s.emitIndex()
 	return info, nil
 }
 
 // BindAgentSession binds an active or exited terminal session to an owning Agent Session.
-func (s *Service) BindAgentSession(terminalID, agentSessionID string) (SessionInfo, error) {
+func (s *Service) BindAgentSession(terminalID, agentSessionID string) (kongproto.SessionInfo, error) {
 	terminalID = strings.TrimSpace(terminalID)
 	if terminalID == "" {
-		return SessionInfo{}, fmt.Errorf("%w: terminal_id is required", ErrInvalidParams)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: terminal_id is required", ErrInvalidParams)
 	}
 	sess := s.getSession(terminalID)
 	if sess == nil {
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	agentSessionID = strings.TrimSpace(agentSessionID)
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	changed := sess.agentSessionID != agentSessionID
 	if changed {
 		if err := sess.forgetResourceTerminalLocked(); err != nil {
 			sess.mu.Unlock()
-			return SessionInfo{}, err
+			return kongproto.SessionInfo{}, err
 		}
 		if sess.resourceProcess.PID > 0 {
 			sess.resourceProcess.SessionID = agentSessionID
@@ -299,7 +300,7 @@ func (s *Service) CloseByAgentSession(agentSessionID string) int {
 	if agentSessionID == "" {
 		return 0
 	}
-	return s.CloseMatching(func(info SessionInfo) bool {
+	return s.CloseMatching(func(info kongproto.SessionInfo) bool {
 		return info.AgentSessionID == agentSessionID
 	})
 }
@@ -310,13 +311,13 @@ func (s *Service) CloseByProject(projectID string) int {
 	if projectID == "" {
 		return 0
 	}
-	return s.CloseMatching(func(info SessionInfo) bool {
+	return s.CloseMatching(func(info kongproto.SessionInfo) bool {
 		return info.ProjectID == projectID
 	})
 }
 
 // CloseMatching terminates every terminal session for which match(info) reports true.
-func (s *Service) CloseMatching(match func(SessionInfo) bool) int {
+func (s *Service) CloseMatching(match func(kongproto.SessionInfo) bool) int {
 	if match == nil {
 		return 0
 	}
@@ -385,22 +386,6 @@ func (s *Service) Close() error {
 	return nil
 }
 
-func (s *Service) AttachInMemory(id string, onMeta func(SessionInfo)) (*StreamConn, SessionInfo, error) {
-	sess := s.getSession(id)
-	if sess == nil {
-		return nil, SessionInfo{}, ErrSessionNotFound
-	}
-	serverRWC, clientRWC := newInMemoryFramePipe()
-	sub, info, err := sess.attach(serverRWC)
-	if err != nil {
-		_ = serverRWC.Close()
-		_ = clientRWC.Close()
-		return nil, SessionInfo{}, err
-	}
-	go sub.serve()
-	return NewClientStreamConn(clientRWC, onMeta), info, nil
-}
-
 // SubscribeRawOutput registers a low-overhead observer that receives unmodified PTY bytes
 // read from terminal session id (and a nil slice on PTY EOF/close). The returned function
 // unsubscribes the observer immediately so steady-state overhead returns to zero.
@@ -458,7 +443,7 @@ func (s *Service) WriteInput(id string, data []byte) error {
 
 // AttachFrameConn attaches a FrameReadWriteCloser (e.g. a WebSocket connection)
 // to terminal session id and blocks until the stream or session closes.
-func (s *Service) AttachFrameConn(id string, rwc FrameReadWriteCloser) error {
+func (s *Service) AttachFrameConn(id string, rwc kongproto.FrameReadWriteCloser) error {
 	sess := s.getSession(id)
 	if sess == nil {
 		return ErrSessionNotFound
@@ -493,7 +478,7 @@ func (s *Service) emitIndex() {
 	s.onIndex(s.List())
 }
 
-func (s *Service) emitEvent(ev Event) {
+func (s *Service) emitEvent(ev kongproto.Event) {
 	if s.onEvent == nil {
 		return
 	}

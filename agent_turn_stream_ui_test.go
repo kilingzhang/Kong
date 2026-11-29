@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
@@ -58,8 +58,8 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 		{
 			ID: "ans-2", TurnID: "turn-ma", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Second milestone answer stays visible.",
-			Citations: &agentsvc.MemoryCitationMeta{
-				Entries:   []agentsvc.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 1, Note: "terminal answer footer"}},
+			Citations: &agentproto.MemoryCitationMeta{
+				Entries:   []agentproto.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 1, Note: "terminal answer footer"}},
 				ThreadIDs: []string{"source-session-id"},
 			},
 		},
@@ -369,42 +369,42 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		Type:      "turn_started",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "u-live",
 		Type:      "item_completed",
-		Item:      &agentsvc.TurnItem{ID: "u-live", Kind: "user", Status: "completed", Text: "Inspect trace"},
+		Item:      &agentproto.TurnItem{ID: "u-live", Kind: "user", Status: "completed", Text: "Inspect trace"},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "cmd-1",
 		Type:      "item_completed",
-		Item:      &agentsvc.TurnItem{ID: "cmd-1", Kind: "command", Status: "completed", Command: "ls -la", DurationMs: 2_000},
+		Item:      &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Status: "completed", Command: "ls -la", DurationMs: 2_000},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "cmd-2",
 		Type:      "item_completed",
-		Item:      &agentsvc.TurnItem{ID: "cmd-2", Kind: "command", Status: "completed", Command: "pwd", DurationMs: 2_000},
+		Item:      &agentproto.TurnItem{ID: "cmd-2", Kind: "command", Status: "completed", Command: "pwd", DurationMs: 2_000},
 	})
 	// Empty item_started(final_answer) arrives before the first token delta:
 	// trace must stay in live mode rather than collapsing into "Worked for 4s" early.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
 		Type:      "item_started",
 		Status:    "assistant",
 		Phase:     "final_answer",
-		Item:      &agentsvc.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "running"},
+		Item:      &agentproto.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "running"},
 	})
 	tt.Frame()
 
@@ -414,7 +414,7 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 
 	// First token arrives: while prose streams, trace shows past-tense summary ("Ran 2 commands");
 	// once answer completes, trace settles cleanly into "Worked for 4s".
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
@@ -431,14 +431,14 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 		t.Fatalf("expected streamed answer text; texts=%v", tt.Texts())
 	}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
 		Type:      "item_completed",
 		Status:    "assistant",
 		Phase:     "final_answer",
-		Item:      &agentsvc.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Streaming final answer now."},
+		Item:      &agentproto.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Streaming final answer now."},
 	})
 	tt.Frame()
 	if !tt.HasText("Worked for 4s") {
@@ -467,39 +467,39 @@ func TestAgentCrossTurnDuplicateItemIDsSeqDedupAndTruncatedOverwriteGuard(t *tes
 	sv.hydration.hydrated = true
 
 	// Turn 1 uses ItemID "msg_0".
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 1, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_started"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_started"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 2, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
-		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
+		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 3, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: "Turn one answer.",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 4, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
-		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Turn one answer."},
+		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Turn one answer."},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 5, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_completed", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 5, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_completed", Status: "completed"})
 
 	// Turn 2 ALSO reuses ItemID "msg_0" (OpenAI-compatible / DeepSeek adapter behavior).
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 6, SessionID: sess.ID, TurnID: "turn-2", Type: "turn_started"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 6, SessionID: sess.ID, TurnID: "turn-2", Type: "turn_started"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 7, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
-		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
+		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
 	})
 	fullStreamed := "Turn two full streamed prose: " + strings.Repeat("A", 1024)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
 	})
 	// Duplicate replay of Seq 8 must be ignored.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
 	})
 	// Server sends truncated item_completed payload: client must keep full streamed prose.
 	truncatedServerText := fullStreamed[:120] + "\n… [truncated]\n" + fullStreamed[len(fullStreamed)-80:]
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 9, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
-		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: truncatedServerText},
+		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: truncatedServerText},
 	})
 
 	it1 := sv.lookupRenderItem("turn-1", "msg_0")
@@ -541,21 +541,21 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	a.bindActivePaneToSession(sess.ID)
 
 	// Hydrate two turns plus persisted AnsweredInputs (one scoped to turn-1, one unscoped "").
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 20,
-		Turns: []agentsvc.HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:     "turn-1",
 				Status:     "completed",
 				DurationMs: 5_000,
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{
 						ID:     "u-1",
 						Kind:   "user",
 						Status: "completed",
 						Text:   "Review @codex_ui.go and @Notion Spec",
-						Mentions: []agentsvc.MentionInput{
+						Mentions: []agentproto.MentionInput{
 							{Name: "codex_ui.go", Path: "codex_ui.go"},
 							{Name: "Notion Spec", Path: "mcp://notion/spec-42"},
 						},
@@ -570,8 +570,8 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 						Phase:  "final_answer",
 						Status: "completed",
 						Text:   "Completed turn one review.",
-						Citations: &agentsvc.MemoryCitationMeta{
-							Entries: []agentsvc.MemoryCitationEntryMeta{
+						Citations: &agentproto.MemoryCitationMeta{
+							Entries: []agentproto.MemoryCitationEntryMeta{
 								{Path: "AGENTS.md", LineStart: 10, LineEnd: 18, Note: "MyGo UI invariants"},
 							},
 						},
@@ -582,24 +582,24 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 				TurnID:     "turn-2",
 				Status:     "completed",
 				DurationMs: 3_000,
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-2", Kind: "user", Status: "completed", Text: "Draft a plan only"},
 					{ID: "th-2", Kind: "thought", Status: "completed", ThoughtSummary: "Planning architecture"},
 					{ID: "pl-prop", Kind: "plan", Source: "proposed", Status: "completed", Text: "1. Update backend\n2. Update UI"},
 				},
 			},
 		},
-		AnsweredInputs: []agentsvc.AnsweredInputRecord{
+		AnsweredInputs: []agentproto.AnsweredInputRecord{
 			{
 				ID:        "ans-rec-t1",
 				TurnID:    "turn-1",
-				Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Target branch?"}},
+				Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Target branch?"}},
 				Answers:   map[string][]string{"q1": {"main (t1 scoped)"}},
 			},
 			{
 				ID:        "ans-rec-unscoped",
 				TurnID:    "",
-				Questions: []agentsvc.PendingQuestion{{ID: "q2", Question: "Fallback question?"}},
+				Questions: []agentproto.PendingQuestion{{ID: "q2", Question: "Fallback question?"}},
 				Answers:   map[string][]string{"q2": {"bottom-anchored answer"}},
 			},
 		},
@@ -687,20 +687,20 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 	}
 
 	// Both turns reuse ID "msg_0" on their user item, matching real OpenAI Responses item IDs.
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 12,
-		Turns: []agentsvc.HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "msg_0", Kind: "user", Status: "completed", Text: "First turn prompt"},
 					{
 						ID:     "fc_1",
 						Kind:   "file_change",
 						Status: "completed",
-						Changes: []agentsvc.FileChangeMeta{
+						Changes: []agentproto.FileChangeMeta{
 							{Path: "turn1_only.go", Kind: "add", Additions: 10},
 						},
 					},
@@ -710,16 +710,16 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 			{
 				TurnID: "turn-2",
 				Status: "completed",
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{
 						ID:     "msg_0",
 						Kind:   "user",
 						Status: "completed",
 						Text:   "Second turn checking @server_hub.go",
-						Mentions: []agentsvc.MentionInput{
+						Mentions: []agentproto.MentionInput{
 							{Name: "server_hub.go", Path: "server_hub.go"},
 						},
-						Skills: []agentsvc.SkillInput{
+						Skills: []agentproto.SkillInput{
 							{Name: "mygo-maintenance", Path: "/skills/mygo/SKILL.md"},
 						},
 					},
@@ -727,7 +727,7 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 						ID:     "fc_2",
 						Kind:   "file_change",
 						Status: "completed",
-						Changes: []agentsvc.FileChangeMeta{
+						Changes: []agentproto.FileChangeMeta{
 							{Path: "turn2_only.go", Kind: "update", Additions: 4, Deletions: 1},
 						},
 					},
@@ -799,14 +799,14 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	if localSV.lastSeq != 42 || !localSV.hydration.needsHydrate {
 		t.Fatalf("after disconnect: lastSeq=%d needsHydrate=%v, want 42 and true", localSV.lastSeq, localSV.hydration.needsHydrate)
 	}
-	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
 	if localSV.lastSeq != 42 || localSV.hydration.needsHydrate {
 		t.Fatalf("after same-epoch reconnect: lastSeq=%d needsHydrate=%v, want 42 and false", localSV.lastSeq, localSV.hydration.needsHydrate)
 	}
 
 	// Local server restart (sameEpoch == false) resets lastSeq and forces full hydrate.
 	a.onAgentServerDisconnected()
-	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, false)
+	a.onAgentServerConnected(agentproto.IndexSnapshot{}, false)
 	if localSV.lastSeq != 0 || !localSV.hydration.needsHydrate {
 		t.Fatalf("after restarted server reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", localSV.lastSeq, localSV.hydration.needsHydrate)
 	}
@@ -817,7 +817,7 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	idleLocalSV.hydration.hydrated = true
 	idleLocalSV.lastSeq = 0
 	a.onAgentServerDisconnected()
-	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
 	if idleLocalSV.hydration.needsHydrate {
 		t.Fatal("expected hydrated historical session (lastSeq==0) to skip full re-hydrate on same-epoch reconnect")
 	}
@@ -855,7 +855,7 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	remoteSV.hydration.needsHydrate = false
 	a.agent.attached[remoteSID] = true
 	prevRemoteOp := remoteSV.hydration.attachOp
-	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
 	if a.agent.attached[remoteSID] {
 		t.Fatal("expected ingress reconnect to clear stale remote session attachment")
 	}
@@ -920,8 +920,8 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	repoDir := t.TempDir()
 	var projResp struct {
-		Project agentsvc.Project       `json:"project"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Project agentproto.Project       `json:"project"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "FastNewProj", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
@@ -938,7 +938,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a.applyAgentIndex(projResp.Index)
 	a.agent.sidebarSearch.selectedProjectID = projResp.Project.ID
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
 
 	tt := newTester(t, a)
 	var blk *UIBlock
@@ -968,7 +968,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		ProjectID:   projResp.Project.ID,
 		BlockID:     blk.ID,
 		Prompt:      "Ship zero-frame New Session UX",
-		SandboxMode: agentsvc.RuntimeModeWorkspaceWrite,
+		SandboxMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if !pv.creating.creatingSession || pv.creating.creatingSessionView == nil || pv.creating.creatingOptItem == nil {
 		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.creating.creatingSession, pv.creating.creatingSessionView, pv.creating.creatingOptItem)
@@ -987,10 +987,10 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	// Now simulate the atomic codex.session.create(attach=true) completion and verify automatic handoff without resetting state.
 	var createdOut struct {
-		Session  agentsvc.Session       `json:"session"`
-		Index    agentsvc.IndexSnapshot `json:"index"`
-		Attached bool                   `json:"attached"`
-		LastSeq  uint64                 `json:"last_seq"`
+		Session  agentproto.Session       `json:"session"`
+		Index    agentproto.IndexSnapshot `json:"index"`
+		Attached bool                     `json:"attached"`
+		LastSeq  uint64                   `json:"last_seq"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
@@ -1005,7 +1005,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	pv.creating.creatingSessionView = nil
 	// Park turn.start callback as well so we inspect synchronous handoff state cleanly.
 	a.bindCreatedAgentSessionAndSubmitTurnWithAttach(
-		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.RuntimeModeWorkspaceWrite, "",
+		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentproto.RuntimeModeWorkspaceWrite, "",
 		nil, nil, nil, nil, createdOut.Session, createdOut.Index, createdOut.Attached, createdOut.LastSeq, handed,
 	)
 	a.server.gen++
@@ -1088,7 +1088,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	a.prefs.Developer.PromptSuggestions = true
 	a.syncAgentExperimentalSettings()
 	time.Sleep(200 * time.Millisecond)
-	var remoteExp agentsvc.ExperimentalState
+	var remoteExp agentproto.ExperimentalState
 	if _, err := remoteClient.Call(ctx, "agent.experimental.status", nil, &remoteExp); err != nil {
 		t.Fatalf("agent.experimental.status: %v", err)
 	}
@@ -1231,18 +1231,18 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.OnboardingCompleted = true
 
-	proj := agentsvc.Project{ID: "proj-atomic", Name: "Kong", RootPath: t.TempDir()}
-	sess := agentsvc.Session{
+	proj := agentproto.Project{ID: "proj-atomic", Name: "Kong", RootPath: t.TempDir()}
+	sess := agentproto.Session{
 		ID:        "sess-atomic-1",
 		ProjectID: proj.ID,
 		Title:     "Atomic Title",
 		Status:    "running",
 	}
-	snap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
-		Sessions: []agentsvc.Session{sess},
+	snap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
+		Sessions: []agentproto.Session{sess},
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}})
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}})
 
 	var blk *UIBlock
 	for _, cand := range a.ensureLayout().Blocks {
@@ -1260,7 +1260,7 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	// into sv with startedTurnID and no duplicate turn.start RPC is needed.
 	opt := a.newOptimisticAgentUserItem("Atomic prompt", "Atomic prompt", nil, nil, nil, nil)
 	a.bindCreatedAgentSession(
-		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt", SandboxMode: agentsvc.RuntimeModeFullAccess},
+		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt", SandboxMode: agentproto.RuntimeModeFullAccess},
 		agentCreatedSessionBind{Session: sess, Index: &snap, AlreadyAttached: true, PrebuiltOpt: opt, TurnStarted: true, StartedTurnID: "turn-atomic-1"},
 	)
 	sv := a.agent.ensureSessionView(sess.ID)
@@ -1276,8 +1276,8 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 
 	// Case 2: Server user item already arrived via live WebSocket event before
 	// the RPC response callback ran -> do NOT append a duplicate optimistic item.
-	sess2 := agentsvc.Session{ID: "sess-atomic-2", ProjectID: proj.ID, Title: "Atomic Live", Status: "running"}
-	snap2 := agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess, sess2}}
+	sess2 := agentproto.Session{ID: "sess-atomic-2", ProjectID: proj.ID, Title: "Atomic Live", Status: "running"}
+	snap2 := agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess, sess2}}
 	blk.SessionID = ""
 	sv2 := a.agent.ensureSessionView(sess2.ID)
 	sv2.items = append(sv2.items, &agentRenderItem{
@@ -1290,7 +1290,7 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	})
 	opt2 := a.newOptimisticAgentUserItem("Atomic prompt 2", "Atomic prompt 2", nil, nil, nil, nil)
 	a.bindCreatedAgentSession(
-		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt 2", SandboxMode: agentsvc.RuntimeModeFullAccess},
+		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt 2", SandboxMode: agentproto.RuntimeModeFullAccess},
 		agentCreatedSessionBind{Session: sess2, Index: &snap2, AlreadyAttached: true, PrebuiltOpt: opt2, TurnStarted: true, StartedTurnID: "turn-atomic-2"},
 	)
 	if len(sv2.items) != 1 || sv2.items[0].ID != "srv-user-1" {
@@ -1323,25 +1323,25 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 
 	// 1. Multi-step interleaving + Claude AskUserQuestion deduplication:
 	//    cmd1 -> raw AskUserQuestion mcp_tool (deduped) + answered_input -> cmd2 -> final answer.
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 10,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-interleave",
 			Status: "completed",
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u-int", Kind: "user", Status: "completed", Text: "Deploy with confirmation"},
 				{ID: "cmd-before", Kind: "command", Status: "completed", Command: "echo pre-check", Output: "ok"},
 				{ID: "toolu_ask_1", Kind: "mcp_tool", ToolName: "AskUserQuestion", Status: "completed"},
 				{
-					ID:     agentsvc.AnsweredInputTurnItemID("req-int-1"),
-					Kind:   agentsvc.TurnItemKindAnsweredInput,
+					ID:     agentproto.AnsweredInputTurnItemID("req-int-1"),
+					Kind:   agentproto.TurnItemKindAnsweredInput,
 					Status: "completed",
-					AnsweredInput: &agentsvc.AnsweredInputRecord{
+					AnsweredInput: &agentproto.AnsweredInputRecord{
 						ID:        "req-int-1",
 						TurnID:    "turn-interleave",
 						ItemID:    "toolu_ask_1",
-						Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Confirm target env?"}},
+						Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Confirm target env?"}},
 						Answers:   map[string][]string{"q1": {"Staging cluster"}},
 					},
 				},
@@ -1386,15 +1386,15 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 		{ID: "u-min", TurnID: "turn-min-live", Kind: "user", Completed: true, Status: "completed", Text: "Run minimal flow"},
 		{ID: "th-min", TurnID: "turn-min-live", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Thinking before question."},
 		{
-			ID:        agentsvc.AnsweredInputTurnItemID("req-min-1"),
+			ID:        agentproto.AnsweredInputTurnItemID("req-min-1"),
 			TurnID:    "turn-min-live",
-			Kind:      agentsvc.TurnItemKindAnsweredInput,
+			Kind:      agentproto.TurnItemKindAnsweredInput,
 			Completed: true,
 			Status:    "completed",
-			AnsweredInput: &agentsvc.AnsweredInputRecord{
+			AnsweredInput: &agentproto.AnsweredInputRecord{
 				ID:        "req-min-1",
 				TurnID:    "turn-min-live",
-				Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Minimal mode choice?"}},
+				Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Minimal mode choice?"}},
 				Answers:   map[string][]string{"q1": {"Full preset"}},
 			},
 		},

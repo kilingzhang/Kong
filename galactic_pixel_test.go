@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -341,7 +342,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	sv.items[1].Completed = true
 	sv.items[1].Status = "completed"
 	sv.items[1].DurationMs = 850
-	sv.items[1].Actions = []agentsvc.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}
+	sv.items[1].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}
 	sv.contentSeq++
 	a.setAgentSessionStatus(sRun.ID, "idle", "")
 	tt.Frame()
@@ -363,7 +364,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	sv.items[3].Completed = true
 	sv.items[3].Status = "completed"
 	sv.items[3].DurationMs = 420
-	sv.items[3].Actions = []agentsvc.CommandActionMeta{{Kind: "read", Path: "codex_ui.go"}}
+	sv.items[3].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "codex_ui.go"}}
 	sv.contentSeq++
 	tt.Frame()
 
@@ -412,10 +413,10 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 		},
 	}
@@ -688,10 +689,10 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 		},
 	}
@@ -729,7 +730,7 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit pixel surface contrast, orbital spinner, and toast sprite."},
-		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 420, Command: "go vet .", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}},
+		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 420, Command: "go vet .", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "Verified Obsidian Dusk `#10131E` and Starlight Mist `#F6F7FB` canvases with crisp square-pixel sprites."},
 	}
 	sv.contentSeq++
@@ -832,10 +833,10 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ea.motion = int(motionOff)
 	ea.setTestAgentService(h.svc)
 	ea.agent.providerStat.daemonLoaded = true
-	ea.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	ea.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
 		},
 	}
@@ -996,10 +997,10 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	ca.motion = int(motionOverdrive)
 	ca.setTestAgentService(h.svc)
 	ca.agent.providerStat.daemonLoaded = true
-	ca.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	ca.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
 		},
 	}
@@ -1031,7 +1032,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	sv.contentSeq++
 	ctxLimit := int64(200000)
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
 		ModelContextWindow:  &ctxLimit,
 		TotalTokens:         162000,
 		InputTokens:         52000,

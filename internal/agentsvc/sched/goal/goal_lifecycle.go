@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
 )
 
 // OnStepObserved accumulates token usage into GoalState.UsedTokens.
-func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step agentsvc.StepEvent) error {
+func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step agentsvc.StepEvent) error {
 	_ = ctx
 	if s == nil || s.Schedulers.Goal == nil || !isRootSession(s) {
 		return nil
@@ -61,7 +62,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	s.Schedulers.Goal.UsedTokens += delta
 	s.Schedulers.Goal.UpdatedAt = now.Unix()
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == StatusActive {
 				cur.Schedulers.Goal.UsedTokens += delta
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
@@ -76,7 +77,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 //   - Defers cleanly (SettledDeferredToSwarm) while Swarm has pending work so Coordinator sleeps at zero token cost.
 //   - Routes into Orchestrator plan_review (planner profile) when Orchestrator is active (and not in CoordinatorPassthrough).
 //   - Emits a concise continuation turn with monotonic (goal, stateSeq) watermark so identical turn states never loop endlessly.
-func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	_ = ctx
 	if s == nil || s.Schedulers.Goal == nil || !isRootSession(s) {
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
@@ -253,7 +254,7 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 		deniedErr error
 		result    CompleteResult
 	)
-	_, err := m.host.UpdateSession(callerSessionID, func(s *agentsvc.Session) {
+	_, err := m.host.UpdateSession(callerSessionID, func(s *agentproto.Session) {
 		if !isRootSession(s) {
 			deniedErr = fmt.Errorf("%w: goal_complete may only be called by the root session", ErrCapabilityDenied)
 			return
@@ -292,7 +293,7 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 	if latest, _, ok := m.host.FindSession(callerSessionID); ok {
 		m.emitGoalState(callerSessionID, latest.Schedulers.Goal)
 	}
-	m.host.EmitSchedulerEvent(callerSessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(callerSessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalCompleted,
 		Title:       "Goal completed",
@@ -307,7 +308,7 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 	return payload, nil
 }
 
-func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc.TurnOutcome, now time.Time) {
+func (m *Module) reconcileTurnOutcomeUsage(s *agentproto.Session, outcome agentsvc.TurnOutcome, now time.Time) {
 	tid := strings.TrimSpace(outcome.TurnID)
 	reconcileKey := fmt.Sprintf("used_turns=%d", s.Schedulers.Goal.UsedTurns)
 	if tid != "" {
@@ -351,7 +352,7 @@ func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc
 	}
 	s.Schedulers.Goal.UpdatedAt = now.Unix()
 	if m.host != nil {
-		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Goal != nil && (cur.Schedulers.Goal.Status == StatusActive || cur.Schedulers.Goal.Status == StatusCompleted) {
 				if extraTokens > 0 {
 					cur.Schedulers.Goal.UsedTokens += extraTokens
@@ -367,14 +368,14 @@ func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc
 	}
 }
 
-func (m *Module) pauseForReason(s *agentsvc.Session, targetStatus, title, reason string, now time.Time) agentsvc.SchedulerEventMeta {
+func (m *Module) pauseForReason(s *agentproto.Session, targetStatus, title, reason string, now time.Time) agentproto.SchedulerEventMeta {
 	if strings.TrimSpace(targetStatus) == "" {
 		targetStatus = StatusPaused
 	}
 	s.Schedulers.Goal.Status = targetStatus
 	s.Schedulers.Goal.UpdatedAt = now.Unix()
 	if m.host != nil {
-		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Goal != nil {
 				cur.Schedulers.Goal.Status = targetStatus
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
@@ -386,7 +387,7 @@ func (m *Module) pauseForReason(s *agentsvc.Session, targetStatus, title, reason
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(s.ID)
 	}
-	ev := agentsvc.SchedulerEventMeta{
+	ev := agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalPaused,
 		Title:       title,
@@ -433,12 +434,12 @@ func (m *Module) resetTransientFailures(sessionID string) {
 	}
 }
 
-func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc.TurnOutcome, stateSeq int64, now time.Time) (agentsvc.SettledAction, error) {
+func (m *Module) routeToOrchestratorReview(s *agentproto.Session, outcome agentsvc.TurnOutcome, stateSeq int64, now time.Time) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
 	fromPhase := orc.Phase
 	plannerSlot := strings.TrimSpace(orc.PlannerSlot)
 	if plannerSlot == "" {
-		plannerSlot = agentsvc.ProfileSlotPlanner
+		plannerSlot = agentproto.ProfileSlotPlanner
 	}
 
 	phaseChanged := !strings.EqualFold(strings.TrimSpace(fromPhase), orchestratorPhasePlanReview)
@@ -446,7 +447,7 @@ func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc
 	orc.InvocationsSinceHandoff = 0
 	orc.ConsecutiveCmdFailures = 0
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
 				cur.Schedulers.Orchestrator.Phase = orchestratorPhasePlanReview
 				cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
@@ -461,7 +462,7 @@ func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc
 		}
 	}
 
-	var profileOverride *agentsvc.ExecutionProfile
+	var profileOverride *agentproto.ExecutionProfile
 	if m.host != nil {
 		resolved, err := m.host.ResolveProfile(plannerSlot, *s, nil)
 		if err != nil {
@@ -499,7 +500,7 @@ func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc
 	if !phaseChanged {
 		title = "Goal guard planner review continuation"
 	}
-	ev := agentsvc.SchedulerEventMeta{
+	ev := agentproto.SchedulerEventMeta{
 		Module:       ModuleID,
 		EventKind:    EventKindPhaseHandoff,
 		FromPhase:    fromPhase,
@@ -527,14 +528,14 @@ func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc
 	}, nil
 }
 
-func isRootSession(s *agentsvc.Session) bool {
+func isRootSession(s *agentproto.Session) bool {
 	if s == nil {
 		return false
 	}
 	if s.IsHiddenChild() {
 		return false
 	}
-	if s.Lineage.Kind != "" && s.Lineage.Kind != agentsvc.LineageKindRoot {
+	if s.Lineage.Kind != "" && s.Lineage.Kind != agentproto.LineageKindRoot {
 		return false
 	}
 	if strings.TrimSpace(s.Lineage.ParentSessionID) != "" {
@@ -543,7 +544,7 @@ func isRootSession(s *agentsvc.Session) bool {
 	return true
 }
 
-func isOrchestratorExecuting(s *agentsvc.Session) bool {
+func isOrchestratorExecuting(s *agentproto.Session) bool {
 	if s == nil || s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
 		return false
 	}
@@ -553,7 +554,7 @@ func isOrchestratorExecuting(s *agentsvc.Session) bool {
 	return strings.EqualFold(strings.TrimSpace(s.Schedulers.Orchestrator.Phase), orchestratorPhaseExecute)
 }
 
-func budgetExceededReason(g *agentsvc.GoalState, now time.Time) string {
+func budgetExceededReason(g *agentproto.GoalState, now time.Time) string {
 	if g == nil {
 		return ""
 	}
@@ -569,11 +570,11 @@ func budgetExceededReason(g *agentsvc.GoalState, now time.Time) string {
 	return ""
 }
 
-func goalHasBudgetLimit(g *agentsvc.GoalState) bool {
+func goalHasBudgetLimit(g *agentproto.GoalState) bool {
 	return g != nil && (g.MaxTurns > 0 || g.MaxTokens > 0 || g.DeadlineUnix > 0)
 }
 
-func formatGoalContract(s *agentsvc.Session, g *agentsvc.GoalState, now time.Time) string {
+func formatGoalContract(s *agentproto.Session, g *agentproto.GoalState, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("<goal_contract>\n")
 	fmt.Fprintf(&b, "objective: %s\n", g.Objective)
@@ -591,7 +592,7 @@ func formatGoalContract(s *agentsvc.Session, g *agentsvc.GoalState, now time.Tim
 	return b.String()
 }
 
-func formatRemainingBudget(g *agentsvc.GoalState, now time.Time) string {
+func formatRemainingBudget(g *agentproto.GoalState, now time.Time) string {
 	var parts []string
 	if g.MaxTurns > 0 {
 		rem := g.MaxTurns - g.UsedTurns
@@ -627,7 +628,7 @@ func buildGoalResumePrompt(objective string) string {
 	return "Resume working on the active goal and call goal_complete({summary, evidence}) once verified: " + objective
 }
 
-func buildGoalContinuePrompt(g *agentsvc.GoalState, now time.Time) string {
+func buildGoalContinuePrompt(g *agentproto.GoalState, now time.Time) string {
 	if goalHasBudgetLimit(g) {
 		return fmt.Sprintf(
 			"Continue working on the active goal (%s). Remaining budget: %s. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
@@ -641,7 +642,7 @@ func buildGoalContinuePrompt(g *agentsvc.GoalState, now time.Time) string {
 	)
 }
 
-func buildGoalTransientRetryPrompt(g *agentsvc.GoalState, reason string, now time.Time) string {
+func buildGoalTransientRetryPrompt(g *agentproto.GoalState, reason string, now time.Time) string {
 	if goalHasBudgetLimit(g) {
 		return fmt.Sprintf(
 			"The previous turn ended due to a transient interruption (%s). Continue working on the active goal (%s) from where it left off — check existing progress or files first and avoid redoing completed work. Remaining budget: %s. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
@@ -657,7 +658,7 @@ func buildGoalTransientRetryPrompt(g *agentsvc.GoalState, reason string, now tim
 	)
 }
 
-func buildGoalPlanReviewPrompt(g *agentsvc.GoalState, now time.Time) string {
+func buildGoalPlanReviewPrompt(g *agentproto.GoalState, now time.Time) string {
 	if goalHasBudgetLimit(g) {
 		return fmt.Sprintf(
 			"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -12,13 +11,13 @@ import (
 )
 
 type agentReconcileTurnCtx struct {
-	ev           agentsvc.SessionEvent
-	items        []agentsvc.TurnItem
+	ev           agentproto.SessionEvent
+	items        []agentproto.TurnItem
 	minInsertIdx int
 	turnStartMs  int64
 }
 
-func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agentsvc.TurnItem) (int, *agentRenderItem) {
+func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agentproto.TurnItem) (int, *agentRenderItem) {
 	if ti.ID != "" {
 		if existing := sv.lookupRenderItem(turnID, ti.ID); existing != nil {
 			for idx, it := range sv.items {
@@ -57,7 +56,7 @@ func findExistingReconcileTurnItem(sv *agentSessionView, turnID string, ti agent
 	return -1, nil
 }
 
-func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEvent, ti agentsvc.TurnItem, existing *agentRenderItem) {
+func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.SessionEvent, ti agentproto.TurnItem, existing *agentRenderItem) {
 	if existing.TurnID == "" {
 		existing.TurnID = ev.TurnID
 		sv.indexRenderItem(existing)
@@ -88,7 +87,7 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEv
 		existing.ThoughtText = ti.ThoughtText
 	}
 	if existing.Command == "" && ti.Command != "" {
-		existing.Command = agentsvc.UnwrapShellCommand(ti.Command)
+		existing.Command = agentproto.UnwrapShellCommand(ti.Command)
 	}
 	if existing.Cwd == "" && ti.Cwd != "" {
 		existing.Cwd = ti.Cwd
@@ -101,16 +100,16 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEv
 		existing.ExitCode = &v
 	}
 	if len(existing.Actions) == 0 && len(ti.Actions) > 0 {
-		acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
+		acts := append([]agentproto.CommandActionMeta(nil), ti.Actions...)
 		for k := range acts {
 			if acts[k].Command != "" {
-				acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
+				acts[k].Command = agentproto.UnwrapShellCommand(acts[k].Command)
 			}
 		}
 		existing.Actions = acts
 	}
 	if len(existing.Changes) == 0 && len(ti.Changes) > 0 {
-		existing.Changes = append([]agentsvc.FileChangeMeta(nil), ti.Changes...)
+		existing.Changes = append([]agentproto.FileChangeMeta(nil), ti.Changes...)
 	}
 	if existing.ToolServer == "" && ti.ToolServer != "" {
 		existing.ToolServer = ti.ToolServer
@@ -166,7 +165,7 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEv
 		}
 		if ti.Status != "" {
 			existing.Status = ti.Status
-			existing.Completed = agentsvc.IsSubagentSettledStatus(ti.Status)
+			existing.Completed = agentproto.IsSubagentSettledStatus(ti.Status)
 		}
 	}
 	if len(existing.Attachments) == 0 && len(ti.Attachments) > 0 {
@@ -189,7 +188,7 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentsvc.SessionEv
 	}
 	if len(ti.ExtensionOverlays) > 0 {
 		if existing.ExtensionOverlays == nil {
-			existing.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(ti.ExtensionOverlays))
+			existing.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(ti.ExtensionOverlays))
 		}
 		for k, ov := range ti.ExtensionOverlays {
 			if ov != nil {
@@ -247,9 +246,9 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 			}
 		}
 	}
-	if ti.Kind == agentsvc.TurnItemKindNotification {
+	if ti.Kind == agentproto.TurnItemKindNotification {
 		if status == "" || status == "running" {
-			status = agentsvc.SubagentStatusCompleted
+			status = agentproto.SubagentStatusCompleted
 		}
 	} else if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
 		switch {
@@ -263,10 +262,10 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 	} else if ti.Kind == "subagent" && status == "" {
 		status = "completed"
 	}
-	acts := append([]agentsvc.CommandActionMeta(nil), ti.Actions...)
+	acts := append([]agentproto.CommandActionMeta(nil), ti.Actions...)
 	for k := range acts {
 		if acts[k].Command != "" {
-			acts[k].Command = agentsvc.UnwrapShellCommand(acts[k].Command)
+			acts[k].Command = agentproto.UnwrapShellCommand(acts[k].Command)
 		}
 	}
 	id := ti.ID
@@ -291,12 +290,12 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		Text:               ti.Text,
 		ThoughtSummary:     ti.ThoughtSummary,
 		ThoughtText:        ti.ThoughtText,
-		Command:            agentsvc.UnwrapShellCommand(ti.Command),
+		Command:            agentproto.UnwrapShellCommand(ti.Command),
 		Cwd:                ti.Cwd,
 		Output:             ti.Output,
 		ExitCode:           exitCode,
 		Actions:            acts,
-		Changes:            append([]agentsvc.FileChangeMeta(nil), ti.Changes...),
+		Changes:            append([]agentproto.FileChangeMeta(nil), ti.Changes...),
 		ToolServer:         ti.ToolServer,
 		ToolName:           ti.ToolName,
 		Query:              ti.Query,
@@ -306,7 +305,7 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		CompletedAtMs:      ti.CompletedAtMs,
 		DurationMs:         ti.DurationMs,
 		SentAtMs:           sentAtMs,
-		Completed:          status != "running" && !(ti.Kind == "subagent" && agentsvc.IsSubagentActiveStatus(status)),
+		Completed:          status != "running" && !(ti.Kind == "subagent" && agentproto.IsSubagentActiveStatus(status)),
 		Attachments:        cloneAgentStrings(ti.Attachments),
 		Media:              cloneAgentMedia(ti.Media),
 		Skills:             cloneAgentSkills(ti.Skills),
@@ -316,7 +315,7 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		ApprovalOutcome:    ti.ApprovalOutcome,
 		HandlerAttribution: ti.HandlerAttribution,
 		AnsweredInput:      cloneAgentAnsweredInputRecord(ti.AnsweredInput),
-		ExtensionOverlays:  agentsvc.CloneOverlayMap(ti.ExtensionOverlays),
+		ExtensionOverlays:  agentproto.CloneOverlayMap(ti.ExtensionOverlays),
 		detailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: ti.CompactedFromTokens,
 			CompactedToTokens:   ti.CompactedToTokens,
@@ -340,7 +339,7 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 	rc.minInsertIdx = insIdx + 1
 }
 
-func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.TurnID == "" || len(ev.TurnItems) == 0 {
 		return
 	}
@@ -419,7 +418,7 @@ func agentItemBackgroundRunning(it *agentRenderItem) bool {
 		return false
 	}
 	if it.Kind == "subagent" {
-		return agentsvc.IsSubagentActiveStatus(it.Status)
+		return agentproto.IsSubagentActiveStatus(it.Status)
 	}
 	if it.Kind != "command" || !it.Background {
 		return false
@@ -538,7 +537,7 @@ func settleAgentOvertakenThoughts(sv *agentSessionView, now time.Time) []agentSt
 
 // settleOvertakenCodexThoughts reconciles the view after an item update and
 // records how often a missing thought completion had to be repaired.
-func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentproto.SessionEvent) {
 	settled := settleAgentOvertakenThoughts(sv, time.Now())
 	if len(settled) == 0 {
 		return
@@ -546,7 +545,7 @@ func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentsvc.Ses
 	a.recordAgentOvertakenThoughtsDiag(ev.SessionID, ev.ThreadID, settled, len(sv.items))
 }
 
-func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentsvc.Session) bool {
+func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentproto.Session) bool {
 	preserveBg := true
 	driver := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
 	if th, ok := sess.ActiveThread(); ok && strings.TrimSpace(th.Driver) != "" {
@@ -686,7 +685,7 @@ func (a *app) agentAttachFiles(blockID string, paths ...string) {
 	if blockID == "" || len(paths) == 0 {
 		return
 	}
-	items := make([]agentsvc.MediaInput, 0, len(paths))
+	items := make([]agentproto.MediaInput, 0, len(paths))
 	for _, raw := range paths {
 		clean := strings.TrimSpace(raw)
 		if clean == "" {

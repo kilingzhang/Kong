@@ -6,12 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
-
-	"kong/internal/agentsvc"
 )
 
 // IsFilesystemRoot reports whether directory is a filesystem root (e.g. "/" or "C:\").
@@ -55,7 +54,7 @@ func ResolveWorktreesDirectory(setting, defaultDir, home string) (string, bool) 
 
 // ManagedWorktreesDirectories returns the deduplicated list of all managed worktree roots
 // (default directory, active custom directory, and previously configured directories).
-func ManagedWorktreesDirectories(settings agentsvc.WorktreeSettings, defaultDir, home string) []string {
+func ManagedWorktreesDirectories(settings agentproto.WorktreeSettings, defaultDir, home string) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	add := func(dir string) {
@@ -98,7 +97,7 @@ func realLocation(target string) string {
 
 // IsManagedWorktreePath reports whether worktreePath is a normalized absolute path resolving
 // to an exact 2-level child (<managedRoot>/<repo>/<dir>) beneath a managed worktree root.
-func IsManagedWorktreePath(worktreePath string, settings agentsvc.WorktreeSettings, defaultDir, home string) bool {
+func IsManagedWorktreePath(worktreePath string, settings agentproto.WorktreeSettings, defaultDir, home string) bool {
 	if worktreePath == "" || !filepath.IsAbs(worktreePath) {
 		return false
 	}

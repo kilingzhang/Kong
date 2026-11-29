@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
@@ -22,12 +22,12 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, args ag
 	trimmedText := strings.TrimSpace(item.Text)
 	hideText := trimmedText == "" || (len(media) > 0 && trimmedText == agentOptimisticMediaLabel("", item.Media, item.Attachments))
 
-	var imageItems, audioItems, fileItems []agentsvc.MediaInput
+	var imageItems, audioItems, fileItems []agentproto.MediaInput
 	for _, m := range media {
 		switch m.Kind {
-		case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+		case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 			imageItems = append(imageItems, m)
-		case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+		case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 			audioItems = append(audioItems, m)
 		default:
 			fileItems = append(fileItems, m)
@@ -69,15 +69,15 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, args ag
 
 // agentUserMediaWithoutMentionFiles keeps a file referenced by @ visible only
 // through its mention chip, rather than also rendering the derived file chip.
-func agentUserMediaWithoutMentionFiles(media []agentsvc.MediaInput, mentions []agentsvc.MentionInput) []agentsvc.MediaInput {
+func agentUserMediaWithoutMentionFiles(media []agentproto.MediaInput, mentions []agentproto.MentionInput) []agentproto.MediaInput {
 	if len(media) == 0 || len(mentions) == 0 {
 		return media
 	}
-	var out []agentsvc.MediaInput
+	var out []agentproto.MediaInput
 	for i, m := range media {
-		if m.Kind == agentsvc.MediaKindFile && agentMediaMatchesMention(m, mentions) {
+		if m.Kind == agentproto.MediaKindFile && agentMediaMatchesMention(m, mentions) {
 			if out == nil {
-				out = make([]agentsvc.MediaInput, i, len(media))
+				out = make([]agentproto.MediaInput, i, len(media))
 				copy(out, media[:i])
 			}
 			continue
@@ -92,7 +92,7 @@ func agentUserMediaWithoutMentionFiles(media []agentsvc.MediaInput, mentions []a
 	return out
 }
 
-func agentMediaMatchesMention(media agentsvc.MediaInput, mentions []agentsvc.MentionInput) bool {
+func agentMediaMatchesMention(media agentproto.MediaInput, mentions []agentproto.MentionInput) bool {
 	mediaPath := strings.TrimSpace(media.Path)
 	mediaName := strings.TrimSpace(media.Name)
 	for _, mention := range mentions {
@@ -391,7 +391,7 @@ func formatAgentTokenCount(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-func agentContextUsedTokens(tu *agentsvc.TokenUsageSnapshot) int64 {
+func agentContextUsedTokens(tu *agentproto.TokenUsageSnapshot) int64 {
 	if tu == nil {
 		return 0
 	}

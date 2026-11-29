@@ -6,6 +6,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
@@ -48,7 +49,7 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 	_ = refresh
 	now := time.Now().UTC()
 	out := agentsvc.CodexRateLimitsData{
-		DriverID:  agentsvc.DriverCodex,
+		DriverID:  agentproto.DriverCodex,
 		CheckedAt: now,
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
@@ -60,7 +61,7 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	var acctSummary agentsvc.AccountStatus
+	var acctSummary agentproto.AccountStatus
 	var chatgptAcct *protocol.ChatgptAccount
 	if acctResp, aErr := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); aErr == nil {
 		acctSummary = summarizeAccount(acctResp)
@@ -160,7 +161,7 @@ func (d *Driver) onAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpdatedN
 		return
 	}
 	var data agentsvc.CodexRateLimitsData
-	data.DriverID = agentsvc.DriverCodex
+	data.DriverID = agentproto.DriverCodex
 	data.CheckedAt = time.Now().UTC()
 	applyRateLimitSnapshot(&data, &n.RateLimits)
 	if n.RateLimits.LimitId != nil && *n.RateLimits.LimitId != "" && *n.RateLimits.LimitId != "codex" && n.RateLimits.Credits == nil {

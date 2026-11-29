@@ -1,80 +1,19 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"sync"
 	"time"
 )
 
 const (
-	WorktreeSetupStageFetch       = "fetch"
-	WorktreeSetupStageCheckout    = "checkout"
-	WorktreeSetupStageSubmodules  = "submodules"
-	WorktreeSetupStageSetupScript = "setup-script"
-	WorktreeSetupStageAgent       = "agent"
-
-	WorktreeSetupStatusPending = "pending"
-	WorktreeSetupStatusRunning = "running"
-	WorktreeSetupStatusDone    = "done"
-	WorktreeSetupStatusSkipped = "skipped"
-	WorktreeSetupStatusWarning = "warning"
-	WorktreeSetupStatusFailed  = "failed"
-
-	WorktreeSetupPhaseRunning   = "running"
-	WorktreeSetupPhaseDone      = "done"
-	WorktreeSetupPhaseFailed    = "failed"
-	WorktreeSetupPhaseCancelled = "cancelled"
-
 	worktreeSetupTailLimit     = 4
 	worktreeSetupDetailMaxLen  = 200
 	worktreeSetupTailLineMax   = 400
 	worktreeSetupErrorMaxLen   = 1000
 	worktreeSetupDefaultRetain = 30 * time.Second
 )
-
-// WorktreeSetupStageOrder defines the canonical 5-stage setup sequence.
-var WorktreeSetupStageOrder = []string{
-	WorktreeSetupStageFetch,
-	WorktreeSetupStageCheckout,
-	WorktreeSetupStageSubmodules,
-	WorktreeSetupStageSetupScript,
-	WorktreeSetupStageAgent,
-}
-
-// WorktreeSetupStage captures progress for one stage of worktree preparation.
-type WorktreeSetupStage struct {
-	ID          string   `json:"id"`
-	Status      string   `json:"status"` // pending | running | done | skipped | warning | failed
-	StartedAtMs int64    `json:"started_at_ms,omitempty"`
-	EndedAtMs   int64    `json:"ended_at_ms,omitempty"`
-	Percent     *int     `json:"percent,omitempty"`
-	Detail      string   `json:"detail,omitempty"`
-	Tail        []string `json:"tail,omitempty"`
-}
-
-// WorktreeSetupScriptMeta describes the setup script running in a persistent PTY.
-type WorktreeSetupScriptMeta struct {
-	Name       string `json:"name"`
-	Command    string `json:"command"`
-	TerminalID string `json:"terminal_id"`
-	Async      bool   `json:"async,omitempty"`
-}
-
-// WorktreeSetupSnapshot is the live state broadcast to clients during async worktree preparation.
-type WorktreeSetupSnapshot struct {
-	SessionID    string                   `json:"session_id"`
-	Phase        string                   `json:"phase"` // running | done | failed | cancelled
-	StartedAtMs  int64                    `json:"started_at_ms"`
-	EndedAtMs    int64                    `json:"ended_at_ms,omitempty"`
-	Branch       string                   `json:"branch,omitempty"`
-	BaseRef      string                   `json:"base_ref,omitempty"`
-	WorktreePath string                   `json:"worktree_path,omitempty"`
-	SetupScript  *WorktreeSetupScriptMeta `json:"setup_script,omitempty"`
-	Stages       []WorktreeSetupStage     `json:"stages"`
-	Error        string                   `json:"error,omitempty"`
-	Sequence     int64                    `json:"sequence"`
-	Cancellable  bool                     `json:"cancellable"`
-}
 
 // WorktreeSetupBeginInput initializes tracking for a session's worktree preparation.
 type WorktreeSetupBeginInput struct {
@@ -92,7 +31,7 @@ type WorktreeSetupStagePatch struct {
 }
 
 type trackedWorktreeSetup struct {
-	snapshot      WorktreeSetupSnapshot
+	snapshot      agentproto.WorktreeSetupSnapshot
 	cancelFn      func()
 	retentionStop *time.Timer
 }
@@ -100,7 +39,7 @@ type trackedWorktreeSetup struct {
 // WorktreeSetupTracker tracks active and recently-finished async worktree setups,
 // emitting monotonically sequenced snapshots to a single subscriber callback.
 type WorktreeSetupTracker struct {
-	onChange          func(sessionID string, snap *WorktreeSetupSnapshot)
+	onChange          func(sessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	retentionDuration time.Duration
 	nowFn             func() time.Time
 
@@ -110,7 +49,7 @@ type WorktreeSetupTracker struct {
 }
 
 // NewWorktreeSetupTracker constructs a new tracker with 30s finished-snapshot retention.
-func NewWorktreeSetupTracker(onChange func(sessionID string, snap *WorktreeSetupSnapshot)) *WorktreeSetupTracker {
+func NewWorktreeSetupTracker(onChange func(sessionID string, snap *agentproto.WorktreeSetupSnapshot)) *WorktreeSetupTracker {
 	return &WorktreeSetupTracker{
 		onChange:          onChange,
 		retentionDuration: worktreeSetupDefaultRetain,
@@ -129,12 +68,12 @@ func (t *WorktreeSetupTracker) Begin(in WorktreeSetupBeginInput) {
 	for _, s := range in.Stages {
 		stageSet[s] = true
 	}
-	var stages []WorktreeSetupStage
-	for _, id := range WorktreeSetupStageOrder {
+	var stages []agentproto.WorktreeSetupStage
+	for _, id := range agentproto.WorktreeSetupStageOrder {
 		if len(stageSet) == 0 || stageSet[id] {
-			stages = append(stages, WorktreeSetupStage{
+			stages = append(stages, agentproto.WorktreeSetupStage{
 				ID:     id,
-				Status: WorktreeSetupStatusPending,
+				Status: agentproto.WorktreeSetupStatusPending,
 			})
 		}
 	}
@@ -144,9 +83,9 @@ func (t *WorktreeSetupTracker) Begin(in WorktreeSetupBeginInput) {
 	}
 	t.lastSeq[in.SessionID] = seq
 
-	snap := WorktreeSetupSnapshot{
+	snap := agentproto.WorktreeSetupSnapshot{
 		SessionID:   in.SessionID,
-		Phase:       WorktreeSetupPhaseRunning,
+		Phase:       agentproto.WorktreeSetupPhaseRunning,
 		StartedAtMs: t.nowFn().UnixMilli(),
 		Branch:      in.Branch,
 		BaseRef:     in.BaseRef,
@@ -167,7 +106,7 @@ func (t *WorktreeSetupTracker) Begin(in WorktreeSetupBeginInput) {
 	}
 }
 
-func (t *WorktreeSetupTracker) Update(sessionID string, mutate func(*WorktreeSetupSnapshot)) {
+func (t *WorktreeSetupTracker) Update(sessionID string, mutate func(*agentproto.WorktreeSetupSnapshot)) {
 	t.mu.Lock()
 	entry, ok := t.setups[sessionID]
 	if !ok {
@@ -188,15 +127,15 @@ func (t *WorktreeSetupTracker) Update(sessionID string, mutate func(*WorktreeSet
 
 func (t *WorktreeSetupTracker) SetStageStatus(sessionID, stageID, status, detail string) {
 	nowMs := t.nowFn().UnixMilli()
-	t.Update(sessionID, func(s *WorktreeSetupSnapshot) {
+	t.Update(sessionID, func(s *agentproto.WorktreeSetupSnapshot) {
 		for i := range s.Stages {
 			if s.Stages[i].ID != stageID {
 				continue
 			}
-			if s.Stages[i].StartedAtMs == 0 && status != WorktreeSetupStatusPending {
+			if s.Stages[i].StartedAtMs == 0 && status != agentproto.WorktreeSetupStatusPending {
 				s.Stages[i].StartedAtMs = nowMs
 			}
-			if status == WorktreeSetupStatusRunning || status == WorktreeSetupStatusPending {
+			if status == agentproto.WorktreeSetupStatusRunning || status == agentproto.WorktreeSetupStatusPending {
 				s.Stages[i].EndedAtMs = 0
 			} else if s.Stages[i].EndedAtMs == 0 {
 				s.Stages[i].EndedAtMs = nowMs
@@ -211,7 +150,7 @@ func (t *WorktreeSetupTracker) SetStageStatus(sessionID, stageID, status, detail
 }
 
 func (t *WorktreeSetupTracker) PatchStage(sessionID, stageID string, patch WorktreeSetupStagePatch) {
-	t.Update(sessionID, func(s *WorktreeSetupSnapshot) {
+	t.Update(sessionID, func(s *agentproto.WorktreeSetupSnapshot) {
 		for i := range s.Stages {
 			if s.Stages[i].ID != stageID {
 				continue
@@ -230,7 +169,7 @@ func (t *WorktreeSetupTracker) PatchStage(sessionID, stageID string, patch Workt
 
 func (t *WorktreeSetupTracker) AppendTail(sessionID, stageID, line string) {
 	clamped := clampSetupRunes(line, worktreeSetupTailLineMax)
-	t.Update(sessionID, func(s *WorktreeSetupSnapshot) {
+	t.Update(sessionID, func(s *agentproto.WorktreeSetupSnapshot) {
 		for i := range s.Stages {
 			if s.Stages[i].ID != stageID {
 				continue
@@ -269,7 +208,7 @@ func (t *WorktreeSetupTracker) MarkUncancellable(sessionID string) {
 func (t *WorktreeSetupTracker) Cancel(sessionID string) bool {
 	t.mu.Lock()
 	entry, ok := t.setups[sessionID]
-	if !ok || entry.snapshot.Phase != WorktreeSetupPhaseRunning || entry.cancelFn == nil {
+	if !ok || entry.snapshot.Phase != agentproto.WorktreeSetupPhaseRunning || entry.cancelFn == nil {
 		t.mu.Unlock()
 		return false
 	}
@@ -283,7 +222,7 @@ func (t *WorktreeSetupTracker) Cancel(sessionID string) bool {
 }
 
 // Finish finalizes a setup attempt and schedules retention cleanup after retentionDuration.
-func (t *WorktreeSetupTracker) Finish(sessionID, phase, errMsg string) *WorktreeSetupSnapshot {
+func (t *WorktreeSetupTracker) Finish(sessionID, phase, errMsg string) *agentproto.WorktreeSetupSnapshot {
 	nowMs := t.nowFn().UnixMilli()
 	t.mu.Lock()
 	entry, ok := t.setups[sessionID]
@@ -301,14 +240,14 @@ func (t *WorktreeSetupTracker) Finish(sessionID, phase, errMsg string) *Worktree
 		entry.snapshot.Error = ""
 	}
 	for i := range entry.snapshot.Stages {
-		if entry.snapshot.Stages[i].Status == WorktreeSetupStatusRunning {
+		if entry.snapshot.Stages[i].Status == agentproto.WorktreeSetupStatusRunning {
 			switch phase {
-			case WorktreeSetupPhaseDone:
-				entry.snapshot.Stages[i].Status = WorktreeSetupStatusDone
-			case WorktreeSetupPhaseCancelled:
-				entry.snapshot.Stages[i].Status = WorktreeSetupStatusSkipped
+			case agentproto.WorktreeSetupPhaseDone:
+				entry.snapshot.Stages[i].Status = agentproto.WorktreeSetupStatusDone
+			case agentproto.WorktreeSetupPhaseCancelled:
+				entry.snapshot.Stages[i].Status = agentproto.WorktreeSetupStatusSkipped
 			default:
-				entry.snapshot.Stages[i].Status = WorktreeSetupStatusFailed
+				entry.snapshot.Stages[i].Status = agentproto.WorktreeSetupStatusFailed
 			}
 			entry.snapshot.Stages[i].EndedAtMs = nowMs
 		}
@@ -355,7 +294,7 @@ func (t *WorktreeSetupTracker) evict(sessionID string, expectedSeq int64) {
 }
 
 // Get returns a copy of the tracked snapshot for sessionID, or nil if none is active/retained.
-func (t *WorktreeSetupTracker) Get(sessionID string) *WorktreeSetupSnapshot {
+func (t *WorktreeSetupTracker) Get(sessionID string) *agentproto.WorktreeSetupSnapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	entry, ok := t.setups[sessionID]
@@ -385,14 +324,14 @@ func (t *WorktreeSetupTracker) Remove(sessionID string) {
 	}
 }
 
-func cloneWorktreeSetupSnapshot(in WorktreeSetupSnapshot) WorktreeSetupSnapshot {
+func cloneWorktreeSetupSnapshot(in agentproto.WorktreeSetupSnapshot) agentproto.WorktreeSetupSnapshot {
 	out := in
 	if in.SetupScript != nil {
 		sc := *in.SetupScript
 		out.SetupScript = &sc
 	}
 	if len(in.Stages) > 0 {
-		out.Stages = make([]WorktreeSetupStage, len(in.Stages))
+		out.Stages = make([]agentproto.WorktreeSetupStage, len(in.Stages))
 		for i, st := range in.Stages {
 			copied := st
 			if st.Percent != nil {

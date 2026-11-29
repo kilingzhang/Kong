@@ -2,13 +2,13 @@ package main
 
 import (
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 )
 
-func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
+func (a *app) applyAgentSessionEvent(ev agentproto.SessionEvent) {
 	if ev.SessionID == "" {
 		return
 	}
@@ -50,7 +50,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		a.applyAgentTurnCompletedEvent(sv, ev)
 	case "thread_name_updated":
 		if ev.Title != "" {
-			a.mutateAgentIndexSession(ev.SessionID, func(s *agentsvc.Session) bool {
+			a.mutateAgentIndexSession(ev.SessionID, func(s *agentproto.Session) bool {
 				if s.Title == ev.Title {
 					return false
 				}
@@ -69,7 +69,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 // applyAgentReplayedEvents applies historical session events (from
 // agent_session_events_batch or inline attach replay) without mutating the
 // authoritative sidebar index or firing live turn notifications.
-func (a *app) applyAgentReplayedEvents(events []agentsvc.SessionEvent) (replayedAny, needRedraw bool) {
+func (a *app) applyAgentReplayedEvents(events []agentproto.SessionEvent) (replayedAny, needRedraw bool) {
 	if len(events) == 0 {
 		return false, false
 	}
@@ -87,7 +87,7 @@ func (a *app) applyAgentReplayedEvents(events []agentsvc.SessionEvent) (replayed
 	return replayedAny, needRedraw
 }
 
-func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	switch ev.Type {
 	case "queue_updated", "queued_turn_dispatched", "queued_turn_failed":
 		a.applyAgentQueueSessionEvent(sv, ev)
@@ -135,10 +135,10 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 	case "scheduler_event":
 		a.applyAgentSchedulerEvent(sv, ev)
 		return true
-	case agentsvc.SessionEventArtifactNotified, agentsvc.SessionEventExtensionEvent:
+	case agentproto.SessionEventArtifactNotified, agentproto.SessionEventExtensionEvent:
 		a.applyAgentExtensionTimelineEvent(sv, ev)
 		return true
-	case agentsvc.SessionEventExtensionOverlay:
+	case agentproto.SessionEventExtensionOverlay:
 		a.applyAgentExtensionOverlayEvent(sv, ev)
 		return true
 	case "swarm_board_delta":
@@ -149,14 +149,14 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 	case "warning_dismissed":
 		key := strings.TrimSpace(ev.WarningKey)
 		if key == "" {
-			key = agentsvc.SessionWarningKey(ev.Text)
+			key = agentproto.SessionWarningKey(ev.Text)
 		}
 		if key == "" {
 			return true
 		}
 		kept := make([]string, 0, len(sv.warnings))
 		for _, existing := range sv.warnings {
-			if agentsvc.SessionWarningKey(existing) != key {
+			if agentproto.SessionWarningKey(existing) != key {
 				kept = append(kept, existing)
 			}
 		}
@@ -167,10 +167,10 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 		return true
 	case "warning", "guardian_warning":
 		if msg := strings.TrimSpace(ev.Text); msg != "" {
-			key := agentsvc.SessionWarningKey(msg)
+			key := agentproto.SessionWarningKey(msg)
 			dup := false
 			for _, existing := range sv.warnings {
-				if agentsvc.SessionWarningKey(existing) == key {
+				if agentproto.SessionWarningKey(existing) == key {
 					dup = true
 					break
 				}
@@ -191,7 +191,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 			tid := strings.TrimSpace(ev.TurnID)
 			sess, hasSess := a.agentFindSession(ev.SessionID)
 			if txt != "" && tid != "" && sv.activeTurnID == "" && sv.status != "running" && !(hasSess && sess.HasActiveWork()) && !sv.interrupted && sv.status != "error" && (sv.latestTurnID == "" || sv.latestTurnID == tid) {
-				sv.promptSuggestion = &agentsvc.PromptSuggestion{TurnID: tid, Text: txt}
+				sv.promptSuggestion = &agentproto.PromptSuggestion{TurnID: tid, Text: txt}
 				if sv.latestTurnID == "" {
 					sv.latestTurnID = tid
 				}
@@ -209,7 +209,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 
 }
 
-func (a *app) normalizeAgentEventUserItem(sv *agentSessionView, ev *agentsvc.SessionEvent) string {
+func (a *app) normalizeAgentEventUserItem(sv *agentSessionView, ev *agentproto.SessionEvent) string {
 	if ev.Type != "item_started" && ev.Type != "item_completed" {
 		return ""
 	}
@@ -283,7 +283,7 @@ func (a *app) findOrCreateAgentRenderItem(sv *agentSessionView, itemID, turnID, 
 	return ri
 }
 
-func (a *app) applyAgentTurnStartedEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentTurnStartedEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	sv.activeTurnID = ev.TurnID
 	if ev.TurnID != "" {
 		sv.latestTurnID = ev.TurnID
@@ -332,7 +332,7 @@ func (a *app) applyAgentTurnStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 
 }
 
-func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.SessionEvent, itemKind string) {
+func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentproto.SessionEvent, itemKind string) {
 	kind := itemKind
 	if kind == "user" {
 		if !a.applyAgentUserEventItem(sv, ev) {
@@ -368,12 +368,12 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 	wasCompleted := ri.Completed
 	if ri.Kind == "subagent" && ev.Item != nil && ev.Item.Status != "" {
 		ri.Status = ev.Item.Status
-		ri.Completed = agentsvc.IsSubagentSettledStatus(ri.Status)
-	} else if ri.Kind == agentsvc.TurnItemKindNotification {
+		ri.Completed = agentproto.IsSubagentSettledStatus(ri.Status)
+	} else if ri.Kind == agentproto.TurnItemKindNotification {
 		if ev.Item != nil && ev.Item.Status != "" && ev.Item.Status != "running" {
 			ri.Status = ev.Item.Status
 		} else {
-			ri.Status = agentsvc.SubagentStatusCompleted
+			ri.Status = agentproto.SubagentStatusCompleted
 		}
 		ri.Completed = true
 		if ri.StartedAtMs <= 0 {
@@ -387,7 +387,7 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 		sv.compacting = false
 		noteAgentClientCompactionStarted(sv, ri)
 	}
-	if wasCompleted && ri.Kind != "subagent" && ri.Kind != agentsvc.TurnItemKindNotification {
+	if wasCompleted && ri.Kind != "subagent" && ri.Kind != agentproto.TurnItemKindNotification {
 		// Item events arriving out of order would leave a row spinning with
 		// no further completion coming, so record the inversion itself.
 		a.recordAgentItemRestartedDiag(sv, ev, ri)
@@ -395,7 +395,7 @@ func (a *app) applyAgentItemStartedEvent(sv *agentSessionView, ev agentsvc.Sessi
 
 }
 
-func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	switch ev.Type {
 	case "subagent_updated":
 		targetID := ev.ItemID
@@ -417,7 +417,7 @@ func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentsvc.Sessi
 		if nextStatus != "" {
 			ri.Status = nextStatus
 		}
-		ri.Completed = agentsvc.IsSubagentSettledStatus(ri.Status)
+		ri.Completed = agentproto.IsSubagentSettledStatus(ri.Status)
 
 	case "reasoning_summary_part":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "thought")
@@ -499,7 +499,7 @@ func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentsvc.Sessi
 	}
 }
 
-func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentsvc.SessionEvent, itemKind string) {
+func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.SessionEvent, itemKind string) {
 	kind := itemKind
 	if kind == "user" {
 		applied := a.applyAgentUserEventItem(sv, ev)
@@ -538,7 +538,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentsvc.Ses
 		} else {
 			ri.Status = "completed"
 		}
-	} else if ri.Kind != agentsvc.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
+	} else if ri.Kind != agentproto.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
 		ri.Status = "completed"
 	}
 	if ri.Kind == "compaction" {
@@ -568,7 +568,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentsvc.Ses
 
 }
 
-func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 		ownerSID, _ := splitServerEntityID(ev.SessionID)
 		a.invalidateImageThumbFreshnessForServer(ownerSID)
@@ -703,7 +703,7 @@ func (sv *agentSessionView) isTurnSettled(turnID string) bool {
 	return false
 }
 
-func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if ev.Error != "" {
 		attempt, maxAttempts, _, isReconnect := agentchat.ParseReconnectProgress(ev.Error)
 		if ev.RetryAttempt > 0 {

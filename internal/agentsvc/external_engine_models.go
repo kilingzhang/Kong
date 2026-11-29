@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,9 +21,9 @@ const (
 )
 
 type cachedExtEngineModels struct {
-	Models   []ModelOption `json:"models,omitempty"`
-	ProbedAt time.Time     `json:"probed_at,omitempty"`
-	BinPath  string        `json:"bin_path,omitempty"`
+	Models   []agentproto.ModelOption `json:"models,omitempty"`
+	ProbedAt time.Time                `json:"probed_at,omitempty"`
+	BinPath  string                   `json:"bin_path,omitempty"`
 }
 
 type persistedExtEngineModelsDoc struct {
@@ -68,8 +69,8 @@ func (s *Service) saveExternalModelsDiskCache(snapshot map[string]cachedExtEngin
 // ResolveExternalCLIBinaryPath returns the resolved executable path for a managed external CLI driver
 // (claude, cursor, pi, opencode, grok, kimi), or empty string if not currently installed.
 func (s *Service) ResolveExternalCLIBinaryPath(ctx context.Context, driver string) string {
-	drv := NormalizeEngine(driver)
-	if !IsExternalCLIDriver(drv) {
+	drv := agentproto.NormalizeEngine(driver)
+	if !agentproto.IsExternalCLIDriver(drv) {
 		return ""
 	}
 	st, err := s.ExternalCLIBinaryStatus(ctx, drv)
@@ -82,30 +83,30 @@ func (s *Service) ResolveExternalCLIBinaryPath(ctx context.Context, driver strin
 // ExternalEngineModels discovers available models for secondary/external engines
 // (cursor, pi, opencode, grok, kimi) using the registered ProviderDriver first and
 // falling back to lightweight cached CLI probing where supported.
-func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refresh bool) ([]ModelOption, error) {
+func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refresh bool) ([]agentproto.ModelOption, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	eng := NormalizeEngine(engine)
-	if !IsExternalCLIDriver(eng) || eng == EngineClaude {
+	eng := agentproto.NormalizeEngine(engine)
+	if !agentproto.IsExternalCLIDriver(eng) || eng == agentproto.EngineClaude {
 		return nil, ErrUnsupportedCapability
 	}
 
-	drvName, instID := DriverAndInstanceForEngine(eng)
+	drvName, instID := agentproto.DriverAndInstanceForEngine(eng)
 	binPath := s.ResolveExternalCLIBinaryPath(ctx, eng)
 
 	// 1. Check in-memory + lazily loaded disk cache first when not forced and binary path unchanged.
-	var staleFallback []ModelOption
+	var staleFallback []agentproto.ModelOption
 	s.extCLI.modelsMu.Lock()
 	s.loadExternalModelsDiskCacheLocked()
 	if cached, ok := s.extCLI.modelsCache[eng]; ok && cached.BinPath == binPath && len(cached.Models) > 0 {
 		if !refresh && time.Since(cached.ProbedAt) < externalEngineModelsCacheTTL {
-			out := make([]ModelOption, len(cached.Models))
+			out := make([]agentproto.ModelOption, len(cached.Models))
 			copy(out, cached.Models)
 			s.extCLI.modelsMu.Unlock()
 			return out, nil
 		}
-		staleFallback = make([]ModelOption, len(cached.Models))
+		staleFallback = make([]agentproto.ModelOption, len(cached.Models))
 		copy(staleFallback, cached.Models)
 	}
 	s.extCLI.modelsMu.Unlock()
@@ -127,7 +128,7 @@ func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refre
 	// 3. Lightweight CLI fallback probe for CLIs that expose a read-only `models` subcommand.
 	var probeArgs []string
 	switch eng {
-	case EngineCursor, EngineGrok, EngineOpenCode:
+	case agentproto.EngineCursor, agentproto.EngineGrok, agentproto.EngineOpenCode:
 		probeArgs = []string{"models"}
 	default:
 		if len(staleFallback) > 0 {
@@ -161,8 +162,8 @@ func (s *Service) ExternalEngineModels(ctx context.Context, engine string, refre
 	return models, nil
 }
 
-func (s *Service) cacheExternalEngineModels(eng, binPath string, models []ModelOption) {
-	cp := make([]ModelOption, len(models))
+func (s *Service) cacheExternalEngineModels(eng, binPath string, models []agentproto.ModelOption) {
+	cp := make([]agentproto.ModelOption, len(models))
 	copy(cp, models)
 	s.extCLI.modelsMu.Lock()
 	s.loadExternalModelsDiskCacheLocked()
@@ -176,7 +177,7 @@ func (s *Service) cacheExternalEngineModels(eng, binPath string, models []ModelO
 	}
 	snap := make(map[string]cachedExtEngineModels, len(s.extCLI.modelsCache))
 	for k, v := range s.extCLI.modelsCache {
-		mc := make([]ModelOption, len(v.Models))
+		mc := make([]agentproto.ModelOption, len(v.Models))
 		copy(mc, v.Models)
 		v.Models = mc
 		snap[k] = v
@@ -189,13 +190,13 @@ func (s *Service) cacheExternalEngineModels(eng, binPath string, models []ModelO
 // variables and local credential files for secondary coding-agent CLIs.
 // Returns ExternalCLIAuthAuthenticated, ExternalCLIAuthUnauthenticated, or "" (unknown).
 func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
-	drv := NormalizeEngine(driver)
+	drv := agentproto.NormalizeEngine(driver)
 	home := userHomeFromEnv(baseEnv)
 
 	switch drv {
-	case EngineGrok:
+	case agentproto.EngineGrok:
 		if hasAnyEnvKey(baseEnv, "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_API_KEY") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		grokHome := strings.TrimSpace(envLookupSlice(baseEnv, "GROK_HOME"))
 		if grokHome == "" && home != "" {
@@ -203,13 +204,13 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 		}
 		if grokHome != "" && jsonFileHasAnyNonEmptyKey(filepath.Join(grokHome, "auth.json"),
 			"api_key", "apiKey", "access_token", "accessToken", "refresh_token", "refreshToken", "token") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
-		return ExternalCLIAuthUnauthenticated
+		return agentproto.ExternalCLIAuthUnauthenticated
 
-	case EngineCursor:
+	case agentproto.EngineCursor:
 		if hasAnyEnvKey(baseEnv, "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		if home != "" {
 			for _, p := range []string{
@@ -217,7 +218,7 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 				filepath.Join(home, ".config", "cursor", "auth.json"),
 			} {
 				if jsonFileHasAnyNonEmptyKey(p, "accessToken", "access_token", "refreshToken", "refresh_token", "apiKey", "api_key", "token") {
-					return ExternalCLIAuthAuthenticated
+					return agentproto.ExternalCLIAuthAuthenticated
 				}
 			}
 		}
@@ -241,20 +242,20 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 				}
 			}
 		}
-		return ExternalCLIAuthUnauthenticated
+		return agentproto.ExternalCLIAuthUnauthenticated
 
-	case EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		if hasAnyEnvKey(baseEnv,
 			"OPENCODE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY",
 			"GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		xdgData := strings.TrimSpace(envLookupSlice(baseEnv, "XDG_DATA_HOME"))
 		if xdgData == "" && home != "" {
 			xdgData = filepath.Join(home, ".local", "share")
 		}
 		if xdgData != "" && jsonFileIsNonEmptyObject(filepath.Join(xdgData, "opencode", "auth.json")) {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		xdgCfg := strings.TrimSpace(envLookupSlice(baseEnv, "XDG_CONFIG_HOME"))
 		if xdgCfg == "" && home != "" {
@@ -263,18 +264,18 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 		if xdgCfg != "" {
 			for _, name := range []string{"opencode.json", "config.json"} {
 				if jsonFileHasNonEmptySubObject(filepath.Join(xdgCfg, "opencode", name), "provider") {
-					return ExternalCLIAuthAuthenticated
+					return agentproto.ExternalCLIAuthAuthenticated
 				}
 			}
 		}
-		return ExternalCLIAuthUnauthenticated
+		return agentproto.ExternalCLIAuthUnauthenticated
 
-	case EnginePi:
+	case agentproto.EnginePi:
 		if hasAnyEnvKey(baseEnv,
 			"PI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
 			"GOOGLE_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "GROQ_API_KEY",
 			"MISTRAL_API_KEY", "DEEPSEEK_API_KEY") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		piDir := strings.TrimSpace(envLookupSlice(baseEnv, "PI_CODING_AGENT_DIR"))
 		if piDir == "" && home != "" {
@@ -282,17 +283,17 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 		}
 		if piDir != "" {
 			if jsonFileIsNonEmptyObject(filepath.Join(piDir, "auth.json")) {
-				return ExternalCLIAuthAuthenticated
+				return agentproto.ExternalCLIAuthAuthenticated
 			}
 			if jsonFileHasNonEmptySubObject(filepath.Join(piDir, "models.json"), "providers") {
-				return ExternalCLIAuthAuthenticated
+				return agentproto.ExternalCLIAuthAuthenticated
 			}
 		}
-		return ExternalCLIAuthUnauthenticated
+		return agentproto.ExternalCLIAuthUnauthenticated
 
-	case EngineKimi:
+	case agentproto.EngineKimi:
 		if hasAnyEnvKey(baseEnv, "KIMI_API_KEY", "MOONSHOT_API_KEY", "OPENAI_API_KEY") {
-			return ExternalCLIAuthAuthenticated
+			return agentproto.ExternalCLIAuthAuthenticated
 		}
 		kimiDir := strings.TrimSpace(envLookupSlice(baseEnv, "KIMI_HOME"))
 		if kimiDir == "" && home != "" {
@@ -301,13 +302,13 @@ func detectExternalCLIAuthStatus(driver string, baseEnv []string) string {
 		if kimiDir != "" {
 			if jsonFileHasAnyNonEmptyKey(filepath.Join(kimiDir, "credentials.json"),
 				"api_key", "apiKey", "access_token", "accessToken", "refresh_token", "refreshToken", "token") {
-				return ExternalCLIAuthAuthenticated
+				return agentproto.ExternalCLIAuthAuthenticated
 			}
 			if tomlFileLooksAuthenticated(filepath.Join(kimiDir, "config.toml")) {
-				return ExternalCLIAuthAuthenticated
+				return agentproto.ExternalCLIAuthAuthenticated
 			}
 		}
-		return ExternalCLIAuthUnauthenticated
+		return agentproto.ExternalCLIAuthUnauthenticated
 	}
 	return ""
 }
@@ -438,10 +439,10 @@ func cleanModelDisplayString(raw string) string {
 	return strings.TrimSpace(s)
 }
 
-func parseCLIModelsOutput(raw string) []ModelOption {
+func parseCLIModelsOutput(raw string) []agentproto.ModelOption {
 	lines := strings.Split(raw, "\n")
 	seen := make(map[string]bool)
-	var out []ModelOption
+	var out []agentproto.ModelOption
 	for _, line := range lines {
 		clean := cleanModelDisplayString(line)
 		if clean == "" {
@@ -483,7 +484,7 @@ func parseCLIModelsOutput(raw string) []ModelOption {
 		if display == "" {
 			display = id
 		}
-		out = append(out, ModelOption{
+		out = append(out, agentproto.ModelOption{
 			ID:              id,
 			Model:           id,
 			DisplayName:     display,

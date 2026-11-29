@@ -3,15 +3,15 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"time"
 )
 
-func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
+func (a *app) applyCodexStatus(serverID string, st agentproto.DaemonStatus) {
 	sid := normalizeServerID(serverID)
 	now := time.Now()
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentsvc.BuildCodexProviderStatusSnapshot(st))
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentproto.BuildCodexProviderStatusSnapshot(st))
 	}
 	if sid == localServerID {
 		if len(st.Models) == 0 && st.Error != "" && len(a.agent.providerStat.daemon.Models) > 0 {
@@ -37,7 +37,7 @@ func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
 	a.gw.mu.Unlock()
 }
 
-func (a *app) codexStatusForServer(serverID string) (agentsvc.DaemonStatus, bool) {
+func (a *app) codexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return a.agent.providerStat.daemon, a.agent.providerStat.daemonLoaded || len(a.agent.providerStat.daemon.Models) > 0
@@ -47,7 +47,7 @@ func (a *app) codexStatusForServer(serverID string) (agentsvc.DaemonStatus, bool
 	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.providers.daemonStatus, cur.providers.daemonLoaded || len(cur.providers.daemonStatus.Models) > 0
 	}
-	return agentsvc.DaemonStatus{}, false
+	return agentproto.DaemonStatus{}, false
 }
 
 func (a *app) codexLoadingForServer(serverID string) bool {
@@ -99,7 +99,7 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 	if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
 		a.refreshClaudeStatusForServerAsync(sid, false)
 	}
-	if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentsvc.EngineFake)) == 0 {
+	if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentproto.EngineFake)) == 0 {
 		a.refreshFakeProviderStatusForServerAsync(sid)
 	}
 	if sid != localServerID {
@@ -123,20 +123,20 @@ func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
 		a.ensureModelCatalogsForServerAsync(sid)
 	case composerScopeOrchestration:
 		return
-	case agentsvc.EngineCodex:
+	case agentproto.EngineCodex:
 		if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(sid, 60*time.Second) {
 			a.refreshCodexStatusForServerAsync(sid)
 		}
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(sid, 60*time.Second) {
 			a.refreshAntigravityStatusForServerAsync(sid)
 		}
-	case agentsvc.EngineClaude:
+	case agentproto.EngineClaude:
 		if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
 			a.refreshClaudeStatusForServerAsync(sid, false)
 		}
-	case agentsvc.EngineFake:
-		if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentsvc.EngineFake)) == 0 {
+	case agentproto.EngineFake:
+		if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentproto.EngineFake)) == 0 {
 			a.refreshFakeProviderStatusForServerAsync(sid)
 		}
 	default:
@@ -240,13 +240,13 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		// without waiting for codex app-server cold startup when client has no models yet.
 		if !alreadyHasModels {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), cachedTimeout)
-			var cachedSnap agentsvc.ProviderStatusSnapshot
+			var cachedSnap agentproto.ProviderStatusSnapshot
 			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{
-				"driver": agentsvc.EngineCodex,
+				"driver": agentproto.EngineCodex,
 				"cached": true,
 			}, &cachedSnap)
 			fastCancel()
-			cached, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](cachedSnap)
+			cached, _ := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](cachedSnap)
 			if cacheErr == nil && len(cached.Models) > 0 {
 				snap := cached
 				applyCached := func() {
@@ -279,11 +279,11 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		// Stage 2: live provider.status refresh for Codex.
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
-		var liveSnap agentsvc.ProviderStatusSnapshot
+		var liveSnap agentproto.ProviderStatusSnapshot
 		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
-			"driver": agentsvc.EngineCodex,
+			"driver": agentproto.EngineCodex,
 		}, &liveSnap)
-		st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](liveSnap)
+		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](liveSnap)
 		apply := func() {
 			if a.serverGenFor(sid) != gen {
 				if sid != localServerID {
@@ -332,14 +332,14 @@ func (a *app) refreshFakeProviderStatusForServerAsync(serverID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var snap agentsvc.ProviderStatusSnapshot
+		var snap agentproto.ProviderStatusSnapshot
 		_, err := a.callServerNode(ctx, sid, "provider.configure", map[string]any{
-			"driver": agentsvc.EngineFake,
+			"driver": agentproto.EngineFake,
 			"config": map[string]any{"locale": locale},
 		}, &snap)
 		if err != nil {
 			_, err = a.callServerNode(ctx, sid, "provider.status", map[string]any{
-				"driver": agentsvc.EngineFake,
+				"driver": agentproto.EngineFake,
 			}, &snap)
 		}
 		if err != nil {

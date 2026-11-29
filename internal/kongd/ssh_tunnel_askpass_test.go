@@ -25,8 +25,8 @@ import (
 
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/transport/sshconfig"
@@ -614,8 +614,8 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 		}
 
 		// Open a binary `kong.terminal.v1` PTY stream over the SSH tunnel and verify live echo!
-		var created termsvc.SessionInfo
-		if _, err := cliFwd.Call(ctx, "terminal.create", termsvc.CreateParams{
+		var created kongproto.SessionInfo
+		if _, err := cliFwd.Call(ctx, "terminal.create", kongproto.CreateParams{
 			Cols: 80,
 			Rows: 24,
 		}, &created); err != nil {

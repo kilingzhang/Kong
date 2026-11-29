@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -15,14 +15,14 @@ type agentContextArcSeg struct {
 	active bool
 }
 
-func agentContextHasBreakdown(tu *agentsvc.TokenUsageSnapshot) bool {
+func agentContextHasBreakdown(tu *agentproto.TokenUsageSnapshot) bool {
 	if tu == nil {
 		return false
 	}
 	return tu.LastInputTokens > 0 || tu.LastCachedInputTokens > 0 || tu.LastOutputTokens > 0 || tu.LastReasoningOutputTokens > 0
 }
 
-func agentContextCategories(dark bool, p uiPalette, tx locales.Messages, tu *agentsvc.TokenUsageSnapshot, used int64) [4]agentContextCategory {
+func agentContextCategories(dark bool, p uiPalette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]agentContextCategory {
 	def := uiColors(dark)
 	pickCol := func(c, fallback ui.Color) ui.Color {
 		if c.A > 0 {
@@ -149,7 +149,7 @@ func formatAgentCacheHitRate(cached, input int64) (string, bool) {
 	return strconv.Itoa(int(math.Round(pct))) + "%", true
 }
 
-func agentContextCacheHitDisplay(tu *agentsvc.TokenUsageSnapshot) (text string, isCurrent bool, ok bool) {
+func agentContextCacheHitDisplay(tu *agentproto.TokenUsageSnapshot) (text string, isCurrent bool, ok bool) {
 	if tu == nil {
 		return "—", false, false
 	}

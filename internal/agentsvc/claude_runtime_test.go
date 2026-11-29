@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +17,7 @@ import (
 	"time"
 
 	"kong/internal/kongdb"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 )
 
 // Done is read by RefreshClaudeStatusForInstance once the caller has joined a refresh.
@@ -30,7 +31,7 @@ func (ctx claudeRefreshWaitContext) Done() <-chan struct{} {
 	return ctx.Context.Done()
 }
 
-func newClaudeRefreshTestService(t *testing.T, script string, probe ClaudeProbeFunc, opts Options) *Service {
+func newClaudeRefreshTestService(t *testing.T, script string, probe agentproto.ClaudeProbeFunc, opts Options) *Service {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a fake POSIX Claude executable")
@@ -45,9 +46,9 @@ func newClaudeRefreshTestService(t *testing.T, script string, probe ClaudeProbeF
 		t.Fatal(err)
 	}
 	config, err := json.Marshal(persistedExternalCLIsDoc{
-		UpdatePolicy: BinaryUpdatePolicyManual,
+		UpdatePolicy: agentproto.BinaryUpdatePolicyManual,
 		Runtimes: map[string]persistedExtCLIRuntime{
-			EngineClaude: {Config: ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: bin}},
+			agentproto.EngineClaude: {Config: agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeCustom, CustomBinaryPath: bin}},
 		},
 	})
 	if err != nil {
@@ -96,19 +97,19 @@ func TestClaudeStatusRefreshCoalescesConcurrentCallers(t *testing.T) {
 	release := make(chan struct{})
 	svc := newClaudeRefreshTestService(t, `
 printf '%s\n' "$1" >> "$0.calls"
-printf '%s\n' '2.1.329 (Claude Code)'`, func(ctx context.Context, _, _ string, _ []string) (ClaudeCapabilitiesProbe, error) {
+printf '%s\n' '2.1.329 (Claude Code)'`, func(ctx context.Context, _, _ string, _ []string) (agentproto.ClaudeCapabilitiesProbe, error) {
 		probes.Add(1)
 		probeStarted <- struct{}{}
 		select {
 		case <-release:
 		case <-ctx.Done():
-			return ClaudeCapabilitiesProbe{}, ctx.Err()
+			return agentproto.ClaudeCapabilitiesProbe{}, ctx.Err()
 		}
-		return ClaudeCapabilitiesProbe{
+		return agentproto.ClaudeCapabilitiesProbe{
 			Email: "shared@example.test", SubscriptionType: "pro",
-			UsageLimits: &usagesvc.ProviderAccountLimits{},
+			UsageLimits: &kongproto.ProviderAccountLimits{},
 		}, nil
-	}, Options{OnClaudeStatusChanged: func(ClaudeStatus) { broadcasts.Add(1) }})
+	}, Options{OnClaudeStatusChanged: func(agentproto.ClaudeStatus) { broadcasts.Add(1) }})
 
 	leaderCtx, cancelLeader := context.WithCancel(t.Context())
 	defer cancelLeader()
@@ -121,7 +122,7 @@ printf '%s\n' '2.1.329 (Claude Code)'`, func(ctx context.Context, _, _ string, _
 
 	waiterCtx := claudeRefreshWaitContext{Context: t.Context(), waiting: make(chan struct{})}
 	waiterDone := make(chan error, 1)
-	waiterStatus := make(chan ClaudeStatus, 1)
+	waiterStatus := make(chan agentproto.ClaudeStatus, 1)
 	go func() {
 		status, err := svc.RefreshClaudeStatusForInstance(waiterCtx, "claude:default", true)
 		waiterStatus <- status
@@ -171,15 +172,15 @@ func TestClaudeStatusRefreshCancelsWhenLastCallerLeaves(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	defer close(releaseFirst)
 	svc := newClaudeRefreshTestService(t, `printf '%s\n' '2.1.329 (Claude Code)'`,
-		func(ctx context.Context, _, _ string, _ []string) (ClaudeCapabilitiesProbe, error) {
+		func(ctx context.Context, _, _ string, _ []string) (agentproto.ClaudeCapabilitiesProbe, error) {
 			if probes.Add(1) == 1 {
 				close(firstStarted)
 				<-ctx.Done()
 				close(firstCanceled)
 				<-releaseFirst
-				return ClaudeCapabilitiesProbe{}, ctx.Err()
+				return agentproto.ClaudeCapabilitiesProbe{}, ctx.Err()
 			}
-			return ClaudeCapabilitiesProbe{Email: "retry@example.test", SubscriptionType: "pro"}, nil
+			return agentproto.ClaudeCapabilitiesProbe{Email: "retry@example.test", SubscriptionType: "pro"}, nil
 		}, Options{})
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -209,7 +210,7 @@ func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
 	releaseOld := make(chan struct{})
 	defer close(releaseOld)
 	svc := newClaudeRefreshTestService(t, `printf '%s\n' '2.1.329 (Claude Code)'`,
-		func(_ context.Context, _, _ string, env []string) (ClaudeCapabilitiesProbe, error) {
+		func(_ context.Context, _, _ string, env []string) (agentproto.ClaudeCapabilitiesProbe, error) {
 			email := "new@example.test"
 			for _, variable := range env {
 				if variable == "KONG_TEST_CLAUDE_ACCOUNT=old" {
@@ -218,10 +219,10 @@ func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
 					email = "old@example.test"
 				}
 			}
-			return ClaudeCapabilitiesProbe{Email: email, SubscriptionType: "pro"}, nil
+			return agentproto.ClaudeCapabilitiesProbe{Email: email, SubscriptionType: "pro"}, nil
 		}, Options{})
 	svc.claude.mu.Lock()
-	svc.claude.cfg = normalizeClaudeConfig(ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "old"}})
+	svc.claude.cfg = normalizeClaudeConfig(agentproto.ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "old"}})
 	svc.claude.mu.Unlock()
 	oldDone := make(chan error, 1)
 	go func() {
@@ -230,7 +231,7 @@ func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
 	}()
 	waitClaudeRefreshTest(t, oldStarted)
 
-	status, err := svc.ConfigureClaude(t.Context(), ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "new"}})
+	status, err := svc.ConfigureClaude(t.Context(), agentproto.ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "new"}})
 	if err != nil || status.Email != "new@example.test" {
 		t.Fatalf("new configuration status = %+v, %v", status, err)
 	}
@@ -249,12 +250,12 @@ func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
 
 func TestClaudeStatusRefreshCoalescesColdVersionFailure(t *testing.T) {
 	svc := newClaudeRefreshTestService(t, `printf '%s\n' "$1" >> "$0.calls"; exit 1`,
-		func(context.Context, string, string, []string) (ClaudeCapabilitiesProbe, error) {
-			return ClaudeCapabilitiesProbe{}, errors.New("unexpected capability probe")
+		func(context.Context, string, string, []string) (agentproto.ClaudeCapabilitiesProbe, error) {
+			return agentproto.ClaudeCapabilitiesProbe{}, errors.New("unexpected capability probe")
 		}, Options{})
 
 	type result struct {
-		status ClaudeStatus
+		status agentproto.ClaudeStatus
 		err    error
 	}
 	refresh := func(ctx context.Context, force bool) <-chan result {
@@ -305,11 +306,11 @@ func TestClaudeProbeClassificationModelsAndEffortCaps(t *testing.T) {
 	}
 
 	// 2. Custom endpoint auth classification (e.g. local Anthropic-compatible gateway).
-	probe := ClaudeCapabilitiesProbe{
+	probe := agentproto.ClaudeCapabilitiesProbe{
 		Version:        "2.1.329",
 		TokenSource:    "env",
 		CustomEndpoint: "http://127.0.0.1:3425",
-		Models: []ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				ID:               "custom-sonnet-gateway",
 				Model:            "custom-sonnet-gateway",
@@ -329,13 +330,13 @@ func TestClaudeProbeClassificationModelsAndEffortCaps(t *testing.T) {
 		},
 	}
 	authStatus, acct, _ := classifyClaudeAuth(probe)
-	if authStatus != ClaudeAuthStatusAuthenticated || !acct.SignedIn || acct.AuthMode != "customEndpoint" || !strings.Contains(acct.AccountLabel, "127.0.0.1:3425") {
+	if authStatus != agentproto.ClaudeAuthStatusAuthenticated || !acct.SignedIn || acct.AuthMode != "customEndpoint" || !strings.Contains(acct.AccountLabel, "127.0.0.1:3425") {
 		t.Fatalf("unexpected custom endpoint auth classification: status=%q acct=%+v", authStatus, acct)
 	}
 
 	// 3. Bedrock classification.
-	bedrockStatus, bedrockAcct, _ := classifyClaudeAuth(ClaudeCapabilitiesProbe{APIProvider: "bedrock"})
-	if bedrockStatus != ClaudeAuthStatusAuthenticated || !bedrockAcct.SignedIn || bedrockAcct.AuthMode != "bedrock" || bedrockAcct.AccountLabel != "Amazon Bedrock" {
+	bedrockStatus, bedrockAcct, _ := classifyClaudeAuth(agentproto.ClaudeCapabilitiesProbe{APIProvider: "bedrock"})
+	if bedrockStatus != agentproto.ClaudeAuthStatusAuthenticated || !bedrockAcct.SignedIn || bedrockAcct.AuthMode != "bedrock" || bedrockAcct.AccountLabel != "Amazon Bedrock" {
 		t.Fatalf("unexpected bedrock classification: status=%q acct=%+v", bedrockStatus, bedrockAcct)
 	}
 
@@ -573,18 +574,18 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	}
 
 	probeCalls := 0
-	var statusBroadcasts []ClaudeStatus
+	var statusBroadcasts []agentproto.ClaudeStatus
 	svc, err := New(Options{
 		StateDir: stateDir,
-		ClaudeProbeFunc: func(_ context.Context, binPath, cfgDir string, _ []string) (ClaudeCapabilitiesProbe, error) {
+		ClaudeProbeFunc: func(_ context.Context, binPath, cfgDir string, _ []string) (agentproto.ClaudeCapabilitiesProbe, error) {
 			probeCalls++
-			return ClaudeCapabilitiesProbe{
+			return agentproto.ClaudeCapabilitiesProbe{
 				Version:          "2.1.329",
 				SubscriptionType: "max",
 				Email:            "dev@example.com",
 				SlashCommands:    []string{"/compact", "/clear", "/review"},
 				FastModeState:    "enabled",
-				Models: []ModelOption{
+				Models: []agentproto.ModelOption{
 					{
 						ID:                     "claude-opus-4-6",
 						Model:                  "claude-opus-4-6",
@@ -597,7 +598,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 				},
 			}, nil
 		},
-		OnClaudeStatusChanged: func(st ClaudeStatus) {
+		OnClaudeStatusChanged: func(st agentproto.ClaudeStatus) {
 			statusBroadcasts = append(statusBroadcasts, st)
 		},
 	})
@@ -607,7 +608,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	defer svc.Close()
 
 	ctx := context.Background()
-	st, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir, CustomModels: []string{"claude-custom-1"}})
+	st, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir, CustomModels: []string{"claude-custom-1"}})
 	if err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
@@ -615,7 +616,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 		t.Fatalf("expected ConfigDir %q, got %q", claudeCfgDir, st.Config.ConfigDir)
 	}
 	// Inject binary path via external CLI config override so ResolveClaudeBinaryPath finds fakeBin.
-	_, err = svc.ConfigureExternalCLIBinary(ctx, EngineClaude, ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeBin})
+	_, err = svc.ConfigureExternalCLIBinary(ctx, agentproto.EngineClaude, agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeCustom, CustomBinaryPath: fakeBin})
 	if err != nil {
 		t.Fatalf("ConfigureExternalCLIBinary: %v", err)
 	}
@@ -640,9 +641,9 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	if importedCount != 1 {
 		t.Fatalf("expected 1 imported Claude session, got %d", importedCount)
 	}
-	var sess Session
+	var sess agentproto.Session
 	for _, s := range snap.Sessions {
-		if s.EffectiveEngine() == EngineClaude && s.ProjectID == proj.ID {
+		if s.EffectiveEngine() == agentproto.EngineClaude && s.ProjectID == proj.ID {
 			sess = s
 			break
 		}
@@ -674,11 +675,11 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 	}
 
 	// ForkSession creates a forked Claude session.
-	forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{SessionID: sess.ID})
+	forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: sess.ID})
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if forked.EffectiveEngine() != EngineClaude || forked.ID == sess.ID {
+	if forked.EffectiveEngine() != agentproto.EngineClaude || forked.ID == sess.ID {
 		t.Fatalf("unexpected forked session: %+v", forked)
 	}
 
@@ -689,7 +690,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 
 func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	// 1. Bedrock & Vertex model routing extraction.
-	var probe ClaudeCapabilitiesProbe
+	var probe agentproto.ClaudeCapabilitiesProbe
 	initRaw := json.RawMessage(`{
 		"claude_code_version": "2.1.329",
 		"models": [
@@ -727,8 +728,8 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	var gotRateUpdates int
 	svc, err := New(Options{
 		StateDir: t.TempDir(),
-		OnRateLimitsUpdated: func(lim usagesvc.ProviderAccountLimits) {
-			if lim.Driver == usagesvc.ProviderClaude && len(lim.Windows) > 0 {
+		OnRateLimitsUpdated: func(lim kongproto.ProviderAccountLimits) {
+			if lim.Driver == kongproto.ProviderClaude && len(lim.Windows) > 0 {
 				gotRateUpdates++
 			}
 		},
@@ -744,7 +745,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	}
 
 	// 4. ConfigureClaude clamps AutoCompactWindow and persists LaunchArgs + Env.
-	st, err := svc.ConfigureClaude(context.Background(), ClaudeConfig{
+	st, err := svc.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{
 		AutoCompactWindow: 50_000, // below min 100k -> clamped to 100,000
 		LaunchArgs:        "--chrome",
 		Env:               map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"},
@@ -752,7 +753,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
-	if st.Config.AutoCompactWindow != ClaudeAutoCompactWindowMin || st.Config.LaunchArgs != "--chrome" || st.Config.Env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] != "1" {
+	if st.Config.AutoCompactWindow != agentproto.ClaudeAutoCompactWindowMin || st.Config.LaunchArgs != "--chrome" || st.Config.Env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] != "1" {
 		t.Fatalf("unexpected normalized ClaudeConfig: %+v", st.Config)
 	}
 
@@ -761,21 +762,21 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	if err := os.WriteFile(fakeTitleBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '2.1.329 (Claude Code)'; exit 0; fi\necho '{\"result\":\"WebSocket Reconnect Backoff\",\"is_error\":false}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineClaude, ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeTitleBin}); err != nil {
+	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), agentproto.EngineClaude, agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeCustom, CustomBinaryPath: fakeTitleBin}); err != nil {
 		t.Fatal(err)
 	}
 	proj, _, err := svc.AddProject("TitleProj", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Title = "Placeholder"
 		st.TitleAuto = true
 	}); err != nil {
@@ -784,14 +785,14 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	sess, _, _ = svc.store.FindSession(sess.ID)
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
-		Turns: []HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-1",
-			Items: []TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u1", Kind: "user", Text: "Refactor WebSocket reconnect backoff"},
 				{ID: "a1", Kind: "assistant", Text: "Done."},
 			},
 		}},
-		TokenUsage: &TokenUsageSnapshot{LastInputTokens: 250_000},
+		TokenUsage: &agentproto.TokenUsageSnapshot{LastInputTokens: 250_000},
 	})
 	if started := svc.maybeGenerateSessionTitle(sess, "", "turn-1"); !started {
 		t.Fatal("expected maybeGenerateSessionTitle to start for EngineClaude session")
@@ -811,7 +812,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	}
 
 	// Idle compaction timer arms only when IdleCompactionMode == before_expiry and tokens >= 200K.
-	_, _ = svc.ConfigureClaude(context.Background(), ClaudeConfig{IdleCompactionMode: ClaudeIdleCompactionBeforeExpiry})
+	_, _ = svc.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{IdleCompactionMode: agentproto.ClaudeIdleCompactionBeforeExpiry})
 	svc.scheduleClaudeIdleCompactionTimer(sess.ID)
 	svc.claude.mu.Lock()
 	armed := svc.claude.idleCompactTimers[sess.ID] != nil
@@ -831,7 +832,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	// even if cumulative session InputTokens exceeds 200K.
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID:  sess.ID,
-		TokenUsage: &TokenUsageSnapshot{InputTokens: 500_000, TotalTokens: 500_000},
+		TokenUsage: &agentproto.TokenUsageSnapshot{InputTokens: 500_000, TotalTokens: 500_000},
 	})
 	svc.scheduleClaudeIdleCompactionTimer(sess.ID)
 	svc.claude.mu.Lock()
@@ -859,7 +860,7 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 		t.Fatalf("expected no upgrade-required models for 2.1.330, got %+v", reqsNew)
 	}
 
-	var ultraProbe ClaudeCapabilitiesProbe
+	var ultraProbe agentproto.ClaudeCapabilitiesProbe
 	parseClaudeInitProbeResponse(json.RawMessage(`{
 		"models": [
 			{"value": "claude-opus-4-7", "displayName": "Claude Opus 4.7", "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high", "ultracode"]}
@@ -897,7 +898,7 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 		workBase = resolved
 	}
 	workDir := filepath.Join(workBase, "claude-work")
-	st, err := svc.UpsertClaudeInstance(context.Background(), ClaudeAccountInstance{
+	st, err := svc.UpsertClaudeInstance(context.Background(), agentproto.ClaudeAccountInstance{
 		Name:      "Work",
 		ConfigDir: workDir,
 		Env:       map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com"},
@@ -914,11 +915,11 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 	if got := svc.ClaudeConfigForInstance("work"); got.Env["ANTHROPIC_BASE_URL"] != "https://gateway.example.com" {
 		t.Fatalf("expected work env, got %+v", got.Env)
 	}
-	st, err = svc.SelectClaudeInstance(context.Background(), DefaultClaudeInstanceID)
-	if err != nil || st.Config.ActiveInstanceID != DefaultClaudeInstanceID {
+	st, err = svc.SelectClaudeInstance(context.Background(), agentproto.DefaultClaudeInstanceID)
+	if err != nil || st.Config.ActiveInstanceID != agentproto.DefaultClaudeInstanceID {
 		t.Fatalf("SelectClaudeInstance(default): st=%+v err=%v", st.Config, err)
 	}
-	if _, err := svc.RemoveClaudeInstance(context.Background(), DefaultClaudeInstanceID); err == nil {
+	if _, err := svc.RemoveClaudeInstance(context.Background(), agentproto.DefaultClaudeInstanceID); err == nil {
 		t.Fatal("expected error when attempting to remove default Claude instance")
 	}
 	st, err = svc.RemoveClaudeInstance(context.Background(), "work")
@@ -987,14 +988,14 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	drv := &claudeForkTestDriver{fakeUnifiedDriver: fakeUnifiedDriver{driverName: DriverClaude}}
+	drv := &claudeForkTestDriver{fakeUnifiedDriver: fakeUnifiedDriver{driverName: agentproto.DriverClaude}}
 	svc, err := New(Options{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
 	svc.RegisterDriver(drv)
-	if _, err := svc.ConfigureClaude(context.Background(), ClaudeConfig{ConfigDir: cfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{ConfigDir: cfgDir}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1002,15 +1003,15 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Title:     "Busy Claude Session",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "running"
 		st.SetActiveNativeThreadID(srcNativeID)
 	})
@@ -1020,9 +1021,9 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  srcNativeID,
-		Turns: []HydrateTurn{
-			{TurnID: "turn-1", Status: "completed", Items: []TurnItem{{ID: "u1", Kind: "user", Text: "Turn 1"}, {ID: "a1", Kind: "assistant", Text: "Reply 1"}}},
-			{TurnID: "turn-2", Status: "completed", Items: []TurnItem{{ID: "u2", Kind: "user", Text: "Turn 2"}, {ID: "a2", Kind: "assistant", Text: "Reply 2"}}},
+		Turns: []agentproto.HydrateTurn{
+			{TurnID: "turn-1", Status: "completed", Items: []agentproto.TurnItem{{ID: "u1", Kind: "user", Text: "Turn 1"}, {ID: "a1", Kind: "assistant", Text: "Reply 1"}}},
+			{TurnID: "turn-2", Status: "completed", Items: []agentproto.TurnItem{{ID: "u2", Kind: "user", Text: "Turn 2"}, {ID: "a2", Kind: "assistant", Text: "Reply 2"}}},
 		},
 	})
 
@@ -1035,12 +1036,12 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 		bgRunning: true,
 	}
 	svc.providers.providerMu.Lock()
-	svc.providers.providerSessions[sess.ID] = &managedProviderSession{driverName: DriverClaude, ps: liveSess}
+	svc.providers.providerSessions[sess.ID] = &managedProviderSession{driverName: agentproto.DriverClaude, ps: liveSess}
 	svc.providers.providerMu.Unlock()
 	svc.setActiveTurn(sess.ID, "turn-3")
 
 	// 1. Forking from an earlier completed turn while turn-3 + background task are active.
-	forkedHist, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+	forkedHist, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{
 		SessionID:  sess.ID,
 		LastTurnID: "turn-1",
 	})
@@ -1061,7 +1062,7 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	}
 
 	// 2. Forking from head while turn-3 + background task are active anchors at last completed turn (a2), never a3-pending.
-	forkedHead, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+	forkedHead, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{
 		SessionID: sess.ID,
 	})
 	if err != nil {
@@ -1081,7 +1082,7 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 	if err := os.Remove(transcriptPath); err != nil {
 		t.Fatal(err)
 	}
-	forkedFallback, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+	forkedFallback, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{
 		SessionID: sess.ID,
 	})
 	if err != nil {
@@ -1099,11 +1100,11 @@ func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
 
 	// 4. When turn is idle and only a background task is running, native fork still runs without closing liveSess.
 	svc.clearActiveTurn(sess.ID)
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) { st.Status = "idle" })
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.Status = "idle" })
 	if err != nil {
 		t.Fatal(err)
 	}
-	forkedBgOnly, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+	forkedBgOnly, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{
 		SessionID: sess.ID,
 	})
 	if err != nil {
@@ -1135,7 +1136,7 @@ func TestReadClaudeTranscriptTurnsPlans(t *testing.T) {
 	if len(turns) != 1 {
 		t.Fatalf("expected 1 turn, got %+v", turns)
 	}
-	var todoItem, exitItem *TurnItem
+	var todoItem, exitItem *agentproto.TurnItem
 	for i := range turns[0].Items {
 		it := &turns[0].Items[i]
 		if it.Kind == "mcp_tool" {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -53,11 +54,11 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentsvc.ProviderBinaryState{
-		Driver:           agentsvc.EngineCodex,
+	a.agent.binCodex.binary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.164.0",
-		Phase:            agentsvc.BinaryPhaseIdle,
+		Phase:            agentproto.BinaryPhaseIdle,
 	}
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
@@ -194,12 +195,12 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 
 	// Helper to simulate completed turns and prompt suggestions arriving from daemon.
 	emitCompletedTurn := func(turnID, assistantText, suggestionText string) {
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: sess.ID,
 			TurnID:    turnID,
 		})
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: sess.ID,
 			TurnID:    turnID,
@@ -207,14 +208,14 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 			Status:    "assistant",
 			Text:      assistantText,
 		})
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: sess.ID,
 			TurnID:    turnID,
 			Status:    "completed",
 		})
 		if suggestionText != "" {
-			a.applyAgentSessionEvent(agentsvc.SessionEvent{
+			a.applyAgentSessionEvent(agentproto.SessionEvent{
 				Type:      "prompt_suggestion",
 				SessionID: sess.ID,
 				TurnID:    turnID,
@@ -467,7 +468,7 @@ func withSynchronousExperimentalApply(t *testing.T) chan struct{} {
 func TestPromptSuggestionConnectPullsServerState(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	ctx, cl := promptSuggestionTestLocalServer(t)
-	if _, err := cl.Call(ctx, "agent.experimental.configure", agentsvc.ExperimentalConfig{PromptSuggestions: true}, nil); err != nil {
+	if _, err := cl.Call(ctx, "agent.experimental.configure", agentproto.ExperimentalConfig{PromptSuggestions: true}, nil); err != nil {
 		t.Fatalf("configure server: %v", err)
 	}
 
@@ -487,7 +488,7 @@ func TestPromptSuggestionConnectPullsServerState(t *testing.T) {
 	if !a.prefs.Developer.PromptSuggestions {
 		t.Fatal("expected connect to pull PromptSuggestions=true from the local server")
 	}
-	var st agentsvc.ExperimentalState
+	var st agentproto.ExperimentalState
 	if _, err := cl.Call(ctx, "agent.experimental.status", nil, &st); err != nil {
 		t.Fatalf("agent.experimental.status: %v", err)
 	}
@@ -501,8 +502,8 @@ func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
 	_, cl := promptSuggestionTestLocalServer(t)
 
 	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(context.Context, *kongrpc.Client) (agentsvc.ExperimentalState, error) {
-		return agentsvc.ExperimentalState{}, context.DeadlineExceeded
+	agentExperimentalStatusFetch = func(context.Context, *kongrpc.Client) (agentproto.ExperimentalState, error) {
+		return agentproto.ExperimentalState{}, context.DeadlineExceeded
 	}
 	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
 
@@ -511,10 +512,10 @@ func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
 	a.server.client = cl
 	a.server.connected = true
 
-	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, false)
+	a.onAgentServerConnected(agentproto.IndexSnapshot{}, false)
 	time.Sleep(250 * time.Millisecond)
 
-	var st agentsvc.ExperimentalState
+	var st agentproto.ExperimentalState
 	if _, err := cl.Call(context.Background(), "agent.experimental.status", nil, &st); err != nil {
 		t.Fatalf("agent.experimental.status: %v", err)
 	}
@@ -538,10 +539,10 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 	release := make(chan struct{})
 	fetchStarted := make(chan struct{})
 	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ExperimentalState, error) {
+	agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ExperimentalState, error) {
 		close(fetchStarted)
 		<-release
-		return agentsvc.ExperimentalState{Config: agentsvc.ExperimentalConfig{PromptSuggestions: false}}, nil
+		return agentproto.ExperimentalState{Config: agentproto.ExperimentalConfig{PromptSuggestions: false}}, nil
 	}
 	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
 	done := withSynchronousExperimentalApply(t)
@@ -608,7 +609,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	// Start in Session A, begin turn-1, then switch to Session B without waiting.
 	a.switchBlockSession(blk, sessA.ID)
 	tt.Frame()
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
@@ -617,7 +618,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	tt.Frame()
 
 	// Session A finishes in background and emits prompt_suggestion.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
@@ -625,13 +626,13 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 		Status:    "assistant",
 		Text:      "Done in background.",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
 		Status:    "completed",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
@@ -640,12 +641,12 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 
 	// Simulate disk-cache restore (or a hydrate missing PromptSuggestion for the same turn)
 	// followed by lightweight attach/replay before switching back to Session A.
-	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
-		Turns: []agentsvc.HydrateTurn{{
+	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-a-1",
 			Status: "completed",
-			Items: []agentsvc.TurnItem{{
+			Items: []agentproto.TurnItem{{
 				ID:     "msg-a-1",
 				Kind:   "assistant",
 				Text:   "Done in background.",
@@ -653,10 +654,10 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 			}},
 		}},
 	}, false, true)
-	a.applyAgentAttachResult(sessA.ID, agentsvc.HydrateResult{
-		Session:  agentsvc.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
+	a.applyAgentAttachResult(sessA.ID, agentproto.HydrateResult{
+		Session:  agentproto.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
 		Replayed: true,
-		PromptSuggestion: &agentsvc.PromptSuggestion{
+		PromptSuggestion: &agentproto.PromptSuggestion{
 			TurnID: "turn-a-1",
 			Text:   "Run go vet ./...",
 		},

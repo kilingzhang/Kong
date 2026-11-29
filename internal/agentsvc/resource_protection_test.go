@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -36,7 +37,7 @@ func TestResourceProtectionPreservesQueueAndAdmissionAcrossRestart(t *testing.T)
 	}
 	svc.setActiveTurn(a.ID, "turn-a")
 	svc.setActiveTurn(b.ID, "turn-b")
-	for _, opts := range []StartTurnOptions{
+	for _, opts := range []agentproto.StartTurnOptions{
 		{SessionID: a.ID, Prompt: "first"}, {SessionID: a.ID, Prompt: "second"}, {SessionID: b.ID, Prompt: "B keeps its queue"},
 	} {
 		if r, err := svc.EnqueueTurn(ctx, opts); err != nil || r.Dispatched {
@@ -54,16 +55,16 @@ func TestResourceProtectionPreservesQueueAndAdmissionAcrossRestart(t *testing.T)
 	if checks != 1 {
 		t.Fatalf("ran scoped cleanup %d times", checks)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, a.ID, "blocked", TurnOptions{}); !errors.Is(err, ErrResourcePaused) {
+	if _, _, err := svc.StartTurnWithOptions(ctx, a.ID, "blocked", agentproto.TurnOptions{}); !errors.Is(err, agentproto.ErrResourcePaused) {
 		t.Fatalf("direct start should be gated: %v", err)
 	}
-	if _, _, _, err := svc.SteerTurnDetailed(ctx, StartTurnOptions{SessionID: a.ID, Prompt: "blocked"}); !errors.Is(err, ErrResourcePaused) {
+	if _, _, _, err := svc.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{SessionID: a.ID, Prompt: "blocked"}); !errors.Is(err, agentproto.ErrResourcePaused) {
 		t.Fatalf("steer should be gated: %v", err)
 	}
 	if svc.activeTurn(b.ID) != "turn-b" || len(svc.QueuedTurns(b.ID)) != 1 {
 		t.Fatal("resource protection affected B")
 	}
-	if _, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: a.ID, Prompt: "third"}); err != nil {
+	if _, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: a.ID, Prompt: "third"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Close(); err != nil {
@@ -120,7 +121,7 @@ func TestResourceDiagnosticRequiresCorrelatedFinalVerdict(t *testing.T) {
 
 func TestResourceDiagnosticPromptUsesConfiguredLocale(t *testing.T) {
 	at := time.Date(2026, 11, 24, 15, 30, 0, 0, time.UTC)
-	incident := &ResourceProtection{
+	incident := &agentproto.ResourceProtection{
 		ID: "resource-0123456789abcdef",
 		Event: resourcediag.Exceedance{
 			At:             at,
@@ -170,17 +171,17 @@ func TestResourceProtectionAntigravityRetainsNativeSessionAndDrainsFIFO(t *testi
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{Method: AntigravityAuthGeminiAPIKey, APIKey: "resource-test-key"}); err != nil {
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthGeminiAPIKey, APIKey: "resource-test-key"}); err != nil {
 		t.Fatal(err)
 	}
 	proj, _, err := svc.AddProject("resource", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSession := func(title string) Session {
+	newSession := func(title string) agentproto.Session {
 		t.Helper()
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
-			ProjectID: proj.ID, Title: title, Engine: EngineAntigravity, RuntimeMode: RuntimeModeReadOnly,
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID: proj.ID, Title: title, Engine: agentproto.EngineAntigravity, RuntimeMode: agentproto.RuntimeModeReadOnly,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -269,7 +270,7 @@ func TestResourceProtectionAntigravityRetainsNativeSessionAndDrainsFIFO(t *testi
 		}
 	}
 	for _, msg := range []string{"first queued message", "second queued message"} {
-		if result, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: a.ID, Prompt: msg}); err != nil || result.Dispatched {
+		if result, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: a.ID, Prompt: msg}); err != nil || result.Dispatched {
 			t.Fatalf("enqueue: %+v %v", result, err)
 		}
 	}

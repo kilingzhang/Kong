@@ -37,7 +37,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 		if s.terms == nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
-		var in termsvc.CreateParams
+		var in kongproto.CreateParams
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -65,7 +65,7 @@ func (s *Server) registerTerminalLifecycleMethods() {
 		}
 		list := s.terms.List()
 		if list == nil {
-			list = []termsvc.SessionInfo{}
+			list = []kongproto.SessionInfo{}
 		}
 		return map[string]any{"terminals": list}, nil
 	})
@@ -104,7 +104,7 @@ func (s *Server) registerTerminalIOMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
 		var in struct {
-			termsvc.ResizeParams
+			kongproto.ResizeParams
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -143,7 +143,7 @@ func (s *Server) registerTerminalIOMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
 		var in struct {
-			termsvc.RestartParams
+			kongproto.RestartParams
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -172,7 +172,7 @@ func (s *Server) registerTerminalIOMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "terminal service unavailable")
 		}
 		var in struct {
-			termsvc.BindSessionParams
+			kongproto.BindSessionParams
 			ID        string `json:"id"`
 			SessionID string `json:"session_id"`
 		}

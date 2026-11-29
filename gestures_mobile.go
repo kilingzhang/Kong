@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -327,7 +327,7 @@ func (a *app) triggerSidebarPullRefresh() {
 		type refreshResult struct {
 			sid  string
 			gen  uint64
-			snap agentsvc.IndexSnapshot
+			snap agentproto.IndexSnapshot
 		}
 		var (
 			mu      sync.Mutex
@@ -337,7 +337,7 @@ func (a *app) triggerSidebarPullRefresh() {
 		fetchOne := func(t refreshTarget) {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			var snap agentsvc.IndexSnapshot
+			var snap agentproto.IndexSnapshot
 			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
 				mu.Lock()
 				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})

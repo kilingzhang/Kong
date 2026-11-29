@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 )
 
 // SettledTier defines the deterministic cascade priority when a turn settles (P1 -> P2 -> P3 -> P4).
@@ -29,10 +30,10 @@ const (
 
 // TurnPlan carries per-turn scheduler overrides and injected context prepared during BeforeTurnStart.
 type TurnPlan struct {
-	ProfileOverride     *ExecutionProfile // nil = use UserSelection
-	RuntimeModeOverride string            // optional per-turn runtime mode override (e.g. "read-only" in planner phases) without mutating sess.RuntimeMode
-	AppendContext       []string          // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
-	UserTurnContext     []string          // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
+	ProfileOverride     *agentproto.ExecutionProfile // nil = use UserSelection
+	RuntimeModeOverride string                       // optional per-turn runtime mode override (e.g. "read-only" in planner phases) without mutating sess.RuntimeMode
+	AppendContext       []string                     // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
+	UserTurnContext     []string                     // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
 	PromptPrefix        string
 	AllowedTools        []string // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
 	IsSchedulerTurn     bool     // true for automatic scheduler continuations; false for user-initiated turns
@@ -51,20 +52,20 @@ const (
 
 // ApprovalRequest describes a synchronous tool/command/question approval gate before enqueueing pendingReqs.
 type ApprovalRequest struct {
-	RequestID               string             `json:"request_id,omitempty"`
-	TurnID                  string             `json:"turn_id,omitempty"`
-	ItemID                  string             `json:"item_id,omitempty"`
-	Kind                    PendingRequestKind `json:"kind"`
-	ToolName                string             `json:"tool_name,omitempty"`
-	ToolNamespace           string             `json:"tool_namespace,omitempty"`
-	Command                 string             `json:"command,omitempty"`
-	Cwd                     string             `json:"cwd,omitempty"`
-	Arguments               json.RawMessage    `json:"arguments,omitempty"`
-	Changes                 []FileChangeMeta   `json:"changes,omitempty"`
-	IsUserInput             bool               `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked by soft gates
-	BypassOverride          bool               `json:"bypass_override,omitempty"`
-	DecisionReason          string             `json:"decision_reason,omitempty"`
-	SuppressAlwaysAllowRule bool               `json:"suppress_always_allow_rule,omitempty"`
+	RequestID               string                        `json:"request_id,omitempty"`
+	TurnID                  string                        `json:"turn_id,omitempty"`
+	ItemID                  string                        `json:"item_id,omitempty"`
+	Kind                    agentproto.PendingRequestKind `json:"kind"`
+	ToolName                string                        `json:"tool_name,omitempty"`
+	ToolNamespace           string                        `json:"tool_namespace,omitempty"`
+	Command                 string                        `json:"command,omitempty"`
+	Cwd                     string                        `json:"cwd,omitempty"`
+	Arguments               json.RawMessage               `json:"arguments,omitempty"`
+	Changes                 []agentproto.FileChangeMeta   `json:"changes,omitempty"`
+	IsUserInput             bool                          `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked by soft gates
+	BypassOverride          bool                          `json:"bypass_override,omitempty"`
+	DecisionReason          string                        `json:"decision_reason,omitempty"`
+	SuppressAlwaysAllowRule bool                          `json:"suppress_always_allow_rule,omitempty"`
 }
 
 // ApprovalDecision reports whether a SchedulerModule intercepted or allowed an ApprovalRequest.
@@ -89,20 +90,20 @@ const (
 
 // StepEvent captures one live tool, command, diff, or token update delivered to OnStepObserved.
 type StepEvent struct {
-	TurnID      string           `json:"turn_id,omitempty"`
-	ItemID      string           `json:"item_id,omitempty"`
-	Kind        StepKind         `json:"kind"`
-	ToolName    string           `json:"tool_name,omitempty"`
-	Command     string           `json:"command,omitempty"`
-	Cwd         string           `json:"cwd,omitempty"`
-	ExitCode    *int32           `json:"exit_code,omitempty"`
-	StderrTail  string           `json:"stderr_tail,omitempty"`
-	Output      string           `json:"output,omitempty"`
-	Changes     []FileChangeMeta `json:"changes,omitempty"`
-	TokensDelta int64            `json:"tokens_delta,omitempty"`
-	TotalTokens int64            `json:"total_tokens,omitempty"`
-	StartedAtMs int64            `json:"started_at_ms,omitempty"`
-	DurationMs  int64            `json:"duration_ms,omitempty"`
+	TurnID      string                      `json:"turn_id,omitempty"`
+	ItemID      string                      `json:"item_id,omitempty"`
+	Kind        StepKind                    `json:"kind"`
+	ToolName    string                      `json:"tool_name,omitempty"`
+	Command     string                      `json:"command,omitempty"`
+	Cwd         string                      `json:"cwd,omitempty"`
+	ExitCode    *int32                      `json:"exit_code,omitempty"`
+	StderrTail  string                      `json:"stderr_tail,omitempty"`
+	Output      string                      `json:"output,omitempty"`
+	Changes     []agentproto.FileChangeMeta `json:"changes,omitempty"`
+	TokensDelta int64                       `json:"tokens_delta,omitempty"`
+	TotalTokens int64                       `json:"total_tokens,omitempty"`
+	StartedAtMs int64                       `json:"started_at_ms,omitempty"`
+	DurationMs  int64                       `json:"duration_ms,omitempty"`
 }
 
 // SettledDecisionKind classifies the continuation or rest decision returned by OnTurnSettled.
@@ -117,37 +118,37 @@ const (
 
 // TurnOutcome summarizes a completed, failed, or interrupted turn passed to OnTurnSettled.
 type TurnOutcome struct {
-	TurnID           string           `json:"turn_id,omitempty"`
-	Status           string           `json:"status"` // "completed" | "failed" | "interrupted"
-	AssistantText    string           `json:"assistant_text,omitempty"`
-	UnifiedDiff      string           `json:"unified_diff,omitempty"`
-	TouchedFiles     []string         `json:"touched_files,omitempty"`
-	RecentCommands   []CommandSummary `json:"recent_commands,omitempty"`
-	TokensUsed       int64            `json:"tokens_used,omitempty"`
-	DurationMs       int64            `json:"duration_ms,omitempty"`
-	ActiveProfile    ExecutionProfile `json:"active_profile"`
-	GoalCompleted    bool             `json:"goal_complete_called,omitempty"`
-	ControlSignal    string           `json:"control_signal,omitempty"` // "orc_exit_plan_mode" | "orc_enter_plan_mode" | "swarm_wait" | "goal_complete"
-	ControlPayload   json.RawMessage  `json:"control_payload,omitempty"`
-	SwarmHasPending  bool             `json:"swarm_has_pending,omitempty"`
-	ErrorText        string           `json:"error_text,omitempty"`
-	IsRateLimited    bool             `json:"is_rate_limited,omitempty"`
-	IsTransientFault bool             `json:"is_transient_fault,omitempty"`
+	TurnID           string                      `json:"turn_id,omitempty"`
+	Status           string                      `json:"status"` // "completed" | "failed" | "interrupted"
+	AssistantText    string                      `json:"assistant_text,omitempty"`
+	UnifiedDiff      string                      `json:"unified_diff,omitempty"`
+	TouchedFiles     []string                    `json:"touched_files,omitempty"`
+	RecentCommands   []agentproto.CommandSummary `json:"recent_commands,omitempty"`
+	TokensUsed       int64                       `json:"tokens_used,omitempty"`
+	DurationMs       int64                       `json:"duration_ms,omitempty"`
+	ActiveProfile    agentproto.ExecutionProfile `json:"active_profile"`
+	GoalCompleted    bool                        `json:"goal_complete_called,omitempty"`
+	ControlSignal    string                      `json:"control_signal,omitempty"` // "orc_exit_plan_mode" | "orc_enter_plan_mode" | "swarm_wait" | "goal_complete"
+	ControlPayload   json.RawMessage             `json:"control_payload,omitempty"`
+	SwarmHasPending  bool                        `json:"swarm_has_pending,omitempty"`
+	ErrorText        string                      `json:"error_text,omitempty"`
+	IsRateLimited    bool                        `json:"is_rate_limited,omitempty"`
+	IsTransientFault bool                        `json:"is_transient_fault,omitempty"`
 }
 
 // SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.
 type SettledAction struct {
-	Kind            SettledDecisionKind `json:"kind,omitempty"`
-	Tier            SettledTier         `json:"tier,omitempty"`
-	GuardPriority   int                 `json:"guard_priority,omitempty"` // e.g. 31 Swarm ParkGuard, 32 Goal Guard
-	GuardKey        string              `json:"guard_key,omitempty"`      // idempotency watermark key paired with StateSeq
-	StateSeq        int64               `json:"state_seq,omitempty"`      // monotonic sequence for (moduleID, guardKey, stateSeq) watermark
-	NextPrompt      string              `json:"next_prompt,omitempty"`
-	ProfileOverride *ExecutionProfile   `json:"profile_override,omitempty"`
-	Handoff         *HandoffBundle      `json:"handoff,omitempty"`
-	AppendContext   []string            `json:"append_context,omitempty"`
-	UserTurnContext []string            `json:"user_turn_context,omitempty"`
-	TimelineEvent   *SchedulerEventMeta `json:"timeline_event,omitempty"`
+	Kind            SettledDecisionKind            `json:"kind,omitempty"`
+	Tier            SettledTier                    `json:"tier,omitempty"`
+	GuardPriority   int                            `json:"guard_priority,omitempty"` // e.g. 31 Swarm ParkGuard, 32 Goal Guard
+	GuardKey        string                         `json:"guard_key,omitempty"`      // idempotency watermark key paired with StateSeq
+	StateSeq        int64                          `json:"state_seq,omitempty"`      // monotonic sequence for (moduleID, guardKey, stateSeq) watermark
+	NextPrompt      string                         `json:"next_prompt,omitempty"`
+	ProfileOverride *agentproto.ExecutionProfile   `json:"profile_override,omitempty"`
+	Handoff         *agentproto.HandoffBundle      `json:"handoff,omitempty"`
+	AppendContext   []string                       `json:"append_context,omitempty"`
+	UserTurnContext []string                       `json:"user_turn_context,omitempty"`
+	TimelineEvent   *agentproto.SchedulerEventMeta `json:"timeline_event,omitempty"`
 }
 
 // SchedulerModule is implemented by built-in Go scheduler packages (Goal, Swarm, Orchestrator).
@@ -155,21 +156,21 @@ type SettledAction struct {
 type SchedulerModule interface {
 	ID() string
 	Order() int // BeforeTurnStart execution order: Goal=10, Swarm=20, Orchestrator=30
-	BeforeTurnStart(ctx context.Context, s *Session, plan *TurnPlan) error
-	OnApprovalRequest(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error)
-	OnStepObserved(ctx context.Context, s *Session, step StepEvent) error
-	OnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error)
+	BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error
+	OnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error)
+	OnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error
+	OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 }
 
 // SwarmPendingInspector may be implemented by the Swarm module so Goal Guard [32] can query
 // whether active workers remain in flight (DeferredToSwarmWake).
 type SwarmPendingInspector interface {
-	HasPendingWork(s *Session) bool
+	HasPendingWork(s *agentproto.Session) bool
 }
 
 // IdleObserver may be implemented by modules that perform zero-token post-settle checks in P4.
 type IdleObserver interface {
-	OnSessionIdle(ctx context.Context, s *Session, outcome TurnOutcome) error
+	OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
 }
 
 // HookChain coordinates ordered BeforeTurnStart, synchronous OnApprovalRequest, OnStepObserved,
@@ -177,10 +178,10 @@ type IdleObserver interface {
 type HookChain interface {
 	Register(mod SchedulerModule)
 	Modules() []SchedulerModule
-	RunBeforeTurnStart(ctx context.Context, s *Session, plan *TurnPlan) error
-	RunOnApprovalRequest(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error)
-	RunOnStepObserved(ctx context.Context, s *Session, step StepEvent) error
-	RunOnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error)
+	RunBeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error
+	RunOnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error)
+	RunOnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error
+	RunOnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 	ResetSessionWatermarks(sessionID string)
 }
 
@@ -194,16 +195,16 @@ type SpawnChildSessionOptions struct {
 	Role              string // "worker" | "verifier"
 	Archetype         string // "research" | "scoped_edit" | "complex_module" | "verify"
 	Mode              string // "adaptive" | "strict"
-	Profile           ExecutionProfile
+	Profile           agentproto.ExecutionProfile
 	WorktreeLeaseID   string
-	InitialSchedulers SessionSchedulers
+	InitialSchedulers agentproto.SessionSchedulers
 }
 
 // SlashCommandResult describes the outcome of an injected all-engine slash command handler
 // (/goal, /orchestrator, /orc, /swarm) without importing scheduler subpackages into agentsvc.
 type SlashCommandResult struct {
 	Handled       bool
-	Session       Session
+	Session       agentproto.Session
 	StartPrompt   string
 	TitleSeed     string
 	StopActiveRun bool
@@ -220,18 +221,18 @@ type UserInterjectionHandler func(sessionID, text string)
 // to built-in scheduler modules without circular imports.
 type SchedulerHost interface {
 	StateDir() string
-	FindSession(sessionID string) (Session, Project, bool)
-	FindSessionAny(sessionID string) (Session, Project, bool)
-	ChildSessions(parentSessionID string) []Session
-	UpdateSession(sessionID string, fn func(*Session)) (Session, error)
-	ResolveProfile(slotOrID string, parent Session, author *ExecutionProfile) (ExecutionProfile, error)
-	SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (Session, error)
-	WakeSession(ctx context.Context, sessionID, prompt string, override *ExecutionProfile, handoff *HandoffBundle) error
+	FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool)
+	FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool)
+	ChildSessions(parentSessionID string) []agentproto.Session
+	UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error)
+	ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error)
+	SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (agentproto.Session, error)
+	WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error
 	InterruptSession(ctx context.Context, sessionID string) error
 	CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error
-	SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []CommandSummary, touchedFiles []string)
-	EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta)
-	EmitSwarmBoardDelta(sessionID string, delta SwarmBoardDelta)
+	SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []agentproto.CommandSummary, touchedFiles []string)
+	EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta)
+	EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta)
 	Gateway() MCPGateway
 	Worktrees() WorktreeManager
 }
@@ -247,5 +248,5 @@ type InternalSteerHost interface {
 // to push live GoalState updates (turn increments, elapsed time, auto-pauses, completion)
 // directly to subscribed UI clients without waiting for rehydration.
 type GoalStateEmitter interface {
-	EmitGoalState(sessionID string, goal *GoalState)
+	EmitGoalState(sessionID string, goal *agentproto.GoalState)
 }

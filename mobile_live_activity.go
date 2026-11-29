@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"kong/internal/agentproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
@@ -630,7 +630,7 @@ func liveActivityPhaseShortLabel(tx locales.Messages, phase string) string {
 func (a *app) computeMobileLiveActivitySnapshot(now time.Time) liveactivity.Snapshot {
 	tx := a.msg()
 	type candidate struct {
-		sess      agentsvc.Session
+		sess      agentproto.Session
 		priority  int // 4=approval, 3=input, 2=failed, 1=running
 		phase     string
 		startedAt int64

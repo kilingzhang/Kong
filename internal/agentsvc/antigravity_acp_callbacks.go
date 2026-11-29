@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"net/http"
 	"strings"
 	"time"
@@ -397,7 +398,7 @@ func (r agyAuthenticateResult) TierName() string {
 func (c *agyACPClient) AuthenticateWithInfo(ctx context.Context, methodID string) (agyAuthenticateResult, error) {
 	var res agyAuthenticateResult
 	err := c.Call(ctx, "authenticate", map[string]any{
-		"methodId": NormalizeAntigravityAuthMethod(methodID),
+		"methodId": agentproto.NormalizeAntigravityAuthMethod(methodID),
 	}, &res)
 	return res, err
 }
@@ -415,7 +416,7 @@ func (c *agyACPClient) Logout(ctx context.Context) error {
 	return c.Call(ctx, method, map[string]any{}, nil)
 }
 
-func serializeAntigravityMCPServer(srv AntigravityMCPServer, isV2Wire bool) (map[string]any, bool) {
+func serializeAntigravityMCPServer(srv agentproto.AntigravityMCPServer, isV2Wire bool) (map[string]any, bool) {
 	name := strings.TrimSpace(srv.Name)
 	if name == "" {
 		return nil, false
@@ -487,8 +488,8 @@ func serializeAntigravityMCPServer(srv AntigravityMCPServer, isV2Wire bool) (map
 // 1) ACP transport if agent advertises mcpCapabilities.acp and acpServers exist
 // 2) HTTP transport if agent advertises mcpCapabilities.http, MCPOverHTTP is enabled, and httpServers exist
 // 3) Stdio fallback otherwise (or empty [] when no servers are configured).
-func selectAntigravitySessionMCPServers(initRes agyInitResult, cfg AntigravitySessionMCPConfig, isV2Wire bool) []map[string]any {
-	var chosen []AntigravityMCPServer
+func selectAntigravitySessionMCPServers(initRes agyInitResult, cfg agentproto.AntigravitySessionMCPConfig, isV2Wire bool) []map[string]any {
+	var chosen []agentproto.AntigravityMCPServer
 	caps := initRes.AgentCapabilities.MCPCapabilities
 	switch {
 	case caps.ACP && len(cfg.ACPServers) > 0:

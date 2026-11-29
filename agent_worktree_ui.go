@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"strings"
@@ -28,8 +28,8 @@ type worktreeUIActionHooks struct {
 	onReuseWorktree  func(wtPath, branch string)
 	onDeleteSession  func(sessionID string)
 	onRemoveWorktree func(wtPath string, force bool)
-	onSettingsSaved  func(next agentsvc.WorktreeSettings)
-	onRunCleanupNow  func(projectID string) agentsvc.WorktreeCleanupReport
+	onSettingsSaved  func(next agentproto.WorktreeSettings)
+	onRunCleanupNow  func(projectID string) agentproto.WorktreeCleanupReport
 }
 
 type agentOrphanWorktreeConfirm struct {
@@ -43,7 +43,7 @@ type agentOrphanWorktreeConfirm struct {
 	busy         bool
 }
 
-func sidebarSessionWorktreeLabel(sess agentsvc.Session) string {
+func sidebarSessionWorktreeLabel(sess agentproto.Session) string {
 	wt := strings.TrimSpace(sess.WorktreePath)
 	if wt == "" {
 		return ""
@@ -322,7 +322,7 @@ func (a *app) agentRebindSessionToWorktree(blockID, serverID, sessionID, wtPath,
 		return
 	}
 	if pv := a.agent.panes[blockID]; pv != nil {
-		pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
+		pv.wtPicker.wtMode = agentproto.WorkspaceStrategyExistingWorktree
 		pv.wtPicker.wtExistingPath = wtPath
 		pv.wtPicker.wtExistingBranch = branch
 		pv.wsGitA.wsBranchHold = branch
@@ -379,20 +379,20 @@ func (a *app) lastWorktreeForProject(projectID string) (lastWorktreeChoice, bool
 	return ch, true
 }
 
-func (a *app) setAgentWorktreeSetupSnapshot(sessionID string, snap *agentsvc.WorktreeSetupSnapshot) {
+func (a *app) setAgentWorktreeSetupSnapshot(sessionID string, snap *agentproto.WorktreeSetupSnapshot) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
 	if a.agent.wtPrefsA.worktreeSetupBySession == nil {
-		a.agent.wtPrefsA.worktreeSetupBySession = make(map[string]*agentsvc.WorktreeSetupSnapshot)
+		a.agent.wtPrefsA.worktreeSetupBySession = make(map[string]*agentproto.WorktreeSetupSnapshot)
 	}
 	if snap == nil {
 		delete(a.agent.wtPrefsA.worktreeSetupBySession, sid)
 		return
 	}
 	cp := *snap
-	cp.Stages = make([]agentsvc.WorktreeSetupStage, len(snap.Stages))
+	cp.Stages = make([]agentproto.WorktreeSetupStage, len(snap.Stages))
 	for i, st := range snap.Stages {
 		st.Tail = append([]string(nil), st.Tail...)
 		if st.Percent != nil {
@@ -413,20 +413,20 @@ func (a *app) setAgentWorktreeSetupSnapshot(sessionID string, snap *agentsvc.Wor
 	}
 }
 
-func (a *app) agentWorktreeSetupSnapshot(sessionID string) *agentsvc.WorktreeSetupSnapshot {
+func (a *app) agentWorktreeSetupSnapshot(sessionID string) *agentproto.WorktreeSetupSnapshot {
 	if a == nil || a.agent.wtPrefsA.worktreeSetupBySession == nil {
 		return nil
 	}
 	return a.agent.wtPrefsA.worktreeSetupBySession[strings.TrimSpace(sessionID)]
 }
 
-func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings {
 	sid, rawPID := splitServerEntityID(projectID)
-	base := agentsvc.DefaultWorktreeSettings()
+	base := agentproto.DefaultWorktreeSettings()
 	if a != nil {
 		base = a.currentWorktreeSettingsForServer(sid)
 	}
-	res := agentsvc.ResolvedWorktreeSettings{
+	res := agentproto.ResolvedWorktreeSettings{
 		WorktreesDirectory:          base.WorktreesDirectory,
 		FastCheckout:                base.FastCheckout,
 		NewWorktreesStartFromOrigin: base.NewWorktreesStartFromOrigin,
@@ -453,11 +453,11 @@ func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.Reso
 			res.BranchNameInstructions = *ov.BranchNameInstructions
 		}
 		switch ov.CleanupMode {
-		case agentsvc.WorktreeCleanupModeOff:
-			res.Cleanup = agentsvc.WorktreeCleanupRules{
+		case agentproto.WorktreeCleanupModeOff:
+			res.Cleanup = agentproto.WorktreeCleanupRules{
 				WorktreeKeepWhen: res.Cleanup.WorktreeKeepWhen,
 			}
-		case agentsvc.WorktreeCleanupModeCustom:
+		case agentproto.WorktreeCleanupModeCustom:
 			if ov.Cleanup != nil {
 				res.Cleanup = *ov.Cleanup
 			}
@@ -466,34 +466,34 @@ func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.Reso
 	return res
 }
 
-func (pv *agentPaneView) effectiveWorktreeStrategy(resolved agentsvc.ResolvedWorktreeSettings) agentsvc.WorkspaceStrategy {
+func (pv *agentPaneView) effectiveWorktreeStrategy(resolved agentproto.ResolvedWorktreeSettings) agentproto.WorkspaceStrategy {
 	if pv == nil {
-		return agentsvc.WorkspaceStrategy{Type: agentsvc.WorkspaceStrategyLocal}
+		return agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyLocal}
 	}
 	mode := strings.TrimSpace(pv.wtPicker.wtMode)
 	if mode == "" {
-		mode = agentsvc.WorkspaceStrategyLocal
+		mode = agentproto.WorkspaceStrategyLocal
 	}
 	switch mode {
-	case agentsvc.WorkspaceStrategyWorktree:
+	case agentproto.WorkspaceStrategyWorktree:
 		startRemote := resolved.NewWorktreesStartFromOrigin
 		if pv.wtPicker.wtStartFromRemote != nil {
 			startRemote = *pv.wtPicker.wtStartFromRemote
 		}
-		return agentsvc.WorkspaceStrategy{
-			Type:            agentsvc.WorkspaceStrategyWorktree,
+		return agentproto.WorkspaceStrategy{
+			Type:            agentproto.WorkspaceStrategyWorktree,
 			BaseRef:         strings.TrimSpace(pv.wtPicker.wtBaseBranch),
 			StartFromOrigin: startRemote,
 			Repositories:    append([]string(nil), pv.wtPicker.wtSelectedRepos...),
 		}
-	case agentsvc.WorkspaceStrategyExistingWorktree:
-		return agentsvc.WorkspaceStrategy{
-			Type:         agentsvc.WorkspaceStrategyExistingWorktree,
+	case agentproto.WorkspaceStrategyExistingWorktree:
+		return agentproto.WorkspaceStrategy{
+			Type:         agentproto.WorkspaceStrategyExistingWorktree,
 			WorktreePath: strings.TrimSpace(pv.wtPicker.wtExistingPath),
 			Branch:       strings.TrimSpace(pv.wtPicker.wtExistingBranch),
 		}
 	default:
-		return agentsvc.WorkspaceStrategy{Type: agentsvc.WorkspaceStrategyLocal}
+		return agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyLocal}
 	}
 }
 
@@ -505,7 +505,7 @@ type composerWorktreeControlsArgs struct {
 	tx             locales.Messages
 	blk            *UIBlock
 	pv             *agentPaneView
-	proj           agentsvc.Project
+	proj           agentproto.Project
 	currentBranch  string
 	metaCtrlH      float32
 	availableWidth float32
@@ -522,7 +522,7 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 		return
 	}
 	// Check if bound to an already-launched session.
-	var boundSess agentsvc.Session
+	var boundSess agentproto.Session
 	hasBound := false
 	isLocked := false
 	if blk.SessionID != "" {
@@ -571,14 +571,14 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 	modeLabel := tx.WtModeLocal()
 	modeAccent := false
 	switch strat.Type {
-	case agentsvc.WorkspaceStrategyWorktree:
+	case agentproto.WorkspaceStrategyWorktree:
 		modeAccent = true
 		if pv.wtPicker.wtCompactNarrow || compactDocked {
 			modeLabel = tx.WtNewWorktreeSummaryFmt(baseBranch)
 		} else {
 			modeLabel = tx.WtModeNew()
 		}
-	case agentsvc.WorkspaceStrategyExistingWorktree:
+	case agentproto.WorkspaceStrategyExistingWorktree:
 		modeAccent = true
 		br := strat.Branch
 		if br == "" {
@@ -621,7 +621,7 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 			}
 		})
 
-		if strat.Type == agentsvc.WorkspaceStrategyWorktree && !pv.wtPicker.wtCompactNarrow && !compactDocked {
+		if strat.Type == agentproto.WorkspaceStrategyWorktree && !pv.wtPicker.wtCompactNarrow && !compactDocked {
 			baseLabel := tx.WtBaseFromFmt(baseBranch)
 			if strat.StartFromOrigin {
 				baseLabel = tx.WtBaseFromRemoteFmt(baseBranch)
@@ -652,7 +652,7 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 				}
 			})
 		}
-		if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
+		if strat.Type == agentproto.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
 			a.renderComposerWorktreeReposControl(c, worktreePopoverCtrlArgs{
 				p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv,
 				proj: proj, isGitContainer: strings.TrimSpace(currentBranch) != "", metaCtrlH: metaCtrlH,

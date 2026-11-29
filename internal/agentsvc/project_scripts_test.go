@@ -1,6 +1,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,17 +20,17 @@ func TestStoreSetProjectScriptsPersistenceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := store.SetProjectScripts(proj.ID, []ProjectScript{{Name: "  ", Command: "echo hi"}}); err == nil {
+	if _, _, err := store.SetProjectScripts(proj.ID, []agentproto.ProjectScript{{Name: "  ", Command: "echo hi"}}); err == nil {
 		t.Fatal("expected error for empty script name")
 	}
-	if _, _, err := store.SetProjectScripts(proj.ID, []ProjectScript{{Name: "Build", Command: "  "}}); err == nil {
+	if _, _, err := store.SetProjectScripts(proj.ID, []agentproto.ProjectScript{{Name: "Build", Command: "  "}}); err == nil {
 		t.Fatal("expected error for empty script command")
 	}
-	if _, _, err := store.SetProjectScripts("missing-id", []ProjectScript{{Name: "Build", Command: "make"}}); err != ErrProjectNotFound {
+	if _, _, err := store.SetProjectScripts("missing-id", []agentproto.ProjectScript{{Name: "Build", Command: "make"}}); err != ErrProjectNotFound {
 		t.Fatalf("expected ErrProjectNotFound, got %v", err)
 	}
 
-	updated, snap, err := store.SetProjectScripts(proj.ID, []ProjectScript{
+	updated, snap, err := store.SetProjectScripts(proj.ID, []agentproto.ProjectScript{
 		{Name: " Dev ", Command: " npm run dev "},
 		{ID: "dup", Name: "Test", Command: "go test ./...", Icon: "test"},
 		{ID: "dup", Name: "Lint", Command: "go vet ./...", Icon: "invalid-icon"},

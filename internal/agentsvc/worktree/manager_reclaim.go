@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ func (m *Manager) checkoutClonedSubmodules(ctx context.Context, worktreePath, mo
 		return
 	}
 	args := []string{"submodule", "update", "--init"}
-	if mode == agentsvc.WorktreeSubmodulesRecursive {
+	if mode == agentproto.WorktreeSubmodulesRecursive {
 		args = append(args, "--recursive")
 	}
 	args = append(args, "--force", "--")
@@ -306,7 +307,7 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	// user worktrees are governed exclusively by explicit deletion or WorktreeCleanupService rules.
 	m.mu.RLock()
 	for id, lease := range m.leases {
-		if activeLeaseIDs[id] || lease.Origin == agentsvc.WorktreeOriginSession || lease.Origin == agentsvc.WorktreeOriginCreation {
+		if activeLeaseIDs[id] || lease.Origin == agentproto.WorktreeOriginSession || lease.Origin == agentproto.WorktreeOriginCreation {
 			seen[canonicalPath(lease.Path)] = true
 			continue
 		}

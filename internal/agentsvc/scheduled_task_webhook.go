@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -114,7 +115,7 @@ func ConstantTimeTokenEquals(a, b string) bool {
 }
 
 // VerifyWebhookSignature validates an HMAC-SHA256 signature over raw request body bytes.
-func VerifyWebhookSignature(sig ScheduledTaskWebhookSignature, secret string, headers map[string]string, body []byte) bool {
+func VerifyWebhookSignature(sig agentproto.ScheduledTaskWebhookSignature, secret string, headers map[string]string, body []byte) bool {
 	if strings.TrimSpace(secret) == "" || strings.TrimSpace(sig.Header) == "" {
 		return false
 	}
@@ -408,26 +409,26 @@ func webhookScalarText(v any) (string, bool) {
 	}
 }
 
-func matchesWebhookScalar(filter ScheduledTaskWebhookFilter, text string) bool {
+func matchesWebhookScalar(filter agentproto.ScheduledTaskWebhookFilter, text string) bool {
 	switch filter.Op {
-	case WebhookFilterOpEquals:
+	case agentproto.WebhookFilterOpEquals:
 		return text == filter.Value
-	case WebhookFilterOpNotEquals:
+	case agentproto.WebhookFilterOpNotEquals:
 		return text != filter.Value
-	case WebhookFilterOpIn:
+	case agentproto.WebhookFilterOpIn:
 		return slices.Contains(filter.Values, text)
-	case WebhookFilterOpStartsWith:
+	case agentproto.WebhookFilterOpStartsWith:
 		return strings.HasPrefix(text, filter.Value)
-	case WebhookFilterOpExists:
+	case agentproto.WebhookFilterOpExists:
 		return true
 	default:
 		return false
 	}
 }
 
-func matchesWebhookFilter(filter ScheduledTaskWebhookFilter, value any) bool {
+func matchesWebhookFilter(filter agentproto.ScheduledTaskWebhookFilter, value any) bool {
 	if arr, isArr := value.([]any); isArr && strings.Contains(filter.Path, "[]") {
-		if filter.Op == WebhookFilterOpExists {
+		if filter.Op == agentproto.WebhookFilterOpExists {
 			for _, elem := range arr {
 				if elem != nil {
 					return true
@@ -441,7 +442,7 @@ func matchesWebhookFilter(filter ScheduledTaskWebhookFilter, value any) bool {
 				texts = append(texts, text)
 			}
 		}
-		if filter.Op == WebhookFilterOpNotEquals {
+		if filter.Op == agentproto.WebhookFilterOpNotEquals {
 			for _, t := range texts {
 				if t == filter.Value {
 					return false
@@ -456,7 +457,7 @@ func matchesWebhookFilter(filter ScheduledTaskWebhookFilter, value any) bool {
 		}
 		return false
 	}
-	if filter.Op == WebhookFilterOpExists {
+	if filter.Op == agentproto.WebhookFilterOpExists {
 		return value != nil
 	}
 	text, ok := webhookScalarText(value)
@@ -467,7 +468,7 @@ func matchesWebhookFilter(filter ScheduledTaskWebhookFilter, value any) bool {
 }
 
 // FindFailedWebhookFilter returns the first filter that fails to match req, or nil when all match.
-func FindFailedWebhookFilter(filters []ScheduledTaskWebhookFilter, req WebhookRequest) *FailedWebhookFilter {
+func FindFailedWebhookFilter(filters []agentproto.ScheduledTaskWebhookFilter, req WebhookRequest) *FailedWebhookFilter {
 	if len(filters) == 0 {
 		return nil
 	}

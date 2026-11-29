@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"sync"
@@ -46,7 +47,7 @@ func (a *termsvcSetupPTYAdapter) CreateAndBind(terminalID, sessionID, cwd, title
 			envSlice = append(envSlice, k+"="+env[k])
 		}
 	}
-	_, err := a.terms.Create(termsvc.CreateParams{
+	_, err := a.terms.Create(kongproto.CreateParams{
 		ID:             terminalID,
 		AgentSessionID: sessionID,
 		Cwd:            cwd,
@@ -99,7 +100,7 @@ func (s *Server) wireWorktreeRuntime() {
 	if s.terms != nil {
 		s.agent.SetWorktreeSetupPTY(newTermsvcSetupPTYAdapter(s.terms))
 	}
-	s.agent.SetOnWorktreeSetupChanged(func(sessionID string, snap *agentsvc.WorktreeSetupSnapshot) {
+	s.agent.SetOnWorktreeSetupChanged(func(sessionID string, snap *agentproto.WorktreeSetupSnapshot) {
 		s.mu.Lock()
 		s.broadcastAllLocked("worktree_setup_changed", map[string]any{
 			"session_id": sessionID,
@@ -183,7 +184,7 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 				br = strings.TrimSpace(out)
 			}
 		}
-		updated, snap, err := s.agent.UpdateSessionWorkspace(in.SessionID, agentsvc.SessionWorkspacePatch{
+		updated, snap, err := s.agent.UpdateSessionWorkspace(in.SessionID, agentproto.SessionWorkspacePatch{
 			WorktreePath: &wt,
 			Branch:       &br,
 		})
@@ -231,9 +232,9 @@ func (s *Server) registerWorktreeMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		var wrapped struct {
-			Settings *agentsvc.WorktreeSettings `json:"settings"`
+			Settings *agentproto.WorktreeSettings `json:"settings"`
 		}
-		var next agentsvc.WorktreeSettings
+		var next agentproto.WorktreeSettings
 		if err := json.Unmarshal(payload, &wrapped); err == nil && wrapped.Settings != nil {
 			next = *wrapped.Settings
 		} else if err := json.Unmarshal(payload, &next); err != nil {
@@ -264,7 +265,7 @@ func (s *Server) registerWorktreeMethods() {
 			}
 		}
 		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
-		return cleaner.RunNow(ctx, agentsvc.WorktreeCleanupRunOptions{
+		return cleaner.RunNow(ctx, agentproto.WorktreeCleanupRunOptions{
 			ProjectID: strings.TrimSpace(in.ProjectID),
 			DryRun:    in.DryRun,
 		}), nil

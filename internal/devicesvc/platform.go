@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"kong/internal/kongproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,69 +191,69 @@ func DetectAndroidSDK(baseEnv []string) AndroidSDKInfo {
 	return AndroidSDKInfo{}
 }
 
-func LocalPlatformAvailability(ctx context.Context, baseEnv []string, platform Platform) PlatformAvailability {
-	if platform == PlatformIOS {
+func LocalPlatformAvailability(ctx context.Context, baseEnv []string, platform kongproto.Platform) kongproto.PlatformAvailability {
+	if platform == kongproto.PlatformIOS {
 		if runtime.GOOS != "darwin" {
-			return PlatformAvailability{
-				Platform:  PlatformIOS,
+			return kongproto.PlatformAvailability{
+				Platform:  kongproto.PlatformIOS,
 				Available: false,
 				Reason:    "iOS Simulators need macOS with Xcode.",
 			}
 		}
 		if _, ok := DetectXcodeDeveloperDir(ctx, baseEnv); !ok {
 			if resolveCommandInEnv("xcrun", baseEnv) == "" {
-				return PlatformAvailability{
-					Platform:  PlatformIOS,
+				return kongproto.PlatformAvailability{
+					Platform:  kongproto.PlatformIOS,
 					Available: false,
 					Reason:    "Xcode command line tools were not found.",
 				}
 			}
-			return PlatformAvailability{
-				Platform:  PlatformIOS,
+			return kongproto.PlatformAvailability{
+				Platform:  kongproto.PlatformIOS,
 				Available: false,
 				Reason:    "Xcode with simctl was not found. Install Xcode from the App Store or run xcode-select.",
 			}
 		}
-		return PlatformAvailability{Platform: PlatformIOS, Available: true}
+		return kongproto.PlatformAvailability{Platform: kongproto.PlatformIOS, Available: true}
 	}
 
 	sdk := DetectAndroidSDK(baseEnv)
 	if sdk.Root == "" {
-		return PlatformAvailability{
-			Platform:  PlatformAndroid,
+		return kongproto.PlatformAvailability{
+			Platform:  kongproto.PlatformAndroid,
 			Available: false,
 			Reason:    "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory.",
 		}
 	}
 	if !sdk.ADB {
-		return PlatformAvailability{
-			Platform:  PlatformAndroid,
+		return kongproto.PlatformAvailability{
+			Platform:  kongproto.PlatformAndroid,
 			Available: false,
 			Reason:    fmt.Sprintf("Android SDK Platform-Tools are missing from %s. Install them in Android Studio's SDK Manager.", sdk.Root),
 		}
 	}
 	if !sdk.Emulator {
-		return PlatformAvailability{
-			Platform:  PlatformAndroid,
+		return kongproto.PlatformAvailability{
+			Platform:  kongproto.PlatformAndroid,
 			Available: false,
 			Reason:    fmt.Sprintf("Android Emulator is missing from %s. Install them in Android Studio's SDK Manager.", sdk.Root),
 		}
 	}
 	if !sdk.AVDManager {
 		if sdk.LegacyAVDManager {
-			return PlatformAvailability{
-				Platform:  PlatformAndroid,
+			return kongproto.PlatformAvailability{
+				Platform:  kongproto.PlatformAndroid,
 				Available: false,
 				Reason:    fmt.Sprintf("The Android SDK command-line tools in %s appear to be an older, unsupported version. Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools.", sdk.Root),
 			}
 		}
-		return PlatformAvailability{
-			Platform:  PlatformAndroid,
+		return kongproto.PlatformAvailability{
+			Platform:  kongproto.PlatformAndroid,
 			Available: false,
 			Reason:    fmt.Sprintf("Android SDK Command-line Tools (latest) are missing from %s. Install them in Android Studio's SDK Manager.", sdk.Root),
 		}
 	}
-	return PlatformAvailability{Platform: PlatformAndroid, Available: true}
+	return kongproto.PlatformAvailability{Platform: kongproto.PlatformAndroid, Available: true}
 }
 
 func BuildHostEnvironment(baseEnv []string, developerDir, sdkRoot string, nodePath string) []string {

@@ -19,21 +19,22 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"kong/internal/kongproto"
 )
 
 func TestAllProvidersOrderAndModelFilter(t *testing.T) {
-	wantOrder := []ProviderKind{
-		ProviderCodex,
-		ProviderClaude,
-		ProviderGrok,
-		ProviderCursor,
-		ProviderOpenCode,
-		ProviderAntigravity,
-		ProviderPi,
-		ProviderMuse,
+	wantOrder := []kongproto.ProviderKind{
+		kongproto.ProviderCodex,
+		kongproto.ProviderClaude,
+		kongproto.ProviderGrok,
+		kongproto.ProviderCursor,
+		kongproto.ProviderOpenCode,
+		kongproto.ProviderAntigravity,
+		kongproto.ProviderPi,
+		kongproto.ProviderMuse,
 	}
-	if !slices.Equal(AllProviders, wantOrder) {
-		t.Fatalf("AllProviders = %v, want %v", AllProviders, wantOrder)
+	if !slices.Equal(kongproto.AllProviders, wantOrder) {
+		t.Fatalf("AllProviders = %v, want %v", kongproto.AllProviders, wantOrder)
 	}
 
 	tmp := t.TempDir()
@@ -87,40 +88,40 @@ func TestAllProvidersOrderAndModelFilter(t *testing.T) {
 	}
 
 	alias := "aliased-gpt"
-	_, _, err = svc.UpdateSettings(UsageSettingsPatch{
+	_, _, err = svc.UpdateSettings(kongproto.UsageSettingsPatch{
 		ModelAliases: map[string]*string{"muse-secret-1": &alias},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	w := MakeWindow(7, now, time.UTC)
+	w := kongproto.MakeWindow(7, now, time.UTC)
 
 	// Exclude applies to raw model ID BEFORE ModelAliases rewrites "muse-secret-1" -> "aliased-gpt".
 	inExcl := w.ToInput(false)
-	inExcl.ModelFilter = &UsageModelFilter{
-		Exclude: []UsageModelSelector{{Provider: "muse", Model: "muse-secret-1"}},
+	inExcl.ModelFilter = &kongproto.UsageModelFilter{
+		Exclude: []kongproto.UsageModelSelector{{Provider: "muse", Model: "muse-secret-1"}},
 	}
 	sumExcl, err := svc.GetSummary(context.Background(), inExcl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mergedExcl := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumExcl}}, nil)
+	mergedExcl := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumExcl}}, nil)
 	if mergedExcl.Totals.Total() != 120+250 {
 		t.Fatalf("expected Exclude to drop raw muse-secret-1 leaving 370 tokens, got %d", mergedExcl.Totals.Total())
 	}
 
 	// Include scoped to muse + gpt-5.4 excludes codex's gpt-5.4.
 	inIncl := w.ToInput(false)
-	inIncl.ModelFilter = &UsageModelFilter{
-		Include: []UsageModelSelector{{Provider: "muse", Model: "gpt-5.4"}},
+	inIncl.ModelFilter = &kongproto.UsageModelFilter{
+		Include: []kongproto.UsageModelSelector{{Provider: "muse", Model: "gpt-5.4"}},
 	}
 	sumIncl, err := svc.GetSummary(context.Background(), inIncl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mergedIncl := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumIncl}}, nil)
-	if mergedIncl.Totals.Total() != 250 || mergedIncl.Providers[ProviderCodex].Totals.Total() != 0 {
+	mergedIncl := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumIncl}}, nil)
+	if mergedIncl.Totals.Total() != 250 || mergedIncl.Providers[kongproto.ProviderCodex].Totals.Total() != 0 {
 		t.Fatalf("expected provider-scoped Include to isolate 250 muse tokens, got %+v", mergedIncl.Providers)
 	}
 }
@@ -163,15 +164,15 @@ func TestMuseReaderAndIncrementalCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := MakeWindow(7, now, time.UTC)
+	w := kongproto.MakeWindow(7, now, time.UTC)
 	sum1, err := svc.GetSummary(context.Background(), w.ToInput(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m1 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
+	m1 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
 	// run-1 keeps 200 in (50 cached, 150 uncached) + 80 out = 280; rev-1 has 300 in (40 write, 260 uncached) + 100 out = 400 -> 680 total
-	if m1.Providers[ProviderMuse].Totals.Total() != 680 {
-		t.Fatalf("expected 680 Muse tokens after run dedup, got %+v", m1.Providers[ProviderMuse])
+	if m1.Providers[kongproto.ProviderMuse].Totals.Total() != 680 {
+		t.Fatalf("expected 680 Muse tokens after run dedup, got %+v", m1.Providers[kongproto.ProviderMuse])
 	}
 
 	// Append a new completed event and verify incremental resume updates totals.
@@ -186,9 +187,9 @@ func TestMuseReaderAndIncrementalCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m2 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
-	if m2.Providers[ProviderMuse].Totals.Total() != 800 {
-		t.Fatalf("expected 800 Muse tokens after incremental append, got %d", m2.Providers[ProviderMuse].Totals.Total())
+	m2 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
+	if m2.Providers[kongproto.ProviderMuse].Totals.Total() != 800 {
+		t.Fatalf("expected 800 Muse tokens after incremental append, got %d", m2.Providers[kongproto.ProviderMuse].Totals.Total())
 	}
 }
 
@@ -286,19 +287,19 @@ INSERT INTO session_message VALUES ('mf4', 'sess-fork', 'assistant', %d, %d, '{"
 		t.Fatal(err)
 	}
 
-	sum, err := svc.GetSummary(context.Background(), MakeWindow(7, now, time.UTC).ToInput(false))
+	sum, err := svc.GetSummary(context.Background(), kongproto.MakeWindow(7, now, time.UTC).ToInput(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
-	oc := merged.Providers[ProviderOpenCode]
+	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
+	oc := merged.Providers[kongproto.ProviderOpenCode]
 	// Unique messages: m1(600) + m2(150) + m3(60) + mf4(225) + m-wal(340) + leg-1(100) = 1475 tokens
 	// (mf1 & mf2 are pre-fork boundary duplicates; legacy m1 duplicates DB m1).
 	if oc.Totals.Total() != 1475 {
 		t.Fatalf("expected 1475 OpenCode tokens (fork_boundary + WAL + legacy dedup), got %+v", oc)
 	}
 	for _, m := range merged.Models {
-		if m.Provider == ProviderOpenCode && m.Model == "big-pickle-free" {
+		if m.Provider == kongproto.ProviderOpenCode && m.Model == "big-pickle-free" {
 			if m.CostUSD != 0 || m.IsCostUnknown() {
 				t.Fatalf("expected -free model cost to resolve to known $0, got %+v", m)
 			}
@@ -457,14 +458,14 @@ INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro');
 		t.Fatalf("cursorBoundaryOverlap = %d, want 2", ov)
 	}
 
-	sum, err := svc.GetSummary(context.Background(), MakeWindow(7, now, time.UTC).ToInput(false))
+	sum, err := svc.GetSummary(context.Background(), kongproto.MakeWindow(7, now, time.UTC).ToInput(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
+	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
 	// Team scope: 1001 events * 15 tokens = 15015; Personal scope: 125 tokens => 15140 total.
-	if merged.Providers[ProviderCursor].Totals.Total() != 15140 {
-		t.Fatalf("expected 15140 Cursor tokens across team KMP overlap + personal scope, got %+v", merged.Providers[ProviderCursor])
+	if merged.Providers[kongproto.ProviderCursor].Totals.Total() != 15140 {
+		t.Fatalf("expected 15140 Cursor tokens across team KMP overlap + personal scope, got %+v", merged.Providers[kongproto.ProviderCursor])
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, cursorAccountCacheFile)); err != nil {
 		t.Fatalf("expected cursor account cache file written: %v", err)
@@ -472,7 +473,7 @@ INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro');
 
 	// Verify cached Cursor summary read hits cache without another HTTP burst.
 	hitsBefore := apiHits
-	_, err = svc.GetSummary(context.Background(), MakeWindow(7, now, time.UTC).ToInput(false))
+	_, err = svc.GetSummary(context.Background(), kongproto.MakeWindow(7, now, time.UTC).ToInput(false))
 	if err != nil || apiHits != hitsBefore {
 		t.Fatalf("expected cached Cursor summary to reuse disk/mem cache (before=%d after=%d err=%v)", hitsBefore, apiHits, err)
 	}
@@ -482,13 +483,13 @@ INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro');
 		t.Helper()
 		periodMode = mode
 		snap := svc.Limits(context.Background(), true)
-		var hosts []HostLimitAccount
+		var hosts []kongproto.HostLimitAccount
 		for _, a := range snap.Accounts {
-			if a.Driver == ProviderCursor {
-				hosts = append(hosts, HostLimitAccount{ServerID: "local", ServerLabel: "Local", Account: a})
+			if a.Driver == kongproto.ProviderCursor {
+				hosts = append(hosts, kongproto.HostLimitAccount{ServerID: "local", ServerLabel: "Local", Account: a})
 			}
 		}
-		pools := CollectLimitPools(hosts, now)
+		pools := kongproto.CollectLimitPools(hosts, now)
 		if len(pools) != 1 {
 			t.Fatalf("mode %s: expected 1 pool, got %+v", mode, pools)
 		}
@@ -605,7 +606,7 @@ func TestClaudeOAuthCedarEmberCLIProbeAndRedeem(t *testing.T) {
 	}
 
 	snap := svc.Limits(context.Background(), true)
-	if len(snap.Accounts) != 1 || snap.Accounts[0].Driver != ProviderClaude {
+	if len(snap.Accounts) != 1 || snap.Accounts[0].Driver != kongproto.ProviderClaude {
 		t.Fatalf("expected 1 Claude account, got %+v", snap.Accounts)
 	}
 	acc := snap.Accounts[0]
@@ -613,8 +614,8 @@ func TestClaudeOAuthCedarEmberCLIProbeAndRedeem(t *testing.T) {
 		t.Fatalf("expected cedar_ember reset credits & options, got %+v", acc.ResetCredits)
 	}
 
-	res1, err := svc.ConsumeResetCredit(context.Background(), ConsumeResetCreditInput{
-		Driver:    ProviderClaude,
+	res1, err := svc.ConsumeResetCredit(context.Background(), kongproto.ConsumeResetCreditInput{
+		Driver:    kongproto.ProviderClaude,
 		CreditID:  "grant-session-1",
 		RequestID: "req-1",
 	})
@@ -622,8 +623,8 @@ func TestClaudeOAuthCedarEmberCLIProbeAndRedeem(t *testing.T) {
 		t.Fatalf("ConsumeResetCredit reset = (%+v, %v)", res1, err)
 	}
 	resetResult = "already_used"
-	res2, err := svc.ConsumeResetCredit(context.Background(), ConsumeResetCreditInput{
-		Driver:    ProviderClaude,
+	res2, err := svc.ConsumeResetCredit(context.Background(), kongproto.ConsumeResetCreditInput{
+		Driver:    kongproto.ProviderClaude,
 		CreditID:  "grant-session-1",
 		RequestID: "req-2",
 	})
@@ -779,12 +780,12 @@ INSERT INTO credential VALUES ('cred-1', 'opencode-go', 1, 1000, '{"type":"key",
 	}
 
 	snap := svc.Limits(context.Background(), true)
-	var gotGrok, gotOC *ProviderAccountLimits
+	var gotGrok, gotOC *kongproto.ProviderAccountLimits
 	for i := range snap.Accounts {
 		switch snap.Accounts[i].Driver {
-		case ProviderGrok:
+		case kongproto.ProviderGrok:
 			gotGrok = &snap.Accounts[i]
-		case ProviderOpenCode:
+		case kongproto.ProviderOpenCode:
 			gotOC = &snap.Accounts[i]
 		}
 	}
@@ -797,9 +798,9 @@ INSERT INTO credential VALUES ('cred-1', 'opencode-go', 1, 1000, '{"type":"key",
 
 	grokMode = "privacy403"
 	snap403 := svc.Limits(context.Background(), true)
-	var errGrok *ProviderAccountLimits
+	var errGrok *kongproto.ProviderAccountLimits
 	for i := range snap403.Accounts {
-		if snap403.Accounts[i].Driver == ProviderGrok {
+		if snap403.Accounts[i].Driver == kongproto.ProviderGrok {
 			errGrok = &snap403.Accounts[i]
 		}
 	}
@@ -945,8 +946,8 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settings, _, err := svc.UpdateSettings(UsageSettingsPatch{
-		LimitSources: map[string]*LimitSourceConfig{
+	settings, _, err := svc.UpdateSettings(kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
 			"hub-a": {
 				Kind:          "cliproxy",
 				Label:         "Cluster Alpha",
@@ -964,7 +965,7 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 	}
 
 	snap := svc.Limits(context.Background(), true)
-	seen := make(map[ProviderKind]bool)
+	seen := make(map[kongproto.ProviderKind]bool)
 	for _, a := range snap.Accounts {
 		if a.SourceID == "hub-a" {
 			seen[a.Driver] = true
@@ -973,12 +974,12 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 			}
 		}
 	}
-	for _, d := range []ProviderKind{ProviderCodex, ProviderClaude, ProviderGrok} {
+	for _, d := range []kongproto.ProviderKind{kongproto.ProviderCodex, kongproto.ProviderClaude, kongproto.ProviderGrok} {
 		if !seen[d] {
 			t.Fatalf("missing hub provider %s in %+v (errs=%v)", d, snap.Accounts, snap.SourceErrors)
 		}
 	}
-	if seen[ProviderAntigravity] {
+	if seen[kongproto.ProviderAntigravity] {
 		t.Fatalf("antigravity must not be probed via hub internal quota APIs: %+v", snap.Accounts)
 	}
 
@@ -1005,8 +1006,8 @@ func TestCLIProxyHubsProbingLastGoodAndRedeem(t *testing.T) {
 	}
 	hubUp = true
 
-	res, err := svc.ConsumeResetCredit(context.Background(), ConsumeResetCreditInput{
-		Driver:    ProviderCodex,
+	res, err := svc.ConsumeResetCredit(context.Background(), kongproto.ConsumeResetCreditInput{
+		Driver:    kongproto.ProviderCodex,
 		SourceID:  "hub-a",
 		AccountID: "f-codex",
 		CreditID:  "cr-hub-1",
@@ -1116,12 +1117,12 @@ func TestTypedReadersCompactionZstdCacheAnd90dConcurrency(t *testing.T) {
 				want = 1340 // +400 Claude 45d-old record
 			}
 			force := i%3 == 0
-			sum, gErr := svc.GetSummary(context.Background(), MakeWindow(days, now, time.UTC).ToInput(force))
+			sum, gErr := svc.GetSummary(context.Background(), kongproto.MakeWindow(days, now, time.UTC).ToInput(force))
 			if gErr != nil {
 				errs <- fmt.Errorf("goroutine %d (%dd, force=%v): %w", i, days, force, gErr)
 				return
 			}
-			m := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
+			m := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
 			if m.Totals.Total() != want {
 				errs <- fmt.Errorf("goroutine %d (%dd, force=%v): got tokens=%d want=%d", i, days, force, m.Totals.Total(), want)
 			}
@@ -1174,12 +1175,12 @@ func TestTypedReadersCompactionZstdCacheAnd90dConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	recBase := UsageRecord{
-		Provider:    ProviderClaude,
+		Provider:    kongproto.ProviderClaude,
 		DedupeKey:   "msg-mig:req-mig",
 		TimestampMs: now.Add(-1 * time.Hour).UnixMilli(),
 		SessionID:   "mig-sess",
 		Model:       "claude-sonnet-4-5",
-		Totals: TokenTotals{
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: 777,
 			OutputTokens:        10,
 		},
@@ -1190,7 +1191,7 @@ func TestTypedReadersCompactionZstdCacheAnd90dConcurrency(t *testing.T) {
 		Version: 3,
 		Files: map[string]*cachedTranscriptFile{
 			migFile: {
-				Provider:  ProviderClaude,
+				Provider:  kongproto.ProviderClaude,
 				Size:      info.Size(),
 				MtimeNano: info.ModTime().UnixNano(),
 				Records:   []UsageRecord{recBase, recDup},
@@ -1226,11 +1227,11 @@ func TestTypedReadersCompactionZstdCacheAnd90dConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migSum, err := migSvc.GetSummary(context.Background(), MakeWindow(30, now, time.UTC).ToInput(true))
+	migSum, err := migSvc.GetSummary(context.Background(), kongproto.MakeWindow(30, now, time.UTC).ToInput(true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	migMerged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: migSum}}, nil)
+	migMerged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: migSum}}, nil)
 	if migMerged.Totals.Total() != 827 {
 		t.Fatalf("migrated v3 tokens = %d, want 827", migMerged.Totals.Total())
 	}
@@ -1292,19 +1293,19 @@ func TestVerifyHostAllUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocStart := time.Now()
-	ocSum30, err := ocSvc.GetSummary(context.Background(), MakeWindow(30, now, time.Local).ToInput(true))
+	ocSum30, err := ocSvc.GetSummary(context.Background(), kongproto.MakeWindow(30, now, time.Local).ToInput(true))
 	ocDur30 := time.Since(ocStart)
 	if err != nil {
 		t.Fatal(err)
 	}
 	oc365Start := time.Now()
-	ocSum365, err := ocSvc.GetSummary(context.Background(), MakeWindow(365, now, time.Local).ToInput(true))
+	ocSum365, err := ocSvc.GetSummary(context.Background(), kongproto.MakeWindow(365, now, time.Local).ToInput(true))
 	ocDur365 := time.Since(oc365Start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m365 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: ocSum365}}, nil)
-	ocStats365 := m365.Providers[ProviderOpenCode]
+	m365 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: ocSum365}}, nil)
+	ocStats365 := m365.Providers[kongproto.ProviderOpenCode]
 	t.Logf("Isolated OpenCode real DB: 30d=%v 365d=%v sessions=%d tokens=%d cost=$%.2f",
 		ocDur30, ocDur365, ocStats365.Sessions, ocStats365.Totals.Total(), ocStats365.CostUSD)
 	_ = ocSum30
@@ -1327,14 +1328,14 @@ func TestVerifyHostAllUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := MakeWindow(30, now, time.Local)
+	w := kongproto.MakeWindow(30, now, time.Local)
 	t0 := time.Now()
 	sum, err := svc.GetSummary(context.Background(), w.ToInput(true))
 	coldDur := time.Since(t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
+	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
 	t.Logf("Cold 30d full-host scan: %v, totalTokens=%d, totalCost=$%.2f", coldDur, merged.Totals.Total(), merged.CostUSD)
 	for _, src := range sum.Sources {
 		provStats := merged.Providers[src.Fingerprint.Provider]
@@ -1342,7 +1343,7 @@ func TestVerifyHostAllUsage(t *testing.T) {
 			src.Fingerprint.Provider, src.Status, src.Fingerprint.ResolvedHomePath,
 			src.ScannedFiles, src.SkippedFiles, src.MalformedRecords,
 			provStats.Sessions, provStats.Totals.Total(), provStats.CostUSD, src.Message)
-		if src.Status == SourceStatusFailed {
+		if src.Status == kongproto.SourceStatusFailed {
 			t.Fatalf("provider %s failed: %s", src.Fingerprint.Provider, src.Message)
 		}
 	}
@@ -1373,17 +1374,17 @@ func TestVerifyHostAllUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w90 := MakeWindow(90, now, time.Local)
+	w90 := kongproto.MakeWindow(90, now, time.Local)
 	t90Cold := time.Now()
 	sum90Cold, err := svc90.GetSummary(context.Background(), w90.ToInput(true))
 	cold90Dur := time.Since(t90Cold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m90 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum90Cold}}, nil)
+	m90 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum90Cold}}, nil)
 	t.Logf("Cold 90d full-host scan: %v, totalTokens=%d, totalCost=$%.2f", cold90Dur, m90.Totals.Total(), m90.CostUSD)
 	for _, src := range sum90Cold.Sources {
-		if src.Status == SourceStatusFailed {
+		if src.Status == kongproto.SourceStatusFailed {
 			t.Fatalf("90d provider %s failed: %s", src.Fingerprint.Provider, src.Message)
 		}
 	}

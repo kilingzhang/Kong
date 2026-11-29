@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"time"
@@ -27,7 +27,7 @@ type wireInspectorUIState struct {
 	expandedTurns   map[string]bool
 	expandedGroups  map[string]bool
 	expandedEntries map[string]bool
-	loadedTurns     map[int][]agentsvc.CodexWireTraceEntry
+	loadedTurns     map[int][]agentproto.CodexWireTraceEntry
 	loadingTurns    map[int]bool
 	newestFirst     bool
 	loading         bool
@@ -35,7 +35,7 @@ type wireInspectorUIState struct {
 	loadErr         string
 	lastOffset      int64
 	lastRPCSeq      uint64
-	snapshot        agentsvc.CodexWireTraceSnapshot
+	snapshot        agentproto.CodexWireTraceSnapshot
 	refreshTimer    *time.Timer
 	refreshPending  bool
 	copiedKey       string
@@ -49,7 +49,7 @@ func (a *app) ensureWireInspectorUIState(sessionID string) *wireInspectorUIState
 			expandedTurns:   make(map[string]bool),
 			expandedGroups:  make(map[string]bool),
 			expandedEntries: make(map[string]bool),
-			loadedTurns:     make(map[int][]agentsvc.CodexWireTraceEntry),
+			loadedTurns:     make(map[int][]agentproto.CodexWireTraceEntry),
 			loadingTurns:    make(map[int]bool),
 			newestFirst:     true,
 		}
@@ -64,7 +64,7 @@ func (a *app) ensureWireInspectorUIState(sessionID string) *wireInspectorUIState
 		sv.schedUI.wireInspectorUI.expandedEntries = make(map[string]bool)
 	}
 	if sv.schedUI.wireInspectorUI.loadedTurns == nil {
-		sv.schedUI.wireInspectorUI.loadedTurns = make(map[int][]agentsvc.CodexWireTraceEntry)
+		sv.schedUI.wireInspectorUI.loadedTurns = make(map[int][]agentproto.CodexWireTraceEntry)
 	}
 	if sv.schedUI.wireInspectorUI.loadingTurns == nil {
 		sv.schedUI.wireInspectorUI.loadingTurns = make(map[int]bool)
@@ -186,7 +186,7 @@ func (a *app) isContextPopoverOpenForSession(sessionID string) bool {
 }
 
 func supportsWireInspector(engine string) bool {
-	return engine == agentsvc.EngineCodex || engine == agentsvc.EngineAntigravity
+	return engine == agentproto.EngineCodex || engine == agentproto.EngineAntigravity
 }
 
 // maybeScheduleWireInspectorRefresh triggers a debounced incremental trace pull ONLY when
@@ -255,7 +255,7 @@ func (a *app) fetchCodexWireTrace(sessionID string, forceFull bool) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var res agentsvc.CodexWireTraceSnapshot
+		var res agentproto.CodexWireTraceSnapshot
 		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
 			"session_id":   sessionID,
 			"after_offset": afterOffset,
@@ -321,7 +321,7 @@ func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var res agentsvc.CodexWireTurnDetailResult
+		var res agentproto.CodexWireTurnDetailResult
 		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
 			"session_id": sessionID,
 			"turn_index": turnIndex,
@@ -351,9 +351,9 @@ func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
 type wirePairedStep struct {
 	id         string
 	isThinking bool
-	thinking   agentsvc.CodexWireTraceEntry
-	call       *agentsvc.CodexWireTraceEntry
-	output     *agentsvc.CodexWireTraceEntry
+	thinking   agentproto.CodexWireTraceEntry
+	call       *agentproto.CodexWireTraceEntry
+	output     *agentproto.CodexWireTraceEntry
 }
 
 func (s wirePairedStep) deltaTokens() int64 {
@@ -393,7 +393,7 @@ func (s wirePairedStep) costUSD() float64 {
 type wireTurnSegment struct {
 	id         string
 	isExecRun  bool
-	single     *agentsvc.CodexWireTraceEntry
+	single     *agentproto.CodexWireTraceEntry
 	steps      []wirePairedStep
 	toolCount  int
 	thinkCount int
@@ -408,9 +408,9 @@ func isWireExecStepKind(kind string) bool {
 	return kind == "reasoning" || kind == "tool_call" || kind == "tool_output"
 }
 
-func buildWireTurnSegments(turnKey string, entries []agentsvc.CodexWireTraceEntry) []wireTurnSegment {
+func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEntry) []wireTurnSegment {
 	var segs []wireTurnSegment
-	var runBuf []agentsvc.CodexWireTraceEntry
+	var runBuf []agentproto.CodexWireTraceEntry
 	runIdx := 0
 
 	flushRun := func() {
@@ -501,14 +501,14 @@ func buildWireTurnSegments(turnKey string, entries []agentsvc.CodexWireTraceEntr
 	return segs
 }
 
-func buildEffectiveWireTurns(snap agentsvc.CodexWireTraceSnapshot) []agentsvc.CodexWireTurnSummary {
+func buildEffectiveWireTurns(snap agentproto.CodexWireTraceSnapshot) []agentproto.CodexWireTurnSummary {
 	if len(snap.Turns) > 0 {
 		return snap.Turns
 	}
 	if len(snap.Entries) == 0 {
 		return nil
 	}
-	t := agentsvc.CodexWireTurnSummary{
+	t := agentproto.CodexWireTurnSummary{
 		Index:     1,
 		StartedAt: snap.Entries[0].Timestamp,
 		EndedAt:   snap.Entries[len(snap.Entries)-1].Timestamp,
@@ -552,17 +552,17 @@ func buildEffectiveWireTurns(snap agentsvc.CodexWireTraceSnapshot) []agentsvc.Co
 		t.CacheHitRate = float64(t.CachedTokens) / float64(t.InputTokens)
 		t.HasCacheRate = true
 	}
-	return []agentsvc.CodexWireTurnSummary{t}
+	return []agentproto.CodexWireTurnSummary{t}
 }
 
-func wireTurnKey(t agentsvc.CodexWireTurnSummary) string {
+func wireTurnKey(t agentproto.CodexWireTurnSummary) string {
 	if t.TurnID != "" {
 		return fmt.Sprintf("t-%d-%s", t.Index, t.TurnID)
 	}
 	return fmt.Sprintf("t-%d", t.Index)
 }
 
-func wireTurnMatchesFilter(t agentsvc.CodexWireTurnSummary, mode string) bool {
+func wireTurnMatchesFilter(t agentproto.CodexWireTurnSummary, mode string) bool {
 	switch mode {
 	case "low_cache":
 		return t.InputTokens >= 10_000 && t.HasCacheRate && t.CacheHitRate < 0.70
@@ -579,7 +579,7 @@ func wireTurnMatchesFilter(t agentsvc.CodexWireTurnSummary, mode string) bool {
 	}
 }
 
-func wireTurnMatchesModel(t agentsvc.CodexWireTurnSummary, modelFilter string) bool {
+func wireTurnMatchesModel(t agentproto.CodexWireTurnSummary, modelFilter string) bool {
 	if modelFilter == "" {
 		return true
 	}
@@ -762,7 +762,7 @@ func formatWireModelShort(model string) string {
 	return m
 }
 
-func formatWireInspectorSummaryReport(snap agentsvc.CodexWireTraceSnapshot) string {
+func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) string {
 	var b strings.Builder
 	diag := snap.Diagnostics
 	fmt.Fprintf(&b, "# Codex Orchestration & Cost Report\n")
@@ -833,7 +833,7 @@ func formatWireInspectorSummaryReport(snap agentsvc.CodexWireTraceSnapshot) stri
 		b.WriteString("\n")
 	}
 	if len(snap.Turns) > 0 {
-		ranked := append([]agentsvc.CodexWireTurnSummary(nil), snap.Turns...)
+		ranked := append([]agentproto.CodexWireTurnSummary(nil), snap.Turns...)
 		sort.SliceStable(ranked, func(i, j int) bool {
 			if ranked[i].CostUSD != ranked[j].CostUSD {
 				return ranked[i].CostUSD > ranked[j].CostUSD

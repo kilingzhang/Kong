@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os/exec"
 	"strings"
 	"time"
@@ -15,19 +16,19 @@ import (
 
 // CancelWorktreeSetup interrupts an in-progress or failed worktree setup, rolls back the created
 // worktree & branch, deletes an empty session, and returns the original prompt for draft restore.
-func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (CancelWorktreeSetupResult, error) {
+func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (agentproto.CancelWorktreeSetupResult, error) {
 	sid := strings.TrimSpace(sessionID)
 	s.wt.worktreeLaunchMu.Lock()
 	st, ok := s.wt.worktreeLaunches[sid]
 	s.wt.worktreeLaunchMu.Unlock()
 	if !ok {
-		return CancelWorktreeSetupResult{Cancelled: false}, nil
+		return agentproto.CancelWorktreeSetupResult{Cancelled: false}, nil
 	}
 
 	st.mu.Lock()
 	if st.turnDispatched || st.cancelled || st.switchingLocal {
 		st.mu.Unlock()
-		return CancelWorktreeSetupResult{Cancelled: false}, nil
+		return agentproto.CancelWorktreeSetupResult{Cancelled: false}, nil
 	}
 	st.cancelled = true
 	cancelFn := st.cancelFn
@@ -56,7 +57,7 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (Ca
 		}
 	}
 	s.cleanupSetupWorktree(st)
-	s.wt.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseCancelled, "")
+	s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseCancelled, "")
 
 	deleted := false
 	if sess, _, found := s.FindSession(sid); found && sess.MessageCount == 0 && len(sess.ProviderThreads) == 0 {
@@ -67,7 +68,7 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (Ca
 
 	s.deleteLaunchState(sid, st)
 
-	return CancelWorktreeSetupResult{
+	return agentproto.CancelWorktreeSetupResult{
 		Cancelled:           true,
 		DeletedSession:      deleted,
 		RestoredPrompt:      prompt,
@@ -127,7 +128,7 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 
 	empty := ""
 	localBranch := currentGitBranchQuick(ctx, projectRoot)
-	if _, _, err := s.UpdateSessionWorkspace(sid, SessionWorkspacePatch{
+	if _, _, err := s.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 		WorktreePath:    &empty,
 		WorktreeLeaseID: &empty,
 		TaskFolderRoot:  &empty,
@@ -182,10 +183,10 @@ func (s *Service) RetryWorktreeSetup(ctx context.Context, sessionID string) erro
 		SessionID: sid,
 		Branch:    wtBranch,
 		BaseRef:   st.strategy.BaseRef,
-		Stages:    []string{WorktreeSetupStageSetupScript, WorktreeSetupStageAgent},
+		Stages:    []string{agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStageAgent},
 		Cancel:    cancel,
 	})
-	s.wt.worktreeSetupTracker.Update(sid, func(snap *WorktreeSetupSnapshot) {
+	s.wt.worktreeSetupTracker.Update(sid, func(snap *agentproto.WorktreeSetupSnapshot) {
 		snap.WorktreePath = wtPath
 	})
 
@@ -195,19 +196,19 @@ func (s *Service) RetryWorktreeSetup(ctx context.Context, sessionID string) erro
 			return
 		}
 		s.wt.worktreeSetupTracker.MarkUncancellable(sid)
-		s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusRunning, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusRunning, "")
 		if strings.TrimSpace(st.initialPrompt) != "" {
 			if err := s.dispatchWorktreeInitialTurn(context.Background(), sid, st.initialPrompt, st.initialTurnOpts); err != nil {
-				s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusFailed, err.Error())
-				s.wt.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseFailed, err.Error())
+				s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusFailed, err.Error())
+				s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseFailed, err.Error())
 				return
 			}
 		}
 		st.mu.Lock()
 		st.turnDispatched = true
 		st.mu.Unlock()
-		s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusDone, "")
-		s.wt.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseDone, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusDone, "")
+		s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseDone, "")
 	}()
 	return nil
 }
@@ -232,16 +233,16 @@ func (s *Service) ContinueAfterSetupFailure(ctx context.Context, sessionID strin
 	turnOpts := st.initialTurnOpts
 	st.mu.Unlock()
 
-	s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusRunning, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusRunning, "")
 	if strings.TrimSpace(prompt) != "" {
 		if err := s.dispatchWorktreeInitialTurn(ctx, sid, prompt, turnOpts); err != nil {
-			s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusFailed, err.Error())
-			s.wt.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseFailed, err.Error())
+			s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusFailed, err.Error())
+			s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseFailed, err.Error())
 			return err
 		}
 	}
-	s.wt.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusDone, "")
-	s.wt.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseDone, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(sid, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusDone, "")
+	s.wt.worktreeSetupTracker.Finish(sid, agentproto.WorktreeSetupPhaseDone, "")
 	s.deleteLaunchState(sid, st)
 	return nil
 }
@@ -292,11 +293,11 @@ func (s *Service) deleteBranchBestEffort(repoRoot, branch string) {
 // SetWorktreeTurnDispatcher registers an optional turn starter hook used when
 // LaunchSessionWithWorkspace dispatches an initial turn synchronously or after
 // async worktree preparation.
-func (s *Service) SetWorktreeTurnDispatcher(fn func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error) {
+func (s *Service) SetWorktreeTurnDispatcher(fn func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error) {
 	s.wt.worktreeTurnDispatcher = fn
 }
 
-func (s *Service) dispatchWorktreeInitialTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) error {
+func (s *Service) dispatchWorktreeInitialTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 	if s.wt.worktreeTurnDispatcher != nil {
 		return s.wt.worktreeTurnDispatcher(ctx, sessionID, prompt, opts)
 	}
@@ -308,7 +309,7 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 	if s.wt.worktreeBranchGenerator != nil {
 		return s.wt.worktreeBranchGenerator
 	}
-	drv, ok := s.DriverForEngine(EngineClaude)
+	drv, ok := s.DriverForEngine(agentproto.EngineClaude)
 	if !ok {
 		return nil
 	}
@@ -321,8 +322,8 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 		return nil
 	}
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
-		res, err := s.GenerateClaudeText(ctx, ClaudeTextGenRequest{
-			Kind:              ClaudeTextGenKindBranch,
+		res, err := s.GenerateClaudeText(ctx, agentproto.ClaudeTextGenRequest{
+			Kind:              agentproto.ClaudeTextGenKindBranch,
 			Prompt:            systemPrompt + "\n\nUser request:\n" + userPrompt,
 			Cwd:               cwd,
 			IncludeJSONSchema: true,
@@ -386,7 +387,7 @@ func (s *Service) syncRenamedBranchAcrossSessions(worktreePath, oldBranch, newBr
 		if sess.Branch == oldBranch || sess.Branch == "" {
 			old := sess.Branch
 			wt := sess.WorktreePath
-			_, _, _ = s.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+			_, _, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
 				Branch:               &newBranch,
 				ExpectedBranch:       &old,
 				ExpectedWorktreePath: &wt,

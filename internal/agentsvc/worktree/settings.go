@@ -4,21 +4,21 @@ package worktree
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongdb"
 )
 
 const worktreeSettingsConfigKey = "worktree_settings"
 
 type persistedSettingsDoc struct {
-	Version  int                       `json:"version"`
-	Settings agentsvc.WorktreeSettings `json:"settings"`
+	Version  int                         `json:"version"`
+	Settings agentproto.WorktreeSettings `json:"settings"`
 }
 
 // SettingsStore manages persisted global and per-project Git worktree settings in <StateDir>/kong.db.
@@ -27,7 +27,7 @@ type SettingsStore struct {
 	onFastCheckoutDisabled func()
 
 	mu       sync.RWMutex
-	settings agentsvc.WorktreeSettings
+	settings agentproto.WorktreeSettings
 }
 
 // NewSettingsStore loads or initializes WorktreeSettings under stateDir.
@@ -47,7 +47,7 @@ func NewSettingsStore(stateDir string, onFastCheckoutDisabled func()) (*Settings
 	s := &SettingsStore{
 		db:                     db,
 		onFastCheckoutDisabled: onFastCheckoutDisabled,
-		settings:               agentsvc.DefaultWorktreeSettings(),
+		settings:               agentproto.DefaultWorktreeSettings(),
 	}
 	if err := s.load(); err != nil {
 		_ = db.Close()
@@ -88,7 +88,7 @@ func (s *SettingsStore) load() error {
 }
 
 // Get returns a deep copy of the current global WorktreeSettings.
-func (s *SettingsStore) Get() agentsvc.WorktreeSettings {
+func (s *SettingsStore) Get() agentproto.WorktreeSettings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return cloneWorktreeSettings(s.settings)
@@ -97,7 +97,7 @@ func (s *SettingsStore) Get() agentsvc.WorktreeSettings {
 // Update atomically mutates, normalizes, and persists WorktreeSettings.
 // When WorktreesDirectory changes, the previous non-empty value is recorded in PreviousWorktreesDirectories.
 // When FastCheckout transitions from true to false, onFastCheckoutDisabled is invoked immediately.
-func (s *SettingsStore) Update(mutate func(*agentsvc.WorktreeSettings)) (agentsvc.WorktreeSettings, error) {
+func (s *SettingsStore) Update(mutate func(*agentproto.WorktreeSettings)) (agentproto.WorktreeSettings, error) {
 	s.mu.Lock()
 	prevDir := strings.TrimSpace(s.settings.WorktreesDirectory)
 	prevFast := s.settings.FastCheckout
@@ -112,7 +112,7 @@ func (s *SettingsStore) Update(mutate func(*agentsvc.WorktreeSettings)) (agentsv
 	next = normalizeWorktreeSettings(next)
 	if err := s.saveLocked(next); err != nil {
 		s.mu.Unlock()
-		return agentsvc.WorktreeSettings{}, err
+		return agentproto.WorktreeSettings{}, err
 	}
 	s.settings = next
 	disableCallback := s.onFastCheckoutDisabled
@@ -128,12 +128,12 @@ func (s *SettingsStore) Update(mutate func(*agentsvc.WorktreeSettings)) (agentsv
 
 // ResolveForProject returns the effective flat WorktreeSettings for projectID,
 // applying per-project overrides and cleanup inheritance (inherit / off / custom).
-func (s *SettingsStore) ResolveForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+func (s *SettingsStore) ResolveForProject(projectID string) agentproto.ResolvedWorktreeSettings {
 	s.mu.RLock()
 	base := cloneWorktreeSettings(s.settings)
 	s.mu.RUnlock()
 
-	resolved := agentsvc.ResolvedWorktreeSettings{
+	resolved := agentproto.ResolvedWorktreeSettings{
 		WorktreesDirectory:           base.WorktreesDirectory,
 		PreviousWorktreesDirectories: slices.Clone(base.PreviousWorktreesDirectories),
 		FastCheckout:                 base.FastCheckout,
@@ -153,10 +153,10 @@ func (s *SettingsStore) ResolveForProject(projectID string) agentsvc.ResolvedWor
 		resolved.NewWorktreesStartFromOrigin = *ov.NewWorktreesStartFromOrigin
 	}
 	if ov.WorktreeSubmodules != nil {
-		resolved.WorktreeSubmodules = agentsvc.NormalizeWorktreeSubmodules(*ov.WorktreeSubmodules)
+		resolved.WorktreeSubmodules = agentproto.NormalizeWorktreeSubmodules(*ov.WorktreeSubmodules)
 	}
 	if ov.BranchNamingMode != nil {
-		resolved.BranchNamingMode = agentsvc.NormalizeBranchNamingMode(*ov.BranchNamingMode)
+		resolved.BranchNamingMode = agentproto.NormalizeBranchNamingMode(*ov.BranchNamingMode)
 	}
 	if ov.BranchNamePrefix != nil {
 		resolved.BranchNamePrefix = strings.TrimSpace(*ov.BranchNamePrefix)
@@ -165,16 +165,16 @@ func (s *SettingsStore) ResolveForProject(projectID string) agentsvc.ResolvedWor
 		resolved.BranchNameInstructions = strings.TrimSpace(*ov.BranchNameInstructions)
 	}
 
-	switch agentsvc.NormalizeWorktreeCleanupMode(ov.CleanupMode) {
-	case agentsvc.WorktreeCleanupModeOff:
-		resolved.Cleanup = agentsvc.WorktreeCleanupRules{
+	switch agentproto.NormalizeWorktreeCleanupMode(ov.CleanupMode) {
+	case agentproto.WorktreeCleanupModeOff:
+		resolved.Cleanup = agentproto.WorktreeCleanupRules{
 			WorktreeKeepWhen: resolved.Cleanup.WorktreeKeepWhen,
 		}
-	case agentsvc.WorktreeCleanupModeCustom:
+	case agentproto.WorktreeCleanupModeCustom:
 		if ov.Cleanup != nil {
 			resolved.Cleanup = normalizeCleanupRules(*ov.Cleanup)
 		} else {
-			resolved.Cleanup = agentsvc.WorktreeCleanupRules{
+			resolved.Cleanup = agentproto.WorktreeCleanupRules{
 				WorktreeKeepWhen: resolved.Cleanup.WorktreeKeepWhen,
 			}
 		}
@@ -182,7 +182,7 @@ func (s *SettingsStore) ResolveForProject(projectID string) agentsvc.ResolvedWor
 	return resolved
 }
 
-func (s *SettingsStore) saveLocked(settings agentsvc.WorktreeSettings) error {
+func (s *SettingsStore) saveLocked(settings agentproto.WorktreeSettings) error {
 	if s.db == nil {
 		return nil
 	}
@@ -193,10 +193,10 @@ func (s *SettingsStore) saveLocked(settings agentsvc.WorktreeSettings) error {
 	return s.db.PutConfigJSON(worktreeSettingsConfigKey, 1, "", time.Now().UnixMilli(), doc)
 }
 
-func normalizeWorktreeSettings(in agentsvc.WorktreeSettings) agentsvc.WorktreeSettings {
+func normalizeWorktreeSettings(in agentproto.WorktreeSettings) agentproto.WorktreeSettings {
 	in.WorktreesDirectory = strings.TrimSpace(in.WorktreesDirectory)
-	in.WorktreeSubmodules = agentsvc.NormalizeWorktreeSubmodules(in.WorktreeSubmodules)
-	in.BranchNamingMode = agentsvc.NormalizeBranchNamingMode(in.BranchNamingMode)
+	in.WorktreeSubmodules = agentproto.NormalizeWorktreeSubmodules(in.WorktreeSubmodules)
+	in.BranchNamingMode = agentproto.NormalizeBranchNamingMode(in.BranchNamingMode)
 	in.BranchNamePrefix = strings.TrimSpace(in.BranchNamePrefix)
 	in.BranchNameInstructions = strings.TrimSpace(in.BranchNameInstructions)
 	in.Cleanup = normalizeCleanupRules(in.Cleanup)
@@ -215,13 +215,13 @@ func normalizeWorktreeSettings(in agentsvc.WorktreeSettings) agentsvc.WorktreeSe
 	}
 	in.PreviousWorktreesDirectories = cleanPrev
 	if len(in.ProjectOverrides) > 0 {
-		norm := make(map[string]agentsvc.ProjectWorktreeOverride, len(in.ProjectOverrides))
+		norm := make(map[string]agentproto.ProjectWorktreeOverride, len(in.ProjectOverrides))
 		for k, ov := range in.ProjectOverrides {
 			pid := strings.TrimSpace(k)
 			if pid == "" {
 				continue
 			}
-			ov.CleanupMode = agentsvc.NormalizeWorktreeCleanupMode(ov.CleanupMode)
+			ov.CleanupMode = agentproto.NormalizeWorktreeCleanupMode(ov.CleanupMode)
 			if ov.Cleanup != nil {
 				c := normalizeCleanupRules(*ov.Cleanup)
 				ov.Cleanup = &c
@@ -233,8 +233,8 @@ func normalizeWorktreeSettings(in agentsvc.WorktreeSettings) agentsvc.WorktreeSe
 	return in
 }
 
-func normalizeCleanupRules(in agentsvc.WorktreeCleanupRules) agentsvc.WorktreeCleanupRules {
-	in.WorktreeKeepWhen = agentsvc.NormalizeWorktreeKeepWhen(in.WorktreeKeepWhen)
+func normalizeCleanupRules(in agentproto.WorktreeCleanupRules) agentproto.WorktreeCleanupRules {
+	in.WorktreeKeepWhen = agentproto.NormalizeWorktreeKeepWhen(in.WorktreeKeepWhen)
 	if in.WorktreeAfterDays != nil {
 		v := max(1, min(3650, *in.WorktreeAfterDays))
 		in.WorktreeAfterDays = &v
@@ -246,7 +246,7 @@ func normalizeCleanupRules(in agentsvc.WorktreeCleanupRules) agentsvc.WorktreeCl
 	return in
 }
 
-func cloneCleanupRules(in agentsvc.WorktreeCleanupRules) agentsvc.WorktreeCleanupRules {
+func cloneCleanupRules(in agentproto.WorktreeCleanupRules) agentproto.WorktreeCleanupRules {
 	out := in
 	if in.WorktreeAfterDays != nil {
 		v := *in.WorktreeAfterDays
@@ -259,12 +259,12 @@ func cloneCleanupRules(in agentsvc.WorktreeCleanupRules) agentsvc.WorktreeCleanu
 	return out
 }
 
-func cloneWorktreeSettings(in agentsvc.WorktreeSettings) agentsvc.WorktreeSettings {
+func cloneWorktreeSettings(in agentproto.WorktreeSettings) agentproto.WorktreeSettings {
 	out := in
 	out.PreviousWorktreesDirectories = slices.Clone(in.PreviousWorktreesDirectories)
 	out.Cleanup = cloneCleanupRules(in.Cleanup)
 	if in.ProjectOverrides != nil {
-		out.ProjectOverrides = make(map[string]agentsvc.ProjectWorktreeOverride, len(in.ProjectOverrides))
+		out.ProjectOverrides = make(map[string]agentproto.ProjectWorktreeOverride, len(in.ProjectOverrides))
 		for k, ov := range in.ProjectOverrides {
 			copied := ov
 			if ov.NewWorktreesStartFromOrigin != nil {

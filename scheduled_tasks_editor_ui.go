@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func scheduledTaskResolvedCwd(st *scheduledTasksSettingsState, projs []agentsvc.Project) string {
+func scheduledTaskResolvedCwd(st *scheduledTasksSettingsState, projs []agentproto.Project) string {
 	d := &st.editorUI.draft
 	taskCwd := ""
 	for _, proj := range projs {
@@ -21,7 +21,7 @@ func scheduledTaskResolvedCwd(st *scheduledTasksSettingsState, projs []agentsvc.
 			break
 		}
 	}
-	if d.workspaceMode == agentsvc.ScheduledWorkspaceExistingWorktree && strings.TrimSpace(d.checkoutPath) != "" {
+	if d.workspaceMode == agentproto.ScheduledWorkspaceExistingWorktree && strings.TrimSpace(d.checkoutPath) != "" {
 		taskCwd = strings.TrimSpace(d.checkoutPath)
 	}
 	return taskCwd
@@ -30,13 +30,13 @@ func scheduledTaskResolvedCwd(st *scheduledTasksSettingsState, projs []agentsvc.
 func (a *app) renderScheduledTaskModelAndRuntimeRow(
 	c *ui.Context, p uiPalette, tx locales.Messages,
 	st *scheduledTasksSettingsState,
-	projs []agentsvc.Project, controlsDisabled bool,
+	projs []agentproto.Project, controlsDisabled bool,
 ) {
 	d := &st.editorUI.draft
 	t := c.Theme()
 	tones := a.agentChatTones(t, p)
 	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
-	effEngine := agentsvc.NormalizeEngine(d.engine)
+	effEngine := agentproto.NormalizeEngine(d.engine)
 	effModel := strings.TrimSpace(d.model)
 	modelName := tx.AgentModelDefault()
 	if effModel != "" {
@@ -47,7 +47,7 @@ func (a *app) renderScheduledTaskModelAndRuntimeRow(
 				break
 			}
 		}
-	} else if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
+	} else if effEngine == agentproto.EngineAntigravity || effEngine == agentproto.EngineClaude {
 		if defMod, ok := a.modelOptionForEngine(d.serverID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 			modelName = strings.TrimSpace(defMod.DisplayName)
 		}
@@ -253,7 +253,7 @@ func (a *app) renderScheduledTaskModelEffortPopover(c *ui.Context, anchor ui.Ele
 			effortSlider:   &st.editorUI.pickerSlider,
 		},
 		onSelectModel: func(engine, model string, closePopover bool) {
-			normEngine := agentsvc.NormalizeEngine(engine)
+			normEngine := agentproto.NormalizeEngine(engine)
 			d.engine = normEngine
 			d.model = strings.TrimSpace(model)
 			if !a.modelSupportsFastForEngine(d.serverID, normEngine, d.model) {
@@ -352,16 +352,16 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 					ui.Text(c, tx.SchedTaskWebhookFiltersHint()).FontSize(11).TextColor(p.Muted)
 				})
 				settingsButton(c, "sched-ed-wh-add-filter", p, tx.SchedTaskWebhookAddFilter()).
-					Disabled(disabled || len(d.filters) >= agentsvc.MaxWebhookFilters).OnClick(func() {
-					d.filters = append(d.filters, webhookFilterDraft{op: agentsvc.WebhookFilterOpEquals})
+					Disabled(disabled || len(d.filters) >= agentproto.MaxWebhookFilters).OnClick(func() {
+					d.filters = append(d.filters, webhookFilterDraft{op: agentproto.WebhookFilterOpEquals})
 				})
 			})
 			opOpts := []selectOption{
-				{Value: agentsvc.WebhookFilterOpEquals, Label: tx.SchedTaskWebhookFilterOpEquals()},
-				{Value: agentsvc.WebhookFilterOpNotEquals, Label: tx.SchedTaskWebhookFilterOpNotEquals()},
-				{Value: agentsvc.WebhookFilterOpStartsWith, Label: tx.SchedTaskWebhookFilterOpStartsWith()},
-				{Value: agentsvc.WebhookFilterOpIn, Label: tx.SchedTaskWebhookFilterOpIn()},
-				{Value: agentsvc.WebhookFilterOpExists, Label: tx.SchedTaskWebhookFilterOpExists()},
+				{Value: agentproto.WebhookFilterOpEquals, Label: tx.SchedTaskWebhookFilterOpEquals()},
+				{Value: agentproto.WebhookFilterOpNotEquals, Label: tx.SchedTaskWebhookFilterOpNotEquals()},
+				{Value: agentproto.WebhookFilterOpStartsWith, Label: tx.SchedTaskWebhookFilterOpStartsWith()},
+				{Value: agentproto.WebhookFilterOpIn, Label: tx.SchedTaskWebhookFilterOpIn()},
+				{Value: agentproto.WebhookFilterOpExists, Label: tx.SchedTaskWebhookFilterOpExists()},
 			}
 			removeIdx := -1
 			for i := range d.filters {
@@ -371,7 +371,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 						Grow(1).MinWidth(100).Disabled(disabled)
 					settingsSelect(c.Key(fmt.Sprintf("sched-ed-wh-fop-%d", i)), &d.filters[i].op, opOpts).
 						Label("Op").MinWidth(108).Disabled(disabled)
-					if d.filters[i].op != agentsvc.WebhookFilterOpExists {
+					if d.filters[i].op != agentproto.WebhookFilterOpExists {
 						settingsTextField(c, fmt.Sprintf("sched-ed-wh-fval-%d", i), &d.filters[i].value, "Value", tx.SchedTaskWebhookFilterValuePlaceholder(), 0).
 							Grow(1).MinWidth(90).Disabled(disabled)
 					}
@@ -483,10 +483,10 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 		return
 	}
 
-	var sched agentsvc.ScheduledTaskUpsertSchedule
+	var sched agentproto.ScheduledTaskUpsertSchedule
 	switch scheduleTypeFromIndex(d.scheduleModeIdx) {
-	case agentsvc.ScheduleTypeFixedTime:
-		h, min, ok := agentsvc.ParseTimeOfDay(d.timeOfDay)
+	case agentproto.ScheduleTypeFixedTime:
+		h, min, ok := agentproto.ParseTimeOfDay(d.timeOfDay)
 		if !ok {
 			st.editorUI.editorErr = tx.SchedTaskErrTimeInvalid()
 			return
@@ -497,13 +497,13 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 				days = append(days, day)
 			}
 		}
-		sched = agentsvc.ScheduledTaskUpsertSchedule{
-			Type:      agentsvc.ScheduleTypeFixedTime,
-			TimeOfDay: agentsvc.FormatTimeOfDay(h, min),
-			Weekdays:  agentsvc.NormalizeWeekdays(days),
+		sched = agentproto.ScheduledTaskUpsertSchedule{
+			Type:      agentproto.ScheduleTypeFixedTime,
+			TimeOfDay: agentproto.FormatTimeOfDay(h, min),
+			Weekdays:  agentproto.NormalizeWeekdays(days),
 		}
 
-	case agentsvc.ScheduleTypeOnce:
+	case agentproto.ScheduleTypeOnce:
 		raw := strings.TrimSpace(d.onceRunAtLocal)
 		var runAt time.Time
 		var err error
@@ -521,43 +521,43 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 			st.editorUI.editorErr = tx.SchedTaskErrOnceInvalid()
 			return
 		}
-		runAtISO := agentsvc.FormatScheduledISO(runAt)
+		runAtISO := agentproto.FormatScheduledISO(runAt)
 		if d.savedOnceRunAtISO != "" {
-			if savedParsed, ok := agentsvc.ParseScheduledISO(d.savedOnceRunAtISO); ok && savedParsed.Local().Format("2006-01-02 15:04") == raw {
+			if savedParsed, ok := agentproto.ParseScheduledISO(d.savedOnceRunAtISO); ok && savedParsed.Local().Format("2006-01-02 15:04") == raw {
 				runAtISO = d.savedOnceRunAtISO
 			}
 		}
-		sched = agentsvc.ScheduledTaskUpsertSchedule{
-			Type:  agentsvc.ScheduleTypeOnce,
+		sched = agentproto.ScheduledTaskUpsertSchedule{
+			Type:  agentproto.ScheduleTypeOnce,
 			RunAt: runAtISO,
 		}
 
-	case agentsvc.ScheduleTypeInterval:
+	case agentproto.ScheduleTypeInterval:
 		mins, err := strconv.ParseFloat(strings.TrimSpace(d.intervalMinutes), 64)
 		if err != nil || math.IsNaN(mins) || mins < 1 {
 			st.editorUI.editorErr = tx.SchedTaskErrIntervalInvalid()
 			return
 		}
-		sched = agentsvc.ScheduledTaskUpsertSchedule{
-			Type:    agentsvc.ScheduleTypeInterval,
+		sched = agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
 			EveryMs: int64(math.Round(mins * 60_000)),
 		}
 
-	case agentsvc.ScheduleTypeWebhook:
-		sched = agentsvc.ScheduledTaskUpsertSchedule{
-			Type:       agentsvc.ScheduleTypeWebhook,
+	case agentproto.ScheduleTypeWebhook:
+		sched = agentproto.ScheduledTaskUpsertSchedule{
+			Type:       agentproto.ScheduleTypeWebhook,
 			HasFilters: true,
 		}
 		if s := strings.TrimSpace(d.maxAgeMinutes); s != "" {
 			v, err := strconv.Atoi(s)
-			if err != nil || v < 1 || v > agentsvc.MaxWebhookDeliveryAgeMinutes {
+			if err != nil || v < 1 || v > agentproto.MaxWebhookDeliveryAgeMinutes {
 				st.editorUI.editorErr = tx.SchedTaskErrMaxAgeInvalid()
 				return
 			}
 			sched.MaxDeliveryAgeMinutes = &v
 		}
 		if d.sigEnabled {
-			sched.Signature = &agentsvc.ScheduledTaskWebhookSignatureInput{
+			sched.Signature = &agentproto.ScheduledTaskWebhookSignatureInput{
 				Header:   strings.TrimSpace(d.sigHeader),
 				Encoding: d.sigEncoding,
 				Prefix:   d.sigPrefix,
@@ -571,14 +571,14 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 		var win int
 		if s := strings.TrimSpace(d.coalesceWindow); s != "" {
 			v, err := strconv.Atoi(s)
-			if err != nil || v < agentsvc.MinWebhookCoalesceWindowSeconds || v > agentsvc.MaxWebhookCoalesceWindowSeconds {
+			if err != nil || v < agentproto.MinWebhookCoalesceWindowSeconds || v > agentproto.MaxWebhookCoalesceWindowSeconds {
 				st.editorUI.editorErr = tx.SchedTaskErrCoalesceWinInvalid()
 				return
 			}
 			win = v
 		}
 		if rk != "" || ck != "" {
-			sched.Dedupe = &agentsvc.ScheduledTaskWebhookDedupe{
+			sched.Dedupe = &agentproto.ScheduledTaskWebhookDedupe{
 				ReplayKey:             rk,
 				CoalesceKey:           ck,
 				CoalesceWindowSeconds: win,
@@ -589,13 +589,13 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 			if path == "" {
 				continue
 			}
-			f := agentsvc.ScheduledTaskWebhookFilter{
+			f := agentproto.ScheduledTaskWebhookFilter{
 				Path: path,
 				Op:   fd.op,
 			}
 			switch fd.op {
-			case agentsvc.WebhookFilterOpExists:
-			case agentsvc.WebhookFilterOpIn:
+			case agentproto.WebhookFilterOpExists:
+			case agentproto.WebhookFilterOpIn:
 				for _, item := range strings.Split(fd.value, ",") {
 					trimmed := strings.TrimSpace(item)
 					if trimmed != "" {
@@ -612,29 +612,29 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 	a.saveScheduledTaskUpsert(title, prompt, ws, sched)
 }
 
-func (a *app) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *scheduledTaskDraft) (agentsvc.ScheduledTaskWorkspaceStrategy, bool) {
+func (a *app) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *scheduledTaskDraft) (agentproto.ScheduledTaskWorkspaceStrategy, bool) {
 	st := &a.settings.schedTasks
-	ws := agentsvc.ScheduledTaskWorkspaceStrategy{Type: d.workspaceMode}
+	ws := agentproto.ScheduledTaskWorkspaceStrategy{Type: d.workspaceMode}
 	switch d.workspaceMode {
-	case agentsvc.ScheduledWorkspaceWorktree:
+	case agentproto.ScheduledWorkspaceWorktree:
 		ws.BaseRef = strings.TrimSpace(d.baseRef)
 		ws.StartFromOrigin = d.startFromOrigin
-	case agentsvc.ScheduledWorkspaceExistingWorktree:
+	case agentproto.ScheduledWorkspaceExistingWorktree:
 		ws.WorktreePath = strings.TrimSpace(d.checkoutPath)
 		if ws.WorktreePath == "" {
 			st.editorUI.editorErr = tx.SchedTaskErrCheckoutRequired()
 			return ws, false
 		}
 	default:
-		ws.Type = agentsvc.ScheduledWorkspaceRoot
+		ws.Type = agentproto.ScheduledWorkspaceRoot
 	}
 	return ws, true
 }
 
-func (a *app) saveScheduledTaskUpsert(title, prompt string, ws agentsvc.ScheduledTaskWorkspaceStrategy, sched agentsvc.ScheduledTaskUpsertSchedule) {
+func (a *app) saveScheduledTaskUpsert(title, prompt string, ws agentproto.ScheduledTaskWorkspaceStrategy, sched agentproto.ScheduledTaskUpsertSchedule) {
 	st := &a.settings.schedTasks
 	d := &st.editorUI.draft
-	input := agentsvc.ScheduledTaskUpsertInput{
+	input := agentproto.ScheduledTaskUpsertInput{
 		ID:                d.editingID,
 		RequireExisting:   d.editingID != "",
 		Title:             title,
@@ -661,7 +661,7 @@ func (a *app) saveScheduledTaskUpsert(title, prompt string, ws agentsvc.Schedule
 	st.editorUI.editorSaveSeq++
 	saveSeq := st.editorUI.editorSaveSeq
 	saveSID := normalizeServerID(d.serverID)
-	a.upsertScheduledTaskAsync(d.serverID, input, func(saved agentsvc.ScheduledTask, err error) {
+	a.upsertScheduledTaskAsync(d.serverID, input, func(saved agentproto.ScheduledTask, err error) {
 		if st.editorUI.editorSaveSeq != saveSeq {
 			return
 		}

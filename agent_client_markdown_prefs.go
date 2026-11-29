@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
@@ -568,7 +568,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	return text
 }
 
-func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentsvc.HydrateResult, statusAuthoritative bool) bool {
+func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentproto.HydrateResult, statusAuthoritative bool) bool {
 	if sv == nil {
 		return false
 	}
@@ -593,7 +593,7 @@ func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agents
 		txt := strings.TrimSpace(res.PromptSuggestion.Text)
 		if len(res.Turns) == 0 || sv.latestTurnID == "" || sv.latestTurnID == tid {
 			changed := sv.promptSuggestion == nil || sv.promptSuggestion.TurnID != tid || sv.promptSuggestion.Text != txt
-			sv.promptSuggestion = &agentsvc.PromptSuggestion{
+			sv.promptSuggestion = &agentproto.PromptSuggestion{
 				TurnID: tid,
 				Text:   txt,
 			}
@@ -643,7 +643,7 @@ func (a *app) syncAgentExperimentalSettings() {
 	if !a.hasControlBackendFor(localServerID) {
 		return
 	}
-	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: enabled}
+	cfg := agentproto.ExperimentalConfig{PromptSuggestions: enabled}
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -653,8 +653,8 @@ func (a *app) syncAgentExperimentalSettings() {
 
 // agentExperimentalStatusFetch is swapped in tests to make the pull-on-connect
 // race deterministic; it always targets the local server client.
-var agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ExperimentalState, error) {
-	var st agentsvc.ExperimentalState
+var agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ExperimentalState, error) {
+	var st agentproto.ExperimentalState
 	_, err := client.Call(ctx, "agent.experimental.status", nil, &st)
 	return st, err
 }
@@ -678,7 +678,7 @@ func (a *app) refreshAgentExperimentalStatusAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var (
-			st  agentsvc.ExperimentalState
+			st  agentproto.ExperimentalState
 			err error
 		)
 		if client != nil {
@@ -698,7 +698,7 @@ func (a *app) refreshAgentExperimentalStatusAsync() {
 	}()
 }
 
-func (a *app) applyAgentExperimentalState(st agentsvc.ExperimentalState) {
+func (a *app) applyAgentExperimentalState(st agentproto.ExperimentalState) {
 	if a == nil {
 		return
 	}
@@ -717,7 +717,7 @@ func (a *app) syncAgentArchivePolicySettings() {
 		return
 	}
 	a.agent.archivePolicySyncSeq++
-	cfg := agentsvc.NormalizeArchivePolicyConfig(agentsvc.ArchivePolicyConfig{
+	cfg := agentproto.NormalizeArchivePolicyConfig(agentproto.ArchivePolicyConfig{
 		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
 	})
 	if !a.hasControlBackendFor(localServerID) {
@@ -726,9 +726,9 @@ func (a *app) syncAgentArchivePolicySettings() {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var out agentsvc.ArchivePolicyConfig
+		var out agentproto.ArchivePolicyConfig
 		if _, err := a.callServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
-			var idx agentsvc.IndexSnapshot
+			var idx agentproto.IndexSnapshot
 			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
 				a.agentRunMain(func() {
 					a.recordLocalAgentIndex(idx)
@@ -740,8 +740,8 @@ func (a *app) syncAgentArchivePolicySettings() {
 	})
 }
 
-var agentArchivePolicyFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ArchivePolicyConfig, error) {
-	var cfg agentsvc.ArchivePolicyConfig
+var agentArchivePolicyFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ArchivePolicyConfig, error) {
+	var cfg agentproto.ArchivePolicyConfig
 	_, err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
 	return cfg, err
 }
@@ -760,7 +760,7 @@ func (a *app) refreshAgentArchivePolicyAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var (
-			cfg agentsvc.ArchivePolicyConfig
+			cfg agentproto.ArchivePolicyConfig
 			err error
 		)
 		if client != nil {
@@ -780,12 +780,12 @@ func (a *app) refreshAgentArchivePolicyAsync() {
 	}()
 }
 
-func (a *app) applyAgentArchivePolicy(cfg agentsvc.ArchivePolicyConfig) {
+func (a *app) applyAgentArchivePolicy(cfg agentproto.ArchivePolicyConfig) {
 	if a == nil {
 		return
 	}
 	a.agent.archivePolicySyncSeq++
-	norm := agentsvc.NormalizeArchivePolicyConfig(cfg)
+	norm := agentproto.NormalizeArchivePolicyConfig(cfg)
 	if a.prefs.Archive.AutoArchiveSettledAfter != norm.SettledAfter {
 		a.prefs.Archive.AutoArchiveSettledAfter = norm.SettledAfter
 		a.preferencesChanged()

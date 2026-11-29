@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,16 +36,16 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessA, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sessA, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessB, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sessB, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,11 +152,11 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 
 	// NotifyArtifact for sessA registers the in-process monitor (0 external OS processes),
 	// receives the comment event over the Unix socket, and ACKs delivery with numeric ID 1.
-	if _, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
+	if _, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentproto.NotifyArtifactInput{
 		PluginID:    "artideck",
 		SessionID:   sessA.ID,
 		ProjectRoot: projRoot,
-		Artifact: agentsvc.ArtifactCardMeta{
+		Artifact: agentproto.ArtifactCardMeta{
 			Kind: "document",
 			Slug: "design-v1",
 		},
@@ -194,15 +195,15 @@ func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessOwner, _, _ := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{ProjectID: proj.ID, Engine: agentsvc.EngineCodex})
-	sessOther, _, _ := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{ProjectID: proj.ID, Engine: agentsvc.EngineCodex})
+	sessOwner, _, _ := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex})
+	sessOther, _, _ := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex})
 
 	// Record document/session-resource-review ONLY on sessOwner.
-	_, err = srv.agent.NotifyExtensionArtifact(ctx, agentsvc.NotifyArtifactInput{
+	_, err = srv.agent.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
 		PluginID:    "artideck",
 		SessionID:   sessOwner.ID,
 		ProjectRoot: projRoot,
-		Artifact:    agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "session-resource-review"},
+		Artifact:    agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "session-resource-review"},
 	}, "timeline_card_only")
 	if err != nil {
 		t.Fatal(err)
@@ -335,24 +336,24 @@ func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess1, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{ProjectID: proj.ID, Engine: agentsvc.EngineAntigravity})
+	sess1, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess2, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{ProjectID: proj.ID, Engine: agentsvc.EngineAntigravity})
+	sess2, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Mark both sessions running with distinct Antigravity conversation IDs so cwd-only resolution would be ambiguous.
-	if _, err := srv.agent.UpdateSession(sess1.ID, func(st *agentsvc.Session) {
+	if _, err := srv.agent.UpdateSession(sess1.ID, func(st *agentproto.Session) {
 		st.Status = "running"
-		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "da7e1e87-2ba3-4ca7-b638-a0cf6239c28c", 1)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "da7e1e87-2ba3-4ca7-b638-a0cf6239c28c", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.agent.UpdateSession(sess2.ID, func(st *agentsvc.Session) {
+	if _, err := srv.agent.UpdateSession(sess2.ID, func(st *agentproto.Session) {
 		st.Status = "running"
-		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "b79966e1-164b-4801-be71-9eb4dc1ed125", 1)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "b79966e1-164b-4801-be71-9eb4dc1ed125", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +371,11 @@ func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testi
 
 	// NotifyArtifact without SessionID (as happens in Antigravity ACP) resolves sess1 via ProviderThreadID
 	// and immediately registers ("kong", sess1.ID, "document/unified-mesh") with the Artideck Hub!
-	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
+	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentproto.NotifyArtifactInput{
 		PluginID:         "artideck",
 		ProviderThreadID: "da7e1e87-2ba3-4ca7-b638-a0cf6239c28c",
 		ProjectRoot:      projRoot,
-		Artifact:         agentsvc.ArtifactCardMeta{Kind: "document", Slug: "unified-mesh"},
+		Artifact:         agentproto.ArtifactCardMeta{Kind: "document", Slug: "unified-mesh"},
 	})
 	if err != nil {
 		t.Fatalf("NotifyArtifact: %v", err)
@@ -404,9 +405,9 @@ func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -502,11 +503,11 @@ func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
 
-	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentsvc.NotifyArtifactInput{
+	out, err := srv.extMgr.NotifyArtifact(ctx, srv.agent, agentproto.NotifyArtifactInput{
 		PluginID:    "artideck",
 		SessionID:   sess.ID,
 		ProjectRoot: projRoot,
-		Artifact:    agentsvc.ArtifactCardMeta{Kind: "document", Slug: "spec-v1"},
+		Artifact:    agentproto.ArtifactCardMeta{Kind: "document", Slug: "spec-v1"},
 	})
 	if err != nil {
 		t.Fatalf("NotifyArtifact: %v", err)

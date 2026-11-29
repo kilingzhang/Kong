@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 
 	"kong/internal/agentsvc"
@@ -22,12 +23,12 @@ type Session struct {
 	sessionID          string
 	providerInstanceID string
 	serverID           string
-	onEvent            func(agentsvc.SessionEvent)
+	onEvent            func(agentproto.SessionEvent)
 	onStep             func(agentsvc.StepEvent)
-	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 }
 
-func (s *Session) Driver() string             { return agentsvc.DriverFake }
+func (s *Session) Driver() string             { return agentproto.DriverFake }
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 func (s *Session) ServerID() string           { return s.serverID }
 func (s *Session) NativeThreadID() string     { return s.sdkSess.ThreadID() }
@@ -144,7 +145,7 @@ func (s *Session) Close() error {
 	return nil
 }
 
-func (s *Session) emit(ev agentsvc.SessionEvent) {
+func (s *Session) emit(ev agentproto.SessionEvent) {
 	if s.onEvent == nil {
 		return
 	}
@@ -166,20 +167,20 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 		if s.driver != nil {
 			s.driver.maybeSeedDefaultRateLimits()
 		}
-		s.emit(agentsvc.SessionEvent{Type: "turn_started", TurnID: ev.TurnID})
+		s.emit(agentproto.SessionEvent{Type: "turn_started", TurnID: ev.TurnID})
 	case fakeagent.ThoughtDeltaEvent:
 		if ev.Summary != "" {
-			s.emit(agentsvc.SessionEvent{
+			s.emit(agentproto.SessionEvent{
 				Type: "reasoning_summary_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Summary,
 			})
 		}
 		if ev.Delta != "" {
-			s.emit(agentsvc.SessionEvent{
+			s.emit(agentproto.SessionEvent{
 				Type: "reasoning_text_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta,
 			})
 		}
 	case fakeagent.ThoughtCompletedEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type:           "item_completed",
 			TurnID:         ev.TurnID,
 			ItemID:         ev.ItemID,
@@ -187,7 +188,7 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 			ThoughtSummary: ev.Summary,
 			ThoughtText:    ev.Text,
 			Status:         "completed",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:             ev.ItemID,
 				Kind:           "thought",
 				Status:         "completed",
@@ -201,7 +202,7 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 		if ev.Phase == "commentary" {
 			status = "commentary"
 		}
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "agent_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Status: status, Delta: ev.Delta,
 		})
 	case fakeagent.TextCompletedEvent:
@@ -209,46 +210,46 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 		if ev.Phase == "commentary" {
 			kind = "commentary"
 		}
-		var cit *agentsvc.MemoryCitationMeta
+		var cit *agentproto.MemoryCitationMeta
 		if len(ev.Citations) > 0 {
-			entries := make([]agentsvc.MemoryCitationEntryMeta, 0, len(ev.Citations))
+			entries := make([]agentproto.MemoryCitationEntryMeta, 0, len(ev.Citations))
 			for _, ce := range ev.Citations {
-				entries = append(entries, agentsvc.MemoryCitationEntryMeta{
+				entries = append(entries, agentproto.MemoryCitationEntryMeta{
 					Path: ce.Path, LineStart: ce.LineStart, LineEnd: ce.LineEnd, Note: ce.Note,
 				})
 			}
-			cit = &agentsvc.MemoryCitationMeta{Entries: entries}
+			cit = &agentproto.MemoryCitationMeta{Entries: entries}
 		}
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "item_completed", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Text: ev.Text, Status: "completed",
-			Item: &agentsvc.TurnItem{ID: ev.ItemID, Kind: kind, Phase: ev.Phase, Text: ev.Text, Status: "completed", Citations: cit},
+			Item: &agentproto.TurnItem{ID: ev.ItemID, Kind: kind, Phase: ev.Phase, Text: ev.Text, Status: "completed", Citations: cit},
 		})
 	case fakeagent.CommandEvent:
 		s.emitCommandEvent(ev)
 	case fakeagent.CommandOutputDeltaEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "command_output_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta,
 		})
 	case fakeagent.FileChangeEvent:
 		s.emitFileChangeEvent(ev)
 	case fakeagent.MCPToolEvent:
-		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "mcp_tool", ToolServer: ev.Server, ToolName: ev.Tool, Query: ev.Query, Output: ev.Output, Status: ev.Status, DurationMs: ev.DurationMs,
 		})
 	case fakeagent.WebSearchEvent:
-		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "web_search", Query: ev.Query, Output: ev.Output, Status: ev.Status, DurationMs: ev.DurationMs,
 		})
 	case fakeagent.PlanEvent:
-		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "plan", Source: ev.Source, Text: ev.Text, Status: ev.Status,
 		})
 	case fakeagent.ImageViewEvent:
-		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "image_view", Query: ev.Path, Status: ev.Status,
 		})
 	case fakeagent.MCPAuthRequiredEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "mcp_auth_required", TurnID: ev.TurnID, Text: ev.ServerName,
 		})
 	case fakeagent.SubagentEvent:
@@ -258,32 +259,32 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 				childKongID = upsertedID
 			}
 		}
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "subagent_updated", TurnID: ev.TurnID, ItemID: ev.ItemID, Status: ev.Status,
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID: ev.ItemID, Kind: "subagent", Status: ev.Status,
-				Subagents: []agentsvc.SubagentStateMeta{{
+				Subagents: []agentproto.SubagentStateMeta{{
 					SubagentID: "fake:" + ev.SubagentID, SessionID: childKongID, ThreadID: ev.ChildThreadID,
 					AgentPath: ev.AgentPath, Title: ev.Title, TaskType: ev.TaskType, Role: ev.Role,
-					Origin: agentsvc.SubagentOriginProviderNative,
+					Origin: agentproto.SubagentOriginProviderNative,
 					Status: ev.Status, Message: ev.Prompt, Result: ev.Result, Model: ev.Model, ReasoningEffort: ev.Effort,
 					StartedAtMs: ev.StartedAtMs, CompletedAtMs: ev.CompletedAtMs,
 				}},
 			},
 		})
 	case fakeagent.CompactionEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "item_completed", TurnID: ev.TurnID, ItemID: ev.ItemID, Status: "completed",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID: ev.ItemID, Kind: "compaction", Status: "completed",
 				CompactedFromTokens: ev.CompactedFromTokens, CompactedToTokens: ev.CompactedToTokens,
 			},
 		})
 	case fakeagent.TokenUsageEvent:
 		cw := ev.ContextWindow
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "token_usage_updated", TurnID: ev.TurnID,
-			TokenUsage: &agentsvc.TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:        ev.InputTokens + ev.OutputTokens,
 				InputTokens:        ev.InputTokens,
 				OutputTokens:       ev.OutputTokens,
@@ -293,34 +294,34 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 			},
 		})
 	case fakeagent.PromptSuggestionEvent:
-		s.emit(agentsvc.SessionEvent{Type: "prompt_suggestion", TurnID: ev.TurnID, Text: ev.Text})
+		s.emit(agentproto.SessionEvent{Type: "prompt_suggestion", TurnID: ev.TurnID, Text: ev.Text})
 	case fakeagent.RateLimitWarningEvent:
 		if s.driver != nil && s.driver.svc != nil {
 			s.driver.svc.ReportFakeRateLimitWindow("5h window", 82, ev.ResetAt)
 		}
-		s.emit(agentsvc.SessionEvent{Type: "warning", TurnID: ev.TurnID, Text: ev.Message, WarningKey: ev.WarningKey, ResetAt: ev.ResetAt})
+		s.emit(agentproto.SessionEvent{Type: "warning", TurnID: ev.TurnID, Text: ev.Message, WarningKey: ev.WarningKey, ResetAt: ev.ResetAt})
 	case fakeagent.BackgroundTasksChangedEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "background_tasks_changed", TurnID: ev.TurnID, BackgroundTaskCount: ev.RunningCount,
 		})
 	case fakeagent.InteractionCancelledEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "request_resolved", TurnID: ev.TurnID, ItemID: ev.ItemID,
-			RequestID: ev.RequestID, RequestKind: agentsvc.PendingRequestKind(ev.Kind), Outcome: "cancelled",
+			RequestID: ev.RequestID, RequestKind: agentproto.PendingRequestKind(ev.Kind), Outcome: "cancelled",
 		})
 	case fakeagent.TurnCompletedEvent:
-		s.emit(agentsvc.SessionEvent{
+		s.emit(agentproto.SessionEvent{
 			Type: "turn_completed", TurnID: ev.TurnID, Status: ev.Status, Error: ev.ErrorMessage, VerificationURL: ev.ErrorActionURL,
 		})
 	}
 }
 
-func (s *Session) emitItemStatus(turnID, itemID, status string, item *agentsvc.TurnItem) {
+func (s *Session) emitItemStatus(turnID, itemID, status string, item *agentproto.TurnItem) {
 	evType := "item_started"
 	if status != "" && status != "running" {
 		evType = "item_completed"
 	}
-	s.emit(agentsvc.SessionEvent{
+	s.emit(agentproto.SessionEvent{
 		Type:   evType,
 		TurnID: turnID,
 		ItemID: itemID,
@@ -330,13 +331,13 @@ func (s *Session) emitItemStatus(turnID, itemID, status string, item *agentsvc.T
 }
 
 func (s *Session) emitCommandEvent(ev fakeagent.CommandEvent) {
-	actions := make([]agentsvc.CommandActionMeta, 0, len(ev.Actions))
+	actions := make([]agentproto.CommandActionMeta, 0, len(ev.Actions))
 	for _, act := range ev.Actions {
-		actions = append(actions, agentsvc.CommandActionMeta{
+		actions = append(actions, agentproto.CommandActionMeta{
 			Kind: act.Kind, Path: act.Path, Name: act.Name, Query: act.Query, Command: act.Command,
 		})
 	}
-	item := agentsvc.TurnItem{
+	item := agentproto.TurnItem{
 		ID: ev.ItemID, Kind: "command", ProcessID: ev.ProcessID, Command: ev.Command, Cwd: ev.Cwd, Output: ev.Output,
 		Status: ev.Status, ExitCode: ev.ExitCode, DurationMs: ev.DurationMs, Actions: actions,
 	}
@@ -353,13 +354,13 @@ func (s *Session) emitCommandEvent(ev fakeagent.CommandEvent) {
 }
 
 func (s *Session) emitFileChangeEvent(ev fakeagent.FileChangeEvent) {
-	changes := make([]agentsvc.FileChangeMeta, 0, len(ev.Changes))
+	changes := make([]agentproto.FileChangeMeta, 0, len(ev.Changes))
 	for _, ch := range ev.Changes {
-		changes = append(changes, agentsvc.FileChangeMeta{
+		changes = append(changes, agentproto.FileChangeMeta{
 			Path: ch.Path, Kind: ch.Kind, MovePath: ch.MovePath, Additions: ch.Additions, Deletions: ch.Deletions, Diff: ch.Diff,
 		})
 	}
-	s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+	s.emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 		ID: ev.ItemID, Kind: "file_change", Status: ev.Status, Changes: changes,
 	})
 }
@@ -372,7 +373,7 @@ func (s *Session) handleSDKInteraction(ctx context.Context, req fakeagent.Intera
 		RequestID:               req.ID,
 		TurnID:                  req.TurnID,
 		ItemID:                  req.ItemID,
-		Kind:                    agentsvc.PendingRequestKind(req.Kind),
+		Kind:                    agentproto.PendingRequestKind(req.Kind),
 		ToolName:                req.ToolName,
 		Command:                 req.Command,
 		Cwd:                     req.Cwd,
@@ -383,7 +384,7 @@ func (s *Session) handleSDKInteraction(ctx context.Context, req fakeagent.Intera
 	}
 	if len(req.Changes) > 0 {
 		for _, ch := range req.Changes {
-			aReq.Changes = append(aReq.Changes, agentsvc.FileChangeMeta{
+			aReq.Changes = append(aReq.Changes, agentproto.FileChangeMeta{
 				Path: ch.Path, Kind: ch.Kind, MovePath: ch.MovePath, Additions: ch.Additions, Deletions: ch.Deletions, Diff: ch.Diff,
 			})
 		}

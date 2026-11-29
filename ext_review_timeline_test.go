@@ -1,16 +1,15 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 func TestSessionArtideckReviewTimeline(t *testing.T) {
 	link := "http://localhost:27320/document/old-doc"
 	old := &agentRenderItem{Kind: "assistant", ID: "answer", TurnID: "1", Text: "[Review](" + link + ") " + link + " and `http://localhost:27320/document/example`", Completed: true}
-	card := &agentRenderItem{Kind: agentsvc.TurnItemKindExtensionArtifact, ID: "card", TurnID: "2", Completed: true, ArtifactCard: &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "old-doc", Title: "Review", Status: "review_requested"}}
+	card := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionArtifact, ID: "card", TurnID: "2", Completed: true, ArtifactCard: &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "old-doc", Title: "Review", Status: "review_requested"}}
 	v := newAgentSessionView()
 	v.items = []*agentRenderItem{old}
 	v.cachedDisplayTurnsFor("", nil)
@@ -55,10 +54,10 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	const opaque = "SdS69lmT5fQoRBwZzVboX"
 	legacy := &agentRenderItem{Kind: "assistant", TurnID: "1", ID: "msg", Completed: true,
 		Text: "http://localhost:27320/document/" + opaque}
-	receipt := &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "design", OpaqueID: opaque,
-		Status: "submitted", Feedback: &agentsvc.ArtifactFeedbackReceipt{Summary: "B", SubmittedAtMs: 20}}
-	notice := &agentRenderItem{Kind: agentsvc.TurnItemKindExtensionEvent, Completed: true,
-		ExtensionEvent: &agentsvc.ExtensionEventMeta{Artifact: receipt}}
+	receipt := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "design", OpaqueID: opaque,
+		Status: "submitted", Feedback: &agentproto.ArtifactFeedbackReceipt{Summary: "B", SubmittedAtMs: 20}}
+	notice := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionEvent, Completed: true,
+		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: receipt}}
 	v := newAgentSessionView()
 	v.items = []*agentRenderItem{legacy, notice}
 	items := v.projectArtideckReviews()
@@ -74,8 +73,8 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	receipt.Feedback.SubmissionID = "ask-1"
 	withdrawn := receipt.Clone()
 	withdrawn.Status, withdrawn.Feedback, withdrawn.UpdatedAtMs = "review_requested", nil, 25
-	withdrawal := &agentRenderItem{Kind: agentsvc.TurnItemKindExtensionEvent, Completed: true,
-		ExtensionEvent: &agentsvc.ExtensionEventMeta{Artifact: withdrawn, Withdrawal: receipt.Feedback}}
+	withdrawal := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionEvent, Completed: true,
+		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: withdrawn, Withdrawal: receipt.Feedback}}
 	v.items = append(v.items, withdrawal)
 	v.projectArtideckReviews()
 	if v.latestArtideckReview == nil || v.latestArtideckReview.ArtifactCard.Feedback != nil {
@@ -86,13 +85,13 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 	second := receipt.Clone()
 	second.Feedback.SubmissionID = "ask-2"
 	second.Feedback.SubmittedAtMs = 28
-	v.items = []*agentRenderItem{legacy, {Kind: agentsvc.TurnItemKindExtensionEvent,
-		ExtensionEvent: &agentsvc.ExtensionEventMeta{Artifact: second}}, withdrawal}
+	v.items = []*agentRenderItem{legacy, {Kind: agentproto.TurnItemKindExtensionEvent,
+		ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: second}}, withdrawal}
 	if got := v.projectArtideckReviews(); len(got) != 2 || got[1].ArtifactCard.Feedback.SubmissionID != "ask-2" {
 		t.Fatal("an older withdrawal displaced a confirmed answer or added a redundant notice")
 	}
-	fresh := &agentRenderItem{Kind: agentsvc.TurnItemKindExtensionArtifact, ID: "new", TurnID: "2",
-		ArtifactCard: &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "design",
+	fresh := &agentRenderItem{Kind: agentproto.TurnItemKindExtensionArtifact, ID: "new", TurnID: "2",
+		ArtifactCard: &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "design",
 			OpaqueID: opaque, Status: "review_requested", UpdatedAtMs: 30}}
 	v.items = []*agentRenderItem{legacy, fresh, notice}
 	v.projectArtideckReviews()
@@ -105,9 +104,9 @@ func TestSessionArtideckReviewLegacyReceipt(t *testing.T) {
 
 func TestSessionArtideckReviewNewRoundOnOriginalCard(t *testing.T) {
 	v := newAgentSessionView()
-	review := &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "layout", Status: "review_requested", UpdatedAtMs: 12}
+	review := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "layout", Status: "review_requested", UpdatedAtMs: 12}
 	v.items = []*agentRenderItem{
-		{Kind: agentsvc.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: review},
+		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: review},
 		{Kind: "user", TurnID: "2", SentAtMs: 20, Text: "再给我一版"},
 	}
 	v.projectArtideckReviews()
@@ -123,13 +122,13 @@ func TestSessionArtideckReviewNewRoundOnOriginalCard(t *testing.T) {
 
 func TestSessionArtideckApprovalOfOlderReviewKeepsCurrentDraftOpen(t *testing.T) {
 	v := newAgentSessionView()
-	older := &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "first",
+	older := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "first",
 		CreatedAtMs: 10, UpdatedAtMs: 30, Status: "submitted",
-		Feedback: &agentsvc.ArtifactFeedbackReceipt{SubmittedAtMs: 30}}
-	current := &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "second", CreatedAtMs: 20, UpdatedAtMs: 20, Status: "review_requested"}
+		Feedback: &agentproto.ArtifactFeedbackReceipt{SubmittedAtMs: 30}}
+	current := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "second", CreatedAtMs: 20, UpdatedAtMs: 20, Status: "review_requested"}
 	v.items = []*agentRenderItem{
-		{Kind: agentsvc.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: older},
-		{Kind: agentsvc.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: current},
+		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: older},
+		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "1", ArtifactCard: current},
 	}
 	v.projectArtideckReviews()
 	if v.latestArtideckReview == nil || v.latestArtideckReview.ArtifactCard != current {
@@ -139,14 +138,14 @@ func TestSessionArtideckApprovalOfOlderReviewKeepsCurrentDraftOpen(t *testing.T)
 
 func TestSessionArtideckReviewAliasesFromLaterReceipt(t *testing.T) {
 	v := newAgentSessionView()
-	doc := &agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "layout", Status: "ready"}
+	doc := &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "layout", Status: "ready"}
 	rec := doc.Clone()
 	rec.OpaqueID, rec.Status = "AbCd1234", "submitted"
-	rec.Feedback = &agentsvc.ArtifactFeedbackReceipt{Summary: "Layout B", SubmittedAtMs: 3}
+	rec.Feedback = &agentproto.ArtifactFeedbackReceipt{Summary: "Layout B", SubmittedAtMs: 3}
 	v.items = []*agentRenderItem{
 		{Kind: "assistant", TurnID: "1", Completed: true, Text: "http://localhost:27320/document/AbCd1234"},
-		{Kind: agentsvc.TurnItemKindExtensionArtifact, TurnID: "2", ArtifactCard: doc},
-		{Kind: agentsvc.TurnItemKindExtensionEvent, ExtensionEvent: &agentsvc.ExtensionEventMeta{Artifact: rec}},
+		{Kind: agentproto.TurnItemKindExtensionArtifact, TurnID: "2", ArtifactCard: doc},
+		{Kind: agentproto.TurnItemKindExtensionEvent, ExtensionEvent: &agentproto.ExtensionEventMeta{Artifact: rec}},
 	}
 	items := v.projectArtideckReviews()
 	if len(items) != 2 || items[1].TurnID != "1" || items[1].ArtifactCard.Feedback == nil ||
@@ -230,8 +229,8 @@ Ryugi comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_
 	v := newAgentSessionView()
 	v.items = []*agentRenderItem{
 		{Kind: "user", TurnID: "1", ID: "u1", Text: "design it", Completed: true},
-		{Kind: agentsvc.TurnItemKindExtensionEvent, TurnID: "1", ID: "ev1", Completed: true,
-			ExtensionEvent: &agentsvc.ExtensionEventMeta{PluginID: "ryugi", EventType: "ryugi-comments", Body: "Run: node ryugi.cjs"}},
+		{Kind: agentproto.TurnItemKindExtensionEvent, TurnID: "1", ID: "ev1", Completed: true,
+			ExtensionEvent: &agentproto.ExtensionEventMeta{PluginID: "ryugi", EventType: "ryugi-comments", Body: "Run: node ryugi.cjs"}},
 		{Kind: "user", TurnID: "2", ID: "u2", Text: rawComment, Completed: true},
 	}
 	projected := v.projectArtideckReviews()
@@ -239,7 +238,7 @@ Ryugi comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_
 		t.Fatalf("expected legacy ryugi-comments notice card to be suppressed, got %d items", len(projected))
 	}
 	for _, it := range projected {
-		if it.Kind == agentsvc.TurnItemKindExtensionEvent {
+		if it.Kind == agentproto.TurnItemKindExtensionEvent {
 			t.Fatalf("legacy ryugi-comments notice card leaked into timeline: %+v", it)
 		}
 	}

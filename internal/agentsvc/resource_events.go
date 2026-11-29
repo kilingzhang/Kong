@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"sync"
 
 	"kong/internal/resourcediag"
@@ -24,7 +25,7 @@ func TrackResourceProcess(sink func(resourcediag.Event), group, sessionID string
 	})
 }
 
-func (s *Service) recordResourceSessionEvent(group string, ev SessionEvent) {
+func (s *Service) recordResourceSessionEvent(group string, ev agentproto.SessionEvent) {
 	if s.resourceEvent == nil || ev.SessionID == "" || ev.TurnID == "" {
 		return
 	}
@@ -57,7 +58,7 @@ func (s *Service) recordResourceSessionEvent(group string, ev SessionEvent) {
 	s.resourceEvent(event)
 }
 
-func (s *Service) emitResourceSessionEvent(group string, ev SessionEvent) {
+func (s *Service) emitResourceSessionEvent(group string, ev agentproto.SessionEvent) {
 	s.recordResourceSessionEvent(group, ev)
 	s.emitEvent(ev)
 }
@@ -71,11 +72,11 @@ func (s *Service) recordClearedResourceTurn(sessionID, turnID string) {
 		return
 	}
 	binding, ok := sess.ActiveThread()
-	if !ok || binding.Driver == DriverRemote {
+	if !ok || binding.Driver == agentproto.DriverRemote {
 		return
 	}
-	group := EngineForProfile(ExecutionProfile{Driver: binding.Driver, ProviderInstanceID: binding.ProviderInstanceID})
-	s.recordResourceSessionEvent(group, SessionEvent{Type: "turn_completed", SessionID: sessionID, TurnID: turnID})
+	group := agentproto.EngineForProfile(agentproto.ExecutionProfile{Driver: binding.Driver, ProviderInstanceID: binding.ProviderInstanceID})
+	s.recordResourceSessionEvent(group, agentproto.SessionEvent{Type: "turn_completed", SessionID: sessionID, TurnID: turnID})
 }
 
 // EmitResourceEvent forwards a lifecycle event to the configured resource diagnostic sink.

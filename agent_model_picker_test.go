@@ -3,14 +3,13 @@ package main
 import (
 	"fmt"
 	"image"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
@@ -20,9 +19,9 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	models := make([]agentsvc.ModelOption, 0, 12)
+	models := make([]agentproto.ModelOption, 0, 12)
 	for i := 1; i <= 12; i++ {
-		models = append(models, agentsvc.ModelOption{
+		models = append(models, agentproto.ModelOption{
 			Model:                  fmt.Sprintf("model-%02d", i),
 			DisplayName:            fmt.Sprintf("Model %02d", i),
 			IsDefault:              i == 1,
@@ -30,7 +29,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 			SupportedEfforts:       []string{"low", "medium", "high"},
 		})
 	}
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models:    models,
@@ -179,9 +178,9 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	a.motion = int(motionOff)
 
 	// Populate rich Codex + Antigravity model catalogs to match real mobile usage.
-	codexModels := make([]agentsvc.ModelOption, 0, 8)
+	codexModels := make([]agentproto.ModelOption, 0, 8)
 	for i := 1; i <= 8; i++ {
-		codexModels = append(codexModels, agentsvc.ModelOption{
+		codexModels = append(codexModels, agentproto.ModelOption{
 			Model:                  fmt.Sprintf("gpt-5.%d-codex", i),
 			DisplayName:            fmt.Sprintf("GPT-5.%d Codex", i),
 			IsDefault:              i == 1,
@@ -190,10 +189,10 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 		})
 	}
 	a.agent.providerStat.daemon.Models = codexModels
-	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
 		Installed: true,
-		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentproto.ModelOption{
 			{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true, DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
 			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gemini-4-argon", DisplayName: "Gemini 4 Argon", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -204,7 +203,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	}
 
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.engineOverride = agentsvc.EngineAntigravity
+	pv.pickerUI.engineOverride = agentproto.EngineAntigravity
 	pv.pickerUI.modelOverride = "gemini-4-neon"
 	pv.pickerUI.effortOverride = "high"
 

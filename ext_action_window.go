@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -49,7 +49,7 @@ func (a *app) openExtensionActionWindow(pluginID string, action kongrpc.Extensio
 	}
 	preview := &extensionArtifactPreview{
 		serverID: localServerID,
-		card:     agentsvc.ArtifactCardMeta{PluginID: pluginID, Title: action.Label},
+		card:     agentproto.ArtifactCardMeta{PluginID: pluginID, Title: action.Label},
 	}
 	s := &rightPanelSurface{Kind: rpKindBrowser, Title: action.Label, SidebarAction: &action, ExtensionPreview: preview}
 	if a.subsystems.extUI.actionWindows == nil {

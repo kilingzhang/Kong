@@ -6,6 +6,7 @@ package fake
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,7 +104,7 @@ func (d *Driver) notifyConfigChanged() {
 	if d == nil {
 		return
 	}
-	snap, err := d.Status(context.Background(), agentsvc.ProviderStatusOptions{})
+	snap, err := d.Status(context.Background(), agentproto.ProviderStatusOptions{})
 	if err != nil {
 		return
 	}
@@ -131,7 +132,7 @@ func (d *Driver) Client() *fakeagent.Client {
 
 // Name returns `"fake"`.
 func (d *Driver) Name() string {
-	return agentsvc.DriverFake
+	return agentproto.DriverFake
 }
 
 // OpenSession opens an in-memory fakeagent session wrapped as an agentsvc.ProviderSession.
@@ -165,7 +166,7 @@ func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConf
 		SessionID:     s.sessionID,
 		ThreadID:      strings.TrimSpace(cfg.ResumeNativeThreadID),
 		Cwd:           strings.TrimSpace(cfg.Cwd),
-		RuntimeMode:   agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode),
+		RuntimeMode:   agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
 		Model:         strings.TrimSpace(cfg.Profile.Model),
 		Effort:        strings.TrimSpace(cfg.Profile.Effort),
 		OnEvent:       s.handleSDKEvent,
@@ -179,7 +180,7 @@ func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConf
 }
 
 // ListModels returns model definitions exposed by fakeagent.Client.
-func (d *Driver) ListModels(_ context.Context, _ string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(_ context.Context, _ string) ([]agentproto.ModelOption, error) {
 	if d == nil || d.client == nil {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
@@ -187,14 +188,14 @@ func (d *Driver) ListModels(_ context.Context, _ string) ([]agentsvc.ModelOption
 }
 
 // ListSkills returns synthetic workspace skills configured on fakeagent.Client.
-func (d *Driver) ListSkills(_ context.Context, _ string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(_ context.Context, _ string) ([]agentproto.SkillMeta, error) {
 	if d == nil || d.client == nil {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
 	names := d.client.Skills()
-	out := make([]agentsvc.SkillMeta, 0, len(names))
+	out := make([]agentproto.SkillMeta, 0, len(names))
 	for _, name := range names {
-		out = append(out, agentsvc.SkillMeta{
+		out = append(out, agentproto.SkillMeta{
 			Name:    name,
 			Enabled: true,
 			Scope:   "workspace",

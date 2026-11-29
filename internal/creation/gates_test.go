@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +28,7 @@ func TestExtractMachOCDHashMatchesCodesign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotCDHash, err := ExtractMachOCDHash(exe)
+	gotCDHash, err := workshopslot.ExtractMachOCDHash(exe)
 	if err != nil {
 		t.Fatalf("ExtractMachOCDHash(%s): %v", exe, err)
 	}
@@ -92,21 +94,23 @@ func TestPromotePendingWithCanaryAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cdhash, err := ExtractMachOCDHash(exe)
+	cdhash, err := workshopslot.ExtractMachOCDHash(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	stagePending := func(buildID string, serverChanged bool) *GateReceipt {
-		pendingDir := SlotDir(stateDir, SlotPending)
-		if err := EnsurePrivateDir(pendingDir); err != nil {
+	stagePending := func(buildID string, serverChanged bool) *kongproto.GateReceipt {
+		pendingDir := workshopslot.SlotDir(stateDir, kongproto.SlotPending)
+		if err := workshopslot.EnsurePrivateDir(pendingDir); err != nil {
 			t.Fatal(err)
 		}
 		dylibPath := filepath.Join(pendingDir, "libKongCore.dylib")
-		if err := copyFileExact(exe, dylibPath, 0700); err != nil {
+		if data, rErr := os.ReadFile(exe); rErr != nil {
+			t.Fatal(rErr)
+		} else if err := os.WriteFile(dylibPath, data, 0700); err != nil {
 			t.Fatal(err)
 		}
-		dylibSHA, err := FileSHA256(dylibPath)
+		dylibSHA, err := workshopslot.FileSHA256(dylibPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,12 +120,12 @@ func TestPromotePendingWithCanaryAndRollback(t *testing.T) {
 			if err := os.WriteFile(srvPath, []byte("#!/bin/sh\necho ok\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			serverSHA, err = FileSHA256(srvPath)
+			serverSHA, err = workshopslot.FileSHA256(srvPath)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
-		rec := &GateReceipt{
+		rec := &kongproto.GateReceipt{
 			V:             1,
 			BuildID:       buildID,
 			BaseVersion:   "1.2.3",
@@ -134,7 +138,7 @@ func TestPromotePendingWithCanaryAndRollback(t *testing.T) {
 			TeamID:        "TESTTEAM01",
 			BuiltAt:       "2026-11-15T12:00:00Z",
 		}
-		if err := WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), rec); err != nil {
+		if err := workshopslot.WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), rec); err != nil {
 			t.Fatal(err)
 		}
 		return rec
@@ -144,90 +148,81 @@ func TestPromotePendingWithCanaryAndRollback(t *testing.T) {
 
 	// Failed canary must abort promotion and leave slot-a absent and active.json untouched.
 	stagePending("sd-fail", false)
-	_, _, err = PromotePendingWithCanary(context.Background(), PromoteOptions{
+	_, _, err = workshopslot.PromotePendingWithCanary(context.Background(), workshopslot.PromoteOptions{
 		StateDir:   stateDir,
 		HostKey:    key,
-		ActiveSlot: SlotFactory,
-		CanaryRunner: func(context.Context, PromoteOptions, *GateReceipt) (*CanaryReport, error) {
+		ActiveSlot: kongproto.SlotFactory,
+		CanaryRunner: func(context.Context, workshopslot.PromoteOptions, *kongproto.GateReceipt) (*workshopslot.CanaryReport, error) {
 			return nil, errors.New("canary window crashed")
 		},
 	})
 	if err == nil {
 		t.Fatal("expected promotion to fail when canary fails")
 	}
-	if _, statErr := os.Stat(SlotDir(stateDir, SlotA)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(workshopslot.SlotDir(stateDir, kongproto.SlotA)); !os.IsNotExist(statErr) {
 		t.Fatalf("slot-a must not exist after failed canary, statErr=%v", statErr)
 	}
 
 	// Passing canary promotes pending/ into inactive slot-a and signs manifest.json.
 	stagePending("sd-pass-1", true)
-	targetSlot, rec, err := PromotePendingWithCanary(context.Background(), PromoteOptions{
+	targetSlot, rec, err := workshopslot.PromotePendingWithCanary(context.Background(), workshopslot.PromoteOptions{
 		StateDir:   stateDir,
 		HostKey:    key,
-		ActiveSlot: SlotFactory,
-		CanaryRunner: func(_ context.Context, opts PromoteOptions, r *GateReceipt) (*CanaryReport, error) {
+		ActiveSlot: kongproto.SlotFactory,
+		CanaryRunner: func(_ context.Context, opts workshopslot.PromoteOptions, r *kongproto.GateReceipt) (*workshopslot.CanaryReport, error) {
 			// Verify pending manifest was already HMAC-signed before canary launch.
-			var pm Manifest
-			if err := ReadJSONFile(filepath.Join(SlotDir(opts.StateDir, SlotPending), "manifest.json"), &pm); err != nil {
+			var pm kongproto.Manifest
+			if err := workshopslot.ReadJSONFile(filepath.Join(workshopslot.SlotDir(opts.StateDir, kongproto.SlotPending), "manifest.json"), &pm); err != nil {
 				return nil, err
 			}
-			if !VerifyManifest(key, pm) || pm.Slot != SlotPending {
+			if !workshopslot.VerifyManifest(key, pm) || pm.Slot != kongproto.SlotPending {
 				return nil, errors.New("pending manifest invalid before canary")
 			}
-			return &CanaryReport{OK: true, Slot: SlotPending, CoreBuildID: r.BuildID, Windows: 1}, nil
+			return &workshopslot.CanaryReport{OK: true, Slot: kongproto.SlotPending, CoreBuildID: r.BuildID, Windows: 1}, nil
 		},
 	})
 	if err != nil {
 		t.Fatalf("PromotePendingWithCanary failed: %v", err)
 	}
-	if targetSlot != SlotA || rec.BuildID != "sd-pass-1" {
+	if targetSlot != kongproto.SlotA || rec.BuildID != "sd-pass-1" {
 		t.Fatalf("unexpected promote result: slot=%q rec=%+v", targetSlot, rec)
 	}
-	if _, err := os.Stat(SlotDir(stateDir, SlotPending)); !os.IsNotExist(err) {
+	if _, err := os.Stat(workshopslot.SlotDir(stateDir, kongproto.SlotPending)); !os.IsNotExist(err) {
 		t.Fatalf("expected pending/ cleared after promotion")
 	}
 
-	var slotManifest Manifest
-	if err := ReadJSONFile(filepath.Join(SlotDir(stateDir, SlotA), "manifest.json"), &slotManifest); err != nil {
+	var slotManifest kongproto.Manifest
+	if err := workshopslot.ReadJSONFile(filepath.Join(workshopslot.SlotDir(stateDir, kongproto.SlotA), "manifest.json"), &slotManifest); err != nil {
 		t.Fatal(err)
 	}
-	if !VerifyManifest(key, slotManifest) || slotManifest.Slot != SlotA || slotManifest.BuildID != "sd-pass-1" || slotManifest.ServerSHA == "" {
+	if !workshopslot.VerifyManifest(key, slotManifest) || slotManifest.Slot != kongproto.SlotA || slotManifest.BuildID != "sd-pass-1" || slotManifest.ServerSHA == "" {
 		t.Fatalf("invalid promoted slot manifest: %+v", slotManifest)
 	}
 
-	if err := SetActiveSlot(stateDir, SlotA, "creation_apply", "sd-pass-1"); err != nil {
+	if err := workshopslot.SetActiveSlot(stateDir, kongproto.SlotA, "creation_apply", "sd-pass-1"); err != nil {
 		t.Fatalf("SetActiveSlot: %v", err)
 	}
-	active, err := ReadActiveSlotState(stateDir)
-	if err != nil || active.ActiveSlot != SlotA {
+	active, err := workshopslot.ReadActiveSlotState(stateDir)
+	if err != nil || active.ActiveSlot != kongproto.SlotA {
 		t.Fatalf("unexpected active state: %+v err=%v", active, err)
 	}
 
 	// Next promotion while running slot-a must target slot-b cleanly.
 	stagePending("sd-pass-2", false)
-	nextSlot, _, err := PromotePendingWithCanary(context.Background(), PromoteOptions{
+	nextSlot, _, err := workshopslot.PromotePendingWithCanary(context.Background(), workshopslot.PromoteOptions{
 		StateDir:   stateDir,
 		HostKey:    key,
-		ActiveSlot: SlotA,
+		ActiveSlot: kongproto.SlotA,
 		SkipCanary: true,
 	})
 	if err != nil {
 		t.Fatalf("second promote failed: %v", err)
 	}
-	if nextSlot != SlotB {
+	if nextSlot != kongproto.SlotB {
 		t.Fatalf("expected inactive slot-b while active=slot-a, got %q", nextSlot)
 	}
-	if _, err := os.Stat(filepath.Join(SlotDir(stateDir, SlotB), "kong")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(workshopslot.SlotDir(stateDir, kongproto.SlotB), "kong")); !os.IsNotExist(err) {
 		t.Fatalf("expected no kong in slot-b when ServerChanged=false")
-	}
-
-	t.Setenv("MYGO_AUTOMATION", "/tmp/parent-automation.sock")
-	t.Setenv("MYGO_AUTOMATION_SESSION", "default")
-	env := filteredHostEnv("/tmp/sd", "/tmp/prefs.json", nil)
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "MYGO_AUTOMATION=") || strings.HasPrefix(entry, "MYGO_AUTOMATION_SESSION=") {
-			t.Fatalf("filteredHostEnv must strip MYGO_AUTOMATION vars, got %q", entry)
-		}
 	}
 }
 
@@ -418,12 +413,12 @@ func KongMain() int { return 0 }
 		t.Fatalf("BootstrapBaselineFromArchive: %v", err)
 	}
 
-	tcDir := ToolchainDir(stateDir)
-	if err := EnsurePrivateDir(tcDir); err != nil {
+	tcDir := workshopslot.ToolchainDir(stateDir)
+	if err := workshopslot.EnsurePrivateDir(tcDir); err != nil {
 		t.Fatal(err)
 	}
 	wrapPath := filepath.Join(tcDir, "cc-wrap")
-	if err := WriteBytesAtomic(wrapPath, []byte("#!/bin/sh\nunset DEVELOPER_DIR\nexec /usr/bin/clang \"$@\"\n"), 0700); err != nil {
+	if err := workshopslot.WriteBytesAtomic(wrapPath, []byte("#!/bin/sh\nunset DEVELOPER_DIR\nexec /usr/bin/clang \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -461,7 +456,7 @@ func KongMain() int { return 0 }
 	if last := progressPts[len(progressPts)-1]; last < 0.999 {
 		t.Fatalf("expected final build progress == 1.0, got %.3f (%v)", last, progressPts)
 	}
-	dylibPath := filepath.Join(SlotDir(stateDir, SlotPending), "libKongCore.dylib")
+	dylibPath := filepath.Join(workshopslot.SlotDir(stateDir, kongproto.SlotPending), "libKongCore.dylib")
 	if info, statErr := os.Stat(dylibPath); statErr != nil || info.IsDir() {
 		t.Fatalf("expected pending dylib at %s, statErr=%v", dylibPath, statErr)
 	}

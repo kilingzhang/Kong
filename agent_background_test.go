@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -131,7 +131,7 @@ func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 		"cmd-bg": sv.items[0],
 		"cmd-fg": sv.items[1],
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-bg-turn-end",
 		TurnID:     "t1",
@@ -153,7 +153,7 @@ func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 		{ID: "cmd-bg", TurnID: "t2", Kind: "command", Status: "running", Background: true},
 	}
 	sv2.itemByID = map[string]*agentRenderItem{"cmd-bg": sv2.items[0]}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-bg-interrupted",
 		TurnID:    "t2",
@@ -247,13 +247,13 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 
 	// Background task #1 completes on its original turn, then an out-of-turn wakeup starts Turn 2
 	// while background task #2 is still running.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t1",
 		ItemID:    "cmd-bg-1",
 		Status:    "command",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:      "cmd-bg-1",
 			Kind:    "command",
 			Command: "xcodebuild",
@@ -261,7 +261,7 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 			Output:  "BUILD SUCCEEDED",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t2-wakeup",
@@ -276,13 +276,13 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 	}
 
 	// Background task #2 later finishes while Turn 2 is active and updates in place on t1.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t1",
 		ItemID:    "cmd-bg-2",
 		Status:    "command",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:      "cmd-bg-2",
 			Kind:    "command",
 			Command: "go test ./...",
@@ -446,7 +446,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	a.recordLocalAgentIndex(snap)
 	a.notifyAgentTurnStarted(sess.ID)
 	actID := agentWorkingActivityID(sess.ID)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:                    "turn_completed",
 		SessionID:               sess.ID,
 		TurnID:                  "t-bg-race",
@@ -474,7 +474,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		t.Fatal("expected working activity to remain active while BackgroundTaskCount=1")
 	}
 	a.prefs.Developer.PromptSuggestions = true
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sess.ID,
 		TurnID:    "t-bg-race",
@@ -552,18 +552,18 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	codexSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	codexSess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Codex bg session",
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Claude bg session",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -701,10 +701,10 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Claude parent",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -722,11 +722,11 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	sv.activeTurnID = "t-sub"
 	sv.items = []*agentRenderItem{{
 		ID: "subagent:task-sub-1", TurnID: "t-sub", Kind: "subagent",
-		Status: agentsvc.SubagentStatusRunning,
-		Subagents: []agentsvc.SubagentStateMeta{{
+		Status: agentproto.SubagentStatusRunning,
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "claude:task-sub-1",
 			Title:      "Explorer",
-			Status:     agentsvc.SubagentStatusRunning,
+			Status:     agentproto.SubagentStatusRunning,
 		}},
 	}}
 	sv.indexRenderItem(sv.items[0])
@@ -792,8 +792,8 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	// Simulate fast reconnect/resume attach (hydrate: false, after_seq replay):
 	// server projects Status="running" because BackgroundTaskCount=1 while ActiveTurnID="".
 	bgStartMs := time.Now().Add(-2 * time.Minute).UnixMilli()
-	if !a.applyAgentAttachResult(sess.ID, agentsvc.HydrateResult{
-		Session: agentsvc.Session{
+	if !a.applyAgentAttachResult(sess.ID, agentproto.HydrateResult{
+		Session: agentproto.Session{
 			ID:                  sess.ID,
 			ProjectID:           proj.ID,
 			Status:              "running",
@@ -837,15 +837,15 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	defer a.shutdownRemoteHub()
 
 	// 1. Local same-revision non-empty delta (older server compat) must apply.
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 5,
-		Projects: []agentsvc.Project{{ID: "p-loc", Name: "Local", RootPath: "/tmp/loc"}},
-		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Local", Status: "running"}},
+		Projects: []agentproto.Project{{ID: "p-loc", Name: "Local", RootPath: "/tmp/loc"}},
+		Sessions: []agentproto.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Local", Status: "running"}},
 	})
-	localDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+	localDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{
 		BaseRevision: 5,
 		Revision:     5,
-		UpsertedSessions: []agentsvc.Session{{
+		UpsertedSessions: []agentproto.Session{{
 			ID:                           "s-loc",
 			ProjectID:                    "p-loc",
 			Title:                        "Local",
@@ -861,7 +861,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 		t.Fatalf("expected local BackgroundTaskCount=2 and stalled=12345, got %+v", cur)
 	}
 	// Empty same-revision delta remains a no-op.
-	emptyDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{BaseRevision: 5, Revision: 5})
+	emptyDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{BaseRevision: 5, Revision: 5})
 	if a.handleAgentServerEvent("agent_index_delta", emptyDeltaRaw) {
 		t.Fatal("expected empty same-revision local agent_index_delta to be ignored")
 	}
@@ -872,16 +872,16 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 		record:    kongproto.HostRecord{ID: sid, Label: "Remote"},
 		connected: true,
 		gen:       1,
-		agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
+		agentIndex: qualifyAgentIndex(sid, agentproto.IndexSnapshot{
 			Revision: 7,
-			Projects: []agentsvc.Project{{ID: "p-rem", Name: "Rem", RootPath: "/srv/rem"}},
-			Sessions: []agentsvc.Session{{
+			Projects: []agentproto.Project{{ID: "p-rem", Name: "Rem", RootPath: "/srv/rem"}},
+			Sessions: []agentproto.Session{{
 				ID:        "s-rem",
 				ProjectID: "p-rem",
 				Title:     "Before",
 				Status:    "running",
-				Schedulers: agentsvc.SessionSchedulers{
-					Goal: &agentsvc.GoalState{Objective: "Ship release", Status: "active"},
+				Schedulers: agentproto.SessionSchedulers{
+					Goal: &agentproto.GoalState{Objective: "Ship release", Status: "active"},
 				},
 			}},
 		}),
@@ -890,12 +890,12 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 
 	qRemID := qualifyServerEntityID(sid, "s-rem")
 	svRem := a.agent.ensureSessionView(qRemID)
-	svRem.goal = &agentsvc.GoalState{Objective: "Ship release", Status: "active"}
+	svRem.goal = &agentproto.GoalState{Objective: "Ship release", Status: "active"}
 
-	remoteDeltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+	remoteDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{
 		BaseRevision: 7,
 		Revision:     7,
-		UpsertedSessions: []agentsvc.Session{{
+		UpsertedSessions: []agentproto.Session{{
 			ID:                           "s-rem",
 			ProjectID:                    "p-rem",
 			Title:                        "Before",
@@ -916,7 +916,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	if !a.setAgentSessionPendingCounts(qRemID, 2, 1) {
 		t.Fatal("expected setAgentSessionPendingCounts to report change")
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "thread_name_updated",
 		SessionID: qRemID,
 		Title:     "Renamed Live",
@@ -1003,12 +1003,12 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 		record:    kongproto.HostRecord{ID: remSID, Label: "Win"},
 		connected: true,
 		gen:       1,
-		agentIndex: qualifyAgentIndex(remSID, agentsvc.IndexSnapshot{
+		agentIndex: qualifyAgentIndex(remSID, agentproto.IndexSnapshot{
 			Revision: 1,
-			Projects: []agentsvc.Project{{ID: "p-win", Name: "Win", RootPath: `C:\repo`}},
-			Sessions: []agentsvc.Session{{
+			Projects: []agentproto.Project{{ID: "p-win", Name: "Win", RootPath: `C:\repo`}},
+			Sessions: []agentproto.Session{{
 				ID: "s-win", ProjectID: "p-win", Status: "running", BackgroundTaskCount: 1,
-				UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.EngineClaude},
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
 			}},
 		}),
 	}}

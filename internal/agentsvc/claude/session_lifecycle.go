@@ -11,6 +11,7 @@ import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"github.com/kilingzhang/claude-sdk-go/transport"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 	"slices"
@@ -30,9 +31,9 @@ type Session struct {
 	developerInstr        string
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
-	onEvent               func(agentsvc.SessionEvent)
+	onEvent               func(agentproto.SessionEvent)
 	onStep                func(agentsvc.StepEvent)
-	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 	mu                    sync.Mutex
 	proc                  *claudeSDK.Session
 	closed                bool
@@ -94,12 +95,12 @@ type inFlightClaudeTool struct {
 	ToolName    string
 	Command     string
 	Cwd         string
-	Changes     []agentsvc.FileChangeMeta
+	Changes     []agentproto.FileChangeMeta
 	StartedAtMs int64
 	RawInput    json.RawMessage
 }
 
-func (s *Session) Driver() string { return agentsvc.DriverClaude }
+func (s *Session) Driver() string { return agentproto.DriverClaude }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 
@@ -167,7 +168,7 @@ type claudeLaunchRuntime struct {
 	env               []string
 	pluginDirs        []string
 	cfgDir            string
-	cfg               agentsvc.ClaudeConfig
+	cfg               agentproto.ClaudeConfig
 	promptSuggestions bool
 	bypassAvail       settings.BypassAvailability
 	openedPerm        string
@@ -245,7 +246,7 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 		}
 	}
 	if startCfg.fastModeSet && routedModel != "" {
-		if cat, ok := agentsvc.ResolveClaudeCatalogModel(agentsvc.BuiltInClaudeModels(), routedModel); ok && !cat.SupportsFast() {
+		if cat, ok := agentproto.ResolveClaudeCatalogModel(agentproto.BuiltInClaudeModels(), routedModel); ok && !cat.SupportsFast() {
 			startCfg.fastModeSet = false
 		}
 	}
@@ -454,7 +455,7 @@ func (s *Session) maybeAnnounceAutoFallback(turnID string) {
 			avail = settings.ResolveBypassAvailability(cfgDir, cwd)
 		}
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "warning",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -487,14 +488,14 @@ func (s *Session) captureInitMetadata(proc *claudeSDK.Session, forceSessionID bo
 	}
 	s.mu.Unlock()
 	if len(init.Models) > 0 {
-		models := make([]agentsvc.ModelOption, 0, len(init.Models))
+		models := make([]agentproto.ModelOption, 0, len(init.Models))
 		for _, m := range init.Models {
 			id := firstNonEmptyString(strings.TrimSpace(m.Value), strings.TrimSpace(m.ID))
 			if id == "" {
 				continue
 			}
 			name := firstNonEmptyString(strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.Name), id)
-			models = append(models, agentsvc.ModelOption{
+			models = append(models, agentproto.ModelOption{
 				ID:          id,
 				Model:       id,
 				DisplayName: name,
@@ -525,7 +526,7 @@ func (s *Session) sendMCPServersControl(ctx context.Context, proc *claudeSDK.Ses
 		return fmt.Errorf("claude set_mcp_servers failed: %w", err)
 	}
 	if len(failedNames) > 0 {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "warning",
 			SessionID: s.sessionID,
 			ThreadID:  s.NativeThreadID(),
@@ -657,7 +658,7 @@ func (s *Session) onIdleTimeout() {
 func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 	pipes, err := s.driver.factory(ctx, spec)
 	if err == nil {
-		pipes.Wait = agentsvc.TrackResourceProcess(s.resourceEvent, agentsvc.EngineClaude, s.sessionID, pipes.PID, pipes.Wait)
+		pipes.Wait = agentsvc.TrackResourceProcess(s.resourceEvent, agentproto.EngineClaude, s.sessionID, pipes.PID, pipes.Wait)
 	}
 	return pipes, err
 }
@@ -713,7 +714,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.usage.curMsgStepCounted = false
 	s.usage.curMsgUsage = nil
 	s.usage.lastStepUsage = nil
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.turnStepCum = agentproto.TokenUsageSnapshot{}
 	s.usage.compactionTokens = 0
 	s.usage.hasCompactionTokens = false
 	s.usage.stepStartedAt = time.Time{}
@@ -725,14 +726,14 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.finalizeRunningSubagentsOnExit(nativeID, closed || idleExited)
 
 	if hadBgTasks && activeTurn == "" {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                "background_tasks_changed",
 			SessionID:           s.sessionID,
 			ThreadID:            nativeID,
 			BackgroundTaskCount: 0,
 		})
 		if !closed && !idleExited {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "warning",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
@@ -754,7 +755,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 			status = "interrupted"
 			errMsg = ""
 		}
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
@@ -775,7 +776,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 				}
 			}
 			if len(texts) > 0 {
-				s.emitEvent(agentsvc.SessionEvent{
+				s.emitEvent(agentproto.SessionEvent{
 					Type:      "warning",
 					SessionID: s.sessionID,
 					ThreadID:  nativeID,

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,9 +40,9 @@ type swarmData struct {
 	dir          string
 	loaded       bool
 	headSeq      int64
-	plan         *agentsvc.SwarmPlan
+	plan         *agentproto.SwarmPlan
 	members      []MemberRecord
-	messages     []agentsvc.SwarmBoardMessage
+	messages     []agentproto.SwarmBoardMessage
 	needsYouText string
 	needsYouSeq  int64
 }
@@ -135,7 +135,7 @@ func (sd *swarmData) loadFromDiskLocked() error {
 		return nil
 	}
 	if data, err := os.ReadFile(filepath.Join(sd.dir, planFileName)); err == nil && len(data) > 0 {
-		var p agentsvc.SwarmPlan
+		var p agentproto.SwarmPlan
 		if err := json.Unmarshal(data, &p); err != nil {
 			return fmt.Errorf("parse %s: %w", planFileName, err)
 		}
@@ -171,7 +171,7 @@ func (sd *swarmData) loadFromDiskLocked() error {
 		if line == "" {
 			continue
 		}
-		var msg agentsvc.SwarmBoardMessage
+		var msg agentproto.SwarmBoardMessage
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
 			return fmt.Errorf("parse %s line: %w", boardFileName, err)
 		}
@@ -257,7 +257,7 @@ func appendJSONLine(path string, v any) error {
 }
 
 // InitSwarm initializes a new Swarm directory with static plan.json and initial members.json.
-func (bs *BoardStore) InitSwarm(swarmID string, plan agentsvc.SwarmPlan, initialMembers []MemberRecord) error {
+func (bs *BoardStore) InitSwarm(swarmID string, plan agentproto.SwarmPlan, initialMembers []MemberRecord) error {
 	sd, err := bs.getOrCreateSwarm(swarmID, true)
 	if err != nil {
 		return err
@@ -290,7 +290,7 @@ func (bs *BoardStore) InitSwarm(swarmID string, plan agentsvc.SwarmPlan, initial
 }
 
 // WritePlan atomically updates static plan.json for swarmID.
-func (bs *BoardStore) WritePlan(swarmID string, plan agentsvc.SwarmPlan) error {
+func (bs *BoardStore) WritePlan(swarmID string, plan agentproto.SwarmPlan) error {
 	sd, err := bs.getOrCreateSwarm(swarmID, true)
 	if err != nil {
 		return err
@@ -308,7 +308,7 @@ func (bs *BoardStore) WritePlan(swarmID string, plan agentsvc.SwarmPlan) error {
 }
 
 // Plan returns a cloned copy of plan.json for swarmID.
-func (bs *BoardStore) Plan(swarmID string) (*agentsvc.SwarmPlan, error) {
+func (bs *BoardStore) Plan(swarmID string) (*agentproto.SwarmPlan, error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
 		return nil, err
@@ -455,22 +455,22 @@ func (bs *BoardStore) SetNeedsYouAlert(swarmID, reason string) error {
 // AppendMessage appends a message to board.jsonl with a strictly monotonic #seq.
 // When enforceRateLimit is true and sender != "system", the per-member sliding-window
 // rate limiter is enforced before sequence allocation or disk writes.
-func (bs *BoardStore) AppendMessage(swarmID string, msg agentsvc.SwarmBoardMessage, enforceRateLimit bool) (agentsvc.SwarmBoardMessage, error) {
+func (bs *BoardStore) AppendMessage(swarmID string, msg agentproto.SwarmBoardMessage, enforceRateLimit bool) (agentproto.SwarmBoardMessage, error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, true)
 	if err != nil {
-		return agentsvc.SwarmBoardMessage{}, err
+		return agentproto.SwarmBoardMessage{}, err
 	}
 
 	sender := strings.ToLower(strings.TrimSpace(msg.Sender))
 	if sender == "" {
-		return agentsvc.SwarmBoardMessage{}, fmt.Errorf("%w: sender is required", ErrInvalidArgument)
+		return agentproto.SwarmBoardMessage{}, fmt.Errorf("%w: sender is required", ErrInvalidArgument)
 	}
 	if strings.TrimSpace(msg.Text) == "" {
-		return agentsvc.SwarmBoardMessage{}, fmt.Errorf("%w: message text is required", ErrInvalidArgument)
+		return agentproto.SwarmBoardMessage{}, fmt.Errorf("%w: message text is required", ErrInvalidArgument)
 	}
 	if enforceRateLimit && sender != "system" && bs.limiter != nil {
 		if !bs.limiter.Allow(sd.swarmID, sender) {
-			return agentsvc.SwarmBoardMessage{}, fmt.Errorf("%w: member %s exceeded board post limit", ErrRateLimited, sender)
+			return agentproto.SwarmBoardMessage{}, fmt.Errorf("%w: member %s exceeded board post limit", ErrRateLimited, sender)
 		}
 	}
 
@@ -514,7 +514,7 @@ func (bs *BoardStore) AppendMessage(swarmID string, msg agentsvc.SwarmBoardMessa
 
 	if sd.dir != "" {
 		if err := appendJSONLine(filepath.Join(sd.dir, boardFileName), out); err != nil {
-			return agentsvc.SwarmBoardMessage{}, err
+			return agentproto.SwarmBoardMessage{}, err
 		}
 	}
 

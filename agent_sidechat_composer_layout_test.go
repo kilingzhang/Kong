@@ -1,14 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
@@ -27,7 +26,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Progress"})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Progress"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +49,10 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	pv := a.agent.ensurePaneView(sideBlockID)
 	pv.pickerUI.modelOverride = model
 	pv.pickerUI.effortOverride = "xhigh"
-	pv.pickerUI.sandboxOverride = agentsvc.RuntimeModeFullAccess
+	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
 	ctxWindow := int64(100000)
 	sv := a.agent.ensureSessionView(side.ID)
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens: 4000, LastTurnTotalTokens: 4000, ModelContextWindow: &ctxWindow,
 	}
 

@@ -6,18 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
 )
 
-func toAgentFileChanges(changes []protocol.FileEditChange) []agentsvc.FileChangeMeta {
+func toAgentFileChanges(changes []protocol.FileEditChange) []agentproto.FileChangeMeta {
 	if len(changes) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.FileChangeMeta, len(changes))
+	out := make([]agentproto.FileChangeMeta, len(changes))
 	for i, c := range changes {
-		out[i] = agentsvc.FileChangeMeta{
+		out[i] = agentproto.FileChangeMeta{
 			Path:      c.Path,
 			Kind:      c.Kind,
 			Additions: c.Additions,
@@ -51,7 +52,7 @@ func (s *Session) handleSubagentAssistantFrame(parentID, msgUUID, model string, 
 		}
 	}
 	if len(subLines) > 0 {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "command_output_delta",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
@@ -270,14 +271,14 @@ func (s *Session) emitPromotedClaudeThinking(nativeID, turnID, txt string) {
 	itemID := fmt.Sprintf("%s-progress-%d", turnID, s.stream.itemSeq)
 	s.mu.Unlock()
 	nowMs := time.Now().UnixMilli()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    itemID,
 		Status:    "completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:            itemID,
 			Kind:          "assistant",
 			Phase:         "commentary",
@@ -338,14 +339,14 @@ func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, wri
 		return
 	}
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    blk.ID,
 		Status:    "running",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:          blk.ID,
 			Kind:        itemKind,
 			ToolName:    blk.Name,
@@ -368,7 +369,7 @@ func (s *Session) handleClaudeAssistantToolUseBlock(nativeID, turnID string, wri
 	})
 }
 
-func (s *Session) classifyToolUseBlock(nativeID, turnID string, blk protocol.ContentBlock) (itemKind string, stepKind agentsvc.StepKind, cmdStr, queryStr, toolCwd string, changes []agentsvc.FileChangeMeta) {
+func (s *Session) classifyToolUseBlock(nativeID, turnID string, blk protocol.ContentBlock) (itemKind string, stepKind agentsvc.StepKind, cmdStr, queryStr, toolCwd string, changes []agentproto.FileChangeMeta) {
 	itemKind = "mcp_tool"
 	stepKind = agentsvc.StepKindToolCall
 	toolCwd = s.cwd
@@ -401,14 +402,14 @@ func (s *Session) classifyToolUseBlock(nativeID, turnID string, blk protocol.Con
 		}
 	case "todowrite":
 		if md := protocol.ExtractTodosMarkdown(blk.Input); md != "" {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
 				TurnID:    turnID,
 				ItemID:    blk.ID + "-plan",
 				Status:    "completed",
-				Item: &agentsvc.TurnItem{
+				Item: &agentproto.TurnItem{
 					ID:     blk.ID + "-plan",
 					Kind:   "plan",
 					Source: "checklist",
@@ -501,7 +502,7 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 	}
 
 	item, status, stderrTail, output, exitCode, durMs := s.buildToolResultItem(toolUseID, meta, rawContent, isError, rawToolUseResult, rawToolResultMeta)
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
@@ -532,14 +533,14 @@ func (s *Session) emitTaskChecklistUpdate(nativeID, turnID, lowerTool string, ra
 	if md == "" {
 		return
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    "claude-task-list",
 		Status:    "completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "claude-task-list",
 			Kind:   "plan",
 			Source: "checklist",
@@ -555,7 +556,7 @@ func (s *Session) buildToolResultItem(
 	rawContent json.RawMessage,
 	isError bool,
 	rawToolUseResult, rawToolResultMeta json.RawMessage,
-) (item *agentsvc.TurnItem, status, stderrTail, output string, exitCode *int32, durMs int64) {
+) (item *agentproto.TurnItem, status, stderrTail, output string, exitCode *int32, durMs int64) {
 	if patchDiff := protocol.ExtractStructuredPatchDiff(rawToolUseResult); patchDiff != "" && len(meta.Changes) > 0 {
 		adds, dels := protocol.CountUnifiedDiffLines(patchDiff)
 		for i := range meta.Changes {
@@ -616,7 +617,7 @@ func (s *Session) buildToolResultItem(
 	if meta.StartedAtMs > 0 && nowMs > meta.StartedAtMs {
 		durMs = nowMs - meta.StartedAtMs
 	}
-	item = &agentsvc.TurnItem{
+	item = &agentproto.TurnItem{
 		ID:            toolUseID,
 		Kind:          meta.ItemKind,
 		ToolName:      meta.ToolName,

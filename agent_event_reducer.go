@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -11,7 +12,6 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
 	"kong/internal/client/agentchat"
 )
 
@@ -37,7 +37,7 @@ func (a *app) agentOpenExternalURL(rawURL string) bool {
 }
 
 func (a *app) setAgentSessionPendingCounts(sessionID string, total, approvals int) bool {
-	return a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+	return a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 		if s.PendingCount == total && s.PendingApprovalCount == approvals {
 			return false
 		}
@@ -47,11 +47,11 @@ func (a *app) setAgentSessionPendingCounts(sessionID string, total, approvals in
 	})
 }
 
-func (a *app) applyAgentAttachResult(sessionID string, res agentsvc.HydrateResult) bool {
+func (a *app) applyAgentAttachResult(sessionID string, res agentproto.HydrateResult) bool {
 	return a.applyAgentAttachResultWithOptions(sessionID, res, false)
 }
 
-func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.HydrateResult, fromDiskCache bool) bool {
+func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto.HydrateResult, fromDiskCache bool) bool {
 	if sessionID == "" {
 		return false
 	}
@@ -158,11 +158,11 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 			for k, vals := range rec.Answers {
 				ansCopy[k] = append([]string(nil), vals...)
 			}
-			qsCopy := make([]agentsvc.PendingQuestion, len(rec.Questions))
+			qsCopy := make([]agentproto.PendingQuestion, len(rec.Questions))
 			for i, q := range rec.Questions {
 				qCopy := q
 				if len(q.Options) > 0 {
-					qCopy.Options = append([]agentsvc.PendingQuestionOption(nil), q.Options...)
+					qCopy.Options = append([]agentproto.PendingQuestionOption(nil), q.Options...)
 				}
 				qsCopy[i] = qCopy
 			}
@@ -193,7 +193,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 	return changed
 }
 
-func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	if sv == nil || ev.Request == nil || ev.Request.ID == "" {
 		return false
 	}
@@ -228,7 +228,7 @@ func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentsvc.SessionE
 	return changed
 }
 
-func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	if sv == nil {
 		return false
 	}
@@ -236,7 +236,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 	var (
 		removedItemID string
 		removedTurnID string
-		removedKind   agentsvc.PendingRequestKind
+		removedKind   agentproto.PendingRequestKind
 	)
 	if ev.RequestID != "" {
 		kept := sv.pendingRequests[:0]
@@ -297,7 +297,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 		}
 		var target *agentRenderItem
 		switch {
-		case reqKind == agentsvc.PendingRequestMcpElicitation:
+		case reqKind == agentproto.PendingRequestMcpElicitation:
 			// Elicitation requests use elicitationId as ItemID and may arrive during a turn
 			// after earlier tool items settled; never match non-MCP or settled items.
 			if turnID != "" {
@@ -327,11 +327,11 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 					continue
 				}
 				switch reqKind {
-				case agentsvc.PendingRequestCommandExecution:
+				case agentproto.PendingRequestCommandExecution:
 					if it.Kind == "command" {
 						target = it
 					}
-				case agentsvc.PendingRequestFileChange:
+				case agentproto.PendingRequestFileChange:
 					if it.Kind == "file_change" {
 						target = it
 					}
@@ -367,7 +367,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 	return changed
 }
 
-func (a *app) applyAgentTokenUsageUpdated(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentTokenUsageUpdated(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	if sv == nil || ev.TokenUsage == nil {
 		return false
 	}
@@ -384,7 +384,7 @@ func (a *app) applyAgentTokenUsageUpdated(sv *agentSessionView, ev agentsvc.Sess
 	return true
 }
 
-func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	if sv == nil {
 		return false
 	}
@@ -462,8 +462,8 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentsvc.SessionEvent
 	return true
 }
 
-func agentUserMessageText(text string, sess agentsvc.Session) string {
-	restored := restoreAssistantCitationsInPrompt(agentsvc.StripConversationContext(text, sess))
+func agentUserMessageText(text string, sess agentproto.Session) string {
+	restored := restoreAssistantCitationsInPrompt(agentproto.StripConversationContext(text, sess))
 	return agentchat.NormalizeGoalUserPromptDisplay(restored)
 }
 
@@ -483,7 +483,7 @@ func agentPreferIncomingUserText(cur, incoming string) bool {
 	return agentShouldPreferIncomingText(cur, incoming)
 }
 
-func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map[string]*agentsvc.TurnItemOverlay, sess agentsvc.Session) bool {
+func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map[string]*agentproto.TurnItemOverlay, sess agentproto.Session) bool {
 	optTrim := strings.TrimSpace(optText)
 	srvTrim := strings.TrimSpace(serverText)
 	if optTrim == "" || srvTrim == "" || optTrim == srvTrim {
@@ -501,7 +501,7 @@ func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map
 	return false
 }
 
-func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
+func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.SessionEvent) bool {
 	if sv == nil {
 		return false
 	}
@@ -517,7 +517,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 	if ev.Text == "" && ev.Item != nil {
 		ev.Text = ev.Item.Text
 	}
-	var itemOverlays map[string]*agentsvc.TurnItemOverlay
+	var itemOverlays map[string]*agentproto.TurnItemOverlay
 	if ev.Item != nil {
 		itemOverlays = ev.Item.ExtensionOverlays
 		if ov := itemOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
@@ -589,9 +589,9 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 			(it.ExtensionOverlays == nil || it.ExtensionOverlays[translationPluginID] == nil) &&
 			a.prefs.Translation.Enabled {
 			if it.ExtensionOverlays == nil {
-				it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}
-			it.ExtensionOverlays[translationPluginID] = &agentsvc.TurnItemOverlay{
+			it.ExtensionOverlays[translationPluginID] = &agentproto.TurnItemOverlay{
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",
 				Status:       "ready",
@@ -655,7 +655,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 // agentMergeTypedSkills extracts inline $skill, $plugin:skill, and $plugin tokens
 // (such as $artideck or $artideck:artifacts) typed directly in prompt and merges them
 // into selected without duplicating already-attached skill chips.
-func agentMergeTypedSkills(prompt string, catalog []agentsvc.SkillMeta, selected []agentsvc.SkillInput) []agentsvc.SkillInput {
+func agentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, selected []agentproto.SkillInput) []agentproto.SkillInput {
 	out := cloneAgentSkills(selected)
 	if len(catalog) == 0 || !strings.ContainsRune(prompt, '$') {
 		return out
@@ -684,7 +684,7 @@ func agentMergeTypedSkills(prompt string, catalog []agentsvc.SkillMeta, selected
 			continue
 		}
 		seen[key] = true
-		out = append(out, agentsvc.SkillInput{
+		out = append(out, agentproto.SkillInput{
 			Name: name,
 			Path: cleanPath,
 		})
@@ -692,7 +692,7 @@ func agentMergeTypedSkills(prompt string, catalog []agentsvc.SkillMeta, selected
 	return out
 }
 
-func (a *app) agentResolveSubmissionSkills(blk *UIBlock, pv *agentPaneView, prompt string, selected []agentsvc.SkillInput) []agentsvc.SkillInput {
+func (a *app) agentResolveSubmissionSkills(blk *UIBlock, pv *agentPaneView, prompt string, selected []agentproto.SkillInput) []agentproto.SkillInput {
 	out := cloneAgentSkills(selected)
 	if a == nil || blk == nil || !strings.ContainsRune(prompt, '$') {
 		return out
@@ -711,7 +711,7 @@ func (a *app) agentIsSkillsLoading(projectID, engine string) bool {
 	}
 	normEngine := strings.TrimSpace(engine)
 	if normEngine != "" {
-		normEngine = agentsvc.NormalizeEngine(normEngine)
+		normEngine = agentproto.NormalizeEngine(normEngine)
 	}
 	cacheKey := projectID
 	if normEngine != "" {
@@ -724,7 +724,7 @@ func (a *app) agentIsSkillsLoading(projectID, engine string) bool {
 // files in the project. The composer popup already records the files a user
 // picks, but typing a complete path is equally explicit and must reach the
 // provider as a mention input on submission.
-func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentsvc.MentionInput) []agentsvc.MentionInput {
+func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentproto.MentionInput) []agentproto.MentionInput {
 	out := cloneAgentMentions(mentions)
 	if projectRoot == "" || !strings.ContainsRune(prompt, '@') {
 		return out
@@ -761,7 +761,7 @@ func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentsvc
 			}
 			cleanPath := filepath.Clean(target.Path)
 			if _, exists := seen[cleanPath]; !exists {
-				out = append(out, agentsvc.MentionInput{
+				out = append(out, agentproto.MentionInput{
 					Name: filepath.ToSlash(candidate),
 					Path: cleanPath,
 				})
@@ -783,7 +783,7 @@ func agentTypedMentionDelimiter(r rune) bool {
 }
 
 func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (model, effort, sandbox, serviceTier string) {
-	var sess agentsvc.Session
+	var sess agentproto.Session
 	var hasSession bool
 	if blk != nil && blk.SessionID != "" {
 		sess, hasSession = a.agentFindSession(blk.SessionID)
@@ -805,9 +805,9 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 	}
 	if sandbox == "" {
 		if hasSession && sess.RuntimeMode != "" {
-			sandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
+			sandbox = agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			sandbox = agentsvc.RuntimeModeFullAccess
+			sandbox = agentproto.RuntimeModeFullAccess
 		}
 	}
 	if pv != nil {

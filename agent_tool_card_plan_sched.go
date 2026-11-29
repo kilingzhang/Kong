@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -620,20 +620,20 @@ func providerSwitchEngineDisplayLabel(tx locales.Messages, raw string) string {
 	if trimmed == "" {
 		return ""
 	}
-	switch agentsvc.NormalizeEngine(trimmed) {
-	case agentsvc.EngineAntigravity:
+	switch agentproto.NormalizeEngine(trimmed) {
+	case agentproto.EngineAntigravity:
 		return tx.ComposerEngineAntigravity()
-	case agentsvc.EngineClaude:
+	case agentproto.EngineClaude:
 		return tx.ComposerEngineClaude()
-	case agentsvc.EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		return tx.ComposerEngineOpenCode()
-	case agentsvc.EngineGrok:
+	case agentproto.EngineGrok:
 		return tx.ComposerEngineGrok()
-	case agentsvc.EnginePi:
+	case agentproto.EnginePi:
 		return tx.ComposerEnginePi()
-	case agentsvc.EngineKimi:
+	case agentproto.EngineKimi:
 		return tx.ComposerEngineKimi()
-	case agentsvc.EngineCursor:
+	case agentproto.EngineCursor:
 		return tx.ComposerEngineCursor()
 	default:
 		return tx.ComposerEngineCodex()
@@ -675,7 +675,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 	// When the latest goal_completed event is already merged into the bottom Goal
 	// status card, skip rendering a second redundant "Goal completed" card in the trace.
 	if item.SchedulerEvent != nil && strings.EqualFold(strings.TrimSpace(item.SchedulerEvent.EventKind), "goal_completed") {
-		var sess agentsvc.Session
+		var sess agentproto.Session
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 			sess, _ = a.agentFindSession(blk.SessionID)
 		}
@@ -699,7 +699,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 			return tx.SchedOrcPhaseExecute()
 		case "plan_review":
 			return tx.SchedOrcPhaseReview()
-		case agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor, agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotResearcher, agentsvc.ProfileSlotInherit:
+		case agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotResearcher, agentproto.ProfileSlotInherit:
 			return executionProfileSlotTitle(tx, tok)
 		default:
 			return tok
@@ -714,7 +714,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 			detail = strings.TrimSpace(meta.Detail)
 		}
 		targetSeq = meta.TargetSeq
-		if strings.EqualFold(eventKind, agentsvc.EventKindProviderSwitch) {
+		if strings.EqualFold(eventKind, agentproto.EventKindProviderSwitch) {
 			if strings.TrimSpace(meta.ToSlot) != "" {
 				transition = strings.TrimSpace(meta.ToSlot)
 			}
@@ -736,10 +736,10 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 	}
 
 	kindLower := strings.ToLower(strings.TrimSpace(eventKind))
-	isProviderSwitch := kindLower == agentsvc.EventKindProviderSwitch
+	isProviderSwitch := kindLower == agentproto.EventKindProviderSwitch
 	switchToEngine := ""
 	if isProviderSwitch && meta != nil && strings.TrimSpace(meta.ToPhase) != "" {
-		switchToEngine = agentsvc.NormalizeEngine(meta.ToPhase)
+		switchToEngine = agentproto.NormalizeEngine(meta.ToPhase)
 	}
 	isGoalEvent := false
 	goalIcon := agentGoalIcon
@@ -749,7 +749,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 	titleColor := p.Text
 
 	switch kindLower {
-	case agentsvc.EventKindProviderSwitch:
+	case agentproto.EventKindProviderSwitch:
 		accentColor = tones.Secondary
 		titleColor = tones.Secondary
 		cardBg = p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.025))

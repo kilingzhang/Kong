@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,11 +39,11 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{{
 			ID:                     "gpt-5.4",
 			Model:                  "gpt-5.4",
 			DisplayName:            "GPT-5.4",
@@ -53,13 +54,13 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 		}},
 	}
 	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
 		Installed:  true,
 		BinaryPath: "/usr/local/bin/agy",
-		AuthConfig: agentsvc.AntigravityAuthConfig{Method: agentsvc.AntigravityAuthOAuthPersonal},
-		AuthState:  agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseIdle},
-		Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
-		Models: []agentsvc.ModelOption{
+		AuthConfig: agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal},
+		AuthState:  agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseIdle},
+		Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gemini-4-carbon",
 				Model:                  "gemini-4-carbon",
@@ -197,7 +198,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	tt.Frame()
 
 	mem, hasMem := a.composerSelectionForProject(proj.ID)
-	if !hasMem || mem.Engine != agentsvc.EngineAntigravity || mem.Model != "gemini-4-carbon" {
+	if !hasMem || mem.Engine != agentproto.EngineAntigravity || mem.Model != "gemini-4-carbon" {
 		t.Fatalf("expected 1-click cross-agent favorite to set antigravity + gemini-4-carbon, got (%+v, %v)", mem, hasMem)
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
@@ -224,7 +225,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	tt.ClickAt(gptFavOpt.Bounds.X+gptFavOpt.Bounds.W/2, gptFavOpt.Bounds.Y+gptFavOpt.Bounds.H/2)
 	tt.Frame()
 	mem, _ = a.composerSelectionForProject(proj.ID)
-	if agentsvc.NormalizeEngine(mem.Engine) != agentsvc.EngineCodex || mem.Model != "gpt-5.4" {
+	if agentproto.NormalizeEngine(mem.Engine) != agentproto.EngineCodex || mem.Model != "gpt-5.4" {
 		t.Fatalf("expected 1-click favorite back to codex + gpt-5.4, got %+v", mem)
 	}
 
@@ -233,7 +234,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentsvc.EngineCodex
+	pv.pickerUI.modelPickerScope = agentproto.EngineCodex
 	pv.pickerUI.modelPickerQuery = "opus"
 	tt.Frame()
 	opusOpt, ok := tt.AccessByRole(ui.RoleOption, "Agy Opus 5.5")
@@ -252,7 +253,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	// State A: Missing binary banner.
 	a.agent.providerStat.antigravity.Installed = false
 	a.agent.providerStat.antigravity.BinaryPath = ""
-	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, CanInstallManaged: true})
+	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, CanInstallManaged: true})
 	tt.Frame()
 	if !tt.HasText("Antigravity CLI (agy) is not installed.") || !tt.HasText("Install Antigravity") {
 		t.Fatalf("expected missing Antigravity binary banner, texts=%v", tt.Texts())
@@ -261,7 +262,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	// State B: Installed but signed-out banner.
 	a.agent.providerStat.antigravity.Installed = true
 	a.agent.providerStat.antigravity.BinaryPath = "/usr/local/bin/agy"
-	a.agent.providerStat.antigravity.Account = agentsvc.AccountStatus{SignedIn: false}
+	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: false}
 	tt.Frame()
 	if !tt.HasText("Sign in to Google Antigravity to send messages.") || !tt.HasText("Sign in") {
 		t.Fatalf("expected Antigravity sign-in banner, texts=%v", tt.Texts())
@@ -269,8 +270,8 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "agy-banner-signin-dark.png", tt)
 
 	// State C: Waiting for OAuth callback banner (must NOT open host browser when a.runtimeReady == false).
-	a.agent.providerStat.antigravity.AuthState = agentsvc.AntigravityAuthState{
-		Phase:            agentsvc.AntigravityAuthPhaseWaiting,
+	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{
+		Phase:            agentproto.AntigravityAuthPhaseWaiting,
 		FlowID:           "flow-ui-1",
 		AuthorizationURL: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2F127.0.0.1%3A43123%2Foauth-callback&state=st1",
 	}
@@ -294,11 +295,11 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	t.Setenv("KONG_CODEX_PURE_PATH", "1")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
 
-	idxCh := make(chan agentsvc.IndexSnapshot, 32)
-	evtCh := make(chan agentsvc.SessionEvent, 128)
+	idxCh := make(chan agentproto.IndexSnapshot, 32)
+	evtCh := make(chan agentproto.SessionEvent, 128)
 	var reqSeq atomic.Int64
 
-	connFactory := func(ctx context.Context, _ agentsvc.AntigravitySpawnSpec) (agentsvc.AntigravityStdioPipes, error) {
+	connFactory := func(ctx context.Context, _ agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 		stdinR, stdinW := io.Pipe()
 		stdoutR, stdoutW := io.Pipe()
 		stderrR, stderrW := io.Pipe()
@@ -454,7 +455,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 				}(env.ID, env.Method, env.Params)
 			}
 		}()
-		return agentsvc.AntigravityStdioPipes{
+		return agentproto.AntigravityStdioPipes{
 			Stdin: stdinW, Stdout: stdoutR, Stderr: stderrR, ServerVersion: "1.5.11",
 			Wait: func() error { <-done; return nil }, Kill: closeAll,
 		}, nil
@@ -465,8 +466,8 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 		Version:                "test",
 		PurePATHOnly:           true,
 		AntigravityConnFactory: connFactory,
-		OnIndexChanged:         func(s agentsvc.IndexSnapshot) { idxCh <- s },
-		OnSessionEvent:         func(e agentsvc.SessionEvent) { evtCh <- e },
+		OnIndexChanged:         func(s agentproto.IndexSnapshot) { idxCh <- s },
+		OnSessionEvent:         func(e agentproto.SessionEvent) { evtCh <- e },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -474,8 +475,8 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	defer svc.Close()
 
 	ctx := context.Background()
-	st, err := svc.ConfigureAntigravityAuth(ctx, agentsvc.AntigravityAuthConfig{
-		Method: agentsvc.AntigravityAuthGeminiAPIKey,
+	st, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyUITestKey",
 	})
 	if err != nil {
@@ -502,10 +503,10 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Rollout deploy.yaml",
-		Engine:          agentsvc.EngineAntigravity,
+		Engine:          agentproto.EngineAntigravity,
 		Model:           "gemini-4-carbon",
 		ReasoningEffort: "high",
 	})
@@ -542,7 +543,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 		}
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Scale replicas to 3 and ask me about rollout", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Scale replicas to 3 and ask me about rollout", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -565,7 +566,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("expected 1 pending request, got %d", len(reqs))
 	}
-	if err := svc.RespondRequest(ctx, sess.ID, reqs[0].ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(ctx, sess.ID, reqs[0].ID, agentproto.RequestDecision{
 		Answers: map[string][]string{"select_0": {"Canary 10%"}},
 	}); err != nil {
 		t.Fatalf("RespondRequest: %v", err)
@@ -609,31 +610,31 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.pickerUI.modelPickerOpen = true
 	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentsvc.EngineCodex
+	pv.pickerUI.modelPickerScope = agentproto.EngineCodex
 	tt.Frame()
 	if tt.HasText("This chat uses Antigravity · Picking a model starts a new chat") {
 		t.Fatalf("did not expect new-chat hint when browsing another agent in an existing session, texts=%v", tt.Texts())
 	}
 	origSessID := blk.SessionID
-	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineCodex, "gpt-5.4", false)
+	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentproto.EngineCodex, "gpt-5.4", false)
 	tt.Frame()
-	if blk.SessionID != origSessID || pv.pickerUI.engineOverride != agentsvc.EngineCodex || pv.pickerUI.modelOverride != "gpt-5.4" {
+	if blk.SessionID != origSessID || pv.pickerUI.engineOverride != agentproto.EngineCodex || pv.pickerUI.modelOverride != "gpt-5.4" {
 		t.Fatalf("expected cross-agent model pick to stay on same session %q with staged override, got sess=%q eng=%q model=%q",
 			origSessID, blk.SessionID, pv.pickerUI.engineOverride, pv.pickerUI.modelOverride)
 	}
 	// Backend session must remain on Antigravity until a message is actually sent.
-	if sessAfterPick, ok := a.agentFindSession(origSessID); !ok || sessAfterPick.EffectiveEngine() != agentsvc.EngineAntigravity {
+	if sessAfterPick, ok := a.agentFindSession(origSessID); !ok || sessAfterPick.EffectiveEngine() != agentproto.EngineAntigravity {
 		t.Fatalf("expected backend session to remain antigravity until send, got ok=%v eng=%q", ok, sessAfterPick.EffectiveEngine())
 	}
 	// Switching to a draft and back preserves staged cross-agent engineOverride.
 	a.switchChatBlockToDraft(blk, proj.ID)
 	a.switchBlockSession(blk, origSessID)
-	if pv.pickerUI.engineOverride != agentsvc.EngineCodex || pv.pickerUI.modelOverride != "gpt-5.4" {
+	if pv.pickerUI.engineOverride != agentproto.EngineCodex || pv.pickerUI.modelOverride != "gpt-5.4" {
 		t.Fatalf("expected staged cross-agent override restored when returning to session, got eng=%q model=%q",
 			pv.pickerUI.engineOverride, pv.pickerUI.modelOverride)
 	}
 	// Picking back the session's current engine clears engineOverride and persists same-engine model selection.
-	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineAntigravity, "gemini-3.5-pro", true)
+	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentproto.EngineAntigravity, "gemini-3.5-pro", true)
 	tt.Frame()
 	if pv.pickerUI.engineOverride != "" {
 		t.Fatalf("expected engineOverride cleared when picking current session engine, got %q", pv.pickerUI.engineOverride)
@@ -697,7 +698,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:     t.TempDir(),
 		PurePATHOnly: true,
-		OnAntigravityStatusChanged: func(st agentsvc.AntigravityStatus) {
+		OnAntigravityStatusChanged: func(st agentproto.AntigravityStatus) {
 			cp := st
 			enqueue(func() {
 				a.agent.providerStat.antigravityLoaded = true
@@ -763,7 +764,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	// Switch method draft to Gemini API Key and verify API Key fields render.
 	a.agent.providerStat.agySettings.inited = true
 	a.agent.providerStat.agySettings.lastSynced = a.agent.providerStat.antigravity.AuthConfig
-	a.agent.providerStat.agySettings.authMethod = agentsvc.AntigravityAuthGeminiAPIKey
+	a.agent.providerStat.agySettings.authMethod = agentproto.AntigravityAuthGeminiAPIKey
 	a.agent.providerStat.agySettings.apiKeyDraft = "AIzaSySettingsKey"
 	tt.Frame()
 	if !tt.HasText("API key") || !tt.HasText("Save") {
@@ -773,17 +774,17 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 
 	// Verify Settings -> Integrations Antigravity Account sign-in flow phases:
 	// starting -> waiting (with agy 1.5.12 http://localhost callback + Open Link / Copy Link) -> verifying -> signed-in.
-	a.agent.providerStat.antigravity.AuthConfig = agentsvc.AntigravityAuthConfig{Method: agentsvc.AntigravityAuthOAuthPersonal}
+	a.agent.providerStat.antigravity.AuthConfig = agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal}
 	a.agent.providerStat.agySettings.inited = false
-	a.agent.providerStat.antigravity.Account = agentsvc.AccountStatus{SignedIn: false}
-	a.agent.providerStat.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseStarting, FlowID: "flow-set-1"}
+	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: false}
+	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseStarting, FlowID: "flow-set-1"}
 	tt.Frame()
 	if !tt.HasText("Starting Antigravity sign-in…") {
 		t.Fatalf("expected starting auth status text in Settings, texts=%v", tt.Texts())
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentsvc.AntigravityAuthState{
-		Phase:            agentsvc.AntigravityAuthPhaseWaiting,
+	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{
+		Phase:            agentproto.AntigravityAuthPhaseWaiting,
 		FlowID:           "flow-set-1",
 		AuthorizationURL: "https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A59817%2Fauth%2Fcallback&state=st2",
 	}
@@ -794,14 +795,14 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 		}
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseVerifying, FlowID: "flow-set-1"}
+	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseVerifying, FlowID: "flow-set-1"}
 	tt.Frame()
 	if !tt.HasText("Verifying Antigravity sign-in…") {
 		t.Fatalf("expected verifying auth status text in Settings, texts=%v", tt.Texts())
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseSucceeded, FlowID: "flow-set-1"}
-	a.agent.providerStat.antigravity.Account = agentsvc.AccountStatus{SignedIn: true, AccountLabel: "Google AI Ultra"}
+	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseSucceeded, FlowID: "flow-set-1"}
+	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI Ultra"}
 	tt.Frame()
 	if !tt.HasText("Signed in · Google AI Ultra") {
 		t.Fatalf("expected signed-in tier label in Settings, texts=%v", tt.Texts())
@@ -826,7 +827,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	click(t, tt, "Import History")
 	tt.Frame()
 
-	a.historyImport.agent = agentsvc.EngineAntigravity
+	a.historyImport.agent = agentproto.EngineAntigravity
 	a.historyImport.projectID = proj.ID
 	tt.Frame()
 	if !tt.HasText("Import History") || !tt.HasText("Antigravity") {
@@ -862,7 +863,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "agy-settings-import-history-dark.png", tt)
 
 	// 3. Onboarding Step 3 -> Antigravity CLI ready row.
-	a.agent.providerStat.antigravity.Account = agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
+	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
 	a.startOnboarding(false)
 	a.subsystems.onboarding.step = onboardStepReady
 	ttMain := newTester(t, a)

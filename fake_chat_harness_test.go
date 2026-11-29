@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"kong/internal/client/agentchat"
 	"kong/internal/testpreview"
 
@@ -23,7 +22,7 @@ import (
 const fakeChatTestTimeout = 5 * time.Second
 
 type fakeUISession struct {
-	meta         agentsvc.Session
+	meta         agentproto.Session
 	sdkSess      *fakeagent.Session
 	activeTurnID string
 }
@@ -39,11 +38,11 @@ type fakeChatHarness struct {
 
 	mu          sync.Mutex
 	seq         atomic.Uint64
-	project     agentsvc.Project
+	project     agentproto.Project
 	sessions    map[string]*fakeUISession
 	pendingReqs map[string]chan fakeagent.InteractionDecision
 
-	evtCh     chan agentsvc.SessionEvent
+	evtCh     chan agentproto.SessionEvent
 	attachCh  chan string
 	turnRPCCh chan string
 }
@@ -68,11 +67,11 @@ func newFakeChatHarness(t *testing.T, caps fakeagent.Capabilities, models []fake
 		sdk:         sdk,
 		sessions:    make(map[string]*fakeUISession),
 		pendingReqs: make(map[string]chan fakeagent.InteractionDecision),
-		evtCh:       make(chan agentsvc.SessionEvent, 256),
+		evtCh:       make(chan agentproto.SessionEvent, 256),
 		attachCh:    make(chan string, 32),
 		turnRPCCh:   make(chan string, 32),
 	}
-	h.project = agentsvc.Project{
+	h.project = agentproto.Project{
 		ID:        "proj-fake-ui",
 		Name:      "Fake Workspace",
 		RootPath:  t.TempDir(),
@@ -97,7 +96,7 @@ func (h *fakeChatHarness) UpdateProvider(caps fakeagent.Capabilities, models []f
 	h.app.applyAgentIndex(h.indexSnapshot())
 }
 
-func (h *fakeChatHarness) CreateSession(title string, cfg fakeagent.SessionConfig) agentsvc.Session {
+func (h *fakeChatHarness) CreateSession(title string, cfg fakeagent.SessionConfig) agentproto.Session {
 	h.t.Helper()
 	if strings.TrimSpace(cfg.Cwd) == "" {
 		cfg.Cwd = h.project.RootPath
@@ -120,13 +119,13 @@ func (h *fakeChatHarness) CreateSession(title string, cfg fakeagent.SessionConfi
 
 	sdkSess := h.sdk.OpenSession(cfg)
 	nowUnix := time.Now().Unix()
-	meta := agentsvc.Session{
+	meta := agentproto.Session{
 		ID:            sessID,
 		ProjectID:     h.project.ID,
 		Title:         title,
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentproto.EngineFake, sdkSess.Model(), sdkSess.Effort(), ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineFake, sdkSess.Model(), sdkSess.Effort(), ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		Status:        "idle",
 		CreatedAt:     nowUnix,
 		UpdatedAt:     nowUnix,
@@ -179,7 +178,7 @@ func (h *fakeChatHarness) Pump(tt *testpreview.Tester) int {
 	}
 }
 
-func (h *fakeChatHarness) WaitForEvent(tt *testpreview.Tester, evType string) agentsvc.SessionEvent {
+func (h *fakeChatHarness) WaitForEvent(tt *testpreview.Tester, evType string) agentproto.SessionEvent {
 	h.t.Helper()
 	timer := time.NewTimer(fakeChatTestTimeout)
 	defer timer.Stop()
@@ -193,12 +192,12 @@ func (h *fakeChatHarness) WaitForEvent(tt *testpreview.Tester, evType string) ag
 			}
 		case <-timer.C:
 			h.t.Fatalf("timed out waiting for session event %q", evType)
-			return agentsvc.SessionEvent{}
+			return agentproto.SessionEvent{}
 		}
 	}
 }
 
-func (h *fakeChatHarness) WaitForTurnDone(tt *testpreview.Tester) agentsvc.SessionEvent {
+func (h *fakeChatHarness) WaitForTurnDone(tt *testpreview.Tester) agentproto.SessionEvent {
 	h.t.Helper()
 	ev := h.WaitForEvent(tt, "turn_completed")
 	h.Pump(tt)
@@ -206,7 +205,7 @@ func (h *fakeChatHarness) WaitForTurnDone(tt *testpreview.Tester) agentsvc.Sessi
 	return ev
 }
 
-func (h *fakeChatHarness) WaitForPendingRequest(tt *testpreview.Tester) agentsvc.SessionEvent {
+func (h *fakeChatHarness) WaitForPendingRequest(tt *testpreview.Tester) agentproto.SessionEvent {
 	h.t.Helper()
 	ev := h.WaitForEvent(tt, "request_opened")
 	h.Pump(tt)
@@ -215,29 +214,29 @@ func (h *fakeChatHarness) WaitForPendingRequest(tt *testpreview.Tester) agentsvc
 	return ev
 }
 
-func (h *fakeChatHarness) indexSnapshot() agentsvc.IndexSnapshot {
+func (h *fakeChatHarness) indexSnapshot() agentproto.IndexSnapshot {
 	h.mu.Lock()
-	sessions := make([]agentsvc.Session, 0, len(h.sessions))
+	sessions := make([]agentproto.Session, 0, len(h.sessions))
 	for _, s := range h.sessions {
 		sessions = append(sessions, s.meta)
 	}
 	h.mu.Unlock()
-	return agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{h.project},
+	return agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{h.project},
 		Sessions: sessions,
 	}
 }
 
-func (h *fakeChatHarness) providerStatusSnapshot() agentsvc.ProviderStatusSnapshot {
+func (h *fakeChatHarness) providerStatusSnapshot() agentproto.ProviderStatusSnapshot {
 	caps := fakeSDKToProtoCaps(h.sdk.Capabilities())
 	sdkModels := h.sdk.Models()
-	models := make([]agentsvc.ModelOption, 0, len(sdkModels))
+	models := make([]agentproto.ModelOption, 0, len(sdkModels))
 	for _, m := range sdkModels {
 		modelID := strings.TrimSpace(m.Model)
 		if modelID == "" {
 			modelID = strings.TrimSpace(m.ID)
 		}
-		models = append(models, agentsvc.ModelOption{
+		models = append(models, agentproto.ModelOption{
 			ID:                     m.ID,
 			Model:                  modelID,
 			DisplayName:            m.DisplayName,
@@ -252,7 +251,7 @@ func (h *fakeChatHarness) providerStatusSnapshot() agentsvc.ProviderStatusSnapsh
 			SupportsUltracode:      m.SupportsUltracode,
 		})
 	}
-	return agentsvc.ProviderStatusSnapshot{
+	return agentproto.ProviderStatusSnapshot{
 		Driver:          agentproto.EngineFake,
 		Running:         true,
 		Installed:       true,
@@ -296,7 +295,7 @@ func (h *fakeChatHarness) registerGatewayHandlers() {
 			_ = json.Unmarshal(raw, &in)
 		}
 		if strings.TrimSpace(in.Driver) != "" && agentproto.NormalizeEngine(in.Driver) != agentproto.EngineFake {
-			return agentsvc.ProviderStatusSnapshot{Driver: in.Driver}, nil
+			return agentproto.ProviderStatusSnapshot{Driver: in.Driver}, nil
 		}
 		return h.providerStatusSnapshot(), nil
 	}
@@ -331,7 +330,7 @@ func (h *fakeChatHarness) handleAttachRPC(_ context.Context, _ string, raw json.
 	h.mu.Lock()
 	uiSess := h.sessions[in.SessionID]
 	var (
-		meta         agentsvc.Session
+		meta         agentproto.Session
 		activeTurnID string
 	)
 	if uiSess != nil {
@@ -343,7 +342,7 @@ func (h *fakeChatHarness) handleAttachRPC(_ context.Context, _ string, raw json.
 	case h.attachCh <- in.SessionID:
 	default:
 	}
-	return agentsvc.HydrateResult{
+	return agentproto.HydrateResult{
 		Session:      meta,
 		ActiveTurnID: activeTurnID,
 		LastSeq:      h.seq.Load(),
@@ -365,7 +364,7 @@ func (h *fakeChatHarness) handleSetSelectionRPC(_ context.Context, _ string, raw
 	h.mu.Lock()
 	uiSess := h.sessions[in.SessionID]
 	if uiSess != nil {
-		sel := agentsvc.NewUserSelectionProfile(
+		sel := agentproto.NewUserSelectionProfile(
 			firstNonEmptyString(in.Engine, agentproto.EngineFake),
 			firstNonEmptyString(in.Model, uiSess.meta.UserSelection.Model),
 			firstNonEmptyString(in.ReasoningEffort, uiSess.meta.UserSelection.Effort),
@@ -379,7 +378,7 @@ func (h *fakeChatHarness) handleSetSelectionRPC(_ context.Context, _ string, raw
 		uiSess.meta.UserSelection = sel
 		uiSess.meta.UpdatedAt = time.Now().Unix()
 	}
-	var meta agentsvc.Session
+	var meta agentproto.Session
 	var sdkSess *fakeagent.Session
 	if uiSess != nil {
 		meta = uiSess.meta
@@ -446,7 +445,7 @@ func (h *fakeChatHarness) handleTurnStartRPC(ctx context.Context, _ string, raw 
 	meta := uiSess.meta
 	h.mu.Unlock()
 
-	h.enqueueEvent(agentsvc.SessionEvent{
+	h.enqueueEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: in.SessionID,
 		ThreadID:  uiSess.sdkSess.ThreadID(),
@@ -454,7 +453,7 @@ func (h *fakeChatHarness) handleTurnStartRPC(ctx context.Context, _ string, raw 
 		ItemID:    "user-" + turnID,
 		Text:      in.Prompt,
 		Status:    "completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "user-" + turnID,
 			Kind:   "user",
 			Text:   in.Prompt,
@@ -469,7 +468,7 @@ func (h *fakeChatHarness) handleTurnStartRPC(ctx context.Context, _ string, raw 
 }
 
 func (h *fakeChatHarness) handleTurnSteerRPC(ctx context.Context, _ string, raw json.RawMessage) (any, error) {
-	var in agentsvc.StartTurnOptions
+	var in agentproto.StartTurnOptions
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
@@ -516,14 +515,14 @@ func (h *fakeChatHarness) handleTurnInterruptRPC(_ context.Context, _ string, ra
 
 func (h *fakeChatHarness) handleRespondRPC(_ context.Context, _ string, raw json.RawMessage) (any, error) {
 	var in struct {
-		SessionID      string                    `json:"session_id"`
-		SessionIDCamel string                    `json:"sessionId"`
-		RequestID      string                    `json:"request_id"`
-		RequestIDCamel string                    `json:"requestId"`
-		Decision       *agentsvc.RequestDecision `json:"decision"`
-		Action         string                    `json:"action"`
-		GrantScope     string                    `json:"grantScope"`
-		Answers        map[string][]string       `json:"answers"`
+		SessionID      string                      `json:"session_id"`
+		SessionIDCamel string                      `json:"sessionId"`
+		RequestID      string                      `json:"request_id"`
+		RequestIDCamel string                      `json:"requestId"`
+		Decision       *agentproto.RequestDecision `json:"decision"`
+		Action         string                      `json:"action"`
+		GrantScope     string                      `json:"grantScope"`
+		Answers        map[string][]string         `json:"answers"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
@@ -548,7 +547,7 @@ func (h *fakeChatHarness) handleRespondRPC(_ context.Context, _ string, raw json
 	if ch == nil {
 		return nil, fmt.Errorf("pending request %q not found", reqID)
 	}
-	h.enqueueEvent(agentsvc.SessionEvent{
+	h.enqueueEvent(agentproto.SessionEvent{
 		Type:      "request_resolved",
 		SessionID: sessID,
 		RequestID: reqID,
@@ -577,19 +576,19 @@ func (h *fakeChatHarness) handleCompactRPC(_ context.Context, _ string, raw json
 	return map[string]any{"ok": true}, nil
 }
 
-func (h *fakeChatHarness) enqueueEvent(ev agentsvc.SessionEvent) {
+func (h *fakeChatHarness) enqueueEvent(ev agentproto.SessionEvent) {
 	ev.Seq = h.seq.Add(1)
 	h.evtCh <- ev
 }
 
 func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, threadID string, req fakeagent.InteractionRequest) (fakeagent.InteractionDecision, error) {
-	pending := agentsvc.PendingRequest{
+	pending := agentproto.PendingRequest{
 		ID:        req.ID,
 		SessionID: sessID,
 		ThreadID:  threadID,
 		TurnID:    req.TurnID,
 		ItemID:    req.ItemID,
-		Kind:      agentsvc.PendingRequestKind(req.Kind),
+		Kind:      agentproto.PendingRequestKind(req.Kind),
 		CreatedAt: time.Now().Unix(),
 		ToolName:  req.ToolName,
 		Command:   req.Command,
@@ -597,7 +596,7 @@ func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, thre
 		Reason:    req.Reason,
 	}
 	for _, ch := range req.Changes {
-		pending.Changes = append(pending.Changes, agentsvc.FileChangeMeta{
+		pending.Changes = append(pending.Changes, agentproto.FileChangeMeta{
 			Path:      ch.Path,
 			Kind:      ch.Kind,
 			MovePath:  ch.MovePath,
@@ -607,14 +606,14 @@ func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, thre
 		})
 	}
 	for _, q := range req.Questions {
-		pq := agentsvc.PendingQuestion{
+		pq := agentproto.PendingQuestion{
 			ID:            q.ID,
 			Header:        q.Header,
 			Question:      q.Question,
 			IsMultiSelect: q.IsMultiSelect,
 		}
 		for _, opt := range q.Options {
-			pq.Options = append(pq.Options, agentsvc.PendingQuestionOption{
+			pq.Options = append(pq.Options, agentproto.PendingQuestionOption{
 				Label:       opt.Label,
 				Description: opt.Description,
 				Preview:     opt.Preview,
@@ -627,7 +626,7 @@ func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, thre
 	h.pendingReqs[req.ID] = ch
 	h.mu.Unlock()
 
-	h.enqueueEvent(agentsvc.SessionEvent{
+	h.enqueueEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sessID,
 		ThreadID:  threadID,
@@ -649,31 +648,31 @@ func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, thre
 }
 
 func (h *fakeChatHarness) handleSDKEvent(sessID, threadID string, raw fakeagent.Event) {
-	emit := func(ev agentsvc.SessionEvent) {
+	emit := func(ev agentproto.SessionEvent) {
 		ev.SessionID = sessID
 		ev.ThreadID = threadID
 		h.enqueueEvent(ev)
 	}
-	emitItemStatus := func(turnID, itemID, status string, item *agentsvc.TurnItem) {
+	emitItemStatus := func(turnID, itemID, status string, item *agentproto.TurnItem) {
 		evType := "item_started"
 		if status != "" && status != "running" {
 			evType = "item_completed"
 		}
-		emit(agentsvc.SessionEvent{Type: evType, TurnID: turnID, ItemID: itemID, Status: status, Item: item})
+		emit(agentproto.SessionEvent{Type: evType, TurnID: turnID, ItemID: itemID, Status: status, Item: item})
 	}
 
 	switch ev := raw.(type) {
 	case fakeagent.TurnStartedEvent:
-		emit(agentsvc.SessionEvent{Type: "turn_started", TurnID: ev.TurnID})
+		emit(agentproto.SessionEvent{Type: "turn_started", TurnID: ev.TurnID})
 	case fakeagent.ThoughtDeltaEvent:
 		if ev.Summary != "" {
-			emit(agentsvc.SessionEvent{Type: "reasoning_summary_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Summary})
+			emit(agentproto.SessionEvent{Type: "reasoning_summary_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Summary})
 		}
 		if ev.Delta != "" {
-			emit(agentsvc.SessionEvent{Type: "reasoning_text_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta})
+			emit(agentproto.SessionEvent{Type: "reasoning_text_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta})
 		}
 	case fakeagent.ThoughtCompletedEvent:
-		emit(agentsvc.SessionEvent{
+		emit(agentproto.SessionEvent{
 			Type:           "item_completed",
 			TurnID:         ev.TurnID,
 			ItemID:         ev.ItemID,
@@ -681,7 +680,7 @@ func (h *fakeChatHarness) handleSDKEvent(sessID, threadID string, raw fakeagent.
 			ThoughtSummary: ev.Summary,
 			ThoughtText:    ev.Text,
 			Status:         "completed",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:             ev.ItemID,
 				Kind:           "thought",
 				Status:         "completed",
@@ -695,49 +694,49 @@ func (h *fakeChatHarness) handleSDKEvent(sessID, threadID string, raw fakeagent.
 		if ev.Phase == "commentary" {
 			status = "commentary"
 		}
-		emit(agentsvc.SessionEvent{Type: "agent_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Status: status, Delta: ev.Delta})
+		emit(agentproto.SessionEvent{Type: "agent_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Status: status, Delta: ev.Delta})
 	case fakeagent.TextCompletedEvent:
 		kind := "assistant"
 		if ev.Phase == "commentary" {
 			kind = "commentary"
 		}
-		emit(agentsvc.SessionEvent{
+		emit(agentproto.SessionEvent{
 			Type:   "item_completed",
 			TurnID: ev.TurnID,
 			ItemID: ev.ItemID,
 			Phase:  ev.Phase,
 			Text:   ev.Text,
 			Status: "completed",
-			Item:   &agentsvc.TurnItem{ID: ev.ItemID, Kind: kind, Phase: ev.Phase, Text: ev.Text, Status: "completed"},
+			Item:   &agentproto.TurnItem{ID: ev.ItemID, Kind: kind, Phase: ev.Phase, Text: ev.Text, Status: "completed"},
 		})
 	case fakeagent.CommandEvent:
-		actions := make([]agentsvc.CommandActionMeta, 0, len(ev.Actions))
+		actions := make([]agentproto.CommandActionMeta, 0, len(ev.Actions))
 		for _, act := range ev.Actions {
-			actions = append(actions, agentsvc.CommandActionMeta{
+			actions = append(actions, agentproto.CommandActionMeta{
 				Kind: act.Kind, Path: act.Path, Name: act.Name, Query: act.Query, Command: act.Command,
 			})
 		}
-		emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "command", Command: ev.Command, Cwd: ev.Cwd, Output: ev.Output,
 			Status: ev.Status, ExitCode: ev.ExitCode, DurationMs: ev.DurationMs, Actions: actions,
 		})
 	case fakeagent.FileChangeEvent:
-		changes := make([]agentsvc.FileChangeMeta, 0, len(ev.Changes))
+		changes := make([]agentproto.FileChangeMeta, 0, len(ev.Changes))
 		for _, ch := range ev.Changes {
-			changes = append(changes, agentsvc.FileChangeMeta{
+			changes = append(changes, agentproto.FileChangeMeta{
 				Path: ch.Path, Kind: ch.Kind, MovePath: ch.MovePath, Additions: ch.Additions, Deletions: ch.Deletions, Diff: ch.Diff,
 			})
 		}
-		emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentsvc.TurnItem{
+		emitItemStatus(ev.TurnID, ev.ItemID, ev.Status, &agentproto.TurnItem{
 			ID: ev.ItemID, Kind: "file_change", Status: ev.Status, Changes: changes,
 		})
 	case fakeagent.CompactionEvent:
-		emit(agentsvc.SessionEvent{
+		emit(agentproto.SessionEvent{
 			Type:   "item_completed",
 			TurnID: ev.TurnID,
 			ItemID: ev.ItemID,
 			Status: "completed",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:                  ev.ItemID,
 				Kind:                "compaction",
 				Status:              "completed",
@@ -752,6 +751,6 @@ func (h *fakeChatHarness) handleSDKEvent(sessID, threadID string, raw fakeagent.
 			uiSess.meta.Status = "idle"
 		}
 		h.mu.Unlock()
-		emit(agentsvc.SessionEvent{Type: "turn_completed", TurnID: ev.TurnID, Status: ev.Status, Error: ev.ErrorMessage})
+		emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: ev.TurnID, Status: ev.Status, Error: ev.ErrorMessage})
 	}
 }

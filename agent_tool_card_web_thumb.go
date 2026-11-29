@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"hash/fnv"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/workbench"
 	"kong/locales"
 	"os"
@@ -563,7 +563,7 @@ func (a *app) invalidateImageThumbFreshnessForServer(serverID string) {
 	}
 }
 
-func (a *app) invalidateImageThumbFreshnessForPaths(serverID string, changes []agentsvc.FileChangeMeta) {
+func (a *app) invalidateImageThumbFreshnessForPaths(serverID string, changes []agentproto.FileChangeMeta) {
 	if a == nil || len(a.agent.statCaches.imageThumbCache) == 0 || len(changes) == 0 {
 		return
 	}

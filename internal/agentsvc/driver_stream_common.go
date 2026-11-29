@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -74,7 +75,7 @@ type TextStreamState struct {
 // BeginOrAppend transitions or extends the current streamed text/thought item.
 // When switching item kinds, it returns the closed prior event (and whether it
 // contained non-empty assistant text) along with the newly started TurnItem.
-func (st *TextStreamState) BeginOrAppend(seq *int64, sessionID, nativeID, turnID, itemKind, delta string) (preClose *SessionEvent, preCloseHadText bool, started *TurnItem, itemID string) {
+func (st *TextStreamState) BeginOrAppend(seq *int64, sessionID, nativeID, turnID, itemKind, delta string) (preClose *agentproto.SessionEvent, preCloseHadText bool, started *agentproto.TurnItem, itemID string) {
 	if st.Kind != itemKind {
 		if ev, hasText, ok := st.Close(sessionID, nativeID, turnID, "completed"); ok {
 			preClose = &ev
@@ -87,7 +88,7 @@ func (st *TextStreamState) BeginOrAppend(seq *int64, sessionID, nativeID, turnID
 		st.ID = id
 		st.Text = delta
 		st.StartedAtMs = nowMs
-		started = &TurnItem{
+		started = &agentproto.TurnItem{
 			ID:          id,
 			Kind:        itemKind,
 			Status:      "running",
@@ -100,9 +101,9 @@ func (st *TextStreamState) BeginOrAppend(seq *int64, sessionID, nativeID, turnID
 }
 
 // Close finalizes any active streamed item and resets the state.
-func (st *TextStreamState) Close(sessionID, nativeID, turnID, finalStatus string) (ev SessionEvent, hasNonEmptyAssistantText bool, ok bool) {
+func (st *TextStreamState) Close(sessionID, nativeID, turnID, finalStatus string) (ev agentproto.SessionEvent, hasNonEmptyAssistantText bool, ok bool) {
 	if st.Kind == "" || st.ID == "" {
-		return SessionEvent{}, false, false
+		return agentproto.SessionEvent{}, false, false
 	}
 	if finalStatus == "" {
 		finalStatus = "completed"
@@ -112,7 +113,7 @@ func (st *TextStreamState) Close(sessionID, nativeID, turnID, finalStatus string
 	if st.StartedAtMs > 0 && nowMs > st.StartedAtMs {
 		durMs = nowMs - st.StartedAtMs
 	}
-	item := &TurnItem{
+	item := &agentproto.TurnItem{
 		ID:            st.ID,
 		Kind:          st.Kind,
 		Status:        finalStatus,
@@ -128,7 +129,7 @@ func (st *TextStreamState) Close(sessionID, nativeID, turnID, finalStatus string
 			hasNonEmptyAssistantText = true
 		}
 	}
-	ev = SessionEvent{
+	ev = agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  sessionID,
 		ThreadID:   nativeID,
@@ -156,12 +157,12 @@ type TextChunkEventInput struct {
 	DeltaType string
 	Delta     string
 	CurID     string
-	PreClose  *SessionEvent
-	Started   *TurnItem
+	PreClose  *agentproto.SessionEvent
+	Started   *agentproto.TurnItem
 }
 
 // EmitTextChunkEvents emits superseded item completion, new item_started, and delta events.
-func EmitTextChunkEvents(emit func(SessionEvent), in TextChunkEventInput) {
+func EmitTextChunkEvents(emit func(agentproto.SessionEvent), in TextChunkEventInput) {
 	if emit == nil {
 		return
 	}
@@ -169,7 +170,7 @@ func EmitTextChunkEvents(emit func(SessionEvent), in TextChunkEventInput) {
 		emit(*in.PreClose)
 	}
 	if in.Started != nil {
-		emit(SessionEvent{
+		emit(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: in.SessionID,
 			ThreadID:  in.NativeID,
@@ -179,7 +180,7 @@ func EmitTextChunkEvents(emit func(SessionEvent), in TextChunkEventInput) {
 			Item:      in.Started,
 		})
 	}
-	emit(SessionEvent{
+	emit(agentproto.SessionEvent{
 		Type:      in.DeltaType,
 		SessionID: in.SessionID,
 		ThreadID:  in.NativeID,

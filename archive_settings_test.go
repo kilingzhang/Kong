@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"kong/internal/testpreview"
 )
 
-func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentsvc.Project, agentsvc.Project, agentsvc.Session, agentsvc.Session) {
+func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentproto.Project, agentproto.Project, agentproto.Session, agentproto.Session) {
 	t.Helper()
 	h := newAgentTestHarness(t, nil)
 	projA, _, err := h.svc.AddProject("Alpha", h.repoDir)
@@ -58,12 +59,12 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	a, _, projA, _, sessionA, sessionB := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	archivedAt := time.Now().Add(-30 * time.Minute).UnixMilli()
-	a.agent.index.ArchivedSessions = append(a.agent.index.ArchivedSessions, agentsvc.Session{
+	a.agent.index.ArchivedSessions = append(a.agent.index.ArchivedSessions, agentproto.Session{
 		ID:        "archived-side-chat",
 		ProjectID: projA.ID,
 		Title:     "Hidden side chat",
-		Lineage: agentsvc.SessionLineage{
-			Kind:            agentsvc.LineageKindSideChatFleeting,
+		Lineage: agentproto.SessionLineage{
+			Kind:            agentproto.LineageKindSideChatFleeting,
 			ParentSessionID: sessionA.ID,
 		},
 		ArchivedAt: &archivedAt,
@@ -184,7 +185,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 
 	// Start with 30d so we can settle a thread 5 days ago without archiving it yet.
-	svc.ConfigureArchivePolicy(t.Context(), agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled30d})
+	svc.ConfigureArchivePolicy(t.Context(), agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled30d})
 	proj, _, err := svc.AddProject("Alpha", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +211,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	a.setTestAgentService(svc)
 	a.agent.providerStat.daemonLoaded = true
 
-	if a.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled30d {
+	if a.prefs.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled30d {
 		t.Fatalf("expected client to pull service policy 30d, got %q", a.prefs.Archive.AutoArchiveSettledAfter)
 	}
 
@@ -228,10 +229,10 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	click(t, settings, tx.ArchiveAutoSettled3d())
 	settings.Frame()
 
-	if a.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
+	if a.prefs.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled3d {
 		t.Fatalf("pref after selecting 3d = %q, want 3d", a.prefs.Archive.AutoArchiveSettledAfter)
 	}
-	if svc.ArchivePolicy().SettledAfter != agentsvc.AutoArchiveSettled3d {
+	if svc.ArchivePolicy().SettledAfter != agentproto.AutoArchiveSettled3d {
 		t.Fatalf("service policy after selecting 3d = %q, want 3d", svc.ArchivePolicy().SettledAfter)
 	}
 	if _, ok := a.agentFindSession(sess.ID); ok {
@@ -244,7 +245,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	}
 
 	// Verify MeshProfile carries the updated archive setting (zero client preferences.json disk files).
-	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
+	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled3d {
 		t.Fatalf("persisted MeshProfile archive policy = %q, want 3d", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
 	}
 	if _, err := os.Stat(prefPath); !os.IsNotExist(err) {
@@ -256,7 +257,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	clickAccessLabel(t, settings, ui.RolePopUpButton, tx.ArchiveAutoSettledLabel())
 	click(t, settings, tx.ArchiveAutoSettledOff())
 	settings.Frame()
-	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettledOff {
+	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettledOff {
 		t.Fatalf("persisted MeshProfile off policy = %q, want off", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
 	}
 

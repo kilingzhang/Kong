@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T) {
@@ -241,7 +241,7 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 			Completed: true,
 			Status:    "completed",
 			Command:   "rg -n disclosureAnchor .",
-			Actions: []agentsvc.CommandActionMeta{{
+			Actions: []agentproto.CommandActionMeta{{
 				Kind:  "search",
 				Query: "disclosureAnchor",
 				Path:  h.repoDir,
@@ -364,7 +364,7 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run task"},
 	}
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 		{ID: "q1", Prompt: "Queued follow-up 1 verifying smooth collapse with zero final-frame flash."},
 		{ID: "q2", Prompt: "Queued follow-up 2 verifying smooth collapse with zero final-frame flash."},
 	}
@@ -489,7 +489,7 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 		{ID: "u1", TurnID: "t-tail", Kind: "user", Completed: true, Status: "completed", SentAtMs: nowMs - 5000, Text: "Inspect files"},
 		{
 			ID: "cmd1", TurnID: "t-tail", Kind: "command", Completed: true, Status: "completed", DurationMs: 500,
-			Command: "sed -n '1,10p' main.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: filepath.Join(h.repoDir, "main.go"), Name: "main.go"}},
+			Command: "sed -n '1,10p' main.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: filepath.Join(h.repoDir, "main.go"), Name: "main.go"}},
 		},
 		{ID: "cmd2", TurnID: "t-tail", Kind: "command", Completed: true, Status: "failed", DurationMs: 200, Command: "false", ExitCode: &exitOne},
 		{ID: "th-tail", TurnID: "t-tail", Kind: "thought", Completed: false, Status: "running", StartedAtMs: nowMs, ThoughtSummary: "Quick tail check"},
@@ -548,19 +548,19 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 		t.Fatal(err)
 	}
 	nowMs := time.Now().UnixMilli()
-	sub1, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	sub1, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID, ParentThreadID: "th-p", ParentTurnID: "turn-1",
 		ThreadID: "th-s27", SubagentID: "codex:th-s27", AgentPath: "/root/schema27",
-		Origin: agentsvc.SubagentOriginProviderNative, Status: agentsvc.SubagentStatusFailed,
+		Origin: agentproto.SubagentOriginProviderNative, Status: agentproto.SubagentStatusFailed,
 		Model: "gpt-5.4", Result: "Schema27 failure preview.", StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub2, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	sub2, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID, ParentThreadID: "th-p", ParentTurnID: "turn-1",
 		ThreadID: "th-s27b", SubagentID: "codex:th-s27b", AgentPath: "/root/schema27b",
-		Origin: agentsvc.SubagentOriginProviderNative, Status: agentsvc.SubagentStatusRunning,
+		Origin: agentproto.SubagentOriginProviderNative, Status: agentproto.SubagentStatusRunning,
 		Model: "gpt-5.4-mini", StartedAtMs: nowMs - 4000,
 	})
 	if err != nil {
@@ -576,18 +576,18 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run two schema workers"},
 		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "echo prep", StartedAtMs: nowMs - 9500, CompletedAtMs: nowMs - 9100},
 		{
-			ID: "sub:1", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusFailed, StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "sub:1", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusFailed, StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: sub1.ID, SubagentID: "codex:th-s27", ThreadID: "th-s27",
-				Title: "Schema27", Status: agentsvc.SubagentStatusFailed, Message: "Schema27 failure preview.", StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
+				Title: "Schema27", Status: agentproto.SubagentStatusFailed, Message: "Schema27 failure preview.", StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
 			}},
 		},
 		{ID: "cmd2", TurnID: "turn-1", Kind: "command", Completed: false, Status: "running", Command: "echo wait", StartedAtMs: nowMs - 4500},
 		{
-			ID: "sub:2", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning, StartedAtMs: nowMs - 4000,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "sub:2", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning, StartedAtMs: nowMs - 4000,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: sub2.ID, SubagentID: "codex:th-s27b", ThreadID: "th-s27b",
-				Title: "Schema27b", Status: agentsvc.SubagentStatusRunning, Progress: "Schema27b active preview.", StartedAtMs: nowMs - 4000,
+				Title: "Schema27b", Status: agentproto.SubagentStatusRunning, Progress: "Schema27b active preview.", StartedAtMs: nowMs - 4000,
 			}},
 		},
 	}

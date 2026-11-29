@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"sort"
@@ -23,8 +23,8 @@ func markAnsweredInputItemSeen(seen map[string]bool, it *agentRenderItem) {
 	}
 }
 
-func maskAgentAnsweredUserInput(questions []agentsvc.PendingQuestion, answers map[string][]string) ([]agentsvc.PendingQuestion, map[string][]string) {
-	qsCopy := make([]agentsvc.PendingQuestion, len(questions))
+func maskAgentAnsweredUserInput(questions []agentproto.PendingQuestion, answers map[string][]string) ([]agentproto.PendingQuestion, map[string][]string) {
+	qsCopy := make([]agentproto.PendingQuestion, len(questions))
 	secretByID := make(map[string]bool, len(questions))
 	for i, q := range questions {
 		qc := q
@@ -63,7 +63,7 @@ func maskAgentAnsweredUserInput(questions []agentsvc.PendingQuestion, answers ma
 	return qsCopy, masked
 }
 
-func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequest, answers map[string][]string, now time.Time) {
+func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRequest, answers map[string][]string, now time.Time) {
 	if sv == nil {
 		return
 	}
@@ -91,7 +91,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 		delete(sv.disclosures.answeredUserInputs, oldestID)
 	}
 	if turnID != "" && len(qsCopy) > 0 {
-		if itemID := agentsvc.AnsweredInputTurnItemID(req.ID); itemID != "" {
+		if itemID := agentproto.AnsweredInputTurnItemID(req.ID); itemID != "" {
 			atMs := now.UnixMilli()
 			if now.IsZero() || atMs <= 0 {
 				atMs = time.Now().UnixMilli()
@@ -100,7 +100,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 			if req.CreatedAt > 0 {
 				startedAtMs = req.CreatedAt
 			}
-			recCopy := agentsvc.AnsweredInputRecord{
+			recCopy := agentproto.AnsweredInputRecord{
 				ID:        req.ID,
 				TurnID:    turnID,
 				ItemID:    req.ItemID,
@@ -109,7 +109,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 				Answers:   masked,
 			}
 			if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
-				existing.Kind = agentsvc.TurnItemKindAnsweredInput
+				existing.Kind = agentproto.TurnItemKindAnsweredInput
 				existing.Status = "completed"
 				existing.Completed = true
 				existing.CompletedAtMs = atMs
@@ -118,7 +118,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 				ri := &agentRenderItem{
 					ID:            itemID,
 					TurnID:        turnID,
-					Kind:          agentsvc.TurnItemKindAnsweredInput,
+					Kind:          agentproto.TurnItemKindAnsweredInput,
 					Status:        "completed",
 					StartedAtMs:   startedAtMs,
 					CompletedAtMs: atMs,
@@ -151,7 +151,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		return
 	}
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
-	var activeReq agentsvc.PendingRequest
+	var activeReq agentproto.PendingRequest
 	hasUserInput := false
 	queueLen := 0
 	if sv != nil && len(sv.pendingRequests) > 0 {
@@ -171,7 +171,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 	if !hasUserInput {
 		if disableMotion || st.uiSnap.ID == "" {
 			st.anim.uiSeenClosed = true
-			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiSnap = agentproto.PendingRequest{}
 			st.uiSnapQueueLen = 0
 			st.anim.uiAnimatingOut = false
 			st.anim.uiOpenPrimed = false
@@ -186,7 +186,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		deck.Children(func() {
 			inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 			inner.Children(func() {
-				if st.uiSnap.Kind == agentsvc.PendingRequestMcpElicitation {
+				if st.uiSnap.Kind == agentproto.PendingRequestMcpElicitation {
 					a.renderAgentMcpElicitationCard(c, agentMcpCardArgs{
 						t: t, p: p, tones: tones, tx: tx,
 						blk: blk, pv: pv, st: st,
@@ -208,7 +208,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		if prog <= 0.005 {
 			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
 			st.anim.uiSeenClosed = true
-			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiSnap = agentproto.PendingRequest{}
 			st.uiSnapQueueLen = 0
 			st.anim.uiAnimatingOut = false
 			st.anim.uiOpenPrimed = false
@@ -256,7 +256,7 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 	deck.Children(func() {
 		inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 		inner.Children(func() {
-			if activeReq.Kind == agentsvc.PendingRequestMcpElicitation {
+			if activeReq.Kind == agentproto.PendingRequestMcpElicitation {
 				a.renderAgentMcpElicitationCard(c, agentMcpCardArgs{
 					t: t, p: p, tones: tones, tx: tx,
 					blk: blk, pv: pv, st: st,
@@ -292,8 +292,8 @@ type agentUserInputQuestionCtx struct {
 	blk           *UIBlock
 	pv            *agentPaneView
 	st            *agentDeckUIState
-	req           agentsvc.PendingRequest
-	q             agentsvc.PendingQuestion
+	req           agentproto.PendingRequest
+	q             agentproto.PendingQuestion
 	selected      []string
 	qIdx          int
 	qProg         float32
@@ -749,7 +749,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 		}
 		st.cancelAgentQuestionAdvance()
 		if skip {
-			a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+			a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 				Action:             "cancel",
 				HandlerAttribution: "user",
 			})
@@ -774,7 +774,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 		answers := buildAgentUserInputAnswers(req, pv)
 		agentRecordAnsweredUserInput(sv, req, answers, c.Now())
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			Answers:            answers,
 			HandlerAttribution: "user",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -25,11 +26,11 @@ type sidebarTestEnv struct {
 	tt    *testpreview.Tester
 	svc   *agentsvc.Service
 	dir   string
-	proj1 agentsvc.Project
-	proj2 agentsvc.Project
-	s1    agentsvc.Session
-	s2    agentsvc.Session
-	s3    agentsvc.Session
+	proj1 agentproto.Project
+	proj2 agentproto.Project
+	s1    agentproto.Session
+	s2    agentproto.Session
+	s3    agentproto.Session
 }
 
 func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
@@ -440,7 +441,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 	if math.Abs(float64(multiBtn.W-28)) > 0.5 || math.Abs(float64(multiBtn.H-28)) > 0.5 {
 		t.Fatalf("expected multi-project filter button 28x28, got %+v", multiBtn)
 	}
-	for _, proj := range []agentsvc.Project{env.proj1, env.proj2} {
+	for _, proj := range []agentproto.Project{env.proj1, env.proj2} {
 		pm, ok := tt.Find(projectMonogram(proj.Name))
 		if !ok {
 			t.Fatalf("missing stacked monogram %q in multi-filter button", projectMonogram(proj.Name))
@@ -743,7 +744,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	a.applyAgentIndex(snap)
 	tt.Frame()
 	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
-	for _, list := range [][]agentsvc.Session{working, pinned, recents, settled} {
+	for _, list := range [][]agentproto.Session{working, pinned, recents, settled} {
 		for _, s := range list {
 			if s.ID == orphan.ID {
 				t.Fatalf("expected legacy untouched empty session %s hidden from sidebar shelves", orphan.ID)
@@ -1027,14 +1028,14 @@ func TestSidebarShelvesScrollTogetherInCompactWindow(t *testing.T) {
 	for i := range 8 {
 		pin := fmt.Sprintf("pin-%02d", i)
 		snap.Sessions = append(snap.Sessions,
-			agentsvc.Session{ID: pin, ProjectID: env.proj1.ID, Title: pin, PinnedAt: &now, PinOrderKey: pin, Status: "running"},
-			agentsvc.Session{ID: fmt.Sprintf("recent-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Recent %02d", i), UpdatedAt: now + int64(8-i)},
-			agentsvc.Session{ID: fmt.Sprintf("work-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Working %02d", i), Status: "running"},
+			agentproto.Session{ID: pin, ProjectID: env.proj1.ID, Title: pin, PinnedAt: &now, PinOrderKey: pin, Status: "running"},
+			agentproto.Session{ID: fmt.Sprintf("recent-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Recent %02d", i), UpdatedAt: now + int64(8-i)},
+			agentproto.Session{ID: fmt.Sprintf("work-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Working %02d", i), Status: "running"},
 		)
 	}
 	snap.Sessions = append(snap.Sessions,
-		agentsvc.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
-		agentsvc.Session{ID: "settled", ProjectID: env.proj1.ID, Title: "Settled result", SettledAt: &now},
+		agentproto.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
+		agentproto.Session{ID: "settled", ProjectID: env.proj1.ID, Title: "Settled result", SettledAt: &now},
 	)
 	a.applyAgentIndex(snap)
 	working, pinned, _, _, _ := a.agentSidebarShelfBuckets()
@@ -1445,8 +1446,8 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 	snap := env.svc.Index()
 	pinnedAt := tt.Now().UnixMilli()
 	snap.Sessions = append(snap.Sessions,
-		agentsvc.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
-		agentsvc.Session{ID: "pinned-running", ProjectID: env.proj1.ID, Title: "Pinned session", Status: "idle", PinnedAt: &pinnedAt},
+		agentproto.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
+		agentproto.Session{ID: "pinned-running", ProjectID: env.proj1.ID, Title: "Pinned session", Status: "idle", PinnedAt: &pinnedAt},
 	)
 	for i := range snap.Sessions {
 		sess := &snap.Sessions[i]
@@ -1542,7 +1543,7 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 		sess := &a.agent.index.Sessions[i]
 		switch sess.ID {
 		case env.s1.ID:
-			sess.Schedulers.Goal = &agentsvc.GoalState{Status: "active"}
+			sess.Schedulers.Goal = &agentproto.GoalState{Status: "active"}
 			sess.TurnStartedAt = &goalStartMs
 		case env.s2.ID:
 			sess.PendingCount = 1
@@ -2129,7 +2130,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runTurnAndComplete := func(projID, title, turnStatus string) agentsvc.Session {
+	runTurnAndComplete := func(projID, title, turnStatus string) agentproto.Session {
 		t.Helper()
 		sess, _, err := h.svc.CreateSession(projID, title, "gpt-5.4", "medium")
 		if err != nil {

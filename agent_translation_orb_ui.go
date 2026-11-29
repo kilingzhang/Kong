@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 )
 
@@ -46,7 +46,7 @@ type translationExpressionsCardArgs struct {
 	tx      locales.Messages
 	pv      *agentPaneView
 	itemKey string
-	phrases []agentsvc.TranslationPhrase
+	phrases []agentproto.TranslationPhrase
 }
 
 type selectionTranslationPopupArgs struct {

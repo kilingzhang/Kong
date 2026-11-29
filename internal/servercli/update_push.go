@@ -21,7 +21,6 @@ import (
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 )
 
 const meshUpdatePartBytes = 24 << 20 // 24 MiB per uploaded part (< 32 MiB fs.upload_attachment limit)
@@ -604,8 +603,8 @@ func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeo
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	var created termsvc.SessionInfo
-	if _, err := client.Call(ctx, "terminal.create", termsvc.CreateParams{
+	var created kongproto.SessionInfo
+	if _, err := client.Call(ctx, "terminal.create", kongproto.CreateParams{
 		Command: []string{"/bin/sh", "-c", shellScript},
 		Cols:    120,
 		Rows:    30,
@@ -622,7 +621,7 @@ func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeo
 	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var info termsvc.SessionInfo
+		var info kongproto.SessionInfo
 		if _, err := client.Call(ctx, "terminal.get", map[string]any{"terminal_id": termID}, &info); err != nil {
 			return -1, fmt.Errorf("terminal.get: %w", err)
 		}

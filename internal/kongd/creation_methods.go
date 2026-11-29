@@ -5,9 +5,10 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/creation"
 	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"math"
 	"os"
 	"path/filepath"
@@ -76,14 +77,14 @@ func fileExistsRegular(path string) bool {
 }
 
 func (s *Server) bundleInfoPath() string {
-	return filepath.Join(creation.RootDir(s.cfg.StateDir), "bundle_info.json")
+	return filepath.Join(workshopslot.RootDir(s.cfg.StateDir), "bundle_info.json")
 }
 
 func (s *Server) loadBundleInfoLocked() creationBundleInfo {
 	if !s.creation.loaded {
 		s.creation.loaded = true
 		var stored creationBundleInfo
-		if err := creation.ReadJSONFile(s.bundleInfoPath(), &stored); err == nil {
+		if err := workshopslot.ReadJSONFile(s.bundleInfoPath(), &stored); err == nil {
 			s.creation.bundle = stored
 		}
 	}
@@ -185,14 +186,14 @@ func (s *Server) updateCreationBundleInfo(in creationBundleInfo) (creationBundle
 		cur.UpgradedFromSlot = in.UpgradedFromSlot
 		changed = true
 	}
-	if in.ActiveSlot != "" && in.ActiveSlot != creation.SlotFactory && cur.UpgradeFallbackReason != "" {
+	if in.ActiveSlot != "" && in.ActiveSlot != kongproto.SlotFactory && cur.UpgradeFallbackReason != "" {
 		cur.UpgradeFallbackReason = ""
 		cur.UpgradedFromSlot = ""
 		changed = true
 	}
 	s.creation.bundle = cur
 	if changed {
-		_ = creation.WriteJSONAtomic(s.bundleInfoPath(), cur)
+		_ = workshopslot.WriteJSONAtomic(s.bundleInfoPath(), cur)
 	}
 	eff := s.loadBundleInfoLocked()
 	s.creation.mu.Unlock()
@@ -219,7 +220,7 @@ func (s *Server) maybeRunUpgradeMigration() {
 	if !fileExistsRegular(b.ArchivePath) {
 		return
 	}
-	base, err := creation.LoadActiveBaseline(s.cfg.StateDir)
+	base, err := workshopslot.LoadActiveBaseline(s.cfg.StateDir)
 	if err != nil {
 		// No existing baseline yet; migration only applies on upgrades after prior bootstrap.
 		return
@@ -313,8 +314,8 @@ func (s *Server) ensureCreationRepoOpenReady(ctx context.Context) (creationBundl
 	if hasLocalCreationArchive(b) {
 		return s.ensureCreationSourceSync(ctx, false, nil)
 	}
-	repoDir := creation.RepoDir(s.cfg.StateDir)
-	if err := creation.EnsurePrivateDir(repoDir); err != nil {
+	repoDir := workshopslot.RepoDir(s.cfg.StateDir)
+	if err := workshopslot.EnsurePrivateDir(repoDir); err != nil {
 		return b, err
 	}
 	return b, nil
@@ -339,7 +340,7 @@ func (s *Server) ensureSessionWorkspaceReady(ctx context.Context, sessionID stri
 		}
 		return nil
 	}
-	repoGoMod := filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")
+	repoGoMod := filepath.Join(workshopslot.RepoDir(s.cfg.StateDir), "go.mod")
 	if _, err := os.Stat(repoGoMod); err == nil {
 		return nil
 	}
@@ -360,7 +361,7 @@ func (s *Server) refreshWorktreeDirty() bool {
 		return false
 	}
 	dirty := false
-	if _, err := os.Stat(filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")); err == nil {
+	if _, err := os.Stat(filepath.Join(workshopslot.RepoDir(s.cfg.StateDir), "go.mod")); err == nil {
 		d, dErr := creation.IsWorktreeDirty(s.cfg.StateDir)
 		dirty = dErr == nil && d
 	}
@@ -418,13 +419,13 @@ func (s *Server) refreshWorktreeDirtyBounded(ctx context.Context, maxWait time.D
 	}
 }
 
-func (s *Server) buildCreationStatus() creation.StatusSnapshot {
+func (s *Server) buildCreationStatus() kongproto.StatusSnapshot {
 	s.creation.mu.Lock()
 	defer s.creation.mu.Unlock()
 	return s.buildCreationStatusLocked()
 }
 
-func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
+func (s *Server) buildCreationStatusLocked() kongproto.StatusSnapshot {
 	b := s.loadBundleInfoLocked()
 	srcInstalling := s.creation.install.sourceInstalling
 	srcStage := s.creation.install.sourceStage
@@ -441,28 +442,28 @@ func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 	bErr := s.creation.buildError
 	bLog := s.creation.buildLog
 
-	activeState, _ := creation.ReadActiveSlotState(s.cfg.StateDir)
+	activeState, _ := workshopslot.ReadActiveSlotState(s.cfg.StateDir)
 	activeSlot := b.ActiveSlot
 	if activeSlot == "" {
 		activeSlot = activeState.ActiveSlot
 	}
 	if activeSlot == "" {
-		activeSlot = creation.SlotFactory
+		activeSlot = kongproto.SlotFactory
 	}
 
 	upgradeReason := b.UpgradeFallbackReason
 	upgradedFrom := b.UpgradedFromSlot
-	if upgradedFrom == "" && activeState.UpgradedFromSlot != "" && activeSlot == creation.SlotFactory {
+	if upgradedFrom == "" && activeState.UpgradedFromSlot != "" && activeSlot == kongproto.SlotFactory {
 		upgradedFrom = activeState.UpgradedFromSlot
 	}
 
-	repoDir := creation.RepoDir(s.cfg.StateDir)
+	repoDir := workshopslot.RepoDir(s.cfg.StateDir)
 	_, repoErr := os.Stat(filepath.Join(repoDir, "go.mod"))
 	repoReady := repoErr == nil
 	tc := creation.ResolveToolchain(s.cfg.StateDir)
 
 	var baselineVer, baselineSHA string
-	if base, err := creation.LoadActiveBaseline(s.cfg.StateDir); err == nil {
+	if base, err := workshopslot.LoadActiveBaseline(s.cfg.StateDir); err == nil {
 		baselineVer = base.Version
 		baselineSHA = base.SrcSHA256
 	}
@@ -473,18 +474,18 @@ func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 		sourceUpdateNeeded = true
 	}
 
-	features, _ := creation.ListFeatures(s.cfg.StateDir)
+	features, _ := workshopslot.ListFeatures(s.cfg.StateDir)
 	needsAdapt := 0
 	for _, fp := range features {
-		if fp.Status == creation.FeatureStatusNeedsAdaptation {
+		if fp.Status == kongproto.FeatureStatusNeedsAdaptation {
 			needsAdapt++
 		}
 	}
 
 	var pendingReady bool
 	var pendingServerChanged bool
-	var lastReceipt *creation.GateReceipt
-	if rec, err := creation.PendingReceipt(s.cfg.StateDir); err == nil && rec != nil {
+	var lastReceipt *kongproto.GateReceipt
+	if rec, err := workshopslot.PendingReceipt(s.cfg.StateDir); err == nil && rec != nil {
 		pendingReady = true
 		pendingServerChanged = rec.ServerChanged
 		lastReceipt = rec
@@ -494,13 +495,13 @@ func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 	if coreBuildID == "" {
 		coreBuildID = activeState.BuildID
 	}
-	if coreBuildID == "" && activeSlot == creation.SlotFactory {
+	if coreBuildID == "" && activeSlot == kongproto.SlotFactory {
 		coreBuildID = "factory"
 	}
 
-	versions, verIdx, _ := creation.ListSavedVersions(s.cfg.StateDir, b.BundleVersion, b.BundleSrcSHA256)
+	versions, verIdx, _ := workshopslot.ListSavedVersions(s.cfg.StateDir, b.BundleVersion, b.BundleSrcSHA256)
 	var activeVerID, activeVerName string
-	if activeSlot != creation.SlotFactory {
+	if activeSlot != kongproto.SlotFactory {
 		if activeState.VersionID != "" {
 			for _, v := range versions {
 				if v.ID == activeState.VersionID {
@@ -528,7 +529,7 @@ func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 		}
 	}
 
-	return creation.StatusSnapshot{
+	return kongproto.StatusSnapshot{
 		ActiveSlot:            activeSlot,
 		CoreBuildID:           coreBuildID,
 		ActiveVersionID:       activeVerID,
@@ -571,7 +572,7 @@ func (s *Server) buildCreationStatusLocked() creation.StatusSnapshot {
 	}
 }
 
-func (s *Server) maybeBroadcastCreationChanged() creation.StatusSnapshot {
+func (s *Server) maybeBroadcastCreationChanged() kongproto.StatusSnapshot {
 	snap := s.buildCreationStatus()
 	raw, err := json.Marshal(snap)
 	if err != nil {
@@ -611,7 +612,7 @@ func (s *Server) shutdownCreation() {
 	}
 }
 
-func (s *Server) handleAgentSessionEventForCreation(ev agentsvc.SessionEvent) {
+func (s *Server) handleAgentSessionEventForCreation(ev agentproto.SessionEvent) {
 	if s.agent == nil || ev.SessionID == "" {
 		return
 	}

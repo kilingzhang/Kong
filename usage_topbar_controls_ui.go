@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -233,8 +233,8 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 	// Provider filter dropdown / mobile bottom sheet
 	hidden := a.usageHiddenProvidersSet()
 	visCount := 0
-	var singleVis usagesvc.ProviderKind
-	for _, prov := range usagesvc.AllProviders {
+	var singleVis kongproto.ProviderKind
+	for _, prov := range kongproto.AllProviders {
 		if !hidden[prov] {
 			visCount++
 			singleVis = prov
@@ -245,7 +245,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 		provLabel = tx.UsageNoProviders()
 	} else if visCount == 1 {
 		provLabel = usageProviderDisplayName(singleVis)
-	} else if visCount < len(usagesvc.AllProviders) {
+	} else if visCount < len(kongproto.AllProviders) {
 		provLabel = tx.UsageProvidersCount(visCount)
 	}
 	provBtn := ui.ButtonBase(c.Key("usage-provider-filter")).Height(a.touchControlSize(c, 26)).
@@ -285,7 +285,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 		phonePopoverOrSheet(c, provBtn, phonePopoverSheetOpts{key: "usage-prov-sheet", open: provSheetOpen, title: tx.UsageAllProviders(), sheetBg: popupColor, borderCol: p.BorderStrong}, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
-					allVis := visCount == len(usagesvc.AllProviders)
+					allVis := visCount == len(kongproto.AllProviders)
 					allRow := ui.ButtonBase(c.Key("usage-prov-all")).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
 						Gap(10).AlignItems(ui.Center).Label(tx.UsageAllProviders())
 					if allRow.Pressed() {
@@ -308,7 +308,7 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 						*provSheetOpen = false
 					})
 					ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
-					for _, prov := range usagesvc.AllProviders {
+					for _, prov := range kongproto.AllProviders {
 						prov := prov
 						on := !hidden[prov]
 						lbl := usageProviderDisplayName(prov)
@@ -338,11 +338,11 @@ func (a *app) renderUsageProviderFilterControl(c *ui.Context, uc usageTopbarCtx)
 		})
 	} else {
 		provBtn.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tx.UsageAllProviders()).Checked(visCount == len(usagesvc.AllProviders)).Chosen() {
+			if m.Item(tx.UsageAllProviders()).Checked(visCount == len(kongproto.AllProviders)).Chosen() {
 				a.setUsageAllProvidersVisible()
 			}
 			m.Separator()
-			for _, prov := range usagesvc.AllProviders {
+			for _, prov := range kongproto.AllProviders {
 				if m.Item(usageProviderDisplayName(prov)).Checked(!hidden[prov]).Chosen() {
 					a.toggleUsageProviderHidden(prov)
 				}

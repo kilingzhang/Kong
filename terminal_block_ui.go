@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/termsvc"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
@@ -19,7 +19,7 @@ func (a *app) terminalBlockTitle(tx locales.Messages, blk *UIBlock) string {
 		return tx.TerminalPaneTitle()
 	}
 	var term *paneTerminal
-	var info termsvc.SessionInfo
+	var info kongproto.SessionInfo
 	var hasInfo bool
 	a.term.mu.Lock()
 	if v := a.term.views[blk.ID]; v != nil {
@@ -315,7 +315,7 @@ func upChevronIcon() iconRef { return iconRef{symbol: "chevron.up"} }
 
 func downChevronIcon() iconRef { return iconRef{symbol: "chevron.down"} }
 
-func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, info termsvc.SessionInfo) {
+func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, info kongproto.SessionInfo) {
 	statusText := tx.TerminalExitedClean()
 	if info.ExitCode != 0 {
 		statusText = tx.TerminalExitedWithCode(strconv.Itoa(info.ExitCode))
@@ -373,7 +373,7 @@ func (a *app) bindTerminalAgentSession(terminalID, agentSessionID string, remote
 		go func(nodeID, tid, asid string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, _ = a.callServerNode(ctx, nodeID, "terminal.bind_session", termsvc.BindSessionParams{
+			_, _ = a.callServerNode(ctx, nodeID, "terminal.bind_session", kongproto.BindSessionParams{
 				TerminalID:     tid,
 				AgentSessionID: asid,
 			}, nil)
@@ -469,7 +469,7 @@ func (a *app) closeTerminalsForSession(sessionID string) {
 	}
 }
 
-func (a *app) reconcileServerSessionTerminals(list []termsvc.SessionInfo) {
+func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 	if len(list) == 0 || a.layout == nil {
 		return
 	}

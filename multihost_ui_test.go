@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,9 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/internal/termsvc"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/transport/sshconfig"
 
@@ -57,7 +56,7 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	})
 	defer app.shutdownRemoteHub()
 
-	proj := agentsvc.Project{ID: qualifyServerEntityID(host.ID, "proj-1"), RootPath: "/repo"}
+	proj := agentproto.Project{ID: qualifyServerEntityID(host.ID, "proj-1"), RootPath: "/repo"}
 
 	// 1. Sidebar cached lookup must NOT fire remote fs.git_info RPCs.
 	if br, ok := app.agentCachedGitBranchForProject(proj); br != "" || ok || gitCalls.Load() != 0 {
@@ -174,24 +173,24 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[0], connected: true, transportKind: "ssh"}}
 	a.gw.nodes["ts-node"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[1], connected: true, transportKind: "tailscale"}}
 
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
-		Sessions: []agentsvc.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread"}},
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
+		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread"}},
 	})
-	a.recordServerAgentIndex("gpu-box", agentsvc.IndexSnapshot{
-		Projects:         []agentsvc.Project{{ID: "p-gpu", Name: "cuda-kernel", RootPath: "/home/example/cuda"}},
-		Sessions:         []agentsvc.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "GPU Thread"}},
-		ArchivedSessions: []agentsvc.Session{{ID: "s-gpu-arch", ProjectID: "p-gpu", Title: "Archived GPU"}},
+	a.recordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
+		Projects:         []agentproto.Project{{ID: "p-gpu", Name: "cuda-kernel", RootPath: "/home/example/cuda"}},
+		Sessions:         []agentproto.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "GPU Thread"}},
+		ArchivedSessions: []agentproto.Session{{ID: "s-gpu-arch", ProjectID: "p-gpu", Title: "Archived GPU"}},
 	})
-	a.recordServerAgentIndex("ts-node", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-ts", Name: "api-srv", RootPath: "/srv/api"}},
-		Sessions: []agentsvc.Session{{ID: "s-ts", ProjectID: "p-ts", Title: "Tailscale Thread"}},
+	a.recordServerAgentIndex("ts-node", agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-ts", Name: "api-srv", RootPath: "/srv/api"}},
+		Sessions: []agentproto.Session{{ID: "s-ts", ProjectID: "p-ts", Title: "Tailscale Thread"}},
 	})
 
 	// Updating local index again must preserve remote projects, sessions, and archived sessions.
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
-		Sessions: []agentsvc.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread Updated"}},
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
+		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread Updated"}},
 	})
 
 	if len(a.agent.index.Projects) != 3 {
@@ -233,9 +232,9 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a.motion = int(motionOff) // Animation Style: Off
 	a.server.connected = true
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-loc", Name: "local-repo", RootPath: "/tmp/local-repo"}},
-		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: now - 1000}},
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-loc", Name: "local-repo", RootPath: "/tmp/local-repo"}},
+		Sessions: []agentproto.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: now - 1000}},
 	})
 
 	// A local-only sidebar needs no machine label.
@@ -269,16 +268,16 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 		transportKind: "tcp",
 	}}
 	a.gw.mu.Unlock()
-	a.recordServerAgentIndex("gpu-box", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "p-gpu", Name: "remote-ml", RootPath: "/home/example/ml"},
 			{ID: "p-idle", Name: "Idle Repo", RootPath: "/home/example/idle"},
 		},
-		Sessions: []agentsvc.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "Train transformer", UpdatedAt: now}},
+		Sessions: []agentproto.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "Train transformer", UpdatedAt: now}},
 	})
 
 	tt.Frame()
-	engineLabel := a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex)
+	engineLabel := a.engineDisplayLabel(a.msg(), agentproto.EngineCodex)
 	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
 	assertBadge := func(title, project, machine string) {
 		t.Helper()
@@ -391,16 +390,16 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-loc", Name: "Kong", RootPath: "/tmp/kong"}},
-		Sessions: []agentsvc.Session{{
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-loc", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{{
 			ID:        "s-loc",
 			ProjectID: "p-loc",
 			Title:     "UI 布局与时间显示优化",
 			Branch:    "main",
 			UpdatedAt: now - 60_000,
-			UserSelection: agentsvc.ExecutionProfile{
-				Driver:             agentsvc.DriverACP,
+			UserSelection: agentproto.ExecutionProfile{
+				Driver:             agentproto.DriverACP,
 				ProviderInstanceID: "acp:antigravity",
 			},
 		}},
@@ -410,9 +409,9 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 	a.gw.hosts = []kongproto.HostRecord{remote}
 	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
 	a.gw.mu.Unlock()
-	a.recordServerAgentIndex(remote.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-rem", Name: "utility-x-cli", RootPath: "/srv/utility-x-cli"}},
-		Sessions: []agentsvc.Session{{
+	a.recordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-rem", Name: "utility-x-cli", RootPath: "/srv/utility-x-cli"}},
+		Sessions: []agentproto.Session{{
 			ID:        "s-rem",
 			ProjectID: "p-rem",
 			Title:     "示例模板迁到新仓库并与命令行保持一致",
@@ -443,7 +442,7 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 		t.Fatalf("missing remote row, texts=%v", tt.Texts())
 	}
 	hostRect, hostOK := tt.Find("lab-pc-01")
-	logoRect, logoOK := tt.Find(a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex))
+	logoRect, logoOK := tt.Find(a.engineDisplayLabel(a.msg(), agentproto.EngineCodex))
 	if !hostOK || !logoOK {
 		t.Fatalf("missing remote metadata elements: host=%v logo=%v texts=%v", hostOK, logoOK, tt.Texts())
 	}
@@ -523,9 +522,9 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 	fallback := ui.Hex("#808080")
 	for _, dark := range []bool{false, true} {
 		for _, eng := range []string{
-			agentsvc.EngineCodex,
+			agentproto.EngineCodex,
 			"claude",
-			agentsvc.EngineAntigravity,
+			agentproto.EngineAntigravity,
 			"gemini",
 			"grok",
 			"opencode",
@@ -553,9 +552,9 @@ func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.recordLocalAgentIndex(env.svc.Index())
 	now := time.Now().UnixMilli()
-	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "remote-project", Name: "Remote Repo"}},
-		Sessions: []agentsvc.Session{
+	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "remote-project", Name: "Remote Repo"}},
+		Sessions: []agentproto.Session{
 			{ID: "remote-pin", ProjectID: "remote-project", Title: "Remote pinned session", PinnedAt: &now, PinOrderKey: "a"},
 			{ID: "remote-recent", ProjectID: "remote-project", Title: "Remote recent session"},
 		},
@@ -646,19 +645,19 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.gw.nodes[host2.ID] = &meshNodeState{serverConnState: serverConnState{record: host2, connected: true, transportKind: "ssh"}}
 	localIdx := env.svc.Index()
-	localIdx.Sessions = append(localIdx.Sessions, agentsvc.Session{
+	localIdx.Sessions = append(localIdx.Sessions, agentproto.Session{
 		ID:        "local-settled",
 		ProjectID: env.proj1.ID,
 		Title:     "Iroh P2P Remote Desktop Architecture",
 		SettledAt: &marker,
 		UpdatedAt: localSettledUpdated,
 		CreatedAt: localSettledUpdated,
-		Lineage:   agentsvc.SessionLineage{ForkedFromID: "parent-sess"},
+		Lineage:   agentproto.SessionLineage{ForkedFromID: "parent-sess"},
 	})
 	a.recordLocalAgentIndex(localIdx)
-	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "remote-project", Name: "Remote Repo"}},
-		Sessions: []agentsvc.Session{{
+	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "remote-project", Name: "Remote Repo"}},
+		Sessions: []agentproto.Session{{
 			ID:        "remote-settled",
 			ProjectID: "remote-project",
 			Title:     "Remote Settled",
@@ -667,9 +666,9 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 			CreatedAt: remoteSettledUpdated,
 		}},
 	})
-	a.recordServerAgentIndex(host2.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "gpu-project", Name: "GPU Repo"}},
-		Sessions: []agentsvc.Session{{
+	a.recordServerAgentIndex(host2.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "gpu-project", Name: "GPU Repo"}},
+		Sessions: []agentproto.Session{{
 			ID:        "remote-settled-short",
 			ProjectID: "gpu-project",
 			Title:     "Remote Quick Task",
@@ -915,7 +914,7 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 		ctx,
 		gpuSID,
 		[]string{attLocal},
-		[]agentsvc.MediaInput{{Kind: "image", Path: imgLocal, Name: "diagram.png", MimeType: "image/png"}},
+		[]agentproto.MediaInput{{Kind: "image", Path: imgLocal, Name: "diagram.png", MimeType: "image/png"}},
 	)
 	if err != nil {
 		t.Fatalf("stageRemoteTurnAttachments: %v", err)
@@ -1155,9 +1154,9 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	}
 	a.gw.mu.Unlock()
 
-	a.recordServerAgentIndex(remoteSID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-07", Name: "07", RootPath: remoteProjDir}},
-		Sessions: []agentsvc.Session{{ID: "s-07", ProjectID: "p-07", Title: "在吗", UpdatedAt: 300}},
+	a.recordServerAgentIndex(remoteSID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-07", Name: "07", RootPath: remoteProjDir}},
+		Sessions: []agentproto.Session{{ID: "s-07", ProjectID: "p-07", Title: "在吗", UpdatedAt: 300}},
 	})
 
 	tt := ui.NewTester(a.view, 1280, 800)
@@ -1188,7 +1187,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	// it must recognize termBlk's pre-assigned TerminalID and never split a duplicate second terminal pane.
 	_, rawPreID := splitServerEntityID(termBlk.TerminalID)
 	inFlightPayload, _ := json.Marshal(map[string]any{
-		"terminals": []termsvc.SessionInfo{{
+		"terminals": []kongproto.SessionInfo{{
 			ID:             rawPreID,
 			ProjectID:      "p-07",
 			AgentSessionID: "s-07",
@@ -1199,7 +1198,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 		Type: "terminal_index_changed",
 		Data: inFlightPayload,
 	})
-	a.onRemoteTerminalServerConnected(remoteSID, []termsvc.SessionInfo{{
+	a.onRemoteTerminalServerConnected(remoteSID, []kongproto.SessionInfo{{
 		ID:             rawPreID,
 		ProjectID:      "p-07",
 		AgentSessionID: "s-07",
@@ -1385,9 +1384,9 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 		transportKind: "tailscale",
 	}}
 	a.gw.mu.Unlock()
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-local", Name: "Kong", RootPath: projDir}},
-		Sessions: []agentsvc.Session{{ID: "s-local", ProjectID: "p-local", Title: "客户端与服务端日志位置确认", UpdatedAt: time.Now().UnixMilli()}},
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "p-local", Name: "Kong", RootPath: projDir}},
+		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "客户端与服务端日志位置确认", UpdatedAt: time.Now().UnixMilli()}},
 	})
 
 	// 1. Verify hostNotConnectedError formats localized strings in zh-Hans and EN (never raw "not connected to host").
@@ -1452,13 +1451,13 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var addedProj struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"root_path": projDir}, &addedProj); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createdSess struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": addedProj.Project.ID,
@@ -1475,7 +1474,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 
 	rpcErrCh := make(chan error, 1)
 	var archivedOut struct {
-		Index agentsvc.IndexSnapshot `json:"index"`
+		Index agentproto.IndexSnapshot `json:"index"`
 	}
 	go func() {
 		rCtx, rCancel := context.WithTimeout(ctx, 3*time.Second)
@@ -1506,10 +1505,10 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 	defer a.shutdownRemoteHub()
 
 	sid := "host:delta-remote"
-	baseSnap := qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
+	baseSnap := qualifyAgentIndex(sid, agentproto.IndexSnapshot{
 		Revision: 5,
-		Projects: []agentsvc.Project{{ID: "proj-1", Name: "RemoteProj", RootPath: "/srv/app"}},
-		Sessions: []agentsvc.Session{
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "RemoteProj", RootPath: "/srv/app"}},
+		Sessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-1", Title: "Initial", UpdatedAt: 100},
 		},
 	})
@@ -1521,12 +1520,12 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 	}}
 	a.rebuildMergedAgentIndex()
 
-	delta := agentsvc.IndexDelta{
+	delta := agentproto.IndexDelta{
 		BaseRevision: 5,
 		Revision:     6,
-		UpsertedSessions: []agentsvc.Session{
+		UpsertedSessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-1", Title: "Updated Title", UpdatedAt: 200},
-			{ID: "sess-2", ProjectID: "proj-1", Title: "New Child", UpdatedAt: 250, Lineage: agentsvc.SessionLineage{ParentSessionID: "sess-1", Kind: agentsvc.LineageKindSideChatFleeting}},
+			{ID: "sess-2", ProjectID: "proj-1", Title: "New Child", UpdatedAt: 250, Lineage: agentproto.SessionLineage{ParentSessionID: "sess-1", Kind: agentproto.LineageKindSideChatFleeting}},
 		},
 	}
 	raw, _ := json.Marshal(delta)
@@ -1564,10 +1563,10 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 		gen:       1,
 	}}
 
-	snap := agentsvc.IndexSnapshot{
+	snap := agentproto.IndexSnapshot{
 		Revision: 10,
-		Projects: []agentsvc.Project{{ID: "proj-dev", Name: "Kong", RootPath: "/Users/dev/Kong"}},
-		Sessions: []agentsvc.Session{
+		Projects: []agentproto.Project{{ID: "proj-dev", Name: "Kong", RootPath: "/Users/dev/Kong"}},
+		Sessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-dev", Title: "Target", UpdatedAt: 200},
 			{ID: "sess-2", ProjectID: "proj-dev", Title: "Sibling", UpdatedAt: 100},
 		},
@@ -1591,11 +1590,11 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	// Nil, empty, and stale mutation snapshots must never clear or roll back peer state.
 	a.recordMutationAgentIndex(sid, nil)
 	assertPeerIntact("nil mutation index")
-	a.recordMutationAgentIndex(sid, &agentsvc.IndexSnapshot{})
+	a.recordMutationAgentIndex(sid, &agentproto.IndexSnapshot{})
 	assertPeerIntact("empty mutation index")
-	a.recordMutationAgentIndex(sid, &agentsvc.IndexSnapshot{
+	a.recordMutationAgentIndex(sid, &agentproto.IndexSnapshot{
 		Revision: 5,
-		Projects: []agentsvc.Project{{ID: "proj-stale", Name: "Stale", RootPath: "/tmp/stale"}},
+		Projects: []agentproto.Project{{ID: "proj-stale", Name: "Stale", RootPath: "/tmp/stale"}},
 	})
 	assertPeerIntact("stale mutation index")
 
@@ -1614,11 +1613,11 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 
 	// Remote agent_index_delta replacing profiles must sync remoteDevices profile cache.
 	_ = a.remoteDeviceSettings(sid)
-	profileDelta := agentsvc.IndexDelta{
+	profileDelta := agentproto.IndexDelta{
 		BaseRevision:     10,
 		Revision:         11,
 		ProfilesReplaced: true,
-		Profiles:         []agentsvc.ExecutionProfile{{ID: "prof-fast", Driver: agentsvc.EngineCodex, Model: "gpt-5.4"}},
+		Profiles:         []agentproto.ExecutionProfile{{ID: "prof-fast", Driver: agentproto.EngineCodex, Model: "gpt-5.4"}},
 	}
 	rawDelta, _ := json.Marshal(profileDelta)
 	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})

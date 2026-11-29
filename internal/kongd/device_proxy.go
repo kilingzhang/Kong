@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 )
 
 const (
@@ -68,7 +68,7 @@ func newDeviceHubTicketStore() *deviceHubTicketStore {
 	return &deviceHubTicketStore{tickets: make(map[string]time.Time)}
 }
 
-func (ts *deviceHubTicketStore) issue() devicesvc.HubTicketOutput {
+func (ts *deviceHubTicketStore) issue() kongproto.HubTicketOutput {
 	var buf [24]byte
 	_, _ = rand.Read(buf[:])
 	tok := hex.EncodeToString(buf[:])
@@ -82,10 +82,10 @@ func (ts *deviceHubTicketStore) issue() devicesvc.HubTicketOutput {
 	}
 	ts.tickets[tok] = exp
 	ts.mu.Unlock()
-	return devicesvc.HubTicketOutput{
+	return kongproto.HubTicketOutput{
 		Ticket:      tok,
 		ExpiresAtMs: exp.UnixMilli(),
-		HubBasePath: devicesvc.HubRoutePrefix,
+		HubBasePath: kongproto.HubRoutePrefix,
 	}
 }
 
@@ -136,7 +136,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	hubPath := strings.TrimPrefix(r.URL.Path, devicesvc.HubRoutePrefix)
+	hubPath := strings.TrimPrefix(r.URL.Path, kongproto.HubRoutePrefix)
 	if hubPath == "" {
 		hubPath = "/"
 	}
@@ -181,7 +181,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{
 			Name:     deviceHubCookieName,
 			Value:    ticket,
-			Path:     devicesvc.HubRoutePrefix + "/",
+			Path:     kongproto.HubRoutePrefix + "/",
 			HttpOnly: true,
 			SameSite: http.SameSiteStrictMode,
 		})
@@ -201,7 +201,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 	// Intercept screenshot requests so Xcode 26 fallback applies identically to RPC/MCP calls.
 	if devID := strings.TrimSpace(q.Get("device")); devID != "" &&
 		(hubPath == "/vendor/serve-sim/api/screenshot" || hubPath == "/vendor/serve-emu/api/screenshot") {
-		_, pngBytes, _, _, err := s.devices.ScreenshotRaw(r.Context(), devicesvc.ScreenshotInput{
+		_, pngBytes, _, _, err := s.devices.ScreenshotRaw(r.Context(), kongproto.ScreenshotInput{
 			HostID:   ready.HostID,
 			DeviceID: devID,
 		})

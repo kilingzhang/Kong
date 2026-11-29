@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -19,7 +19,7 @@ type tdCardRenderCtx struct {
 	blk          *UIBlock
 	pv           *agentPaneView
 	sv           *agentSessionView
-	sess         agentsvc.Session
+	sess         agentproto.Session
 	sid          string
 	inSheet      bool
 	beginSection func(string) ui.Element
@@ -27,11 +27,11 @@ type tdCardRenderCtx struct {
 }
 
 type tdAutomationsInput struct {
-	orcState        *agentsvc.OrchestratorState
-	goalState       *agentsvc.GoalState
+	orcState        *agentproto.OrchestratorState
+	goalState       *agentproto.GoalState
 	schedSrvID      string
 	schedTZ         string
-	boundSchedTasks []agentsvc.ScheduledTask
+	boundSchedTasks []agentproto.ScheduledTask
 }
 
 func (a *app) renderTDServersSection(c *ui.Context, tc *tdCardRenderCtx, servers []localDevServerEntry) {
@@ -153,18 +153,18 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 					busy := st.busyTaskKeys[taskKey]
 					dotCol := tones.Tertiary.Alpha(0.55)
 					switch task.LastRunStatus {
-					case agentsvc.ScheduledRunStatusRunning:
+					case agentproto.ScheduledRunStatusRunning:
 						dotCol = p.Accent
-					case agentsvc.ScheduledRunStatusSucceeded:
+					case agentproto.ScheduledRunStatusSucceeded:
 						dotCol = p.Success
-					case agentsvc.ScheduledRunStatusFailed:
+					case agentproto.ScheduledRunStatusFailed:
 						dotCol = p.Danger
 					}
 					subLine := formatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
 					switch {
 					case !task.Enabled:
 						subLine += " · " + tx.SchedTaskStatusPaused()
-					case task.Schedule.Type == agentsvc.ScheduleTypeWebhook:
+					case task.Schedule.Type == agentproto.ScheduleTypeWebhook:
 						subLine += " · " + tx.SchedTaskStatusListening()
 					case task.NextRunAt != "":
 						subLine += " · " + tx.SchedTaskNextRunFmt(formatScheduledRelativeTime(tx, task.NextRunAt, now))
@@ -189,8 +189,8 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							dismissTransientThreadDetails(pv)
 							a.openScheduledTasksSettings(targetSrv, task.ID)
 						})
-						if task.Schedule.Type != agentsvc.ScheduleTypeWebhook {
-							runDisabled := busy || task.LastRunStatus == agentsvc.ScheduledRunStatusRunning
+						if task.Schedule.Type != agentproto.ScheduleTypeWebhook {
+							runDisabled := busy || task.LastRunStatus == agentproto.ScheduledRunStatusRunning
 							runBtn := ui.ButtonBase(c.Key("td-auto-sched-run-"+blk.ID+"-"+task.ID)).
 								Size(24, 24).Radius(6).Center().Shrink(0).
 								Label(tx.SchedTaskRunNowAction()).Tooltip(tx.SchedTaskRunNowAction()).Disabled(runDisabled)
@@ -202,7 +202,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							})
 							runBtn.OnClick(func() {
 								st.busyTaskKeys[taskKey] = true
-								a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentsvc.ScheduledTaskRunNowResult, err error) {
+								a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
 									delete(st.busyTaskKeys, taskKey)
 									if err != nil {
 										a.queueErrorToast(err)
@@ -218,7 +218,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 						sw.OnChange(func() {
 							next := enabledVal
 							st.busyTaskKeys[taskKey] = true
-							a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentsvc.ScheduledTask, err error) {
+							a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
 								delete(st.busyTaskKeys, taskKey)
 								if err != nil {
 									a.queueErrorToast(err)
@@ -235,7 +235,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 
 func (a *app) renderTDLineageSection(
 	c *ui.Context, tc *tdCardRenderCtx,
-	parentSess agentsvc.Session, hasParentSess bool, childSubagents []agentsvc.Session,
+	parentSess agentproto.Session, hasParentSess bool, childSubagents []agentproto.Session,
 ) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, pv, inSheet := tc.blk, tc.pv, tc.inSheet
@@ -245,22 +245,22 @@ func (a *app) renderTDLineageSection(
 	// active subagents stay expanded at top; finished subagents collapse into "Previous agents";
 	// each list caps height at 216px with local TrackScroll and paginates 6 + 12 more).
 	if visLineage {
-		var activeSubagents, prevSubagents []agentsvc.Session
+		var activeSubagents, prevSubagents []agentproto.Session
 		runningCount, prevFailedCount := 0, 0
 		for _, sub := range childSubagents {
 			subSt := ""
 			if sub.ProviderSubagent != nil {
 				subSt = sub.ProviderSubagent.Status
 			}
-			subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
+			subStatus := firstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
 			if isFinishedThreadSubagentStatus(subStatus) {
 				prevSubagents = append(prevSubagents, sub)
-				if subStatus == agentsvc.SubagentStatusFailed || strings.EqualFold(subStatus, "error") {
+				if subStatus == agentproto.SubagentStatusFailed || strings.EqualFold(subStatus, "error") {
 					prevFailedCount++
 				}
 			} else {
 				activeSubagents = append(activeSubagents, sub)
-				if agentsvc.IsSubagentActiveStatus(subStatus) {
+				if agentproto.IsSubagentActiveStatus(subStatus) {
 					runningCount++
 				}
 			}
@@ -280,7 +280,7 @@ func (a *app) renderTDLineageSection(
 			})
 		}
 
-		renderSubagentListRow := func(sub agentsvc.Session) { a.renderTDSubagentListRow(c, tc, sub) }
+		renderSubagentListRow := func(sub agentproto.Session) { a.renderTDSubagentListRow(c, tc, sub) }
 
 		renderShowMoreBtn := func(key string, hidden int, onMore func()) {
 			if hidden <= 0 {
@@ -399,7 +399,7 @@ func (a *app) renderTDLineageSection(
 
 }
 
-func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub agentsvc.Session) {
+func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub agentproto.Session) {
 	if isAgentWorkflowSession(sub) {
 		a.renderTDWorkflowLineageRow(c, tc, sub)
 		return
@@ -413,8 +413,8 @@ func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub ag
 		subRole = subSess.ProviderSubagent.Role
 		subSt = subSess.ProviderSubagent.Status
 	}
-	subTitle := agentsvc.FormatSubagentDisplayTitle(subPath, subRole, subSess.Title, subSess.ActiveNativeThreadID())
-	subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
+	subTitle := agentproto.FormatSubagentDisplayTitle(subPath, subRole, subSess.Title, subSess.ActiveNativeThreadID())
+	subStatus := firstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
 	subBtn := ui.ButtonBase(c.Key("td-lineage-sub-" + blk.ID + "-" + subSess.ID)).
 		FillWidth().Label(subTitle).
 		Tooltip(tx.AgentSubagentOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
@@ -431,7 +431,7 @@ func (a *app) renderTDSubagentListRow(c *ui.Context, tc *tdCardRenderCtx, sub ag
 	})
 }
 
-func (a *app) renderTDSideChatsSection(c *ui.Context, tc *tdCardRenderCtx, sideChats []agentsvc.Session, canCreateSideChat bool) {
+func (a *app) renderTDSideChatsSection(c *ui.Context, tc *tdCardRenderCtx, sideChats []agentproto.Session, canCreateSideChat bool) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, pv, inSheet := tc.blk, tc.pv, tc.inSheet
 	beginSection, trackDynamic := tc.beginSection, tc.trackDynamic

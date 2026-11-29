@@ -19,38 +19,39 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"kong/internal/kongproto"
 )
 
 func TestMakeWindowAndFormatters(t *testing.T) {
-	loc, _ := ResolveLocation("America/New_York")
+	loc, _ := kongproto.ResolveLocation("America/New_York")
 	now := time.Date(2026, 11, 18, 18, 34, 45, 0, loc)
 
-	w24 := MakeWindow(1, now, loc)
-	if w24.Resolution != ResolutionHour {
+	w24 := kongproto.MakeWindow(1, now, loc)
+	if w24.Resolution != kongproto.ResolutionHour {
 		t.Fatalf("24h resolution = %q, want hour", w24.Resolution)
 	}
 	if !w24.UntilTime.Equal(now.Truncate(time.Minute).UTC()) {
 		t.Fatalf("24h until = %v, want minute-floored %v", w24.UntilTime, now.Truncate(time.Minute).UTC())
 	}
-	hours := EnumerateHourStarts(w24.SinceTime, w24.UntilTime)
+	hours := kongproto.EnumerateHourStarts(w24.SinceTime, w24.UntilTime)
 	if len(hours) != 24 {
 		t.Fatalf("EnumerateHourStarts count = %d, want 24", len(hours))
 	}
 
-	w30 := MakeWindow(30, now, loc)
-	if w30.Resolution != ResolutionDay {
+	w30 := kongproto.MakeWindow(30, now, loc)
+	if w30.Resolution != kongproto.ResolutionDay {
 		t.Fatalf("30d resolution = %q, want day", w30.Resolution)
 	}
-	days := EnumerateDays(w30.SinceDay, w30.UntilDay)
+	days := kongproto.EnumerateDays(w30.SinceDay, w30.UntilDay)
 	if len(days) != 30 {
 		t.Fatalf("EnumerateDays(30) count = %d, want 30 (%s..%s)", len(days), w30.SinceDay, w30.UntilDay)
 	}
 
 	// Verify DST fall-back calendar arithmetic still returns exactly 7 days.
-	dstLoc, _ := ResolveLocation("America/New_York")
+	dstLoc, _ := kongproto.ResolveLocation("America/New_York")
 	afterDST := time.Date(2026, 11, 4, 12, 0, 0, 0, dstLoc)
-	w7 := MakeWindow(7, afterDST, dstLoc)
-	if got := len(EnumerateDays(w7.SinceDay, w7.UntilDay)); got != 7 {
+	w7 := kongproto.MakeWindow(7, afterDST, dstLoc)
+	if got := len(kongproto.EnumerateDays(w7.SinceDay, w7.UntilDay)); got != 7 {
 		t.Fatalf("7d across DST count = %d, want 7", got)
 	}
 
@@ -69,17 +70,17 @@ func TestMakeWindowAndFormatters(t *testing.T) {
 		{1200000000, "1.2B"},
 	}
 	for _, tc := range cases {
-		if got := FormatTokens(tc.in); got != tc.want {
+		if got := kongproto.FormatTokens(tc.in); got != tc.want {
 			t.Fatalf("FormatTokens(%d) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	if got := FormatUSD(1234.564); got != "$1,234.56" {
+	if got := kongproto.FormatUSD(1234.564); got != "$1,234.56" {
 		t.Fatalf("FormatUSD = %q, want $1,234.56", got)
 	}
-	if got := FormatPercent(0.0004); got != "<0.1%" {
+	if got := kongproto.FormatPercent(0.0004); got != "<0.1%" {
 		t.Fatalf("FormatPercent(0.0004) = %q, want <0.1%%", got)
 	}
-	if got := FormatPercent(0.25); got != "25%" {
+	if got := kongproto.FormatPercent(0.25); got != "25%" {
 		t.Fatalf("FormatPercent(0.25) = %q, want 25%%", got)
 	}
 }
@@ -142,10 +143,10 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 
 	// Standard vs fast pricing & speed premium (below 272k context tier)
 	rec := UsageRecord{
-		Provider: ProviderCodex,
+		Provider: kongproto.ProviderCodex,
 		Model:    "gpt-5.4",
-		Speed:    SpeedFast,
-		Totals: TokenTotals{
+		Speed:    kongproto.SpeedFast,
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: 100_000,
 			CachedInputTokens:   100_000,
 			OutputTokens:        10_000,
@@ -157,16 +158,16 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 	if math.Abs(priced.CostUSD-0.85) > 1e-6 || math.Abs(priced.SpeedPremiumUSD-0.425) > 1e-6 {
 		t.Fatalf("fast priced = %+v, want cost=0.85 premium=0.425", priced)
 	}
-	if priced.CostSource != CostSourceModelPriced {
+	if priced.CostSource != kongproto.CostSourceModelPriced {
 		t.Fatalf("costSource = %q, want modelPriced", priced.CostSource)
 	}
 
 	// Context tier > 272k
 	largeRec := UsageRecord{
-		Provider: ProviderCodex,
+		Provider: kongproto.ProviderCodex,
 		Model:    "gpt-5.4",
-		Speed:    SpeedStandard,
-		Totals: TokenTotals{
+		Speed:    kongproto.SpeedStandard,
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: 300_000,
 			OutputTokens:        10_000,
 		},
@@ -180,11 +181,11 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 	// Provider reported cost scales category breakdown proportionally
 	rep := 2.0
 	repRec := UsageRecord{
-		Provider:        ProviderClaude,
+		Provider:        kongproto.ProviderClaude,
 		Model:           "claude-sonnet-4-6",
 		ReportedCostUSD: &rep,
-		Speed:           SpeedStandard,
-		Totals: TokenTotals{
+		Speed:           kongproto.SpeedStandard,
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: 500_000, // list $1.50
 			CacheCreationTokens: 200_000, // 100k 5m ($0.375) + 100k 1h ($0.60) = $0.975
 			OutputTokens:        100_000, // list $1.50
@@ -192,7 +193,7 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 		CacheCreation1hTokens: 100_000,
 	}
 	repPriced := PriceRecord(tbl, repRec, nil)
-	if repPriced.CostSource != CostSourceProviderReported || math.Abs(repPriced.CostUSD-2.0) > 1e-9 {
+	if repPriced.CostSource != kongproto.CostSourceProviderReported || math.Abs(repPriced.CostUSD-2.0) > 1e-9 {
 		t.Fatalf("provider reported = %+v", repPriced)
 	}
 	if repPriced.CategoryCostUSD == nil || math.Abs(repPriced.CategoryCostUSD.Sum()-2.0) > 1e-6 {
@@ -200,7 +201,7 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 	}
 
 	// User price override supersedes provider reported cost
-	overrides := CreateOverrideRateTable(map[string]ModelPriceOverride{
+	overrides := CreateOverrideRateTable(map[string]kongproto.ModelPriceOverride{
 		"claude-sonnet-4-6": {
 			InputCostPerMillionTokens:  10,
 			OutputCostPerMillionTokens: 20,
@@ -208,7 +209,7 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 	})
 	ovPriced := PriceRecord(tbl, repRec, overrides)
 	// Fallback cache write = input rate (10/M) -> (0.5 + 0.2)*10 + 0.1*20 = 9.0
-	if ovPriced.CostSource != CostSourceModelPriced || math.Abs(ovPriced.CostUSD-9.0) > 1e-6 {
+	if ovPriced.CostSource != kongproto.CostSourceModelPriced || math.Abs(ovPriced.CostUSD-9.0) > 1e-6 {
 		t.Fatalf("override cost = %+v, want 9.0 modelPriced", ovPriced)
 	}
 }
@@ -332,44 +333,44 @@ func TestCodexClaudePiGrokOpenCodeReadersAndIncrementalResume(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := MakeWindow(7, now, time.UTC)
+	w := kongproto.MakeWindow(7, now, time.UTC)
 	sum1, err := svc.GetSummary(context.Background(), w.ToInput(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged1 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
+	merged1 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
 
 	// Codex: parent (600 uncached + 400 cached + 200 out = 1200) + fork genuine (400 uncached + 100 cached + 100 out = 600) = 1800
-	if got := merged1.Providers[ProviderCodex].Totals.Total(); got != 1800 {
+	if got := merged1.Providers[kongproto.ProviderCodex].Totals.Total(); got != 1800 {
 		t.Fatalf("Codex total tokens = %d, want 1800 (burst copy must be suppressed)", got)
 	}
-	if merged1.Providers[ProviderCodex].Sessions != 2 {
-		t.Fatalf("Codex sessions = %d, want 2", merged1.Providers[ProviderCodex].Sessions)
+	if merged1.Providers[kongproto.ProviderCodex].Sessions != 2 {
+		t.Fatalf("Codex sessions = %d, want 2", merged1.Providers[kongproto.ProviderCodex].Sessions)
 	}
 
 	// Claude: msg-1 max (100 + 50 + 20 + 80 = 250) + advisor (200 + 40 = 240) = 490; <synthetic> skipped
-	if got := merged1.Providers[ProviderClaude].Totals.Total(); got != 490 {
+	if got := merged1.Providers[kongproto.ProviderClaude].Totals.Total(); got != 490 {
 		t.Fatalf("Claude total tokens = %d, want 490", got)
 	}
-	if math.Abs(merged1.Providers[ProviderClaude].CostUSD-0.05) < 1e-6 {
+	if math.Abs(merged1.Providers[kongproto.ProviderClaude].CostUSD-0.05) < 1e-6 {
 		// Plus advisor cost! Verify > 0.05
 	}
 
 	// Grok: uncached (300 - 100) + cached 100 + out 50 = 350, cost = 0.20
-	if got := merged1.Providers[ProviderGrok].Totals.Total(); got != 350 {
+	if got := merged1.Providers[kongproto.ProviderGrok].Totals.Total(); got != 350 {
 		t.Fatalf("Grok total tokens = %d, want 350", got)
 	}
-	if math.Abs(merged1.Providers[ProviderGrok].CostUSD-0.20) > 1e-6 {
-		t.Fatalf("Grok cost = %v, want 0.20", merged1.Providers[ProviderGrok].CostUSD)
+	if math.Abs(merged1.Providers[kongproto.ProviderGrok].CostUSD-0.20) > 1e-6 {
+		t.Fatalf("Grok cost = %v, want 0.20", merged1.Providers[kongproto.ProviderGrok].CostUSD)
 	}
 
 	// Pi: 400 + 100 + 60 = 560
-	if got := merged1.Providers[ProviderPi].Totals.Total(); got != 560 {
+	if got := merged1.Providers[kongproto.ProviderPi].Totals.Total(); got != 560 {
 		t.Fatalf("Pi total tokens = %d, want 560", got)
 	}
 
 	// OpenCode: input 200 + read 50 + output(30+20=50) = 300
-	if got := merged1.Providers[ProviderOpenCode].Totals.Total(); got != 300 {
+	if got := merged1.Providers[kongproto.ProviderOpenCode].Totals.Total(); got != 300 {
 		t.Fatalf("OpenCode total tokens = %d, want 300", got)
 	}
 
@@ -405,19 +406,19 @@ func TestCodexClaudePiGrokOpenCodeReadersAndIncrementalResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged2 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
-	if got := merged2.Providers[ProviderCodex].Totals.Total(); got != 2150 {
+	merged2 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
+	if got := merged2.Providers[kongproto.ProviderCodex].Totals.Total(); got != 2150 {
 		t.Fatalf("Codex total after incremental append = %d, want 2150", got)
 	}
 
 	// Multi-host duplicate source deduplication (same fingerprint across two env entries)
 	sumOlder := sum2
 	sumOlder.ReadAt = now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
-	mergedDup := MergeSummaries([]EnvSummaryInput{
+	mergedDup := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{
 		{ServerID: "local", ServerLabel: "Local", Summary: sum2},
 		{ServerID: "remote-loopback", ServerLabel: "Mac Mirror", Summary: sumOlder},
 	}, nil)
-	if got := mergedDup.Providers[ProviderCodex].Totals.Total(); got != 2150 {
+	if got := mergedDup.Providers[kongproto.ProviderCodex].Totals.Total(); got != 2150 {
 		t.Fatalf("Duplicate source was double-counted: %d, want 2150", got)
 	}
 	if len(mergedDup.DuplicateSources) == 0 {
@@ -427,7 +428,7 @@ func TestCodexClaudePiGrokOpenCodeReadersAndIncrementalResume(t *testing.T) {
 	// Model alias resolution (cycle-safe!) + custom price override persistence
 	target := "gpt-5.1"
 	cycA, cycB := "loopA", "loopB"
-	updated, changed, err := svc2.UpdateSettings(UsageSettingsPatch{
+	updated, changed, err := svc2.UpdateSettings(kongproto.UsageSettingsPatch{
 		ModelAliases: map[string]*string{
 			"deepseek-chat": &target,
 			cycA:            &cycB,
@@ -441,10 +442,10 @@ func TestCodexClaudePiGrokOpenCodeReadersAndIncrementalResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mergedAlias := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumAlias}}, nil)
+	mergedAlias := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sumAlias}}, nil)
 	foundAliased := false
 	for _, m := range mergedAlias.Models {
-		if m.Provider == ProviderOpenCode && m.Model == "gpt-5.1" {
+		if m.Provider == kongproto.ProviderOpenCode && m.Model == "gpt-5.1" {
 			foundAliased = true
 		}
 	}
@@ -455,20 +456,20 @@ func TestCodexClaudePiGrokOpenCodeReadersAndIncrementalResume(t *testing.T) {
 
 func TestCollectLimitPoolsAndWeeklySuppressionAndRefreshRates(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
-	accounts := []HostLimitAccount{
+	accounts := []kongproto.HostLimitAccount{
 		{
 			ServerID:    "local",
 			ServerLabel: "Local",
-			Account: ProviderAccountLimits{
-				Driver:     ProviderCodex,
+			Account: kongproto.ProviderAccountLimits{
+				Driver:     kongproto.ProviderCodex,
 				AccountKey: "acc-1",
 				Email:      "alice@example.com",
 				PlanType:   "plus", // weight 1
 				CheckedAt:  now.Add(-time.Minute).Format(time.RFC3339),
-				Credits:    &AccountCredits{HasCredits: true, Balance: "100.5"},
-				Windows: []LimitWindow{
-					{ID: "primary", Kind: LimitWindowSession, Label: "Session", UsedPercent: 40, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
-					{ID: "secondary", Kind: LimitWindowWeekly, Label: "Weekly", UsedPercent: 100, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
+				Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "100.5"},
+				Windows: []kongproto.LimitWindow{
+					{ID: "primary", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 40, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
+					{ID: "secondary", Kind: kongproto.LimitWindowWeekly, Label: "Weekly", UsedPercent: 100, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
 				},
 			},
 		},
@@ -476,37 +477,37 @@ func TestCollectLimitPoolsAndWeeklySuppressionAndRefreshRates(t *testing.T) {
 		{
 			ServerID:    "remote-1",
 			ServerLabel: "Studio",
-			Account: ProviderAccountLimits{
-				Driver:     ProviderCodex,
+			Account: kongproto.ProviderAccountLimits{
+				Driver:     kongproto.ProviderCodex,
 				AccountKey: "acc-1",
 				Email:      "alice@example.com",
 				PlanType:   "plus",
 				CheckedAt:  now.Add(-5 * time.Minute).Format(time.RFC3339),
-				Windows: []LimitWindow{
-					{ID: "primary", Kind: LimitWindowSession, Label: "Session", UsedPercent: 10, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
-					{ID: "secondary", Kind: LimitWindowWeekly, Label: "Weekly", UsedPercent: 10, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
+				Windows: []kongproto.LimitWindow{
+					{ID: "primary", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 10, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
+					{ID: "secondary", Kind: kongproto.LimitWindowWeekly, Label: "Weekly", UsedPercent: 10, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
 				},
 			},
 		},
 		{
 			ServerID:    "remote-2",
 			ServerLabel: "Pro Box",
-			Account: ProviderAccountLimits{
-				Driver:     ProviderCodex,
+			Account: kongproto.ProviderAccountLimits{
+				Driver:     kongproto.ProviderCodex,
 				AccountKey: "acc-2",
 				Email:      "bob@example.com",
 				PlanType:   "pro", // weight 20
 				CheckedAt:  now.Format(time.RFC3339),
-				Credits:    &AccountCredits{HasCredits: true, Balance: "250.25"},
-				Windows: []LimitWindow{
-					{ID: "primary", Kind: LimitWindowSession, Label: "Session", UsedPercent: 25, WindowDurationMins: 300, ResetsAt: now.Add(150 * time.Minute).Format(time.RFC3339)},
-					{ID: "secondary", Kind: LimitWindowWeekly, Label: "Weekly", UsedPercent: 20, WindowDurationMins: 10080, ResetsAt: now.Add(72 * time.Hour).Format(time.RFC3339)},
+				Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "250.25"},
+				Windows: []kongproto.LimitWindow{
+					{ID: "primary", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 25, WindowDurationMins: 300, ResetsAt: now.Add(150 * time.Minute).Format(time.RFC3339)},
+					{ID: "secondary", Kind: kongproto.LimitWindowWeekly, Label: "Weekly", UsedPercent: 20, WindowDurationMins: 10080, ResetsAt: now.Add(72 * time.Hour).Format(time.RFC3339)},
 				},
 			},
 		},
 	}
 
-	pools := CollectLimitPools(accounts, now)
+	pools := kongproto.CollectLimitPools(accounts, now)
 	if len(pools) != 1 || len(pools[0].Accounts) != 2 {
 		t.Fatalf("expected 1 pool with 2 deduplicated accounts, got %+v", pools)
 	}
@@ -526,25 +527,25 @@ func TestCollectLimitPoolsAndWeeklySuppressionAndRefreshRates(t *testing.T) {
 		t.Fatalf("weighted pool remaining = %d%%, want 71%%", sessWin.RemainingPercent)
 	}
 
-	if got := NormalizeCreditsBalance("19366.2485791671"); got != "19366.25" {
+	if got := kongproto.NormalizeCreditsBalance("19366.2485791671"); got != "19366.25" {
 		t.Fatalf("NormalizeCreditsBalance = %q, want 19366.25", got)
 	}
-	if got := NormalizeCreditsBalance("100.00"); got != "100" {
+	if got := kongproto.NormalizeCreditsBalance("100.00"); got != "100" {
 		t.Fatalf("NormalizeCreditsBalance integer = %q, want 100", got)
 	}
-	if got := FormatCreditsBalance("19366.2485791671"); got != "19,366.25" {
+	if got := kongproto.FormatCreditsBalance("19366.2485791671"); got != "19,366.25" {
 		t.Fatalf("FormatCreditsBalance decimal = %q, want 19,366.25", got)
 	}
-	if got := FormatCreditsBalance("19368.5"); got != "19,368.50" {
+	if got := kongproto.FormatCreditsBalance("19368.5"); got != "19,368.50" {
 		t.Fatalf("FormatCreditsBalance fixed 2 decimals = %q, want 19,368.50", got)
 	}
-	if got := FormatCreditsBalance("1000"); got != "1,000" {
+	if got := kongproto.FormatCreditsBalance("1000"); got != "1,000" {
 		t.Fatalf("FormatCreditsBalance int = %q, want 1,000", got)
 	}
-	if HasDisplayableCredits(&AccountCredits{HasCredits: false, Unlimited: false, Balance: "0"}) {
+	if kongproto.HasDisplayableCredits(&kongproto.AccountCredits{HasCredits: false, Unlimited: false, Balance: "0"}) {
 		t.Fatal("expected zero non-credited snapshot not to be displayable")
 	}
-	if !IsDepletedCredits(&AccountCredits{HasCredits: true, Unlimited: false, Balance: "0"}) {
+	if !kongproto.IsDepletedCredits(&kongproto.AccountCredits{HasCredits: true, Unlimited: false, Balance: "0"}) {
 		t.Fatal("expected hasCredits=true balance=0 to report depleted")
 	}
 
@@ -573,7 +574,7 @@ func TestCollectLimitPoolsAndWeeklySuppressionAndRefreshRates(t *testing.T) {
 	if _, ok := LookupRate(tblDisk, "test-model"); !ok {
 		t.Fatal("missing custom/test-model bare alias from disk rate cache")
 	}
-	if got := MaskEmail("alice@example.com"); got != "al***@example.com" {
+	if got := kongproto.MaskEmail("alice@example.com"); got != "al***@example.com" {
 		t.Fatalf("MaskEmail = %q", got)
 	}
 }
@@ -748,14 +749,14 @@ func TestAntigravitySQLiteWALAndProtobufUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := MakeWindow(7, now, time.UTC)
+	w := kongproto.MakeWindow(7, now, time.UTC)
 	sum1, err := svc.GetSummary(context.Background(), w.ToInput(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
+	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum1}}, nil)
 
-	agProv := merged.Providers[ProviderAntigravity]
+	agProv := merged.Providers[kongproto.ProviderAntigravity]
 	if agProv.Sessions != 2 {
 		t.Fatalf("Antigravity sessions = %d, want 2", agProv.Sessions)
 	}
@@ -790,9 +791,9 @@ func TestAntigravitySQLiteWALAndProtobufUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged2 := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
-	if merged2.Providers[ProviderAntigravity].Totals.Total() != 1_095_000 {
-		t.Fatalf("warm cache totals mismatch: %d", merged2.Providers[ProviderAntigravity].Totals.Total())
+	merged2 := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum2}}, nil)
+	if merged2.Providers[kongproto.ProviderAntigravity].Totals.Total() != 1_095_000 {
+		t.Fatalf("warm cache totals mismatch: %d", merged2.Providers[kongproto.ProviderAntigravity].Totals.Total())
 	}
 }
 
@@ -837,7 +838,7 @@ func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
 	// Internal Antigravity quota APIs are never queried, so Limits returns 0 Antigravity accounts.
 	snap := svc.Limits(context.Background(), true)
 	for _, acc := range snap.Accounts {
-		if acc.Driver == ProviderAntigravity {
+		if acc.Driver == kongproto.ProviderAntigravity {
 			t.Fatalf("expected 0 Antigravity quota accounts, got %+v", snap.Accounts)
 		}
 	}
@@ -862,14 +863,14 @@ func TestAntigravityHostVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := MakeWindow(30, now, time.Local)
+	w := kongproto.MakeWindow(30, now, time.Local)
 	sum, err := svc.GetSummary(context.Background(), w.ToInput(true))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var scanned, skipped, sessions int
 	for _, src := range sum.Sources {
-		if src.Fingerprint.Provider == ProviderAntigravity && src.Status != SourceStatusMissing {
+		if src.Fingerprint.Provider == kongproto.ProviderAntigravity && src.Status != kongproto.SourceStatusMissing {
 			scanned += src.ScannedFiles
 			skipped += src.SkippedFiles
 			sessions += src.DistinctSessions
@@ -877,12 +878,12 @@ func TestAntigravityHostVerification(t *testing.T) {
 				src.Fingerprint.ResolvedHomePath, src.Status, src.ScannedFiles, src.SkippedFiles, src.DistinctSessions)
 		}
 	}
-	merged := MergeSummaries([]EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
-	ag := merged.Providers[ProviderAntigravity]
+	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
+	ag := merged.Providers[kongproto.ProviderAntigravity]
 	t.Logf("Antigravity 30d: scanMs=%d scanned=%d skipped=%d sessions=%d tokens=%d cost=$%.2f unpricedRecords=%d",
 		sum.ScanDurationMs, scanned, skipped, ag.Sessions, ag.Totals.Total(), ag.CostUSD, ag.UnpricedRecords)
 	for _, m := range merged.Models {
-		if m.Provider == ProviderAntigravity {
+		if m.Provider == kongproto.ProviderAntigravity {
 			t.Logf("  agy model=%s tokens=%d cost=$%.2f unpriced=%v", m.Model, m.Totals.Total(), m.CostUSD, m.IsCostUnknown())
 		}
 	}
@@ -897,10 +898,10 @@ func TestAntigravityHostVerification(t *testing.T) {
 func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
 	weeklyReset := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
-	win := func(used float64) []LimitWindow {
-		return []LimitWindow{{
+	win := func(used float64) []kongproto.LimitWindow {
+		return []kongproto.LimitWindow{{
 			ID:                 "secondary",
-			Kind:               LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Weekly",
 			UsedPercent:        used,
 			WindowDurationMins: 7 * 24 * 60,
@@ -909,20 +910,20 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 	}
 
 	t.Run("merges single-workspace account across hosts and preserves resetCredits/plan without doubling credits", func(t *testing.T) {
-		raw := []HostLimitAccount{
+		raw := []kongproto.HostLimitAccount{
 			{
 				ServerID:    "local",
 				ServerLabel: "MacBook",
-				Account: ProviderAccountLimits{
-					Driver:       ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:       kongproto.ProviderCodex,
 					AccountKey:   "or@icloud.com",
 					Email:        "or@icloud.com",
 					WorkspaceID:  "acct-ws-1",
 					PlanType:     "pro",
 					CheckedAt:    now.Add(-2 * time.Minute).Format(time.RFC3339),
 					Windows:      win(21),
-					Credits:      &AccountCredits{HasCredits: true, Balance: "9442.79"},
-					ResetCredits: &ResetCredits{AvailableCount: 2},
+					Credits:      &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
+					ResetCredits: &kongproto.ResetCredits{AvailableCount: 2},
 					Redeemable:   true,
 				},
 			},
@@ -930,17 +931,17 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "remote-lab",
 				ServerLabel: "lab-pc-01",
-				Account: ProviderAccountLimits{
-					Driver:     ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:     kongproto.ProviderCodex,
 					AccountKey: "OR@ICLOUD.COM",
 					Email:      "OR@ICLOUD.COM",
 					CheckedAt:  now.Add(-30 * time.Second).Format(time.RFC3339),
 					Windows:    win(22),
-					Credits:    &AccountCredits{HasCredits: true, Balance: "9440.50"},
+					Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "9440.50"},
 				},
 			},
 		}
-		pools := CollectLimitPools(raw, now)
+		pools := kongproto.CollectLimitPools(raw, now)
 		if len(pools) != 1 || len(pools[0].Accounts) != 1 {
 			t.Fatalf("expected 1 deduplicated Codex account, got %+v", pools)
 		}
@@ -967,12 +968,12 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 	})
 
 	t.Run("keeps distinct workspaces under same email apart and refuses guessing when multiple exist", func(t *testing.T) {
-		raw := []HostLimitAccount{
+		raw := []kongproto.HostLimitAccount{
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:      ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:      kongproto.ProviderCodex,
 					AccountKey:  "same@example.com",
 					Email:       "same@example.com",
 					WorkspaceID: "ws-business",
@@ -983,8 +984,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:      ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:      kongproto.ProviderCodex,
 					AccountKey:  "same@example.com",
 					Email:       "same@example.com",
 					WorkspaceID: "ws-plus",
@@ -996,8 +997,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-b",
 				ServerLabel: "Desktop",
-				Account: ProviderAccountLimits{
-					Driver:      ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:      kongproto.ProviderCodex,
 					AccountKey:  "same@example.com",
 					Email:       "same@example.com",
 					WorkspaceID: "ws-plus",
@@ -1009,8 +1010,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:       ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:       kongproto.ProviderCodex,
 					AccountKey:   "same@example.com",
 					Email:        "same@example.com",
 					CheckedAt:    now.Format(time.RFC3339),
@@ -1021,19 +1022,19 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 				},
 			},
 		}
-		pools := CollectLimitPools(raw, now)
+		pools := kongproto.CollectLimitPools(raw, now)
 		if len(pools) != 1 || len(pools[0].Accounts) != 3 {
 			t.Fatalf("expected 3 accounts (ws-business, merged ws-plus, ambiguous hub), got %d: %+v", len(pools[0].Accounts), pools[0].Accounts)
 		}
 	})
 
 	t.Run("includes unreadable workspace in workspace count so no-workspace report is not guessed into wrong workspace", func(t *testing.T) {
-		raw := []HostLimitAccount{
+		raw := []kongproto.HostLimitAccount{
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:      ProviderClaude,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:      kongproto.ProviderClaude,
 					AccountKey:  "same@example.com",
 					Email:       "same@example.com",
 					WorkspaceID: "org-a",
@@ -1044,8 +1045,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:            ProviderClaude,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:            kongproto.ProviderClaude,
 					AccountKey:        "same@example.com",
 					Email:             "same@example.com",
 					WorkspaceID:       "org-b",
@@ -1056,8 +1057,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Laptop",
-				Account: ProviderAccountLimits{
-					Driver:       ProviderClaude,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:       kongproto.ProviderClaude,
 					AccountKey:   "same@example.com",
 					Email:        "same@example.com",
 					CheckedAt:    now.Format(time.RFC3339),
@@ -1068,19 +1069,19 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 				},
 			},
 		}
-		pools := CollectLimitPools(raw, now)
+		pools := kongproto.CollectLimitPools(raw, now)
 		if len(pools) != 1 || len(pools[0].Accounts) != 2 {
 			t.Fatalf("expected 2 accounts (org-a + unmerged hub), got %+v", pools)
 		}
 	})
 
 	t.Run("keeps anonymous fallback accounts separate by host and deduplicates shared remote hubs", func(t *testing.T) {
-		raw := []HostLimitAccount{
+		raw := []kongproto.HostLimitAccount{
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Host A",
-				Account: ProviderAccountLimits{
-					Driver:     ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:     kongproto.ProviderCodex,
 					AccountKey: "codex-default",
 					CheckedAt:  now.Format(time.RFC3339),
 					Windows:    win(10),
@@ -1089,8 +1090,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-b",
 				ServerLabel: "Host B",
-				Account: ProviderAccountLimits{
-					Driver:     ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:     kongproto.ProviderCodex,
 					AccountKey: "codex-default",
 					CheckedAt:  now.Format(time.RFC3339),
 					Windows:    win(20),
@@ -1100,8 +1101,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Host A",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderClaude,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:         kongproto.ProviderClaude,
 					AccountKey:     "hub:local-id-1:acct-1.json",
 					SourceID:       "local-id-1",
 					SourceLabel:    "Shared Hub",
@@ -1114,8 +1115,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-b",
 				ServerLabel: "Host B",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderClaude,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:         kongproto.ProviderClaude,
 					AccountKey:     "hub:local-id-2:acct-1.json",
 					SourceID:       "local-id-2",
 					SourceLabel:    "Shared Hub",
@@ -1129,8 +1130,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-a",
 				ServerLabel: "Host A",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderGrok,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:         kongproto.ProviderGrok,
 					AccountKey:     "hub:h1:acct-1.json",
 					SourceID:       "h1",
 					SourceLabel:    "Local Hub",
@@ -1143,8 +1144,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "host-b",
 				ServerLabel: "Host B",
-				Account: ProviderAccountLimits{
-					Driver:         ProviderGrok,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:         kongproto.ProviderGrok,
 					AccountKey:     "hub:h1:acct-1.json",
 					SourceID:       "h1",
 					SourceLabel:    "Local Hub",
@@ -1155,29 +1156,29 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 				},
 			},
 		}
-		pools := CollectLimitPools(raw, now)
-		gotCounts := make(map[ProviderKind]int)
+		pools := kongproto.CollectLimitPools(raw, now)
+		gotCounts := make(map[kongproto.ProviderKind]int)
 		for _, p := range pools {
 			gotCounts[p.Driver] = len(p.Accounts)
 		}
-		if gotCounts[ProviderCodex] != 2 {
-			t.Fatalf("anonymous codex-default across 2 hosts should stay 2, got %d", gotCounts[ProviderCodex])
+		if gotCounts[kongproto.ProviderCodex] != 2 {
+			t.Fatalf("anonymous codex-default across 2 hosts should stay 2, got %d", gotCounts[kongproto.ProviderCodex])
 		}
-		if gotCounts[ProviderClaude] != 1 {
-			t.Fatalf("shared remote hub across 2 hosts should merge to 1, got %d", gotCounts[ProviderClaude])
+		if gotCounts[kongproto.ProviderClaude] != 1 {
+			t.Fatalf("shared remote hub across 2 hosts should merge to 1, got %d", gotCounts[kongproto.ProviderClaude])
 		}
-		if gotCounts[ProviderGrok] != 2 {
-			t.Fatalf("loopback hubs across 2 hosts should stay 2, got %d", gotCounts[ProviderGrok])
+		if gotCounts[kongproto.ProviderGrok] != 2 {
+			t.Fatalf("loopback hubs across 2 hosts should stay 2, got %d", gotCounts[kongproto.ProviderGrok])
 		}
 	})
 
 	t.Run("suppresses probeFailed error when another host already provided limits for the same account", func(t *testing.T) {
-		raw := []HostLimitAccount{
+		raw := []kongproto.HostLimitAccount{
 			{
 				ServerID:    "local",
 				ServerLabel: "Local",
-				Account: ProviderAccountLimits{
-					Driver:            ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:            kongproto.ProviderCodex,
 					AccountKey:        "or@icloud.com",
 					Email:             "or@icloud.com",
 					WorkspaceID:       "ws-shared-1",
@@ -1189,21 +1190,21 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 			{
 				ServerID:    "lab-host",
 				ServerLabel: "kong-lab-pc-01",
-				Account: ProviderAccountLimits{
-					Driver:      ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:      kongproto.ProviderCodex,
 					AccountKey:  "or@icloud.com",
 					Email:       "or@icloud.com",
 					WorkspaceID: "ws-shared-1",
 					CheckedAt:   now.Format(time.RFC3339),
-					Credits:     &AccountCredits{HasCredits: true, Balance: "9442.79"},
+					Credits:     &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
 					Windows:     win(79),
 				},
 			},
 			{
 				ServerID:    "other-host",
 				ServerLabel: "Other Host",
-				Account: ProviderAccountLimits{
-					Driver:            ProviderCodex,
+				Account: kongproto.ProviderAccountLimits{
+					Driver:            kongproto.ProviderCodex,
 					AccountKey:        "other@icloud.com",
 					Email:             "other@icloud.com",
 					WorkspaceID:       "ws-other-2",
@@ -1213,8 +1214,8 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 				},
 			},
 		}
-		pools := CollectLimitPools(raw, now)
-		if len(pools) != 1 || pools[0].Driver != ProviderCodex {
+		pools := kongproto.CollectLimitPools(raw, now)
+		if len(pools) != 1 || pools[0].Driver != kongproto.ProviderCodex {
 			t.Fatalf("expected 1 Codex pool, got %+v", pools)
 		}
 		if len(pools[0].Accounts) != 1 {
@@ -1287,9 +1288,9 @@ func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
 	t.Run("uses fresh rollout limits when live Codex probe fails", func(t *testing.T) {
 		codexHome := filepath.Join(t.TempDir(), "codex")
 		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
-			return []ProviderAccountLimits{{
-				Driver:            ProviderCodex,
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
+			return []kongproto.ProviderAccountLimits{{
+				Driver:            kongproto.ProviderCodex,
 				AccountKey:        "or@icloud.com",
 				Email:             "or@icloud.com",
 				WorkspaceID:       "ws-local-1",
@@ -1322,9 +1323,9 @@ func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
 		codexHome := filepath.Join(t.TempDir(), "codex")
 		staleTS := now.Add(-72 * time.Hour).Format(time.RFC3339)
 		writeRollout(t, codexHome, staleTS, pastReset, now.Add(-72*time.Hour))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
-			return []ProviderAccountLimits{{
-				Driver:            ProviderCodex,
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
+			return []kongproto.ProviderAccountLimits{{
+				Driver:            kongproto.ProviderCodex,
 				AccountKey:        "or@icloud.com",
 				Email:             "or@icloud.com",
 				WorkspaceID:       "ws-local-1",
@@ -1343,9 +1344,9 @@ func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
 	t.Run("does not replace apiKey unavailable state with rollout limits", func(t *testing.T) {
 		codexHome := filepath.Join(t.TempDir(), "codex")
 		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
-			return []ProviderAccountLimits{{
-				Driver:            ProviderCodex,
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
+			return []kongproto.ProviderAccountLimits{{
+				Driver:            kongproto.ProviderCodex,
 				AccountKey:        "codex-default",
 				AuthMode:          "apikey",
 				CheckedAt:         now.Format(time.RFC3339),

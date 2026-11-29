@@ -1,9 +1,8 @@
 package kongrpc
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/termsvc"
 )
 
 // BootstrapInput configures server.bootstrap payload projection.
@@ -33,21 +32,21 @@ type BootstrapInput struct {
 }
 
 type BootstrapOutput struct {
-	ClientID            string                             `json:"client_id"`
-	ServerStatus        kongproto.ServerStatus             `json:"server_status"`
-	State               kongproto.StateSnapshot            `json:"state"`
-	Plugins             []kongproto.PluginInfo             `json:"plugins,omitempty"`
-	Extensions          []ExtensionStatusInfo              `json:"extensions,omitempty"`
-	ExtCatalog          []OfficialCatalogEntry             `json:"ext_catalog,omitempty"`
-	AgentIndex          agentsvc.IndexSnapshot             `json:"agent_index"`
-	AgentIndexUnchanged bool                               `json:"agent_index_unchanged,omitempty"`
-	AgentIndexDeltas    []agentsvc.IndexDelta              `json:"agent_index_deltas,omitempty"`
-	Terminals           []termsvc.SessionInfo              `json:"terminals,omitempty"`
-	DataTickets         map[string]string                  `json:"data_tickets,omitempty"`
-	Hosts               []kongproto.HostRecord             `json:"hosts,omitempty"`
-	MeshProfile         *kongproto.MeshProfile             `json:"mesh_profile,omitempty"`
-	NodeConfig          *kongproto.NodeConfig              `json:"node_config,omitempty"`
-	WorkspaceLayout     *kongproto.WorkspaceLayoutDocument `json:"workspace_layout,omitempty"`
-	Drafts              map[string]agentsvc.ComposerDraft  `json:"drafts,omitempty"`
-	MeshNodes           []MeshNodeSummary                  `json:"mesh_nodes,omitempty"`
+	ClientID            string                              `json:"client_id"`
+	ServerStatus        kongproto.ServerStatus              `json:"server_status"`
+	State               kongproto.StateSnapshot             `json:"state"`
+	Plugins             []kongproto.PluginInfo              `json:"plugins,omitempty"`
+	Extensions          []ExtensionStatusInfo               `json:"extensions,omitempty"`
+	ExtCatalog          []OfficialCatalogEntry              `json:"ext_catalog,omitempty"`
+	AgentIndex          agentproto.IndexSnapshot            `json:"agent_index"`
+	AgentIndexUnchanged bool                                `json:"agent_index_unchanged,omitempty"`
+	AgentIndexDeltas    []agentproto.IndexDelta             `json:"agent_index_deltas,omitempty"`
+	Terminals           []kongproto.SessionInfo             `json:"terminals,omitempty"`
+	DataTickets         map[string]string                   `json:"data_tickets,omitempty"`
+	Hosts               []kongproto.HostRecord              `json:"hosts,omitempty"`
+	MeshProfile         *kongproto.MeshProfile              `json:"mesh_profile,omitempty"`
+	NodeConfig          *kongproto.NodeConfig               `json:"node_config,omitempty"`
+	WorkspaceLayout     *kongproto.WorkspaceLayoutDocument  `json:"workspace_layout,omitempty"`
+	Drafts              map[string]agentproto.ComposerDraft `json:"drafts,omitempty"`
+	MeshNodes           []MeshNodeSummary                   `json:"mesh_nodes,omitempty"`
 }

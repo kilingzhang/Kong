@@ -7,9 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
-
-	"kong/internal/agentsvc"
 )
 
 // Canonical built-in control tool names exposed by the dynamically scoped gateway.
@@ -143,7 +142,7 @@ type ToolDecl struct {
 	Name          string
 	Description   string
 	InputSchema   json.RawMessage
-	ExposeToModel func(sess *agentsvc.Session) bool
+	ExposeToModel func(sess *agentproto.Session) bool
 	TargetCheck   TargetCheck
 
 	// ResolveTargetCheck optionally refines TargetCheck from call arguments (for example,
@@ -151,7 +150,7 @@ type ToolDecl struct {
 	ResolveTargetCheck func(args json.RawMessage) TargetCheck
 	// DescribeForSession optionally narrows the description and JSON schema exposed to a specific
 	// session role (for example, hiding Coordinator-only swarm_manage actions from Workers).
-	DescribeForSession func(sess *agentsvc.Session) (description string, inputSchema json.RawMessage)
+	DescribeForSession func(sess *agentproto.Session) (description string, inputSchema json.RawMessage)
 }
 
 // SwarmMemberInfo supplies live Swarm membership and ownership state for lock-held TargetCheck validation.
@@ -288,42 +287,42 @@ func BuiltInToolDecls() []ToolDecl {
 			Name:          ToolWorktreeStatus,
 			Description:   "Inspect whether the current session is in a local Git checkout or an isolated worktree, its branch, dirty files, and whether it can hand off into a worktree.",
 			InputSchema:   schemaWorktreeStatus,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolWorktreeHandoff,
 			Description:   "Move the current local Git session into a newly created isolated Git worktree and optionally continue with a follow-up prompt in the new worktree.",
 			InputSchema:   schemaWorktreeHandoff,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceList,
 			Description:   "List iOS Simulators and Android Emulators on every device host, what each host can run, and what is open in this thread's Device panel. Call before device_open when you do not know a device id.",
 			InputSchema:   schemaDeviceList,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceOpen,
 			Description:   "Open a simulator or emulator for this thread. Pass deviceId and hostId from device_list. Boots it if needed and shows it in the user's Device panel. Returns the agent-device CLI call pinned to that device. Drive the device with that CLI.",
 			InputSchema:   schemaDeviceOpen,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceScreenshot,
 			Description:   "Get a PNG of an open device's screen. For taps and text, use the agent-device CLI.",
 			InputSchema:   schemaDeviceTarget,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 		{
 			Name:          ToolDeviceClose,
 			Description:   "Remove a device from this thread's Device panel. shutdown=true also turns it off.",
 			InputSchema:   schemaDeviceClose,
-			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			ExposeToModel: func(*agentproto.Session) bool { return false },
 			TargetCheck:   TargetCallerSelf,
 		},
 	}
@@ -338,34 +337,34 @@ func builtInDeclByName(name string) (ToolDecl, bool) {
 	return ToolDecl{}, false
 }
 
-func allSchedulersNil(sess *agentsvc.Session) bool {
+func allSchedulersNil(sess *agentproto.Session) bool {
 	return sess == nil || (sess.Schedulers.Goal == nil && sess.Schedulers.Orchestrator == nil && sess.Schedulers.Swarm == nil)
 }
 
-func hasControlOrHistoryTools(sess *agentsvc.Session) bool {
+func hasControlOrHistoryTools(sess *agentproto.Session) bool {
 	if sess == nil {
 		return false
 	}
 	return !allSchedulersNil(sess) || sess.NeedsThreadReadTool()
 }
 
-func exposeThreadRead(sess *agentsvc.Session) bool {
+func exposeThreadRead(sess *agentproto.Session) bool {
 	return sess != nil && sess.NeedsThreadReadTool()
 }
 
-func isGoalActive(sess *agentsvc.Session) bool {
+func isGoalActive(sess *agentproto.Session) bool {
 	return sess != nil &&
 		sess.Schedulers.Goal != nil &&
 		strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active")
 }
 
-func isOrchestratorActive(sess *agentsvc.Session) bool {
+func isOrchestratorActive(sess *agentproto.Session) bool {
 	return sess != nil &&
 		sess.Schedulers.Orchestrator != nil &&
 		sess.Schedulers.Orchestrator.Enabled
 }
 
-func normalizedOrchestratorPhase(sess *agentsvc.Session) string {
+func normalizedOrchestratorPhase(sess *agentproto.Session) string {
 	if !isOrchestratorActive(sess) {
 		return ""
 	}
@@ -376,11 +375,11 @@ func normalizedOrchestratorPhase(sess *agentsvc.Session) string {
 	return phase
 }
 
-func isSwarmActive(sess *agentsvc.Session) bool {
+func isSwarmActive(sess *agentproto.Session) bool {
 	return swarmIDOf(sess) != ""
 }
 
-func swarmIDOf(sess *agentsvc.Session) string {
+func swarmIDOf(sess *agentproto.Session) string {
 	if sess == nil || sess.Schedulers.Swarm == nil {
 		return ""
 	}
@@ -390,25 +389,25 @@ func swarmIDOf(sess *agentsvc.Session) string {
 	return strings.TrimSpace(sess.Lineage.SwarmID)
 }
 
-func memberNameOf(sess *agentsvc.Session) string {
+func memberNameOf(sess *agentproto.Session) string {
 	if sess == nil || sess.Schedulers.Swarm == nil {
 		return ""
 	}
 	return strings.TrimSpace(sess.Schedulers.Swarm.MemberName)
 }
 
-func isSwarmWorker(sess *agentsvc.Session) bool {
+func isSwarmWorker(sess *agentproto.Session) bool {
 	if sess == nil {
 		return false
 	}
 	role := strings.ToLower(strings.TrimSpace(sess.Lineage.Role))
-	if role == agentsvc.SessionRoleWorker || role == agentsvc.SessionRoleVerifier {
+	if role == agentproto.SessionRoleWorker || role == agentproto.SessionRoleVerifier {
 		return true
 	}
-	if sess.Lineage.Kind == agentsvc.LineageKindSwarmChild {
+	if sess.Lineage.Kind == agentproto.LineageKindSwarmChild {
 		return true
 	}
-	if sess.Schedulers.Swarm != nil && role != agentsvc.SessionRoleCoordinator {
+	if sess.Schedulers.Swarm != nil && role != agentproto.SessionRoleCoordinator {
 		if strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
 			return true
 		}
@@ -416,22 +415,22 @@ func isSwarmWorker(sess *agentsvc.Session) bool {
 	return false
 }
 
-func isSwarmCoordinator(sess *agentsvc.Session) bool {
+func isSwarmCoordinator(sess *agentproto.Session) bool {
 	if !isSwarmActive(sess) || isSwarmWorker(sess) {
 		return false
 	}
 	role := strings.ToLower(strings.TrimSpace(sess.Lineage.Role))
-	if role == agentsvc.SessionRoleCoordinator {
+	if role == agentproto.SessionRoleCoordinator {
 		return true
 	}
-	if strings.EqualFold(memberNameOf(sess), agentsvc.SessionRoleCoordinator) {
+	if strings.EqualFold(memberNameOf(sess), agentproto.SessionRoleCoordinator) {
 		return true
 	}
 	// Root session with Swarm binding and no worker/child lineage defaults to Coordinator.
 	return strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 }
 
-func callerRoleOf(sess *agentsvc.Session) string {
+func callerRoleOf(sess *agentproto.Session) string {
 	if sess == nil {
 		return ""
 	}
@@ -441,14 +440,14 @@ func callerRoleOf(sess *agentsvc.Session) string {
 	}
 	if isSwarmActive(sess) {
 		if isSwarmCoordinator(sess) {
-			return agentsvc.SessionRoleCoordinator
+			return agentproto.SessionRoleCoordinator
 		}
-		return agentsvc.SessionRoleWorker
+		return agentproto.SessionRoleWorker
 	}
 	return ""
 }
 
-func buildCallerIdentity(sessionID string, sess *agentsvc.Session) CallerIdentity {
+func buildCallerIdentity(sessionID string, sess *agentproto.Session) CallerIdentity {
 	return CallerIdentity{
 		SessionID:  strings.TrimSpace(sessionID),
 		SwarmID:    swarmIDOf(sess),
@@ -457,7 +456,7 @@ func buildCallerIdentity(sessionID string, sess *agentsvc.Session) CallerIdentit
 	}
 }
 
-func isNonRootChild(sess *agentsvc.Session) bool {
+func isNonRootChild(sess *agentproto.Session) bool {
 	if sess == nil {
 		return true
 	}
@@ -472,7 +471,7 @@ func isNonRootChild(sess *agentsvc.Session) bool {
 // - Goal solo -> exposed
 // - Goal + Orchestrator -> exposed in plan/plan_review ONLY; HIDDEN in execute so Executor cannot bypass Planner sign-off
 // - Swarm Coordinator + Goal -> exposed on root Coordinator
-func exposeGoalComplete(sess *agentsvc.Session) bool {
+func exposeGoalComplete(sess *agentproto.Session) bool {
 	if !isGoalActive(sess) {
 		return false
 	}
@@ -491,7 +490,7 @@ func exposeGoalComplete(sess *agentsvc.Session) bool {
 
 // exposeOrcExitPlanMode exposes orc_exit_plan_mode during Orchestrator plan/plan_review
 // (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
-func exposeOrcExitPlanMode(sess *agentsvc.Session) bool {
+func exposeOrcExitPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
 	}
@@ -504,7 +503,7 @@ func exposeOrcExitPlanMode(sess *agentsvc.Session) bool {
 
 // exposeOrcEnterPlanMode exposes orc_enter_plan_mode during Orchestrator execute
 // (except on Swarm Coordinator where CoordinatorPassthrough runs planner directly).
-func exposeOrcEnterPlanMode(sess *agentsvc.Session) bool {
+func exposeOrcEnterPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
 	}
@@ -514,11 +513,11 @@ func exposeOrcEnterPlanMode(sess *agentsvc.Session) bool {
 	return normalizedOrchestratorPhase(sess) == "execute"
 }
 
-func exposeSwarmTool(sess *agentsvc.Session) bool {
+func exposeSwarmTool(sess *agentproto.Session) bool {
 	return isSwarmActive(sess)
 }
 
-func describeSwarmManageForSession(sess *agentsvc.Session) (string, json.RawMessage) {
+func describeSwarmManageForSession(sess *agentproto.Session) (string, json.RawMessage) {
 	if isSwarmWorker(sess) {
 		return "Manage Swarm roster reads, add helper workers, switch your own or self-spawned helper models, or kill self-spawned helpers.", schemaSwarmManageWorker
 	}
@@ -570,7 +569,7 @@ func checkTargetAccess(
 	targetCheck TargetCheck,
 	toolName string,
 	caller CallerIdentity,
-	liveSess *agentsvc.Session,
+	liveSess *agentproto.Session,
 	rawArgs json.RawMessage,
 	swarmAuth SwarmAuthLookup,
 ) error {
@@ -633,7 +632,7 @@ func checkTargetAccess(
 			targetSessionID = args.SessionID
 		}
 
-		if effectiveRole == agentsvc.SessionRoleCoordinator {
+		if effectiveRole == agentproto.SessionRoleCoordinator {
 			// Coordinator may manage any member within its own Swarm, never another Swarm.
 			if swarmAuth != nil && targetSessionID != "" {
 				if info, ok := swarmAuth.LookupSessionMember(targetSessionID); ok && info.SwarmID != caller.SwarmID {
@@ -696,7 +695,7 @@ func checkTargetAccess(
 		if liveMember != nil && strings.TrimSpace(liveMember.Role) != "" {
 			effectiveRole = strings.ToLower(strings.TrimSpace(liveMember.Role))
 		}
-		if effectiveRole != agentsvc.SessionRoleCoordinator {
+		if effectiveRole != agentproto.SessionRoleCoordinator {
 			return capabilityDenied(toolName, "action is restricted to the swarm coordinator")
 		}
 		return nil

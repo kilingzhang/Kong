@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -29,11 +30,11 @@ type Options struct {
 	ExecutablePath                 string
 	ResolveExecutablePath          func() string // Optional dynamic binary path resolver (tracks live Settings/CLI updates).
 	DefaultConfigDir               string
-	ResolveConfigDir               func(providerInstanceID string) string                // Optional dynamic CLAUDE_CONFIG_DIR resolver.
-	ResolveConfig                  func() agentsvc.ClaudeConfig                          // Optional live ClaudeConfig resolver (AutoCompactWindow, LaunchArgs, Env).
-	ResolveConfigForInstance       func(providerInstanceID string) agentsvc.ClaudeConfig // Optional per-instance ClaudeConfig resolver.
-	ResolveModelCatalog            func() ([]agentsvc.ModelOption, map[string]string)    // Optional live probed models + Bedrock/Vertex wire model routes.
-	ResolveModelCatalogForInstance func(providerInstanceID string) ([]agentsvc.ModelOption, map[string]string)
+	ResolveConfigDir               func(providerInstanceID string) string                  // Optional dynamic CLAUDE_CONFIG_DIR resolver.
+	ResolveConfig                  func() agentproto.ClaudeConfig                          // Optional live ClaudeConfig resolver (AutoCompactWindow, LaunchArgs, Env).
+	ResolveConfigForInstance       func(providerInstanceID string) agentproto.ClaudeConfig // Optional per-instance ClaudeConfig resolver.
+	ResolveModelCatalog            func() ([]agentproto.ModelOption, map[string]string)    // Optional live probed models + Bedrock/Vertex wire model routes.
+	ResolveModelCatalogForInstance func(providerInstanceID string) ([]agentproto.ModelOption, map[string]string)
 	ResolveProbeFingerprint        func(providerInstanceID string) string
 	WaitForFirstProbe              func(ctx context.Context)
 	ResolvePromptSuggestions       func() bool                            // Optional live prompt suggestion toggle.
@@ -49,9 +50,9 @@ type Options struct {
 	InterruptGrace                 time.Duration                          // Defaults to DefaultInterruptGrace.
 	ProcessFactory                 transport.ProcessFactory               // Optional process factory override for deterministic NDJSON replay tests.
 	StdioFactory                   agentsvc.StdioPipeFactory              // Optional vendor-agnostic pipe factory for cross-driver compliance tests.
-	ModelCatalog                   []agentsvc.ModelOption                 // Optional static/discovered model list.
-	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
-	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
+	ModelCatalog                   []agentproto.ModelOption               // Optional static/discovered model list.
+	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
+	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
 	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized extension --plugin-dir provider.
 	OnRateLimitEvent               func(raw json.RawMessage)
 	OnRateLimitEventForInstance    func(providerInstanceID string, raw json.RawMessage)
@@ -70,10 +71,10 @@ type Driver struct {
 	resolveExePath          func() string
 	defaultCfgDir           string
 	resolveCfgDir           func(string) string
-	resolveConfig           func() agentsvc.ClaudeConfig
-	resolveConfigInst       func(string) agentsvc.ClaudeConfig
-	resolveModels           func() ([]agentsvc.ModelOption, map[string]string)
-	resolveModelsInst       func(string) ([]agentsvc.ModelOption, map[string]string)
+	resolveConfig           func() agentproto.ClaudeConfig
+	resolveConfigInst       func(string) agentproto.ClaudeConfig
+	resolveModels           func() ([]agentproto.ModelOption, map[string]string)
+	resolveModelsInst       func(string) ([]agentproto.ModelOption, map[string]string)
 	resolveProbeFP          func(string) string
 	waitForFirstProbe       func(context.Context)
 	resolvePromptSugg       func() bool
@@ -88,9 +89,9 @@ type Driver struct {
 	mcpTimeoutMs            int
 	interruptWait           time.Duration
 	factory                 transport.ProcessFactory
-	modelCatalog            []agentsvc.ModelOption
-	skillCatalog            func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
-	skillCatalogInst        func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
+	modelCatalog            []agentproto.ModelOption
+	skillCatalog            func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
+	skillCatalogInst        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
 	pluginDirs              func(cwd string) []string
 	onRateLimitEvent        func(raw json.RawMessage)
 	onRateLimitEventInst    func(providerInstanceID string, raw json.RawMessage)
@@ -102,7 +103,7 @@ type Driver struct {
 	mu                     sync.RWMutex
 	closed                 bool
 	sessions               map[*Session]struct{}
-	discoveredModel        map[string][]agentsvc.ModelOption
+	discoveredModel        map[string][]agentproto.ModelOption
 	announcedAutoFallbacks map[string]bool
 	announcedMCPAuth       map[string]map[string]bool
 }
@@ -186,7 +187,7 @@ func NewDriver(opts Options) *Driver {
 		mcpTimeoutMs:            mcpMs,
 		interruptWait:           intrGrace,
 		factory:                 factory,
-		modelCatalog:            append([]agentsvc.ModelOption(nil), opts.ModelCatalog...),
+		modelCatalog:            append([]agentproto.ModelOption(nil), opts.ModelCatalog...),
 		skillCatalog:            opts.SkillCatalogProvider,
 		skillCatalogInst:        opts.SkillCatalogForInstance,
 		pluginDirs:              opts.PluginDirsProvider,
@@ -197,13 +198,13 @@ func NewDriver(opts Options) *Driver {
 		onSessionTitleChanged:   opts.OnSessionTitleChanged,
 		onControlCancelRequest:  opts.OnControlCancelRequest,
 		sessions:                make(map[*Session]struct{}),
-		discoveredModel:         make(map[string][]agentsvc.ModelOption),
+		discoveredModel:         make(map[string][]agentproto.ModelOption),
 	}
 }
 
 // Name returns `"claude"`.
 func (d *Driver) Name() string {
-	return agentsvc.DriverClaude
+	return agentproto.DriverClaude
 }
 
 func (d *Driver) executablePath() string {
@@ -228,14 +229,14 @@ func (d *Driver) configDirForInstance(providerInstanceID string) string {
 	return cfgDir
 }
 
-func (d *Driver) currentConfigForInstance(providerInstanceID string) agentsvc.ClaudeConfig {
+func (d *Driver) currentConfigForInstance(providerInstanceID string) agentproto.ClaudeConfig {
 	if d.resolveConfigInst != nil {
 		return d.resolveConfigInst(providerInstanceID)
 	}
 	if d.resolveConfig != nil {
 		return d.resolveConfig()
 	}
-	return agentsvc.ClaudeConfig{}
+	return agentproto.ClaudeConfig{}
 }
 
 func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID, cwd string, launchSettings map[string]any, model string) string {
@@ -265,7 +266,7 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 			}
 		}
 	}
-	var models []agentsvc.ModelOption
+	var models []agentproto.ModelOption
 	var routes map[string]string
 	if d.resolveModelsInst != nil {
 		models, routes = d.resolveModelsInst(providerInstanceID)
@@ -276,7 +277,7 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 		return routed
 	}
 	// Resolve aliases (e.g., "opus", "claude-opus-4.6") onto their canonical catalog slug before route lookup.
-	if cat, ok := agentsvc.ResolveClaudeCatalogModel(models, trimmed); ok {
+	if cat, ok := agentproto.ResolveClaudeCatalogModel(models, trimmed); ok {
 		if routed := strings.TrimSpace(routes[cat.Model]); routed != "" {
 			return routed
 		}
@@ -325,7 +326,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	if instID == "" {
 		instID = "claude:default"
 	}
-	mode := agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode)
+	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 
 	resumeID := strings.TrimSpace(cfg.ResumeNativeThreadID)
 	forkFrom := strings.TrimSpace(cfg.ForkFromNativeThreadID)
@@ -384,30 +385,30 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 }
 
 // ListModels returns discovered/configured Claude models, or agentsvc.ErrUnsupportedCapability if unavailable.
-func (d *Driver) ListModels(_ context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(_ context.Context, providerInstanceID string) ([]agentproto.ModelOption, error) {
 	if d.resolveModelsInst != nil {
 		if live, _ := d.resolveModelsInst(providerInstanceID); len(live) > 0 {
-			return append([]agentsvc.ModelOption(nil), live...), nil
+			return append([]agentproto.ModelOption(nil), live...), nil
 		}
 	}
 	if d.resolveModels != nil {
 		if live, _ := d.resolveModels(); len(live) > 0 {
-			return append([]agentsvc.ModelOption(nil), live...), nil
+			return append([]agentproto.ModelOption(nil), live...), nil
 		}
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if m := d.discoveredModel[strings.TrimSpace(providerInstanceID)]; len(m) > 0 {
-		return append([]agentsvc.ModelOption(nil), m...), nil
+		return append([]agentproto.ModelOption(nil), m...), nil
 	}
 	if len(d.modelCatalog) > 0 {
-		return append([]agentsvc.ModelOption(nil), d.modelCatalog...), nil
+		return append([]agentproto.ModelOption(nil), d.modelCatalog...), nil
 	}
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
 // ListSkills returns Claude skills discovered on host for cwd, or from an injected provider when set.
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	if d.skillCatalog != nil {
 		return d.skillCatalog(ctx, cwd)
 	}
@@ -418,19 +419,19 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMe
 }
 
 // RuntimeModeLimits reports Claude's supported runtime modes and per-directory mode limits.
-func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (agentsvc.RuntimeModeLimitsResponse, error) {
+func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (agentproto.RuntimeModeLimitsResponse, error) {
 	cfgDir := settings.ResolveConfigDir(d.configDirForInstance(instanceID), d.baseEnv)
 	cfg := d.currentConfigForInstance(instanceID)
 	limits := ResolveRuntimeModeLimits(cfgDir, strings.TrimSpace(cwd), cfg.LaunchArgs)
-	return agentsvc.RuntimeModeLimitsResponse{
-		Driver:     agentsvc.EngineClaude,
+	return agentproto.RuntimeModeLimitsResponse{
+		Driver:     agentproto.EngineClaude,
 		InstanceID: strings.TrimSpace(instanceID),
 		Cwd:        strings.TrimSpace(cwd),
 		SupportedModes: []string{
-			agentsvc.RuntimeModeFullAccess,
-			agentsvc.RuntimeModeAuto,
-			agentsvc.RuntimeModeWorkspaceWrite,
-			agentsvc.RuntimeModeReadOnly,
+			agentproto.RuntimeModeFullAccess,
+			agentproto.RuntimeModeAuto,
+			agentproto.RuntimeModeWorkspaceWrite,
+			agentproto.RuntimeModeReadOnly,
 		},
 		Limits: limits,
 	}, nil

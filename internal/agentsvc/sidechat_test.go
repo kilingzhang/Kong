@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -16,7 +17,7 @@ import (
 	"time"
 )
 
-func newSideChatTestService(t *testing.T) (*agentsvc.Service, agentsvc.Project, agentsvc.Session) {
+func newSideChatTestService(t *testing.T) (*agentsvc.Service, agentproto.Project, agentproto.Session) {
 	t.Helper()
 	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
 	if err != nil {
@@ -37,11 +38,11 @@ func newSideChatTestService(t *testing.T) (*agentsvc.Service, agentsvc.Project, 
 
 func TestCreateSideChatLinksParentAndStartsPending(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	side, snap, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+	side, snap, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: parent.ID,
 		Model:           "gpt-5.4",
 		ReasoningEffort: "high",
-		RuntimeMode:     agentsvc.RuntimeModeReadOnly,
+		RuntimeMode:     agentproto.RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +53,7 @@ func TestCreateSideChatLinksParentAndStartsPending(t *testing.T) {
 	if side.ActiveNativeThreadID() != "" {
 		t.Fatalf("side chat should not create a thread before its first message")
 	}
-	if side.UserSelection.Model != "gpt-5.4" || side.UserSelection.Effort != "high" || side.RuntimeMode != agentsvc.RuntimeModeReadOnly {
+	if side.UserSelection.Model != "gpt-5.4" || side.UserSelection.Effort != "high" || side.RuntimeMode != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("side chat did not snapshot settings: %+v", side)
 	}
 	found := false
@@ -68,11 +69,11 @@ func TestCreateSideChatLinksParentAndStartsPending(t *testing.T) {
 
 func TestCreateSideChatRejectsNesting(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: side.ID}); err == nil {
+	if _, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: side.ID}); err == nil {
 		t.Fatalf("expected nested side chat to be rejected")
 	}
 }
@@ -88,7 +89,7 @@ func TestCreateSideChatRejectsUnavailableProject(t *testing.T) {
 	if err := os.Remove(proj.RootPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID}); !errors.Is(err, os.ErrNotExist) {
+	if _, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("create with unavailable project returned %v", err)
 	}
 	if diagnostic["stage"] != "project_stat" || diagnostic["reason"] != "not_found" || diagnostic["parent_session_id"] != parent.ID {
@@ -102,15 +103,15 @@ func TestCreateSideChatRejectsUnavailableProject(t *testing.T) {
 
 func TestCloseSideChatDeletesOnlyUnused(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	unused, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	unused, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	used, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	used, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(used.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(used.ID, func(st *agentproto.Session) {
 		st.MessageCount = 1
 	}); err != nil {
 		t.Fatal(err)
@@ -132,7 +133,7 @@ func TestCloseSideChatDeletesOnlyUnused(t *testing.T) {
 
 func TestCloseSideChatKeepsEmptyPromotedBranch(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +144,14 @@ func TestCloseSideChatKeepsEmptyPromotedBranch(t *testing.T) {
 		t.Fatalf("promoted side chat should stay: deleted=%v err=%v", deleted, err)
 	}
 	retained, _, ok := svc.TestStore().FindSessionAny(side.ID)
-	if !ok || retained.Lineage.Kind != agentsvc.LineageKindSideChatRetained || retained.Lineage.ParentSessionID != parent.ID || retained.ActiveNativeThreadID() != "" {
+	if !ok || retained.Lineage.Kind != agentproto.LineageKindSideChatRetained || retained.Lineage.ParentSessionID != parent.ID || retained.ActiveNativeThreadID() != "" {
 		t.Fatalf("empty promoted side chat lost its state: %+v", retained)
 	}
 }
 
 func TestDeleteSessionCascadesSideChats(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +186,11 @@ func TestSideChatContextKeepsNewestAndReservesFraming(t *testing.T) {
 
 func TestMergeBackRejectsRunningSideChat(t *testing.T) {
 	svc, _, parent := newSideChatTestService(t)
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID("side-thread")
 		st.Status = "running"
 	}); err != nil {
@@ -203,15 +204,15 @@ func TestMergeBackRejectsRunningSideChat(t *testing.T) {
 func TestStripMergeBackPrefix(t *testing.T) {
 	prefix := agentsvc.TestMakeMergeBackPrefix("- User: hello")
 	text := prefix + "\n\nUser message:\nWhat changed?"
-	if got := agentsvc.StripMergeBackPrefix(text, prefix); got != "What changed?" {
+	if got := agentproto.StripMergeBackPrefix(text, prefix); got != "What changed?" {
 		t.Fatalf("unexpected stripped text: %q", got)
 	}
-	if got := agentsvc.StripMergeBackPrefix("plain", prefix); got != "plain" {
+	if got := agentproto.StripMergeBackPrefix("plain", prefix); got != "plain" {
 		t.Fatalf("plain text changed: %q", got)
 	}
 }
 
-func newSideChatTurnService(t *testing.T, onSend func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)) (*agentsvc.Service, agentsvc.Project, agentsvc.Session, *codexMockTransport) {
+func newSideChatTurnService(t *testing.T, onSend func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)) (*agentsvc.Service, agentproto.Project, agentproto.Session, *codexMockTransport) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -303,11 +304,11 @@ func TestSideChatFirstTurnStartsThreadWithFraming(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "What changed?", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "What changed?", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -324,7 +325,7 @@ func TestSideChatFirstTurnStartsThreadWithFraming(t *testing.T) {
 	if !ok {
 		t.Fatal("side chat disappeared")
 	}
-	if got := agentsvc.StripConversationContext(prompt, updated); got != "What changed?" {
+	if got := agentproto.StripConversationContext(prompt, updated); got != "What changed?" {
 		t.Fatalf("visible side chat prompt = %q", got)
 	}
 	if updated.ActiveNativeThreadID() != "thr-side" || updated.SideChat == nil || !updated.SideChat.ContextDelivered || updated.MessageCount != 1 || updated.SideChat.ForkPending ||
@@ -386,17 +387,17 @@ func TestSideChatFirstTurnForksIdleParent(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
-	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID("thr-parent")
 		st.Status = "idle"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why?", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why?", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -503,16 +504,16 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyPrefix := agentsvc.TestMakeMergeBackPrefix("- User: Previous side question")
-	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentproto.Session) {
 		session.EnsureSideChatState().MergeBackPrefix = legacyPrefix
 	}); err != nil {
 		t.Fatal(err)
 	}
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why is it slow?", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why is it slow?", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -529,11 +530,11 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 	if !ok || completedSide.SideChat == nil || completedSide.SideChat.CompletedTurnID != "turn-thr-side" {
 		t.Fatalf("live completed side turn was not recorded: %+v", completedSide)
 	}
-	activeParent, activeTurn, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Keep working", agentsvc.TurnOptions{})
+	activeParent, activeTurn, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Keep working", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := svc.EnqueueTurn(context.Background(), agentsvc.StartTurnOptions{SessionID: parent.ID, Prompt: "Apply it"})
+	queued, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{SessionID: parent.ID, Prompt: "Apply it"})
 	if err != nil || queued.Dispatched || len(queued.QueuedTurns) != 1 {
 		t.Fatalf("expected the second message to queue: %+v, %v", queued, err)
 	}
@@ -548,7 +549,7 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 		"threadId": activeParent.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": activeTurn, "status": "completed", "items": []any{}},
 	})
-	var updatedParent agentsvc.Session
+	var updatedParent agentproto.Session
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		updatedParent, _, _ = svc.TestStore().FindSessionAny(parent.ID)
 		if (updatedParent.SideChat == nil || !updatedParent.SideChat.MergeBackPending) && updatedParent.MessageCount == 2 {
@@ -574,7 +575,7 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 	if !slices.Equal(updatedParent.SideChat.MergeBackPrefixes, []string{legacyPrefix, updatedParent.SideChat.MergeBackPrefix}) {
 		t.Fatalf("merge-back prefixes were not preserved in history: %+v", updatedParent)
 	}
-	if got := agentsvc.StripMergeBackPrefix(input, updatedParent.SideChat.MergeBackPrefix); got != "Apply it" {
+	if got := agentproto.StripMergeBackPrefix(input, updatedParent.SideChat.MergeBackPrefix); got != "Apply it" {
 		t.Fatalf("stripped parent prompt = %q", got)
 	}
 }
@@ -602,15 +603,15 @@ func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
 		body, err := json.Marshal(map[string]any{"thread": m2ThreadWire("side-thread", "/tmp", turns)})
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	})
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	other, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID("side-thread")
 		st.Status = "error"
 		st.MessageCount = 1
@@ -681,11 +682,11 @@ func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
 		body, err := json.Marshal(result)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	})
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Main question"})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Main question"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(session *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(session *agentproto.Session) {
 		session.SetActiveNativeThreadID("fork-thread")
 		session.EnsureSideChatState().ForkedFromParent = true
 	}); err != nil {
@@ -764,11 +765,11 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 		body, err := json.Marshal(result)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	})
-	side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID(forkID)
 		sc := st.EnsureSideChatState()
 		sc.ForkedFromParent = true
@@ -797,7 +798,7 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 	historyMu.Lock()
 	history = history[:len(history)-1]
 	historyMu.Unlock()
-	if _, _, err := svc.StartTurnWithOptions(ctx, side.ID, "Next question", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, side.ID, "Next question", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	transport.emitNotify(ctx, "turn/completed", map[string]any{"threadId": forkID, "turn": next})
@@ -857,14 +858,14 @@ func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 				body, err := json.Marshal(result)
 				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 			})
-			side, _, err := svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+			side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentsvc.Session) {
+			if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
 				st.SetActiveNativeThreadID(sourceThread)
 				if tc.retained {
-					st.Lineage.Kind = agentsvc.LineageKindSideChatRetained
+					st.Lineage.Kind = agentproto.LineageKindSideChatRetained
 				}
 				sc := st.EnsureSideChatState()
 				sc.ForkPending = false
@@ -877,7 +878,7 @@ func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := context.Background()
-			forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{SessionID: side.ID, LastTurnID: turnID})
+			forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: side.ID, LastTurnID: turnID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -922,7 +923,7 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 		body, err := json.Marshal(result)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	})
-	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentproto.Session) {
 		session.SetActiveNativeThreadID("parent-thread")
 		sc := session.EnsureSideChatState()
 		sc.MergeBackPrefix = legacyPrefix
@@ -945,7 +946,7 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 		}
 	}
 
-	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(session *agentproto.Session) {
 		sc := session.EnsureSideChatState()
 		sc.MergeBackPending = true
 		sc.MergeBackDigest = "- User: New question"

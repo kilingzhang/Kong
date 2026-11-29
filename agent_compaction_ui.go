@@ -1,16 +1,16 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
-func agentSnapshotContextTokens(u *agentsvc.TokenUsageSnapshot) int64 {
+func agentSnapshotContextTokens(u *agentproto.TokenUsageSnapshot) int64 {
 	if u == nil {
 		return 0
 	}
@@ -49,7 +49,7 @@ func noteAgentClientCompactionRequested(sv *agentSessionView) {
 	}
 }
 
-func noteAgentClientTokenUsageForCompaction(sv *agentSessionView, next *agentsvc.TokenUsageSnapshot) bool {
+func noteAgentClientTokenUsageForCompaction(sv *agentSessionView, next *agentproto.TokenUsageSnapshot) bool {
 	if sv == nil || next == nil {
 		return false
 	}

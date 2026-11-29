@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -33,12 +34,12 @@ func newMockGateway() *mockGateway {
 	}
 }
 
-func (g *mockGateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+func (g *mockGateway) AttachSession(sess *agentproto.Session) (string, string, error) {
 	return "http://127.0.0.1:0/mcp", "tok", nil
 }
 func (g *mockGateway) RevokeSession(sessionID string) {}
-func (g *mockGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
-	var out []agentsvc.ToolDescriptor
+func (g *mockGateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
+	var out []agentproto.ToolDescriptor
 	if ExposeExitPlanMode(sess) {
 		out = append(out, ExitPlanModeDescriptor())
 	}
@@ -51,7 +52,7 @@ func (g *mockGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescri
 	if !gated {
 		return out
 	}
-	var filtered []agentsvc.ToolDescriptor
+	var filtered []agentproto.ToolDescriptor
 	for _, td := range out {
 		if slices.Contains(allowed, td.Name) {
 			filtered = append(filtered, td)
@@ -110,12 +111,12 @@ func (g *mockGateway) clearCount(sessionID string) int {
 
 type mockHost struct {
 	mu             sync.Mutex
-	sessions       map[string]agentsvc.Session
+	sessions       map[string]agentproto.Session
 	profiles       *agentsvc.ProfileRegistry
 	gw             *mockGateway
-	events         map[string][]agentsvc.SchedulerEventMeta
+	events         map[string][]agentproto.SchedulerEventMeta
 	diff           map[string]string
-	cmds           map[string][]agentsvc.CommandSummary
+	cmds           map[string][]agentproto.CommandSummary
 	touched        map[string][]string
 	interruptCalls map[string]int
 	internalSteers map[string][]string
@@ -123,19 +124,19 @@ type mockHost struct {
 
 func newMockHost() *mockHost {
 	return &mockHost{
-		sessions:       make(map[string]agentsvc.Session),
+		sessions:       make(map[string]agentproto.Session),
 		profiles:       agentsvc.NewProfileRegistry(),
 		gw:             newMockGateway(),
-		events:         make(map[string][]agentsvc.SchedulerEventMeta),
+		events:         make(map[string][]agentproto.SchedulerEventMeta),
 		diff:           make(map[string]string),
-		cmds:           make(map[string][]agentsvc.CommandSummary),
+		cmds:           make(map[string][]agentproto.CommandSummary),
 		touched:        make(map[string][]string),
 		interruptCalls: make(map[string]int),
 		internalSteers: make(map[string][]string),
 	}
 }
 
-func cloneSession(s agentsvc.Session) agentsvc.Session {
+func cloneSession(s agentproto.Session) agentproto.Session {
 	cp := s
 	cp.UserSelection = s.UserSelection.Clone()
 	cp.SideChat = s.SideChat.Clone()
@@ -145,19 +146,19 @@ func cloneSession(s agentsvc.Session) agentsvc.Session {
 	return cp
 }
 
-func (h *mockHost) putSession(s agentsvc.Session) {
+func (h *mockHost) putSession(s agentproto.Session) {
 	h.mu.Lock()
 	h.sessions[s.ID] = cloneSession(s)
 	h.mu.Unlock()
 }
 
-func (h *mockHost) getSession(id string) agentsvc.Session {
+func (h *mockHost) getSession(id string) agentproto.Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return cloneSession(h.sessions[id])
 }
 
-func (h *mockHost) eventsFor(id string) []agentsvc.SchedulerEventMeta {
+func (h *mockHost) eventsFor(id string) []agentproto.SchedulerEventMeta {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.events[id])
@@ -184,25 +185,25 @@ func (h *mockHost) internalSteersFor(id string) []string {
 }
 
 func (h *mockHost) StateDir() string { return "/tmp/mock-orc-state" }
-func (h *mockHost) FindSession(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockHost) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
-	return cloneSession(s), agentsvc.Project{ID: s.ProjectID, RootPath: "/repo"}, true
+	return cloneSession(s), agentproto.Project{ID: s.ProjectID, RootPath: "/repo"}, true
 }
-func (h *mockHost) FindSessionAny(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockHost) FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	return h.FindSession(sessionID)
 }
-func (h *mockHost) ChildSessions(parentSessionID string) []agentsvc.Session { return nil }
-func (h *mockHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (agentsvc.Session, error) {
+func (h *mockHost) ChildSessions(parentSessionID string) []agentproto.Session { return nil }
+func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
 	cp := cloneSession(s)
 	if fn != nil {
@@ -211,13 +212,13 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (
 	h.sessions[sessionID] = cloneSession(cp)
 	return cloneSession(cp), nil
 }
-func (h *mockHost) ResolveProfile(slotOrID string, parent agentsvc.Session, author *agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, error) {
+func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
-func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentsvc.Session, error) {
-	return agentsvc.Session{}, errors.New("unused")
+func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
+	return agentproto.Session{}, errors.New("unused")
 }
-func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
 func (h *mockHost) InterruptSession(ctx context.Context, sessionID string) error {
@@ -229,27 +230,27 @@ func (h *mockHost) InterruptSession(ctx context.Context, sessionID string) error
 func (h *mockHost) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	return nil
 }
-func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentsvc.CommandSummary, []string) {
+func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentproto.CommandSummary, []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.diff[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.touched[sessionID])
 }
-func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentsvc.SchedulerEventMeta) {
+func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	h.mu.Lock()
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {}
-func (h *mockHost) Gateway() agentsvc.MCPGateway                                         { return h.gw }
-func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                  { return nil }
+func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
+func (h *mockHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
+func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
 
-func newRootSession(id string) agentsvc.Session {
-	return agentsvc.Session{
+func newRootSession(id string) agentproto.Session {
+	return agentproto.Session{
 		ID:            id,
 		ProjectID:     "proj-1",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineCodex, "gpt-5.4", "medium", ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.4", "medium", ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		Status:        "idle",
 	}
 }
@@ -322,7 +323,7 @@ func TestPureQADirectAnswerZeroExtraSwitches(t *testing.T) {
 	if err := mod.BeforeTurnStart(ctx, &sess, plan); err != nil {
 		t.Fatalf("BeforeTurnStart: %v", err)
 	}
-	if plan.ProfileOverride == nil || plan.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if plan.ProfileOverride == nil || plan.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected planner profile override in plan phase, got %+v", plan.ProfileOverride)
 	}
 	if !ExposeExitPlanMode(&sess) || ExposeEnterPlanMode(&sess) {
@@ -354,7 +355,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 
 	sess := newRootSession("s-relay")
 	host.putSession(sess)
-	if err := mod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mod.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}
 
@@ -381,7 +382,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 	if actExec.Kind != agentsvc.SettledContinueTurn || actExec.Tier != agentsvc.TierIntraTurnPhase {
 		t.Fatalf("expected P2 SettledContinueTurn, got %+v", actExec)
 	}
-	if actExec.ProfileOverride == nil || actExec.ProfileOverride.ID != agentsvc.ProfileSlotExecutor {
+	if actExec.ProfileOverride == nil || actExec.ProfileOverride.ID != agentproto.ProfileSlotExecutor {
 		t.Fatalf("expected executor ProfileOverride, got %+v", actExec.ProfileOverride)
 	}
 	if actExec.Handoff == nil || actExec.Handoff.Kind != "plan_to_exec" {
@@ -397,7 +398,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 	if err := mod.BeforeTurnStart(ctx, &stored, execPlan); err != nil {
 		t.Fatalf("BeforeTurnStart execute: %v", err)
 	}
-	if execPlan.ProfileOverride == nil || execPlan.ProfileOverride.ID != agentsvc.ProfileSlotExecutor {
+	if execPlan.ProfileOverride == nil || execPlan.ProfileOverride.ID != agentproto.ProfileSlotExecutor {
 		t.Fatalf("expected executor override, got %+v", execPlan.ProfileOverride)
 	}
 	joined := strings.Join(execPlan.AppendContext, "\n")
@@ -412,7 +413,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 
 	// Simulate oversized diff (>64 KiB) and oversized stderr (>8 KiB) to verify HandoffBundle bounding.
 	host.diff[sess.ID] = strings.Repeat("a", agentsvc.MaxHandoffUnifiedDiffBytes+4096)
-	host.cmds[sess.ID] = []agentsvc.CommandSummary{
+	host.cmds[sess.ID] = []agentproto.CommandSummary{
 		{Command: "go test ./...", ExitCode: 0, StderrTail: strings.Repeat("z", agentsvc.MaxHandoffCommandTailBytes+2048)},
 	}
 	host.touched[sess.ID] = []string{"parser.go"}
@@ -432,7 +433,7 @@ func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
 	if actRev.Kind != agentsvc.SettledContinueTurn || actRev.Tier != agentsvc.TierIntraTurnPhase {
 		t.Fatalf("expected P2 SettledContinueTurn to review, got %+v", actRev)
 	}
-	if actRev.ProfileOverride == nil || actRev.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if actRev.ProfileOverride == nil || actRev.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected planner ProfileOverride, got %+v", actRev.ProfileOverride)
 	}
 	if actRev.Handoff == nil || actRev.Handoff.Kind != "exec_to_review" {
@@ -532,21 +533,21 @@ func TestTwoFailureRuleAndSoftGateApprovalEnforcement(t *testing.T) {
 	}
 
 	// OnApprovalRequest synchronously denies 3rd fix attempts (tools, commands, file changes).
-	denyEdit, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestFileChange, ToolName: "write_file"})
+	denyEdit, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestFileChange, ToolName: "write_file"})
 	if denyEdit.Action != agentsvc.ApprovalDeny {
 		t.Fatalf("expected ApprovalDeny for write_file under soft gate, got %+v", denyEdit)
 	}
-	denyCmd, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestCommandExecution, Command: "go test ./..."})
+	denyCmd, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestCommandExecution, Command: "go test ./..."})
 	if denyCmd.Action != agentsvc.ApprovalDeny {
 		t.Fatalf("expected ApprovalDeny for shell command under soft gate, got %+v", denyCmd)
 	}
 
 	// OnApprovalRequest MUST allow orc_enter_plan_mode AND MUST NEVER deny IsUserInput (AskUserQuestion)!
-	allowEnter, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestDynamicToolCall, ToolName: ToolEnterPlanMode})
+	allowEnter, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestDynamicToolCall, ToolName: ToolEnterPlanMode})
 	if allowEnter.Action != agentsvc.ApprovalPassThrough {
 		t.Fatalf("expected orc_enter_plan_mode allowed under soft gate, got %+v", allowEnter)
 	}
-	allowAsk, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestUserInput, ToolName: "AskUserQuestion", IsUserInput: true})
+	allowAsk, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentproto.PendingRequestUserInput, ToolName: "AskUserQuestion", IsUserInput: true})
 	if allowAsk.Action != agentsvc.ApprovalPassThrough {
 		t.Fatalf("AskUserQuestion (IsUserInput) must NEVER be denied under soft gate, got %+v", allowAsk)
 	}
@@ -685,7 +686,7 @@ func TestLiveDisablementAndCoordinatorPassthrough(t *testing.T) {
 	host.putSession(sess)
 
 	// Enable, move to execute, engage ForceReview soft gate, then Disable live!
-	if err := mod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mod.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}
 	_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
@@ -726,7 +727,7 @@ func TestLiveDisablementAndCoordinatorPassthrough(t *testing.T) {
 
 	// CoordinatorPassthrough yields immediately even when Orchestrator is enabled.
 	passSess := newRootSession("s-passthrough")
-	passSess.Schedulers.Swarm = &agentsvc.SwarmBinding{
+	passSess.Schedulers.Swarm = &agentproto.SwarmBinding{
 		SwarmID:                "sw-1",
 		MemberName:             "coordinator",
 		CoordinatorPassthrough: true,
@@ -847,7 +848,7 @@ func TestInterruptedPendingSignalClearedAndSoftGateAutoHandback(t *testing.T) {
 
 	cur := host.getSession(sess.ID)
 	actAuto, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t4", Status: "completed"})
-	if err != nil || actAuto.Kind != agentsvc.SettledContinueTurn || actAuto.ProfileOverride == nil || actAuto.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if err != nil || actAuto.Kind != agentsvc.SettledContinueTurn || actAuto.ProfileOverride == nil || actAuto.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected soft-gate auto-handback to planner, got %+v err=%v", actAuto, err)
 	}
 	if actAuto.Handoff == nil || len(actAuto.Handoff.UserQueuedDelta) != 2 {
@@ -1067,14 +1068,14 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 
 		// In PhasePlan, file_change approval must be denied as read-only while diagnostic command passes through.
 		dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
-			Kind:    agentsvc.PendingRequestFileChange,
-			Changes: []agentsvc.FileChangeMeta{{Path: "main.go", Kind: "edit"}},
+			Kind:    agentproto.PendingRequestFileChange,
+			Changes: []agentproto.FileChangeMeta{{Path: "main.go", Kind: "edit"}},
 		})
 		if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "read-only") {
 			t.Fatalf("expected read-only denial for file_change in plan phase, got dec=%+v err=%v", dec, err)
 		}
 		cmdDec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
-			Kind:    agentsvc.PendingRequestCommandExecution,
+			Kind:    agentproto.PendingRequestCommandExecution,
 			Command: "ps -axo pid=,comm=",
 		})
 		if err != nil || cmdDec.Action != agentsvc.ApprovalPassThrough {
@@ -1178,12 +1179,12 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 
 		// 1) Simulate crash-recovered session on disk stuck in PhaseExecute with no in-memory runtime.
 		crashed := newRootSession("s-crashed")
-		crashed.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+		crashed.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 			Enabled:    true,
 			Phase:      PhaseExecute,
 			ActivePlan: "Old interrupted plan",
 		}
-		crashed.BindProviderThread(agentsvc.DriverCodex, "codex:default", "", "thr-1", 1)
+		crashed.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thr-1", 1)
 		host.putSession(crashed)
 
 		// User-initiated turn (!IsSchedulerTurn) must auto-heal back to PhasePlan + planner profile.
@@ -1191,7 +1192,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		if err := mod.BeforeTurnStart(ctx, &crashed, tp1); err != nil {
 			t.Fatalf("BeforeTurnStart crashed: %v", err)
 		}
-		if tp1.ProfileOverride == nil || tp1.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+		if tp1.ProfileOverride == nil || tp1.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 			t.Fatalf("expected auto-healed planner profile, got %+v", tp1.ProfileOverride)
 		}
 		healed := host.getSession(crashed.ID)
@@ -1227,7 +1228,7 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 			t.Fatalf("HandleExitPlanMode: %v", err)
 		}
 		dec, err := mod.OnApprovalRequest(ctx, &healed, agentsvc.ApprovalRequest{
-			Kind:    agentsvc.PendingRequestCommandExecution,
+			Kind:    agentproto.PendingRequestCommandExecution,
 			Command: "go test ./...",
 		})
 		if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "Phase handoff already recorded") {
@@ -1255,15 +1256,15 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		//      re-anchors ActivePlan once (deduplicated by ItemID).
 		claudeExecSess := cloneSession(execSess)
 		claudeExecSess.ID = "sess-claude-compact"
-		claudeExecSess.UserSelection.Driver = agentsvc.DriverClaude
+		claudeExecSess.UserSelection.Driver = agentproto.DriverClaude
 		claudeExecSess.ProviderThreads = nil
 		claudeExecSess.ActiveThreadRef = ""
-		claudeExecSess.BindProviderThread(agentsvc.DriverClaude, "claude:default", "", "claude-thr-1", 1)
+		claudeExecSess.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 1)
 		claudeHost := newMockHost()
 		claudeHost.putSession(claudeExecSess)
-		_, _ = claudeHost.profiles.Upsert(agentsvc.ExecutionProfile{
-			ID:     agentsvc.ProfileSlotExecutor,
-			Driver: agentsvc.DriverClaude,
+		_, _ = claudeHost.profiles.Upsert(agentproto.ExecutionProfile{
+			ID:     agentproto.ProfileSlotExecutor,
+			Driver: agentproto.DriverClaude,
 			Model:  "claude-sonnet-4-6",
 		})
 		claudeMod := New(claudeHost)

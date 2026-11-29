@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -34,7 +34,7 @@ func (a *app) isSessionBoundInWorkspace(sessionID string) bool {
 	return false
 }
 
-func (a *app) agentSubagentParentNavigate(parent agentsvc.Session, blockID string) {
+func (a *app) agentSubagentParentNavigate(parent agentproto.Session, blockID string) {
 	if parent.ID == "" {
 		return
 	}
@@ -45,7 +45,7 @@ func (a *app) agentSubagentParentNavigate(parent agentsvc.Session, blockID strin
 	a.agentFocusSessionBlock(parent.ID)
 }
 
-func isAgentWorkflowSession(sess agentsvc.Session) bool {
+func isAgentWorkflowSession(sess agentproto.Session) bool {
 	if sess.ProviderSubagent == nil {
 		return false
 	}
@@ -53,14 +53,14 @@ func isAgentWorkflowSession(sess agentsvc.Session) bool {
 		sess.ProviderSubagent.Workflow != nil
 }
 
-func isAgentWorkflowSubagent(meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) bool {
+func isAgentWorkflowSubagent(meta agentproto.SubagentStateMeta, sess *agentproto.Session) bool {
 	if strings.EqualFold(strings.TrimSpace(meta.TaskType), "local_workflow") || meta.Workflow != nil {
 		return true
 	}
 	return sess != nil && isAgentWorkflowSession(*sess)
 }
 
-func effectiveSubagentWorkflow(meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) *agentsvc.SubagentWorkflowMeta {
+func effectiveSubagentWorkflow(meta agentproto.SubagentStateMeta, sess *agentproto.Session) *agentproto.SubagentWorkflowMeta {
 	if meta.Workflow != nil {
 		return meta.Workflow
 	}
@@ -79,20 +79,20 @@ func agentSessionHasWorkflowScriptItem(items []*agentRenderItem) bool {
 	return false
 }
 
-func agentWorkflowProgressCounts(wf *agentsvc.SubagentWorkflowMeta) (settled, total int) {
+func agentWorkflowProgressCounts(wf *agentproto.SubagentWorkflowMeta) (settled, total int) {
 	if wf == nil {
 		return 0, 0
 	}
 	total = len(wf.Agents)
 	for _, ag := range wf.Agents {
-		if agentsvc.IsWorkflowMemberSettled(ag.State) {
+		if agentproto.IsWorkflowMemberSettled(ag.State) {
 			settled++
 		}
 	}
 	return settled, total
 }
 
-func agentWorkflowProgressSummary(tx locales.Messages, wf *agentsvc.SubagentWorkflowMeta) string {
+func agentWorkflowProgressSummary(tx locales.Messages, wf *agentproto.SubagentWorkflowMeta) string {
 	settled, total := agentWorkflowProgressCounts(wf)
 	if total <= 0 {
 		return ""
@@ -134,7 +134,7 @@ func agentWorkflowMemberStatusLabel(tx locales.Messages, state string) string {
 	}
 }
 
-func formatWorkflowMemberMetrics(tx locales.Messages, ag agentsvc.SubagentWorkflowAgent) string {
+func formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWorkflowAgent) string {
 	var parts []string
 	if ag.ToolCalls > 0 {
 		parts = append(parts, tx.AgentWorkflowToolCallsCount(ag.ToolCalls))
@@ -204,17 +204,17 @@ type agentWorkflowOpeningBlockArgs struct {
 	tx         locales.Messages
 	blk        *UIBlock
 	sv         *agentSessionView
-	sess       agentsvc.Session
+	sess       agentproto.Session
 	scriptKey  string
 	scriptText string
 	paneW      float32
 }
 
-func workflowAgentsForPhase(wf *agentsvc.SubagentWorkflowMeta, ph agentsvc.SubagentWorkflowPhase) []agentsvc.SubagentWorkflowAgent {
+func workflowAgentsForPhase(wf *agentproto.SubagentWorkflowMeta, ph agentproto.SubagentWorkflowPhase) []agentproto.SubagentWorkflowAgent {
 	if wf == nil {
 		return nil
 	}
-	var out []agentsvc.SubagentWorkflowAgent
+	var out []agentproto.SubagentWorkflowAgent
 	for _, ag := range wf.Agents {
 		if ag.PhaseIndex != nil && *ag.PhaseIndex == ph.Index {
 			out = append(out, ag)
@@ -225,7 +225,7 @@ func workflowAgentsForPhase(wf *agentsvc.SubagentWorkflowMeta, ph agentsvc.Subag
 	return out
 }
 
-func workflowUnphasedAgents(wf *agentsvc.SubagentWorkflowMeta) []agentsvc.SubagentWorkflowAgent {
+func workflowUnphasedAgents(wf *agentproto.SubagentWorkflowMeta) []agentproto.SubagentWorkflowAgent {
 	if wf == nil {
 		return nil
 	}
@@ -237,7 +237,7 @@ func workflowUnphasedAgents(wf *agentsvc.SubagentWorkflowMeta) []agentsvc.Subage
 			titleSet[ph.Title] = true
 		}
 	}
-	var out []agentsvc.SubagentWorkflowAgent
+	var out []agentproto.SubagentWorkflowAgent
 	for _, ag := range wf.Agents {
 		if ag.PhaseIndex != nil && phaseSet[*ag.PhaseIndex] {
 			continue
@@ -253,7 +253,7 @@ func workflowUnphasedAgents(wf *agentsvc.SubagentWorkflowMeta) []agentsvc.Subage
 func (a *app) renderWorkflowOpeningMemberRow(
 	c *ui.Context,
 	args agentWorkflowOpeningBlockArgs,
-	ag agentsvc.SubagentWorkflowAgent,
+	ag agentproto.SubagentWorkflowAgent,
 	rowKey string,
 ) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
@@ -320,8 +320,8 @@ func (a *app) renderWorkflowOpeningMemberRow(
 		effort:        ag.Effort,
 		statusLabel:   statusLabel,
 		elapsedLabel:  elapsedLabel,
-		promptPreview: agentsvc.CleanSubagentResultPreview(ag.Prompt, 220),
-		preview:       agentsvc.CleanSubagentResultPreview(firstNonEmptyString(ag.Result, ag.Prompt), 280),
+		promptPreview: agentproto.CleanSubagentResultPreview(ag.Prompt, 220),
+		preview:       agentproto.CleanSubagentResultPreview(firstNonEmptyString(ag.Result, ag.Prompt), 280),
 		status:        ag.State,
 	})
 }
@@ -330,7 +330,7 @@ func (a *app) renderWorkflowOpeningPhaseSection(
 	c *ui.Context,
 	args agentWorkflowOpeningBlockArgs,
 	title string,
-	members []agentsvc.SubagentWorkflowAgent,
+	members []agentproto.SubagentWorkflowAgent,
 	phaseKey string,
 ) {
 	if len(members) == 0 && title == "" {
@@ -339,7 +339,7 @@ func (a *app) renderWorkflowOpeningPhaseSection(
 	p, tones, tx := args.p, args.tones, args.tx
 	settled := 0
 	for _, ag := range members {
-		if agentsvc.IsWorkflowMemberSettled(ag.State) {
+		if agentproto.IsWorkflowMemberSettled(ag.State) {
 			settled++
 		}
 	}
@@ -363,7 +363,7 @@ func (a *app) renderWorkflowOpeningPhaseSection(
 
 func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowOpeningBlockArgs) {
 	p, tones, tx, sess, sv := args.p, args.tones, args.tx, args.sess, args.sv
-	var wf *agentsvc.SubagentWorkflowMeta
+	var wf *agentproto.SubagentWorkflowMeta
 	if sess.ProviderSubagent != nil {
 		wf = sess.ProviderSubagent.Workflow
 	}
@@ -477,7 +477,7 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 	})
 }
 
-func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag agentsvc.SubagentWorkflowAgent, key string) {
+func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag agentproto.SubagentWorkflowAgent, key string) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, pv := tc.blk, tc.pv
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
@@ -512,17 +512,17 @@ func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag a
 	})
 }
 
-func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub agentsvc.Session) {
+func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub agentproto.Session) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, pv := tc.blk, tc.pv
 	subSt := ""
-	var wf *agentsvc.SubagentWorkflowMeta
+	var wf *agentproto.SubagentWorkflowMeta
 	if sub.ProviderSubagent != nil {
 		subSt = sub.ProviderSubagent.Status
 		wf = sub.ProviderSubagent.Workflow
 	}
-	subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
-	active := agentsvc.IsSubagentActiveStatus(subStatus) || sub.Status == "running"
+	subStatus := firstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
+	active := agentproto.IsSubagentActiveStatus(subStatus) || sub.Status == "running"
 	subTitle := formatAgentSubagentSessionTitle(sub)
 	wfSummary := agentWorkflowProgressSummary(tx, wf)
 
@@ -606,7 +606,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 					}
 					phDone := 0
 					for _, m := range members {
-						if agentsvc.IsWorkflowMemberSettled(m.State) {
+						if agentproto.IsWorkflowMemberSettled(m.State) {
 							phDone++
 						}
 					}

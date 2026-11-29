@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"os/exec"
@@ -423,21 +424,21 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 
 	// 4. Docked Approvals, Ask-Question, and Queued Turns touch ergonomics.
 	sv.status = "running"
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 		{ID: "q1", Prompt: "Follow up on mobile sheet polish"},
 	}
-	sv.pendingRequests = []agentsvc.PendingRequest{
+	sv.pendingRequests = []agentproto.PendingRequest{
 		{
 			ID:        "req-ask-1",
-			Kind:      agentsvc.PendingRequestUserInput,
+			Kind:      agentproto.PendingRequestUserInput,
 			SessionID: sess.ID,
 			Reason:    "Pick your preferred spring response for mobile sheets.",
-			Questions: []agentsvc.PendingQuestion{
+			Questions: []agentproto.PendingQuestion{
 				{
 					ID:       "q-feel",
 					Header:   "Motion",
 					Question: "Which mobile spring feel do you prefer?",
-					Options: []agentsvc.PendingQuestionOption{
+					Options: []agentproto.PendingQuestionOption{
 						{Label: "Natural Spring", Description: "Critically damped iOS glide"},
 						{Label: "Snappy", Description: "Fast and direct"},
 					},
@@ -932,19 +933,19 @@ func mobileSheetSpring() ui.Animation {
 
 	// Show queued turn bar + question/approval card (44pt option row interaction)
 	sv.status = "running"
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
-	sv.pendingRequests = []agentsvc.PendingRequest{
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "q-demo", Prompt: "随后检查暗色与浅色对比度"}}
+	sv.pendingRequests = []agentproto.PendingRequest{
 		{
 			ID:        "req-demo-1",
-			Kind:      agentsvc.PendingRequestUserInput,
+			Kind:      agentproto.PendingRequestUserInput,
 			SessionID: sess.ID,
 			Reason:    "选择移动端手势回弹手感",
-			Questions: []agentsvc.PendingQuestion{
+			Questions: []agentproto.PendingQuestion{
 				{
 					ID:       "q-motion",
 					Header:   "动效",
 					Question: "偏好哪种移动端弹簧阻尼风格？",
-					Options: []agentsvc.PendingQuestionOption{
+					Options: []agentproto.PendingQuestionOption{
 						{Label: "自然阻尼弹簧", Description: "贴近原生 iOS 流畅惯性"},
 						{Label: "轻快直达", Description: "更短响应时间"},
 					},
@@ -1198,7 +1199,7 @@ func TestMobileGH10PromptSuggestionLayoutAndPills(t *testing.T) {
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "只改 Kong 和自维护的 Go SDK，按 session 监控已确认归属的工具进程。"},
 	}
 	sv.latestTurnID = "t1"
-	sv.promptSuggestion = &agentsvc.PromptSuggestion{
+	sv.promptSuggestion = &agentproto.PromptSuggestion{
 		TurnID: "t1",
 		Text:   "那就先按这个方案做吧，只限制能确认归属到 session 的 CPU 和内存",
 	}
@@ -1322,7 +1323,7 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
 			}
 			sv.latestTurnID = "t1"
-			sv.promptSuggestion = &agentsvc.PromptSuggestion{
+			sv.promptSuggestion = &agentproto.PromptSuggestion{
 				TurnID: "t1",
 				Text:   "Run focused tests and verify no UI clipping",
 			}
@@ -1425,8 +1426,8 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Here is the summary based on your saved notes.",
-			Citations: &agentsvc.MemoryCitationMeta{
-				Entries:   []agentsvc.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 12, LineEnd: 24, Note: "Benchmark baseline and high concurrency numbers"}},
+			Citations: &agentproto.MemoryCitationMeta{
+				Entries:   []agentproto.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 12, LineEnd: 24, Note: "Benchmark baseline and high concurrency numbers"}},
 				ThreadIDs: []string{"source-session-id"},
 			},
 		},

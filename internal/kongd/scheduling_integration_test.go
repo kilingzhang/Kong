@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net"
 	"net/http"
@@ -53,7 +54,7 @@ type mockTurnRecord struct {
 	MCPURL      string
 	MCPToken    string
 	AppendCtx   []string
-	Handoff     *agentsvc.HandoffBundle
+	Handoff     *agentproto.HandoffBundle
 	Allowed     []string
 }
 
@@ -113,11 +114,11 @@ func (d *scriptedMockDriver) OpenSession(_ context.Context, cfg agentsvc.Provide
 	return ps, nil
 }
 
-func (d *scriptedMockDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+func (d *scriptedMockDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, nil
 }
 
-func (d *scriptedMockDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+func (d *scriptedMockDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
@@ -280,7 +281,7 @@ func (s *scriptedMockSession) StartTurn(ctx context.Context, req agentsvc.Provid
 
 	go func() {
 		if s.cfg.OnEvent != nil {
-			s.cfg.OnEvent(agentsvc.SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "turn_started",
 				SessionID: req.SessionID,
 				ThreadID:  s.nativeTID,
@@ -299,7 +300,7 @@ func (s *scriptedMockSession) StartTurn(ctx context.Context, req agentsvc.Provid
 func (s *scriptedMockSession) CompleteTurn(turnID, status, text, errText string) {
 	if s.cfg.OnEvent != nil {
 		if text != "" {
-			s.cfg.OnEvent(agentsvc.SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "agent_delta",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.nativeTID,
@@ -308,7 +309,7 @@ func (s *scriptedMockSession) CompleteTurn(turnID, status, text, errText string)
 				Delta:     text,
 			})
 		}
-		s.cfg.OnEvent(agentsvc.SessionEvent{
+		s.cfg.OnEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.nativeTID,
@@ -327,7 +328,7 @@ func (s *scriptedMockSession) EmitStep(step agentsvc.StepEvent) {
 
 func (s *scriptedMockSession) EmitDiff(diff string) {
 	if s.cfg.OnEvent != nil {
-		s.cfg.OnEvent(agentsvc.SessionEvent{
+		s.cfg.OnEvent(agentproto.SessionEvent{
 			Type:      "turn_diff_updated",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.nativeTID,
@@ -336,9 +337,9 @@ func (s *scriptedMockSession) EmitDiff(diff string) {
 	}
 }
 
-func (s *scriptedMockSession) RequestApproval(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+func (s *scriptedMockSession) RequestApproval(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 	if s.cfg.OnApproval == nil {
-		return agentsvc.RequestDecision{Action: "accept"}, nil
+		return agentproto.RequestDecision{Action: "accept"}, nil
 	}
 	return s.cfg.OnApproval(ctx, req)
 }
@@ -512,19 +513,19 @@ type spyHookChain struct {
 
 func (s *spyHookChain) Register(mod agentsvc.SchedulerModule) { s.inner.Register(mod) }
 func (s *spyHookChain) Modules() []agentsvc.SchedulerModule   { return s.inner.Modules() }
-func (s *spyHookChain) RunBeforeTurnStart(ctx context.Context, sess *agentsvc.Session, plan *agentsvc.TurnPlan) error {
+func (s *spyHookChain) RunBeforeTurnStart(ctx context.Context, sess *agentproto.Session, plan *agentsvc.TurnPlan) error {
 	s.beforeCount.Add(1)
 	return s.inner.RunBeforeTurnStart(ctx, sess, plan)
 }
-func (s *spyHookChain) RunOnApprovalRequest(ctx context.Context, sess *agentsvc.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
+func (s *spyHookChain) RunOnApprovalRequest(ctx context.Context, sess *agentproto.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	s.approvalCount.Add(1)
 	return s.inner.RunOnApprovalRequest(ctx, sess, req)
 }
-func (s *spyHookChain) RunOnStepObserved(ctx context.Context, sess *agentsvc.Session, step agentsvc.StepEvent) error {
+func (s *spyHookChain) RunOnStepObserved(ctx context.Context, sess *agentproto.Session, step agentsvc.StepEvent) error {
 	s.stepCount.Add(1)
 	return s.inner.RunOnStepObserved(ctx, sess, step)
 }
-func (s *spyHookChain) RunOnTurnSettled(ctx context.Context, sess *agentsvc.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (s *spyHookChain) RunOnTurnSettled(ctx context.Context, sess *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	s.settledCount.Add(1)
 	return s.inner.RunOnTurnSettled(ctx, sess, outcome)
 }
@@ -562,10 +563,10 @@ func newTestSchedulingServer(
 	projDir := t.TempDir()
 	drivers := map[string]agentsvc.ProviderDriver{}
 	if codexDrv != nil {
-		drivers[agentsvc.DriverCodex] = codexDrv
+		drivers[agentproto.DriverCodex] = codexDrv
 	}
 	if claudeDrv != nil {
-		drivers[agentsvc.DriverClaude] = claudeDrv
+		drivers[agentproto.DriverClaude] = claudeDrv
 	}
 
 	srv, err := NewServer(daemonctl.Config{
@@ -656,7 +657,7 @@ func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond fun
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
-func toolNames(descs []agentsvc.ToolDescriptor) []string {
+func toolNames(descs []agentproto.ToolDescriptor) []string {
 	out := make([]string, len(descs))
 	for i, d := range descs {
 		out[i] = d.Name
@@ -667,11 +668,11 @@ func toolNames(descs []agentsvc.ToolDescriptor) []string {
 // --- Integration Suite 1: Default Single-Model Direct Chat & Mid-Session Switching ---
 
 func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testing.T) {
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.EmitDiff("diff --git a/main.go b/main.go\n+// codex edit\n")
 		ps.CompleteTurn(turnID, "completed", "codex reply for "+req.Model, "")
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "claude reply for "+req.Model, "")
 	})
 
@@ -683,7 +684,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 
 	// Verify agent.profile.{list,upsert} RPCs round-trip full ExecutionProfile fields.
 	var listResp struct {
-		Profiles []agentsvc.ExecutionProfile `json:"profiles"`
+		Profiles []agentproto.ExecutionProfile `json:"profiles"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.profile.list", map[string]any{}, &listResp); apiErr != nil {
 		t.Fatalf("agent.profile.list: %v", apiErr)
@@ -691,17 +692,17 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if len(listResp.Profiles) < 5 {
 		t.Fatalf("expected 5 built-in semantic slots, got %d", len(listResp.Profiles))
 	}
-	customProf := agentsvc.ExecutionProfile{
+	customProf := agentproto.ExecutionProfile{
 		ID:                 "custom-auditor",
 		ProviderInstanceID: "claude:audit",
-		Driver:             agentsvc.DriverClaude,
+		Driver:             agentproto.DriverClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 		PreferHeteroAuthor: true,
 		FailoverChain:      []string{"planner", "executor"},
 	}
 	var upsertResp struct {
-		Profile agentsvc.ExecutionProfile `json:"profile"`
+		Profile agentproto.ExecutionProfile `json:"profile"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, &upsertResp); apiErr != nil {
 		t.Fatalf("agent.profile.upsert: %v", apiErr)
@@ -712,7 +713,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 
 	// Create default session (RuntimeMode omitted -> must normalize to "full-access").
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
@@ -722,8 +723,8 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 		t.Fatalf("agent.session.create: %v", apiErr)
 	}
 	sess := createResp.Session
-	if sess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
-		t.Fatalf("expected default RuntimeMode=%q, got %q", agentsvc.RuntimeModeFullAccess, sess.RuntimeMode)
+	if sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
+		t.Fatalf("expected default RuntimeMode=%q, got %q", agentproto.RuntimeModeFullAccess, sess.RuntimeMode)
 	}
 	if sess.Schedulers.Goal != nil || sess.Schedulers.Orchestrator != nil || sess.Schedulers.Swarm != nil {
 		t.Fatalf("expected all schedulers nil on default session, got %+v", sess.Schedulers)
@@ -731,15 +732,15 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 
 	// Verify explicit workspace-write and read-only modes are preserved.
 	var wsResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id":   projID,
-		"runtime_mode": agentsvc.RuntimeModeWorkspaceWrite,
+		"runtime_mode": agentproto.RuntimeModeWorkspaceWrite,
 	}, &wsResp); apiErr != nil {
 		t.Fatalf("create workspace-write session: %v", apiErr)
 	}
-	if wsResp.Session.RuntimeMode != agentsvc.RuntimeModeWorkspaceWrite {
+	if wsResp.Session.RuntimeMode != agentproto.RuntimeModeWorkspaceWrite {
 		t.Fatalf("expected workspace-write preserved, got %q", wsResp.Session.RuntimeMode)
 	}
 
@@ -800,7 +801,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id":       sess.ID,
 		"prompt":           "Continue on Claude",
-		"engine":           agentsvc.EngineClaude,
+		"engine":           agentproto.EngineClaude,
 		"model":            "claude-opus-4-6",
 		"reasoning_effort": "high",
 	}, nil); apiErr != nil {
@@ -815,7 +816,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 		t.Fatalf("expected bounded user_switch HandoffBundle carrying codex diff, got %+v", claudeTurns[0].Handoff)
 	}
 	cur, _, _ = srv.agent.FindSession(sess.ID)
-	if cur.ID != sess.ID || cur.UserSelection.Driver != agentsvc.DriverClaude || cur.UserSelection.Model != "claude-opus-4-6" {
+	if cur.ID != sess.ID || cur.UserSelection.Driver != agentproto.DriverClaude || cur.UserSelection.Model != "claude-opus-4-6" {
 		t.Fatalf("expected same Session.ID and Claude UserSelection preserved, got %+v", cur.UserSelection)
 	}
 	if len(cur.ProviderThreads) != 2 {
@@ -841,7 +842,7 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 
 	var srv *Server
 
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		n := plannerTurnNum.Add(1)
 		mcpURL, mcpTok := ps.MCPCredentials()
 		if mcpURL == "" || mcpTok == "" {
@@ -904,7 +905,7 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 		}
 	})
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		mcpURL, mcpTok := ps.MCPCredentials()
 		// Verify <plan> + exact non-escalation notice injected into execute turn.
 		joinedCtx := strings.Join(req.AppendContext, "\n")
@@ -951,7 +952,7 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 		dec, _ := ps.RequestApproval(ctx, agentsvc.ApprovalRequest{
 			TurnID:   turnID,
 			ItemID:   "gated-bash-3",
-			Kind:     agentsvc.PendingRequestCommandExecution,
+			Kind:     agentproto.PendingRequestCommandExecution,
 			ToolName: "bash",
 			Command:  "go test ./...",
 		})
@@ -960,13 +961,13 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 		}
 
 		// Under soft gate: AskUserQuestion / IsUserInput MUST NEVER be blocked by OnApprovalRequest!
-		askDone := make(chan agentsvc.RequestDecision, 1)
+		askDone := make(chan agentproto.RequestDecision, 1)
 		go func() {
 			aDec, _ := ps.RequestApproval(ctx, agentsvc.ApprovalRequest{
 				RequestID:   "req-ask-user-1",
 				TurnID:      turnID,
 				ItemID:      "ask-1",
-				Kind:        agentsvc.PendingRequestUserInput,
+				Kind:        agentproto.PendingRequestUserInput,
 				ToolName:    "AskUserQuestion",
 				IsUserInput: true,
 			})
@@ -976,7 +977,7 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 			reqs := srv.agent.PendingRequests(req.SessionID)
 			return len(reqs) == 1 && reqs[0].ID == "req-ask-user-1"
 		})
-		if err := srv.agent.RespondRequest(ctx, req.SessionID, "req-ask-user-1", agentsvc.RequestDecision{
+		if err := srv.agent.RespondRequest(ctx, req.SessionID, "req-ask-user-1", agentproto.RequestDecision{
 			Action:  "answered",
 			Answers: map[string][]string{"q1": {"yes"}},
 		}); err != nil {
@@ -1005,11 +1006,11 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 
 	// Create session with explicit UserSelection (must NEVER be overwritten by Planner/Executor TurnOverrides!).
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id":       projID,
-		"engine":           agentsvc.EngineCodex,
+		"engine":           agentproto.EngineCodex,
 		"model":            "user-chosen-model",
 		"reasoning_effort": "medium",
 	}, &createResp); apiErr != nil {
@@ -1020,8 +1021,8 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 	// Enable Orchestrator + Goal via concrete daemon RPCs.
 	if apiErr := callRPCJSON(t, srv, "agent.orchestrator.enable", map[string]any{
 		"session_id":    sessID,
-		"planner_slot":  agentsvc.ProfileSlotPlanner,
-		"executor_slot": agentsvc.ProfileSlotExecutor,
+		"planner_slot":  agentproto.ProfileSlotPlanner,
+		"executor_slot": agentproto.ProfileSlotExecutor,
 	}, nil); apiErr != nil {
 		t.Fatalf("agent.orchestrator.enable: %v", apiErr)
 	}
@@ -1032,7 +1033,7 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 	if gErr != nil {
 		t.Fatalf("SetGoal: %v", gErr)
 	}
-	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sessID, goalRes.StartPrompt, agentsvc.TurnOptions{
+	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sessID, goalRes.StartPrompt, agentproto.TurnOptions{
 		IsSchedulerTurn: true,
 		TitleSeed:       goalRes.Goal.Objective,
 	}); sErr != nil {
@@ -1098,7 +1099,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		verifierPosted      = make(chan struct{})
 		verifierPostedOnce  sync.Once
 		workerStarted       = make(chan string, 2)
-		verifierRan         = make(chan agentsvc.Session, 1)
+		verifierRan         = make(chan agentproto.Session, 1)
 		coordCompleted      = make(chan struct{}, 1)
 		editWakeSeen        atomic.Bool
 		parkGuardBeatGoal   atomic.Bool
@@ -1109,12 +1110,12 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	var srv *Server
 	var coordSessID string
 
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		sess, _, _ := srv.agent.FindSession(req.SessionID)
 		mcpURL, mcpTok := ps.MCPCredentials()
 
 		// Verifier worker (PreferHeteroAuthor: codex author -> claude verifier!)
-		if sess.IsSwarmChild() && sess.Lineage.Role == agentsvc.SessionRoleVerifier {
+		if sess.IsSwarmChild() && sess.Lineage.Role == agentproto.SessionRoleVerifier {
 			select {
 			case verifierRan <- sess:
 			default:
@@ -1213,7 +1214,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		}
 	})
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		select {
 		case workerStarted <- req.SessionID:
 		default:
@@ -1279,11 +1280,11 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 
 	// Create root session (full-access default) & attach WebSocket subscriber.
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := wsClient.Call(context.Background(), "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineCodex,
+		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.3-codex",
 		"attach":     true,
 	}, &createResp); err != nil {
@@ -1304,9 +1305,9 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		t.Fatalf("SetGoal: %v", err)
 	}
 	var swarmStartResp struct {
-		SwarmID string                   `json:"swarm_id"`
-		Session agentsvc.Session         `json:"session"`
-		Delta   agentsvc.SwarmBoardDelta `json:"delta"`
+		SwarmID string                     `json:"swarm_id"`
+		Session agentproto.Session         `json:"session"`
+		Delta   agentproto.SwarmBoardDelta `json:"delta"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.swarm.start", map[string]any{
 		"session_id": coordSessID,
@@ -1337,10 +1338,10 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	}
 	select {
 	case verSess := <-verifierRan:
-		if verSess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
+		if verSess.RuntimeMode != agentproto.RuntimeModeFullAccess {
 			t.Fatalf("expected verifier to inherit full-access RuntimeMode, got %q", verSess.RuntimeMode)
 		}
-		if verSess.UserSelection.Driver != agentsvc.DriverClaude {
+		if verSess.UserSelection.Driver != agentproto.DriverClaude {
 			t.Fatalf("expected PreferHeteroAuthor verifier against Codex author to use Claude, got %+v", verSess.UserSelection)
 		}
 	case <-time.After(5 * time.Second):
@@ -1458,7 +1459,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	// Test cursor-paged agent.swarm.board.delta <= 32 KiB under heavy board payload (> 64 KiB total)!
 	bigBody := strings.Repeat("A", 6*1024)
 	for i := 0; i < 12; i++ {
-		if _, err := srv.Scheduling().Swarm.Board().AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+		if _, err := srv.Scheduling().Swarm.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 			Sender: "edit-1",
 			Text:   fmt.Sprintf("chunk-%02d %s", i, bigBody),
 		}, false); err != nil {
@@ -1486,7 +1487,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 		if len(rawDelta) > swarm.MaxBoardDeltaBytes {
 			t.Fatalf("page %d delta frame %d bytes exceeded 32 KiB cap (%d)", pages, len(rawDelta), swarm.MaxBoardDeltaBytes)
 		}
-		var d agentsvc.SwarmBoardDelta
+		var d agentproto.SwarmBoardDelta
 		if err := json.Unmarshal(rawDelta, &d); err != nil {
 			t.Fatalf("decode delta: %v", err)
 		}
@@ -1549,7 +1550,7 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 	var attempts []string
 	var mu sync.Mutex
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		mu.Lock()
 		attempts = append(attempts, req.Model)
 		mu.Unlock()
@@ -1562,7 +1563,7 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 			ps.CompleteTurn(turnID, "completed", "recovered on "+req.Model, "")
 		}
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		mu.Lock()
 		attempts = append(attempts, req.Model)
 		mu.Unlock()
@@ -1572,24 +1573,24 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 	srv, projID, _ := newTestSchedulingServer(t, codexDrv, claudeDrv, nil)
 
 	// Register failover chain: primary-slot -> backup-1 -> backup-2 (Claude).
-	for _, prof := range []agentsvc.ExecutionProfile{
+	for _, prof := range []agentproto.ExecutionProfile{
 		{
 			ID:                 "backup-2",
 			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			Model:              "claude-backup-2",
 		},
 		{
 			ID:                 "backup-1",
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "backup-1-transient",
 			FailoverChain:      []string{"backup-2"},
 		},
 		{
 			ID:                 "primary-slot",
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "primary-rate-limited",
 			FailoverChain:      []string{"backup-1", "backup-2"},
 		},
@@ -1600,14 +1601,14 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 	}
 
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"user_selection": agentsvc.ExecutionProfile{
+		"user_selection": agentproto.ExecutionProfile{
 			ID:                 "primary-slot",
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "primary-rate-limited",
 			FailoverChain:      []string{"backup-1", "backup-2"},
 		},
@@ -1646,25 +1647,25 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 	}
 
 	// Loop safety: cyclic FailoverChain where EVERY node fails 429 must terminate cleanly without looping!
-	loopDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	loopDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "failed", "", "HTTP 429 rate limit exceeded")
 	})
 	srv.agent.RegisterDriver(loopDrv)
-	for _, prof := range []agentsvc.ExecutionProfile{
-		{ID: "cyc-a", Driver: agentsvc.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-a", FailoverChain: []string{"cyc-b"}},
-		{ID: "cyc-b", Driver: agentsvc.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-b", FailoverChain: []string{"cyc-a"}},
+	for _, prof := range []agentproto.ExecutionProfile{
+		{ID: "cyc-a", Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-a", FailoverChain: []string{"cyc-b"}},
+		{ID: "cyc-b", Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-b", FailoverChain: []string{"cyc-a"}},
 	} {
 		if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", prof, nil); apiErr != nil {
 			t.Fatalf("upsert cyclic profile: %v", apiErr)
 		}
 	}
 	var cycResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"user_selection": agentsvc.ExecutionProfile{
-			ID: "cyc-a", Driver: agentsvc.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-a", FailoverChain: []string{"cyc-b"},
+		"user_selection": agentproto.ExecutionProfile{
+			ID: "cyc-a", Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default", Model: "m-a", FailoverChain: []string{"cyc-b"},
 		},
 	}, &cycResp); apiErr != nil {
 		t.Fatalf("create cyclic session: %v", apiErr)
@@ -1690,10 +1691,10 @@ func TestSchedulingIntegration_P1FaultRecoveryFailoverAndLoopSafety(t *testing.T
 func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testing.T) {
 	scrubLiveKongEnv(t)
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "done", "")
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "done", "")
 	})
 	wtMgr := newMockWorktreeManager(t.TempDir())
@@ -1706,8 +1707,8 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 		AllowAnonymous: true,
 	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		AgentDrivers: map[string]agentsvc.ProviderDriver{
-			agentsvc.DriverCodex:  codexDrv,
-			agentsvc.DriverClaude: claudeDrv,
+			agentproto.DriverCodex:  codexDrv,
+			agentproto.DriverClaude: claudeDrv,
 		},
 		WorktreeManager: wtMgr,
 	}))
@@ -1747,9 +1748,9 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 		t.Fatalf("SetGoal: %v", err)
 	}
 	// Attach session + subscribe to SSE notifications to ensure Close() tears both down cleanly.
-	ep, tok, err := srv.Scheduling().Gateway.AttachSession(&agentsvc.Session{
+	ep, tok, err := srv.Scheduling().Gateway.AttachSession(&agentproto.Session{
 		ID:         sess.ID,
-		Schedulers: agentsvc.SessionSchedulers{Goal: &agentsvc.GoalState{Status: "active", Objective: "test shutdown"}},
+		Schedulers: agentproto.SessionSchedulers{Goal: &agentproto.GoalState{Status: "active", Objective: "test shutdown"}},
 	})
 	if err != nil || ep == "" || tok == "" {
 		t.Fatalf("AttachSession failed: ep=%q tok=%q err=%v", ep, tok, err)
@@ -1825,7 +1826,7 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		goalGateMu         sync.Mutex
 		goalGate           = make(chan struct{})
 		goalTurnEntered    = make(chan struct{}, 4)
-		interjectReviewSaw = make(chan *agentsvc.HandoffBundle, 1)
+		interjectReviewSaw = make(chan *agentproto.HandoffBundle, 1)
 		plannerStep        atomic.Int32
 	)
 	resetGoalGate := func() {
@@ -1844,7 +1845,7 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		goalGateMu.Unlock()
 	}
 
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		mcpURL, mcpTok := ps.MCPCredentials()
 		if strings.Contains(req.Prompt, "Ship cross-engine feature") || strings.Contains(strings.Join(req.AppendContext, "\n"), "Ship cross-engine feature") {
 			select {
@@ -1881,7 +1882,7 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		ps.CompleteTurn(turnID, "completed", "claude ok", "")
 	})
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		select {
 		case execStarted <- struct{}{}:
 		default:
@@ -1898,7 +1899,7 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 
 	// 1. Verify agent.profile.{list,upsert,delete} RPCs (5 standard slots + custom profile with PreferHeteroAuthor & FailoverChain).
 	var listResp struct {
-		Profiles []agentsvc.ExecutionProfile `json:"profiles"`
+		Profiles []agentproto.ExecutionProfile `json:"profiles"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.profile.list", map[string]any{}, &listResp); apiErr != nil {
 		t.Fatalf("agent.profile.list: %v", apiErr)
@@ -1908,32 +1909,32 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		slotSet[p.ID] = true
 	}
 	for _, required := range []string{
-		agentsvc.ProfileSlotInherit,
-		agentsvc.ProfileSlotPlanner,
-		agentsvc.ProfileSlotExecutor,
-		agentsvc.ProfileSlotVerifier,
-		agentsvc.ProfileSlotResearcher,
+		agentproto.ProfileSlotInherit,
+		agentproto.ProfileSlotPlanner,
+		agentproto.ProfileSlotExecutor,
+		agentproto.ProfileSlotVerifier,
+		agentproto.ProfileSlotResearcher,
 	} {
 		if !slotSet[required] {
 			t.Fatalf("missing required standard profile slot %q in agent.profile.list: %v", required, slotSet)
 		}
 	}
-	customProf := agentsvc.ExecutionProfile{
+	customProf := agentproto.ExecutionProfile{
 		ID:                 "custom-auditor",
-		Driver:             agentsvc.DriverClaude,
+		Driver:             agentproto.DriverClaude,
 		ProviderInstanceID: "claude:default",
 		ServerID:           "host:linux-gpu",
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 		PreferHeteroAuthor: true,
-		FailoverChain:      []string{agentsvc.ProfileSlotExecutor},
+		FailoverChain:      []string{agentproto.ProfileSlotExecutor},
 	}
 	// Verify wrapped {"profile": ...} payload preserves ServerID (used by multi-host routeAgentRPC).
 	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", map[string]any{"profile": customProf}, nil); apiErr != nil {
 		t.Fatalf("agent.profile.upsert (wrapped): %v", apiErr)
 	}
 	var afterUpsert struct {
-		Profiles []agentsvc.ExecutionProfile `json:"profiles"`
+		Profiles []agentproto.ExecutionProfile `json:"profiles"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.profile.list", map[string]any{}, &afterUpsert); apiErr != nil {
 		t.Fatalf("agent.profile.list after upsert: %v", apiErr)
@@ -1942,7 +1943,7 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	for _, p := range afterUpsert.Profiles {
 		if p.ID == "custom-auditor" {
 			foundCustom = true
-			if p.ServerID != "host:linux-gpu" || !p.PreferHeteroAuthor || len(p.FailoverChain) != 1 || p.FailoverChain[0] != agentsvc.ProfileSlotExecutor {
+			if p.ServerID != "host:linux-gpu" || !p.PreferHeteroAuthor || len(p.FailoverChain) != 1 || p.FailoverChain[0] != agentproto.ProfileSlotExecutor {
 				t.Fatalf("custom profile fields lost on round-trip: %+v", p)
 			}
 		}
@@ -1958,11 +1959,11 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 
 	// 2. Verify cross-engine slash commands (/orc, /goal, /swarm) on a Claude session.
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 		"model":      "claude-sonnet-4-6",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create claude session: %v", apiErr)
@@ -2142,7 +2143,7 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 		goalDoneCh = make(chan struct{}, 1)
 	)
 
-	acpDrv := newScriptedMockDriver(agentsvc.DriverACP, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	acpDrv := newScriptedMockDriver(agentproto.DriverACP, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		n := turnNum.Add(1)
 		ep, tok := ps.MCPCredentials()
 		switch n {
@@ -2214,7 +2215,7 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 		AllowAnonymous: true,
 	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		AgentDrivers: map[string]agentsvc.ProviderDriver{
-			agentsvc.DriverACP: acpDrv,
+			agentproto.DriverACP: acpDrv,
 		},
 		WorktreeManager: newMockWorktreeManager(t.TempDir()),
 	}))
@@ -2228,11 +2229,11 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 		t.Fatalf("AddProject: %v", err)
 	}
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": proj.ID,
-		"engine":     agentsvc.EngineAntigravity,
+		"engine":     agentproto.EngineAntigravity,
 		"model":      "gemini-2.5-pro",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create acp session: %v", apiErr)
@@ -2246,7 +2247,7 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 	if gErr != nil {
 		t.Fatalf("SetGoal: %v", gErr)
 	}
-	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sid, goalRes.StartPrompt, agentsvc.TurnOptions{
+	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sid, goalRes.StartPrompt, agentproto.TurnOptions{
 		IsSchedulerTurn: true,
 		TitleSeed:       goalRes.Goal.Objective,
 	}); sErr != nil {
@@ -2272,15 +2273,15 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 
 func TestMarshalBoundedSwarmBoardDeltaNotification_PopsTrailingWithoutSkippingSeq(t *testing.T) {
 	chunk := strings.Repeat("Z", 7*1024)
-	msgs := make([]agentsvc.SwarmBoardMessage, 0, 5)
+	msgs := make([]agentproto.SwarmBoardMessage, 0, 5)
 	for i := 1; i <= 5; i++ {
-		msgs = append(msgs, agentsvc.SwarmBoardMessage{
+		msgs = append(msgs, agentproto.SwarmBoardMessage{
 			Seq:    int64(i),
 			Sender: "worker-1",
 			Text:   fmt.Sprintf("msg-%d %s", i, chunk),
 		})
 	}
-	delta := agentsvc.SwarmBoardDelta{
+	delta := agentproto.SwarmBoardDelta{
 		SwarmID:  "swarm-trim-1",
 		LastSeq:  5,
 		HasMore:  false,
@@ -2306,10 +2307,10 @@ func TestMarshalBoundedSwarmBoardDeltaNotification_PopsTrailingWithoutSkippingSe
 	}
 
 	// Single oversized message (> 32 KiB) must drop cleanly with LastSeq=0 and HasMore=true so cursor never skips it.
-	oversized := agentsvc.SwarmBoardDelta{
+	oversized := agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-trim-2",
 		LastSeq: 9,
-		Messages: []agentsvc.SwarmBoardMessage{
+		Messages: []agentproto.SwarmBoardMessage{
 			{Seq: 9, Sender: "worker-1", Text: strings.Repeat("Q", swarm.MaxBoardDeltaBytes+1024)},
 		},
 	}
@@ -2330,7 +2331,7 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 	turnDone := make(chan struct{})
 	turnRan := false
 
-	acpDrv := newScriptedMockDriver(agentsvc.DriverACP, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	acpDrv := newScriptedMockDriver(agentproto.DriverACP, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		defer close(turnDone)
 		select {
 		case started <- struct{}{}:
@@ -2353,7 +2354,7 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 		AllowAnonymous: true,
 	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		AgentDrivers: map[string]agentsvc.ProviderDriver{
-			agentsvc.DriverACP: acpDrv,
+			agentproto.DriverACP: acpDrv,
 		},
 	}))
 	if err != nil {
@@ -2372,11 +2373,11 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 		t.Fatalf("AddProject: %v", err)
 	}
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": proj.ID,
-		"engine":     agentsvc.EngineAntigravity,
+		"engine":     agentproto.EngineAntigravity,
 		"model":      "gemini-2.5-pro",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create antigravity session: %v", apiErr)
@@ -2406,7 +2407,7 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 	}
 
 	// 2. SteerTurnDetailed must dispatch to live ACP ProviderSession.SteerTurn.
-	_, _, steered, err := srv.agent.SteerTurnDetailed(context.Background(), agentsvc.StartTurnOptions{
+	_, _, steered, err := srv.agent.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
 		SessionID: sid,
 		Prompt:    "Please focus on tests",
 	})
@@ -2458,7 +2459,7 @@ func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing
 		gateMu.Unlock()
 	}
 
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		turnReqs <- req
 		gateMu.Lock()
 		ch := gateCh
@@ -2470,7 +2471,7 @@ func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing
 		}
 		ps.CompleteTurn(turnID, "completed", "ok", "")
 	})
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "ok", "")
 	})
 
@@ -2484,11 +2485,11 @@ func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing
 	}
 
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 		"model":      "claude-sonnet-4-6",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create session: %v", apiErr)
@@ -2499,10 +2500,10 @@ func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sid,
 		"prompt":     "/goal 按 @docs/spec.md Group 1 推进",
-		"mentions": []agentsvc.MentionInput{
+		"mentions": []agentproto.MentionInput{
 			{Name: "docs/spec.md", Path: specPath},
 		},
-		"skills": []agentsvc.SkillInput{
+		"skills": []agentproto.SkillInput{
 			{Name: "test-value", Path: "/tmp/test-value/SKILL.md"},
 		},
 	}, nil); apiErr != nil {
@@ -2538,7 +2539,7 @@ func TestSchedulingIntegration_GoalAndSwarmWithMentionsAndAttachments(t *testing
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id":  sid,
 		"prompt":      "/swarm 按 @docs/spec.md 并行推进",
-		"mentions":    []agentsvc.MentionInput{{Name: "docs/spec.md", Path: specPath}},
+		"mentions":    []agentproto.MentionInput{{Name: "docs/spec.md", Path: specPath}},
 		"attachments": []string{specPath},
 	}, nil); apiErr != nil {
 		t.Fatalf("/swarm with mention+attachment: %v", apiErr)

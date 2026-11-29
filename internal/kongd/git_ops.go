@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
@@ -669,7 +670,7 @@ func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr a
 			ProjectID:         strings.TrimSpace(in.ProjectID),
 			ProjectRoot:       root,
 			SessionID:         strings.TrimSpace(in.SessionID),
-			Origin:            agentsvc.WorktreeOriginSession,
+			Origin:            agentproto.WorktreeOriginSession,
 			Branch:            branch,
 			BaseRef:           remoteRef,
 			UseBranchHashPath: true,

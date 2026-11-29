@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/klauspost/compress/zstd"
+	"kong/internal/kongproto"
 	"maps"
 	"net/http"
 	"os"
@@ -29,16 +30,16 @@ func defaultScanWorkers() int {
 }
 
 type cachedTranscriptFile struct {
-	Provider     ProviderKind    `json:"provider"`
-	Size         int64           `json:"size"`
-	MtimeNano    int64           `json:"mtimeNano"`
-	ResumeOffset int64           `json:"resumeOffset,omitempty"`
-	GuardLen     int             `json:"guardLen,omitempty"`
-	GuardHash    uint64          `json:"guardHash,omitempty"`
-	AgentState   *AgentScanState `json:"codexState,omitempty"`
-	PiState      *PiScanState    `json:"piState,omitempty"`
-	Records      []UsageRecord   `json:"records,omitempty"`
-	TailRecords  []UsageRecord   `json:"tailRecords,omitempty"`
+	Provider     kongproto.ProviderKind `json:"provider"`
+	Size         int64                  `json:"size"`
+	MtimeNano    int64                  `json:"mtimeNano"`
+	ResumeOffset int64                  `json:"resumeOffset,omitempty"`
+	GuardLen     int                    `json:"guardLen,omitempty"`
+	GuardHash    uint64                 `json:"guardHash,omitempty"`
+	AgentState   *AgentScanState        `json:"codexState,omitempty"`
+	PiState      *PiScanState           `json:"piState,omitempty"`
+	Records      []UsageRecord          `json:"records,omitempty"`
+	TailRecords  []UsageRecord          `json:"tailRecords,omitempty"`
 }
 
 type scanCacheDisk struct {
@@ -49,15 +50,15 @@ type scanCacheDisk struct {
 }
 
 type settingsDisk struct {
-	Version  int           `json:"version"`
-	Settings UsageSettings `json:"settings"`
+	Version  int                     `json:"version"`
+	Settings kongproto.UsageSettings `json:"settings"`
 }
 
 // ServiceTierResolver resolves missing service_tier values from session/turn metadata.
-type ServiceTierResolver func(sessionID, turnID, model string) Speed
+type ServiceTierResolver func(sessionID, turnID, model string) kongproto.Speed
 
 // LimitsProvider queries live provider quota snapshots (e.g. Codex rateLimits).
-type LimitsProvider func(ctx context.Context, refresh bool) []ProviderAccountLimits
+type LimitsProvider func(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits
 
 // CodexRedeemFunc redeems a Codex rate-limit reset credit using idempotencyKey.
 type CodexRedeemFunc func(ctx context.Context, requestID string) (string, error)
@@ -83,7 +84,7 @@ type Options struct {
 
 type inflightScan struct {
 	done chan struct{}
-	res  Summary
+	res  kongproto.Summary
 	err  error
 }
 
@@ -108,10 +109,10 @@ type Service struct {
 	mu                   sync.Mutex
 	scanMu               sync.Mutex
 	quotas               providerQuotaCache
-	settings             UsageSettings
+	settings             kongproto.UsageSettings
 	caches               transcriptCacheState
 	rates                RateTable
-	pricing              UsagePricing
+	pricing              kongproto.UsagePricing
 	ratesLoadedAt        time.Time
 	lastRefreshAt        time.Time
 	inflight             map[string]*inflightScan
@@ -150,7 +151,7 @@ func New(opts Options) (*Service, error) {
 		grokBin:              strings.TrimSpace(opts.GrokBinaryPath),
 		grokBinResolver:      opts.GrokBinaryResolver,
 		now:                  nowFn,
-		settings:             UsageSettings{RetentionDays: DefaultRetentionDays},
+		settings:             kongproto.UsageSettings{RetentionDays: kongproto.DefaultRetentionDays},
 		inflight:             make(map[string]*inflightScan),
 		caches: transcriptCacheState{
 			fileCache:        make(map[string]*cachedTranscriptFile),
@@ -212,17 +213,17 @@ func (s *Service) loadSettingsLocked() error {
 	return nil
 }
 
-func normalizeUsageSettings(in UsageSettings) UsageSettings {
-	out := UsageSettings{
+func normalizeUsageSettings(in kongproto.UsageSettings) kongproto.UsageSettings {
+	out := kongproto.UsageSettings{
 		RetentionDays: in.RetentionDays,
 	}
 	if out.RetentionDays == 0 {
-		out.RetentionDays = DefaultRetentionDays
+		out.RetentionDays = kongproto.DefaultRetentionDays
 	} else if out.RetentionDays < 0 {
 		out.RetentionDays = -1
 	}
 	if len(in.PriceOverrides) > 0 {
-		out.PriceOverrides = make(map[string]ModelPriceOverride, len(in.PriceOverrides))
+		out.PriceOverrides = make(map[string]kongproto.ModelPriceOverride, len(in.PriceOverrides))
 		for model, ov := range in.PriceOverrides {
 			clean := strings.TrimSpace(model)
 			if clean == "" {
@@ -242,13 +243,13 @@ func normalizeUsageSettings(in UsageSettings) UsageSettings {
 		}
 	}
 	if in.ModelFilter != nil {
-		normSels := func(sels []UsageModelSelector) []UsageModelSelector {
-			var list []UsageModelSelector
+		normSels := func(sels []kongproto.UsageModelSelector) []kongproto.UsageModelSelector {
+			var list []kongproto.UsageModelSelector
 			for _, sel := range sels {
 				m := strings.TrimSpace(sel.Model)
 				p := strings.TrimSpace(sel.Provider)
 				if m != "" {
-					list = append(list, UsageModelSelector{Provider: p, Model: m})
+					list = append(list, kongproto.UsageModelSelector{Provider: p, Model: m})
 				}
 			}
 			return list
@@ -256,11 +257,11 @@ func normalizeUsageSettings(in UsageSettings) UsageSettings {
 		inc := normSels(in.ModelFilter.Include)
 		exc := normSels(in.ModelFilter.Exclude)
 		if len(inc) > 0 || len(exc) > 0 {
-			out.ModelFilter = &UsageModelFilter{Include: inc, Exclude: exc}
+			out.ModelFilter = &kongproto.UsageModelFilter{Include: inc, Exclude: exc}
 		}
 	}
 	if len(in.LimitSources) > 0 {
-		out.LimitSources = make(map[string]LimitSourceConfig, len(in.LimitSources))
+		out.LimitSources = make(map[string]kongproto.LimitSourceConfig, len(in.LimitSources))
 		for id, cfg := range in.LimitSources {
 			cid := strings.TrimSpace(id)
 			u := strings.TrimSpace(cfg.URL)
@@ -272,7 +273,7 @@ func normalizeUsageSettings(in UsageSettings) UsageSettings {
 				k = "cliproxy"
 			}
 			key := strings.TrimSpace(cfg.ManagementKey)
-			out.LimitSources[cid] = LimitSourceConfig{
+			out.LimitSources[cid] = kongproto.LimitSourceConfig{
 				Kind:          k,
 				Label:         strings.TrimSpace(cfg.Label),
 				URL:           u,
@@ -303,14 +304,14 @@ func (s *Service) saveSettingsLocked() error {
 }
 
 // Settings returns the redacted server usage settings (without exposing hub management keys).
-func (s *Service) Settings() UsageSettings {
+func (s *Service) Settings() kongproto.UsageSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings.Redacted()
 }
 
 // UpdateSettings applies patch atomically, persists it, and returns the redacted settings.
-func (s *Service) UpdateSettings(patch UsageSettingsPatch) (UsageSettings, bool, error) {
+func (s *Service) UpdateSettings(patch kongproto.UsageSettingsPatch) (kongproto.UsageSettings, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -321,7 +322,7 @@ func (s *Service) UpdateSettings(patch UsageSettingsPatch) (UsageSettings, bool,
 	}
 	if len(patch.PriceOverrides) > 0 {
 		if next.PriceOverrides == nil {
-			next.PriceOverrides = make(map[string]ModelPriceOverride)
+			next.PriceOverrides = make(map[string]kongproto.ModelPriceOverride)
 		}
 		for model, ov := range patch.PriceOverrides {
 			clean := strings.TrimSpace(model)
@@ -369,7 +370,7 @@ func (s *Service) UpdateSettings(patch UsageSettingsPatch) (UsageSettings, bool,
 	if len(patch.LimitSources) > 0 {
 		hubsTouched = true
 		if next.LimitSources == nil {
-			next.LimitSources = make(map[string]LimitSourceConfig)
+			next.LimitSources = make(map[string]kongproto.LimitSourceConfig)
 		}
 		for id, cfg := range patch.LimitSources {
 			cid := strings.TrimSpace(id)
@@ -402,7 +403,7 @@ func (s *Service) UpdateSettings(patch UsageSettingsPatch) (UsageSettings, bool,
 	s.settings = next
 	if err := s.saveSettingsLocked(); err != nil {
 		s.settings = old
-		return UsageSettings{}, false, err
+		return kongproto.UsageSettings{}, false, err
 	}
 	if hubsTouched {
 		s.quotas.hubLimitsAt = time.Time{}
@@ -436,7 +437,7 @@ func (s *Service) loadRatesInitLocked() {
 		}
 	}
 	s.rates = base
-	s.pricing = UsagePricing{
+	s.pricing = kongproto.UsagePricing{
 		Status:      "bundled",
 		Source:      "kong-builtin",
 		KnownModels: len(base),
@@ -444,7 +445,7 @@ func (s *Service) loadRatesInitLocked() {
 }
 
 // RefreshRates refreshes the LiteLLM pricing cache (throttled to ratesRefreshFloor unless forced or expired).
-func (s *Service) RefreshRates(ctx context.Context) (UsagePricing, error) {
+func (s *Service) RefreshRates(ctx context.Context) (kongproto.UsagePricing, error) {
 	s.mu.Lock()
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	client := s.httpClient
@@ -485,7 +486,7 @@ func (s *Service) RefreshRates(ctx context.Context) (UsagePricing, error) {
 	s.mu.Lock()
 	s.rates = merged
 	s.ratesLoadedAt = now
-	s.pricing = UsagePricing{
+	s.pricing = kongproto.UsagePricing{
 		Status:      "fresh",
 		Source:      "litellm",
 		FetchedAt:   now.UTC().Format(time.RFC3339),

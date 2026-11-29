@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/kongdb"
 	"os"
@@ -211,28 +212,28 @@ func (m *Manager) Settings() *SettingsStore {
 }
 
 // WorktreeSettingsSnapshot implements agentsvc's settings provider bridge.
-func (m *Manager) WorktreeSettingsSnapshot() agentsvc.WorktreeSettings {
+func (m *Manager) WorktreeSettingsSnapshot() agentproto.WorktreeSettings {
 	if m.settings == nil {
-		return agentsvc.DefaultWorktreeSettings()
+		return agentproto.DefaultWorktreeSettings()
 	}
 	return m.settings.Get()
 }
 
 // UpdateWorktreeSettingsSnapshot replaces and persists host-wide WorktreeSettings.
-func (m *Manager) UpdateWorktreeSettingsSnapshot(next agentsvc.WorktreeSettings) (agentsvc.WorktreeSettings, error) {
+func (m *Manager) UpdateWorktreeSettingsSnapshot(next agentproto.WorktreeSettings) (agentproto.WorktreeSettings, error) {
 	if m.settings == nil {
 		return next, errors.New("settings store unavailable")
 	}
-	return m.settings.Update(func(cur *agentsvc.WorktreeSettings) {
+	return m.settings.Update(func(cur *agentproto.WorktreeSettings) {
 		*cur = next
 	})
 }
 
 // ResolveWorktreeSettingsForProject resolves effective flat settings for projectID.
-func (m *Manager) ResolveWorktreeSettingsForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+func (m *Manager) ResolveWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings {
 	if m.settings == nil {
-		def := agentsvc.DefaultWorktreeSettings()
-		return agentsvc.ResolvedWorktreeSettings{
+		def := agentproto.DefaultWorktreeSettings()
+		return agentproto.ResolvedWorktreeSettings{
 			FastCheckout:                def.FastCheckout,
 			NewWorktreesStartFromOrigin: def.NewWorktreesStartFromOrigin,
 			WorktreeSubmodules:          def.WorktreeSubmodules,
@@ -378,7 +379,7 @@ type worktreeBaseResolution struct {
 	baseRef      string
 	baseSHA      string
 	mergeBaseRef string
-	settings     agentsvc.ResolvedWorktreeSettings
+	settings     agentproto.ResolvedWorktreeSettings
 }
 
 type worktreeMaterializeArgs struct {
@@ -512,9 +513,9 @@ func (m *Manager) resolveAcquireBase(ctx context.Context, projectID string, opts
 		repoRoot = absRoot
 	}
 
-	resolvedSettings := agentsvc.ResolvedWorktreeSettings{
+	resolvedSettings := agentproto.ResolvedWorktreeSettings{
 		FastCheckout:       m.checkoutCache != nil,
-		WorktreeSubmodules: agentsvc.WorktreeSubmodulesRecursive,
+		WorktreeSubmodules: agentproto.WorktreeSubmodulesRecursive,
 	}
 	if m.settings != nil {
 		resolvedSettings = m.settings.ResolveForProject(projectID)
@@ -754,8 +755,8 @@ func (m *Manager) initWorktreeSubmodules(ctx context.Context, worktreePath, mode
 		}
 		return
 	}
-	mode = agentsvc.NormalizeWorktreeSubmodules(mode)
-	if mode == agentsvc.WorktreeSubmodulesNone {
+	mode = agentproto.NormalizeWorktreeSubmodules(mode)
+	if mode == agentproto.WorktreeSubmodulesNone {
 		if progress != nil && progress.OnSubmodulesSkipped != nil {
 			progress.OnSubmodulesSkipped("disabled in settings")
 		}
@@ -767,7 +768,7 @@ func (m *Manager) initWorktreeSubmodules(ctx context.Context, worktreePath, mode
 
 	_, _ = m.runCmd(ctx, worktreePath, "git", "submodule", "init")
 	updateArgs := []string{"submodule", "update", "--init"}
-	if mode == agentsvc.WorktreeSubmodulesRecursive {
+	if mode == agentproto.WorktreeSubmodulesRecursive {
 		updateArgs = append(updateArgs, "--recursive")
 	}
 	if progress != nil && progress.OnSubmoduleLine != nil {

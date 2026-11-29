@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 
 	"kong/internal/resourcediag"
 )
@@ -64,15 +65,15 @@ type ProviderTurnRequest struct {
 	PromptPrefix         string
 	AppendContext        []string
 	UserTurnContext      []string
-	Handoff              *HandoffBundle
+	Handoff              *agentproto.HandoffBundle
 	Attachments          []string
-	Media                []MediaInput
-	Skills               []SkillInput
-	Mentions             []MentionInput
+	Media                []agentproto.MediaInput
+	Skills               []agentproto.SkillInput
+	Mentions             []agentproto.MentionInput
 	AllowedTools         []string
 	DisallowedTools      []string
-	Profile              ExecutionProfile
-	ProfileOverride      *ExecutionProfile
+	Profile              agentproto.ExecutionProfile
+	ProfileOverride      *agentproto.ExecutionProfile
 	IsSchedulerTurn      bool
 	IsScheduledOverride  bool
 	ResourceDiagnosticID string
@@ -100,19 +101,19 @@ type ProviderSessionConfig struct {
 	ServerID               string
 	Cwd                    string
 	RuntimeMode            string // "full-access" | "workspace-write" | "read-only"
-	Profile                ExecutionProfile
+	Profile                agentproto.ExecutionProfile
 	ResumeNativeThreadID   string
 	ResumeAtTurnID         string
 	ForkFromNativeThreadID string
 	DeveloperInstructions  string
 	MCPEndpointURL         string
 	MCPBearerToken         string
-	DynamicTools           []ToolDescriptor
+	DynamicTools           []agentproto.ToolDescriptor
 	DelegatedTaskWillWake  func() bool // guards 30m idle exit when child tasks will wake parent
 	ResourceEvent          func(resourcediag.Event)
-	OnEvent                func(SessionEvent)
+	OnEvent                func(agentproto.SessionEvent)
 	OnStep                 func(StepEvent)
-	OnApproval             func(ctx context.Context, req ApprovalRequest) (RequestDecision, error)
+	OnApproval             func(ctx context.Context, req ApprovalRequest) (agentproto.RequestDecision, error)
 }
 
 // ProviderSession represents an open vendor session (Claude stream-json, Codex app-server thread, ACP stdio, or remote kongd).
@@ -139,8 +140,8 @@ type ProviderSession interface {
 type ProviderDriver interface {
 	Name() string
 	OpenSession(ctx context.Context, cfg ProviderSessionConfig) (ProviderSession, error)
-	ListModels(ctx context.Context, providerInstanceID string) ([]ModelOption, error)
-	ListSkills(ctx context.Context, cwd string) ([]SkillMeta, error)
+	ListModels(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
+	ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	Close() error
 }
 
@@ -197,9 +198,9 @@ type WorktreeManager interface {
 
 // MCPGateway manages the dynamically scoped internal control tool gateway (loopback Bearer HTTP /mcp + Codex fast path).
 type MCPGateway interface {
-	AttachSession(sess *Session) (endpointURL string, bearerToken string, err error)
+	AttachSession(sess *agentproto.Session) (endpointURL string, bearerToken string, err error)
 	RevokeSession(sessionID string)
-	VisibleTools(sess *Session) []ToolDescriptor
+	VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor
 	GateToolsUntil(sessionID string, allowedTools []string)
 	ClearToolGate(sessionID string)
 	NotifyToolsChanged(sessionID string)

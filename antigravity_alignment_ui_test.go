@@ -1,10 +1,10 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -19,10 +19,10 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Agy Alignment UI",
-		Engine:    agentsvc.EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -30,13 +30,13 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	a.applyAgentIndex(snap)
 
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon.Models = []agentsvc.ModelOption{
+	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-5.3-codex", DisplayName: "GPT-5.3 Codex", IsDefault: true, SupportedEfforts: []string{"low", "high"}, InputModalities: []string{"text", "image"}},
 	}
-	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{
+	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
 		Installed: true,
-		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "gemini-3-pro",
 				DisplayName:            "Gemini 3 Pro",
@@ -93,30 +93,30 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
 
 	// 2. /effort cycles Antigravity model efforts rather than Codex efforts.
-	nextEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentsvc.EngineAntigravity, "gemini-3-pro", "medium")
+	nextEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro", "medium")
 	if nextEffort != "max" {
 		t.Fatalf("expected Antigravity effort cycle medium -> max, got %q", nextEffort)
 	}
-	wrapEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentsvc.EngineAntigravity, "gemini-3-pro", "max")
+	wrapEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro", "max")
 	if wrapEffort != "minimal" {
 		t.Fatalf("expected Antigravity effort cycle max -> minimal, got %q", wrapEffort)
 	}
 
 	// 3. Modality check uses Antigravity model modalities instead of Codex.
-	pv.media = []agentsvc.MediaInput{{Kind: agentsvc.MediaKindLocalAudio, Path: "/tmp/voice.wav"}}
-	if unsup := a.agentDraftUnsupportedModalityForEngine(localServerID, agentsvc.EngineAntigravity, pv, "gemini-3-pro"); unsup != "" {
+	pv.media = []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalAudio, Path: "/tmp/voice.wav"}}
+	if unsup := a.agentDraftUnsupportedModalityForEngine(localServerID, agentproto.EngineAntigravity, pv, "gemini-3-pro"); unsup != "" {
 		t.Fatalf("expected gemini-3-pro to support audio, got unsupported=%q", unsup)
 	}
-	if unsup := a.agentDraftUnsupportedModalityForEngine(localServerID, agentsvc.EngineAntigravity, pv, "gemini-3-text-only"); unsup != "audio" {
+	if unsup := a.agentDraftUnsupportedModalityForEngine(localServerID, agentproto.EngineAntigravity, pv, "gemini-3-text-only"); unsup != "audio" {
 		t.Fatalf("expected gemini-3-text-only to flag unsupported audio, got %q", unsup)
 	}
 	pv.media = nil
 
 	// 4. Send block reason checks unavailable model / signed-out / missing catalog.
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentsvc.EngineAntigravity, "gemini-3-pro"); reason != "" {
+	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro"); reason != "" {
 		t.Fatalf("expected available Antigravity model to be sendable, got %q", reason)
 	}
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentsvc.EngineAntigravity, "retired-model"); reason != tx.AgySendBlockModelUnavailable() {
+	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "retired-model"); reason != tx.AgySendBlockModelUnavailable() {
 		t.Fatalf("expected unavailable model block reason, got %q", reason)
 	}
 
@@ -125,7 +125,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
 	winSize := int64(200000)
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:         42000,
 		InputTokens:         42000,
 		LastTurnTotalTokens: 42000,
@@ -157,11 +157,11 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Plan the work"},
 		{ID: "t1-plan", TurnID: "t1", Kind: "plan", Source: "checklist", Completed: true, Status: "completed", Text: "- [x] Audit code\n- [-] Apply patch"},
 	}
-	sv.pendingRequests = []agentsvc.PendingRequest{{
+	sv.pendingRequests = []agentproto.PendingRequest{{
 		ID:                  "req-warn-1",
 		SessionID:           sess.ID,
 		TurnID:              "t1",
-		Kind:                agentsvc.PendingRequestCommandExecution,
+		Kind:                agentproto.PendingRequestCommandExecution,
 		Command:             "rm -rf build",
 		AllowSessionScope:   true,
 		SessionScopeWarning: "Allows shell commands without prompting for this thread.",
@@ -176,17 +176,17 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 
 	// 7. Antigravity subagent resolution and engine fallback work without Codex hardcoding.
-	if eng := agentSubagentEffectiveEngine(agentsvc.SubagentStateMeta{SubagentID: "antigravity:conv-99"}, nil); eng != agentsvc.EngineAntigravity {
+	if eng := agentSubagentEffectiveEngine(agentproto.SubagentStateMeta{SubagentID: "antigravity:conv-99"}, nil); eng != agentproto.EngineAntigravity {
 		t.Fatalf("expected antigravity subagent engine fallback, got %q", eng)
 	}
-	childSess, snap2, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	childSess, snap2, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.ID,
 		ThreadID:        "conv-99",
 		SubagentID:      "antigravity:conv-99",
 		Role:            "Reviewer",
 		Title:           "Reviewer",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -198,14 +198,14 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 
 	// 8. turn_plan_updated settles immediately, updates task progress, isolates from tool groups, and extracts proposed plan title.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_plan_updated",
 		SessionID: sess.ID,
 		TurnID:    "t2",
 		ItemID:    "t2-plan",
 		Status:    "running",
 		Text:      "- [-] Running step",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "t2-plan",
 			Kind:   "plan",
 			Source: "checklist",
@@ -220,14 +220,14 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if label := agentToolStepLabel(tx, h.repoDir, planItem); label != "Tasks 0/1 · Running step" {
 		t.Fatalf("expected running step checklist label, got %q", label)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_plan_updated",
 		SessionID: sess.ID,
 		TurnID:    "t2",
 		ItemID:    "t2-plan",
 		Status:    "completed",
 		Text:      "- [x] Running step",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "t2-plan",
 			Kind:   "plan",
 			Source: "checklist",
@@ -261,15 +261,15 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 
 	// 9. Antigravity remembered model & effort are preserved when signed out / catalog empty.
-	a.setComposerSelectionForProject(proj.ID, agentsvc.EngineAntigravity, "gemini-3-pro", "max")
-	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{
+	a.setComposerSelectionForProject(proj.ID, agentproto.EngineAntigravity, "gemini-3-pro", "max")
+	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
 		Installed: true,
-		Account:   agentsvc.AccountStatus{SignedIn: false},
+		Account:   agentproto.AccountStatus{SignedIn: false},
 		Models:    nil,
 	})
 	draftPV := &agentPaneView{}
 	a.applyComposerSelectionFromProject(draftPV, proj.ID)
-	if draftPV.pickerUI.engineOverride != agentsvc.EngineAntigravity || draftPV.pickerUI.modelOverride != "gemini-3-pro" || draftPV.pickerUI.effortOverride != "max" {
+	if draftPV.pickerUI.engineOverride != agentproto.EngineAntigravity || draftPV.pickerUI.modelOverride != "gemini-3-pro" || draftPV.pickerUI.effortOverride != "max" {
 		t.Fatalf("expected remembered Antigravity model/effort to survive sign-out, got engine=%q model=%q effort=%q", draftPV.pickerUI.engineOverride, draftPV.pickerUI.modelOverride, draftPV.pickerUI.effortOverride)
 	}
 }

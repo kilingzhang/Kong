@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -26,9 +27,9 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 		return defaultResp, nil
 	}
 
-	questions := make([]agentsvc.PendingQuestion, 0, len(params.Questions))
+	questions := make([]agentproto.PendingQuestion, 0, len(params.Questions))
 	for _, q := range params.Questions {
-		pq := agentsvc.PendingQuestion{
+		pq := agentproto.PendingQuestion{
 			ID:       q.ID,
 			Header:   q.Header,
 			Question: q.Question,
@@ -37,7 +38,7 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 		}
 		if q.Options != nil {
 			for _, o := range *q.Options {
-				pq.Options = append(pq.Options, agentsvc.PendingQuestionOption{
+				pq.Options = append(pq.Options, agentproto.PendingQuestionOption{
 					Label:       o.Label,
 					Description: o.Description,
 				})
@@ -50,14 +51,14 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 	if dec, aErr := d.svc.EvaluateSchedulerApproval(ctx, sess, agentsvc.ApprovalRequest{
 		TurnID:      turnID,
 		ItemID:      params.ItemID,
-		Kind:        agentsvc.PendingRequestUserInput,
+		Kind:        agentproto.PendingRequestUserInput,
 		IsUserInput: true,
 	}); aErr == nil && dec.Action == agentsvc.ApprovalDeny {
 		return defaultResp, nil
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:      agentsvc.PendingRequestUserInput,
+	req := agentproto.PendingRequest{
+		Kind:      agentproto.PendingRequestUserInput,
 		SessionID: sess.ID,
 		ThreadID:  params.ThreadID,
 		TurnID:    turnID,
@@ -66,7 +67,7 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
-	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
 		case "", "answer", "answered", "accept":
 			ans := make(map[string]protocol.ToolRequestUserInputAnswer, len(params.Questions))
@@ -81,7 +82,7 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 			if subagent != nil && subagent.ID != "" {
 				recordSession = subagent.ID
 			}
-			d.svc.RecordAnsweredInput(recordSession, agentsvc.AnsweredInputRecord{
+			d.svc.RecordAnsweredInput(recordSession, agentproto.AnsweredInputRecord{
 				ID:        req.ID,
 				TurnID:    req.TurnID,
 				ItemID:    params.ItemID,
@@ -122,8 +123,8 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 		stdProps = params.RequestedSchema.Properties
 		stdReq = params.RequestedSchema.Required
 	}
-	req := agentsvc.PendingRequest{
-		Kind:              agentsvc.PendingRequestMcpElicitation,
+	req := agentproto.PendingRequest{
+		Kind:              agentproto.PendingRequestMcpElicitation,
 		SessionID:         sess.ID,
 		ThreadID:          params.ThreadID,
 		TurnID:            d.svc.ResolveTurnIDForThread(sess, params.ThreadID, derefStr(params.TurnID)),
@@ -136,7 +137,7 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
-	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
 		case "accept":
 			out := protocol.McpServerElicitationRequestResponse{

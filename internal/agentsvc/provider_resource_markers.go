@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ func (s *Service) addCodexResourceMarker(env map[string]string, sessionID string
 	if shell := os.Getenv("SHELL"); shell != "" && filepath.Base(shell) != "zsh" {
 		return
 	}
-	marker, err := s.resourceMarkers.SessionPath(EngineCodex, sessionID)
+	marker, err := s.resourceMarkers.SessionPath(agentproto.EngineCodex, sessionID)
 	if err != nil {
 		s.diagEvent("resources", "codex_marker_unavailable", map[string]any{"session_id": sessionID})
 		return
@@ -41,7 +42,7 @@ func (s *Service) addCodexResourceMarker(env map[string]string, sessionID string
 const antigravityResourceHookKey = "kong-session-resource-markers"
 const antigravityResourceHook = `{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"if [ -n \"$KONG_AGY_RESOURCE_HELPER\" ] && [ -f \"$KONG_AGY_RESOURCE_ALIASES/enabled\" ]; then exec \"$KONG_AGY_RESOURCE_HELPER\" __internal resource-mark-antigravity \"$KONG_AGY_RESOURCE_ALIASES\"; fi","timeout":2}]}]}`
 
-func (s *Service) configureAntigravityResourceHook(spec *AntigravitySpawnSpec) {
+func (s *Service) configureAntigravityResourceHook(spec *agentproto.AntigravitySpawnSpec) {
 	if spec.ProfileDir == "" {
 		return
 	}

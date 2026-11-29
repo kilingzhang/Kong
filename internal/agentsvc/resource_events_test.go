@@ -5,6 +5,7 @@ package agentsvc_test
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"slices"
@@ -71,10 +72,10 @@ func TestResourceEventsFollowCodexWire(t *testing.T) {
 	tr.emitNotify(ctx, "turn/completed", turn("completed"))
 
 	want := []resourcediag.Event{
-		{Kind: "turn_start", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID},
-		{Kind: "tool_start", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
-		{Kind: "tool_end", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
-		{Kind: "turn_end", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID},
+		{Kind: "turn_start", Group: agentproto.EngineCodex, SessionID: sess.ID, TurnID: turnID},
+		{Kind: "tool_start", Group: agentproto.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
+		{Kind: "tool_end", Group: agentproto.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
+		{Kind: "turn_end", Group: agentproto.EngineCodex, SessionID: sess.ID, TurnID: turnID},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("resource events = %+v, want %+v", got, want)
@@ -85,11 +86,11 @@ func TestResourceProcessWaitEmitsOnce(t *testing.T) {
 	events := make(chan resourcediag.Event, 3)
 	exited := make(chan struct{})
 	wantErr := errors.New("fixture exit")
-	wait := agentsvc.TrackResourceProcess(func(ev resourcediag.Event) { events <- ev }, agentsvc.EngineClaude, "session", 12345, func() error {
+	wait := agentsvc.TrackResourceProcess(func(ev resourcediag.Event) { events <- ev }, agentproto.EngineClaude, "session", 12345, func() error {
 		<-exited
 		return wantErr
 	})
-	root := resourcediag.Event{Kind: "root_start", Group: agentsvc.EngineClaude, SessionID: "session", PID: 12345}
+	root := resourcediag.Event{Kind: "root_start", Group: agentproto.EngineClaude, SessionID: "session", PID: 12345}
 	if got := <-events; got != root {
 		t.Fatalf("start = %+v, want %+v", got, root)
 	}

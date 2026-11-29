@@ -4,7 +4,7 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"net/http"
 	"sync"
@@ -63,7 +63,7 @@ type agentSubscriptionState struct {
 	connSubs          map[*controlConn]map[string]struct{}
 	swarmDeltaMu      sync.Mutex
 	swarmDeltaDigests map[string][32]byte
-	lastWireIndex     agentsvc.IndexSnapshot
+	lastWireIndex     agentproto.IndexSnapshot
 	lastWireMaxRev    uint64
 	hasLastWireIndex  bool
 	deltaRing         indexDeltaRing

@@ -2,6 +2,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sync/atomic"
 	"testing"
 )
@@ -12,7 +13,7 @@ func TestCodexStatusDiskCacheAndDirtyCheckedBroadcast(t *testing.T) {
 	var broadcasts atomic.Int32
 	svc1, err := New(Options{
 		StateDir: stateDir,
-		OnCodexStatusChanged: func(DaemonStatus) {
+		OnCodexStatusChanged: func(agentproto.DaemonStatus) {
 			broadcasts.Add(1)
 		},
 	})
@@ -21,16 +22,16 @@ func TestCodexStatusDiskCacheAndDirtyCheckedBroadcast(t *testing.T) {
 	}
 	defer func() { _ = svc1.Close() }()
 
-	models1 := []ModelOption{
+	models1 := []agentproto.ModelOption{
 		{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, SupportedEfforts: []string{"low", "medium", "high"}},
 	}
-	svc1.RecordCodexStatusCache("/usr/local/bin/codex", "0.200.0", AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"}, models1)
+	svc1.RecordCodexStatusCache("/usr/local/bin/codex", "0.200.0", agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"}, models1)
 
-	st1 := DaemonStatus{
+	st1 := agentproto.DaemonStatus{
 		Running:       true,
 		CodexPath:     "/usr/local/bin/codex",
 		ServerVersion: "0.200.0",
-		Account:       AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"},
+		Account:       agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"},
 		Models:        models1,
 	}
 	svc1.MaybeBroadcastCodexStatus(st1)
@@ -39,7 +40,7 @@ func TestCodexStatusDiskCacheAndDirtyCheckedBroadcast(t *testing.T) {
 		t.Fatalf("broadcasts after identical snapshot = %d, want 1", got)
 	}
 
-	models2 := append(CloneModelOptions(models1), ModelOption{Model: "gpt-5.4-pro", DisplayName: "GPT-5.4 Pro"})
+	models2 := append(agentproto.CloneModelOptions(models1), agentproto.ModelOption{Model: "gpt-5.4-pro", DisplayName: "GPT-5.4 Pro"})
 	st2 := st1
 	st2.Models = models2
 	svc1.MaybeBroadcastCodexStatus(st2)

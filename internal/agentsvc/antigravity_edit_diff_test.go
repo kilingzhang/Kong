@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,12 +114,12 @@ func TestAntigravitySecurityWarningExtraction(t *testing.T) {
 func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	var events []SessionEvent
+	var events []agentproto.SessionEvent
 	svc, err := New(Options{
 		StateDir:     stateDir,
 		Version:      "test",
 		PurePATHOnly: true,
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			events = append(events, ev)
 		},
 	})
@@ -130,17 +131,17 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Agy Align Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Verify Goal survives hydrateAntigravitySession.
-	if _, err := svc.SetThreadGoal(context.Background(), ThreadGoalSetOptions{
+	if _, err := svc.SetThreadGoal(context.Background(), agentproto.ThreadGoalSetOptions{
 		SessionID: sess.ID,
 		Objective: "Ship full alignment",
 		Status:    "active",
@@ -156,7 +157,7 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	}
 
 	// Verify StartReview rejects Antigravity sessions explicitly.
-	if _, _, err := svc.StartReview(context.Background(), ReviewStartOptions{
+	if _, _, err := svc.StartReview(context.Background(), agentproto.ReviewStartOptions{
 		SessionID:  sess.ID,
 		TargetKind: "uncommittedChanges",
 	}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "codex") {
@@ -205,7 +206,7 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	// 4. list_files & web_search open_page mapping.
 	listTitle := "Running list_dir"
 	listKind := "read"
-	listItem, _ := mergeAntigravityToolItem(TurnItem{ID: "t-list", Kind: "command", Status: "running"}, agyRawToolUpdate{
+	listItem, _ := mergeAntigravityToolItem(agentproto.TurnItem{ID: "t-list", Kind: "command", Status: "running"}, agyRawToolUpdate{
 		ToolCallID: "t-list",
 		Title:      &listTitle,
 		Kind:       &listKind,
@@ -217,7 +218,7 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 
 	openTitle := "Running read_url_content"
 	openKind := "fetch"
-	openItem, _ := mergeAntigravityToolItem(TurnItem{ID: "t-web", Kind: "command", Status: "running"}, agyRawToolUpdate{
+	openItem, _ := mergeAntigravityToolItem(agentproto.TurnItem{ID: "t-web", Kind: "command", Status: "running"}, agyRawToolUpdate{
 		ToolCallID: "t-web",
 		Title:      &openTitle,
 		Kind:       &openKind,
@@ -283,7 +284,7 @@ func TestAntigravityImagePathNewFileAndTranscriptParsing(t *testing.T) {
 	editKind := "edit"
 	editStatus := "in_progress"
 	item, patch, _ := mergeAntigravityToolItemWithEditCache(
-		TurnItem{ID: "call-new", Kind: "command", Status: "running"},
+		agentproto.TurnItem{ID: "call-new", Kind: "command", Status: "running"},
 		agyRawToolUpdate{
 			ToolCallID: "call-new",
 			Kind:       &editKind,

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,8 +15,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentPreviewAnimatedGIF(t *testing.T) {
@@ -41,8 +40,8 @@ func TestAgentPreviewAnimatedGIF(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.agentPreviewMedia(blockID, "", agentsvc.MediaInput{
-		Kind: agentsvc.MediaKindImage, URL: "data:image/gif;base64," + base64.StdEncoding.EncodeToString(data.Bytes()),
+	a.agentPreviewMedia(blockID, "", agentproto.MediaInput{
+		Kind: agentproto.MediaKindImage, URL: "data:image/gif;base64," + base64.StdEncoding.EncodeToString(data.Bytes()),
 	}, name)
 	tt.Frame()
 	player := a.agent.mediaModals.imagePreview.gifPlayer
@@ -99,8 +98,8 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 		TurnID: "turn-img-preview",
 		Kind:   "user",
 		Text:   "黑屏\n\n[Attached image \"image.png\" is saved at: /tmp/image.png]",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindImage, URL: dataURL, Name: "image.png"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindImage, URL: dataURL, Name: "image.png"},
 		},
 		Status:    "completed",
 		Completed: true,
@@ -206,8 +205,8 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 		ID:     "u-img-path",
 		TurnID: "turn-img-path",
 		Kind:   "user",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "diagram.png"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "diagram.png"},
 		},
 		Status:    "completed",
 		Completed: true,
@@ -258,7 +257,7 @@ func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 	sv.items = append(sv.items, &agentRenderItem{
 		ID: "viewed-screenshot", TurnID: "turn-m2-1", Kind: "image_view",
 		Query: name, Status: "completed", Completed: true,
-		Media: []agentsvc.MediaInput{{Kind: agentsvc.MediaKindLocalImage, Name: name, Path: restored}},
+		Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Name: name, Path: restored}},
 	})
 	sv.contentSeq++
 	tt.Frame()
@@ -292,8 +291,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	pngBytes := makeM2TestPNG(320, 200, color.RGBA{R: 210, G: 140, B: 70, A: 255})
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindImage, URL: dataURL, Name: "pasted.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindImage, URL: dataURL, Name: "pasted.png"},
 	}
 	tt.Frame()
 
@@ -317,8 +316,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeM2TestPNG(200, 120, color.RGBA{R: 120, G: 120, B: 220, A: 255}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "draft.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "draft.png"},
 	}
 	tt.Frame()
 	rect = requireButtonByAccessOrText(t, tt, "draft.png")
@@ -335,8 +334,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(wavPath, makeM2TestWAV(600), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalAudio, Path: wavPath, Name: "voice.wav"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalAudio, Path: wavPath, Name: "voice.wav"},
 	}
 	tt.Frame()
 	rect = requireButtonByAccessOrText(t, tt, "voice.wav")
@@ -360,8 +359,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(docPath, []byte("# Notes\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindFile, Path: docPath, Name: "notes.md"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindFile, Path: docPath, Name: "notes.md"},
 	}
 	tt.Frame()
 	rect = requireButtonByAccessOrText(t, tt, "notes.md")

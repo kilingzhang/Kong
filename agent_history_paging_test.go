@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"testing"
@@ -52,13 +53,13 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 	}
 	sv.olderPull.olderBusy = false
 
-	a.applyAgentOlderTurns(sess.ID, agentsvc.OlderTurnsResult{
-		Turns: []agentsvc.HydrateTurn{{
+	a.applyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID:        "turn-old",
 			Status:        "completed",
 			DurationMs:    61000,
 			CompletedAtMs: 1700000061000,
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u-old", Kind: "user", Text: "oldest prompt"},
 				{ID: "a-old", Kind: "assistant", Text: "oldest answer"},
 			},
@@ -257,19 +258,19 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	sv.rebuildItemIndexes()
 
 	hasEarlier := true
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session:         sess,
 		Truncated:       true,
 		HasEarlierTurns: &hasEarlier,
 		PreviousTurnID:  "turn-prev",
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID:         "turn-pull",
 			Status:         "completed",
 			DurationMs:     45000,
 			ItemsTruncated: true,
 			OmittedItems:   1,
 			OmittedBefore:  "cmd-02",
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u-pull", Kind: "user", Text: "Clean up the workspace and translate anything that can be translated.", Status: "completed"},
 				{ID: "cmd-02", Kind: "command", Command: "go test ./internal/codexsvc", Output: "", Status: "completed", DurationMs: 2000, DetailTruncated: true, HasDetail: true},
 				{ID: "a-pull", Kind: "assistant", Text: "Repository status: no commit or branch was created. Pe\n…", Status: "completed", DetailTruncated: true},
@@ -415,7 +416,7 @@ func TestAgentOlderTurnsPreservesTruncatedWhenActiveBoundaryNotPersistedYet(t *t
 	tt.Frame()
 
 	// Simulate an older server returning empty turns before turn-live is flushed to disk.
-	a.applyAgentOlderTurns(sess.ID, agentsvc.OlderTurnsResult{Turns: nil, HasMore: false})
+	a.applyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{Turns: nil, HasMore: false})
 	tt.Frame()
 
 	if !sv.truncated {

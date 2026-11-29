@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -50,7 +50,7 @@ type gatewayRuntime struct {
 	hostsHash          string
 	hostsDiags         []string
 	hostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
-	localAgentIndex    agentsvc.IndexSnapshot
+	localAgentIndex    agentproto.IndexSnapshot
 	archivedLoaded     map[string]bool
 	archivedLoading    map[string]bool
 	pairedClients      []kongproto.PairedClientSummary
@@ -757,7 +757,7 @@ func (a *app) storeNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 	a.gw.mu.Unlock()
 }
 
-func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agentsvc.ComposerDraft) {
+func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agentproto.ComposerDraft) {
 	if a == nil || len(drafts) == 0 {
 		return
 	}
@@ -804,9 +804,9 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 			UltracodeOverride:        d.UltracodeOverride,
 			ProviderInstanceOverride: d.ProviderInstanceOverride,
 			Attachments:              append([]string(nil), d.Attachments...),
-			Media:                    append([]agentsvc.MediaInput(nil), d.Media...),
-			SelectedSkills:           append([]agentsvc.SkillInput(nil), d.SelectedSkills...),
-			Mentions:                 append([]agentsvc.MentionInput(nil), d.Mentions...),
+			Media:                    append([]agentproto.MediaInput(nil), d.Media...),
+			SelectedSkills:           append([]agentproto.SkillInput(nil), d.SelectedSkills...),
+			Mentions:                 append([]agentproto.MentionInput(nil), d.Mentions...),
 			ReqActiveID:              d.ReqActiveID,
 			ReqQuestionIdx:           d.ReqQuestionIdx,
 			ReqScopeSession:          d.ReqScopeSession,
@@ -862,10 +862,10 @@ func (a *app) handleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage
 		return
 	}
 	beforeSeq := sv.contentSeq
-	a.applyAgentExtensionOverlayEvent(sv, agentsvc.SessionEvent{
+	a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
 		SessionID: sid,
 		ItemID:    ev.ItemID,
-		Type:      agentsvc.SessionEventExtensionOverlay,
+		Type:      agentproto.SessionEventExtensionOverlay,
 		Overlay:   ev.Overlay.Clone(),
 	})
 	if sv.contentSeq != beforeSeq {

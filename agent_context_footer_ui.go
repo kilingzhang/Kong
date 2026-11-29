@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strconv"
 
@@ -19,7 +19,7 @@ type agentContextFooterArgs struct {
 	pv            *agentPaneView
 	sv            *agentSessionView
 	loc           *agentContextPopoverLocal
-	tu            *agentsvc.TokenUsageSnapshot
+	tu            *agentproto.TokenUsageSnapshot
 	used          int64
 	cardBg        ui.Color
 	effEngine     string
@@ -39,8 +39,8 @@ type agentContextFooterScope struct {
 	costSource string
 }
 
-func computeAgentContextFooterScope(loc *agentContextPopoverLocal, tu *agentsvc.TokenUsageSnapshot, modelStats []agentsvc.CodexWireModelStats, snap agentsvc.CodexWireTraceSnapshot) (agentContextFooterScope, *agentsvc.CodexWireModelStats) {
-	var activeModel *agentsvc.CodexWireModelStats
+func computeAgentContextFooterScope(loc *agentContextPopoverLocal, tu *agentproto.TokenUsageSnapshot, modelStats []agentproto.CodexWireModelStats, snap agentproto.CodexWireTraceSnapshot) (agentContextFooterScope, *agentproto.CodexWireModelStats) {
+	var activeModel *agentproto.CodexWireModelStats
 	if loc.selectedModel != "" {
 		for i := range modelStats {
 			if modelStats[i].Model == loc.selectedModel {
@@ -143,7 +143,7 @@ func (a *app) renderAgentContextCompactAction(c *ui.Context, args agentContextFo
 	})
 }
 
-func (a *app) renderAgentContextModelFilterRow(c *ui.Context, args agentContextFooterArgs, modelStats []agentsvc.CodexWireModelStats) {
+func (a *app) renderAgentContextModelFilterRow(c *ui.Context, args agentContextFooterArgs, modelStats []agentproto.CodexWireModelStats) {
 	t, p, tones, surf, tx, blk, loc, cardBg :=
 		args.t, args.p, args.tones, args.surf, args.tx, args.blk, args.loc, args.cardBg
 	ui.ScrollHorizontal(c.Key("composer-ctx-model-scroll-"+blk.ID)).FillWidth().
@@ -215,7 +215,7 @@ func (a *app) renderAgentContextModelFilterRow(c *ui.Context, args agentContextF
 		})
 }
 
-func (a *app) renderAgentContextBreakdownSummary(c *ui.Context, args agentContextFooterArgs, scope agentContextFooterScope, activeModel *agentsvc.CodexWireModelStats) {
+func (a *app) renderAgentContextBreakdownSummary(c *ui.Context, args agentContextFooterArgs, scope agentContextFooterScope, activeModel *agentproto.CodexWireModelStats) {
 	t, p, tones, tx, cardBg := args.t, args.p, args.tones, args.tx, args.cardBg
 	scopeTitle := tx.AgentContextSessionTotal()
 	if activeModel != nil {
@@ -286,8 +286,8 @@ func (a *app) renderAgentContextFooter(c *ui.Context, args agentContextFooterArg
 	}
 	compacting := sv.isCompacting()
 
-	var snap agentsvc.CodexWireTraceSnapshot
-	var modelStats []agentsvc.CodexWireModelStats
+	var snap agentproto.CodexWireTraceSnapshot
+	var modelStats []agentproto.CodexWireModelStats
 	if supportsWireInspector(effEngine) && sv != nil && sv.schedUI.wireInspectorUI != nil {
 		snap = sv.schedUI.wireInspectorUI.snapshot
 		modelStats = snap.ModelStats

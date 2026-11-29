@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
@@ -68,9 +69,9 @@ func (m *Module) clearStaleExecutionSoftGate(sessionID string) {
 
 // OnApprovalRequest synchronously denies gated non-orc_enter_plan_mode tools during active soft-gate windows
 // and wrong-phase orchestrator control tools, while NEVER denying req.IsUserInput == true (AskUserQuestion).
-func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
+func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	_ = ctx
-	if req.IsUserInput || req.Kind == agentsvc.PendingRequestUserInput {
+	if req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput {
 		return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 	}
 	if !isOrchestratorActive(s) {
@@ -108,7 +109,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req
 
 	// Plan and plan_review phases are read-only: refuse workspace-mutating approval requests.
 	if phase != PhaseExecute {
-		if req.Kind == agentsvc.PendingRequestFileChange || len(req.Changes) > 0 {
+		if req.Kind == agentproto.PendingRequestFileChange || len(req.Changes) > 0 {
 			return agentsvc.ApprovalDecision{
 				Action:    agentsvc.ApprovalDeny,
 				Reason:    "Plan mode is read-only: finish the plan and call orc_exit_plan_mode before editing the workspace.",
@@ -169,7 +170,7 @@ type executeStepEscalationOpts struct {
 	cadenceNotice       string
 }
 
-func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step agentsvc.StepEvent) error {
+func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step agentsvc.StepEvent) error {
 	_ = ctx
 	if !isOrchestratorActive(s) {
 		return nil
@@ -256,7 +257,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 		orc.ConsecutiveCmdFailures = esc.updatedFailures
 	}
 	if (invocationsDelta > 0 || esc.updatedFailures >= 0) && m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled && normalizePhase(cur.Schedulers.Orchestrator.Phase) == PhaseExecute {
 				if invocationsDelta > 0 && esc.newInvocationsCount > cur.Schedulers.Orchestrator.InvocationsSinceHandoff {
 					cur.Schedulers.Orchestrator.InvocationsSinceHandoff = esc.newInvocationsCount
@@ -272,7 +273,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	return nil
 }
 
-func (m *Module) handleCompactionStepObserved(s *agentsvc.Session, orc *agentsvc.OrchestratorState, phase string, step agentsvc.StepEvent) {
+func (m *Module) handleCompactionStepObserved(s *agentproto.Session, orc *agentproto.OrchestratorState, phase string, step agentsvc.StepEvent) {
 	// Handle context compaction across any active Orchestrator phase:
 	// - Always clear cached plan-role delivery signature so the next plan turn re-anchors its role.
 	// - During execute (when not already soft-gated), only re-anchor the active <plan> via hidden
@@ -324,7 +325,7 @@ func (m *Module) recordCommandStepOutcomeLocked(st *sessionRuntime, step agentsv
 	}
 	exitCode := *step.ExitCode
 	stderrTail := agentsvc.CapUTF8BytesTail(firstNonEmpty(step.StderrTail, step.Output), agentsvc.MaxHandoffCommandTailBytes)
-	st.recentCommands = appendCommandSummary(st.recentCommands, agentsvc.CommandSummary{
+	st.recentCommands = appendCommandSummary(st.recentCommands, agentproto.CommandSummary{
 		Command:    strings.TrimSpace(step.Command),
 		Cwd:        strings.TrimSpace(step.Cwd),
 		ExitCode:   int(exitCode),
@@ -375,21 +376,21 @@ func (m *Module) recordCommandStepOutcomeLocked(st *sessionRuntime, step agentsv
 	}
 }
 
-func (m *Module) emitExecuteStepEscalation(s *agentsvc.Session, orc *agentsvc.OrchestratorState, step agentsvc.StepEvent, esc executeStepEscalationOpts) {
+func (m *Module) emitExecuteStepEscalation(s *agentproto.Session, orc *agentproto.OrchestratorState, step agentsvc.StepEvent, esc executeStepEscalationOpts) {
 	if esc.triggerTwoFailure {
 		if gw := m.gateway(); gw != nil {
 			gw.GateToolsUntil(s.ID, []string{ToolEnterPlanMode})
 			gw.NotifyToolsChanged(s.ID)
 		}
 		if m.host != nil {
-			m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+			m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindTwoFailureEscalation,
 				ReasonCode:   "two_failures",
 				FromPhase:    PhaseExecute,
 				ToPhase:      PhasePlanReview,
-				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
-				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
+				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor),
+				ToSlot:       slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner),
 				FailureCount: esc.updatedFailures,
 				Title:        "Two consecutive command failures: planner handback required",
 				Detail:       esc.twoFailureDetail,
@@ -404,13 +405,13 @@ func (m *Module) emitExecuteStepEscalation(s *agentsvc.Session, orc *agentsvc.Or
 			gw.NotifyToolsChanged(s.ID)
 		}
 		if m.host != nil {
-			m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+			m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindSoftGate,
 				ReasonCode:   "review_cadence",
 				FromPhase:    PhaseExecute,
-				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
-				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
+				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor),
+				ToSlot:       slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner),
 				StepCount:    esc.newInvocationsCount,
 				StepCadence:  m.reviewCadence,
 				Title:        "Plan review check-in reached",
@@ -426,7 +427,7 @@ func (m *Module) emitExecuteStepEscalation(s *agentsvc.Session, orc *agentsvc.Or
 //   - orc_exit_plan_mode({plan}) in plan/plan_review -> persist ActivePlan, flip to execute, return executor SettledContinueTurn.
 //   - orc_enter_plan_mode({reason}) in execute (or active soft gate completion) -> flip to plan_review, return planner SettledContinueTurn with bounded HandoffBundle.
 //   - Pure Q&A in plan/plan_review (no orc_exit_plan_mode) -> return SettledLetRest (0 extra switches).
-func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	_ = ctx
 	if !isOrchestratorActive(s) {
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
@@ -506,7 +507,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	}
 }
 
-func (m *Module) resetPhaseToPlan(s *agentsvc.Session) {
+func (m *Module) resetPhaseToPlan(s *agentproto.Session) {
 	if s == nil || s.Schedulers.Orchestrator == nil {
 		return
 	}
@@ -514,7 +515,7 @@ func (m *Module) resetPhaseToPlan(s *agentsvc.Session) {
 	s.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
 	s.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
 				cur.Schedulers.Orchestrator.Phase = PhasePlan
 				cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
@@ -552,7 +553,7 @@ func (m *Module) HandleExitPlanMode(ctx context.Context, callerSessionID string,
 		deniedErr error
 		fromPhase string
 	)
-	_, err := m.host.UpdateSession(callerSessionID, func(s *agentsvc.Session) {
+	_, err := m.host.UpdateSession(callerSessionID, func(s *agentproto.Session) {
 		if !ExposeExitPlanMode(s) {
 			deniedErr = fmt.Errorf("%w: %s is only permitted when orchestrator is active in plan or plan_review phase", ErrCapabilityDenied, ToolExitPlanMode)
 			return
@@ -604,7 +605,7 @@ func (m *Module) HandleEnterPlanMode(ctx context.Context, callerSessionID string
 	}
 
 	var deniedErr error
-	_, err := m.host.UpdateSession(callerSessionID, func(s *agentsvc.Session) {
+	_, err := m.host.UpdateSession(callerSessionID, func(s *agentproto.Session) {
 		if !ExposeEnterPlanMode(s) {
 			deniedErr = fmt.Errorf("%w: %s is only permitted when orchestrator is active in execute phase", ErrCapabilityDenied, ToolEnterPlanMode)
 			return

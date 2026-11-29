@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"math"
 	"sort"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 )
 
 // ParseMCPElicitationFields extracts UI form fields from a standard MCP elicitation schema or raw OpenAI schema.
-func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired []string, openAIRaw json.RawMessage) []ElicitationField {
+func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired []string, openAIRaw json.RawMessage) []agentproto.ElicitationField {
 	var (
 		props        map[string]any
 		requiredList []string
@@ -75,7 +76,7 @@ func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired
 	}
 
 	_ = mode
-	fields := make([]ElicitationField, 0, len(orderedKeys))
+	fields := make([]agentproto.ElicitationField, 0, len(orderedKeys))
 	for _, name := range orderedKeys {
 		f, ok := parseMcpPropertyField(name, reqSet[name], props[name])
 		if ok {
@@ -85,10 +86,10 @@ func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired
 	return fields
 }
 
-func parseMcpPropertyField(name string, required bool, raw any) (ElicitationField, bool) {
+func parseMcpPropertyField(name string, required bool, raw any) (agentproto.ElicitationField, bool) {
 	prop, ok := raw.(map[string]any)
 	if !ok || prop == nil {
-		return ElicitationField{}, false
+		return agentproto.ElicitationField{}, false
 	}
 
 	fieldType := extractSchemaType(prop["type"])
@@ -149,7 +150,7 @@ func parseMcpPropertyField(name string, required bool, raw any) (ElicitationFiel
 	isSecret := fieldType == "string" && len(options) == 0 &&
 		(strings.EqualFold(format, "password") || writeOnly || isSecretElicitationFieldName(name))
 
-	return ElicitationField{
+	return agentproto.ElicitationField{
 		Name:        name,
 		Title:       title,
 		Description: desc,
@@ -168,13 +169,13 @@ func parseMcpPropertyField(name string, required bool, raw any) (ElicitationFiel
 	}, true
 }
 
-func parseSchemaOptions(m map[string]any) []ElicitationOption {
+func parseSchemaOptions(m map[string]any) []agentproto.ElicitationOption {
 	if m == nil {
 		return nil
 	}
 	if enumRaw, ok := m["enum"].([]any); ok && len(enumRaw) > 0 {
 		enumNames, _ := m["enumNames"].([]any)
-		opts := make([]ElicitationOption, 0, len(enumRaw))
+		opts := make([]agentproto.ElicitationOption, 0, len(enumRaw))
 		for i, item := range enumRaw {
 			val, ok := schemaScalarString("string", item)
 			if !ok {
@@ -186,7 +187,7 @@ func parseSchemaOptions(m map[string]any) []ElicitationOption {
 					label = lbl
 				}
 			}
-			opts = append(opts, ElicitationOption{Value: val, Label: label})
+			opts = append(opts, agentproto.ElicitationOption{Value: val, Label: label})
 		}
 		if len(opts) > 0 {
 			return opts
@@ -194,7 +195,7 @@ func parseSchemaOptions(m map[string]any) []ElicitationOption {
 	}
 	for _, key := range []string{"oneOf", "anyOf"} {
 		if list, ok := m[key].([]any); ok && len(list) > 0 {
-			opts := make([]ElicitationOption, 0, len(list))
+			opts := make([]agentproto.ElicitationOption, 0, len(list))
 			for _, item := range list {
 				obj, ok := item.(map[string]any)
 				if !ok {
@@ -208,7 +209,7 @@ func parseSchemaOptions(m map[string]any) []ElicitationOption {
 				if strings.TrimSpace(lbl) == "" {
 					lbl = val
 				}
-				opts = append(opts, ElicitationOption{Value: val, Label: lbl})
+				opts = append(opts, agentproto.ElicitationOption{Value: val, Label: lbl})
 			}
 			if len(opts) > 0 {
 				return opts
@@ -396,11 +397,11 @@ func schemaScalarString(fieldType string, v any) (string, bool) {
 }
 
 // CoerceMCPElicitationContent converts UI answers into MCP form elicitation field values.
-func CoerceMCPElicitationContent(fields []ElicitationField, answers map[string][]string) map[string]any {
+func CoerceMCPElicitationContent(fields []agentproto.ElicitationField, answers map[string][]string) map[string]any {
 	return coerceMcpElicitationContent(fields, answers)
 }
 
-func coerceMcpElicitationContent(fields []ElicitationField, answers map[string][]string) map[string]any {
+func coerceMcpElicitationContent(fields []agentproto.ElicitationField, answers map[string][]string) map[string]any {
 	if len(fields) == 0 {
 		if len(answers) == 0 {
 			return nil

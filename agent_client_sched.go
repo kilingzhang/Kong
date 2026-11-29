@@ -2,60 +2,59 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // AgentSwarmBoardDeltaNotification matches kongd's dirty-checked cursor-paged `agent/swarmBoardDelta` event frame.
 type AgentSwarmBoardDeltaNotification struct {
-	SessionID string                   `json:"session_id"`
-	Delta     agentsvc.SwarmBoardDelta `json:"delta"`
+	SessionID string                     `json:"session_id"`
+	Delta     agentproto.SwarmBoardDelta `json:"delta"`
 }
 
 // AgentGoalActionResult captures responses from agent.goal.{set,pause,resume,clear,status}.
 type AgentGoalActionResult struct {
-	Session     agentsvc.Session    `json:"session"`
-	Goal        *agentsvc.GoalState `json:"goal,omitempty"`
-	Summary     string              `json:"summary,omitempty"`
-	StartPrompt string              `json:"start_prompt,omitempty"`
-	TurnID      string              `json:"turn_id,omitempty"`
+	Session     agentproto.Session    `json:"session"`
+	Goal        *agentproto.GoalState `json:"goal,omitempty"`
+	Summary     string                `json:"summary,omitempty"`
+	StartPrompt string                `json:"start_prompt,omitempty"`
+	TurnID      string                `json:"turn_id,omitempty"`
 }
 
 // AgentOrchestratorStatusResult captures responses from agent.orchestrator.{enable,disable,force_review,status}.
 type AgentOrchestratorStatusResult struct {
-	Session        agentsvc.Session            `json:"session"`
-	Orchestrator   *agentsvc.OrchestratorState `json:"orchestrator,omitempty"`
-	SoftGateActive bool                        `json:"soft_gate_active,omitempty"`
-	SoftGateNotice string                      `json:"soft_gate_notice,omitempty"`
+	Session        agentproto.Session            `json:"session"`
+	Orchestrator   *agentproto.OrchestratorState `json:"orchestrator,omitempty"`
+	SoftGateActive bool                          `json:"soft_gate_active,omitempty"`
+	SoftGateNotice string                        `json:"soft_gate_notice,omitempty"`
 }
 
 // AgentSwarmStartResult captures responses from agent.swarm.start.
 type AgentSwarmStartResult struct {
-	SwarmID string                   `json:"swarm_id"`
-	Session agentsvc.Session         `json:"session"`
-	Delta   agentsvc.SwarmBoardDelta `json:"delta"`
+	SwarmID string                     `json:"swarm_id"`
+	Session agentproto.Session         `json:"session"`
+	Delta   agentproto.SwarmBoardDelta `json:"delta"`
 }
 
 // AgentSwarmManageResult captures responses from agent.swarm.{mode,member.kill,member.model}.
 type AgentSwarmManageResult struct {
-	Action  string                       `json:"action"`
-	SwarmID string                       `json:"swarm_id"`
-	Mode    string                       `json:"mode,omitempty"`
-	Title   string                       `json:"title,omitempty"`
-	Member  *agentsvc.SwarmMemberStatus  `json:"member,omitempty"`
-	Members []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
-	Plan    *agentsvc.SwarmPlan          `json:"plan,omitempty"`
-	Ended   bool                         `json:"ended,omitempty"`
+	Action  string                         `json:"action"`
+	SwarmID string                         `json:"swarm_id"`
+	Mode    string                         `json:"mode,omitempty"`
+	Title   string                         `json:"title,omitempty"`
+	Member  *agentproto.SwarmMemberStatus  `json:"member,omitempty"`
+	Members []agentproto.SwarmMemberStatus `json:"members,omitempty"`
+	Plan    *agentproto.SwarmPlan          `json:"plan,omitempty"`
+	Ended   bool                           `json:"ended,omitempty"`
 }
 
 // AgentSwarmPostResult captures responses from agent.swarm.post.
 type AgentSwarmPostResult struct {
-	Message agentsvc.SwarmBoardMessage `json:"message"`
-	Woken   []string                   `json:"woken,omitempty"`
+	Message agentproto.SwarmBoardMessage `json:"message"`
+	Woken   []string                     `json:"woken,omitempty"`
 }
 
 // agentSwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
@@ -63,9 +62,9 @@ type agentSwarmBoardView struct {
 	SwarmID              string
 	LastSeq              int64
 	HasMore              bool
-	Plan                 *agentsvc.SwarmPlan
-	Members              []agentsvc.SwarmMemberStatus
-	Messages             []agentsvc.SwarmBoardMessage
+	Plan                 *agentproto.SwarmPlan
+	Members              []agentproto.SwarmMemberStatus
+	Messages             []agentproto.SwarmBoardMessage
 	NeedsYouReason       string
 	WaitingOnCoordinator []string
 }
@@ -90,7 +89,7 @@ func qualifyAgentSwarmDeltaNotification(serverID string, notif AgentSwarmBoardDe
 	return notif
 }
 
-func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.SchedulerEvent == nil {
 		return
 	}
@@ -162,7 +161,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 	sv.contentSeq++
 }
 
-func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.Item == nil {
 		return
 	}
@@ -202,7 +201,7 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 	sv.contentSeq++
 
 	card := it.ArtifactCard
-	if it.Kind != agentsvc.TurnItemKindExtensionArtifact || card == nil || a.winLifecycle.windowMinimized || a.backgrounded {
+	if it.Kind != agentproto.TurnItemKindExtensionArtifact || card == nil || a.winLifecycle.windowMinimized || a.backgrounded {
 		return
 	}
 	blk := a.findChatBlockForSession(ev.SessionID)
@@ -214,9 +213,9 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 	if serverID != localServerID {
 		installed = a.remoteDeviceSettings(serverID).extCatalogState.extensions
 	}
-	cardPluginID := agentsvc.CanonicalArtideckPluginID(card.PluginID)
+	cardPluginID := agentproto.CanonicalArtideckPluginID(card.PluginID)
 	for _, ext := range installed {
-		if agentsvc.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
+		if agentproto.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
 			continue
 		}
 		if !isInlineArtideckArtifact(card) {
@@ -242,7 +241,7 @@ func (a *app) findChatBlockForSession(sessionID string) *UIBlock {
 	return nil
 }
 
-func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
+func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(delta.SwarmID) == "" {
 		return
 	}
@@ -262,7 +261,7 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 		vb.Plan = &planCopy
 	}
 	if delta.Members != nil {
-		members := make([]agentsvc.SwarmMemberStatus, len(delta.Members))
+		members := make([]agentproto.SwarmMemberStatus, len(delta.Members))
 		for i, m := range delta.Members {
 			m.Profile = m.Profile.Clone()
 			members[i] = m
@@ -276,7 +275,7 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 		vb.LastSeq = delta.LastSeq
 	}
 	if len(delta.Messages) > 0 {
-		bySeq := make(map[int64]agentsvc.SwarmBoardMessage, len(vb.Messages)+len(delta.Messages))
+		bySeq := make(map[int64]agentproto.SwarmBoardMessage, len(vb.Messages)+len(delta.Messages))
 		for _, m := range vb.Messages {
 			bySeq[m.Seq] = m
 		}
@@ -287,7 +286,7 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 				vb.LastSeq = m.Seq
 			}
 		}
-		merged := make([]agentsvc.SwarmBoardMessage, 0, len(bySeq))
+		merged := make([]agentproto.SwarmBoardMessage, 0, len(bySeq))
 		for _, m := range bySeq {
 			merged = append(merged, m)
 		}
@@ -325,7 +324,7 @@ func (a *app) requestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int
 	} else if afterSeq > sv.schedUI.swarmDeltaLastAfterSeq {
 		sv.schedUI.swarmDeltaLastAfterSeq = afterSeq
 	}
-	a.agentSwarmBoardDelta(sessionID, swarmID, afterSeq, func(_ agentsvc.SwarmBoardDelta, err error) {
+	a.agentSwarmBoardDelta(sessionID, swarmID, afterSeq, func(_ agentproto.SwarmBoardDelta, err error) {
 		sv.schedUI.swarmDeltaInFlight = false
 		if err != nil {
 			sv.schedUI.swarmDeltaLastAfterSeq = prevAfterSeq
@@ -338,16 +337,16 @@ func (a *app) agentRunMain(fn func()) {
 	a.postHubUIUpdate(fn)
 }
 
-func (a *app) agentProfiles() []agentsvc.ExecutionProfile {
+func (a *app) agentProfiles() []agentproto.ExecutionProfile {
 	if len(a.agent.profiles) > 0 {
-		out := make([]agentsvc.ExecutionProfile, len(a.agent.profiles))
+		out := make([]agentproto.ExecutionProfile, len(a.agent.profiles))
 		for i, p := range a.agent.profiles {
 			out[i] = p.Clone()
 		}
 		return out
 	}
 	if len(a.agent.index.Profiles) > 0 {
-		out := make([]agentsvc.ExecutionProfile, len(a.agent.index.Profiles))
+		out := make([]agentproto.ExecutionProfile, len(a.agent.index.Profiles))
 		for i, p := range a.agent.index.Profiles {
 			out[i] = p.Clone()
 		}
@@ -356,7 +355,7 @@ func (a *app) agentProfiles() []agentsvc.ExecutionProfile {
 	return nil
 }
 
-func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.ExecutionProfile, error)) {
+func (a *app) agentListProfiles(serverID string, onDone func([]agentproto.ExecutionProfile, error)) {
 	sid := strings.TrimSpace(serverID)
 	if sid == "" {
 		sid = localServerID
@@ -367,7 +366,7 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Profiles []agentsvc.ExecutionProfile `json:"profiles"`
+			Profiles []agentproto.ExecutionProfile `json:"profiles"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.profile.list", map[string]any{}, &out)
 		a.agentRunMain(func() {
@@ -390,7 +389,7 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 	})
 }
 
-func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProfile, onDone func(agentsvc.ExecutionProfile, error)) {
+func (a *app) agentUpsertProfile(serverID string, profile agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
 	sid := strings.TrimSpace(serverID)
 	if sid == "" {
 		sid = localServerID
@@ -401,8 +400,8 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Profile agentsvc.ExecutionProfile `json:"profile"`
-			Index   *agentsvc.IndexSnapshot   `json:"index,omitempty"`
+			Profile agentproto.ExecutionProfile `json:"profile"`
+			Index   *agentproto.IndexSnapshot   `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", map[string]any{
 			"profile": profile,
@@ -675,14 +674,14 @@ func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmMa
 	})
 }
 
-func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, onDone func(agentsvc.SwarmBoardDelta, error)) {
+func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, onDone func(agentproto.SwarmBoardDelta, error)) {
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out agentsvc.SwarmBoardDelta
+		var out agentproto.SwarmBoardDelta
 		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.board.delta", map[string]any{
 			"session_id": sessionID,
 			"swarm_id":   swarmID,

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -15,10 +16,10 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func (d *Driver) requestDecisionForThread(ctx context.Context, threadID string, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+func (d *Driver) requestDecisionForThread(ctx context.Context, threadID string, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 	sess, _ := d.resolveSessionByThreadID(threadID)
 	if sess == nil || sess.onApproval == nil {
-		return agentsvc.RequestDecision{Action: "decline"}, nil
+		return agentproto.RequestDecision{Action: "decline"}, nil
 	}
 	return sess.onApproval(ctx, req)
 }
@@ -50,8 +51,8 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 			RequestID:      derefStr(params.ApprovalID),
 			TurnID:         params.TurnID,
 			ItemID:         params.ItemID,
-			Kind:           agentsvc.PendingRequestCommandExecution,
-			Command:        agentsvc.UnwrapShellCommand(derefStr(params.Command)),
+			Kind:           agentproto.PendingRequestCommandExecution,
+			Command:        agentproto.UnwrapShellCommand(derefStr(params.Command)),
 			Cwd:            derefStr(params.Cwd),
 			DecisionReason: derefStr(params.Reason),
 		}
@@ -75,19 +76,19 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 	if !ok {
 		return declined, nil
 	}
-	cmd := agentsvc.UnwrapShellCommand(derefStr(params.Command))
+	cmd := agentproto.UnwrapShellCommand(derefStr(params.Command))
 	cwd := derefStr(params.Cwd)
 	reason := derefStr(params.Reason)
 	turnID := d.svc.ResolveTurnIDForThread(sess, params.ThreadID, params.TurnID)
 	var execAmendment []string
-	var netAmendment *agentsvc.NetworkPolicyRule
+	var netAmendment *agentproto.NetworkPolicyRule
 	if params.Kind != protocol.CommandExecutionApprovalKindHumanCommand {
 		if params.ProposedExecpolicyAmendment != nil {
 			execAmendment = append([]string(nil), (*params.ProposedExecpolicyAmendment)...)
 		}
 		if params.ProposedNetworkPolicyAmendments != nil && len(*params.ProposedNetworkPolicyAmendments) > 0 {
 			first := (*params.ProposedNetworkPolicyAmendments)[0]
-			netAmendment = &agentsvc.NetworkPolicyRule{
+			netAmendment = &agentproto.NetworkPolicyRule{
 				Action: string(first.Action),
 				Host:   first.Host,
 			}
@@ -98,7 +99,7 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		RequestID:      derefStr(params.ApprovalID),
 		TurnID:         turnID,
 		ItemID:         params.ItemID,
-		Kind:           agentsvc.PendingRequestCommandExecution,
+		Kind:           agentproto.PendingRequestCommandExecution,
 		Command:        cmd,
 		Cwd:            cwd,
 		DecisionReason: reason,
@@ -115,8 +116,8 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		}
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:                   agentsvc.PendingRequestCommandExecution,
+	req := agentproto.PendingRequest{
+		Kind:                   agentproto.PendingRequestCommandExecution,
 		SessionID:              sess.ID,
 		ThreadID:               params.ThreadID,
 		TurnID:                 turnID,
@@ -137,7 +138,7 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 	cancelled := protocol.CommandExecutionRequestApprovalResponse{
 		Decision: protocol.CommandExecutionApprovalDecisionWrapper{Value: protocol.CommandExecutionApprovalDecisionCancel},
 	}
-	resp, err := d.svc.WaitPendingRequest(ctx, req, cancelled, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, cancelled, func(decision agentproto.RequestDecision) (any, string, error) {
 		mapped, outcome, mapErr := mapCommandExecutionDecision(decision, params.Kind, execAmendment, netAmendment)
 		if mapErr != nil {
 			return nil, "", mapErr
@@ -157,7 +158,7 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 		req := agentsvc.ApprovalRequest{
 			TurnID:         params.TurnID,
 			ItemID:         params.ItemID,
-			Kind:           agentsvc.PendingRequestFileChange,
+			Kind:           agentproto.PendingRequestFileChange,
 			DecisionReason: derefStr(params.Reason),
 		}
 		dec, err := d.requestDecisionForThread(ctx, params.ThreadID, req)
@@ -178,16 +179,16 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 	reason := derefStr(params.Reason)
 	turnID := d.svc.ResolveTurnIDForThread(sess, params.ThreadID, params.TurnID)
 
-	var liveChanges []agentsvc.FileChangeMeta
+	var liveChanges []agentproto.FileChangeMeta
 	if sObj := d.resolveSessionByIDOrThread(sess.ID, params.ThreadID); sObj != nil {
 		liveChanges = sObj.lookupFileChanges(turnID, params.ItemID)
 	}
 	if len(liveChanges) == 0 {
 		liveChanges = d.svc.LookupLiveFileChanges(sess.ID, turnID, params.ItemID)
 	}
-	var summaries []agentsvc.FileChangeSummary
+	var summaries []agentproto.FileChangeSummary
 	for _, ch := range liveChanges {
-		summaries = append(summaries, agentsvc.FileChangeSummary{
+		summaries = append(summaries, agentproto.FileChangeSummary{
 			Path:      ch.Path,
 			Kind:      ch.Kind,
 			MovePath:  ch.MovePath,
@@ -200,7 +201,7 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 	if dec, aErr := d.svc.EvaluateSchedulerApproval(ctx, sess, agentsvc.ApprovalRequest{
 		TurnID:         turnID,
 		ItemID:         params.ItemID,
-		Kind:           agentsvc.PendingRequestFileChange,
+		Kind:           agentproto.PendingRequestFileChange,
 		Changes:        liveChanges,
 		DecisionReason: reason,
 	}); aErr == nil && dec.Action != agentsvc.ApprovalPassThrough {
@@ -214,8 +215,8 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 		}
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:              agentsvc.PendingRequestFileChange,
+	req := agentproto.PendingRequest{
+		Kind:              agentproto.PendingRequestFileChange,
 		SessionID:         sess.ID,
 		ThreadID:          params.ThreadID,
 		TurnID:            turnID,
@@ -228,7 +229,7 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
 	cancelled := protocol.FileChangeRequestApprovalResponse{Decision: protocol.FileChangeApprovalDecisionCancel}
-	resp, err := d.svc.WaitPendingRequest(ctx, req, cancelled, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, cancelled, func(decision agentproto.RequestDecision) (any, string, error) {
 		mapped, outcome, mapErr := mapFileChangeDecision(decision)
 		if mapErr != nil {
 			return nil, "", mapErr
@@ -251,7 +252,7 @@ func (d *Driver) handleUserInputRequest(ctx context.Context, params protocol.Too
 	dec, err := d.requestDecisionForThread(ctx, params.ThreadID, agentsvc.ApprovalRequest{
 		TurnID:      params.TurnID,
 		ItemID:      params.ItemID,
-		Kind:        agentsvc.PendingRequestUserInput,
+		Kind:        agentproto.PendingRequestUserInput,
 		Arguments:   rawQuestions,
 		IsUserInput: true,
 	})
@@ -269,7 +270,7 @@ func (d *Driver) handleMcpElicitation(ctx context.Context, params protocol.McpSe
 	}
 	dec, err := d.requestDecisionForThread(ctx, params.ThreadID, agentsvc.ApprovalRequest{
 		TurnID:         derefStr(params.TurnID),
-		Kind:           agentsvc.PendingRequestMcpElicitation,
+		Kind:           agentproto.PendingRequestMcpElicitation,
 		ToolName:       params.ServerName,
 		DecisionReason: params.Message,
 	})
@@ -283,10 +284,10 @@ func (d *Driver) handleMcpElicitation(ctx context.Context, params protocol.McpSe
 }
 
 func mapCommandExecutionDecision(
-	decision agentsvc.RequestDecision,
+	decision agentproto.RequestDecision,
 	kind protocol.CommandExecutionApprovalKind,
 	execAmendment []string,
-	netAmendment *agentsvc.NetworkPolicyRule,
+	netAmendment *agentproto.NetworkPolicyRule,
 ) (protocol.CommandExecutionApprovalDecisionWrapper, string, error) {
 	action := strings.TrimSpace(decision.Action)
 	if action == "" {
@@ -344,7 +345,7 @@ func mapCommandExecutionDecision(
 	}
 }
 
-func mapFileChangeDecision(decision agentsvc.RequestDecision) (protocol.FileChangeApprovalDecision, string, error) {
+func mapFileChangeDecision(decision agentproto.RequestDecision) (protocol.FileChangeApprovalDecision, string, error) {
 	action := strings.TrimSpace(decision.Action)
 	if action == "" {
 		action = "decline"
@@ -374,7 +375,7 @@ func emptyAnswers(questions []protocol.ToolRequestUserInputQuestion) map[string]
 	return out
 }
 
-func subagentSessionID(sub *agentsvc.Session) string {
+func subagentSessionID(sub *agentproto.Session) string {
 	if sub == nil {
 		return ""
 	}

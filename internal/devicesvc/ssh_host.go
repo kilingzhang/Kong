@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"log"
 	"net/http"
 	"os/exec"
@@ -307,7 +308,7 @@ func remoteDeviceScriptMainJS() string {
 `
 }
 
-func sshBaseArgs(cfg SSHHostConfig) []string {
+func sshBaseArgs(cfg kongproto.SSHHostConfig) []string {
 	args := []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15"}
 	if cfg.Port > 0 {
 		args = append(args, "-p", strconv.Itoa(cfg.Port))
@@ -318,7 +319,7 @@ func sshBaseArgs(cfg SSHHostConfig) []string {
 	return args
 }
 
-func explainSSHFailure(cfg SSHHostConfig, exitCode int, stderr string) error {
+func explainSSHFailure(cfg kongproto.SSHHostConfig, exitCode int, stderr string) error {
 	if exitCode == 255 {
 		for _, line := range strings.Split(strings.ReplaceAll(stderr, "\r\n", "\n"), "\n") {
 			t := strings.TrimSpace(line)
@@ -363,9 +364,9 @@ func sshOwnerHash(stateDir, hostID string) string {
 }
 
 type sshProbePayload struct {
-	NodePath  string                 `json:"nodePath"`
-	Tools     *ToolVersions          `json:"tools,omitempty"`
-	Platforms []PlatformAvailability `json:"platforms"`
+	NodePath  string                           `json:"nodePath"`
+	Tools     *kongproto.ToolVersions          `json:"tools,omitempty"`
+	Platforms []kongproto.PlatformAvailability `json:"platforms"`
 }
 
 type sshStartedPayload struct {
@@ -380,7 +381,7 @@ type sshStartedPayload struct {
 	} `json:"helpers"`
 }
 
-func runSSHBootstrap(ctx context.Context, cfg SSHHostConfig, owner, mode string) (string, error) {
+func runSSHBootstrap(ctx context.Context, cfg kongproto.SSHHostConfig, owner, mode string) (string, error) {
 	timeout := 45 * time.Second
 	if mode == "start" || mode == "agent-start" {
 		timeout = 20 * time.Minute
@@ -413,15 +414,15 @@ func runSSHBootstrap(ctx context.Context, cfg SSHHostConfig, owner, mode string)
 }
 
 // ProbeSSHHost checks SSH connectivity, Node, npm, and iOS/Android toolchains without installing anything.
-func ProbeSSHHost(ctx context.Context, stateDir string, cfg SSHHostConfig) (HostSummary, error) {
+func ProbeSSHHost(ctx context.Context, stateDir string, cfg kongproto.SSHHostConfig) (kongproto.HostSummary, error) {
 	owner := sshOwnerHash(stateDir, cfg.ID)
 	out, err := runSSHBootstrap(ctx, cfg, owner, "probe")
 	if err != nil {
-		return HostSummary{}, err
+		return kongproto.HostSummary{}, err
 	}
 	var payload sshProbePayload
 	if err := json.Unmarshal([]byte(out), &payload); err != nil {
-		return HostSummary{}, fmt.Errorf("failed to parse SSH probe result from %s: %w", cfg.Label, err)
+		return kongproto.HostSummary{}, fmt.Errorf("failed to parse SSH probe result from %s: %w", cfg.Label, err)
 	}
 	hubInstalled := false
 	agentInstalled := false
@@ -437,10 +438,10 @@ func ProbeSSHHost(ctx context.Context, stateDir string, cfg SSHHostConfig) (Host
 			}
 		}
 	}
-	return HostSummary{
+	return kongproto.HostSummary{
 		ID:                   cfg.ID,
 		Label:                cfg.Label,
-		Kind:                 HostKindSSH,
+		Kind:                 kongproto.HostKindSSH,
 		Platforms:            payload.Platforms,
 		Tools:                payload.Tools,
 		HubInstalled:         hubInstalled,
@@ -449,16 +450,16 @@ func ProbeSSHHost(ctx context.Context, stateDir string, cfg SSHHostConfig) (Host
 }
 
 type SSHHost struct {
-	cfg        SSHHostConfig
+	cfg        kongproto.SSHHostConfig
 	stateDir   string
 	owner      string
 	httpClient *http.Client
 	logger     *log.Logger
-	onStatus   func(status HostStatus, detail string)
+	onStatus   func(status kongproto.HostStatus, detail string)
 
 	opMu        sync.Mutex
 	mu          sync.RWMutex
-	summary     HostSummary
+	summary     kongproto.HostSummary
 	ready       *HostReady
 	tunnelCmd   *exec.Cmd
 	tunnelStdin io.WriteCloser
@@ -469,7 +470,7 @@ type SSHHost struct {
 	wantsAgent  bool
 }
 
-func NewSSHHost(stateDir string, cfg SSHHostConfig, logger *log.Logger, onStatus func(HostStatus, string)) *SSHHost {
+func NewSSHHost(stateDir string, cfg kongproto.SSHHostConfig, logger *log.Logger, onStatus func(kongproto.HostStatus, string)) *SSHHost {
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
@@ -480,11 +481,11 @@ func NewSSHHost(stateDir string, cfg SSHHostConfig, logger *log.Logger, onStatus
 		httpClient: &http.Client{},
 		logger:     logger,
 		onStatus:   onStatus,
-		summary: HostSummary{
+		summary: kongproto.HostSummary{
 			ID:        cfg.ID,
 			Label:     cfg.Label,
-			Kind:      HostKindSSH,
-			Platforms: []PlatformAvailability{},
+			Kind:      kongproto.HostKindSSH,
+			Platforms: []kongproto.PlatformAvailability{},
 		},
 	}
 }
@@ -493,18 +494,18 @@ func (h *SSHHost) ID() string { return h.cfg.ID }
 
 func (h *SSHHost) Label() string { return h.cfg.Label }
 
-func (h *SSHHost) Kind() HostKind { return HostKindSSH }
+func (h *SSHHost) Kind() kongproto.HostKind { return kongproto.HostKindSSH }
 
-func (h *SSHHost) Summary(_ context.Context) HostSummary {
+func (h *SSHHost) Summary(_ context.Context) kongproto.HostSummary {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.summary
 }
 
-func (h *SSHHost) Inspect(ctx context.Context) (HostSummary, error) {
+func (h *SSHHost) Inspect(ctx context.Context) (kongproto.HostSummary, error) {
 	s, err := ProbeSSHHost(ctx, h.stateDir, h.cfg)
 	if err != nil {
-		return HostSummary{}, err
+		return kongproto.HostSummary{}, err
 	}
 	h.mu.Lock()
 	h.summary = s
@@ -512,10 +513,10 @@ func (h *SSHHost) Inspect(ctx context.Context) (HostSummary, error) {
 	return s, nil
 }
 
-func (h *SSHHost) PlatformAvailability(ctx context.Context, platform Platform) PlatformAvailability {
+func (h *SSHHost) PlatformAvailability(ctx context.Context, platform kongproto.Platform) kongproto.PlatformAvailability {
 	s, err := h.Inspect(ctx)
 	if err != nil {
-		return PlatformAvailability{
+		return kongproto.PlatformAvailability{
 			Platform:  platform,
 			Available: false,
 			Reason:    "Cannot reach device host. Test its SSH connection in Settings.",
@@ -526,5 +527,5 @@ func (h *SSHHost) PlatformAvailability(ctx context.Context, platform Platform) P
 			return p
 		}
 	}
-	return PlatformAvailability{Platform: platform, Available: false, Reason: "Platform unavailable on SSH host."}
+	return kongproto.PlatformAvailability{Platform: platform, Available: false, Reason: "Platform unavailable on SSH host."}
 }

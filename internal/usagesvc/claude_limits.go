@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"net/url"
 	"os"
 	"os/exec"
@@ -105,7 +106,7 @@ func optFloat64FromPtr(v any) (*float64, bool) {
 	return f, f != nil
 }
 
-func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendCap bool) {
+func claudeUsageToWindows(raw map[string]any) (windows []kongproto.LimitWindow, zeroSpendCap bool) {
 	if raw == nil {
 		return nil, false
 	}
@@ -115,11 +116,11 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 			if rs, okR := fh["resets_at"].(string); okR {
 				res = normalizeISOUTC(rs)
 			}
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 "five_hour",
-				Kind:               LimitWindowSession,
+				Kind:               kongproto.LimitWindowSession,
 				Label:              "Session",
-				UsedPercent:        ClampPercent(*util),
+				UsedPercent:        kongproto.ClampPercent(*util),
 				WindowDurationMins: claudeSessionMins,
 				ResetsAt:           res,
 			})
@@ -131,11 +132,11 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 			if rs, okR := sd["resets_at"].(string); okR {
 				res = normalizeISOUTC(rs)
 			}
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 "seven_day",
-				Kind:               LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
-				UsedPercent:        ClampPercent(*util),
+				UsedPercent:        kongproto.ClampPercent(*util),
 				WindowDurationMins: claudeWeekMins,
 				ResetsAt:           res,
 			})
@@ -160,11 +161,11 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 			continue
 		}
 		seenScopedID[wid] = true
-		windows = append(windows, LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:                 wid,
-			Kind:               LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Weekly · " + entry.DisplayName,
-			UsedPercent:        ClampPercent(*entry.Utilization),
+			UsedPercent:        kongproto.ClampPercent(*entry.Utilization),
 			WindowDurationMins: claudeWeekMins,
 			ResetsAt:           res,
 		})
@@ -202,11 +203,11 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 				continue
 			}
 			seenScopedID[wid] = true
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 wid,
-				Kind:               LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly · " + disp,
-				UsedPercent:        ClampPercent(*pct),
+				UsedPercent:        kongproto.ClampPercent(*pct),
 				WindowDurationMins: claudeWeekMins,
 				ResetsAt:           res,
 			})
@@ -228,7 +229,7 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 			uAmt, okUA := strictInt64(usedMap["amount_minor"])
 			lAmt, okLA := strictInt64(limMap["amount_minor"])
 			if okUE && okLE && okUA && okLA && uCur != "" && uCur == lCur && uExp == lExp && uAmt >= 0 && lAmt > 0 {
-				v := ClampPercent(float64(uAmt) / float64(lAmt) * 100.0)
+				v := kongproto.ClampPercent(float64(uAmt) / float64(lAmt) * 100.0)
 				spendPct = &v
 			}
 		}
@@ -242,19 +243,19 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 			} else if spendPct == nil {
 				// Prefer explicit used_credits/monthly_limit ratio before utilization, rejecting negative values.
 				if used := optFloat64(ex["used_credits"]); used != nil && *used >= 0 && mLim != nil && *mLim > 0 {
-					v := ClampPercent((*used / *mLim) * 100.0)
+					v := kongproto.ClampPercent((*used / *mLim) * 100.0)
 					spendPct = &v
 				} else if util := optFloat64(ex["utilization"]); util != nil && *util >= 0 {
-					v := ClampPercent(*util)
+					v := kongproto.ClampPercent(*util)
 					spendPct = &v
 				}
 			}
 		}
 	}
 	if spendPct != nil {
-		windows = append(windows, LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:          "monthly_spend",
-			Kind:        LimitWindowMonthly,
+			Kind:        kongproto.LimitWindowMonthly,
 			Label:       "Monthly spend",
 			UsedPercent: *spendPct,
 		})
@@ -262,7 +263,7 @@ func claudeUsageToWindows(raw map[string]any) (windows []LimitWindow, zeroSpendC
 	return windows, zeroSpendCap
 }
 
-func claudeResetCreditsFromBlock(block any, now time.Time) *ResetCredits {
+func claudeResetCreditsFromBlock(block any, now time.Time) *kongproto.ResetCredits {
 	m, ok := block.(map[string]any)
 	if !ok || m == nil {
 		return nil
@@ -327,7 +328,7 @@ func claudeResetCreditsFromBlock(block any, now time.Time) *ResetCredits {
 		})
 	}
 	if len(live) == 0 {
-		return &ResetCredits{AvailableCount: 0}
+		return &kongproto.ResetCredits{AvailableCount: 0}
 	}
 
 	nextID, _ := m["next_grant_id"].(string)
@@ -375,7 +376,7 @@ func claudeResetCreditsFromBlock(block any, now time.Time) *ResetCredits {
 		byKind[k] = append(byKind[k], g)
 	}
 
-	var opts []ResetCreditOption
+	var opts []kongproto.ResetCreditOption
 	if nextGrant != nil {
 		for _, k := range claudeResetKindOrder {
 			gs := byKind[k]
@@ -387,7 +388,7 @@ func claudeResetCreditsFromBlock(block any, now time.Time) *ResetCredits {
 				sum += g.resetsLeft
 			}
 			meta := claudeResetKindDetails[k]
-			opts = append(opts, ResetCreditOption{
+			opts = append(opts, kongproto.ResetCreditOption{
 				CreditID:       gs[0].id,
 				Label:          meta.label,
 				Description:    meta.desc,
@@ -399,7 +400,7 @@ func claudeResetCreditsFromBlock(block any, now time.Time) *ResetCredits {
 		totalAvail = 0
 	}
 
-	out := &ResetCredits{
+	out := &kongproto.ResetCredits{
 		AvailableCount: totalAvail,
 		Options:        opts,
 	}

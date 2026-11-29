@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongrpc"
 	"os"
@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-func (a *app) agentPaneProject(blk *UIBlock) (agentsvc.Project, bool) {
+func (a *app) agentPaneProject(blk *UIBlock) (agentproto.Project, bool) {
 	if blk != nil && blk.Kind != blockKindAgentChat {
-		return agentsvc.Project{}, false
+		return agentproto.Project{}, false
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -161,7 +161,7 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	a.recordWorkspaceNav()
 }
 
-func (a *app) agentGitBranchForProject(proj agentsvc.Project) (string, bool) {
+func (a *app) agentGitBranchForProject(proj agentproto.Project) (string, bool) {
 	sid, _ := splitServerEntityID(proj.ID)
 	return a.agentGitBranchForServer(sid, proj.RootPath)
 }
@@ -169,7 +169,7 @@ func (a *app) agentGitBranchForProject(proj agentsvc.Project) (string, bool) {
 // agentCachedGitBranchForProject resolves local branches directly from .git/HEAD
 // without spawning subprocesses, and returns only the cached branch for remote
 // projects so sidebar lists never trigger background fs.git_info storms.
-func (a *app) agentCachedGitBranchForProject(proj agentsvc.Project) (string, bool) {
+func (a *app) agentCachedGitBranchForProject(proj agentproto.Project) (string, bool) {
 	sid, _ := splitServerEntityID(proj.ID)
 	cleanRoot := strings.TrimSpace(proj.RootPath)
 	if cleanRoot == "" {

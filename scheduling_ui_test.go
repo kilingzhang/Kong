@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"os/exec"
@@ -146,8 +147,8 @@ func TestProfilesSettingsUI(t *testing.T) {
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02c-profiles-builtin-zh")
 	// Open signature Model·Effort pixel-art popover (Stage 1) on Planner in zh-Hans!
-	a.settings.profiles.pickerOpenID = agentsvc.ProfileSlotPlanner
-	a.settings.profiles.pickerScope = agentsvc.DriverClaude
+	a.settings.profiles.pickerOpenID = agentproto.ProfileSlotPlanner
+	a.settings.profiles.pickerScope = agentproto.DriverClaude
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02d-profiles-picker-zh")
 	// Stage 2: drill into cross-engine model list and ensure Orchestration is NOT shown inside Settings -> Execution Profiles.
@@ -165,12 +166,12 @@ func TestProfilesSettingsUI(t *testing.T) {
 	if _, ok := ut.Find(tx.SchedProfilesCustomHeading()); ok {
 		t.Fatalf("expected unused Custom Profiles section to be removed from settings UI")
 	}
-	a.applyProfileModelSelection(tx, agentsvc.ExecutionProfile{
-		ID:     agentsvc.ProfileSlotExecutor,
-		Driver: agentsvc.DriverCodex,
+	a.applyProfileModelSelection(tx, agentproto.ExecutionProfile{
+		ID:     agentproto.ProfileSlotExecutor,
+		Driver: agentproto.DriverCodex,
 		Model:  "gpt-5.3-codex-spark",
 		Effort: "low",
-	}, agentsvc.DriverClaude, "claude:default", "claude-sonnet-4-6")
+	}, agentproto.DriverClaude, "claude:default", "claude-sonnet-4-6")
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02-profiles-settings-en")
 }
@@ -278,7 +279,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	tt.Frame()
 
 	// Switching back to a single model automatically disables Orchestrator.
-	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentsvc.EngineCodex, "gpt-5.4", false)
+	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentproto.EngineCodex, "gpt-5.4", false)
 	tt.Frame()
 	if sv.orchestrator != nil && sv.orchestrator.Enabled {
 		t.Fatalf("expected selecting single model to disable Orchestrator")
@@ -287,12 +288,12 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	a.setLanguage("en")
 	pv.pickerUI.modelPickerOpen = false
 	pv.pickerUI.modelListOpen = false
-	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 	sv.orchestrator.Phase = "execute"
 	sv.orchestrator.InvocationsSinceHandoff = 4
 	sv.orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/remotehost.go`.\n- Expose live permission status via `remotehost.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
 	sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
-	sv.schedUI.schedulerEvents = []agentsvc.SchedulerEventMeta{
+	sv.schedUI.schedulerEvents = []agentproto.SchedulerEventMeta{
 		{
 			Module: "orchestrator", EventKind: "phase_handoff",
 			FromPhase: "plan", ToPhase: "execute",
@@ -319,7 +320,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		{
 			ID: "se-1", TurnID: "t1", Kind: "scheduler_event", Completed: true, Status: "completed",
 			Text: "Planner handed off to Executor", Output: "Plan approved: 4 steps across native UI surfaces.",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "orchestrator", EventKind: "phase_handoff",
 				FromPhase: "plan", ToPhase: "execute",
 				FromSlot: "planner", ToSlot: "executor",
@@ -330,7 +331,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		{
 			ID: "se-2", TurnID: "t1", Kind: "scheduler_event", Completed: true, Status: "completed",
 			Text: "Soft gate: plan review requested", Output: "Executor wrapping up before returning to Planner.",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "orchestrator", EventKind: "soft_gate",
 				FromPhase: "execute", ToPhase: "plan_review",
 				Title: "Soft gate: plan review requested", Detail: "Executor wrapping up before returning to Planner.",
@@ -339,7 +340,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		{
 			ID: "se-3", TurnID: "t1", Kind: "scheduler_event", Completed: true, Status: "completed",
 			Text: "Worker hot-promoted to plan review", Output: "2 consecutive verification failures triggered Orchestrator promotion.",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "swarm", EventKind: "scoped_edit_promote",
 				ToPhase: "plan_review",
 				Title:   "Worker hot-promoted to plan review", Detail: "2 consecutive verification failures triggered Orchestrator promotion.",
@@ -348,7 +349,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		{
 			ID: "se-4", TurnID: "t1", Kind: "scheduler_event", Completed: true, Status: "completed",
 			Text: "Failover switched to executor", Output: "429 rate limit on primary slot; rotated along FailoverChain.",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "switch", EventKind: "failover",
 				FromSlot: "planner", ToSlot: "executor",
 				Title: "Failover switched to executor", Detail: "429 rate limit on primary slot; rotated along FailoverChain.",
@@ -431,7 +432,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	saveSchedulingRenderSnapshot(t, tt, "03d-orchestrator-split-zh")
 
 	// Also render Tab 1 (Handoff Log) with real legacy + structured events to verify zero raw English leak & crisp 1-line milestones!
-	sv.schedUI.schedulerEvents = append(sv.schedUI.schedulerEvents, agentsvc.SchedulerEventMeta{
+	sv.schedUI.schedulerEvents = append(sv.schedUI.schedulerEvents, agentproto.SchedulerEventMeta{
 		Module: "orchestrator", EventKind: "phase_handoff", ReasonCode: "execute_to_review",
 		FromPhase: "execute", ToPhase: "plan_review",
 		Title:       "Handoff to planner review",
@@ -475,11 +476,11 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	sv.hydration.hydrated = true
 	sv.status = "running"
 	sv.activeTurnID = "t-exec"
-	sv.orchestrator = &agentsvc.OrchestratorState{
+	sv.orchestrator = &agentproto.OrchestratorState{
 		Enabled:      true,
 		Phase:        "execute",
-		PlannerSlot:  agentsvc.ProfileSlotPlanner,
-		ExecutorSlot: agentsvc.ProfileSlotExecutor,
+		PlannerSlot:  agentproto.ProfileSlotPlanner,
+		ExecutorSlot: agentproto.ProfileSlotExecutor,
 		ActivePlan:   "1. Fix discovery",
 	}
 	sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
@@ -489,7 +490,7 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 		{ID: "u-steer", TurnID: "t-exec", Kind: "user", Phase: "steer", Completed: true, Status: "completed", Text: "先确认服务异常退出时的注销逻辑"},
 		{
 			ID: "se-steer", TurnID: "t-exec", Kind: "scheduler_event", Completed: true, Status: "completed",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "orchestrator", EventKind: "soft_gate", ReasonCode: "user_interjection",
 				FromPhase: "execute", ToPhase: "plan_review",
 			},
@@ -532,8 +533,8 @@ func TestGoalUICrossEngine(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	sv.hydration.hydrated = true
 	sv.status = "idle"
-	if _, _, err := h.svc.UpdateSessionAny(sess.ID, false, func(s *agentsvc.Session) bool {
-		s.Schedulers.Goal = &agentsvc.GoalState{
+	if _, _, err := h.svc.UpdateSessionAny(sess.ID, false, func(s *agentproto.Session) bool {
+		s.Schedulers.Goal = &agentproto.GoalState{
 			Status:    "active",
 			Objective: "Complete Wave 2b native UI and pass all Stage 1 checks",
 			MaxTurns:  12,
@@ -543,7 +544,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed active goal on test service: %v", err)
 	}
-	sv.goal = &agentsvc.GoalState{
+	sv.goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "Complete Wave 2b native UI and pass all Stage 1 checks",
 		MaxTurns:        12,
@@ -603,20 +604,20 @@ func TestGoalUICrossEngine(t *testing.T) {
 	// verify "Active goal set..." restores cleanly to "/goal 测试下 goal", Goal milestone cards
 	// survive hydration with localized titles/previews & structured Summary/Evidence expansion,
 	// and the completed Goal status card adopts success styling while staying sticky at bottom.
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
-		Goal: &agentsvc.GoalState{
+		Goal: &agentproto.GoalState{
 			Status:    "completed",
 			Objective: "测试下 goal",
 			UsedTurns: 1,
 		},
-		Turns: []agentsvc.HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:        "tg-1",
 				Status:        "completed",
 				StartedAtMs:   1050,
 				CompletedAtMs: 2500,
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{
 						ID: "g-u-1", Kind: "user", Status: "completed",
 						Text: "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 测试下 goal",
@@ -624,7 +625,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 					{
 						ID: "g-ev-set", Kind: "scheduler_event", Status: "completed",
 						Text: "Goal activated", Output: "Goal (Status: active | Turns: 0): 测试下 goal",
-						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+						SchedulerEvent: &agentproto.SchedulerEventMeta{
 							Module:      "goal",
 							EventKind:   "goal_set",
 							Title:       "Goal activated",
@@ -636,7 +637,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 					{
 						ID: "g-ev-done", Kind: "scheduler_event", Status: "completed",
 						Text: "Goal completed", Output: "Summary: 已完成 goal 功能验证并确认工作区干净。\nEvidence: git status --short 退出码 0，调用 goal_complete 返回 completed。",
-						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+						SchedulerEvent: &agentproto.SchedulerEventMeta{
 							Module:      "goal",
 							EventKind:   "goal_completed",
 							Title:       "Goal completed",
@@ -727,7 +728,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	for _, it := range sv.items {
 		sv.indexRenderItem(it)
 	}
-	sv.goal = &agentsvc.GoalState{
+	sv.goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片布局并补齐阶段回归验证",
 		UsedTurns:       5,
@@ -907,7 +908,7 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	for _, it := range sv.items {
 		sv.indexRenderItem(it)
 	}
-	sv.goal = &agentsvc.GoalState{
+	sv.goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片样式并验证渲染",
 		UsedTurns:       1,
@@ -935,27 +936,27 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	stepFrames(50)
 
 	// 3. Completed Goal with merged Summary & Evidence (collapsed).
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
-		Goal: &agentsvc.GoalState{
+		Goal: &agentproto.GoalState{
 			Status:    "completed",
 			Objective: "测试下 goal",
 			UsedTurns: 1,
 		},
-		Turns: []agentsvc.HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:        "tg-done",
 				Status:        "completed",
 				StartedAtMs:   1795280700000,
 				CompletedAtMs: 1795280768000,
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{
 						ID: "gd-u-1", Kind: "user", Status: "completed",
 						Text: "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 测试下 goal",
 					},
 					{
 						ID: "gd-ev-set", Kind: "scheduler_event", Status: "completed",
-						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+						SchedulerEvent: &agentproto.SchedulerEventMeta{
 							Module: "goal", EventKind: "goal_set", Title: "Goal activated",
 							Detail: "Goal (Status: active | Turns: 0): 测试下 goal", CreatedAtMs: 1795280699000,
 						},
@@ -963,7 +964,7 @@ func TestGoalLifecycleVideo(t *testing.T) {
 					{ID: "gd-cmd-1", Kind: "command", Status: "completed", Command: "git status --short"},
 					{
 						ID: "gd-ev-done", Kind: "scheduler_event", Status: "completed",
-						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+						SchedulerEvent: &agentproto.SchedulerEventMeta{
 							Module: "goal", EventKind: "goal_completed", Title: "Goal completed",
 							Detail:      "Summary: 已完成 goal 功能验证并确认工作区干净。\nEvidence: git status --short 退出码 0，调用 goal_complete 返回 completed。",
 							CreatedAtMs: 1795280750000,
@@ -1010,7 +1011,7 @@ func TestGoalLifecycleVideo(t *testing.T) {
 	for _, it := range sv.items {
 		sv.indexRenderItem(it)
 	}
-	sv.goal = &agentsvc.GoalState{
+	sv.goal = &agentproto.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片样式并验证渲染",
 		UsedTurns:       4,
@@ -1041,7 +1042,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	_ = os.WriteFile(beforePath, makeM2TestPNG(120, 72, color.RGBA{R: 210, G: 130, B: 60, A: 255}), 0o644)
 	_ = os.WriteFile(afterPath, makeM2TestPNG(120, 72, color.RGBA{R: 64, G: 162, B: 232, A: 255}), 0o644)
 
-	msgs := make([]agentsvc.SwarmBoardMessage, 0, 26)
+	msgs := make([]agentproto.SwarmBoardMessage, 0, 26)
 	for i := 1; i <= 24; i++ {
 		text := fmt.Sprintf("Board update #%02d: verified module slice %d and synced cursor delta.", i, i)
 		if i == 3 {
@@ -1050,7 +1051,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 		if i == 18 {
 			text += "\nScreenshot: " + afterPath + " | After 61.8% split polish"
 		}
-		msgs = append(msgs, agentsvc.SwarmBoardMessage{
+		msgs = append(msgs, agentproto.SwarmBoardMessage{
 			Seq:         int64(i),
 			SwarmID:     "swarm-w2b",
 			Sender:      "ui-builder",
@@ -1062,19 +1063,19 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	}
 
 	// Apply incremental SwarmBoardDelta (auto-opens 61.8% : 38.2% split).
-	a.applyAgentSwarmBoardDelta(sess.ID, agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta(sess.ID, agentproto.SwarmBoardDelta{
 		SwarmID:              "swarm-w2b",
 		LastSeq:              24,
 		NeedsYouReason:       "Confirm release tag before pushing build",
 		WaitingOnCoordinator: []string{"ui-builder", "verifier"},
-		Plan: &agentsvc.SwarmPlan{
+		Plan: &agentproto.SwarmPlan{
 			Goal: "Wave 2b Multi-Engine Native UI",
 			Mode: "adaptive",
 		},
-		Members: []agentsvc.SwarmMemberStatus{
-			{Name: "coordinator", Role: "coordinator", DerivedStatus: "idle", Profile: agentsvc.ExecutionProfile{ID: "planner", Model: "claude-opus-4-6"}},
-			{Name: "ui-builder", Role: "worker", Archetype: "complex_module", DerivedStatus: "working", Profile: agentsvc.ExecutionProfile{ID: "executor", Model: "gpt-5.3-codex-spark"}},
-			{Name: "verifier", Role: "verifier", Archetype: "verify", DerivedStatus: "waiting_on_coordinator", Profile: agentsvc.ExecutionProfile{ID: "verifier", Model: "claude-sonnet-4-6", PreferHeteroAuthor: true}},
+		Members: []agentproto.SwarmMemberStatus{
+			{Name: "coordinator", Role: "coordinator", DerivedStatus: "idle", Profile: agentproto.ExecutionProfile{ID: "planner", Model: "claude-opus-4-6"}},
+			{Name: "ui-builder", Role: "worker", Archetype: "complex_module", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "executor", Model: "gpt-5.3-codex-spark"}},
+			{Name: "verifier", Role: "verifier", Archetype: "verify", DerivedStatus: "waiting_on_coordinator", Profile: agentproto.ExecutionProfile{ID: "verifier", Model: "claude-sonnet-4-6", PreferHeteroAuthor: true}},
 		},
 		Messages: msgs,
 	})
@@ -1264,7 +1265,7 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
 	sv.status = "idle"
-	sv.goal = &agentsvc.GoalState{
+	sv.goal = &agentproto.GoalState{
 		Status:     "active",
 		Objective:  "Verify zero idle timers with Animation Style Off",
 		MaxTurns:   8,
@@ -1272,13 +1273,13 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 		MaxTokens:  100000,
 		UsedTokens: 32000,
 	}
-	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 	sv.items = []*agentRenderItem{
 		{ID: "u-off", TurnID: "t-off", Kind: "user", Completed: true, Status: "completed", Text: "Run motion-off check"},
 		{
 			ID: "se-off", TurnID: "t-off", Kind: "scheduler_event", Completed: true, Status: "completed",
 			Text: "Phase handoff", Output: "Zero timers expected.",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module: "orchestrator", EventKind: "phase_handoff",
 				FromPhase: "plan", ToPhase: "execute",
 				Title: "Phase handoff", Detail: "Zero timers expected.",
@@ -1289,15 +1290,15 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	for _, it := range sv.items {
 		sv.indexRenderItem(it)
 	}
-	a.applyAgentSwarmBoardDelta(sess.ID, agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta(sess.ID, agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-off",
 		LastSeq: 2,
-		Plan:    &agentsvc.SwarmPlan{Goal: "Zero-timer Swarm check", Mode: "adaptive"},
-		Members: []agentsvc.SwarmMemberStatus{
-			{Name: "coordinator", Role: "coordinator", DerivedStatus: "working", Profile: agentsvc.ExecutionProfile{ID: "planner"}},
-			{Name: "worker-1", Role: "worker", Archetype: "scoped_edit", DerivedStatus: "working", Profile: agentsvc.ExecutionProfile{ID: "executor"}},
+		Plan:    &agentproto.SwarmPlan{Goal: "Zero-timer Swarm check", Mode: "adaptive"},
+		Members: []agentproto.SwarmMemberStatus{
+			{Name: "coordinator", Role: "coordinator", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "planner"}},
+			{Name: "worker-1", Role: "worker", Archetype: "scoped_edit", DerivedStatus: "working", Profile: agentproto.ExecutionProfile{ID: "executor"}},
 		},
-		Messages: []agentsvc.SwarmBoardMessage{
+		Messages: []agentproto.SwarmBoardMessage{
 			{Seq: 1, SwarmID: "swarm-off", Sender: "coordinator", Text: "Working on motion-off test"},
 			{Seq: 2, SwarmID: "swarm-off", Sender: "worker-1", Text: "Checking zero timers"},
 		},
@@ -1322,24 +1323,24 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
-	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 	tt.Frame()
 
 	// 1. applyAgentIndex updates live Orchestrator phase from backend snapshot (plan -> execute).
-	updated, err := h.svc.UpdateSession(sess.ID, func(cur *agentsvc.Session) {
-		cur.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+	updated, err := h.svc.UpdateSession(sess.ID, func(cur *agentproto.Session) {
+		cur.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        "execute",
-			PlannerSlot:  agentsvc.ProfileSlotPlanner,
-			ExecutorSlot: agentsvc.ProfileSlotExecutor,
+			PlannerSlot:  agentproto.ProfileSlotPlanner,
+			ExecutorSlot: agentproto.ProfileSlotExecutor,
 		}
 	})
 	if err != nil {
 		t.Fatalf("update backend orchestrator phase: %v", err)
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
-		Sessions: []agentsvc.Session{updated},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
+		Sessions: []agentproto.Session{updated},
 	})
 	tt.Frame()
 	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" {
@@ -1347,18 +1348,18 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	}
 
 	// 2. Updating Planner/Executor slot while active preserves live phase=execute.
-	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotExecutor)
-	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" || sv.orchestrator.PlannerSlot != agentsvc.ProfileSlotVerifier {
+	a.triggerOrchestratorEnable(sess.ID, sv, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotExecutor)
+	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" || sv.orchestrator.PlannerSlot != agentproto.ProfileSlotVerifier {
 		t.Fatalf("expected active slot override to keep phase=execute and update planner slot, got %+v", sv.orchestrator)
 	}
 
 	// 3. Backend soft_gate scheduler_event sets soft-gate notice; phase_handoff -> plan_review clears it.
-	a.applyAgentSchedulerEvent(sv, agentsvc.SessionEvent{
+	a.applyAgentSchedulerEvent(sv, agentproto.SessionEvent{
 		Type:      "scheduler_event",
 		SessionID: sess.ID,
 		TurnID:    "t-sync",
 		ItemID:    "se-sg",
-		SchedulerEvent: &agentsvc.SchedulerEventMeta{
+		SchedulerEvent: &agentproto.SchedulerEventMeta{
 			Module:    "orchestrator",
 			EventKind: "soft_gate",
 			Title:     "Soft gate active",
@@ -1368,12 +1369,12 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	if sv.schedUI.orchestratorSoftGateNotice != "Finish tests then hand back to planner." {
 		t.Fatalf("expected soft-gate notice from scheduler_event, got %q", sv.schedUI.orchestratorSoftGateNotice)
 	}
-	a.applyAgentSchedulerEvent(sv, agentsvc.SessionEvent{
+	a.applyAgentSchedulerEvent(sv, agentproto.SessionEvent{
 		Type:      "scheduler_event",
 		SessionID: sess.ID,
 		TurnID:    "t-sync",
 		ItemID:    "se-handoff",
-		SchedulerEvent: &agentsvc.SchedulerEventMeta{
+		SchedulerEvent: &agentproto.SchedulerEventMeta{
 			Module:    "orchestrator",
 			EventKind: "phase_handoff",
 			FromPhase: "execute",
@@ -1391,7 +1392,7 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	// 4. applyAgentHydrateResult with Orchestrator disabled clears sv.orchestrator.
 	cleared := updated
 	cleared.Schedulers.Orchestrator = nil
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{Session: cleared})
+	a.applyAgentHydrateResult(agentproto.HydrateResult{Session: cleared})
 	if sv.orchestrator != nil {
 		t.Fatalf("expected applyAgentHydrateResult to clear disabled orchestrator, got %+v", sv.orchestrator)
 	}
@@ -1408,7 +1409,7 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 	if id, _ := a.activePaneOrchestration(draftBlk, draftPV, nil); id != orchestrationIDOrchestrator {
 		t.Fatalf("expected draft pane to retain pendingOrchestrationID=%q, got %q", orchestrationIDOrchestrator, id)
 	}
-	a.selectComposerEngineAndModel(a.msg(), draftBlk, draftPV, localServerID, agentsvc.EngineCodex, "gpt-5.4", true)
+	a.selectComposerEngineAndModel(a.msg(), draftBlk, draftPV, localServerID, agentproto.EngineCodex, "gpt-5.4", true)
 	if id, _ := a.activePaneOrchestration(draftBlk, draftPV, nil); id != "" {
 		t.Fatalf("expected single-model switch to clear pendingOrchestrationID, got %q", id)
 	}
@@ -1466,12 +1467,12 @@ func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
 
 	// Verify single-in-flight cursor-paging guard and monotonic after_seq tracking.
 	sv := a.agent.ensureSessionView("sess-page")
-	a.applyAgentSwarmBoardDelta("sess-page", agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta("sess-page", agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-page",
 		LastSeq: 2,
 		HasMore: true,
-		Plan:    &agentsvc.SwarmPlan{Goal: "Paged board", Mode: "adaptive"},
-		Messages: []agentsvc.SwarmBoardMessage{
+		Plan:    &agentproto.SwarmPlan{Goal: "Paged board", Mode: "adaptive"},
+		Messages: []agentproto.SwarmBoardMessage{
 			{Seq: 1, SwarmID: "swarm-page", Sender: "coordinator", Text: "msg 1"},
 			{Seq: 2, SwarmID: "swarm-page", Sender: "worker-1", Text: "msg 2"},
 		},
@@ -1481,12 +1482,12 @@ func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
 	}
 
 	// Second cursor page merges cleanly and clears HasMore.
-	a.applyAgentSwarmBoardDelta("sess-page", agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta("sess-page", agentproto.SwarmBoardDelta{
 		SwarmID:  "swarm-page",
 		AfterSeq: 2,
 		LastSeq:  3,
 		HasMore:  false,
-		Messages: []agentsvc.SwarmBoardMessage{
+		Messages: []agentproto.SwarmBoardMessage{
 			{Seq: 3, SwarmID: "swarm-page", Sender: "verifier", Text: "msg 3", Done: true},
 		},
 	})

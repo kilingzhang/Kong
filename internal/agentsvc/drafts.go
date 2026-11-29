@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"maps"
 	"reflect"
 	"slices"
@@ -22,7 +23,7 @@ type draftStore struct {
 	mu      sync.Mutex
 	db      *kongdb.DB
 	loaded  bool
-	entries map[string]ComposerDraft
+	entries map[string]agentproto.ComposerDraft
 	nowFn   func() time.Time
 }
 
@@ -32,7 +33,7 @@ func newDraftStoreWithDB(db *kongdb.DB, nowFn func() time.Time) *draftStore {
 	}
 	return &draftStore{
 		db:      db.Clone(),
-		entries: make(map[string]ComposerDraft),
+		entries: make(map[string]agentproto.ComposerDraft),
 		nowFn:   nowFn,
 	}
 }
@@ -51,28 +52,7 @@ func (ds *draftStore) Close() error {
 	return nil
 }
 
-func (d ComposerDraft) isEmpty() bool {
-	return d.Draft == "" &&
-		strings.TrimSpace(d.EngineOverride) == "" &&
-		strings.TrimSpace(d.ModelOverride) == "" &&
-		strings.TrimSpace(d.EffortOverride) == "" &&
-		strings.TrimSpace(d.SandboxOverride) == "" &&
-		strings.TrimSpace(d.ContextWindowOverride) == "" &&
-		d.AlwaysThinkingOverride == nil &&
-		d.UltracodeOverride == nil &&
-		strings.TrimSpace(d.ProviderInstanceOverride) == "" &&
-		len(d.Attachments) == 0 &&
-		len(d.Media) == 0 &&
-		len(d.SelectedSkills) == 0 &&
-		len(d.Mentions) == 0 &&
-		strings.TrimSpace(d.ReqActiveID) == "" &&
-		len(d.ReqDraftAnswers) == 0 &&
-		len(d.ReqOtherSelected) == 0 &&
-		len(d.ReqOtherText) == 0 &&
-		len(d.ReqMultiSelect) == 0
-}
-
-func cloneComposerDraft(in ComposerDraft) ComposerDraft {
+func cloneComposerDraft(in agentproto.ComposerDraft) agentproto.ComposerDraft {
 	out := in
 	if in.AlwaysThinkingOverride != nil {
 		v := *in.AlwaysThinkingOverride
@@ -104,7 +84,7 @@ func cloneComposerDraft(in ComposerDraft) ComposerDraft {
 	return out
 }
 
-func draftContentEqual(a, b ComposerDraft) bool {
+func draftContentEqual(a, b agentproto.ComposerDraft) bool {
 	a.UpdatedAtMs = 0
 	b.UpdatedAtMs = 0
 	return reflect.DeepEqual(a, b)
@@ -123,7 +103,7 @@ func (ds *draftStore) loadLocked() {
 		return
 	}
 	for _, r := range rows {
-		var v ComposerDraft
+		var v agentproto.ComposerDraft
 		if json.Unmarshal([]byte(r.DataJSON), &v) != nil {
 			continue
 		}
@@ -131,7 +111,7 @@ func (ds *draftStore) loadLocked() {
 		if ck == "" {
 			ck = strings.TrimSpace(v.Key)
 		}
-		if ck == "" || v.isEmpty() {
+		if ck == "" || v.IsEmpty() {
 			continue
 		}
 		v.Key = ck
@@ -163,7 +143,7 @@ func (ds *draftStore) trimLocked() {
 	}
 }
 
-func draftScopeIDs(key string, v ComposerDraft) (sessionID, projectID string) {
+func draftScopeIDs(key string, v agentproto.ComposerDraft) (sessionID, projectID string) {
 	sessionID = strings.TrimSpace(v.SessionID)
 	projectID = strings.TrimSpace(v.ProjectID)
 	if sessionID == "" {
@@ -185,7 +165,7 @@ func draftScopeIDs(key string, v ComposerDraft) (sessionID, projectID string) {
 	return sessionID, projectID
 }
 
-func (ds *draftStore) saveSingleLocked(k string, v ComposerDraft) error {
+func (ds *draftStore) saveSingleLocked(k string, v agentproto.ComposerDraft) error {
 	if ds.db == nil {
 		return nil
 	}
@@ -233,7 +213,7 @@ func (s *Service) ensureDraftStore() *draftStore {
 }
 
 // ListDrafts returns a copy of all persisted server-side composer drafts.
-func (s *Service) ListDrafts() map[string]ComposerDraft {
+func (s *Service) ListDrafts() map[string]agentproto.ComposerDraft {
 	ds := s.ensureDraftStore()
 	if ds == nil {
 		return nil
@@ -244,7 +224,7 @@ func (s *Service) ListDrafts() map[string]ComposerDraft {
 	if len(ds.entries) == 0 {
 		return nil
 	}
-	out := make(map[string]ComposerDraft, len(ds.entries))
+	out := make(map[string]agentproto.ComposerDraft, len(ds.entries))
 	for k, v := range ds.entries {
 		out[k] = cloneComposerDraft(v)
 	}
@@ -252,18 +232,18 @@ func (s *Service) ListDrafts() map[string]ComposerDraft {
 }
 
 // GetDraft retrieves a single composer draft by key.
-func (s *Service) GetDraft(key string) (ComposerDraft, bool) {
+func (s *Service) GetDraft(key string) (agentproto.ComposerDraft, bool) {
 	ds := s.ensureDraftStore()
 	ck := strings.TrimSpace(key)
 	if ds == nil || ck == "" {
-		return ComposerDraft{}, false
+		return agentproto.ComposerDraft{}, false
 	}
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	ds.loadLocked()
 	v, ok := ds.entries[ck]
 	if !ok {
-		return ComposerDraft{}, false
+		return agentproto.ComposerDraft{}, false
 	}
 	return cloneComposerDraft(v), true
 }
@@ -271,10 +251,10 @@ func (s *Service) GetDraft(key string) (ComposerDraft, bool) {
 // PutDraft saves or clears a composer draft atomically. When an empty draft is
 // supplied, any existing entry for that key is deleted. Returns changed=false
 // when the effective draft content is unchanged so callers avoid no-op broadcasts.
-func (s *Service) PutDraft(in ComposerDraft) (ComposerDraft, bool, error) {
+func (s *Service) PutDraft(in agentproto.ComposerDraft) (agentproto.ComposerDraft, bool, error) {
 	ds := s.ensureDraftStore()
 	if ds == nil {
-		return ComposerDraft{}, false, errors.New("draft store unavailable")
+		return agentproto.ComposerDraft{}, false, errors.New("draft store unavailable")
 	}
 	ck := strings.TrimSpace(in.Key)
 	if ck == "" {
@@ -285,12 +265,12 @@ func (s *Service) PutDraft(in ComposerDraft) (ComposerDraft, bool, error) {
 		}
 	}
 	if ck == "" {
-		return ComposerDraft{}, false, errors.New("draft key is required")
+		return agentproto.ComposerDraft{}, false, errors.New("draft key is required")
 	}
 	in.Key = ck
-	if in.isEmpty() {
+	if in.IsEmpty() {
 		deleted, err := s.DeleteDraft(ck)
-		return ComposerDraft{Key: ck}, deleted, err
+		return agentproto.ComposerDraft{Key: ck}, deleted, err
 	}
 
 	ds.mu.Lock()
@@ -322,11 +302,11 @@ func (s *Service) PutDraft(in ComposerDraft) (ComposerDraft, bool, error) {
 	}
 	ds.mu.Unlock()
 	if err != nil {
-		return ComposerDraft{}, false, err
+		return agentproto.ComposerDraft{}, false, err
 	}
 	if s.callbacks.onDraftChanged != nil {
 		cp := cloneComposerDraft(stored)
-		s.callbacks.onDraftChanged(DraftEvent{Action: "put", Key: ck, Draft: &cp})
+		s.callbacks.onDraftChanged(agentproto.DraftEvent{Action: "put", Key: ck, Draft: &cp})
 	}
 	return cloneComposerDraft(stored), true, nil
 }
@@ -354,7 +334,7 @@ func (s *Service) DeleteDraft(key string) (bool, error) {
 		return false, err
 	}
 	if s.callbacks.onDraftChanged != nil {
-		s.callbacks.onDraftChanged(DraftEvent{Action: "delete", Key: ck})
+		s.callbacks.onDraftChanged(agentproto.DraftEvent{Action: "delete", Key: ck})
 	}
 	return true, nil
 }

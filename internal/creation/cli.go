@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"kong/internal/workshopslot"
 	"os"
 )
 
@@ -173,16 +174,16 @@ func runStatusCLI(args []string) error {
 	if *stateDir == "" {
 		return errors.New("--state-dir is required")
 	}
-	active, _ := ReadActiveSlotState(*stateDir)
+	active, _ := workshopslot.ReadActiveSlotState(*stateDir)
 	tc := ResolveToolchain(*stateDir)
-	features, _ := ListFeatures(*stateDir)
-	base, _ := LoadActiveBaseline(*stateDir)
+	features, _ := workshopslot.ListFeatures(*stateDir)
+	base, _ := workshopslot.LoadActiveBaseline(*stateDir)
 	baseVer := ""
 	if base != nil {
 		baseVer = base.Version
 	}
 	return writeJSONStdout(map[string]any{
-		"root_dir":         RootDir(*stateDir),
+		"root_dir":         workshopslot.RootDir(*stateDir),
 		"active":           active,
 		"toolchain":        tc,
 		"baseline_version": baseVer,

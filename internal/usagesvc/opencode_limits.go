@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
 	"os"
@@ -190,7 +191,7 @@ func (s *Service) readOpenCodeGoAPIKeys() []string {
 	return keys
 }
 
-func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
+func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 	now := s.now().UTC()
 	checkedAt := now.Format(time.RFC3339)
 
@@ -198,7 +199,7 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	client := s.httpClient
 	if !refresh && !s.quotas.openCodeLimitsAt.IsZero() && now.Sub(s.quotas.openCodeLimitsAt) < 60*time.Second && s.quotas.openCodeLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.quotas.openCodeLastLimits...)
+		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.openCodeLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -249,8 +250,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 
 	acctKey := sha256HexString("opencode-go\x00" + usedKey)
 	if reqErr != nil {
-		out := []ProviderAccountLimits{{
-			Driver:            ProviderOpenCode,
+		out := []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderOpenCode,
 			AccountKey:        acctKey,
 			CheckedAt:         checkedAt,
 			UnavailableReason: "probeFailed",
@@ -266,8 +267,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 		return nil
 	}
 	if statusCode < 200 || statusCode >= 300 {
-		out := []ProviderAccountLimits{{
-			Driver:            ProviderOpenCode,
+		out := []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderOpenCode,
 			AccountKey:        acctKey,
 			CheckedAt:         checkedAt,
 			UnavailableReason: "probeFailed",
@@ -297,8 +298,8 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 		} `json:"usage"`
 	}
 	if json.Unmarshal(rawBody, &body) != nil || body.Usage == nil {
-		out := []ProviderAccountLimits{{
-			Driver:            ProviderOpenCode,
+		out := []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderOpenCode,
 			AccountKey:        acctKey,
 			CheckedAt:         checkedAt,
 			UnavailableReason: "probeFailed",
@@ -311,34 +312,34 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []Pro
 		return out
 	}
 
-	windows := []LimitWindow{
+	windows := []kongproto.LimitWindow{
 		{
 			ID:                 "go_rolling",
-			Kind:               LimitWindowSession,
+			Kind:               kongproto.LimitWindowSession,
 			Label:              "Go · Session",
 			WindowDurationMins: 5 * 60,
-			UsedPercent:        ClampPercent(body.Usage.Rolling.Percent),
+			UsedPercent:        kongproto.ClampPercent(body.Usage.Rolling.Percent),
 			ResetsAt:           normalizeISOUTC(body.Usage.Rolling.ResetsAt),
 		},
 		{
 			ID:                 "go_weekly",
-			Kind:               LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Go · Weekly",
 			WindowDurationMins: 7 * 24 * 60,
-			UsedPercent:        ClampPercent(body.Usage.Weekly.Percent),
+			UsedPercent:        kongproto.ClampPercent(body.Usage.Weekly.Percent),
 			ResetsAt:           normalizeISOUTC(body.Usage.Weekly.ResetsAt),
 		},
 		{
 			ID:          "go_monthly",
-			Kind:        LimitWindowMonthly,
+			Kind:        kongproto.LimitWindowMonthly,
 			Label:       "Go · Monthly",
-			UsedPercent: ClampPercent(body.Usage.Monthly.Percent),
+			UsedPercent: kongproto.ClampPercent(body.Usage.Monthly.Percent),
 			ResetsAt:    normalizeISOUTC(body.Usage.Monthly.ResetsAt),
 		},
 	}
 
-	out := []ProviderAccountLimits{{
-		Driver:     ProviderOpenCode,
+	out := []kongproto.ProviderAccountLimits{{
+		Driver:     kongproto.ProviderOpenCode,
 		AccountKey: acctKey,
 		CheckedAt:  checkedAt,
 		Windows:    windows,

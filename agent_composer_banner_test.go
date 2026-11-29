@@ -2,11 +2,10 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 // Setup banners block sending, so they belong next to the input rather than at
@@ -46,23 +45,23 @@ func TestAgentSessionSetupBannersSitAboveComposer(t *testing.T) {
 		}
 	}
 
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: ""}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
 	tt.Frame()
 	requireNearComposer(tx.CodexStatusMissingBinary())
 	savePNG("banner-01-missing-binary")
 
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false},
+		Account:   agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false},
 	}
 	tt.Frame()
 	requireNearComposer(tx.CodexStatusAuthRequired())
 
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
 	a.agent.providerStat.daemonErr = "IPC socket disconnected"
 	tt.Frame()

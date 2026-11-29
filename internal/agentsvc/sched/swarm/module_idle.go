@@ -5,6 +5,7 @@ package swarm
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"sort"
 	"strings"
@@ -13,7 +14,7 @@ import (
 // HasPendingWork implements agentsvc.SwarmPendingInspector.
 // It returns true while any non-killed, non-[done] worker is running, queued, or has unread work in flight,
 // enabling Goal Guard [32] to yield with DeferredToSwarmWake so the Coordinator sleeps at zero token cost.
-func (m *Module) HasPendingWork(s *agentsvc.Session) bool {
+func (m *Module) HasPendingWork(s *agentproto.Session) bool {
 	if s == nil || s.Schedulers.Swarm == nil || strings.TrimSpace(s.Schedulers.Swarm.SwarmID) == "" {
 		return false
 	}
@@ -32,7 +33,7 @@ func (m *Module) HasPendingWork(s *agentsvc.Session) bool {
 	}
 
 	for _, rec := range members {
-		if rec.Role == agentsvc.SessionRoleCoordinator || rec.Killed {
+		if rec.Role == agentproto.SessionRoleCoordinator || rec.Killed {
 			continue
 		}
 		derived := derivedByName[strings.ToLower(rec.Name)]
@@ -61,7 +62,7 @@ func (m *Module) HasPendingWork(s *agentsvc.Session) bool {
 // When all non-system, non-killed members are settled without [done], it scans the board tail for
 // missed mentions, unread backlog, or crashed siblings and either wakes the stalling member or
 // emits a Needs you alert card without consuming LLM tokens.
-func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome agentsvc.TurnOutcome) error {
+func (m *Module) OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) error {
 	if s == nil || s.Schedulers.Swarm == nil || strings.TrimSpace(s.Schedulers.Swarm.SwarmID) == "" {
 		return nil
 	}
@@ -78,7 +79,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 		return nil
 	}
 
-	derivedByName := make(map[string]agentsvc.SwarmMemberStatus, len(snap.Members))
+	derivedByName := make(map[string]agentproto.SwarmMemberStatus, len(snap.Members))
 	for _, ms := range snap.Members {
 		derivedByName[strings.ToLower(ms.Name)] = ms
 	}
@@ -106,7 +107,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 			// At least one member is still actively running or queued; no deadlock.
 			return nil
 		}
-		if rec.Role == agentsvc.SessionRoleCoordinator {
+		if rec.Role == agentproto.SessionRoleCoordinator {
 			cp := rec
 			coord = &cp
 		} else {
@@ -180,7 +181,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 	if coord != nil && coord.SessionID != "" {
 		targetSessID = coord.SessionID
 	}
-	m.host.EmitSchedulerEvent(targetSessID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(targetSessID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   "needs_you",
 		Title:       "Needs you: Swarm stalled",
@@ -195,14 +196,14 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 type swarmIdleRecoveryInput struct {
 	swarmID        string
 	members        []MemberRecord
-	derivedByName  map[string]agentsvc.SwarmMemberStatus
+	derivedByName  map[string]agentproto.SwarmMemberStatus
 	activeWorkers  []MemberRecord
 	coord          *MemberRecord
 	allWorkersDone bool
 	coordDone      bool
 }
 
-func (m *Module) tryWakeJustIdledMember(ctx context.Context, swarmID, sessionID string, outcome agentsvc.TurnOutcome, derivedByName map[string]agentsvc.SwarmMemberStatus) bool {
+func (m *Module) tryWakeJustIdledMember(ctx context.Context, swarmID, sessionID string, outcome agentsvc.TurnOutcome, derivedByName map[string]agentproto.SwarmMemberStatus) bool {
 	if outcome.Status == "interrupted" || outcome.Status == "failed" {
 		return false
 	}
@@ -227,7 +228,7 @@ func (m *Module) tryWakeJustIdledMember(ctx context.Context, swarmID, sessionID 
 	wakePrompt, _ := formatUnreadMentionWake(selfMember.Name, unread)
 	if err := m.host.WakeSession(ctx, selfMember.SessionID, wakePrompt, nil, nil); err == nil {
 		m.clearWaiter(swarmID, selfMember.Name)
-		m.host.EmitSchedulerEvent(selfMember.SessionID, agentsvc.SchedulerEventMeta{
+		m.host.EmitSchedulerEvent(selfMember.SessionID, agentproto.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   "deadlock_wake",
 			Title:       fmt.Sprintf("Sleep-boundary recovery woke @%s", selfMember.Name),
@@ -263,7 +264,7 @@ func (m *Module) tryRecoverStalledSwarmMembers(ctx context.Context, in swarmIdle
 		wakePrompt, _ := formatUnreadMentionWake(rec.Name, unread)
 		if err := m.host.WakeSession(ctx, rec.SessionID, wakePrompt, nil, nil); err == nil {
 			m.clearWaiter(in.swarmID, rec.Name)
-			m.host.EmitSchedulerEvent(rec.SessionID, agentsvc.SchedulerEventMeta{
+			m.host.EmitSchedulerEvent(rec.SessionID, agentproto.SchedulerEventMeta{
 				Module:      ModuleID,
 				EventKind:   "deadlock_wake",
 				Title:       fmt.Sprintf("Deadlock recovery woke @%s", rec.Name),
@@ -291,7 +292,7 @@ func (m *Module) tryRecoverStalledSwarmMembers(ctx context.Context, in swarmIdle
 					wakePrompt := fmt.Sprintf("All Swarm workers have posted [done] (latest #%d). Review the board results and complete or conclude the Swarm.", maxDoneSeq)
 					if err := m.host.WakeSession(ctx, in.coord.SessionID, wakePrompt, nil, nil); err == nil {
 						m.clearWaiter(in.swarmID, in.coord.Name)
-						m.host.EmitSchedulerEvent(in.coord.SessionID, agentsvc.SchedulerEventMeta{
+						m.host.EmitSchedulerEvent(in.coord.SessionID, agentproto.SchedulerEventMeta{
 							Module:      ModuleID,
 							EventKind:   "deadlock_wake",
 							Title:       "Deadlock recovery woke @coordinator",
@@ -338,12 +339,12 @@ func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {
 	}
 }
 
-func (m *Module) persistSwarmBinding(sessionID string, binding *agentsvc.SwarmBinding) {
+func (m *Module) persistSwarmBinding(sessionID string, binding *agentproto.SwarmBinding) {
 	if m.host == nil || binding == nil {
 		return
 	}
 	cp := binding.Clone()
-	_, _ = m.host.UpdateSession(sessionID, func(s *agentsvc.Session) {
+	_, _ = m.host.UpdateSession(sessionID, func(s *agentproto.Session) {
 		if s.Schedulers.Swarm == nil {
 			s.Schedulers.Swarm = cp.Clone()
 			return
@@ -365,7 +366,7 @@ func (m *Module) coordinatorSessionID(swarmID string) string {
 		return ""
 	}
 	for _, rec := range members {
-		if rec.Role == agentsvc.SessionRoleCoordinator {
+		if rec.Role == agentproto.SessionRoleCoordinator {
 			return rec.SessionID
 		}
 	}
@@ -413,7 +414,7 @@ func (m *Module) clearWaiter(swarmID, memberName string) {
 	}
 }
 
-func (m *Module) unreadWakeMessagesFor(swarmID string, member MemberRecord, lastReadSeq int64) ([]agentsvc.SwarmBoardMessage, error) {
+func (m *Module) unreadWakeMessagesFor(swarmID string, member MemberRecord, lastReadSeq int64) ([]agentproto.SwarmBoardMessage, error) {
 	unread, _, err := m.board.UnreadMentionsFor(swarmID, member, lastReadSeq)
 	if err != nil {
 		return nil, err
@@ -426,7 +427,7 @@ func (m *Module) unreadWakeMessagesFor(swarmID string, member MemberRecord, last
 	if err != nil || len(allNew) == 0 {
 		return unread, nil
 	}
-	bySeq := make(map[int64]agentsvc.SwarmBoardMessage, len(unread)+len(allNew))
+	bySeq := make(map[int64]agentproto.SwarmBoardMessage, len(unread)+len(allNew))
 	for _, msg := range unread {
 		bySeq[msg.Seq] = msg
 	}
@@ -438,7 +439,7 @@ func (m *Module) unreadWakeMessagesFor(swarmID string, member MemberRecord, last
 	if len(bySeq) == len(unread) {
 		return unread, nil
 	}
-	merged := make([]agentsvc.SwarmBoardMessage, 0, len(bySeq))
+	merged := make([]agentproto.SwarmBoardMessage, 0, len(bySeq))
 	for _, msg := range bySeq {
 		merged = append(merged, msg)
 	}
@@ -482,20 +483,20 @@ func (m *Module) tryClaimP4Alert(swarmID string, headSeq int64, reason string) b
 	return true
 }
 
-func isCoordinatorSession(s *agentsvc.Session) bool {
+func isCoordinatorSession(s *agentproto.Session) bool {
 	if s == nil {
 		return false
 	}
-	if strings.EqualFold(s.Lineage.Role, agentsvc.SessionRoleCoordinator) {
+	if strings.EqualFold(s.Lineage.Role, agentproto.SessionRoleCoordinator) {
 		return true
 	}
-	if s.Schedulers.Swarm != nil && strings.EqualFold(s.Schedulers.Swarm.MemberName, agentsvc.SessionRoleCoordinator) {
+	if s.Schedulers.Swarm != nil && strings.EqualFold(s.Schedulers.Swarm.MemberName, agentproto.SessionRoleCoordinator) {
 		return true
 	}
 	return false
 }
 
-func formatSwarmTurnContext(s *agentsvc.Session, snap BoardSnapshot, unread []agentsvc.SwarmBoardMessage, headSeq int64, maxBytes int) (string, int64) {
+func formatSwarmTurnContext(s *agentproto.Session, snap BoardSnapshot, unread []agentproto.SwarmBoardMessage, headSeq int64, maxBytes int) (string, int64) {
 	binding := s.Schedulers.Swarm
 	var b strings.Builder
 	b.WriteString("<swarm_context>\n")
@@ -503,7 +504,7 @@ func formatSwarmTurnContext(s *agentsvc.Session, snap BoardSnapshot, unread []ag
 	fmt.Fprintf(&b, "member: %s\n", binding.MemberName)
 	role := s.Lineage.Role
 	if role == "" {
-		role = agentsvc.SessionRoleWorker
+		role = agentproto.SessionRoleWorker
 	}
 	fmt.Fprintf(&b, "role: %s\n", role)
 	if binding.Archetype != "" {
@@ -545,7 +546,7 @@ func formatSwarmTurnContext(s *agentsvc.Session, snap BoardSnapshot, unread []ag
 	return b.String(), lastSeq
 }
 
-func formatUnreadMentionWake(memberName string, unread []agentsvc.SwarmBoardMessage) (string, string) {
+func formatUnreadMentionWake(memberName string, unread []agentproto.SwarmBoardMessage) (string, string) {
 	var prompt strings.Builder
 	fmt.Fprintf(&prompt, "Unread Swarm board messages addressing @%s arrived before parking:", memberName)
 	var ctx strings.Builder

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/workshopslot"
 )
 
 func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText string) {
@@ -29,14 +31,14 @@ func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText stri
 	sv.hydration.hydrated = true
 	uID := turnID + "-u"
 	aID := turnID + "-a"
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: uID, Status: "user", Text: userText})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant", DurationMs: 900, Text: assistantText})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: uID, Status: "user", Text: userText})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant", DurationMs: 900, Text: assistantText})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
 }
 
-func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agentsvc.Project, agentsvc.Session, agentsvc.Project, agentsvc.Session) {
+func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agentproto.Project, agentproto.Session, agentproto.Project, agentproto.Session) {
 	t.Helper()
 	stateDir := filepath.Join(t.TempDir(), "state")
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
@@ -48,7 +50,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 	t.Cleanup(func() { _ = svc.Close() })
 
 	userProjDir := t.TempDir()
-	selfRepoDir := creation.RepoDir(stateDir)
+	selfRepoDir := workshopslot.RepoDir(stateDir)
 	if err := os.MkdirAll(selfRepoDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 		t.Fatal(err)
 	}
 
-	sysProj, sysSess, idx, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, selfRepoDir, "Creation Mode", false)
+	sysProj, sysSess, idx, err := svc.EnsureCreationSession(agentproto.CreationProjectName, selfRepoDir, "Creation Mode", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		filtered := a.agentFilteredProjects("")
 		foundVirtual := false
 		for _, p := range filtered {
-			if p.ID == virtualCreationProjectID && p.Name == agentsvc.CreationProjectName && p.IsCreation() {
+			if p.ID == virtualCreationProjectID && p.Name == agentproto.CreationProjectName && p.IsCreation() {
 				foundVirtual = true
 			}
 		}
@@ -143,8 +145,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	})
 
 	a, svc, regProj, regSess, sysProj, sysSess := seedCreationIsolationFixtures(t)
-	if !sysProj.IsCreation() || !sysSess.IsCreation() || sysProj.Name != agentsvc.CreationProjectName {
-		t.Fatalf("expected system project (%q) & session to be flagged IsCreation: proj=%+v sess=%+v", agentsvc.CreationProjectName, sysProj, sysSess)
+	if !sysProj.IsCreation() || !sysSess.IsCreation() || sysProj.Name != agentproto.CreationProjectName {
+		t.Fatalf("expected system project (%q) & session to be flagged IsCreation: proj=%+v sess=%+v", agentproto.CreationProjectName, sysProj, sysSess)
 	}
 	if projectMonogram(sysProj.Name) != "KO" {
 		t.Fatalf("expected KO monogram for %q, got %q", sysProj.Name, projectMonogram(sysProj.Name))
@@ -253,13 +255,13 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
-	selfRepoDir := creation.RepoDir(stateDir)
+	selfRepoDir := workshopslot.RepoDir(stateDir)
 	if err := os.MkdirAll(selfRepoDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// The session title is unique so "Creation Mode" can only come from the
 	// header's leading crumb, never from the sidebar row.
-	sysProj, sysSess, idx, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, selfRepoDir, "Breadcrumb Session Name", false)
+	sysProj, sysSess, idx, err := svc.EnsureCreationSession(agentproto.CreationProjectName, selfRepoDir, "Breadcrumb Session Name", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,8 +371,8 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// State 1: Toolchain missing -> controls live cleanly in the 36pt top pane header, leaving canvas clean.
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:     creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.1.0",
 		RepoReady:      true,
@@ -421,8 +423,8 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// State 3: Build running + collapsible build log + fallback + upgrade migration banner + pending hot-swap CTA.
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:            creation.SlotA,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:            kongproto.SlotA,
 		CoreBuildID:           "b-custom42",
 		BundleVersion:         "0.2.0",
 		RepoReady:             true,
@@ -434,14 +436,14 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 		BuildLog:              "[gate1] running go test ./...\nok kong 0.25s",
 		PendingReady:          true,
 		PendingServerChanged:  false,
-		LastReceipt:           &creation.GateReceipt{BuildID: "b-next99"},
+		LastReceipt:           &kongproto.GateReceipt{BuildID: "b-next99"},
 		UpgradeFallbackReason: "app_upgraded",
-		UpgradedFromSlot:      creation.SlotA,
+		UpgradedFromSlot:      kongproto.SlotA,
 		NeedsAdaptationCount:  1,
-		Features: []creation.FeaturePatch{{
+		Features: []kongproto.FeaturePatch{{
 			ID:     "fp-1",
 			Title:  "Custom Status Pill",
-			Status: creation.FeatureStatusNeedsAdaptation,
+			Status: kongproto.FeatureStatusNeedsAdaptation,
 		}},
 	}
 	tt.Frame()
@@ -620,13 +622,13 @@ func seedTestFeaturePatch(t *testing.T, stateDir, id, title, status string, enab
 	if _, _, err := creation.BootstrapBaselineFromArchive(stateDir, "0.1.0", shaV1, archiveV1); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(creation.RepoDir(stateDir), "main.go"), []byte("package main\nfunc marker() {}\n// "+id+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "main.go"), []byte("package main\nfunc marker() {}\n// "+id+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fp, err := creation.RecordFeatureFromWorktree(stateDir, creation.RecordFeatureRequest{
 		Title:         title,
 		PromptSummary: "Custom UI polish",
-		Receipt:       &creation.GateReceipt{V: 1, BuildID: "b-" + id, BaseVersion: "0.1.0"},
+		Receipt:       &kongproto.GateReceipt{V: 1, BuildID: "b-" + id, BaseVersion: "0.1.0"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -641,7 +643,7 @@ func seedTestFeaturePatch(t *testing.T, stateDir, id, title, status string, enab
 
 func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	seedTestFeaturePatch(t, stateDir, "fp-badge", "Custom Footer Pill", creation.FeatureStatusActive, true)
+	seedTestFeaturePatch(t, stateDir, "fp-badge", "Custom Footer Pill", kongproto.FeatureStatusActive, true)
 	cfg, client, _ := startCreationTestDaemon(t, stateDir)
 
 	a := newApp()
@@ -770,7 +772,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	defer func() { creationSlotSwitchHook = prevHook }()
 
 	// Case A: UI-only edit keeps kongd running (ServerStopped == false).
-	if err := a.switchCreationSlot(creation.SlotA, "b-ui1", "creation", false); err != nil {
+	if err := a.switchCreationSlot(kongproto.SlotA, "b-ui1", "creation", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(plans) != 1 {
@@ -783,8 +785,8 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if !strings.Contains(strings.Join(pA.Args, " "), "--slot=slot-a") || !strings.Contains(strings.Join(pA.Args, " "), "--restore-snapshot="+pA.SnapshotPath) {
 		t.Fatalf("unexpected respawn args: %v", pA.Args)
 	}
-	st, err := creation.ReadActiveSlotState(stateDir)
-	if err != nil || st.ActiveSlot != creation.SlotA || st.BuildID != "b-ui1" {
+	st, err := workshopslot.ReadActiveSlotState(stateDir)
+	if err != nil || st.ActiveSlot != kongproto.SlotA || st.BuildID != "b-ui1" {
 		t.Fatalf("unexpected active.json after switch: st=%+v err=%v", st, err)
 	}
 
@@ -810,7 +812,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	}
 
 	// Case B: Server-domain edit stops kongd so host boots new kong binary.
-	if err := a.switchCreationSlot(creation.SlotB, "b-srv2", "creation", true); err != nil {
+	if err := a.switchCreationSlot(kongproto.SlotB, "b-srv2", "creation", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(plans) != 2 || !plans[1].ServerStopped {
@@ -833,8 +835,8 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:     creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:     kongproto.SlotFactory,
 		ToolchainReady: true,
 		RepoReady:      true,
 	}
@@ -941,25 +943,25 @@ func TestCreationRenderArtifacts(t *testing.T) {
 		"Updated `codex_ui.go` and regenerated locales. Verification Gates 0–2 passed cleanly into `builds/pending/`.",
 	)
 
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:           creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:           kongproto.SlotFactory,
 		CoreBuildID:          "factory",
 		BundleVersion:        "0.1.0",
 		RepoReady:            true,
 		ToolchainReady:       true,
 		PendingReady:         true,
 		PendingServerChanged: false,
-		LastReceipt:          &creation.GateReceipt{BuildID: "b-8f2a10"},
+		LastReceipt:          &kongproto.GateReceipt{BuildID: "b-8f2a10"},
 		BuildLog:             "gate0: policy passed\ngate1: go test ./...\ngate2: libKongCore.dylib built",
-		Features: []creation.FeaturePatch{
+		Features: []kongproto.FeaturePatch{
 			{
 				ID:            "fp-pill",
 				Title:         "Sidebar Footer Slot Badge",
 				PromptSummary: "Shows active slot in sidebar",
 				BaseVersion:   "0.1.0",
 				Enabled:       true,
-				Status:        creation.FeatureStatusActive,
-				Files: []creation.FileDelta{{
+				Status:        kongproto.FeatureStatusActive,
+				Files: []kongproto.FileDelta{{
 					Path: "codex_ui.go",
 					Diff: "--- a/codex_ui.go\n+++ b/codex_ui.go\n@@ -680,3 +680,4 @@\n+// creation pill\n",
 				}},
@@ -969,7 +971,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 				Title:               "Compact Search Hint",
 				BaseVersion:         "0.0.9",
 				Enabled:             false,
-				Status:              creation.FeatureStatusUpstreamed,
+				Status:              kongproto.FeatureStatusUpstreamed,
 				UpstreamedInVersion: "0.1.0",
 			},
 		},
@@ -987,11 +989,11 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	ttMain.SetDark(true)
-	a.creation.status.ActiveSlot = creation.SlotA
+	a.creation.status.ActiveSlot = kongproto.SlotA
 	a.creation.status.CoreBuildID = "b-8f2a10"
-	a.creation.status.UpgradedFromSlot = creation.SlotA
+	a.creation.status.UpgradedFromSlot = kongproto.SlotA
 	a.creation.status.NeedsAdaptationCount = 1
-	a.creation.status.Features[0].Status = creation.FeatureStatusNeedsAdaptation
+	a.creation.status.Features[0].Status = kongproto.FeatureStatusNeedsAdaptation
 	a.creation.bannerLogExpanded = true
 	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 	ttMain.Frame()
@@ -1222,8 +1224,8 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 	a.creation.loaded = true
 
 	// 1. Neither source nor toolchain installed -> unified on-demand CTA in header + detail in popover.
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:     creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.2.2",
 		RepoReady:      false,
@@ -1293,8 +1295,8 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		}
 		a.setLanguage("en")
 		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
-		a.creation.status = creation.StatusSnapshot{
-			ActiveSlot:     creation.SlotFactory,
+		a.creation.status = kongproto.StatusSnapshot{
+			ActiveSlot:     kongproto.SlotFactory,
 			CoreBuildID:    "factory",
 			BundleVersion:  "0.2.2",
 			RepoReady:      false,
@@ -1303,8 +1305,8 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		writePNG("creation-05-ondemand-all-en-light")
 
 		a.setLanguage("zh-Hans")
-		a.creation.status = creation.StatusSnapshot{
-			ActiveSlot:       creation.SlotFactory,
+		a.creation.status = kongproto.StatusSnapshot{
+			ActiveSlot:       kongproto.SlotFactory,
 			CoreBuildID:      "factory",
 			BundleVersion:    "0.2.2",
 			RepoReady:        false,
@@ -1326,8 +1328,8 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	a.bindActivePaneToSession(sysSess.ID)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	a.creation.loaded = true
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:     creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.2.2",
 		RepoReady:      true,
@@ -1454,12 +1456,12 @@ func TestCreationApplyFailedPillShortIDAndHostSlotResolution(t *testing.T) {
 	a.bindActivePaneToSession(sysSess.ID)
 	a.creation.loaded = true
 	a.creation.applyErr = `canary fell back to "factory" (reason: verify_failed_host_key)`
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:     creation.SlotFactory,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:     kongproto.SlotFactory,
 		RepoReady:      true,
 		ToolchainReady: true,
 		PendingReady:   true,
-		LastReceipt:    &creation.GateReceipt{BuildID: "sd-20261116-061415-146f5f30"},
+		LastReceipt:    &kongproto.GateReceipt{BuildID: "sd-20261116-061415-146f5f30"},
 	}
 
 	tt.Frame()
@@ -1486,8 +1488,8 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 	a.bindActivePaneToSession(sysSess.ID)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	a.creation.loaded = true
-	a.creation.status = creation.StatusSnapshot{
-		ActiveSlot:         creation.SlotA,
+	a.creation.status = kongproto.StatusSnapshot{
+		ActiveSlot:         kongproto.SlotA,
 		CoreBuildID:        "sd-20261116-150400-a1b2c3d4",
 		ActiveVersionID:    "ver-1",
 		ActiveVersionName:  "极简侧边栏",
@@ -1498,16 +1500,16 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 		RepoReady:          true,
 		ToolchainReady:     true,
 		PendingReady:       true,
-		LastReceipt:        &creation.GateReceipt{BuildID: "sd-20261116-152200-deadbeef"},
-		Versions: []creation.SavedVersion{
+		LastReceipt:        &kongproto.GateReceipt{BuildID: "sd-20261116-152200-deadbeef"},
+		Versions: []kongproto.SavedVersion{
 			{
 				ID:             "ver-1",
 				Name:           "极简侧边栏",
 				BuildID:        "sd-20261116-150400-a1b2c3d4",
 				BaseVersion:    "0.2.2",
 				ArtifactCached: true,
-				Items:          []creation.CollectionItem{{ID: "fp-compact", Title: "极简侧边栏条目"}},
-				Files: []creation.FileDelta{
+				Items:          []kongproto.CollectionItem{{ID: "fp-compact", Title: "极简侧边栏条目"}},
+				Files: []kongproto.FileDelta{
 					{
 						Path: "codex_ui.go",
 						Diff: "--- a/codex_ui.go\n+++ b/codex_ui.go\n@@ -10,2 +10,3 @@\n+const sidebarCompact = true\n",
@@ -1520,7 +1522,7 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 				BuildID:        "sd-20261116-143000-cafe1234",
 				BaseVersion:    "0.2.2",
 				ArtifactCached: true,
-				Files: []creation.FileDelta{
+				Files: []kongproto.FileDelta{
 					{
 						Path: "themes.go",
 						Diff: "--- a/themes.go\n+++ b/themes.go\n@@ -4,1 +4,2 @@\n+const warmTint = true\n",

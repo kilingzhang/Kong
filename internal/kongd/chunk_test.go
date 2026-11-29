@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -194,14 +194,14 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 
 	var (
 		mu              sync.Mutex
-		deltaEvents     []agentsvc.IndexDelta
-		slimDeltaEvents []agentsvc.IndexDelta
+		deltaEvents     []agentproto.IndexDelta
+		slimDeltaEvents []agentproto.IndexDelta
 		deltaFulls      int
 		slimFulls       int
 		legacyFulls     int
 	)
 
-	connectDelta := func(omitMutation bool, onDelta func(agentsvc.IndexDelta), onFull func()) (*kongrpc.Client, kongrpc.BootstrapOutput) {
+	connectDelta := func(omitMutation bool, onDelta func(agentproto.IndexDelta), onFull func()) (*kongrpc.Client, kongrpc.BootstrapOutput) {
 		var cli *kongrpc.Client
 		var boot kongrpc.BootstrapOutput
 		var lastErr error
@@ -217,7 +217,7 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 					defer mu.Unlock()
 					switch ev.Type {
 					case "agent_index_delta":
-						var d agentsvc.IndexDelta
+						var d agentproto.IndexDelta
 						if json.Unmarshal(ev.Data, &d) == nil {
 							onDelta(d)
 						}
@@ -241,12 +241,12 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 		return cli, boot
 	}
 
-	cLegacyDelta, bootDelta := connectDelta(false, func(d agentsvc.IndexDelta) {
+	cLegacyDelta, bootDelta := connectDelta(false, func(d agentproto.IndexDelta) {
 		deltaEvents = append(deltaEvents, d)
 	}, func() {
 		deltaFulls++
 	})
-	cSlimDelta, bootSlim := connectDelta(true, func(d agentsvc.IndexDelta) {
+	cSlimDelta, bootSlim := connectDelta(true, func(d agentproto.IndexDelta) {
 		slimDeltaEvents = append(slimDeltaEvents, d)
 	}, func() {
 		slimFulls++
@@ -270,8 +270,8 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 
 	// Legacy delta client (AgentIndexDelta without FeatureOmitMutationIndex) must still receive full "index" in mutation replies.
 	var addLegacyOut struct {
-		Project agentsvc.Project        `json:"project"`
-		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+		Project agentproto.Project        `json:"project"`
+		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
 	if _, err := cLegacyDelta.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "DeltaProj",
@@ -285,8 +285,8 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 
 	// Opt-in client (FeatureAgentIndexDelta + FeatureOmitMutationIndex) has "index" stripped from mutation replies.
 	var addSlimOut struct {
-		Project agentsvc.Project        `json:"project"`
-		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+		Project agentproto.Project        `json:"project"`
+		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
 	if _, err := cSlimDelta.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "SlimDeltaProj",
@@ -311,8 +311,8 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 	}
 
 	mu.Lock()
-	gotDeltas := append([]agentsvc.IndexDelta(nil), deltaEvents...)
-	gotSlimDeltas := append([]agentsvc.IndexDelta(nil), slimDeltaEvents...)
+	gotDeltas := append([]agentproto.IndexDelta(nil), deltaEvents...)
+	gotSlimDeltas := append([]agentproto.IndexDelta(nil), slimDeltaEvents...)
 	gotDeltaFulls := deltaFulls
 	gotSlimFulls := slimFulls
 	gotLegacyFulls := legacyFulls
@@ -328,10 +328,10 @@ func TestAgentIndexDeltaBroadcastAndWireProjection(t *testing.T) {
 		t.Fatalf("expected legacy client to receive >= 2 agent_index_changed events, got %d", gotLegacyFulls)
 	}
 
-	applyAll := func(base agentsvc.IndexSnapshot, ds []agentsvc.IndexDelta) agentsvc.IndexSnapshot {
+	applyAll := func(base agentproto.IndexSnapshot, ds []agentproto.IndexDelta) agentproto.IndexSnapshot {
 		cur := base
 		for _, d := range ds {
-			next, ok := agentsvc.ApplyIndexDelta(cur, d)
+			next, ok := agentproto.ApplyIndexDelta(cur, d)
 			if !ok {
 				t.Fatalf("ApplyIndexDelta failed: cur.Rev=%d delta=%+v", cur.Revision, d)
 			}

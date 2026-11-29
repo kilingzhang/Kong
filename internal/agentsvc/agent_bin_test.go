@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,7 +109,7 @@ func buildMockCodexPackageArchive(t *testing.T, version, target, badEntryName st
 	}
 }
 
-func waitBinaryState(t *testing.T, svc *Service, timeout time.Duration, pred func(ProviderBinaryState) bool) ProviderBinaryState {
+func waitBinaryState(t *testing.T, svc *Service, timeout time.Duration, pred func(agentproto.ProviderBinaryState) bool) agentproto.ProviderBinaryState {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -200,13 +201,13 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []ProviderBinaryState
+		events []agentproto.ProviderBinaryState
 	)
 	svc, err := New(Options{
 		StateDir:       stateDir,
 		ReleaseFeedURL: srv.URL + "/feed",
 		PurePATHOnly:   true,
-		OnBinaryStateChanged: func(st ProviderBinaryState) {
+		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			evMu.Lock()
 			events = append(events, st)
 			evMu.Unlock()
@@ -219,18 +220,18 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 
 	// 1. Initial uninstalled state.
 	initSt := svc.ManagedProviderBinaryStatus(context.Background())
-	if initSt.Installed || !initSt.CanInstallManaged || initSt.Phase != BinaryPhaseIdle {
+	if initSt.Installed || !initSt.CanInstallManaged || initSt.Phase != agentproto.BinaryPhaseIdle {
 		t.Fatalf("unexpected initial state: %+v", initSt)
 	}
 
 	// 2. Install 0.169.0 -> succeeds + sets active.json + prepends codex-path on resolveRuntimeEnvironment.
-	if _, err := svc.StartManagedProviderBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
+	if _, err := svc.StartManagedProviderBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{}); err != nil {
 		t.Fatalf("StartManagedProviderBinaryInstall: %v", err)
 	}
-	installedSt := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0"
+	installedSt := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0"
 	})
-	if installedSt.Source != BinarySourceManaged || installedSt.ProtocolMode != ProtocolModeV2 || !installedSt.CanRemoveManaged {
+	if installedSt.Source != agentproto.BinarySourceManaged || installedSt.ProtocolMode != ProtocolModeV2 || !installedSt.CanRemoveManaged {
 		t.Fatalf("unexpected installed state: %+v", installedSt)
 	}
 	binPath, env, err := svc.resolveRuntimeEnvironment(context.Background())
@@ -276,8 +277,8 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 	if _, err := svc.CancelManagedProviderBinaryInstall(context.Background(), updSt.OperationID); err != nil {
 		t.Fatalf("CancelManagedProviderBinaryInstall: %v", err)
 	}
-	cancelSt := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseCancelled
+	cancelSt := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseCancelled
 	})
 	if cancelSt.InstalledVersion != "0.169.0" {
 		t.Fatalf("cancel modified previous active version: %+v", cancelSt)
@@ -292,8 +293,8 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 	if _, err := svc.StartManagedProviderBinaryUpdate(context.Background()); err != nil {
 		t.Fatalf("StartManagedProviderBinaryUpdate retry: %v", err)
 	}
-	upgradedSt := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.170.0"
+	upgradedSt := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.170.0"
 	})
 	if upgradedSt.UpdateAvailable || !upgradedSt.CanRemoveManaged {
 		t.Fatalf("unexpected upgraded state: %+v", upgradedSt)
@@ -313,8 +314,8 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 
 	// 7. Custom path inside managed dir blocks uninstall.
 	insidePath := filepath.Join(stateDir, "tools", "codex", "0.170.0", "bin", "codex")
-	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), ProviderBinaryConfig{
-		Mode:             BinaryModeCustom,
+	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: insidePath,
 	}); err != nil {
 		t.Fatalf("ConfigureManagedProviderBinary inside managed: %v", err)
@@ -329,8 +330,8 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 	}
 
 	// Switch back to Managed mode and uninstall cleanly.
-	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), ProviderBinaryConfig{
-		Mode:             BinaryModeManaged,
+	if _, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeManaged,
 		CustomBinaryPath: "",
 	}); err != nil {
 		t.Fatalf("ConfigureManagedProviderBinary managed: %v", err)
@@ -339,7 +340,7 @@ func TestAgentBinManagedInstallCancelUpdateAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UninstallManagedProviderBinary: %v", err)
 	}
-	if removedSt.Installed || removedSt.ManagedInstalled || removedSt.CanRemoveManaged || removedSt.Config.Mode != BinaryModeAuto {
+	if removedSt.Installed || removedSt.ManagedInstalled || removedSt.CanRemoveManaged || removedSt.Config.Mode != agentproto.BinaryModeAuto {
 		t.Fatalf("unexpected state after uninstall: %+v", removedSt)
 	}
 
@@ -413,11 +414,11 @@ func TestAgentBinRejectsBadChecksumAndUnsafeTar(t *testing.T) {
 			}
 			defer svc.Close()
 
-			if _, err := svc.StartManagedProviderBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
+			if _, err := svc.StartManagedProviderBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			st := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-				return st.Phase == BinaryPhaseFailed
+			st := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+				return st.Phase == agentproto.BinaryPhaseFailed
 			})
 			if st.ErrorKind != tc.wantKind {
 				t.Fatalf("expected error kind %q, got %+v", tc.wantKind, st)
@@ -441,13 +442,13 @@ func TestAgentBinOwnershipDetectionAndHomebrewUpgrade(t *testing.T) {
 		wantSrc  string
 		wantCmd  string
 	}{
-		{"/opt/homebrew/bin/codex", "/opt/homebrew/Caskroom/codex/0.168.0/bin/codex", BinarySourceHomebrew, "brew upgrade --cask codex"},
-		{"/opt/homebrew/bin/codex", "/opt/homebrew/Cellar/codex/0.168.0/bin/codex", BinarySourceHomebrew, "brew upgrade codex"},
-		{"/usr/local/bin/codex", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js", BinarySourceNpm, "npm install -g @openai/codex@latest"},
-		{"/Users/example/Library/pnpm/codex", "/Users/example/Library/pnpm/codex", BinarySourcePnpm, "pnpm add -g @openai/codex@latest"},
-		{"/Users/example/.bun/bin/codex", "/Users/example/.bun/bin/codex", BinarySourceBun, "bun i -g @openai/codex@latest"},
-		{"/Users/example/.volta/bin/codex", "/Users/example/.volta/tools/shared/volta-shim", BinarySourceVolta, "volta install @openai/codex@latest"},
-		{"/Users/example/.local/share/mise/shims/codex", "/Users/example/.local/share/mise/installs/codex/0.168.0/codex", BinarySourceMise, "mise upgrade codex"},
+		{"/opt/homebrew/bin/codex", "/opt/homebrew/Caskroom/codex/0.168.0/bin/codex", agentproto.BinarySourceHomebrew, "brew upgrade --cask codex"},
+		{"/opt/homebrew/bin/codex", "/opt/homebrew/Cellar/codex/0.168.0/bin/codex", agentproto.BinarySourceHomebrew, "brew upgrade codex"},
+		{"/usr/local/bin/codex", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js", agentproto.BinarySourceNpm, "npm install -g @openai/codex@latest"},
+		{"/Users/example/Library/pnpm/codex", "/Users/example/Library/pnpm/codex", agentproto.BinarySourcePnpm, "pnpm add -g @openai/codex@latest"},
+		{"/Users/example/.bun/bin/codex", "/Users/example/.bun/bin/codex", agentproto.BinarySourceBun, "bun i -g @openai/codex@latest"},
+		{"/Users/example/.volta/bin/codex", "/Users/example/.volta/tools/shared/volta-shim", agentproto.BinarySourceVolta, "volta install @openai/codex@latest"},
+		{"/Users/example/.local/share/mise/shims/codex", "/Users/example/.local/share/mise/installs/codex/0.168.0/codex", agentproto.BinarySourceMise, "mise upgrade codex"},
 	} {
 		src, cmd, _, _ := detectBinaryOwnership(tc.resolved, tc.real, nil, "")
 		if src != tc.wantSrc || cmd != tc.wantCmd {
@@ -506,15 +507,15 @@ exit 1
 	defer svc.Close()
 
 	st := svc.ManagedProviderBinaryStatus(context.Background())
-	if !st.Installed || st.Source != BinarySourceHomebrew || st.InstalledVersion != "0.168.0" {
+	if !st.Installed || st.Source != agentproto.BinarySourceHomebrew || st.InstalledVersion != "0.168.0" {
 		t.Fatalf("expected detected homebrew 0.168.0 install, got %+v", st)
 	}
 
-	reuseSt, err := svc.StartManagedProviderBinaryInstall(context.Background(), ProviderInstallOptions{})
+	reuseSt, err := svc.StartManagedProviderBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{})
 	if err != nil {
 		t.Fatalf("StartManagedProviderBinaryInstall reuse local: %v", err)
 	}
-	if reuseSt.Phase != BinaryPhaseSucceeded || reuseSt.Source != BinarySourceHomebrew || reuseSt.ManagedInstalled {
+	if reuseSt.Phase != agentproto.BinaryPhaseSucceeded || reuseSt.Source != agentproto.BinarySourceHomebrew || reuseSt.ManagedInstalled {
 		t.Fatalf("expected StartManagedProviderBinaryInstall to reuse local homebrew runtime without managed download, got %+v", reuseSt)
 	}
 
@@ -529,8 +530,8 @@ exit 1
 	if _, err := svc.StartManagedProviderBinaryUpdate(context.Background()); err != nil {
 		t.Fatalf("StartManagedProviderBinaryUpdate homebrew: %v", err)
 	}
-	doneSt := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0"
+	doneSt := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0"
 	})
 	if doneSt.UpdateAvailable {
 		t.Fatalf("expected UpdateAvailable=false after upgrade: %+v", doneSt)
@@ -559,8 +560,8 @@ func TestAgentBinFingerprintCacheZeroDuplicateProbesAndCustomMode(t *testing.T) 
 	defer svc.Close()
 
 	// Invalid custom path fails without falling back.
-	_, err = svc.ConfigureManagedProviderBinary(context.Background(), ProviderBinaryConfig{
-		Mode:             BinaryModeCustom,
+	_, err = svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: filepath.Join(t.TempDir(), "missing-codex"),
 	})
 	if err != nil {
@@ -572,14 +573,14 @@ func TestAgentBinFingerprintCacheZeroDuplicateProbesAndCustomMode(t *testing.T) 
 	}
 
 	// Valid custom path running legacy version 0.110.0.
-	legacySt, err := svc.ConfigureManagedProviderBinary(context.Background(), ProviderBinaryConfig{
-		Mode:             BinaryModeCustom,
+	legacySt, err := svc.ConfigureManagedProviderBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: codexBin,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !legacySt.Installed || legacySt.Compatibility != "legacy" || legacySt.ProtocolMode != ProtocolModeLegacy || legacySt.Source != BinarySourceCustom {
+	if !legacySt.Installed || legacySt.Compatibility != "legacy" || legacySt.ProtocolMode != ProtocolModeLegacy || legacySt.Source != agentproto.BinarySourceCustom {
 		t.Fatalf("expected legacy custom binary, got %+v", legacySt)
 	}
 
@@ -613,11 +614,11 @@ func TestAgentBinSystemPathUpdateInstallsManagedAndSupersedesLocal(t *testing.T)
 		wantSrc  string
 		wantCmd  string
 	}{
-		{"/Users/example/.vite-plus/bin/codex", "/Users/example/.vite-plus/bin/codex", BinarySourceVitePlus, "vp i -g @openai/codex"},
-		{"/Users/example/.local/share/vite-plus/bin/codex", "/Users/example/.local/share/vite-plus/bin/codex", BinarySourceVitePlus, "vp i -g @openai/codex"},
-		{"/Users/example/.npm-global/bin/codex", "/Users/example/.npm-global/node_modules/@openai/codex/bin/codex.js", BinarySourceNpm, "npm install -g @openai/codex@latest"},
-		{"/Users/example/.local/share/mise/installs/node/22/bin/codex", "/Users/example/.local/share/mise/installs/node/22/lib/node_modules/@openai/codex/bin/codex.js", BinarySourceNpm, "npm install -g @openai/codex@latest"},
-		{"/Users/example/.local/bin/codex", "/Users/example/.local/bin/codex", BinarySourceSystem, ""},
+		{"/Users/example/.vite-plus/bin/codex", "/Users/example/.vite-plus/bin/codex", agentproto.BinarySourceVitePlus, "vp i -g @openai/codex"},
+		{"/Users/example/.local/share/vite-plus/bin/codex", "/Users/example/.local/share/vite-plus/bin/codex", agentproto.BinarySourceVitePlus, "vp i -g @openai/codex"},
+		{"/Users/example/.npm-global/bin/codex", "/Users/example/.npm-global/node_modules/@openai/codex/bin/codex.js", agentproto.BinarySourceNpm, "npm install -g @openai/codex@latest"},
+		{"/Users/example/.local/share/mise/installs/node/22/bin/codex", "/Users/example/.local/share/mise/installs/node/22/lib/node_modules/@openai/codex/bin/codex.js", agentproto.BinarySourceNpm, "npm install -g @openai/codex@latest"},
+		{"/Users/example/.local/bin/codex", "/Users/example/.local/bin/codex", agentproto.BinarySourceSystem, ""},
 	} {
 		src, cmd, _, _ := detectBinaryOwnership(tc.resolved, tc.real, nil, "")
 		if src != tc.wantSrc || cmd != tc.wantCmd {
@@ -670,16 +671,16 @@ func TestAgentBinSystemPathUpdateInstallsManagedAndSupersedesLocal(t *testing.T)
 
 	// 1. Standalone PATH binary is detected as BinarySourceSystem (v0.169.0).
 	initSt := svc.ManagedProviderBinaryStatus(context.Background())
-	if !initSt.Installed || initSt.Source != BinarySourceSystem || initSt.InstalledVersion != "0.169.0" || initSt.ManagedInstalled {
+	if !initSt.Installed || initSt.Source != agentproto.BinarySourceSystem || initSt.InstalledVersion != "0.169.0" || initSt.ManagedInstalled {
 		t.Fatalf("expected initial system PATH 0.169.0 install, got %+v", initSt)
 	}
 
 	// 2. Plain StartManagedProviderBinaryInstall still reuses the existing supported PATH binary without downloading a duplicate.
-	reuseSt, err := svc.StartManagedProviderBinaryInstall(context.Background(), ProviderInstallOptions{})
+	reuseSt, err := svc.StartManagedProviderBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{})
 	if err != nil {
 		t.Fatalf("StartManagedProviderBinaryInstall reuse system PATH: %v", err)
 	}
-	if reuseSt.Phase != BinaryPhaseSucceeded || reuseSt.Source != BinarySourceSystem || reuseSt.ManagedInstalled {
+	if reuseSt.Phase != agentproto.BinaryPhaseSucceeded || reuseSt.Source != agentproto.BinarySourceSystem || reuseSt.ManagedInstalled {
 		t.Fatalf("expected StartManagedProviderBinaryInstall to reuse local system PATH binary, got %+v", reuseSt)
 	}
 
@@ -697,14 +698,14 @@ func TestAgentBinSystemPathUpdateInstallsManagedAndSupersedesLocal(t *testing.T)
 	if err != nil {
 		t.Fatalf("StartManagedProviderBinaryUpdate: %v", err)
 	}
-	if updSt.Phase == BinaryPhaseSucceeded && updSt.InstalledVersion == "0.169.0" {
+	if updSt.Phase == agentproto.BinaryPhaseSucceeded && updSt.InstalledVersion == "0.169.0" {
 		t.Fatalf("StartManagedProviderBinaryUpdate silently no-oped on system PATH 0.169.0: %+v", updSt)
 	}
 
-	finalSt := waitBinaryState(t, svc, 5*time.Second, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.172.0"
+	finalSt := waitBinaryState(t, svc, 5*time.Second, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.172.0"
 	})
-	if finalSt.Source != BinarySourceManaged || !finalSt.ManagedInstalled || finalSt.UpdateAvailable {
+	if finalSt.Source != agentproto.BinarySourceManaged || !finalSt.ManagedInstalled || finalSt.UpdateAvailable {
 		t.Fatalf("expected upgraded managed 0.172.0 superseding system PATH 0.169.0, got %+v", finalSt)
 	}
 	binPath, _, err := svc.resolveRuntimeEnvironment(context.Background())

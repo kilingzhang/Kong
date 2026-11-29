@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"net"
 	"net/url"
 	"os"
@@ -10,10 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 	"kong/internal/transport/meshconn"
 )
 
@@ -315,9 +314,9 @@ type serverConnState struct {
 	pinging              bool
 	pingErr              string
 	status               kongproto.ServerStatus
-	agentIndex           agentsvc.IndexSnapshot
+	agentIndex           agentproto.IndexSnapshot
 	providers            meshNodeProviderSnapshots
-	terminals            []termsvc.SessionInfo
+	terminals            []kongproto.SessionInfo
 	presence             hostPresenceView
 	lastIdleProbeAt      time.Time
 	lastErr              string
@@ -327,16 +326,16 @@ type serverConnState struct {
 }
 
 type meshNodeProviderSnapshots struct {
-	daemonStatus             agentsvc.DaemonStatus
+	daemonStatus             agentproto.DaemonStatus
 	daemonLoaded             bool
 	daemonLoading            bool
 	daemonUpdatedAt          time.Time
-	antigravityStatus        agentsvc.AntigravityStatus
+	antigravityStatus        agentproto.AntigravityStatus
 	antigravityLoaded        bool
 	antigravityLoading       bool
 	antigravityUpdatedAt     time.Time
 	antigravityAutoRefreshed bool
-	claudeStatus             agentsvc.ClaudeStatus
+	claudeStatus             agentproto.ClaudeStatus
 	claudeLoaded             bool
 	claudeUpdatedAt          time.Time
 }

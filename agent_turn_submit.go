@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/client/agentchat"
 )
 
@@ -23,9 +23,9 @@ type agentTurnSubmitRequest struct {
 	SandboxMode     string
 	ServiceTier     string
 	Attachments     []string
-	Media           []agentsvc.MediaInput
-	Skills          []agentsvc.SkillInput
-	Mentions        []agentsvc.MentionInput
+	Media           []agentproto.MediaInput
+	Skills          []agentproto.SkillInput
+	Mentions        []agentproto.MentionInput
 	PrebuiltOpt     *agentRenderItem
 	PreserveDraft   bool
 	SkipTranslation bool
@@ -33,8 +33,8 @@ type agentTurnSubmitRequest struct {
 }
 
 type agentCreatedSessionBind struct {
-	Session         agentsvc.Session
-	Index           *agentsvc.IndexSnapshot
+	Session         agentproto.Session
+	Index           *agentproto.IndexSnapshot
 	AlreadyAttached bool
 	LastSeq         uint64
 	PrebuiltOpt     *agentRenderItem
@@ -49,10 +49,10 @@ type submittedTurnOutcome struct {
 	optID         string
 	gen           uint64
 	atts          []string
-	cleanMedia    []agentsvc.MediaInput
-	cleanSkills   []agentsvc.SkillInput
-	cleanMentions []agentsvc.MentionInput
-	outSession    agentsvc.Session
+	cleanMedia    []agentproto.MediaInput
+	cleanSkills   []agentproto.SkillInput
+	cleanMentions []agentproto.MentionInput
+	outSession    agentproto.Session
 	outTurnID     string
 	err           error
 }
@@ -152,7 +152,7 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 		if err == nil {
 			runtimeMode := ""
 			if req.SandboxMode != "" {
-				runtimeMode = agentsvc.NormalizeRuntimeMode(req.SandboxMode)
+				runtimeMode = agentproto.NormalizeRuntimeMode(req.SandboxMode)
 			}
 			startReq := agentchat.StartTurnRequest{
 				SessionID:       req.SessionID,
@@ -257,7 +257,7 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			sv.indexRenderItem(it)
 		}
 		if o.outSession.ID != "" {
-			a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+			a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 				s.UserSelection = o.outSession.UserSelection
 				s.ProviderThreads = o.outSession.ProviderThreads
 				s.ActiveThreadRef = o.outSession.ActiveThreadRef
@@ -282,11 +282,11 @@ type createSessionTurnPlan struct {
 	alwaysThinking    *bool
 	ultracode         bool
 	atomicInitialTurn bool
-	launchStrategy    *agentsvc.WorkspaceStrategy
+	launchStrategy    *agentproto.WorkspaceStrategy
 	atts              []string
-	cleanMedia        []agentsvc.MediaInput
-	cleanSkills       []agentsvc.SkillInput
-	cleanMentions     []agentsvc.MentionInput
+	cleanMedia        []agentproto.MediaInput
+	cleanSkills       []agentproto.SkillInput
+	cleanMentions     []agentproto.MentionInput
 	clearCreatingPane func() *agentRenderItem
 	restoreOnError    func()
 }
@@ -356,7 +356,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	if pv != nil {
 		prebuiltOpt = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 		if uOv := a.consumePendingUserOverlay("", blockID, prompt); uOv != nil {
-			prebuiltOpt.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
+			prebuiltOpt.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: uOv}
 		}
 		creatingSV := newAgentSessionView()
 		creatingSV.hydration.hydrated = true
@@ -392,11 +392,11 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 		return handed
 	}
 	pendingOrch := ""
-	var launchStrategy *agentsvc.WorkspaceStrategy
+	var launchStrategy *agentproto.WorkspaceStrategy
 	if pv != nil {
 		pendingOrch = pv.pendingOrchestrationID
 		st := pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(projectID))
-		if st.Type != "" && st.Type != agentsvc.WorkspaceStrategyLocal {
+		if st.Type != "" && st.Type != agentproto.WorkspaceStrategyLocal {
 			launchStrategy = &st
 		}
 	}
@@ -417,7 +417,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	req := plan.req
 	var wireAtts []string
-	var wireMedia []agentsvc.MediaInput
+	var wireMedia []agentproto.MediaInput
 	var stageErr error
 	if plan.atomicInitialTurn {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
@@ -431,13 +431,13 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 	defer cancel()
 	var out struct {
-		Session       agentsvc.Session                `json:"session"`
-		Index         *agentsvc.IndexSnapshot         `json:"index,omitempty"`
-		Attached      bool                            `json:"attached"`
-		LastSeq       uint64                          `json:"last_seq"`
-		TurnStarted   bool                            `json:"turn_started"`
-		TurnID        string                          `json:"turn_id"`
-		SetupSnapshot *agentsvc.WorktreeSetupSnapshot `json:"setup_snapshot"`
+		Session       agentproto.Session                `json:"session"`
+		Index         *agentproto.IndexSnapshot         `json:"index,omitempty"`
+		Attached      bool                              `json:"attached"`
+		LastSeq       uint64                            `json:"last_seq"`
+		TurnStarted   bool                              `json:"turn_started"`
+		TurnID        string                            `json:"turn_id"`
+		SetupSnapshot *agentproto.WorktreeSetupSnapshot `json:"setup_snapshot"`
 	}
 	err := stageErr
 	gen := plan.gen
@@ -446,7 +446,7 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		if plan.launchStrategy != nil {
 			params["workspace_strategy"] = plan.launchStrategy
 		}
-		if plan.effEngine != "" && plan.effEngine != agentsvc.EngineCodex {
+		if plan.effEngine != "" && plan.effEngine != agentproto.EngineCodex {
 			params["engine"] = plan.effEngine
 		}
 		if plan.initTitle != "" {
@@ -515,7 +515,7 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		if out.Session.WorktreePath != "" {
 			a.recordLastWorktreeForProject(req.ProjectID, out.Session.WorktreePath, out.Session.Branch)
 		}
-		turnStarted := out.TurnStarted || (plan.atomicInitialTurn && plan.launchStrategy != nil && plan.launchStrategy.Type == agentsvc.WorkspaceStrategyWorktree)
+		turnStarted := out.TurnStarted || (plan.atomicInitialTurn && plan.launchStrategy != nil && plan.launchStrategy.Type == agentproto.WorkspaceStrategyWorktree)
 		bindReq := req
 		bindReq.Attachments = plan.atts
 		bindReq.Media = plan.cleanMedia
@@ -536,7 +536,7 @@ func applyCreateTurnSelectionFields(dst map[string]any, req agentTurnSubmitReque
 		dst["reasoning_effort"] = req.Effort
 	}
 	if req.SandboxMode != "" {
-		dst["runtime_mode"] = agentsvc.NormalizeRuntimeMode(req.SandboxMode)
+		dst["runtime_mode"] = agentproto.NormalizeRuntimeMode(req.SandboxMode)
 	}
 	if req.ServiceTier != "" {
 		dst["service_tier"] = req.ServiceTier
@@ -577,7 +577,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	}
 	sess, hasSess := a.agentFindSession(sessionID)
 	isCrossEngine := strings.TrimSpace(steerEngine) != "" && hasSess &&
-		agentsvc.NormalizeEngine(steerEngine) != sess.EffectiveEngine()
+		agentproto.NormalizeEngine(steerEngine) != sess.EffectiveEngine()
 
 	optText := prompt
 	if trimmed == "" {
@@ -638,7 +638,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	}
 	a.invalidateAllWindows()
 
-	opts := agentsvc.StartTurnOptions{
+	opts := agentproto.StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          providerPrompt,
 		Engine:          steerEngine,
@@ -732,7 +732,7 @@ func (sv *agentSessionView) reconcileSteerItem(optID, turnID string, steered boo
 	}
 }
 
-func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc.RequestDecision) {
+func (a *app) agentRespondRequest(sessionID, requestID string, decision agentproto.RequestDecision) {
 	if sessionID == "" || requestID == "" {
 		return
 	}
@@ -773,8 +773,8 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc
 				pv.reqDeck.reqSubmitting = false
 			}
 		}
-		if err == nil || errors.Is(err, agentsvc.ErrRequestNotFound) {
-			a.applyAgentRequestResolved(sv, agentsvc.SessionEvent{
+		if err == nil || errors.Is(err, agentproto.ErrRequestNotFound) {
+			a.applyAgentRequestResolved(sv, agentproto.SessionEvent{
 				SessionID: sessionID,
 				RequestID: requestID,
 			})
@@ -811,7 +811,7 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 	pv.triggerUI.fileSearchLoading = true
 	a.invalidateAllWindows()
 
-	applyResult := func(hits []agentsvc.FuzzyFileHit, err error) {
+	applyResult := func(hits []agentproto.FuzzyFileHit, err error) {
 		curPV := a.agent.panes[blockID]
 		if curPV == nil || curPV.triggerUI.fileSearchSeq != seq {
 			return
@@ -820,7 +820,7 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 		if err != nil {
 			curPV.triggerUI.fileHits = nil
 		} else {
-			curPV.triggerUI.fileHits = append([]agentsvc.FuzzyFileHit(nil), hits...)
+			curPV.triggerUI.fileHits = append([]agentproto.FuzzyFileHit(nil), hits...)
 		}
 		a.invalidateAllWindows()
 	}
@@ -831,7 +831,7 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Hits []agentsvc.FuzzyFileHit `json:"hits"`
+			Hits []agentproto.FuzzyFileHit `json:"hits"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.files.search", map[string]any{
 			"project_id": projectID,
@@ -871,12 +871,12 @@ func (a *app) invalidateAgentSkillsForServer(serverID string) {
 	}
 }
 
-func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentsvc.SkillMeta {
+func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentproto.SkillMeta {
 	if projectID == "" {
 		return nil
 	}
 	if a.agent.statCaches.skillsByProject == nil {
-		a.agent.statCaches.skillsByProject = make(map[string][]agentsvc.SkillMeta)
+		a.agent.statCaches.skillsByProject = make(map[string][]agentproto.SkillMeta)
 	}
 	if a.agent.statCaches.skillsLoading == nil {
 		a.agent.statCaches.skillsLoading = make(map[string]bool)
@@ -886,7 +886,7 @@ func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force b
 	}
 	normEngine := strings.TrimSpace(engine)
 	if normEngine != "" {
-		normEngine = agentsvc.NormalizeEngine(normEngine)
+		normEngine = agentproto.NormalizeEngine(normEngine)
 	}
 	cacheKey := projectID
 	if normEngine != "" {
@@ -909,16 +909,16 @@ func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force b
 
 	sid, _ := splitServerEntityID(projectID)
 	skillsGen := a.agent.statCaches.skillsCacheGen[sid]
-	applyResult := func(skills []agentsvc.SkillMeta, err error) {
+	applyResult := func(skills []agentproto.SkillMeta, err error) {
 		if a.agent.statCaches.skillsCacheGen[sid] != skillsGen {
 			return
 		}
 		delete(a.agent.statCaches.skillsLoading, cacheKey)
 		if err == nil {
 			if skills == nil {
-				skills = []agentsvc.SkillMeta{}
+				skills = []agentproto.SkillMeta{}
 			}
-			a.agent.statCaches.skillsByProject[cacheKey] = append([]agentsvc.SkillMeta(nil), skills...)
+			a.agent.statCaches.skillsByProject[cacheKey] = append([]agentproto.SkillMeta(nil), skills...)
 		}
 		a.invalidateAllWindows()
 	}
@@ -928,7 +928,7 @@ func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force b
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
-			Skills []agentsvc.SkillMeta `json:"skills"`
+			Skills []agentproto.SkillMeta `json:"skills"`
 		}
 		reqPayload := map[string]any{
 			"project_id":   projectID,

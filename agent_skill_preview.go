@@ -1,14 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 const (
@@ -90,7 +89,7 @@ func agentSkillTokenKey(tok *agentSkillToken) string {
 // agentSkillExtensionID extracts the owning extension/plugin identifier (lowercase)
 // when sk comes from an extension scope ("extension:artideck"), a namespaced plugin
 // skill ("artideck:artifacts"), or an extension runtime path.
-func agentSkillExtensionID(sk agentsvc.SkillMeta) string {
+func agentSkillExtensionID(sk agentproto.SkillMeta) string {
 	scope := strings.TrimSpace(sk.Scope)
 	if strings.HasPrefix(strings.ToLower(scope), "extension:") {
 		if id := strings.ToLower(strings.TrimSpace(scope[len("extension:"):])); id != "" {
@@ -125,7 +124,7 @@ func agentSkillExtensionID(sk agentsvc.SkillMeta) string {
 	return ""
 }
 
-func agentSkillBaseName(sk agentsvc.SkillMeta, extID string) string {
+func agentSkillBaseName(sk agentproto.SkillMeta, extID string) string {
 	name := strings.TrimSpace(sk.Name)
 	if extID != "" && strings.HasPrefix(strings.ToLower(name), extID+":") {
 		return strings.TrimSpace(name[len(extID)+1:])
@@ -136,9 +135,9 @@ func agentSkillBaseName(sk agentsvc.SkillMeta, extID string) string {
 // agentPrimaryExtensionSkill picks the primary entry skill when the user types
 // "$<pluginID>" (for example "$artideck"): prefers "using-<pluginID>" when active,
 // then "artifacts", then the first enabled skill from that extension.
-func agentPrimaryExtensionSkill(extID string, extSkills []agentsvc.SkillMeta) (agentsvc.SkillMeta, bool) {
+func agentPrimaryExtensionSkill(extID string, extSkills []agentproto.SkillMeta) (agentproto.SkillMeta, bool) {
 	if len(extSkills) == 0 {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 	wantUsing := "using-" + extID
 	for _, sk := range extSkills {
@@ -155,9 +154,9 @@ func agentPrimaryExtensionSkill(extID string, extSkills []agentsvc.SkillMeta) (a
 	return extSkills[0], true
 }
 
-func agentBuildSkillLookup(skills []agentsvc.SkillMeta) map[string]agentsvc.SkillMeta {
-	byName := make(map[string]agentsvc.SkillMeta, len(skills)*2)
-	byExt := make(map[string][]agentsvc.SkillMeta)
+func agentBuildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.SkillMeta {
+	byName := make(map[string]agentproto.SkillMeta, len(skills)*2)
+	byExt := make(map[string][]agentproto.SkillMeta)
 	var extOrder []string
 	for _, sk := range skills {
 		name := strings.TrimSpace(sk.Name)
@@ -201,7 +200,7 @@ func agentBuildSkillLookup(skills []agentsvc.SkillMeta) map[string]agentsvc.Skil
 // of the project (including "$<plugin>:<skill>" and "$<plugin>" aliases such as
 // "$artideck"). A token starts at the beginning of a word, as the $ trigger that
 // adds skill chips does, so email addresses and prices stay plain text.
-func agentScanSkillTokens(draft string, skills []agentsvc.SkillMeta) []agentSkillToken {
+func agentScanSkillTokens(draft string, skills []agentproto.SkillMeta) []agentSkillToken {
 	if len(skills) == 0 || !strings.Contains(draft, "$") {
 		return nil
 	}
@@ -307,7 +306,7 @@ func agentUnionRects(rects []ui.Rect) (ui.Rect, bool) {
 	return out, true
 }
 
-func agentOpenSkillPreview(a *app, blk *UIBlock, proj agentsvc.Project, path string) {
+func agentOpenSkillPreview(a *app, blk *UIBlock, proj agentproto.Project, path string) {
 	if a == nil || path == "" {
 		return
 	}

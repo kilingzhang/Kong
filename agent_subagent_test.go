@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 	"kong/internal/testpreview"
 )
 
-func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHarness, *app, agentsvc.Project, agentsvc.Session, agentsvc.Session, agentsvc.Session, agentsvc.Session, agentsvc.Session) {
+func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHarness, *app, agentproto.Project, agentproto.Session, agentproto.Session, agentproto.Session, agentproto.Session, agentproto.Session) {
 	t.Helper()
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	h := newAgentTestHarness(t, nil)
@@ -34,7 +35,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 		t.Fatal(err)
 	}
 	now := time.Now().UnixMilli()
-	subAlpha, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subAlpha, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent",
 		ParentTurnID:    "turn-1",
@@ -42,8 +43,8 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 		SubagentID:      "codex:th-alpha",
 		AgentPath:       "/root/shared_markup_entry",
 		Role:            "explorer",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 		Model:           "gpt-5.4-mini",
 		ReasoningEffort: "low",
 		Result:          "Audited markdown entry points and updated card styling in codex_ui.go.",
@@ -54,7 +55,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	if err != nil {
 		t.Fatal(err)
 	}
-	subBeta, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subBeta, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent",
 		ParentTurnID:    "turn-2",
@@ -62,8 +63,8 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 		SubagentID:      "codex:th-beta",
 		AgentPath:       "/root/layout_pass",
 		Role:            "worker",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		Model:           "gpt-5.4",
 		ReasoningEffort: "medium",
 		StartedAtMs:     now - 8000,
@@ -71,7 +72,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	if err != nil {
 		t.Fatal(err)
 	}
-	subGamma, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subGamma, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent",
 		ParentTurnID:    "turn-2",
@@ -79,8 +80,8 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 		SubagentID:      "codex:th-gamma",
 		AgentPath:       "/root/i18n_audit",
 		Role:            "reviewer",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 		Model:           "gpt-5.4-mini",
 		ReasoningEffort: "low",
 		Result:          "All localization keys match cleanly.",
@@ -90,7 +91,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	if err != nil {
 		t.Fatal(err)
 	}
-	sideChat, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+	sideChat, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: parent.ID,
 		Title:           "Side note",
 	})
@@ -105,14 +106,14 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 15000, Text: "Review shared markup entry and check layout."},
 		{
-			ID: "subagent:th-alpha", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			ID: "subagent:th-alpha", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
 			StartedAtMs: now - 14000, CompletedAtMs: now - 2000, DurationMs: 12000,
 			Text: "Audited markdown entry points and updated card styling in codex_ui.go.",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: subAlpha.ProviderSubagent.SubagentID, SessionID: subAlpha.ID, ThreadID: "th-alpha",
 				AgentPath: "/root/shared_markup_entry", Role: "explorer", Title: "Shared Markup Entry",
-				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
-				Status: agentsvc.SubagentStatusCompleted,
+				Origin: agentproto.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
+				Status: agentproto.SubagentStatusCompleted,
 				Result: "Audited markdown entry points and updated card styling in codex_ui.go.",
 				Branch: "feat/shared-markup", StartedAtMs: now - 14000, CompletedAtMs: now - 2000,
 			}},
@@ -120,25 +121,25 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 		{ID: "a1", TurnID: "turn-1", Kind: "assistant", Completed: true, Status: "completed", SentAtMs: now - 1500, Text: "Single subagent completed cleanly."},
 		{ID: "u2", TurnID: "turn-2", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 9000, Text: "Run layout pass and i18n audit in parallel."},
 		{
-			ID: "subagent:th-beta", TurnID: "turn-2", Kind: "subagent", Completed: false, Status: agentsvc.SubagentStatusRunning,
+			ID: "subagent:th-beta", TurnID: "turn-2", Kind: "subagent", Completed: false, Status: agentproto.SubagentStatusRunning,
 			StartedAtMs: now - 8000, Text: "Reading codex_ui.go",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: subBeta.ProviderSubagent.SubagentID, SessionID: subBeta.ID, ThreadID: "th-beta",
 				AgentPath: "/root/layout_pass", Role: "worker", Title: "Layout Pass",
-				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4", ReasoningEffort: "medium",
-				Status: agentsvc.SubagentStatusRunning, Progress: "Reading codex_ui.go",
+				Origin: agentproto.SubagentOriginProviderNative, Model: "gpt-5.4", ReasoningEffort: "medium",
+				Status: agentproto.SubagentStatusRunning, Progress: "Reading codex_ui.go",
 				StartedAtMs: now - 8000,
 			}},
 		},
 		{
-			ID: "subagent:th-gamma", TurnID: "turn-2", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			ID: "subagent:th-gamma", TurnID: "turn-2", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
 			StartedAtMs: now - 7000, CompletedAtMs: now - 3000, DurationMs: 4000,
 			Text: "All localization keys match cleanly.",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: subGamma.ProviderSubagent.SubagentID, SessionID: subGamma.ID, ThreadID: "th-gamma",
 				AgentPath: "/root/i18n_audit", Role: "reviewer", Title: "I18n Audit",
-				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
-				Status:      agentsvc.SubagentStatusCompleted,
+				Origin: agentproto.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
+				Status:      agentproto.SubagentStatusCompleted,
 				Result:      "All localization keys match cleanly.",
 				StartedAtMs: now - 7000, CompletedAtMs: now - 3000,
 			}},
@@ -186,13 +187,13 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	}
 
 	// Verify nested grandchild resolves root parent cleanly without extra splits.
-	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: subAlpha.ID,
 		ParentThreadID:  subAlpha.ActiveNativeThreadID(),
 		ThreadID:        "th-nested",
 		AgentPath:       "/root/shared_markup_entry/nested_check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -272,9 +273,9 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 
 	// Bubbled pending approval attribution badge renders on parent and opens target subagent on click.
 	psv := a.agent.ensureSessionView(parent.ID)
-	psv.pendingRequests = []agentsvc.PendingRequest{{
+	psv.pendingRequests = []agentproto.PendingRequest{{
 		ID:                "req-sub-1",
-		Kind:              agentsvc.PendingRequestCommandExecution,
+		Kind:              agentproto.PendingRequestCommandExecution,
 		SessionID:         parent.ID,
 		Command:           "go test ./...",
 		SubagentSessionID: subBeta.ID,
@@ -309,11 +310,11 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			}
 			h, a, _, parent, subAlpha, subBeta, _, _ := seedSubagentUIApp(t, m, "en")
 			// Settle all subagents so we also verify zero idle timers when settled.
-			_, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+			_, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: parent.ID,
 				ParentThreadID:  "th-parent",
 				ThreadID:        subBeta.ActiveNativeThreadID(),
-				Status:          agentsvc.SubagentStatusCompleted,
+				Status:          agentproto.SubagentStatusCompleted,
 				CompletedAtMs:   time.Now().UnixMilli(),
 			})
 			if err != nil {
@@ -323,7 +324,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			psv := a.agent.ensureSessionView(parent.ID)
 			for _, it := range psv.items {
 				if it.ID == "subagent:th-beta" {
-					it.Status = agentsvc.SubagentStatusCompleted
+					it.Status = agentproto.SubagentStatusCompleted
 					it.Completed = true
 				}
 			}
@@ -493,13 +494,13 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: subAlpha.ID,
 		ParentThreadID:  subAlpha.ActiveNativeThreadID(),
 		ThreadID:        "th-nested-follow",
 		AgentPath:       "/root/shared_markup_entry/nested_follow",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -578,9 +579,9 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	// Switching away and removing companion sessions from index prunes parked companion layout.
 	a.bindActivePaneToSession(parentB.ID)
 	tt.Frame()
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
-		Sessions: []agentsvc.Session{parentA, parentB, peer, subBeta, subGamma},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
+		Sessions: []agentproto.Session{parentA, parentB, peer, subBeta, subGamma},
 	})
 	a.pruneStaleBlockSessions()
 	if a.term.sessionLayouts[key] != nil {
@@ -628,15 +629,15 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UnixMilli()
-			subProbe, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+			subProbe, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: parent.ID,
 				ParentThreadID:  "th-parent",
 				ParentTurnID:    "turn-1",
 				ThreadID:        "th-probe",
 				SubagentID:      "codex:th-probe",
 				Title:           "Probe qishui-go",
-				Origin:          agentsvc.SubagentOriginProviderNative,
-				Status:          agentsvc.SubagentStatusCompleted,
+				Origin:          agentproto.SubagentOriginProviderNative,
+				Status:          agentproto.SubagentStatusCompleted,
 				Model:           "mistral/deepseek-v4-1-flash-1017",
 				Result:          "go vet ./... exited with 0",
 				StartedAtMs:     now - 3000,
@@ -645,7 +646,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sideChat, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+			sideChat, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
 				ParentSessionID: parent.ID,
 				Title:           "Side note check",
 			})
@@ -659,12 +660,12 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			psv.items = []*agentRenderItem{
 				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "随便派个子代理我看看"},
 				{
-					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
 					DurationMs: 1000, Text: "go vet ./... exited with 0",
-					Subagents: []agentsvc.SubagentStateMeta{{
+					Subagents: []agentproto.SubagentStateMeta{{
 						SubagentID: subProbe.ProviderSubagent.SubagentID, SessionID: subProbe.ID, ThreadID: "th-probe",
-						Title: "Probe qishui-go", Origin: agentsvc.SubagentOriginProviderNative,
-						Model: "mistral/deepseek-v4-1-flash-1017", Status: agentsvc.SubagentStatusCompleted,
+						Title: "Probe qishui-go", Origin: agentproto.SubagentOriginProviderNative,
+						Model: "mistral/deepseek-v4-1-flash-1017", Status: agentproto.SubagentStatusCompleted,
 					}},
 				},
 			}
@@ -875,15 +876,15 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UnixMilli()
-	subProbe, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subProbe, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent-ui",
 		ParentTurnID:    "turn-p-1",
 		ThreadID:        "th-probe-ui",
 		SubagentID:      "codex:th-probe-ui",
 		AgentPath:       "/root/probe_check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 		Model:           "mistral/deepseek-v4-1-flash-1017",
 		Result:          "Audited routes cleanly.",
 		StartedAtMs:     now - 5000,
@@ -892,15 +893,15 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subActive, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subActive, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent-ui",
 		ParentTurnID:    "turn-p-1",
 		ThreadID:        "th-active-ui",
 		SubagentID:      "codex:th-active-ui",
 		AgentPath:       "/root/active_worker",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		Model:           "gpt-5.4-mini",
 		Prompt:          "Check API health endpoints carefully.",
 		StartedAtMs:     now - 2000,
@@ -918,10 +919,10 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	psv := a.agent.ensureSessionView(parent.ID)
 	psv.hydration.hydrated = true
 	psv.items = []*agentRenderItem{{
-		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning,
-		Subagents: []agentsvc.SubagentStateMeta{{
+		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "codex:th-active-ui", SessionID: subActive.ID, ThreadID: "th-active-ui",
-			AgentPath: "/root/active_worker", Title: "Active Worker", Status: agentsvc.SubagentStatusRunning,
+			AgentPath: "/root/active_worker", Title: "Active Worker", Status: agentproto.SubagentStatusRunning,
 			Message: "Check API health endpoints carefully.",
 		}},
 	}}
@@ -970,15 +971,15 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 
 	// Verify out-of-order live followup turn item insertion puts user input above commentary/assistant.
 	ssv := a.agent.ensureSessionView(subProbe.ID)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "msg-live-2", Status: "completed",
-		Item: &agentsvc.TurnItem{ID: "msg-live-2", Kind: "assistant", Text: "Followup done."},
+		Item: &agentproto.TurnItem{ID: "msg-live-2", Kind: "assistant", Text: "Followup done."},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "amsg-live-2", Status: "completed", Text: "Check tests too.",
-		Item: &agentsvc.TurnItem{ID: "amsg-live-2", Kind: "user", Text: "Check tests too.", StartedAtMs: now},
+		Item: &agentproto.TurnItem{ID: "amsg-live-2", Kind: "user", Text: "Check tests too.", StartedAtMs: now},
 	})
 	tt.Frame()
 	var turn2Kinds []string
@@ -1012,28 +1013,28 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	snap.Sessions = append(snap.Sessions,
-		agentsvc.Session{
+		agentproto.Session{
 			ID:        "sess-sub-s1",
 			ProjectID: proj.ID,
 			Title:     "Keepalive25",
 			Status:    "error",
-			Lineage:   agentsvc.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
-			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+			Lineage:   agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{
 				SubagentID: "codex:th-s1",
 				AgentPath:  "/root/keepalive25",
-				Status:     agentsvc.SubagentStatusFailed,
+				Status:     agentproto.SubagentStatusFailed,
 			},
 		},
-		agentsvc.Session{
+		agentproto.Session{
 			ID:        "sess-sub-s2",
 			ProjectID: proj.ID,
 			Title:     "Keepalive25b",
 			Status:    "interrupted",
-			Lineage:   agentsvc.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
-			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+			Lineage:   agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{
 				SubagentID: "codex:th-s2",
 				AgentPath:  "/root/keepalive25b",
-				Status:     agentsvc.SubagentStatusInterrupted,
+				Status:     agentproto.SubagentStatusInterrupted,
 			},
 		},
 	)
@@ -1050,19 +1051,19 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
 		{
-			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusFailed, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusFailed, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: "sess-sub-s1", SubagentID: "codex:th-s1", ThreadID: "th-s1", AgentPath: "/root/keepalive25",
-				Title: "Keepalive25", Status: agentsvc.SubagentStatusFailed,
+				Title: "Keepalive25", Status: agentproto.SubagentStatusFailed,
 				Message: "The model is not supported.", StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
 			}},
 		},
 		{ID: "cmd-2", TurnID: "turn-1", Kind: "command", Command: "probe_live --check", Status: "running", Completed: false, StartedAtMs: now - 7000},
 		{
-			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusInterrupted, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusInterrupted, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID: "sess-sub-s2", SubagentID: "codex:th-s2", ThreadID: "th-s2", AgentPath: "/root/keepalive25b",
-				Title: "Keepalive25b", Status: agentsvc.SubagentStatusInterrupted,
+				Title: "Keepalive25b", Status: agentproto.SubagentStatusInterrupted,
 				Message: "Stopped cleanly.", StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
 			}},
 		},

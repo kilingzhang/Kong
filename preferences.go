@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/configmeta"
 	"kong/internal/kongproto"
 	"kong/internal/translate"
@@ -94,7 +94,7 @@ func (p *TranslationPluginPreferences) normalize() {
 	if len(p.AgentOverrides) > 0 {
 		clean := make(map[string]bool, len(p.AgentOverrides))
 		for k, v := range p.AgentOverrides {
-			nk := agentsvc.NormalizeEngine(k)
+			nk := agentproto.NormalizeEngine(k)
 			if nk != "" {
 				clean[nk] = v
 			}
@@ -122,7 +122,7 @@ type archivePreferences struct {
 
 func defaultArchivePreferences() archivePreferences {
 	return archivePreferences{
-		AutoArchiveSettledAfter: agentsvc.DefaultAutoArchiveSettledAfter,
+		AutoArchiveSettledAfter: agentproto.DefaultAutoArchiveSettledAfter,
 	}
 }
 
@@ -130,7 +130,7 @@ func (p *archivePreferences) normalize() {
 	if p == nil {
 		return
 	}
-	p.AutoArchiveSettledAfter = agentsvc.NormalizeAutoArchiveSettledAfter(p.AutoArchiveSettledAfter)
+	p.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.AutoArchiveSettledAfter)
 }
 
 type RDQuickInput struct {
@@ -419,8 +419,8 @@ func (s composerProjectSelection) normalized() composerProjectSelection {
 	out := s.clone()
 	out.Engine = strings.TrimSpace(out.Engine)
 	if out.Engine != "" {
-		out.Engine = agentsvc.NormalizeEngine(out.Engine)
-		if out.Engine == agentsvc.EngineCodex {
+		out.Engine = agentproto.NormalizeEngine(out.Engine)
+		if out.Engine == agentproto.EngineCodex {
 			out.Engine = ""
 		}
 	}
@@ -428,7 +428,7 @@ func (s composerProjectSelection) normalized() composerProjectSelection {
 	out.Effort = strings.TrimSpace(out.Effort)
 	out.ContextWindow = strings.TrimSpace(out.ContextWindow)
 	out.ProviderInstanceID = strings.TrimSpace(out.ProviderInstanceID)
-	if out.Engine != agentsvc.EngineClaude {
+	if out.Engine != agentproto.EngineClaude {
 		out.ContextWindow = ""
 		out.AlwaysThinking = nil
 		out.Ultracode = false
@@ -622,7 +622,7 @@ func (a *app) promptSuggestionsEnabledForSession(sessionID string) bool {
 	if a.prefs.Developer.PromptSuggestions {
 		return true
 	}
-	if sess, ok := a.agentFindSession(sessionID); ok && sess.EffectiveEngine() == agentsvc.EngineFake {
+	if sess, ok := a.agentFindSession(sessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
 		return true
 	}
 	return false

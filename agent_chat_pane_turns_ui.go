@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -36,8 +36,8 @@ type chatPaneRenderCtx struct {
 	blk          *UIBlock
 	pv           *agentPaneView
 	sv           *agentSessionView
-	sess         agentsvc.Session
-	proj         agentsvc.Project
+	sess         agentproto.Session
+	proj         agentproto.Project
 	lane         chatCanvasLane
 	paneW        float32
 	colMaxW      float32
@@ -60,7 +60,7 @@ type chatTurnSegState struct {
 	lastAssistantInterrupted *bool
 }
 
-func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx) (agentsvc.Session, *agentSessionView, bool) {
+func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx) (agentproto.Session, *agentSessionView, bool) {
 	t, p, tones, m, tx := rc.t, rc.p, rc.tones, rc.m, rc.tx
 	blk, pv, paneW := rc.blk, rc.pv, rc.paneW
 	sess, ok := a.agentFindSession(blk.SessionID)
@@ -82,10 +82,10 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 		}
 	} else if (blk.SessionID == "" || !ok) && pv.creating.creatingSession && pv.creating.creatingSessionView != nil {
 		if proj, hasProj := a.agentFindProject(pv.creating.creatingProjectID); hasProj {
-			sess = agentsvc.Session{
+			sess = agentproto.Session{
 				ProjectID: proj.ID,
-				UserSelection: agentsvc.ExecutionProfile{
-					ID:     agentsvc.ProfileSlotInherit,
+				UserSelection: agentproto.ExecutionProfile{
+					ID:     agentproto.ProfileSlotInherit,
 					Model:  pv.creating.creatingModel,
 					Effort: pv.creating.creatingEffort,
 				},
@@ -99,14 +99,14 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 	if !ok {
 		if len(a.agentUserProjects()) == 0 {
 			a.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: t, tones: tones, p: p, m: m, tx: tx, blk: blk, pv: pv})
-			return agentsvc.Session{}, nil, false
+			return agentproto.Session{}, nil, false
 		}
 		if proj, hasProj := a.agentPaneProject(blk); hasProj {
 			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{t: t, p: p, tones: tones, m: m, tx: tx, blk: blk, pv: pv, proj: proj, paneW: paneW})
-			return agentsvc.Session{}, nil, false
+			return agentproto.Session{}, nil, false
 		}
 		a.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: t, tones: tones, p: p, m: m, tx: tx, blk: blk, pv: pv})
-		return agentsvc.Session{}, nil, false
+		return agentproto.Session{}, nil, false
 	}
 
 	return sess, sv, true
@@ -708,7 +708,7 @@ func (a *app) renderChatPaneTurnSegments(
 		}
 		ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough().Children(func() {
 			for _, it := range seg.traceItems {
-				if it != nil && it.Kind == agentsvc.TurnItemKindAnsweredInput {
+				if it != nil && it.Kind == agentproto.TurnItemKindAnsweredInput {
 					markAnsweredInputItemSeen(seenAnswered, it)
 				}
 			}

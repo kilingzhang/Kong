@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -26,53 +26,53 @@ type executionProfilesSettingsState struct {
 	pickerSlider         agentEffortSliderState
 }
 
-func defaultClientExecutionProfiles() []agentsvc.ExecutionProfile {
-	return []agentsvc.ExecutionProfile{
+func defaultClientExecutionProfiles() []agentproto.ExecutionProfile {
+	return []agentproto.ExecutionProfile{
 		{
-			ID:                 agentsvc.ProfileSlotInherit,
+			ID:                 agentproto.ProfileSlotInherit,
 			ProviderInstanceID: "",
 			Driver:             "",
 		},
 		{
-			ID:                 agentsvc.ProfileSlotPlanner,
+			ID:                 agentproto.ProfileSlotPlanner,
 			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			Model:              "claude-opus-4-6",
 			Effort:             "high",
-			FailoverChain:      []string{agentsvc.ProfileSlotExecutor},
+			FailoverChain:      []string{agentproto.ProfileSlotExecutor},
 		},
 		{
-			ID:                 agentsvc.ProfileSlotExecutor,
+			ID:                 agentproto.ProfileSlotExecutor,
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "gpt-5.3-codex-spark",
 			Effort:             "low",
 			ServiceTier:        "fast",
-			FailoverChain:      []string{agentsvc.ProfileSlotPlanner},
+			FailoverChain:      []string{agentproto.ProfileSlotPlanner},
 		},
 		{
-			ID:                 agentsvc.ProfileSlotVerifier,
+			ID:                 agentproto.ProfileSlotVerifier,
 			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			Model:              "claude-sonnet-4-6",
 			Effort:             "high",
 			PreferHeteroAuthor: true,
-			FailoverChain:      []string{agentsvc.ProfileSlotExecutor, agentsvc.ProfileSlotPlanner},
+			FailoverChain:      []string{agentproto.ProfileSlotExecutor, agentproto.ProfileSlotPlanner},
 		},
 		{
-			ID:                 agentsvc.ProfileSlotResearcher,
+			ID:                 agentproto.ProfileSlotResearcher,
 			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			Model:              "claude-haiku-4-5",
 			Effort:             "low",
-			FailoverChain:      []string{agentsvc.ProfileSlotExecutor},
+			FailoverChain:      []string{agentproto.ProfileSlotExecutor},
 		},
 	}
 }
 
-func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
+func (a *app) executionProfilesList() []agentproto.ExecutionProfile {
 	previewSID := a.settingsPreviewServerID()
-	var existing []agentsvc.ExecutionProfile
+	var existing []agentproto.ExecutionProfile
 	if previewSID == localServerID {
 		existing = a.agentProfiles()
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil && len(r.profiles) > 0 {
@@ -80,7 +80,7 @@ func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
 	} else if conn, ok := a.remoteConnSnapshot(previewSID); ok && len(conn.agentIndex.Profiles) > 0 {
 		existing = conn.agentIndex.Profiles
 	}
-	byID := make(map[string]agentsvc.ExecutionProfile, len(existing)+len(agentsvc.BuiltInProfileSlotIDs))
+	byID := make(map[string]agentproto.ExecutionProfile, len(existing)+len(agentproto.BuiltInProfileSlotIDs))
 	for _, p := range defaultClientExecutionProfiles() {
 		byID[p.ID] = p.Clone()
 	}
@@ -91,13 +91,13 @@ func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
 			continue
 		}
 		byID[id] = p.Clone()
-		if !agentsvc.IsBuiltInProfileSlot(id) && !slices.Contains(customIDs, id) {
+		if !agentproto.IsBuiltInProfileSlot(id) && !slices.Contains(customIDs, id) {
 			customIDs = append(customIDs, id)
 		}
 	}
 	slices.Sort(customIDs)
-	out := make([]agentsvc.ExecutionProfile, 0, len(agentsvc.BuiltInProfileSlotIDs)+len(customIDs))
-	for _, slot := range agentsvc.BuiltInProfileSlotIDs {
+	out := make([]agentproto.ExecutionProfile, 0, len(agentproto.BuiltInProfileSlotIDs)+len(customIDs))
+	for _, slot := range agentproto.BuiltInProfileSlotIDs {
 		if p, ok := byID[slot]; ok {
 			out = append(out, p)
 		}
@@ -121,15 +121,15 @@ func (s *executionProfilesSettingsState) closePicker() {
 
 func executionProfileSlotTitle(tx locales.Messages, id string) string {
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case agentsvc.ProfileSlotInherit:
+	case agentproto.ProfileSlotInherit:
 		return tx.SchedProfilesSlotInherit()
-	case agentsvc.ProfileSlotPlanner:
+	case agentproto.ProfileSlotPlanner:
 		return tx.SchedProfilesSlotPlanner()
-	case agentsvc.ProfileSlotExecutor:
+	case agentproto.ProfileSlotExecutor:
 		return tx.SchedProfilesSlotExecutor()
-	case agentsvc.ProfileSlotVerifier:
+	case agentproto.ProfileSlotVerifier:
 		return tx.SchedProfilesSlotVerifier()
-	case agentsvc.ProfileSlotResearcher:
+	case agentproto.ProfileSlotResearcher:
 		return tx.SchedProfilesSlotResearcher()
 	default:
 		return id
@@ -138,15 +138,15 @@ func executionProfileSlotTitle(tx locales.Messages, id string) string {
 
 func executionProfileSlotDesc(tx locales.Messages, id string) string {
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case agentsvc.ProfileSlotInherit:
+	case agentproto.ProfileSlotInherit:
 		return tx.SchedProfilesSlotInheritDesc()
-	case agentsvc.ProfileSlotPlanner:
+	case agentproto.ProfileSlotPlanner:
 		return tx.SchedProfilesSlotPlannerDesc()
-	case agentsvc.ProfileSlotExecutor:
+	case agentproto.ProfileSlotExecutor:
 		return tx.SchedProfilesSlotExecutorDesc()
-	case agentsvc.ProfileSlotVerifier:
+	case agentproto.ProfileSlotVerifier:
 		return tx.SchedProfilesSlotVerifierDesc()
-	case agentsvc.ProfileSlotResearcher:
+	case agentproto.ProfileSlotResearcher:
 		return tx.SchedProfilesSlotResearcherDesc()
 	default:
 		return ""
@@ -154,15 +154,15 @@ func executionProfileSlotDesc(tx locales.Messages, id string) string {
 }
 
 func profileEngineIconKey(driver, providerInstance string) string {
-	return agentsvc.EngineForProfile(agentsvc.ExecutionProfile{
+	return agentproto.EngineForProfile(agentproto.ExecutionProfile{
 		Driver:             driver,
 		ProviderInstanceID: providerInstance,
 	})
 }
 
 func profileScopeForDriver(driver, providerInstance string) string {
-	if strings.EqualFold(strings.TrimSpace(driver), agentsvc.DriverRemote) {
-		return agentsvc.DriverRemote
+	if strings.EqualFold(strings.TrimSpace(driver), agentproto.DriverRemote) {
+		return agentproto.DriverRemote
 	}
 	return profileEngineIconKey(driver, providerInstance)
 }
@@ -232,7 +232,7 @@ func (a *app) profileSupportsFast(driver, model string) bool {
 }
 
 func profileDriverProviderForEngine(engine string) (driver, providerID string) {
-	return agentsvc.DriverAndInstanceForEngine(engine)
+	return agentproto.DriverAndInstanceForEngine(engine)
 }
 
 func (a *app) setProfileStatusError(serverID, msg string) {
@@ -254,20 +254,20 @@ func (a *app) profileStatusErrorFor(serverID string) string {
 	return a.settings.profiles.statusErrorByServer[normalizeServerID(serverID)]
 }
 
-func (a *app) upsertProfileImmediateFor(serverID string, prof agentsvc.ExecutionProfile) {
+func (a *app) upsertProfileImmediateFor(serverID string, prof agentproto.ExecutionProfile) {
 	if prof.ProviderInstanceID == "" && prof.Driver != "" {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
 	sid := normalizeServerID(serverID)
 	a.setProfileStatusError(sid, "")
-	a.agentUpsertProfile(sid, prof, func(_ agentsvc.ExecutionProfile, err error) {
+	a.agentUpsertProfile(sid, prof, func(_ agentproto.ExecutionProfile, err error) {
 		if err != nil {
 			a.setProfileStatusError(sid, err.Error())
 			a.invalidateAllWindows()
 			return
 		}
 		if sid != localServerID {
-			a.agentListProfiles(sid, func(list []agentsvc.ExecutionProfile, lErr error) {
+			a.agentListProfiles(sid, func(list []agentproto.ExecutionProfile, lErr error) {
 				if lErr == nil {
 					if r := a.remoteDeviceSettings(sid); r != nil {
 						r.profiles = list
@@ -280,7 +280,7 @@ func (a *app) upsertProfileImmediateFor(serverID string, prof agentsvc.Execution
 	})
 }
 
-func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string, prof agentsvc.ExecutionProfile, driver, providerID, model string) {
+func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string, prof agentproto.ExecutionProfile, driver, providerID, model string) {
 	sid := normalizeServerID(serverID)
 	next := prof.Clone()
 	next.Driver = driver
@@ -307,12 +307,12 @@ func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string
 	if strings.EqualFold(next.ServiceTier, "fast") && !a.profileSupportsFast(next.Driver, next.Model) {
 		next.ServiceTier = "standard"
 	}
-	if !strings.EqualFold(next.Driver, agentsvc.DriverClaude) {
+	if !strings.EqualFold(next.Driver, agentproto.DriverClaude) {
 		next.ContextWindow = ""
 		next.AlwaysThinking = nil
 		next.Ultracode = false
 	} else {
-		if modOpt, ok := a.modelOptionForEngine(sid, agentsvc.EngineClaude, next.Model); ok {
+		if modOpt, ok := a.modelOptionForEngine(sid, agentproto.EngineClaude, next.Model); ok {
 			if next.ContextWindow != "" && !slices.Contains(modOpt.ContextWindows, "1m") {
 				next.ContextWindow = ""
 			}
@@ -338,9 +338,9 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 	}
 
 	allProfiles := a.executionProfilesList()
-	var builtIn []agentsvc.ExecutionProfile
+	var builtIn []agentproto.ExecutionProfile
 	for _, prof := range allProfiles {
-		if agentsvc.IsBuiltInProfileSlot(prof.ID) && !strings.EqualFold(prof.ID, agentsvc.ProfileSlotInherit) {
+		if agentproto.IsBuiltInProfileSlot(prof.ID) && !strings.EqualFold(prof.ID, agentproto.ProfileSlotInherit) {
 			builtIn = append(builtIn, prof)
 		}
 	}
@@ -368,7 +368,7 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 
 func (a *app) renderProfileModelEffortPill(
 	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
-	keyID string, prof agentsvc.ExecutionProfile,
+	keyID string, prof agentproto.ExecutionProfile,
 ) {
 	ps := &a.settings.profiles
 	tones := a.agentChatTones(t, p)
@@ -464,7 +464,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 			effortSlider:   &ps.pickerSlider,
 		},
 		agentModelsFn: func(engine string) []composerModelRowItem {
-			if !a.providerCapabilitiesForServer(previewSID, engine).SupportsPromptUltrathink || engine == agentsvc.EngineFake {
+			if !a.providerCapabilitiesForServer(previewSID, engine).SupportsPromptUltrathink || engine == agentproto.EngineFake {
 				return nil
 			}
 			if live := a.modelsForEngine(previewSID, engine); len(live) > 0 {
@@ -472,7 +472,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 			}
 			lbl := a.engineDisplayLabel(tx, engine)
 			ic := engineBrandIcon(engine)
-			builtIn := agentsvc.BuiltInClaudeModels()
+			builtIn := agentproto.BuiltInClaudeModels()
 			out := make([]composerModelRowItem, 0, len(builtIn))
 			for _, m := range builtIn {
 				out = append(out, composerModelRowItem{
@@ -558,11 +558,11 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 	}
 }
 
-func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentsvc.ExecutionProfile) {
+func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentproto.ExecutionProfile) {
 	t := c.Theme()
 	title := executionProfileSlotTitle(tx, prof.ID)
 	desc := executionProfileSlotDesc(tx, prof.ID)
-	isInherit := strings.EqualFold(prof.ID, agentsvc.ProfileSlotInherit)
+	isInherit := strings.EqualFold(prof.ID, agentproto.ProfileSlotInherit)
 
 	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		// Title + compact badge + clean 1-line role description.

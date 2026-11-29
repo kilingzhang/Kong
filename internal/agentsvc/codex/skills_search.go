@@ -6,6 +6,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,8 +14,6 @@ import (
 	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
-	"kong/internal/agentsvc"
 )
 
 const (
@@ -40,14 +39,14 @@ func (d *Driver) perCwdExtraRoots(cwd string) []protocol.SkillsListExtraRootsFor
 }
 
 // ListSkills returns Codex skills for cwd (merging universal and extension skills).
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	return d.ListProjectSkillsReload(ctx, cwd, false)
 }
 
 // ListProjectSkillsReload returns Codex skills for cwd with optional force-reload.
-func (d *Driver) ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]agentproto.SkillMeta, error) {
 	cleanCwd := filepath.Clean(strings.TrimSpace(cwd))
-	proj := agentsvc.Project{RootPath: cleanCwd}
+	proj := agentproto.Project{RootPath: cleanCwd}
 	if d.svc != nil && cleanCwd != "" && cleanCwd != "." {
 		for _, p := range d.svc.StoreSnapshot().Projects {
 			if filepath.Clean(strings.TrimSpace(p.RootPath)) == cleanCwd {
@@ -85,7 +84,7 @@ func (d *Driver) ListProjectSkillsReload(ctx context.Context, cwd string, forceR
 }
 
 // ListUnionProjectSkills returns merged Codex, workspace `.gemini`, universal `.agents`, extension, and Claude skills.
-func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentsvc.Project, forceReload bool) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Project, forceReload bool) ([]agentproto.SkillMeta, error) {
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -188,7 +187,7 @@ func (d *Driver) SyncExtensionSkillRoots(ctx context.Context, roots []string) {
 }
 
 // SearchFiles executes fuzzy file search across workspace roots via codex app-server.
-func (d *Driver) SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]agentsvc.FuzzyFileHit, error) {
+func (d *Driver) SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]agentproto.FuzzyFileHit, error) {
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
 		return nil, err
@@ -207,7 +206,7 @@ func (d *Driver) SearchFiles(ctx context.Context, roots []string, query string, 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]agentsvc.FuzzyFileHit, 0, len(resp.Files))
+	out := make([]agentproto.FuzzyFileHit, 0, len(resp.Files))
 	for _, f := range resp.Files {
 		var indices []int
 		if f.Indices != nil {
@@ -216,7 +215,7 @@ func (d *Driver) SearchFiles(ctx context.Context, roots []string, query string, 
 				indices = append(indices, int(idx))
 			}
 		}
-		out = append(out, agentsvc.FuzzyFileHit{
+		out = append(out, agentproto.FuzzyFileHit{
 			Root:     f.Root,
 			Path:     f.Path,
 			FileName: f.FileName,
@@ -230,8 +229,8 @@ func (d *Driver) SearchFiles(ctx context.Context, roots []string, query string, 
 	return out, nil
 }
 
-func convertProtocolSkills(entries []protocol.SkillsListEntry) []agentsvc.SkillMeta {
-	out := make([]agentsvc.SkillMeta, 0, len(entries)*4)
+func convertProtocolSkills(entries []protocol.SkillsListEntry) []agentproto.SkillMeta {
+	out := make([]agentproto.SkillMeta, 0, len(entries)*4)
 	for _, entry := range entries {
 		for _, sk := range entry.Skills {
 			shortDesc := ""
@@ -243,7 +242,7 @@ func convertProtocolSkills(entries []protocol.SkillsListEntry) []agentsvc.SkillM
 			if shortDesc == "" {
 				shortDesc = derefStr(sk.ShortDescription)
 			}
-			out = append(out, agentsvc.SkillMeta{
+			out = append(out, agentproto.SkillMeta{
 				Name:             sk.Name,
 				Description:      sk.Description,
 				ShortDescription: shortDesc,

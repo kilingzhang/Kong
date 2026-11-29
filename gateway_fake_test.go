@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"os"
@@ -381,7 +382,7 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	a.applyAgentIndex(svc.Index())
 	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
 	a.applyAntigravityStatus(localServerID, svc.AntigravityStatus(context.Background()))
-	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentsvc.EngineCodex); err == nil {
+	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineCodex); err == nil {
 		a.applyCodexBinaryState(cBin)
 	}
 	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))

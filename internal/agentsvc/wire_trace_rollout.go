@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/usagesvc"
 	"sort"
 	"strings"
@@ -33,7 +35,7 @@ func parseCodexRolloutLineLocked(state *codexWireRolloutState, raw []byte, rateT
 	}
 }
 
-func appendRolloutTraceEntryLocked(state *codexWireRolloutState, ts string, e CodexWireTraceEntry) (int, *codexWireTurnState, int) {
+func appendRolloutTraceEntryLocked(state *codexWireRolloutState, ts string, e agentproto.CodexWireTraceEntry) (int, *codexWireTurnState, int) {
 	turn := ensureActiveTurnLocked(state, ts)
 	state.nextSeq++
 	e.Seq = state.nextSeq
@@ -139,7 +141,7 @@ func handleRolloutTurnContextLocked(state *codexWireRolloutState, ts string, pay
 	startNewTurnLocked(state, tc.TurnID, state.currentModel, state.currentEffort, ts)
 	if changed || state.totalEntries == 0 {
 		summary := fmt.Sprintf("model=%s effort=%s", state.currentModel, state.currentEffort)
-		appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+		appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 			Kind:      "turn_context",
 			Direction: "sys",
 			Title:     "turn_context",
@@ -158,7 +160,7 @@ func handleRolloutCompactedLocked(state *codexWireRolloutState, ts string, paylo
 	state.compactionCount++
 	preTok := state.currentTokens
 	buckets, fullSummary := summarizeCompactionReplacementHistory(cmp.ReplacementHistory)
-	idx, turn, turnIdx := appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+	idx, turn, turnIdx := appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 		Kind:              "compaction",
 		Direction:         "sys",
 		Title:             fmt.Sprintf("Compaction #%d (%d retained items)", state.compactionCount, len(cmp.ReplacementHistory)),
@@ -313,8 +315,8 @@ func recordRolloutBilledStepLocked(state *codexWireRolloutState, turn *codexWire
 	uncached := max(0, d.inTok-dCached)
 	rec := usagesvc.UsageRecord{
 		Model: modelKey,
-		Speed: usagesvc.SpeedStandard,
-		Totals: usagesvc.TokenTotals{
+		Speed: kongproto.SpeedStandard,
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: uncached,
 			CachedInputTokens:   dCached,
 			OutputTokens:        d.outTok,
@@ -326,7 +328,7 @@ func recordRolloutBilledStepLocked(state *codexWireRolloutState, turn *codexWire
 
 	ms := state.modelStats[modelKey]
 	if ms == nil {
-		ms = &CodexWireModelStats{Model: modelKey}
+		ms = &agentproto.CodexWireModelStats{Model: modelKey}
 		state.modelStats[modelKey] = ms
 		state.modelOrder = append(state.modelOrder, modelKey)
 	}
@@ -338,7 +340,7 @@ func recordRolloutBilledStepLocked(state *codexWireRolloutState, turn *codexWire
 	ms.ReasoningTokens += d.reasonTok
 	ms.CostUSD += priced.CostUSD
 	ms.CacheSavingsUSD += saved
-	if ms.CostSource == "" || ms.CostSource == string(usagesvc.CostSourceUnpriced) {
+	if ms.CostSource == "" || ms.CostSource == string(kongproto.CostSourceUnpriced) {
 		ms.CostSource = string(priced.CostSource)
 	}
 
@@ -350,7 +352,7 @@ func recordRolloutBilledStepLocked(state *codexWireRolloutState, turn *codexWire
 	turn.summary.OutputTokens += d.outTok
 	turn.summary.CostUSD += priced.CostUSD
 	turn.summary.CacheSavingsUSD += saved
-	if turn.summary.CostSource == "" || turn.summary.CostSource == string(usagesvc.CostSourceUnpriced) {
+	if turn.summary.CostSource == "" || turn.summary.CostSource == string(kongproto.CostSourceUnpriced) {
 		turn.summary.CostSource = string(priced.CostSource)
 	}
 	recordTurnModelLocked(turn, modelKey, state.currentEffort)
@@ -405,7 +407,7 @@ func annotateRolloutLastStepUsageLocked(state *codexWireRolloutState, turn *code
 		turn.summary.PeakDeltaTokens = deltaIn
 	}
 
-	annotateTail := func(slice []CodexWireTraceEntry) {
+	annotateTail := func(slice []agentproto.CodexWireTraceEntry) {
 		for i := len(slice) - 1; i >= 0 && i >= len(slice)-4; i-- {
 			if slice[i].Kind == "compaction" || slice[i].Kind == "turn_context" {
 				continue
@@ -449,7 +451,7 @@ func handleRolloutResponseItemLocked(state *codexWireRolloutState, ts string, pa
 		cleaned, rawLen, trunc := sanitizeWireContent(txt)
 		role := strings.ToLower(strings.TrimSpace(item.Role))
 		kind, dir, title := classifyRolloutMessageRole(role, cleaned)
-		appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+		appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 			Kind:      kind,
 			Direction: dir,
 			Role:      role,
@@ -469,7 +471,7 @@ func handleRolloutResponseItemLocked(state *codexWireRolloutState, ts string, pa
 			return
 		}
 		cleaned, rawLen, trunc := sanitizeWireContent(txt)
-		appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+		appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 			Kind:      "reasoning",
 			Direction: "in",
 			Role:      "assistant",
@@ -490,7 +492,7 @@ func handleRolloutResponseItemLocked(state *codexWireRolloutState, ts string, pa
 			rawArgs = unquoted
 		}
 		cleaned, rawLen, trunc := sanitizeWireContent(rawArgs)
-		appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+		appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 			Kind:      "tool_call",
 			Direction: "in",
 			Role:      "assistant",
@@ -506,7 +508,7 @@ func handleRolloutResponseItemLocked(state *codexWireRolloutState, ts string, pa
 	case "function_call_output", "custom_tool_call_output":
 		txt := extractRolloutOutputText(item.Output)
 		cleaned, rawLen, trunc := sanitizeWireContent(txt)
-		appendRolloutTraceEntryLocked(state, ts, CodexWireTraceEntry{
+		appendRolloutTraceEntryLocked(state, ts, agentproto.CodexWireTraceEntry{
 			Kind:      "tool_output",
 			Direction: "out",
 			Role:      "tool",
@@ -609,7 +611,7 @@ func classifyUserTitle(txt string) string {
 	}
 }
 
-func summarizeCompactionReplacementHistory(items []json.RawMessage) ([]CodexCompactionBucket, string) {
+func summarizeCompactionReplacementHistory(items []json.RawMessage) ([]agentproto.CodexCompactionBucket, string) {
 	if len(items) == 0 {
 		return nil, "Empty replacement_history"
 	}
@@ -666,13 +668,13 @@ func summarizeCompactionReplacementHistory(items []json.RawMessage) ([]CodexComp
 		a.bytes += sz
 	}
 
-	buckets := make([]CodexCompactionBucket, 0, len(m))
+	buckets := make([]agentproto.CodexCompactionBucket, 0, len(m))
 	for _, a := range m {
 		share := 0.0
 		if totalBytes > 0 {
 			share = (float64(a.bytes) / float64(totalBytes)) * 100.0
 		}
-		buckets = append(buckets, CodexCompactionBucket{
+		buckets = append(buckets, agentproto.CodexCompactionBucket{
 			Label:    a.label,
 			Count:    a.count,
 			Bytes:    a.bytes,
@@ -694,7 +696,7 @@ func summarizeCompactionReplacementHistory(items []json.RawMessage) ([]CodexComp
 	return buckets, b.String()
 }
 
-func recomputeCompactionBucketTokens(buckets []CodexCompactionBucket, postTokens int64) {
+func recomputeCompactionBucketTokens(buckets []agentproto.CodexCompactionBucket, postTokens int64) {
 	if postTokens <= 0 || len(buckets) == 0 {
 		return
 	}

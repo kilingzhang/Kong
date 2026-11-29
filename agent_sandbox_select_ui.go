@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -28,7 +28,7 @@ type agentSandboxPhoneRenderArgs struct {
 	eff         string
 	shownLabel  string
 	options     []selectOption
-	disabledMap map[string]agentsvc.RuntimeModeLimit
+	disabledMap map[string]agentproto.RuntimeModeLimit
 	compactSand bool
 	sandPadX    float32
 	sandGap     float32
@@ -37,12 +37,12 @@ type agentSandboxPhoneRenderArgs struct {
 }
 
 func agentSandboxIcon(mode string) iconRef {
-	switch agentsvc.NormalizeRuntimeMode(mode) {
-	case agentsvc.RuntimeModeReadOnly:
+	switch agentproto.NormalizeRuntimeMode(mode) {
+	case agentproto.RuntimeModeReadOnly:
 		return agentShieldReadIcon
-	case agentsvc.RuntimeModeAuto:
+	case agentproto.RuntimeModeAuto:
 		return agentSparkIcon
-	case agentsvc.RuntimeModeFullAccess:
+	case agentproto.RuntimeModeFullAccess:
 		return agentShieldFullIcon
 	default:
 		return agentShieldWriteIcon
@@ -50,10 +50,10 @@ func agentSandboxIcon(mode string) iconRef {
 }
 
 func runtimeModeLimitsCacheKey(serverID, engine, cwd string) string {
-	return normalizeServerID(serverID) + "\x00" + agentsvc.NormalizeEngine(engine) + "\x00" + strings.TrimSpace(cwd)
+	return normalizeServerID(serverID) + "\x00" + agentproto.NormalizeEngine(engine) + "\x00" + strings.TrimSpace(cwd)
 }
 
-func (a *app) runtimeModeLimitsFor(serverID, engine, cwd string) ([]string, []agentsvc.RuntimeModeLimit, bool) {
+func (a *app) runtimeModeLimitsFor(serverID, engine, cwd string) ([]string, []agentproto.RuntimeModeLimit, bool) {
 	if a == nil || a.agent.statCaches.runtimeModeLimits == nil {
 		return nil, nil, false
 	}
@@ -68,7 +68,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 	if a == nil {
 		return
 	}
-	norm := agentsvc.NormalizeEngine(engine)
+	norm := agentproto.NormalizeEngine(engine)
 	if !a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits {
 		return
 	}
@@ -94,7 +94,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var resp agentsvc.RuntimeModeLimitsResponse
+		var resp agentproto.RuntimeModeLimitsResponse
 		_, err := a.callServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
 			"driver": norm,
 			"cwd":    cleanCwd,
@@ -126,41 +126,41 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 	}()
 }
 
-func (a *app) sandboxModesAndLimitsFor(tx locales.Messages, serverID, engine, cwd, effective string) ([]selectOption, map[string]agentsvc.RuntimeModeLimit) {
-	norm := agentsvc.NormalizeEngine(engine)
-	eff := agentsvc.NormalizeRuntimeMode(effective)
+func (a *app) sandboxModesAndLimitsFor(tx locales.Messages, serverID, engine, cwd, effective string) ([]selectOption, map[string]agentproto.RuntimeModeLimit) {
+	norm := agentproto.NormalizeEngine(engine)
+	eff := agentproto.NormalizeRuntimeMode(effective)
 	supported, limits, hasCached := a.runtimeModeLimitsFor(serverID, norm, cwd)
 
-	supportsAuto := eff == agentsvc.RuntimeModeAuto
+	supportsAuto := eff == agentproto.RuntimeModeAuto
 	if !supportsAuto {
 		catModes := a.supportedRuntimeModesForServer(serverID, norm)
 		switch {
 		case hasCached && len(supported) > 0 && a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits:
-			supportsAuto = slices.Contains(supported, agentsvc.RuntimeModeAuto)
+			supportsAuto = slices.Contains(supported, agentproto.RuntimeModeAuto)
 		case len(catModes) > 0:
-			supportsAuto = slices.Contains(catModes, agentsvc.RuntimeModeAuto)
+			supportsAuto = slices.Contains(catModes, agentproto.RuntimeModeAuto)
 		}
 	}
 
 	options := make([]selectOption, 0, 4)
-	options = append(options, selectOption{Value: agentsvc.RuntimeModeFullAccess, Label: tx.AgentSandboxFullAccess()})
+	options = append(options, selectOption{Value: agentproto.RuntimeModeFullAccess, Label: tx.AgentSandboxFullAccess()})
 	if supportsAuto {
-		options = append(options, selectOption{Value: agentsvc.RuntimeModeAuto, Label: tx.AgentSandboxAuto()})
+		options = append(options, selectOption{Value: agentproto.RuntimeModeAuto, Label: tx.AgentSandboxAuto()})
 	}
 	options = append(options,
-		selectOption{Value: agentsvc.RuntimeModeWorkspaceWrite, Label: tx.AgentSandboxWorkspaceWrite()},
-		selectOption{Value: agentsvc.RuntimeModeReadOnly, Label: tx.AgentSandboxReadOnly()},
+		selectOption{Value: agentproto.RuntimeModeWorkspaceWrite, Label: tx.AgentSandboxWorkspaceWrite()},
+		selectOption{Value: agentproto.RuntimeModeReadOnly, Label: tx.AgentSandboxReadOnly()},
 	)
 
-	var disabledMap map[string]agentsvc.RuntimeModeLimit
+	var disabledMap map[string]agentproto.RuntimeModeLimit
 	for _, lim := range limits {
 		if !lim.Disabled {
 			continue
 		}
 		if disabledMap == nil {
-			disabledMap = make(map[string]agentsvc.RuntimeModeLimit, len(limits))
+			disabledMap = make(map[string]agentproto.RuntimeModeLimit, len(limits))
 		}
-		disabledMap[agentsvc.NormalizeRuntimeMode(lim.Mode)] = lim
+		disabledMap[agentproto.NormalizeRuntimeMode(lim.Mode)] = lim
 	}
 	return options, disabledMap
 }
@@ -175,7 +175,7 @@ func sandboxModeLabel(tx locales.Messages, options []selectOption, eff string) s
 }
 
 func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, props agentSandboxSelectProps) ui.Element {
-	eff := agentsvc.NormalizeRuntimeMode(props.Effective)
+	eff := agentproto.NormalizeRuntimeMode(props.Effective)
 	options, disabledMap := a.sandboxModesAndLimitsFor(tx, props.ServerID, props.Engine, props.Cwd, eff)
 	surf := a.agentSurfaces(t, p)
 	shownLabel := sandboxModeLabel(tx, options, eff)
@@ -189,7 +189,7 @@ func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones 
 	}
 	iconColor := tones.Secondary
 	labelColor := tones.Secondary
-	if eff == agentsvc.RuntimeModeFullAccess {
+	if eff == agentproto.RuntimeModeFullAccess {
 		iconColor = p.Warning
 	}
 
@@ -258,7 +258,7 @@ func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones 
 				}
 			}
 			itemIconColor := tones.Secondary
-			if opt.Value == agentsvc.RuntimeModeFullAccess {
+			if opt.Value == agentproto.RuntimeModeFullAccess {
 				itemIconColor = p.Warning
 			}
 			item.Children(func() {
@@ -337,7 +337,7 @@ func (a *app) renderAgentSandboxPhoneButton(
 					applyTouchPressScale(c, row, 0.98, disableMotion)
 				}
 				rowIconCol := tones.Secondary
-				if itemOpt.Value == agentsvc.RuntimeModeFullAccess {
+				if itemOpt.Value == agentproto.RuntimeModeFullAccess {
 					rowIconCol = p.Warning
 				} else if isActive {
 					rowIconCol = p.Accent

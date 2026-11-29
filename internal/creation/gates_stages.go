@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"kong/internal/archlint"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 )
 
 type verifyBuildRunner struct {
@@ -74,7 +76,7 @@ func (r *verifyBuildRunner) legacyEmit(stage, msg string) {
 	r.emitProgress(stage, r.curProgress, "", msg)
 }
 
-func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, error) {
+func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, kongproto.GateStepStatus, error) {
 	cfg := r.cfg
 	// Gate 0: Diff & protected file boundary check across active stack + uncommitted worktree deltas.
 	r.emitProgress("gate0_boundary", 0.03, "", "== Gate 0: Boundary check ==")
@@ -82,7 +84,7 @@ func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, 
 	deltas, err := WorktreeDiff(cfg.StateDir)
 	if err != nil {
 		r.emitProgress("gate0_boundary", 0.03, "", err.Error())
-		return nil, false, GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
+		return nil, false, kongproto.GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
 	}
 	seenChanged := make(map[string]struct{}, len(deltas))
 	changedFiles := make([]string, 0, len(deltas))
@@ -100,23 +102,23 @@ func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, 
 		}
 		return nil
 	}
-	if wv, wErr := ActiveWorkingVersion(cfg.StateDir); wErr == nil && wv != nil {
+	if wv, wErr := workshopslot.ActiveWorkingVersion(cfg.StateDir); wErr == nil && wv != nil {
 		for _, fd := range wv.Files {
 			if err := recordChanged(fd.Path); err != nil {
 				r.emitProgress("gate0_boundary", 0.05, "", err.Error())
-				return nil, false, GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
+				return nil, false, kongproto.GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
 			}
 		}
 	}
-	if features, fErr := ListFeatures(cfg.StateDir); fErr == nil {
+	if features, fErr := workshopslot.ListFeatures(cfg.StateDir); fErr == nil {
 		for _, fp := range features {
-			if !fp.Enabled || fp.Status != FeatureStatusActive {
+			if !fp.Enabled || fp.Status != kongproto.FeatureStatusActive {
 				continue
 			}
 			for _, fd := range fp.Files {
 				if err := recordChanged(fd.Path); err != nil {
 					r.emitProgress("gate0_boundary", 0.05, "", err.Error())
-					return nil, false, GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
+					return nil, false, kongproto.GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
 				}
 			}
 		}
@@ -124,11 +126,11 @@ func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, 
 	for _, d := range deltas {
 		if err := recordChanged(d.Path); err != nil {
 			r.emitProgress("gate0_boundary", 0.05, "", err.Error())
-			return nil, false, GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
+			return nil, false, kongproto.GateStepStatus{}, fmt.Errorf("gate 0 boundary check: %w", err)
 		}
 	}
 	r.emitProgress("gate0_boundary", 0.10, fmt.Sprintf("%d file(s)", len(changedFiles)), "")
-	step := GateStepStatus{
+	step := kongproto.GateStepStatus{
 		Name:       "gate0_boundary",
 		Passed:     true,
 		DurationMS: time.Since(t0).Milliseconds(),
@@ -138,7 +140,7 @@ func (r *verifyBuildRunner) runGate0Boundary() ([]string, bool, GateStepStatus, 
 	return changedFiles, serverChanged, step, nil
 }
 
-func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc ResolvedToolchain, changedFiles []string) (GateStepStatus, error) {
+func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc ResolvedToolchain, changedFiles []string) (kongproto.GateStepStatus, error) {
 	cfg, repo := r.cfg, r.repo
 	// Gate 1: Static checks (mygo i18n check, generate, vet, archlint) & incremental tests.
 	r.emitProgress("gate1_static", 0.12, "mygo", "== Gate 1: i18n, generate & static checks ==")
@@ -152,7 +154,7 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			r.emitProgress("gate1_static", 0.21, "i18n", out)
 		}
 		if err != nil {
-			return GateStepStatus{}, fmt.Errorf("gate 1 (i18n check .): %w", err)
+			return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (i18n check .): %w", err)
 		}
 
 		r.emitProgress("gate1_static", 0.23, "locales", "")
@@ -161,7 +163,7 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			r.emitProgress("gate1_static", 0.27, "locales", genOut)
 		}
 		if err != nil {
-			return GateStepStatus{}, fmt.Errorf("gate 1 (generate .): %w", err)
+			return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (generate .): %w", err)
 		}
 
 		r.emitProgress("gate1_static", 0.29, "vet", "")
@@ -181,7 +183,7 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			if strings.TrimSpace(out) != "" && r.logSnapshot() == "" {
 				r.emitProgress("gate1_static", vetFrac, "vet", out)
 			}
-			return GateStepStatus{}, fmt.Errorf("gate 1 (vet .): %w", err)
+			return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (vet .): %w", err)
 		}
 	} else {
 		r.emitProgress("gate1_static", 0.24, "vet", "")
@@ -200,18 +202,18 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			if strings.TrimSpace(out) != "" && r.logSnapshot() == "" {
 				r.emitProgress("gate1_static", vetFrac, "vet", out)
 			}
-			return GateStepStatus{}, fmt.Errorf("gate 1 (go vet): %w", err)
+			return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (go vet): %w", err)
 		}
 	}
 
 	r.emitProgress("gate1_static", 0.35, "archlint", "")
 	archViols, archErr := archlint.CheckRepo(archlint.Options{RootDir: repo})
 	if archErr != nil {
-		return GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %w", archErr)
+		return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %w", archErr)
 	}
 	if len(archViols) > 0 {
 		r.emitProgress("gate1_static", 0.35, "archlint", archlint.FormatViolations(archViols))
-		return GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %d architectural violation(s)", len(archViols))
+		return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 (archlint): %d architectural violation(s)", len(archViols))
 	}
 
 	if !cfg.SkipGate1Test {
@@ -256,18 +258,18 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 			if plan.explicit {
 				args := append([]string{"test", "-mod=vendor", "-buildvcs=false", "-v"}, plan.packages...)
 				if err := runTestInvocation("Running Go tests ("+strings.Join(plan.packages, " ")+")...", args...); err != nil {
-					return GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
+					return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
 				}
 			} else {
 				if len(plan.packages) > 0 {
 					args := append([]string{"test", "-mod=vendor", "-buildvcs=false", "-short", "-v"}, plan.packages...)
 					if err := runTestInvocation("Running package tests: "+strings.Join(plan.packages, " "), args...); err != nil {
-						return GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
+						return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
 					}
 				}
 				if plan.rootRegex != "" {
 					if err := runTestInvocation("Running targeted root tests...", "test", "-mod=vendor", "-buildvcs=false", "-short", "-v", "-run", plan.rootRegex, "."); err != nil {
-						return GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
+						return kongproto.GateStepStatus{}, fmt.Errorf("gate 1 tests failed: %w", err)
 					}
 				}
 			}
@@ -276,7 +278,7 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 	} else {
 		r.emitProgress("gate1_tests", 0.64, "skipped", "")
 	}
-	step := GateStepStatus{
+	step := kongproto.GateStepStatus{
 		Name:       "gate1_verify",
 		Passed:     true,
 		DurationMS: time.Since(t1).Milliseconds(),
@@ -286,12 +288,12 @@ func (r *verifyBuildRunner) runGate1StaticAndTests(ctx context.Context, tc Resol
 	return step, nil
 }
 
-func (r *verifyBuildRunner) runGate2BuildArtifacts(ctx context.Context, tc ResolvedToolchain, serverChanged bool) (gate2BuildArtifacts, GateStepStatus, error) {
+func (r *verifyBuildRunner) runGate2BuildArtifacts(ctx context.Context, tc ResolvedToolchain, serverChanged bool) (gate2BuildArtifacts, kongproto.GateStepStatus, error) {
 	cfg, repo, buildID := r.cfg, r.repo, r.buildID
 	// Gate 2: Build libKongCore.dylib (+ kong if needed) into builds/pending/.
 	if tc.ZigBin == "" || !tc.Ready {
 		if _, sErr := os.Stat(tc.CCWrap); sErr != nil {
-			return gate2BuildArtifacts{}, GateStepStatus{}, errors.New("portable Zig + sysroot compiler is not ready")
+			return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, errors.New("portable Zig + sysroot compiler is not ready")
 		}
 	}
 	buildEnd := 0.94
@@ -301,15 +303,15 @@ func (r *verifyBuildRunner) runGate2BuildArtifacts(ctx context.Context, tc Resol
 	r.emitProgress("gate2_build", 0.65, "libKongCore.dylib", "== Gate 2: Building libKongCore.dylib (CLT-free) ==")
 	t2 := time.Now()
 
-	pendingDir := SlotDir(cfg.StateDir, SlotPending)
+	pendingDir := workshopslot.SlotDir(cfg.StateDir, kongproto.SlotPending)
 	_ = os.RemoveAll(pendingDir)
-	if err := EnsurePrivateDir(pendingDir); err != nil {
-		return gate2BuildArtifacts{}, GateStepStatus{}, err
+	if err := workshopslot.EnsurePrivateDir(pendingDir); err != nil {
+		return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, err
 	}
 
 	baseVer := cfg.BundleVersion
 	srcSHA := cfg.BundleSrcSHA
-	if base, bErr := LoadActiveBaseline(cfg.StateDir); bErr == nil {
+	if base, bErr := workshopslot.LoadActiveBaseline(cfg.StateDir); bErr == nil {
 		if baseVer == "" {
 			baseVer = base.Version
 		}
@@ -364,20 +366,20 @@ func (r *verifyBuildRunner) runGate2BuildArtifacts(ctx context.Context, tc Resol
 		if buildDiag.Len() == 0 && strings.TrimSpace(rawBuildOut) != "" {
 			r.emitProgress("gate2_build", buildFrac, "", rawBuildOut)
 		}
-		return gate2BuildArtifacts{}, GateStepStatus{}, fmt.Errorf("gate 2 build libKongCore.dylib failed: %w", err)
+		return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, fmt.Errorf("gate 2 build libKongCore.dylib failed: %w", err)
 	}
 	// Remove C header artifact emitted alongside -buildmode=c-shared.
 	_ = os.Remove(filepath.Join(pendingDir, "libKongCore.h"))
 	_ = os.Chmod(dylibOut, 0700)
 	r.emitProgress("gate2_build", buildEnd, "libKongCore.dylib", "")
 
-	dylibSHA, err := FileSHA256(dylibOut)
+	dylibSHA, err := workshopslot.FileSHA256(dylibOut)
 	if err != nil {
-		return gate2BuildArtifacts{}, GateStepStatus{}, err
+		return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, err
 	}
-	dylibCDHash, err := ExtractMachOCDHash(dylibOut)
+	dylibCDHash, err := workshopslot.ExtractMachOCDHash(dylibOut)
 	if err != nil {
-		return gate2BuildArtifacts{}, GateStepStatus{}, fmt.Errorf("extract CDHash: %w", err)
+		return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, fmt.Errorf("extract CDHash: %w", err)
 	}
 
 	var serverSHA string
@@ -419,17 +421,17 @@ func (r *verifyBuildRunner) runGate2BuildArtifacts(ctx context.Context, tc Resol
 			if srvDiag.Len() == 0 && strings.TrimSpace(sOut) != "" {
 				r.emitProgress("gate2_server", srvFrac, "", sOut)
 			}
-			return gate2BuildArtifacts{}, GateStepStatus{}, fmt.Errorf("gate 2 build kong failed: %w", err)
+			return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, fmt.Errorf("gate 2 build kong failed: %w", err)
 		}
 		_ = os.Chmod(serverOut, 0700)
-		serverSHA, err = FileSHA256(serverOut)
+		serverSHA, err = workshopslot.FileSHA256(serverOut)
 		if err != nil {
-			return gate2BuildArtifacts{}, GateStepStatus{}, err
+			return gate2BuildArtifacts{}, kongproto.GateStepStatus{}, err
 		}
 	}
 
 	r.emitProgress(finalStage, 0.98, "receipt", "")
-	step := GateStepStatus{
+	step := kongproto.GateStepStatus{
 		Name:       "gate2_build",
 		Passed:     true,
 		DurationMS: time.Since(t2).Milliseconds(),

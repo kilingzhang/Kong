@@ -5,6 +5,7 @@ package fake_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,9 +13,9 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/fake"
-	"kong/internal/usagesvc"
 
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+	"kong/internal/kongproto"
 )
 
 func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
@@ -23,16 +24,16 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 		Capabilities: fakeagent.DefaultCapabilities(),
 	})
 
-	reqOpened := make(chan agentsvc.PendingRequest, 1)
+	reqOpened := make(chan agentproto.PendingRequest, 1)
 	turn1Done := make(chan struct{})
 	turn2Interrupted := make(chan struct{})
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -72,11 +73,11 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
 		Title:       "fake test",
-		Engine:      agentsvc.EngineFake,
-		RuntimeMode: agentsvc.RuntimeModeWorkspaceWrite,
+		Engine:      agentproto.EngineFake,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -110,15 +111,15 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 		ctrl.Complete()
 	})
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "inspect", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "inspect", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions turn 1: %v", err)
 	}
 
 	req := <-reqOpened
-	if req.Kind != agentsvc.PendingRequestCommandExecution || req.Command != "ls -la" {
+	if req.Kind != agentproto.PendingRequestCommandExecution || req.Command != "ls -la" {
 		t.Fatalf("unexpected pending request: %+v", req)
 	}
-	if err := svc.RespondRequest(ctx, sess.ID, req.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(ctx, sess.ID, req.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatalf("RespondRequest: %v", err)
 	}
 	<-turn1Done
@@ -157,11 +158,11 @@ func TestFakeDriverTurnInterleavingApprovalSteerAndInterrupt(t *testing.T) {
 		_ = ctrl.AwaitInterrupt(ctx)
 	})
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 2", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 2", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions turn 2: %v", err)
 	}
 	<-steerReady
-	if _, _, err := svc.SteerTurn(ctx, agentsvc.StartTurnOptions{
+	if _, _, err := svc.SteerTurn(ctx, agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    "change direction",
 	}); err != nil {
@@ -186,7 +187,7 @@ func TestFakeDriverBackgroundTaskStopAndMetadata(t *testing.T) {
 	})
 	drv := fake.NewDriver(client)
 
-	status, err := drv.Status(ctx, agentsvc.ProviderStatusOptions{})
+	status, err := drv.Status(ctx, agentproto.ProviderStatusOptions{})
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
@@ -199,12 +200,12 @@ func TestFakeDriverBackgroundTaskStopAndMetadata(t *testing.T) {
 
 	var (
 		mu         sync.Mutex
-		evts       []agentsvc.SessionEvent
+		evts       []agentproto.SessionEvent
 		turnDoneCh = make(chan struct{})
 	)
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID: "sess-bg",
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			evts = append(evts, ev)
 			mu.Unlock()
@@ -268,14 +269,14 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 
 	var (
 		mu             sync.Mutex
-		statusUpdates  []agentsvc.ProviderStatusSnapshot
+		statusUpdates  []agentproto.ProviderStatusSnapshot
 		rateUpdates    int
 		childIDsByTurn []string
-		turnDone       = make(chan agentsvc.SessionEvent, 16)
-		reqOpened      = make(chan agentsvc.PendingRequest, 16)
+		turnDone       = make(chan agentproto.SessionEvent, 16)
+		reqOpened      = make(chan agentproto.PendingRequest, 16)
 		promptSuggs    = make(chan string, 16)
 	)
-	waitParentTurnDone := func(parentSessionID string) agentsvc.SessionEvent {
+	waitParentTurnDone := func(parentSessionID string) agentproto.SessionEvent {
 		t.Helper()
 		for {
 			ev := <-turnDone
@@ -286,17 +287,17 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	}
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: stateDir,
-		OnProviderStatusChanged: func(snap agentsvc.ProviderStatusSnapshot) {
+		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {
 			mu.Lock()
 			statusUpdates = append(statusUpdates, snap)
 			mu.Unlock()
 		},
-		OnRateLimitsUpdated: func(_ usagesvc.ProviderAccountLimits) {
+		OnRateLimitsUpdated: func(_ kongproto.ProviderAccountLimits) {
 			mu.Lock()
 			rateUpdates++
 			mu.Unlock()
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			switch ev.Type {
 			case "request_opened":
 				if ev.Request != nil {
@@ -334,22 +335,22 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
 		Title:       "demo full",
-		Engine:      agentsvc.EngineFake,
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		Engine:      agentproto.EngineFake,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
 	// 1. /demo-mcp even under full-access must open ordered 4-field mcpElicitation via BypassOverride.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-mcp", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-mcp", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn(/demo-mcp): %v", err)
 	}
 	elicitReq := <-reqOpened
-	if elicitReq.Kind != agentsvc.PendingRequestMcpElicitation || elicitReq.ServerName != "linear" {
+	if elicitReq.Kind != agentproto.PendingRequestMcpElicitation || elicitReq.ServerName != "linear" {
 		t.Fatalf("unexpected elicitation request: %+v", elicitReq)
 	}
 	if len(elicitReq.ElicitationFields) != 4 ||
@@ -359,7 +360,7 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 		elicitReq.ElicitationFields[3].Name != "scopes" {
 		t.Fatalf("unexpected ordered elicitation fields: %+v", elicitReq.ElicitationFields)
 	}
-	if err := svc.RespondRequest(ctx, sess.ID, elicitReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(ctx, sess.ID, elicitReq.ID, agentproto.RequestDecision{
 		Action: "accept",
 		Answers: map[string][]string{
 			"team":        {"KONG"},
@@ -377,7 +378,7 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	}
 
 	// 2. /demo-subagents spawns real persisted child subagent sessions that hydrate cleanly.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-subagents", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-subagents", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn(/demo-subagents): %v", err)
 	}
 	evSub := waitParentTurnDone(sess.ID)
@@ -401,11 +402,11 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	}
 
 	// 3. /demo-media resolves citations through Service.ReadMemoryCitationSources (fake-demo-assets).
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-media", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-media", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn(/demo-media): %v", err)
 	}
 	waitParentTurnDone(sess.ID)
-	cits := svc.ReadMemoryCitationSources(ctx, []agentsvc.MemoryCitationEntryMeta{
+	cits := svc.ReadMemoryCitationSources(ctx, []agentproto.MemoryCitationEntryMeta{
 		{Path: "docs/architecture.md", LineStart: 3, LineEnd: 6},
 	})
 	if len(cits) != 1 || !strings.Contains(cits[0].Excerpt, "agentchat.Port") {
@@ -413,7 +414,7 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	}
 
 	// 4. /demo-alerts sets LastErrorActionURL on failed turn + updates rate limit usage snapshot.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-alerts", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-alerts", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn(/demo-alerts): %v", err)
 	}
 	evErr := waitParentTurnDone(sess.ID)
@@ -435,7 +436,7 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	if err := svc.CompactSession(ctx, sess.ID); err != nil {
 		t.Fatalf("CompactSession: %v", err)
 	}
-	forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{SessionID: sess.ID})
+	forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: sess.ID})
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
@@ -450,7 +451,7 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	if err != nil || len(snapEn.SlashCommands) == 0 {
 		t.Fatalf("Configure locale: snap=%+v err=%v", snapEn, err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-caps-basic", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "/demo-caps-basic", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn(/demo-caps-basic): %v", err)
 	}
 	waitParentTurnDone(sess.ID)
@@ -473,15 +474,15 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 		Capabilities: fakeagent.DefaultCapabilities(),
 	})
 
-	reqOpened := make(chan agentsvc.PendingRequest, 1)
+	reqOpened := make(chan agentproto.PendingRequest, 1)
 	turnDone := make(chan struct{})
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -512,11 +513,11 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
 		Title:       "fake user input order",
-		Engine:      agentsvc.EngineFake,
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		Engine:      agentproto.EngineFake,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -548,15 +549,15 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 		ctrl.Complete()
 	})
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Continue", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Continue", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 
 	req := <-reqOpened
-	if req.Kind != agentsvc.PendingRequestUserInput || len(req.Questions) != 1 {
+	if req.Kind != agentproto.PendingRequestUserInput || len(req.Questions) != 1 {
 		t.Fatalf("unexpected pending user input request: %+v", req)
 	}
-	if err := svc.RespondRequest(ctx, sess.ID, req.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(ctx, sess.ID, req.ID, agentproto.RequestDecision{
 		Action:  "accept",
 		Answers: map[string][]string{"preset": {"Full capabilities"}},
 	}); err != nil {
@@ -575,7 +576,7 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 		}
 		if ev.Type == "item_completed" && ev.Item != nil {
 			completedKinds = append(completedKinds, ev.Item.Kind)
-			if ev.Item.Kind == agentsvc.TurnItemKindAnsweredInput {
+			if ev.Item.Kind == agentproto.TurnItemKindAnsweredInput {
 				answeredIdx = idx
 			}
 			if ev.Item.Kind == "assistant" {
@@ -592,7 +593,7 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 		t.Fatalf("expected item_completed(answered_input) < request_resolved < item_completed(assistant), got answered=%d resolved=%d assistant=%d",
 			answeredIdx, resolvedIdx, assistantIdx)
 	}
-	wantOrder := []string{"user", "thought", agentsvc.TurnItemKindAnsweredInput, "assistant"}
+	wantOrder := []string{"user", "thought", agentproto.TurnItemKindAnsweredInput, "assistant"}
 	if strings.Join(completedKinds, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("completedKinds = %v, want %v", completedKinds, wantOrder)
 	}

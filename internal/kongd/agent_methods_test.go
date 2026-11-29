@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,6 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 )
 
 type testWireUserInput struct {
@@ -174,10 +174,10 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		return apiErr
 	}
 	type sessionReply struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	createSide := func() agentsvc.Session {
+	createSide := func() agentproto.Session {
 		t.Helper()
 		var reply sessionReply
 		if apiErr := call("agent.sidechat.create", "parent_session_id", parent.ID, &reply); apiErr != nil {
@@ -185,7 +185,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		}
 		side := reply.Session
 		if side.ID == "" || side.Lineage.ParentSessionID != parent.ID || !side.IsSideChat() ||
-			side.SideChat == nil || !side.SideChat.ForkPending || side.IsRetainedSideChat() || !slices.ContainsFunc(reply.Index.Sessions, func(session agentsvc.Session) bool {
+			side.SideChat == nil || !side.SideChat.ForkPending || side.IsRetainedSideChat() || !slices.ContainsFunc(reply.Index.Sessions, func(session agentproto.Session) bool {
 			return session.ID == side.ID
 		}) {
 			t.Fatalf("unexpected created side chat: %+v", reply)
@@ -200,7 +200,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		t.Fatalf("merge-back of unstarted side chat returned %v", apiErr)
 	}
 
-	if _, _, err := server.agent.StartTurnWithOptions(ctx, side.ID, "Why does it fail?", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := server.agent.StartTurnWithOptions(ctx, side.ID, "Why does it fail?", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Message != "Available after a finished reply." {
@@ -243,7 +243,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	}
 	for _, sessionID := range []string{parent.ID, side.ID, unused.ID, sibling.ID, other.ID} {
 		server.attachAgentSession(peer, sessionID)
-		if _, err := server.terms.Create(termsvc.CreateParams{
+		if _, err := server.terms.Create(kongproto.CreateParams{
 			ProjectID: project.ID, AgentSessionID: sessionID, Cwd: repoDir, Command: []string{"/bin/sh"},
 		}); err != nil {
 			t.Fatal(err)
@@ -261,12 +261,12 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	closeSide(side.ID, false)
 	closeSide(unused.ID, true)
 	if _, active := server.findActiveSession(unused.ID); active || server.agentSubState.agentSubs[unused.ID] != nil ||
-		slices.ContainsFunc(server.terms.List(), func(info termsvc.SessionInfo) bool { return info.AgentSessionID == unused.ID }) {
+		slices.ContainsFunc(server.terms.List(), func(info kongproto.SessionInfo) bool { return info.AgentSessionID == unused.ID }) {
 		t.Fatal("unused side chat close left session resources")
 	}
 
 	var deleted struct {
-		Index agentsvc.IndexSnapshot `json:"index"`
+		Index agentproto.IndexSnapshot `json:"index"`
 	}
 	if apiErr := call("agent.session.delete", "session_id", parent.ID, &deleted); apiErr != nil {
 		t.Fatal(apiErr)
@@ -453,10 +453,10 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 
 	var (
 		c1Mu     sync.Mutex
-		c1Events []agentsvc.SessionEvent
+		c1Events []agentproto.SessionEvent
 		c1Index  int
 		c2Mu     sync.Mutex
-		c2Events []agentsvc.SessionEvent
+		c2Events []agentproto.SessionEvent
 		c2Index  int
 	)
 
@@ -471,7 +471,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 				c1Index++
 				c1Mu.Unlock()
 			case "agent_session_event":
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					c1Mu.Lock()
 					c1Events = append(c1Events, sev)
@@ -496,7 +496,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 				c2Index++
 				c2Mu.Unlock()
 			case "agent_session_event":
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					c2Mu.Lock()
 					c2Events = append(c2Events, sev)
@@ -515,13 +515,13 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessAResp, sessBResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Sess A"}, &sessAResp); err != nil {
 		t.Fatalf("create sess A: %v", err)
@@ -600,7 +600,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	c2Mu.Unlock()
 
 	// Verify hydrate returns sessA's history.
-	var hyd agentsvc.HydrateResult
+	var hyd agentproto.HydrateResult
 	if _, err := c1.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessA, "hydrate": true}, &hyd); err != nil {
 		t.Fatalf("re-attach hydrate A: %v", err)
 	}
@@ -630,37 +630,37 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 
 	// Verify runtime_mode passes cleanly through agent.session.create and agent.turn.start.
 	var sbSessResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.create", map[string]any{
 		"project_id":   projResp.Project.ID,
 		"title":        "Runtime Mode Sess",
-		"runtime_mode": agentsvc.RuntimeModeReadOnly,
+		"runtime_mode": agentproto.RuntimeModeReadOnly,
 	}, &sbSessResp); err != nil {
 		t.Fatalf("agent.session.create with runtime_mode: %v", err)
 	}
-	if sbSessResp.Session.RuntimeMode != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected created runtime_mode=%q, got %q", agentsvc.RuntimeModeReadOnly, sbSessResp.Session.RuntimeMode)
+	if sbSessResp.Session.RuntimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("expected created runtime_mode=%q, got %q", agentproto.RuntimeModeReadOnly, sbSessResp.Session.RuntimeMode)
 	}
 	var sbTurnResp struct {
-		Session agentsvc.Session `json:"session"`
-		TurnID  string           `json:"turn_id"`
+		Session agentproto.Session `json:"session"`
+		TurnID  string             `json:"turn_id"`
 	}
 	if _, err := c1.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":   sbSessResp.Session.ID,
 		"prompt":       "switch runtime mode",
-		"runtime_mode": agentsvc.RuntimeModeFullAccess,
+		"runtime_mode": agentproto.RuntimeModeFullAccess,
 	}, &sbTurnResp); err != nil {
 		t.Fatalf("agent.turn.start with runtime_mode: %v", err)
 	}
-	if sbTurnResp.Session.RuntimeMode != agentsvc.RuntimeModeFullAccess || sbTurnResp.TurnID == "" {
-		t.Fatalf("expected updated runtime_mode=%q and turn_id, got %+v", agentsvc.RuntimeModeFullAccess, sbTurnResp)
+	if sbTurnResp.Session.RuntimeMode != agentproto.RuntimeModeFullAccess || sbTurnResp.TurnID == "" {
+		t.Fatalf("expected updated runtime_mode=%q and turn_id, got %+v", agentproto.RuntimeModeFullAccess, sbTurnResp)
 	}
 
 	// Verify codex.project.pin, codex.session.pin, and codex.session.pin_move RPCs.
 	var pinProjResp struct {
-		Project agentsvc.Project       `json:"project"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Project agentproto.Project       `json:"project"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.project.pin", map[string]any{"project_id": projResp.Project.ID, "pinned": true}, &pinProjResp); err != nil {
 		t.Fatalf("agent.project.pin: %v", err)
@@ -673,8 +673,8 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 
 	var pinSessA, pinSessB struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.pin", map[string]any{"session_id": sessA, "pinned": true}, &pinSessA); err != nil {
 		t.Fatalf("agent.session.pin A: %v", err)
@@ -686,8 +686,8 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		t.Fatalf("unexpected pin order keys: A=%+v B=%+v", pinSessA.Session, pinSessB.Session)
 	}
 	var moveResp struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.pin_move", map[string]any{"session_id": sessB, "delta": -1}, &moveResp); err != nil {
 		t.Fatalf("agent.session.pin_move: %v", err)
@@ -697,8 +697,8 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 
 	var settleResp struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": true}, &settleResp); err != nil {
 		t.Fatalf("agent.session.settle true: %v", err)
@@ -707,8 +707,8 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		t.Fatalf("expected settled sessB with cleared pin state, got %+v", settleResp.Session)
 	}
 	var unsettleResp struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessB, "settled": false}, &unsettleResp); err != nil {
 		t.Fatalf("agent.session.settle false: %v", err)
@@ -722,8 +722,8 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		t.Fatalf("agent.session.settle true before unread: %v", err)
 	}
 	var unreadResp struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.unread", map[string]any{"session_id": sessB, "unread": true}, &unreadResp); err != nil {
 		t.Fatalf("agent.session.unread true: %v", err)
@@ -731,7 +731,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	if unreadResp.Session.SettledAt != nil || !unreadResp.Session.HasUnread {
 		t.Fatalf("expected unread true to reopen sessB with HasUnread=true, got %+v", unreadResp.Session)
 	}
-	if !slices.ContainsFunc(unreadResp.Index.Sessions, func(s agentsvc.Session) bool {
+	if !slices.ContainsFunc(unreadResp.Index.Sessions, func(s agentproto.Session) bool {
 		return s.ID == sessB && s.HasUnread && s.SettledAt == nil
 	}) {
 		t.Fatalf("expected index snapshot to include unread reopened sessB")
@@ -911,7 +911,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -919,7 +919,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_session_event" {
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					evMu.Lock()
 					events = append(events, sev)
@@ -934,13 +934,13 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "M2", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatal(err)
 	}
 	var sessResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID}, &sessResp); err != nil {
 		t.Fatal(err)
@@ -1017,7 +1017,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		t.Fatal("timed out waiting for request_opened over WebSocket")
 	}
 
-	var idxSnap agentsvc.IndexSnapshot
+	var idxSnap agentproto.IndexSnapshot
 	if _, err := cl.Call(ctx, "agent.index.list", nil, &idxSnap); err != nil {
 		t.Fatal(err)
 	}
@@ -1059,7 +1059,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 
 	// 4. codex.files.search
 	var filesResp struct {
-		Hits []agentsvc.FuzzyFileHit `json:"hits"`
+		Hits []agentproto.FuzzyFileHit `json:"hits"`
 	}
 	if _, err := cl.Call(ctx, "agent.files.search", map[string]any{"project_id": projResp.Project.ID, "query": "READ", "limit": 5}, &filesResp); err != nil {
 		t.Fatalf("agent.files.search: %v", err)
@@ -1070,7 +1070,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 
 	// 5. codex.skills.list (cached & force_reload)
 	var skillsResp struct {
-		Skills []agentsvc.SkillMeta `json:"skills"`
+		Skills []agentproto.SkillMeta `json:"skills"`
 	}
 	if _, err := cl.Call(ctx, "agent.skills.list", map[string]any{"project_id": projResp.Project.ID}, &skillsResp); err != nil {
 		t.Fatalf("agent.skills.list: %v", err)
@@ -1095,7 +1095,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		t.Fatalf("agent.session.compact: %v", err)
 	}
 
-	var hydResp agentsvc.HydrateResult
+	var hydResp agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessResp.Session.ID, "hydrate": true}, &hydResp); err != nil {
 		t.Fatalf("agent.session.attach hydrate: %v", err)
 	}
@@ -1295,7 +1295,7 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -1303,7 +1303,7 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_session_event" {
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					evMu.Lock()
 					events = append(events, sev)
@@ -1318,8 +1318,8 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	defer cl.Close(ctx)
 
 	// 1. provider.status(codex) exposes input_modalities over WebSocket.
-	var statusResp agentsvc.ProviderStatusSnapshot
-	if _, err := cl.Call(ctx, "provider.status", map[string]any{"driver": agentsvc.EngineCodex}, &statusResp); err != nil {
+	var statusResp agentproto.ProviderStatusSnapshot
+	if _, err := cl.Call(ctx, "provider.status", map[string]any{"driver": agentproto.EngineCodex}, &statusResp); err != nil {
 		t.Fatalf("provider.status(codex): %v", err)
 	}
 	if len(statusResp.Models) != 2 ||
@@ -1329,13 +1329,13 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	}
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "MM", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatal(err)
 	}
 	var sessResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID}, &sessResp); err != nil {
 		t.Fatal(err)
@@ -1351,12 +1351,12 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	if _, err := cl.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id": sessResp.Session.ID,
 		"prompt":     "",
-		"media": []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Detail: agentsvc.ImageDetailHigh},
-			{Kind: agentsvc.MediaKindImage, URL: "https://example.com/pic.png", Detail: agentsvc.ImageDetailLow},
-			{Kind: agentsvc.MediaKindLocalAudio, Path: audPath, Name: "Note", DurationMs: 2500, MimeType: "audio/wav"},
-			{Kind: agentsvc.MediaKindAudio, FileID: "file-aud-ws"},
-			{Kind: agentsvc.MediaKindFile, Path: svgPath},
+		"media": []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Detail: agentproto.ImageDetailHigh},
+			{Kind: agentproto.MediaKindImage, URL: "https://example.com/pic.png", Detail: agentproto.ImageDetailLow},
+			{Kind: agentproto.MediaKindLocalAudio, Path: audPath, Name: "Note", DurationMs: 2500, MimeType: "audio/wav"},
+			{Kind: agentproto.MediaKindAudio, FileID: "file-aud-ws"},
+			{Kind: agentproto.MediaKindFile, Path: svgPath},
 		},
 	}, &startResp); err != nil {
 		t.Fatalf("agent.turn.start with media: %v", err)
@@ -1386,8 +1386,8 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	if _, err := cl.Call(ctx, "agent.turn.steer", map[string]any{
 		"session_id": sessResp.Session.ID,
 		"prompt":     "",
-		"media": []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalAudio, Path: audPath, Name: "Voice steer", DurationMs: 900, MimeType: "audio/wav"},
+		"media": []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalAudio, Path: audPath, Name: "Voice steer", DurationMs: 900, MimeType: "audio/wav"},
 		},
 	}, &steerResp); err != nil {
 		t.Fatalf("agent.turn.steer with media: %v", err)
@@ -1526,7 +1526,7 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.ProviderBinaryState
+		events []agentproto.ProviderBinaryState
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -1534,8 +1534,8 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_binary_changed" {
-				var st agentsvc.ProviderBinaryState
-				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentsvc.EngineCodex {
+				var st agentproto.ProviderBinaryState
+				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentproto.EngineCodex {
 					evMu.Lock()
 					events = append(events, st)
 					evMu.Unlock()
@@ -1548,54 +1548,54 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var st agentsvc.ProviderBinaryState
-	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+	var st agentproto.ProviderBinaryState
+	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st); err != nil {
 		t.Fatalf("provider.binary.status: %v", err)
 	}
 	if st.Installed || !st.CanInstallManaged {
 		t.Fatalf("unexpected initial RPC binary status: %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineCodex}, &st); err != nil {
 		t.Fatalf("provider.binary.check_updates: %v", err)
 	}
 	if st.LatestVersion != "0.169.0" {
 		t.Fatalf("expected LatestVersion 0.169.0, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.install", map[string]any{"driver": agentproto.EngineCodex}, &st); err != nil {
 		t.Fatalf("provider.binary.install: %v", err)
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+		if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st); err != nil {
 			t.Fatal(err)
 		}
-		if st.Phase == agentsvc.BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0" {
+		if st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.169.0" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if st.Phase != agentsvc.BinaryPhaseSucceeded || !st.ManagedInstalled || st.InstalledVersion != "0.169.0" {
+	if st.Phase != agentproto.BinaryPhaseSucceeded || !st.ManagedInstalled || st.InstalledVersion != "0.169.0" {
 		t.Fatalf("expected installed 0.169.0 over RPC, got %+v", st)
 	}
 
 	if _, err := cl.Call(ctx, "provider.binary.configure", map[string]any{
-		"driver": agentsvc.EngineCodex,
-		"config": agentsvc.ProviderBinaryConfig{
-			Mode:              agentsvc.BinaryModeManaged,
-			Channel:           agentsvc.BinaryChannelStable,
+		"driver": agentproto.EngineCodex,
+		"config": agentproto.ProviderBinaryConfig{
+			Mode:              agentproto.BinaryModeManaged,
+			Channel:           agentproto.BinaryChannelStable,
 			AutoUpdateEngines: true,
 		},
 	}, &st); err != nil {
 		t.Fatalf("provider.binary.configure: %v", err)
 	}
-	if !st.Config.AutoUpdateEngines || st.Config.Mode != agentsvc.BinaryModeManaged {
+	if !st.Config.AutoUpdateEngines || st.Config.Mode != agentproto.BinaryModeManaged {
 		t.Fatalf("expected configured binary state, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": agentproto.EngineCodex}, &st); err != nil {
 		t.Fatalf("provider.binary.uninstall: %v", err)
 	}
 	if st.Installed || st.ManagedInstalled || st.CanRemoveManaged {
@@ -1714,9 +1714,9 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 
 	var (
 		mu          sync.Mutex
-		expEvents   []agentsvc.ExperimentalState
-		sessEvents  []agentsvc.SessionEvent
-		suggestionC = make(chan agentsvc.SessionEvent, 4)
+		expEvents   []agentproto.ExperimentalState
+		sessEvents  []agentproto.SessionEvent
+		suggestionC = make(chan agentproto.SessionEvent, 4)
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -1725,14 +1725,14 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_experimental_changed":
-				var st agentsvc.ExperimentalState
+				var st agentproto.ExperimentalState
 				if json.Unmarshal(ev.Data, &st) == nil {
 					mu.Lock()
 					expEvents = append(expEvents, st)
 					mu.Unlock()
 				}
 			case "agent_session_event":
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					mu.Lock()
 					sessEvents = append(sessEvents, sev)
@@ -1752,7 +1752,7 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var initSt agentsvc.ExperimentalState
+	var initSt agentproto.ExperimentalState
 	if _, err := cl.Call(ctx, "agent.experimental.status", nil, &initSt); err != nil {
 		t.Fatalf("agent.experimental.status: %v", err)
 	}
@@ -1760,8 +1760,8 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 		t.Fatalf("unexpected initial experimental state: %+v", initSt)
 	}
 
-	var nextSt agentsvc.ExperimentalState
-	if _, err := cl.Call(ctx, "agent.experimental.configure", agentsvc.ExperimentalConfig{PromptSuggestions: true}, &nextSt); err != nil {
+	var nextSt agentproto.ExperimentalState
+	if _, err := cl.Call(ctx, "agent.experimental.configure", agentproto.ExperimentalConfig{PromptSuggestions: true}, &nextSt); err != nil {
 		t.Fatalf("agent.experimental.configure: %v", err)
 	}
 	if !nextSt.Config.PromptSuggestions {
@@ -1769,13 +1769,13 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	}
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Existing Session"}, &sessResp); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
@@ -1794,7 +1794,7 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 		}
 	case <-time.After(4 * time.Second):
 		mu.Lock()
-		got := append([]agentsvc.SessionEvent(nil), sessEvents...)
+		got := append([]agentproto.SessionEvent(nil), sessEvents...)
 		mu.Unlock()
 		t.Fatalf("timed out waiting for prompt_suggestion session event; saw %+v", got)
 	}
@@ -1811,7 +1811,7 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessResp.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.detach: %v", err)
 	}
-	var attachNoSeq agentsvc.HydrateResult
+	var attachNoSeq agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id": sessResp.Session.ID,
 		"hydrate":    false,
@@ -1824,7 +1824,7 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessResp.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.detach 2: %v", err)
 	}
-	var attachReplay agentsvc.HydrateResult
+	var attachReplay agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id":   sessResp.Session.ID,
 		"hydrate":      false,
@@ -1893,17 +1893,17 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	local := &controlConn{principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
 	untrusted := &controlConn{principal: kongproto.Principal{Kind: "anonymous", Transport: "tcp"}}
 	paired := &controlConn{principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
-	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *kongproto.APIError) {
+	configure := func(cc *controlConn, enabled bool) (agentproto.ExperimentalState, *kongproto.APIError) {
 		t.Helper()
-		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})
+		payload, err := json.Marshal(agentproto.ExperimentalConfig{PromptSuggestions: enabled})
 		if err != nil {
 			t.Fatal(err)
 		}
 		raw, apiErr := server.dispatchAgentMethod(ctx, cc, "agent.experimental.configure", payload)
 		if apiErr != nil {
-			return agentsvc.ExperimentalState{}, apiErr
+			return agentproto.ExperimentalState{}, apiErr
 		}
-		var st agentsvc.ExperimentalState
+		var st agentproto.ExperimentalState
 		if err := json.Unmarshal(raw, &st); err != nil {
 			t.Fatalf("decode configure response: %v", err)
 		}
@@ -2009,7 +2009,7 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.ArchivePolicyConfig
+		events []agentproto.ArchivePolicyConfig
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -2017,7 +2017,7 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_archive_policy_changed" {
-				var cfg agentsvc.ArchivePolicyConfig
+				var cfg agentproto.ArchivePolicyConfig
 				if json.Unmarshal(ev.Data, &cfg) == nil {
 					evMu.Lock()
 					events = append(events, cfg)
@@ -2031,32 +2031,32 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var initial agentsvc.ArchivePolicyConfig
+	var initial agentproto.ArchivePolicyConfig
 	if _, err := cl.Call(ctx, "agent.archive_policy.status", nil, &initial); err != nil {
 		t.Fatalf("agent.archive_policy.status: %v", err)
 	}
-	if initial.SettledAfter != agentsvc.AutoArchiveSettled3d {
+	if initial.SettledAfter != agentproto.AutoArchiveSettled3d {
 		t.Fatalf("initial policy = %+v, want 3d", initial)
 	}
 
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "P", "root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessOut struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Done task"}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
 
-	var updated agentsvc.ArchivePolicyConfig
-	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled7d}, &updated); err != nil {
+	var updated agentproto.ArchivePolicyConfig
+	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled7d}, &updated); err != nil {
 		t.Fatalf("agent.archive_policy.configure(7d): %v", err)
 	}
-	if updated.SettledAfter != agentsvc.AutoArchiveSettled7d {
+	if updated.SettledAfter != agentproto.AutoArchiveSettled7d {
 		t.Fatalf("updated policy = %+v, want 7d", updated)
 	}
 
@@ -2075,7 +2075,7 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 	}
 
 	// Re-applying identical policy must not re-broadcast.
-	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled7d}, &updated); err != nil {
+	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled7d}, &updated); err != nil {
 		t.Fatalf("repeat configure: %v", err)
 	}
 	time.Sleep(150 * time.Millisecond)
@@ -2215,7 +2215,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		evMu        sync.Mutex
 		singleCount int
 		batchCount  int
-		batchEvents []agentsvc.SessionEvent
+		batchEvents []agentproto.SessionEvent
 		turnDoneC   = make(chan struct{}, 2)
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
@@ -2225,7 +2225,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_session_event":
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
 					evMu.Lock()
 					singleCount++
@@ -2238,7 +2238,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 					}
 				}
 			case "agent_session_events_batch":
-				var batch []agentsvc.SessionEvent
+				var batch []agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &batch) == nil {
 					evMu.Lock()
 					batchCount++
@@ -2254,7 +2254,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
@@ -2262,8 +2262,8 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 
 	// 1. Create with attach=true subscribes atomically without needing codex.session.attach.
 	var createResp struct {
-		Session  agentsvc.Session `json:"session"`
-		Attached bool             `json:"attached"`
+		Session  agentproto.Session `json:"session"`
+		Attached bool               `json:"attached"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
@@ -2280,7 +2280,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": createResp.Session.ID}, nil); err != nil {
 		t.Fatalf("agent.session.detach: %v", err)
 	}
-	var idleAttach agentsvc.HydrateResult
+	var idleAttach agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id":   createResp.Session.ID,
 		"hydrate":      false,
@@ -2318,7 +2318,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	singleBefore := singleCount
 	evMu.Unlock()
 
-	var replayRes agentsvc.HydrateResult
+	var replayRes agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id":   createResp.Session.ID,
 		"hydrate":      false,
@@ -2459,7 +2459,7 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 	defer cl.Close(ctx)
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
@@ -2493,12 +2493,12 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 	failThreadStart = false
 	mu.Unlock()
 	var createResp struct {
-		Session     agentsvc.Session       `json:"session"`
-		Index       agentsvc.IndexSnapshot `json:"index"`
-		Attached    bool                   `json:"attached"`
-		LastSeq     uint64                 `json:"last_seq"`
-		TurnStarted bool                   `json:"turn_started"`
-		TurnID      string                 `json:"turn_id"`
+		Session     agentproto.Session       `json:"session"`
+		Index       agentproto.IndexSnapshot `json:"index"`
+		Attached    bool                     `json:"attached"`
+		LastSeq     uint64                   `json:"last_seq"`
+		TurnStarted bool                     `json:"turn_started"`
+		TurnID      string                   `json:"turn_id"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
@@ -2679,13 +2679,13 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	}
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id":   projResp.Project.ID,
@@ -2696,7 +2696,7 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	}
 
 	// 2. First force refresh pulls v1 turns and attaches the client.
-	var hyd1 agentsvc.HydrateResult
+	var hyd1 agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{"session_id": createResp.Session.ID}, &hyd1); err != nil {
 		t.Fatalf("agent.session.refresh (v1): %v", err)
 	}
@@ -2710,7 +2710,7 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	extraTurn = true
 	mu.Unlock()
 
-	var hyd2 agentsvc.HydrateResult
+	var hyd2 agentproto.HydrateResult
 	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{"session_id": createResp.Session.ID}, &hyd2); err != nil {
 		t.Fatalf("agent.session.refresh (v2): %v", err)
 	}

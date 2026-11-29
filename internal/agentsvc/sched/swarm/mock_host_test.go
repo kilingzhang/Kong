@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,8 +17,8 @@ import (
 type wakeCall struct {
 	SessionID string
 	Prompt    string
-	Override  *agentsvc.ExecutionProfile
-	Handoff   *agentsvc.HandoffBundle
+	Override  *agentproto.ExecutionProfile
+	Handoff   *agentproto.HandoffBundle
 }
 
 type mockWorktreeManager struct {
@@ -128,7 +129,7 @@ func newMockMCPGateway() *mockMCPGateway {
 	return &mockMCPGateway{}
 }
 
-func (g *mockMCPGateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+func (g *mockMCPGateway) AttachSession(sess *agentproto.Session) (string, string, error) {
 	return "http://127.0.0.1:0/mcp", "mock-token", nil
 }
 
@@ -138,7 +139,7 @@ func (g *mockMCPGateway) RevokeSession(sessionID string) {
 	g.revoked = append(g.revoked, sessionID)
 }
 
-func (g *mockMCPGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
+func (g *mockMCPGateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
 	return ToolDescriptors()
 }
 
@@ -178,23 +179,23 @@ type mockSchedulerHost struct {
 	childSeq atomic.Uint64
 
 	mu          sync.Mutex
-	projects    map[string]agentsvc.Project
-	sessions    map[string]agentsvc.Session
-	archived    map[string]agentsvc.Session
+	projects    map[string]agentproto.Project
+	sessions    map[string]agentproto.Session
+	archived    map[string]agentproto.Session
 	diffs       map[string]string
-	cmds        map[string][]agentsvc.CommandSummary
+	cmds        map[string][]agentproto.CommandSummary
 	files       map[string][]string
 	wakes       []wakeCall
 	onWake      func(sessionID, prompt string)
 	wakeErrFn   func(sessionID, prompt string) error
 	interrupts  []string
 	closed      []string
-	schedEvents map[string][]agentsvc.SchedulerEventMeta
-	deltas      map[string][]agentsvc.SwarmBoardDelta
+	schedEvents map[string][]agentproto.SchedulerEventMeta
+	deltas      map[string][]agentproto.SwarmBoardDelta
 }
 
 func newMockSchedulerHost(stateDir string) *mockSchedulerHost {
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
 		RootPath: stateDir,
@@ -204,25 +205,25 @@ func newMockSchedulerHost(stateDir string) *mockSchedulerHost {
 		profiles:    agentsvc.NewProfileRegistry(),
 		worktrees:   newMockWorktreeManager(),
 		gateway:     newMockMCPGateway(),
-		projects:    map[string]agentsvc.Project{proj.ID: proj},
-		sessions:    make(map[string]agentsvc.Session),
-		archived:    make(map[string]agentsvc.Session),
+		projects:    map[string]agentproto.Project{proj.ID: proj},
+		sessions:    make(map[string]agentproto.Session),
+		archived:    make(map[string]agentproto.Session),
 		diffs:       make(map[string]string),
-		cmds:        make(map[string][]agentsvc.CommandSummary),
+		cmds:        make(map[string][]agentproto.CommandSummary),
 		files:       make(map[string][]string),
-		schedEvents: make(map[string][]agentsvc.SchedulerEventMeta),
-		deltas:      make(map[string][]agentsvc.SwarmBoardDelta),
+		schedEvents: make(map[string][]agentproto.SchedulerEventMeta),
+		deltas:      make(map[string][]agentproto.SwarmBoardDelta),
 	}
 }
 
-func (h *mockSchedulerHost) AddRootSession(id string, profile agentsvc.ExecutionProfile) agentsvc.Session {
-	sess := agentsvc.Session{
+func (h *mockSchedulerHost) AddRootSession(id string, profile agentproto.ExecutionProfile) agentproto.Session {
+	sess := agentproto.Session{
 		ID:            id,
 		ProjectID:     "proj-1",
 		Title:         "Root Session",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NormalizeExecutionProfile(profile),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NormalizeExecutionProfile(profile),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		Status:        "idle",
 	}
 	h.mu.Lock()
@@ -233,17 +234,17 @@ func (h *mockSchedulerHost) AddRootSession(id string, profile agentsvc.Execution
 
 func (h *mockSchedulerHost) StateDir() string { return h.stateDir }
 
-func (h *mockSchedulerHost) FindSession(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockSchedulerHost) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sess, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return cloneTestSession(sess), h.projects[sess.ProjectID], true
 }
 
-func (h *mockSchedulerHost) FindSessionAny(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockSchedulerHost) FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if sess, ok := h.sessions[sessionID]; ok {
@@ -252,13 +253,13 @@ func (h *mockSchedulerHost) FindSessionAny(sessionID string) (agentsvc.Session, 
 	if sess, ok := h.archived[sessionID]; ok {
 		return cloneTestSession(sess), h.projects[sess.ProjectID], true
 	}
-	return agentsvc.Session{}, agentsvc.Project{}, false
+	return agentproto.Session{}, agentproto.Project{}, false
 }
 
-func (h *mockSchedulerHost) ChildSessions(parentSessionID string) []agentsvc.Session {
+func (h *mockSchedulerHost) ChildSessions(parentSessionID string) []agentproto.Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var out []agentsvc.Session
+	var out []agentproto.Session
 	for _, s := range h.sessions {
 		if s.Lineage.ParentSessionID == parentSessionID {
 			out = append(out, cloneTestSession(s))
@@ -267,12 +268,12 @@ func (h *mockSchedulerHost) ChildSessions(parentSessionID string) []agentsvc.Ses
 	return out
 }
 
-func (h *mockSchedulerHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (agentsvc.Session, error) {
+func (h *mockSchedulerHost) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sess, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
 	cp := cloneTestSession(sess)
 	fn(&cp)
@@ -280,32 +281,32 @@ func (h *mockSchedulerHost) UpdateSession(sessionID string, fn func(*agentsvc.Se
 	return cp, nil
 }
 
-func (h *mockSchedulerHost) ResolveProfile(slotOrID string, parent agentsvc.Session, author *agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, error) {
+func (h *mockSchedulerHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
 
-func (h *mockSchedulerHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentsvc.Session, error) {
+func (h *mockSchedulerHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	parent, ok := h.sessions[opts.ParentSessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
 	n := h.childSeq.Add(1)
 	id := fmt.Sprintf("sess-child-%d-%s", n, opts.MemberName)
-	child := agentsvc.Session{
+	child := agentproto.Session{
 		ID:        id,
 		ProjectID: parent.ProjectID,
 		Title:     opts.Title,
-		Lineage: agentsvc.SessionLineage{
+		Lineage: agentproto.SessionLineage{
 			ParentSessionID: parent.ID,
 			ForkedFromID:    opts.ForkFromSessionID,
-			Kind:            agentsvc.LineageKindSwarmChild,
+			Kind:            agentproto.LineageKindSwarmChild,
 			SwarmID:         opts.SwarmID,
 			Role:            opts.Role,
 		},
-		UserSelection:   agentsvc.NormalizeExecutionProfile(opts.Profile),
-		RuntimeMode:     agentsvc.NormalizeRuntimeMode(parent.RuntimeMode),
+		UserSelection:   agentproto.NormalizeExecutionProfile(opts.Profile),
+		RuntimeMode:     agentproto.NormalizeRuntimeMode(parent.RuntimeMode),
 		WorktreeLeaseID: opts.WorktreeLeaseID,
 		Schedulers:      opts.InitialSchedulers.Clone(),
 		Status:          "idle",
@@ -314,7 +315,7 @@ func (h *mockSchedulerHost) SpawnChildSession(ctx context.Context, opts agentsvc
 	return cloneTestSession(child), nil
 }
 
-func (h *mockSchedulerHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+func (h *mockSchedulerHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	h.mu.Lock()
 	errFn := h.wakeErrFn
 	h.mu.Unlock()
@@ -324,12 +325,12 @@ func (h *mockSchedulerHost) WakeSession(ctx context.Context, sessionID, prompt s
 		}
 	}
 	h.mu.Lock()
-	var ovCopy *agentsvc.ExecutionProfile
+	var ovCopy *agentproto.ExecutionProfile
 	if override != nil {
 		cp := override.Clone()
 		ovCopy = &cp
 	}
-	var hbCopy *agentsvc.HandoffBundle
+	var hbCopy *agentproto.HandoffBundle
 	if handoff != nil {
 		cp := *handoff
 		cp.RecentCommands = slices.Clone(handoff.RecentCommands)
@@ -372,19 +373,19 @@ func (h *mockSchedulerHost) CloseChildSession(ctx context.Context, sessionID str
 	return nil
 }
 
-func (h *mockSchedulerHost) SessionDiffAndCommands(sessionID string) (string, []agentsvc.CommandSummary, []string) {
+func (h *mockSchedulerHost) SessionDiffAndCommands(sessionID string) (string, []agentproto.CommandSummary, []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.diffs[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.files[sessionID])
 }
 
-func (h *mockSchedulerHost) EmitSchedulerEvent(sessionID string, ev agentsvc.SchedulerEventMeta) {
+func (h *mockSchedulerHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.schedEvents[sessionID] = append(h.schedEvents[sessionID], ev)
 }
 
-func (h *mockSchedulerHost) EmitSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
+func (h *mockSchedulerHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.deltas[sessionID] = append(h.deltas[sessionID], delta)
@@ -411,19 +412,19 @@ func (h *mockSchedulerHost) ClearWakes() {
 	h.wakes = nil
 }
 
-func (h *mockSchedulerHost) EventsFor(sessionID string) []agentsvc.SchedulerEventMeta {
+func (h *mockSchedulerHost) EventsFor(sessionID string) []agentproto.SchedulerEventMeta {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.schedEvents[sessionID])
 }
 
-func (h *mockSchedulerHost) DeltasFor(sessionID string) []agentsvc.SwarmBoardDelta {
+func (h *mockSchedulerHost) DeltasFor(sessionID string) []agentproto.SwarmBoardDelta {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.deltas[sessionID])
 }
 
-func cloneTestSession(s agentsvc.Session) agentsvc.Session {
+func cloneTestSession(s agentproto.Session) agentproto.Session {
 	s.UserSelection = s.UserSelection.Clone()
 	s.Schedulers = s.Schedulers.Clone()
 	s.SideChat = s.SideChat.Clone()

@@ -36,30 +36,6 @@ type inFlightFileSearch struct {
 
 var searchSeq atomic.Uint64
 
-func (o StartTurnOptions) toTurnOptions() TurnOptions {
-	opts := TurnOptions{
-		Engine:          o.Engine,
-		Model:           o.Model,
-		ReasoningEffort: o.ReasoningEffort,
-		RuntimeMode:     o.RuntimeMode,
-		ServiceTier:     o.ServiceTier,
-		ContextWindow:   o.ContextWindow,
-		AlwaysThinking:  cloneOptionalBool(o.AlwaysThinking),
-		Ultracode:       o.Ultracode,
-		Attachments:     o.Attachments,
-		Media:           o.Media,
-		Skills:          o.Skills,
-		Mentions:        o.Mentions,
-		ScheduledTaskID: o.ScheduledTaskID,
-		FreshContext:    o.FreshContext,
-		SkipTranslation: o.SkipTranslation,
-	}
-	if extra := strings.TrimSpace(o.ExtraContext); extra != "" {
-		opts.UserTurnContext = append(opts.UserTurnContext, extra)
-	}
-	return opts
-}
-
 func isRemoteAudioHint(rawURL, mimeType string) bool {
 	lowerURL := strings.ToLower(strings.TrimSpace(rawURL))
 	if strings.HasPrefix(lowerURL, "data:audio/") {
@@ -70,10 +46,10 @@ func isRemoteAudioHint(rawURL, mimeType string) bool {
 	}
 	if lowerURL != "" {
 		if parsed, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && parsed.Path != "" {
-			if IsAudioAttachmentExt(parsed.Path) {
+			if agentproto.IsAudioAttachmentExt(parsed.Path) {
 				return true
 			}
-		} else if IsAudioAttachmentExt(rawURL) {
+		} else if agentproto.IsAudioAttachmentExt(rawURL) {
 			return true
 		}
 	}
@@ -84,45 +60,45 @@ func normalizeMediaKind(rawKind, path, rawURL, fileID, mimeType string) string {
 	switch strings.ToLower(strings.TrimSpace(rawKind)) {
 	case "localimage":
 		if path != "" {
-			return MediaKindLocalImage
+			return agentproto.MediaKindLocalImage
 		}
-	case MediaKindImage:
+	case agentproto.MediaKindImage:
 		if rawURL != "" || fileID != "" {
-			return MediaKindImage
+			return agentproto.MediaKindImage
 		}
 	case "localaudio":
 		if path != "" {
-			return MediaKindLocalAudio
+			return agentproto.MediaKindLocalAudio
 		}
-	case MediaKindAudio:
+	case agentproto.MediaKindAudio:
 		if rawURL != "" || fileID != "" {
-			return MediaKindAudio
+			return agentproto.MediaKindAudio
 		}
-	case MediaKindFile:
+	case agentproto.MediaKindFile:
 		if path != "" {
-			return MediaKindFile
+			return agentproto.MediaKindFile
 		}
 	}
 	if rawURL != "" || fileID != "" {
 		if isRemoteAudioHint(rawURL, mimeType) {
-			return MediaKindAudio
+			return agentproto.MediaKindAudio
 		}
-		return MediaKindImage
+		return agentproto.MediaKindImage
 	}
 	if path != "" {
 		switch {
-		case IsImageAttachmentExt(path):
-			return MediaKindLocalImage
-		case IsAudioAttachmentExt(path):
-			return MediaKindLocalAudio
+		case agentproto.IsImageAttachmentExt(path):
+			return agentproto.MediaKindLocalImage
+		case agentproto.IsAudioAttachmentExt(path):
+			return agentproto.MediaKindLocalAudio
 		default:
-			return MediaKindFile
+			return agentproto.MediaKindFile
 		}
 	}
 	return ""
 }
 
-func normalizeSingleMediaInput(raw MediaInput) (MediaInput, bool) {
+func normalizeSingleMediaInput(raw agentproto.MediaInput) (agentproto.MediaInput, bool) {
 	pth := cleanPathPreservingURI(raw.Path)
 	rawURL := strings.TrimSpace(raw.URL)
 	fileID := strings.TrimSpace(raw.FileID)
@@ -130,24 +106,24 @@ func normalizeSingleMediaInput(raw MediaInput) (MediaInput, bool) {
 	mimeType := strings.TrimSpace(raw.MimeType)
 	kind := normalizeMediaKind(raw.Kind, pth, rawURL, fileID, mimeType)
 	if kind == "" {
-		return MediaInput{}, false
+		return agentproto.MediaInput{}, false
 	}
 	detail := ""
-	if kind == MediaKindLocalImage || kind == MediaKindImage {
-		detail = NormalizeImageDetail(raw.Detail)
+	if kind == agentproto.MediaKindLocalImage || kind == agentproto.MediaKindImage {
+		detail = agentproto.NormalizeImageDetail(raw.Detail)
 	}
 	durMs := raw.DurationMs
 	if durMs < 0 {
 		durMs = 0
 	}
-	out := MediaInput{
+	out := agentproto.MediaInput{
 		Kind:       kind,
 		Name:       name,
 		Detail:     detail,
 		DurationMs: durMs,
 		MimeType:   mimeType,
 	}
-	if kind == MediaKindImage || kind == MediaKindAudio {
+	if kind == agentproto.MediaKindImage || kind == agentproto.MediaKindAudio {
 		out.URL = rawURL
 		out.FileID = fileID
 	} else {
@@ -156,21 +132,21 @@ func normalizeSingleMediaInput(raw MediaInput) (MediaInput, bool) {
 	return out, true
 }
 
-func mediaDedupKey(m MediaInput) string {
-	if m.Kind == MediaKindImage || m.Kind == MediaKindAudio {
+func mediaDedupKey(m agentproto.MediaInput) string {
+	if m.Kind == agentproto.MediaKindImage || m.Kind == agentproto.MediaKindAudio {
 		return m.Kind + "\x00u:" + m.URL + "\x00f:" + m.FileID
 	}
 	return m.Kind + "\x00p:" + m.Path
 }
 
-func syncAttachmentsFromMedia(media []MediaInput) []string {
+func syncAttachmentsFromMedia(media []agentproto.MediaInput) []string {
 	if len(media) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(media))
 	var out []string
 	for _, m := range media {
-		if m.Kind != MediaKindLocalImage && m.Kind != MediaKindLocalAudio && m.Kind != MediaKindFile {
+		if m.Kind != agentproto.MediaKindLocalImage && m.Kind != agentproto.MediaKindLocalAudio && m.Kind != agentproto.MediaKindFile {
 			continue
 		}
 		if m.Path == "" || isSchemeURI(m.Path) {
@@ -185,11 +161,11 @@ func syncAttachmentsFromMedia(media []MediaInput) []string {
 	return out
 }
 
-func normalizeMediaAndAttachments(attachments []string, media []MediaInput) ([]string, []MediaInput) {
+func normalizeMediaAndAttachments(attachments []string, media []agentproto.MediaInput) ([]string, []agentproto.MediaInput) {
 	if len(attachments) == 0 && len(media) == 0 {
 		return nil, nil
 	}
-	cleanMedia := make([]MediaInput, 0, len(media)+len(attachments))
+	cleanMedia := make([]agentproto.MediaInput, 0, len(media)+len(attachments))
 	seenKeys := make(map[string]struct{}, len(media)+len(attachments))
 	seenPaths := make(map[string]struct{}, len(media)+len(attachments))
 
@@ -218,7 +194,7 @@ func normalizeMediaAndAttachments(attachments []string, media []MediaInput) ([]s
 		if _, exists := seenPaths[cleaned]; exists {
 			continue
 		}
-		m, ok := normalizeSingleMediaInput(MediaInput{Path: cleaned})
+		m, ok := normalizeSingleMediaInput(agentproto.MediaInput{Path: cleaned})
 		if !ok {
 			continue
 		}
@@ -345,11 +321,11 @@ func transcodeImageToPNG(srcPath, ext, targetDir string) (string, string, bool) 
 	return targetPath, filepath.Base(srcPath), true
 }
 
-func (s *Service) prepareSessionMediaForSend(sessionID string, media []MediaInput) []MediaInput {
+func (s *Service) prepareSessionMediaForSend(sessionID string, media []agentproto.MediaInput) []agentproto.MediaInput {
 	if len(media) == 0 {
 		return nil
 	}
-	out := make([]MediaInput, len(media))
+	out := make([]agentproto.MediaInput, len(media))
 	copy(out, media)
 	baseDir := s.stateDir
 	if baseDir == "" {
@@ -358,7 +334,7 @@ func (s *Service) prepareSessionMediaForSend(sessionID string, media []MediaInpu
 	targetDir := filepath.Join(baseDir, "pasted-images", cleanSessionMediaKey(sessionID))
 	for i := range out {
 		m := &out[i]
-		if m.Kind != MediaKindLocalImage || m.Path == "" {
+		if m.Kind != agentproto.MediaKindLocalImage || m.Path == "" {
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(m.Path))
@@ -404,11 +380,11 @@ func TruncateUTF8Runes(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
 }
 
-func normalizeSkillInputs(raw []SkillInput) []SkillInput {
+func normalizeSkillInputs(raw []agentproto.SkillInput) []agentproto.SkillInput {
 	if len(raw) == 0 {
 		return nil
 	}
-	out := make([]SkillInput, 0, len(raw))
+	out := make([]agentproto.SkillInput, 0, len(raw))
 	for _, sk := range raw {
 		name := strings.TrimSpace(sk.Name)
 		pth := strings.TrimSpace(sk.Path)
@@ -418,16 +394,16 @@ func normalizeSkillInputs(raw []SkillInput) []SkillInput {
 		if pth != "" {
 			pth = filepath.Clean(pth)
 		}
-		out = append(out, SkillInput{Name: name, Path: pth})
+		out = append(out, agentproto.SkillInput{Name: name, Path: pth})
 	}
 	return out
 }
 
-func normalizeMentionInputs(raw []MentionInput) []MentionInput {
+func normalizeMentionInputs(raw []agentproto.MentionInput) []agentproto.MentionInput {
 	if len(raw) == 0 {
 		return nil
 	}
-	out := make([]MentionInput, 0, len(raw))
+	out := make([]agentproto.MentionInput, 0, len(raw))
 	for _, m := range raw {
 		name := strings.TrimSpace(m.Name)
 		pth := cleanPathPreservingURI(m.Path)
@@ -437,7 +413,7 @@ func normalizeMentionInputs(raw []MentionInput) []MentionInput {
 		if name == "" && pth != "" {
 			name = baseNamePreservingURI(pth)
 		}
-		out = append(out, MentionInput{Name: name, Path: pth})
+		out = append(out, agentproto.MentionInput{Name: name, Path: pth})
 	}
 	return out
 }
@@ -445,7 +421,7 @@ func normalizeMentionInputs(raw []MentionInput) []MentionInput {
 // orchestratorExecuteSteerDirective wraps a mid-execution user steer prompt with an immediate
 // handback instruction on the wire so the running Executor stops working on the superseded plan
 // and hands back via orc_enter_plan_mode, while keeping UI bubbles clean (opts.Prompt unchanged).
-func orchestratorExecuteSteerDirective(sess Session, userPrompt string) string {
+func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt string) string {
 	orc := sess.Schedulers.Orchestrator
 	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") {
 		return userPrompt
@@ -464,7 +440,7 @@ func orchestratorExecuteSteerDirective(sess Session, userPrompt string) string {
 // calling this from notification/step observers never blocks or deadlocks the provider reader.
 func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text string) error {
 	if !s.resourceTurnAllowed(sessionID, "") {
-		return ErrResourcePaused
+		return agentproto.ErrResourcePaused
 	}
 	_ = ctx
 	trimmed := strings.TrimSpace(text)
@@ -508,7 +484,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 			return nil
 		}
 		runCtx := s.serviceRunCtx()
-		runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
+		runtimeMode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		s.sched.schedWG.Add(1)
 		go func() {
 			defer s.sched.schedWG.Done()

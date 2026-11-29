@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"time"
@@ -13,25 +14,25 @@ import (
 type multiEngineTurnBucket struct {
 	engine           string
 	bindingCreatedAt int64
-	turns            []HydrateTurn
+	turns            []agentproto.HydrateTurn
 }
 
 // hydrateMultiEngineSession merges persisted turns across every provider engine that has run
 // inside sess (e.g. Codex + Claude + Antigravity + generic ACP) into a single chronological
 // timeline so switching engines in-session never hides earlier turns on hydrate or restart.
-func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess Session, proj Project) (HydrateResult, error) {
+func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project) (agentproto.HydrateResult, error) {
 	s.FlushSession(sess.ID)
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 
-	res := HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:         sess,
 		ActiveTurnID:    s.activeTurn(sess.ID),
 		PendingRequests: s.PendingRequests(sess.ID),
 		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
 		QueuedTurns:     s.QueuedTurns(sess.ID),
 		TokenUsage:      s.tokenUsageForSession(sess.ID),
-		Goal:            cloneGoal(sess.Schedulers.Goal),
+		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
 
@@ -53,8 +54,8 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess Session, p
 		res.TokenUsage = cloneTokenUsage(tokenFallback)
 		s.seedTokenUsageIfAbsent(sess.ID, res.TokenUsage)
 	}
-	if res.Session.EffectiveEngine() == EngineAntigravity {
-		agyThreadID := res.Session.NativeThreadIDForEngine(EngineAntigravity)
+	if res.Session.EffectiveEngine() == agentproto.EngineAntigravity {
+		agyThreadID := res.Session.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 		res.TokenUsage = s.healAntigravityHydratedTokenUsage(res.Session, agyThreadID, res.TokenUsage)
 	}
 	res.TurnDiff = firstNonEmptyString(s.sessionTurnDiff(sess.ID), diffFallback)
@@ -79,10 +80,10 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess Session, p
 
 func (s *Service) loadMultiEngineTurnBuckets(
 	ctx context.Context,
-	sess Session,
-	proj Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	allowSpawnCodex bool,
-) ([]multiEngineTurnBucket, *TokenUsageSnapshot, string) {
+) ([]multiEngineTurnBucket, *agentproto.TokenUsageSnapshot, string) {
 	engines := sess.DistinctProviderEngines()
 	if len(engines) == 0 {
 		engines = []string{sess.EffectiveEngine()}
@@ -90,7 +91,7 @@ func (s *Service) loadMultiEngineTurnBuckets(
 
 	bindingCreatedByEngine := make(map[string]int64, len(sess.ProviderThreads))
 	for _, pt := range sess.ProviderThreads {
-		eng := EngineForProfile(ExecutionProfile{
+		eng := agentproto.EngineForProfile(agentproto.ExecutionProfile{
 			Driver:             pt.Driver,
 			ProviderInstanceID: pt.ProviderInstanceID,
 			ServerID:           pt.ServerID,
@@ -103,11 +104,11 @@ func (s *Service) loadMultiEngineTurnBuckets(
 	activeEngine := sess.EffectiveEngine()
 	var (
 		buckets       []multiEngineTurnBucket
-		tokenFallback *TokenUsageSnapshot
+		tokenFallback *agentproto.TokenUsageSnapshot
 		diffFallback  string
 		loadedACP     bool
 	)
-	recordFallback := func(eng string, usage *TokenUsageSnapshot, diff string) {
+	recordFallback := func(eng string, usage *agentproto.TokenUsageSnapshot, diff string) {
 		if eng == activeEngine {
 			if usage != nil {
 				tokenFallback = usage
@@ -148,11 +149,11 @@ func (s *Service) loadMultiEngineTurnBuckets(
 	return buckets, tokenFallback, diffFallback
 }
 
-func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess Session, proj Project, allowSpawn bool) []HydrateTurn {
-	if sess.NativeThreadIDForEngine(EngineCodex) == "" {
+func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess agentproto.Session, proj agentproto.Project, allowSpawn bool) []agentproto.HydrateTurn {
+	if sess.NativeThreadIDForEngine(agentproto.EngineCodex) == "" {
 		return nil
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return nil
 	}
@@ -168,13 +169,13 @@ func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess Session, pr
 }
 
 type chronologicalTurnEntry struct {
-	turn        HydrateTurn
+	turn        agentproto.HydrateTurn
 	sortTsMs    int64
 	bucketOrder int
 	turnOrder   int
 }
 
-func turnChronologicalTimestampMs(t HydrateTurn, bindingFallbackMs int64) int64 {
+func turnChronologicalTimestampMs(t agentproto.HydrateTurn, bindingFallbackMs int64) int64 {
 	if t.StartedAtMs > 0 {
 		return t.StartedAtMs
 	}
@@ -189,7 +190,7 @@ func turnChronologicalTimestampMs(t HydrateTurn, bindingFallbackMs int64) int64 
 	return bindingFallbackMs
 }
 
-func mergeChronologicalMultiEngineTurns(buckets []multiEngineTurnBucket) []HydrateTurn {
+func mergeChronologicalMultiEngineTurns(buckets []multiEngineTurnBucket) []agentproto.HydrateTurn {
 	var entries []chronologicalTurnEntry
 	byTurnID := make(map[string]int)
 	for bIdx, bucket := range buckets {
@@ -226,7 +227,7 @@ func mergeChronologicalMultiEngineTurns(buckets []multiEngineTurnBucket) []Hydra
 		}
 		return entries[i].turnOrder < entries[j].turnOrder
 	})
-	out := make([]HydrateTurn, len(entries))
+	out := make([]agentproto.HydrateTurn, len(entries))
 	for i, e := range entries {
 		out[i] = e.turn
 	}
@@ -239,11 +240,11 @@ func mergeChronologicalMultiEngineTurns(buckets []multiEngineTurnBucket) []Hydra
 // (matching T3 Code's delta_since_target_last_seen strategy).
 func (s *Service) collectSessionTurnsForHandoff(
 	ctx context.Context,
-	sess Session,
-	proj Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	targetEngine string,
 	returningToExisting bool,
-) (turns []HydrateTurn, strategy string) {
+) (turns []agentproto.HydrateTurn, strategy string) {
 	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, false)
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
 	allTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", allTurns)
@@ -252,7 +253,7 @@ func (s *Service) collectSessionTurnsForHandoff(
 	}
 
 	if returningToExisting {
-		normTarget := NormalizeEngine(targetEngine)
+		normTarget := agentproto.NormalizeEngine(targetEngine)
 		var targetLastTs int64
 		targetTurnIDs := make(map[string]bool)
 		for _, b := range buckets {
@@ -269,7 +270,7 @@ func (s *Service) collectSessionTurnsForHandoff(
 			}
 		}
 		if len(targetTurnIDs) > 0 || targetLastTs > 0 {
-			var delta []HydrateTurn
+			var delta []agentproto.HydrateTurn
 			for _, t := range allTurns {
 				if tid := strings.TrimSpace(t.TurnID); tid != "" && targetTurnIDs[tid] {
 					continue
@@ -292,11 +293,11 @@ func (s *Service) collectSessionTurnsForHandoff(
 
 func (s *Service) loadSingleHydratedTurnMultiEngine(
 	ctx context.Context,
-	sess Session,
-	proj Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	cleanTurnID string,
 	cleanItemID string,
-) (HydrateTurn, bool, error) {
+) (agentproto.HydrateTurn, bool, error) {
 	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
 	turns := mergeChronologicalMultiEngineTurns(buckets)
 	turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
@@ -314,12 +315,12 @@ func (s *Service) loadSingleHydratedTurnMultiEngine(
 			}
 		}
 	}
-	return HydrateTurn{}, false, nil
+	return agentproto.HydrateTurn{}, false, nil
 }
 
 // rollbackMultiEngineSession rolls back the last numTurns chronological turns across EVERY engine
 // represented in a multi-engine session.
-func (s *Service) rollbackMultiEngineSession(ctx context.Context, sess Session, proj Project, numTurns uint32) (HydrateResult, error) {
+func (s *Service) rollbackMultiEngineSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
 	}
@@ -340,7 +341,7 @@ func (s *Service) rollbackMultiEngineSession(ctx context.Context, sess Session, 
 
 // revertMultiEngineSession reverts a multi-engine session before beforeTurnID, atomically trimming
 // every engine's persisted history and native thread state for turns at or after the revert boundary.
-func (s *Service) revertMultiEngineSession(ctx context.Context, sess Session, proj Project, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) revertMultiEngineSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error) {
 	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
 	cutIdx := -1
@@ -351,7 +352,7 @@ func (s *Service) revertMultiEngineSession(ctx context.Context, sess Session, pr
 		}
 	}
 	if cutIdx < 0 {
-		return HydrateResult{}, errors.New("turn not found in multi-engine session history")
+		return agentproto.HydrateResult{}, errors.New("turn not found in multi-engine session history")
 	}
 	return s.applyMultiEngineRewind(ctx, sess, proj, allTurns, cutIdx)
 }
@@ -366,7 +367,7 @@ type multiEngineRewindState struct {
 	trimmedACP         bool
 }
 
-func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj Project, allTurns []HydrateTurn, cutIdx int) (HydrateResult, error) {
+func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Session, proj agentproto.Project, allTurns []agentproto.HydrateTurn, cutIdx int) (agentproto.HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.closeLiveProviderSession(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
@@ -396,17 +397,17 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 
 	for _, eng := range rw.engines {
 		switch {
-		case eng == EngineAntigravity:
+		case eng == agentproto.EngineAntigravity:
 			s.rewindAntigravityHistoryForCut(sess, rw)
-		case eng == EngineClaude:
+		case eng == agentproto.EngineClaude:
 			s.rewindClaudeHistoryForCut(sess, rw)
-		case eng == EngineFake:
-			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceFake, EngineFake, rw); droppedAny {
-				rw.dropEngineBindings[EngineFake] = true
+		case eng == agentproto.EngineFake:
+			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceFake, agentproto.EngineFake, rw); droppedAny {
+				rw.dropEngineBindings[agentproto.EngineFake] = true
 			}
 		case isNonAntigravityACPEngine(eng):
 			s.rewindACPHistoryForCut(sess, eng, rw)
-		case eng == EngineCodex:
+		case eng == agentproto.EngineCodex:
 			s.rewindCodexHistoryForCut(ctx, sess, proj, rw)
 		}
 	}
@@ -415,9 +416,9 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 	return s.commitMultiEngineRewindState(ctx, sess, keptTurns, rw)
 }
 
-func (s *Service) rewindAntigravityHistoryForCut(sess Session, rw *multiEngineRewindState) {
+func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
 	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
-	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
 		ts := turnChronologicalTimestampMs(t, 0)
@@ -426,13 +427,13 @@ func (s *Service) rewindAntigravityHistoryForCut(sess Session, rw *multiEngineRe
 			continue
 		}
 		kept = append(kept, t)
-		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineAntigravity
+		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineAntigravity
 	}
-	rw.keptTurnsByEngine[EngineAntigravity] = len(kept)
+	rw.keptTurnsByEngine[agentproto.EngineAntigravity] = len(kept)
 	if !droppedAny {
 		return
 	}
-	oldAgyTID := sess.NativeThreadIDForEngine(EngineAntigravity)
+	oldAgyTID := sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	hist.Turns = kept
 	hist.ThreadID = ""
 	hist.TurnDiff = ""
@@ -440,7 +441,7 @@ func (s *Service) rewindAntigravityHistoryForCut(sess Session, rw *multiEngineRe
 		hist.TokenUsage = nil
 	}
 	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
-	rw.dropEngineBindings[EngineAntigravity] = true
+	rw.dropEngineBindings[agentproto.EngineAntigravity] = true
 	if oldAgyTID != "" {
 		var cancels []context.CancelFunc
 		s.agy.rt.mu.Lock()
@@ -464,9 +465,9 @@ func (s *Service) rewindAntigravityHistoryForCut(sess Session, rw *multiEngineRe
 	}
 }
 
-func (s *Service) rewindClaudeHistoryForCut(sess Session, rw *multiEngineRewindState) {
+func (s *Service) rewindClaudeHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {
 	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
-	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
 		ts := turnChronologicalTimestampMs(t, 0)
@@ -475,39 +476,39 @@ func (s *Service) rewindClaudeHistoryForCut(sess Session, rw *multiEngineRewindS
 			continue
 		}
 		kept = append(kept, t)
-		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineClaude
+		rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineClaude
 	}
-	rw.keptTurnsByEngine[EngineClaude] = len(kept)
+	rw.keptTurnsByEngine[agentproto.EngineClaude] = len(kept)
 	if !droppedAny {
 		return
 	}
 	hist.Turns = kept
 	hist.TurnDiff = ""
 	if len(kept) == 0 {
-		if strings.TrimSpace(hist.ForkHeadUUID) != "" && sess.NativeThreadIDForEngine(EngineClaude) != "" {
+		if strings.TrimSpace(hist.ForkHeadUUID) != "" && sess.NativeThreadIDForEngine(agentproto.EngineClaude) != "" {
 			hist.ResumeSessionAt = strings.TrimSpace(hist.ForkHeadUUID)
 		} else {
 			hist.ThreadID = ""
 			hist.ResumeSessionAt = ""
 			hist.TokenUsage = nil
-			rw.dropEngineBindings[EngineClaude] = true
+			rw.dropEngineBindings[agentproto.EngineClaude] = true
 		}
-	} else if claudeTID := sess.NativeThreadIDForEngine(EngineClaude); claudeTID != "" {
+	} else if claudeTID := sess.NativeThreadIDForEngine(agentproto.EngineClaude); claudeTID != "" {
 		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
 		if resumeAt := ResolveClaudeResumeSessionAt(cfgDir, claudeTID, len(kept)); resumeAt != "" {
 			hist.ResumeSessionAt = resumeAt
 		} else {
 			hist.ThreadID = ""
 			hist.ResumeSessionAt = ""
-			rw.dropEngineBindings[EngineClaude] = true
+			rw.dropEngineBindings[agentproto.EngineClaude] = true
 		}
 	}
 	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
 }
 
-func (s *Service) rewindLocalNamespaceHistoryForCut(sess Session, namespace, eng string, rw *multiEngineRewindState) bool {
+func (s *Service) rewindLocalNamespaceHistoryForCut(sess agentproto.Session, namespace, eng string, rw *multiEngineRewindState) bool {
 	hist := s.loadLocalHistory(namespace, sess.ID)
-	kept := make([]HydrateTurn, 0, len(hist.Turns))
+	kept := make([]agentproto.HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
 		ts := turnChronologicalTimestampMs(t, 0)
@@ -532,7 +533,7 @@ func (s *Service) rewindLocalNamespaceHistoryForCut(sess Session, namespace, eng
 	return true
 }
 
-func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngineRewindState) {
+func (s *Service) rewindACPHistoryForCut(sess agentproto.Session, eng string, rw *multiEngineRewindState) {
 	if rw.trimmedACP {
 		return
 	}
@@ -547,8 +548,8 @@ func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngi
 	}
 }
 
-func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess Session, proj Project, rw *multiEngineRewindState) {
-	codexTID := sess.NativeThreadIDForEngine(EngineCodex)
+func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess agentproto.Session, proj agentproto.Project, rw *multiEngineRewindState) {
+	codexTID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if codexTID == "" {
 		return
 	}
@@ -565,15 +566,15 @@ func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess Session, pr
 			droppedCodexCount++
 		} else {
 			keptCodex++
-			rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = EngineCodex
+			rw.engineByTurnID[strings.TrimSpace(t.TurnID)] = agentproto.EngineCodex
 		}
 	}
-	rw.keptTurnsByEngine[EngineCodex] = keptCodex
+	rw.keptTurnsByEngine[agentproto.EngineCodex] = keptCodex
 	if droppedCodexCount == 0 {
 		return
 	}
 	revertedNative := false
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if rb, ok := drv.(SessionRollbackDriver); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			revertedNative = rb.RewindNativeThread(rpcCtx, sess, proj, firstDroppedCodexTurn, droppedCodexCount)
@@ -581,11 +582,11 @@ func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess Session, pr
 		}
 	}
 	if !revertedNative || int(droppedCodexCount) >= len(codexTurns) {
-		rw.dropEngineBindings[EngineCodex] = true
+		rw.dropEngineBindings[agentproto.EngineCodex] = true
 	}
 }
 
-func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess Session, keptTurns []HydrateTurn, rw *multiEngineRewindState) (HydrateResult, error) {
+func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentproto.Session, keptTurns []agentproto.HydrateTurn, rw *multiEngineRewindState) (agentproto.HydrateResult, error) {
 	// Determine the engine at the new timeline tip after rewind.
 	lastKeptEngine := ""
 	for i := len(keptTurns) - 1; i >= 0; i-- {
@@ -612,11 +613,11 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess Session
 		)
 	}
 
-	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
+	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
 		if len(rw.dropEngineBindings) > 0 {
-			filtered := make([]ProviderThreadBinding, 0, len(st.ProviderThreads))
+			filtered := make([]agentproto.ProviderThreadBinding, 0, len(st.ProviderThreads))
 			for _, pt := range st.ProviderThreads {
-				ptEng := EngineForProfile(ExecutionProfile{
+				ptEng := agentproto.EngineForProfile(agentproto.ExecutionProfile{
 					Driver:             pt.Driver,
 					ProviderInstanceID: pt.ProviderInstanceID,
 					ServerID:           pt.ServerID,
@@ -651,7 +652,7 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess Session
 			}
 		}
 		if nextActiveEngine != "" && nextActiveEngine != st.EffectiveEngine() {
-			drv, inst := DriverAndInstanceForEngine(nextActiveEngine)
+			drv, inst := agentproto.DriverAndInstanceForEngine(nextActiveEngine)
 			st.UserSelection.Driver = drv
 			st.UserSelection.ProviderInstanceID = inst
 			st.UserSelection.Model = ""
@@ -681,7 +682,7 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess Session
 		sess = updated
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,
 		ThreadID:  sess.ActiveNativeThreadID(),

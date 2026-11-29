@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,7 +122,7 @@ func (s *Service) RestoreMissingWorktree(ctx context.Context, sessionID string) 
 
 	finalBranch := currentGitBranchQuick(ctx, wtPath)
 	if finalBranch != "" && finalBranch != sess.Branch {
-		_, _, _ = s.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+		_, _, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
 			Branch: &finalBranch,
 		})
 	}

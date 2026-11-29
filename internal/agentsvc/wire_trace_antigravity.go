@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,12 +21,12 @@ type agyWireCachedState struct {
 	dbPath         string
 	transcriptPath string
 	rolloutState   *codexWireRolloutState
-	turns          []CodexWireTurnSummary
-	modelStats     []CodexWireModelStats
+	turns          []agentproto.CodexWireTurnSummary
+	modelStats     []agentproto.CodexWireModelStats
 	totalCostUSD   float64
 	totalSavedUSD  float64
-	diagnostics    CodexWireDiagnostics
-	estimates      []CodexWireSingleModelEstimate
+	diagnostics    agentproto.CodexWireDiagnostics
+	estimates      []agentproto.CodexWireSingleModelEstimate
 	currentTokens  int64
 	contextWindow  int64
 	compactions    int
@@ -39,7 +40,7 @@ var (
 	agyWireCache = make(map[string]*agyWireCachedState)
 )
 
-func (s *Service) antigravityWireCandidateDirs(sess Session) []string {
+func (s *Service) antigravityWireCandidateDirs(sess agentproto.Session) []string {
 	var dirs []string
 	seen := make(map[string]bool)
 	addDir := func(d string) {
@@ -88,7 +89,7 @@ func (s *Service) antigravityWireCandidateDirs(sess Session) []string {
 	return dirs
 }
 
-func (s *Service) resolveAntigravityWireFiles(sess Session, threadID string) (dbPath, transcriptPath string) {
+func (s *Service) resolveAntigravityWireFiles(sess agentproto.Session, threadID string) (dbPath, transcriptPath string) {
 	tid := strings.TrimSpace(threadID)
 	if tid == "" || strings.ContainsAny(tid, `/\..`) {
 		return "", ""
@@ -142,7 +143,7 @@ func computeAntigravityWireFingerprint(dbPath, transcriptPath string) int64 {
 }
 
 func cleanAntigravityUserPreview(raw string) string {
-	return makeWirePreview(unwrapAntigravityTranscriptUserText(raw))
+	return makeWirePreview(agentproto.UnwrapAntigravityTranscriptUserText(raw))
 }
 
 func defaultAntigravityContextWindow(model string) int64 {
@@ -160,7 +161,7 @@ func defaultAntigravityContextWindow(model string) int64 {
 }
 
 func (s *Service) buildAntigravityWireCachedState(
-	sess Session,
+	sess agentproto.Session,
 	threadID string,
 	dbPath string,
 	transcriptPath string,
@@ -174,7 +175,7 @@ func (s *Service) buildAntigravityWireCachedState(
 	state := b.state
 	state.contextWindow = s.resolveAntigravityContextWindow(sess.ID, state)
 
-	models := make([]CodexWireModelStats, 0, len(state.modelOrder))
+	models := make([]agentproto.CodexWireModelStats, 0, len(state.modelOrder))
 	var totalCost, totalSaved float64
 	for _, m := range state.modelOrder {
 		if ms := state.modelStats[m]; ms != nil {
@@ -242,7 +243,7 @@ func formatWireTokensCompactShort(n int64) string {
 	}
 }
 
-func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, afterOffset int64, limit int) (CodexWireTraceSnapshot, error) {
+func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess agentproto.Session, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error) {
 	_ = ctx
 	_ = limit
 	sid := sess.ID
@@ -252,7 +253,7 @@ func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, af
 	rateTable := usagesvc.LoadEffectiveRateTable(s.stateDir)
 
 	primaryPath := firstNonEmptyString(transcriptPath, dbPath)
-	out := CodexWireTraceSnapshot{
+	out := agentproto.CodexWireTraceSnapshot{
 		SessionID:   sid,
 		ThreadID:    threadID,
 		RolloutPath: primaryPath,
@@ -283,8 +284,8 @@ func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, af
 			out.CompactionCount = cached.compactions
 			out.TotalCostUSD = cached.totalCostUSD
 			out.TotalCacheSaved = cached.totalSavedUSD
-			out.ModelStats = append([]CodexWireModelStats(nil), cached.modelStats...)
-			out.SingleModelEstimates = append([]CodexWireSingleModelEstimate(nil), cached.estimates...)
+			out.ModelStats = append([]agentproto.CodexWireModelStats(nil), cached.modelStats...)
+			out.SingleModelEstimates = append([]agentproto.CodexWireSingleModelEstimate(nil), cached.estimates...)
 			out.Diagnostics = cached.diagnostics
 			out.Unchanged = true
 			agyWireCacheMu.Unlock()
@@ -303,14 +304,14 @@ func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, af
 		cached = built
 	}
 
-	turnsCopy := make([]CodexWireTurnSummary, len(cached.turns))
+	turnsCopy := make([]agentproto.CodexWireTurnSummary, len(cached.turns))
 	for i := range cached.turns {
 		cp := cached.turns[i]
 		if len(cp.Models) > 0 {
 			cp.Models = append([]string(nil), cp.Models...)
 		}
 		if len(cp.Entries) > 0 {
-			cp.Entries = append([]CodexWireTraceEntry(nil), cp.Entries...)
+			cp.Entries = append([]agentproto.CodexWireTraceEntry(nil), cp.Entries...)
 		}
 		turnsCopy[i] = cp
 	}
@@ -324,8 +325,8 @@ func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, af
 	out.CompactionCount = cached.compactions
 	out.TotalCostUSD = cached.totalCostUSD
 	out.TotalCacheSaved = cached.totalSavedUSD
-	out.ModelStats = append([]CodexWireModelStats(nil), cached.modelStats...)
-	out.SingleModelEstimates = append([]CodexWireSingleModelEstimate(nil), cached.estimates...)
+	out.ModelStats = append([]agentproto.CodexWireModelStats(nil), cached.modelStats...)
+	out.SingleModelEstimates = append([]agentproto.CodexWireSingleModelEstimate(nil), cached.estimates...)
 	out.Diagnostics = cached.diagnostics
 	out.Reset = true
 	out.TotalEntries = cached.totalEntries + len(rpcEntries)
@@ -338,14 +339,14 @@ func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess Session, af
 	return out, nil
 }
 
-func (s *Service) loadAntigravityWireTraceTurn(ctx context.Context, sess Session, turnIndex int) (CodexWireTurnDetailResult, error) {
+func (s *Service) loadAntigravityWireTraceTurn(ctx context.Context, sess agentproto.Session, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
 	_ = ctx
 	sid := sess.ID
 	threadID := strings.TrimSpace(sess.ActiveNativeThreadID())
 	dbPath, transcriptPath := s.resolveAntigravityWireFiles(sess, threadID)
 	primaryPath := firstNonEmptyString(transcriptPath, dbPath)
 	if dbPath == "" && transcriptPath == "" {
-		return CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
+		return agentproto.CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
 	}
 	fp := computeAntigravityWireFingerprint(dbPath, transcriptPath)
 	cacheKey := firstNonEmptyString(threadID, primaryPath)
@@ -363,7 +364,7 @@ func (s *Service) loadAntigravityWireTraceTurn(ctx context.Context, sess Session
 
 	for _, tr := range cached.turns {
 		if tr.Index == turnIndex {
-			return CodexWireTurnDetailResult{
+			return agentproto.CodexWireTurnDetailResult{
 				SessionID: sid,
 				TurnIndex: turnIndex,
 				TurnID:    tr.TurnID,
@@ -371,5 +372,5 @@ func (s *Service) loadAntigravityWireTraceTurn(ctx context.Context, sess Session
 			}, nil
 		}
 	}
-	return CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
+	return agentproto.CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
 }

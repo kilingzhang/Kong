@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,19 +18,19 @@ const (
 
 type liveStreamItem struct {
 	turnID string
-	item   TurnItem
+	item   agentproto.TurnItem
 }
 
 type sessionStreamState struct {
 	lastSeq           uint64
 	evictedSeq        uint64
-	ring              []SessionEvent
+	ring              []agentproto.SessionEvent
 	ringBytes         int
 	activeTurnID      string
 	activeTurnStartMs int64
 	liveItems         map[string]*liveStreamItem
 	liveOrder         []string
-	turnPlans         map[string]TurnItem
+	turnPlans         map[string]agentproto.TurnItem
 	reasoningPartIdx  map[string]int64
 }
 
@@ -37,30 +38,30 @@ func streamItemMapKey(turnID, itemID string) string {
 	return turnID + "\x00" + itemID
 }
 
-func cloneTurnItem(it TurnItem) TurnItem {
+func cloneTurnItem(it agentproto.TurnItem) agentproto.TurnItem {
 	cp := it
 	if len(it.Actions) > 0 {
-		cp.Actions = append([]CommandActionMeta(nil), it.Actions...)
+		cp.Actions = append([]agentproto.CommandActionMeta(nil), it.Actions...)
 	}
 	if len(it.Changes) > 0 {
-		cp.Changes = append([]FileChangeMeta(nil), it.Changes...)
+		cp.Changes = append([]agentproto.FileChangeMeta(nil), it.Changes...)
 	}
 	if len(it.Attachments) > 0 {
 		cp.Attachments = append([]string(nil), it.Attachments...)
 	}
 	if len(it.Media) > 0 {
-		cp.Media = append([]MediaInput(nil), it.Media...)
+		cp.Media = append([]agentproto.MediaInput(nil), it.Media...)
 	}
 	if len(it.Skills) > 0 {
-		cp.Skills = append([]SkillInput(nil), it.Skills...)
+		cp.Skills = append([]agentproto.SkillInput(nil), it.Skills...)
 	}
 	if len(it.Mentions) > 0 {
-		cp.Mentions = append([]MentionInput(nil), it.Mentions...)
+		cp.Mentions = append([]agentproto.MentionInput(nil), it.Mentions...)
 	}
 	if it.Citations != nil {
 		cit := *it.Citations
 		if len(cit.Entries) > 0 {
-			cit.Entries = append([]MemoryCitationEntryMeta(nil), cit.Entries...)
+			cit.Entries = append([]agentproto.MemoryCitationEntryMeta(nil), cit.Entries...)
 		}
 		if len(cit.ThreadIDs) > 0 {
 			cit.ThreadIDs = append([]string(nil), cit.ThreadIDs...)
@@ -68,7 +69,7 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		cp.Citations = &cit
 	}
 	if len(it.Subagents) > 0 {
-		cp.Subagents = make([]SubagentStateMeta, len(it.Subagents))
+		cp.Subagents = make([]agentproto.SubagentStateMeta, len(it.Subagents))
 		for i, sub := range it.Subagents {
 			sub.Workflow = sub.Workflow.Clone()
 			cp.Subagents[i] = sub
@@ -79,7 +80,7 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		cp.ExitCode = &v
 	}
 	if it.SchedulerEvent != nil {
-		cp.SchedulerEvent = cloneSchedulerEventMeta(it.SchedulerEvent)
+		cp.SchedulerEvent = agentproto.CloneSchedulerEventMeta(it.SchedulerEvent)
 	}
 	cp.ArtifactCard = it.ArtifactCard.Clone()
 	cp.ExtensionEvent = it.ExtensionEvent.Clone()
@@ -90,14 +91,14 @@ func cloneTurnItem(it TurnItem) TurnItem {
 	return cp
 }
 
-func cloneSessionEventForReplay(ev SessionEvent) SessionEvent {
+func cloneSessionEventForReplay(ev agentproto.SessionEvent) agentproto.SessionEvent {
 	cp := ev
 	if ev.Item != nil {
 		itemCopy := cloneTurnItem(*ev.Item)
 		cp.Item = &itemCopy
 	}
 	if ev.SchedulerEvent != nil {
-		cp.SchedulerEvent = cloneSchedulerEventMeta(ev.SchedulerEvent)
+		cp.SchedulerEvent = agentproto.CloneSchedulerEventMeta(ev.SchedulerEvent)
 	}
 	if ev.Request != nil {
 		reqCopy := clonePendingRequest(*ev.Request)
@@ -107,10 +108,10 @@ func cloneSessionEventForReplay(ev SessionEvent) SessionEvent {
 		cp.TokenUsage = cloneTokenUsage(ev.TokenUsage)
 	}
 	if ev.Goal != nil {
-		cp.Goal = cloneGoal(ev.Goal)
+		cp.Goal = agentproto.CloneGoal(ev.Goal)
 	}
 	if len(ev.TurnItems) > 0 {
-		cp.TurnItems = make([]TurnItem, len(ev.TurnItems))
+		cp.TurnItems = make([]agentproto.TurnItem, len(ev.TurnItems))
 		for i, ti := range ev.TurnItems {
 			cp.TurnItems[i] = cloneTurnItem(ti)
 		}
@@ -121,7 +122,7 @@ func cloneSessionEventForReplay(ev SessionEvent) SessionEvent {
 	return cp
 }
 
-func approxSessionEventBytes(ev SessionEvent) int {
+func approxSessionEventBytes(ev agentproto.SessionEvent) int {
 	sz := 160 + len(ev.Type) + len(ev.SessionID) + len(ev.ThreadID) + len(ev.TurnID) +
 		len(ev.ItemID) + len(ev.Delta) + len(ev.Text) + len(ev.WarningKey) + len(ev.ThoughtSummary) +
 		len(ev.ThoughtText) + len(ev.Error) + len(ev.RawEvent)
@@ -188,7 +189,7 @@ func (s *Service) ensureSessionStreamLocked(sessionID string) *sessionStreamStat
 	if st == nil {
 		st = &sessionStreamState{
 			liveItems:        make(map[string]*liveStreamItem),
-			turnPlans:        make(map[string]TurnItem),
+			turnPlans:        make(map[string]agentproto.TurnItem),
 			reasoningPartIdx: make(map[string]int64),
 		}
 		s.streams.streamBySession[sessionID] = st
@@ -205,7 +206,7 @@ func (st *sessionStreamState) upsertLiveItemLocked(turnID, itemID string) *liveS
 	if li == nil {
 		li = &liveStreamItem{
 			turnID: turnID,
-			item: TurnItem{
+			item: agentproto.TurnItem{
 				ID:          itemID,
 				Status:      "running",
 				StartedAtMs: time.Now().UnixMilli(),
@@ -217,7 +218,7 @@ func (st *sessionStreamState) upsertLiveItemLocked(turnID, itemID string) *liveS
 	return li
 }
 
-func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
+func (st *sessionStreamState) noteLiveEventLocked(ev agentproto.SessionEvent) {
 	turnID := ev.TurnID
 	if turnID == "" {
 		turnID = st.activeTurnID
@@ -293,7 +294,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 				li.item.Kind = "file_change"
 				if len(ev.Item.Changes) > 0 {
-					li.item.Changes = append([]FileChangeMeta(nil), ev.Item.Changes...)
+					li.item.Changes = append([]agentproto.FileChangeMeta(nil), ev.Item.Changes...)
 				}
 			}
 		}
@@ -332,7 +333,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 	}
 }
 
-func (st *sessionStreamState) noteLiveItemStartedLocked(ev SessionEvent, turnID string) {
+func (st *sessionStreamState) noteLiveItemStartedLocked(ev agentproto.SessionEvent, turnID string) {
 	if ev.Type == "subagent_updated" && (st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID)) {
 		return
 	}
@@ -347,7 +348,7 @@ func (st *sessionStreamState) noteLiveItemStartedLocked(ev SessionEvent, turnID 
 		return
 	}
 	prev := li.item
-	if ev.Type == "subagent_updated" && IsSubagentSettledStatus(prev.Status) && IsSubagentActiveStatus(ev.Item.Status) && ev.Item.StartedAtMs <= prev.StartedAtMs {
+	if ev.Type == "subagent_updated" && agentproto.IsSubagentSettledStatus(prev.Status) && agentproto.IsSubagentActiveStatus(ev.Item.Status) && ev.Item.StartedAtMs <= prev.StartedAtMs {
 		return
 	}
 	li.item = cloneTurnItem(*ev.Item)
@@ -372,7 +373,7 @@ func (st *sessionStreamState) noteLiveItemStartedLocked(ev SessionEvent, turnID 
 	}
 }
 
-func (st *sessionStreamState) noteLiveItemCompletedLocked(ev SessionEvent, turnID string) {
+func (st *sessionStreamState) noteLiveItemCompletedLocked(ev agentproto.SessionEvent, turnID string) {
 	if st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID) {
 		return
 	}
@@ -415,7 +416,7 @@ func (st *sessionStreamState) noteLiveItemCompletedLocked(ev SessionEvent, turnI
 	li.item = next
 }
 
-func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev SessionEvent) {
+func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev agentproto.SessionEvent) {
 	if ev.TurnID == "" {
 		st.activeTurnID = ""
 		st.activeTurnStartMs = 0
@@ -445,7 +446,7 @@ func (st *sessionStreamState) noteLiveTurnCompletedLocked(ev SessionEvent) {
 	}
 }
 
-func (s *Service) deliverSessionEvent(ev SessionEvent) {
+func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 	if ev.Type == "turn_completed" && ev.CompletedAtMs <= 0 {
 		ev.CompletedAtMs = time.Now().UnixMilli()
 	}
@@ -457,7 +458,7 @@ func (s *Service) deliverSessionEvent(ev SessionEvent) {
 	}
 	if ev.Item != nil && ev.Item.Kind == "user" {
 		s.DecorateTurnItemAttribution(ev.SessionID, ev.TurnID, ev.Item)
-		if ev.Item.Kind == TurnItemKindNotification {
+		if ev.Item.Kind == agentproto.TurnItemKindNotification {
 			ev.Status = ev.Item.Kind
 			ev.Text = ev.Item.Text
 		}
@@ -494,7 +495,7 @@ func (s *Service) deliverSessionEvent(ev SessionEvent) {
 			oldest := st.ring[0]
 			st.evictedSeq = oldest.Seq
 			st.ringBytes -= approxSessionEventBytes(oldest)
-			st.ring[0] = SessionEvent{}
+			st.ring[0] = agentproto.SessionEvent{}
 			st.ring = st.ring[1:]
 		}
 		if st.ringBytes < 0 {
@@ -598,12 +599,12 @@ func (s *Service) ActiveTurnCount() int {
 }
 
 // TokenUsageForSession returns a snapshot of the session's latest token usage counters.
-func (s *Service) TokenUsageForSession(sessionID string) *TokenUsageSnapshot {
+func (s *Service) TokenUsageForSession(sessionID string) *agentproto.TokenUsageSnapshot {
 	return s.tokenUsageForSession(sessionID)
 }
 
 // AnsweredInputsForSession returns answered user-input prompt records stored for sessionID.
-func (s *Service) AnsweredInputsForSession(sessionID string) []AnsweredInputRecord {
+func (s *Service) AnsweredInputsForSession(sessionID string) []agentproto.AnsweredInputRecord {
 	return s.answeredInputsForSession(sessionID)
 }
 
@@ -616,14 +617,14 @@ func (s *Service) FlushSession(sessionID string) {
 }
 
 // ReplayEventsSince flushes pending deltas for sessionID and returns buffered SessionEvents strictly newer than afterSeq.
-func (s *Service) ReplayEventsSince(sessionID string, afterSeq uint64) ([]SessionEvent, uint64, bool) {
+func (s *Service) ReplayEventsSince(sessionID string, afterSeq uint64) ([]agentproto.SessionEvent, uint64, bool) {
 	s.FlushSession(sessionID)
 	return s.ReplayCommittedEventsSince(sessionID, afterSeq)
 }
 
 // ReplayCommittedEventsSince returns already-committed SessionEvents strictly newer than afterSeq
 // without triggering synchronous batcher callbacks, making it safe to call under subscriber locks.
-func (s *Service) ReplayCommittedEventsSince(sessionID string, afterSeq uint64) ([]SessionEvent, uint64, bool) {
+func (s *Service) ReplayCommittedEventsSince(sessionID string, afterSeq uint64) ([]agentproto.SessionEvent, uint64, bool) {
 	if sessionID == "" {
 		return nil, 0, false
 	}
@@ -642,7 +643,7 @@ func (s *Service) ReplayCommittedEventsSince(sessionID string, afterSeq uint64) 
 	if afterSeq == st.lastSeq {
 		return nil, st.lastSeq, true
 	}
-	out := make([]SessionEvent, 0, len(st.ring))
+	out := make([]agentproto.SessionEvent, 0, len(st.ring))
 	for _, ev := range st.ring {
 		if ev.Seq > afterSeq {
 			out = append(out, cloneSessionEventForReplay(ev))

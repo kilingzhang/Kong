@@ -15,7 +15,8 @@ import (
 	"github.com/charmbracelet/x/vt"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/termsvc"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 )
 
 type paneTerminalTheme struct {
@@ -40,7 +41,7 @@ type paneTerminalSearchStatus struct {
 type terminalAppliedStructuralOpts struct{}
 
 type paneTerminal struct {
-	conn *termsvc.StreamConn
+	conn *kongrpc.StreamConn
 	mu   sync.Mutex
 	vt   *vt.Emulator
 	done chan struct{}
@@ -51,7 +52,7 @@ type paneTerminal struct {
 	input         string
 	touch         terminalTouchState
 	list          ui.ListState
-	lastSize      termsvc.ResizeParams
+	lastSize      kongproto.ResizeParams
 	searchMatches []int
 	selectedMatch int
 }
@@ -77,7 +78,7 @@ func platformTerminalTheme(dark bool) *paneTerminalTheme {
 	return th
 }
 
-func (*app) newClientTerminal(_ string, conn *termsvc.StreamConn, _ string, _ bool) (*paneTerminal, terminalAppliedStructuralOpts, error) {
+func (*app) newClientTerminal(_ string, conn *kongrpc.StreamConn, _ string, _ bool) (*paneTerminal, terminalAppliedStructuralOpts, error) {
 	emulator := vt.NewEmulator(80, 24)
 	emulator.SetScrollbackSize(2000)
 	return &paneTerminal{
@@ -239,7 +240,7 @@ func (t *paneTerminal) sendKey(code rune, mods vt.KeyMod) {
 	})
 }
 
-func (t *paneTerminal) sendSize(size termsvc.ResizeParams) {
+func (t *paneTerminal) sendSize(size kongproto.ResizeParams) {
 	if size != t.lastSize && t.queue(func() {
 		_ = t.conn.ResizePixels(size.Cols, size.Rows, size.CellWidth, size.CellHeight)
 	}) {
@@ -367,7 +368,7 @@ func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlock
 		bounds := gridWrap.Bounds()
 		cols := terminalMobileCols(bounds.W-16, cellW, term.touch.FitScreenCols)
 		if bounds.W > 16 && bounds.H > 0 {
-			term.sendSize(termsvc.ResizeParams{
+			term.sendSize(kongproto.ResizeParams{
 				Cols: cols, Rows: max(1, int(bounds.H/lineH)),
 				CellWidth: max(1, int(cellW)), CellHeight: max(1, int(lineH)),
 			})

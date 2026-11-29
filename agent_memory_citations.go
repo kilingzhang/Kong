@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,7 +13,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -29,10 +30,10 @@ type agentMemoryMarkdownAnchor struct {
 
 type agentMemorySourceRead struct {
 	done    bool
-	sources []agentsvc.MemoryCitationSource
+	sources []agentproto.MemoryCitationSource
 }
 
-func agentMemoryCitationCount(cit *agentsvc.MemoryCitationMeta) int {
+func agentMemoryCitationCount(cit *agentproto.MemoryCitationMeta) int {
 	if cit == nil {
 		return 0
 	}
@@ -42,7 +43,7 @@ func agentMemoryCitationCount(cit *agentsvc.MemoryCitationMeta) int {
 	return len(cit.ThreadIDs)
 }
 
-func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID string, entries []agentsvc.MemoryCitationEntryMeta) {
+func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID string, entries []agentproto.MemoryCitationEntryMeta) {
 	read := &agentMemorySourceRead{}
 	card.read = read
 	entries = slices.Clone(entries)
@@ -50,13 +51,13 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var sources []agentsvc.MemoryCitationSource
+		var sources []agentproto.MemoryCitationSource
 		if hasBackend {
 			if _, err := a.callServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
 				sources = nil
 			}
 		} else if serverID == localServerID && !a.winLifecycle.runtimeReady {
-			sources = agentsvc.ReadMemoryCitationSources(ctx, entries)
+			sources = pathfmt.ReadMemoryCitationSources(ctx, entries)
 		}
 		a.postHubUIUpdate(func() {
 			if card.open && card.read == read {
@@ -149,7 +150,7 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 				if i > 0 {
 					divider()
 				}
-				var source agentsvc.MemoryCitationSource
+				var source agentproto.MemoryCitationSource
 				if card.read != nil && i < len(card.read.sources) {
 					source = card.read.sources[i]
 				}
@@ -194,8 +195,8 @@ type agentMemoryFileArgs struct {
 	projectRoot string
 	serverID    string
 	card        *agentMemoryCitationCard
-	entry       agentsvc.MemoryCitationEntryMeta
-	source      agentsvc.MemoryCitationSource
+	entry       agentproto.MemoryCitationEntryMeta
+	source      agentproto.MemoryCitationSource
 	reading     bool
 	sheet       bool
 }

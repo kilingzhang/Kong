@@ -3,13 +3,12 @@ package main
 import (
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -109,7 +108,7 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 			{ID: "th-run", Kind: "thought", TurnID: "t-live", Status: "running"},
 		},
 	}
-	sessLive := agentsvc.Session{
+	sessLive := agentproto.Session{
 		Status:        "running",
 		TurnStartedAt: &sessStartMs,
 	}
@@ -129,7 +128,7 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 			turnDurationMs: map[string]int64{"t-bg": 281_000},
 		},
 	}
-	sessBg := agentsvc.Session{
+	sessBg := agentproto.Session{
 		Status:                  "idle",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: true,
@@ -287,7 +286,7 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 		sv.items = append(sv.items, &agentRenderItem{
 			ID: fmt.Sprintf("fc-%03d", i), TurnID: "turn-100", Kind: "file_change",
 			Status: "completed", Completed: true,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path: fmt.Sprintf("/tmp/rollback100/f%03d.go", i), Kind: "update",
 				Additions: 1, Deletions: 1, Diff: "@@ -1 +1 @@\n-old\n+new",
 			}},
@@ -496,11 +495,11 @@ func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
 	thoughtStartMs := now.Add(-8 * time.Second).UnixMilli()
 	cmdStartMs := now.Add(-12 * time.Second).UnixMilli()
 
-	ht := agentsvc.HydrateTurn{
+	ht := agentproto.HydrateTurn{
 		TurnID:      "turn-live",
 		Status:      "inProgress",
 		StartedAtMs: turnStartMs,
-		Items: []agentsvc.TurnItem{
+		Items: []agentproto.TurnItem{
 			{ID: "u-1", Kind: "user", Text: "Run build", Status: "completed", StartedAtMs: turnStartMs},
 			{ID: "th-1", Kind: "thought", ThoughtText: "Thinking now", Status: "running", StartedAtMs: thoughtStartMs},
 			{ID: "cmd-1", Kind: "command", Command: "go test .", Status: "running", StartedAtMs: cmdStartMs},
@@ -660,12 +659,12 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 // total elapsed time across all turns in an automatic scheduler relay once
 // complete, or the turn's recorded/summed duration for ordinary single turns.
 func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
-	return agentTurnWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
+	return agentTurnWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
 }
 
 // codexUserMetaWorkedMsFor reports the working time shown under a user bubble.
 // Mid-turn guidance belongs to a turn that already has its timer on the message
 // that started it, so guidance bubbles never run a second clock.
 func agentUserMetaWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
-	return agentUserMetaWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
+	return agentUserMetaWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
 }

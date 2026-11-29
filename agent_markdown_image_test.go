@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,8 +17,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
@@ -109,7 +108,7 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -233,7 +232,7 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -455,10 +454,10 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 
 	hostARec := kongproto.HostRecord{ID: "host:host-a", Label: "117"}
 
-	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Host A Session"}
-	projA := agentsvc.Project{ID: "proj-a", Name: "Kong", RootPath: sharedProjectRoot}
-	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "UURemote 学习"}
-	projB := agentsvc.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
+	sessA := agentproto.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Host A Session"}
+	projA := agentproto.Project{ID: "proj-a", Name: "Kong", RootPath: sharedProjectRoot}
+	sessB := agentproto.Session{ID: "sess-b", ProjectID: "proj-b", Title: "UURemote 学习"}
+	projB := agentproto.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
 
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongproto.HostRecord{hostARec, hostBRec}
@@ -466,9 +465,9 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		record:    hostARec,
 		connected: false,
 		status:    kongproto.ServerStatus{HostID: "remote-117-host"},
-		agentIndex: qualifyAgentIndex(hostARec.ID, agentsvc.IndexSnapshot{
-			Projects: []agentsvc.Project{projA},
-			Sessions: []agentsvc.Session{sessA},
+		agentIndex: qualifyAgentIndex(hostARec.ID, agentproto.IndexSnapshot{
+			Projects: []agentproto.Project{projA},
+			Sessions: []agentproto.Session{sessA},
 		}),
 	}}
 	a.gw.nodes[hostBID] = &meshNodeState{
@@ -478,9 +477,9 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 			connected:     true,
 			transportKind: "tcp",
 			status:        hostBStatus,
-			agentIndex: qualifyAgentIndex(hostBID, agentsvc.IndexSnapshot{
-				Projects: []agentsvc.Project{projB},
-				Sessions: []agentsvc.Session{sessB},
+			agentIndex: qualifyAgentIndex(hostBID, agentproto.IndexSnapshot{
+				Projects: []agentproto.Project{projB},
+				Sessions: []agentproto.Session{sessB},
 			}),
 		},
 	}
@@ -558,7 +557,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	}
 	stableCheckedAt := time.Now()
 	entry.checkedAt = stableCheckedAt
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: qSessA,
 		TurnID:    "t-bg",
@@ -568,7 +567,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		t.Fatal("background turn_completed from an undisplayed session must not clear displayed remote image freshness")
 	}
 	// A turn_completed on the displayed session itself DOES invalidate freshness for its server.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: qSessB,
 		TurnID:    "t-b",

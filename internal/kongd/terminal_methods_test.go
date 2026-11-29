@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net"
 	"net/http"
@@ -16,11 +17,9 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 )
 
 func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server, daemonctl.Config, context.CancelFunc, <-chan error, <-chan struct{}) {
@@ -96,7 +95,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	var (
 		evMu       sync.Mutex
 		indexCount int
-		events     []termsvc.Event
+		events     []kongproto.Event
 	)
 	c1, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
@@ -107,13 +106,13 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 			switch ev.Type {
 			case "terminal_index_changed":
 				var payload struct {
-					Terminals []termsvc.SessionInfo `json:"terminals"`
+					Terminals []kongproto.SessionInfo `json:"terminals"`
 				}
 				if json.Unmarshal(ev.Data, &payload) == nil {
 					indexCount++
 				}
 			case "terminal_event":
-				var te termsvc.Event
+				var te kongproto.Event
 				if json.Unmarshal(ev.Data, &te) == nil {
 					events = append(events, te)
 				}
@@ -126,8 +125,8 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	defer c1.Close(ctx)
 
 	dir := t.TempDir()
-	var created termsvc.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.create", termsvc.CreateParams{
+	var created kongproto.SessionInfo
+	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID: "p1",
 		Cwd:       dir,
 		Command:   []string{"/bin/sh"},
@@ -154,7 +153,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}
 
 	var listResp struct {
-		Terminals []termsvc.SessionInfo `json:"terminals"`
+		Terminals []kongproto.SessionInfo `json:"terminals"`
 	}
 	if _, err := c1.Call(ctx, "terminal.list", nil, &listResp); err != nil {
 		t.Fatalf("terminal.list: %v", err)
@@ -163,7 +162,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 		t.Fatalf("unexpected terminal.list: %+v", listResp)
 	}
 
-	var gotInfo termsvc.SessionInfo
+	var gotInfo kongproto.SessionInfo
 	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": created.ID}, &gotInfo); err != nil {
 		t.Fatalf("terminal.get: %v", err)
 	}
@@ -177,9 +176,9 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	// Attach binary WebSocket stream /api/data?terminal_id=...
 	var (
 		metaMu   sync.Mutex
-		lastMeta termsvc.SessionInfo
+		lastMeta kongproto.SessionInfo
 	)
-	stream, err := c1.DialTerminalStream(ctx, created.ID, func(si termsvc.SessionInfo) {
+	stream, err := c1.DialTerminalStream(ctx, created.ID, func(si kongproto.SessionInfo) {
 		metaMu.Lock()
 		lastMeta = si
 		metaMu.Unlock()
@@ -199,8 +198,8 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	stream.BindTerminal(clientTerm)
 
 	// Resize via RPC and verify PTY/client update.
-	var resized termsvc.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.resize", termsvc.ResizeParams{
+	var resized kongproto.SessionInfo
+	if _, err := c1.Call(ctx, "terminal.resize", kongproto.ResizeParams{
 		TerminalID: created.ID,
 		Cols:       110,
 		Rows:       32,
@@ -265,8 +264,8 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 		return false
 	})
 
-	var restarted termsvc.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.restart", termsvc.RestartParams{
+	var restarted kongproto.SessionInfo
+	if _, err := c1.Call(ctx, "terminal.restart", kongproto.RestartParams{
 		TerminalID: created.ID,
 		Command:    []string{"/bin/sh", "-c", "echo restarted-ws-ok; sleep 5"},
 	}, &restarted); err != nil {
@@ -352,8 +351,8 @@ func TestDataWSAdmissionAndTeardown(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	var created termsvc.SessionInfo
-	if _, err := c.Call(ctx, "terminal.create", termsvc.CreateParams{
+	var created kongproto.SessionInfo
+	if _, err := c.Call(ctx, "terminal.create", kongproto.CreateParams{
 		Cwd:     t.TempDir(),
 		Command: []string{"/bin/sh", "-c", "sleep 30"},
 	}, &created); err != nil {
@@ -411,7 +410,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	dir1 := t.TempDir()
 	dir2 := t.TempDir()
 	var proj1Resp, proj2Resp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := c1.Call(ctx, "agent.project.add", map[string]any{"name": "P1", "root_path": dir1}, &proj1Resp); err != nil {
 		t.Fatalf("add P1: %v", err)
@@ -422,7 +421,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 
 	createSess := func(projID, title string) string {
 		var resp struct {
-			Session agentsvc.Session `json:"session"`
+			Session agentproto.Session `json:"session"`
 		}
 		if _, callErr := c1.Call(ctx, "agent.session.create", map[string]any{"project_id": projID, "title": title}, &resp); callErr != nil {
 			t.Fatalf("create session %s: %v", title, callErr)
@@ -433,8 +432,8 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	sessB := createSess(proj1Resp.Project.ID, "Sess B")
 	sessC := createSess(proj2Resp.Project.ID, "Sess C")
 
-	var termA, termB, termC termsvc.SessionInfo
-	if _, err := c1.Call(ctx, "terminal.create", termsvc.CreateParams{
+	var termA, termB, termC kongproto.SessionInfo
+	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID:      proj1Resp.Project.ID,
 		AgentSessionID: sessA,
 		Cwd:            dir1,
@@ -442,21 +441,21 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	}, &termA); err != nil {
 		t.Fatalf("create termA: %v", err)
 	}
-	if _, err := c1.Call(ctx, "terminal.create", termsvc.CreateParams{
+	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID: proj1Resp.Project.ID,
 		Cwd:       dir1,
 		Command:   []string{"/bin/sh", "-c", "sleep 20"},
 	}, &termB); err != nil {
 		t.Fatalf("create termB: %v", err)
 	}
-	var boundB termsvc.SessionInfo
+	var boundB kongproto.SessionInfo
 	if _, err := c1.Call(ctx, "terminal.bind_session", map[string]any{
 		"terminal_id": termB.ID,
 		"session_id":  sessB,
 	}, &boundB); err != nil || boundB.AgentSessionID != sessB {
 		t.Fatalf("terminal.bind_session B: info=%+v err=%v", boundB, err)
 	}
-	if _, err := c1.Call(ctx, "terminal.create", termsvc.CreateParams{
+	if _, err := c1.Call(ctx, "terminal.create", kongproto.CreateParams{
 		ProjectID:      proj2Resp.Project.ID,
 		AgentSessionID: sessC,
 		Cwd:            dir2,
@@ -470,7 +469,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 		t.Fatalf("Connect c2: %v", err)
 	}
 	defer c2.Close(ctx)
-	byID := make(map[string]termsvc.SessionInfo, len(boot2.Terminals))
+	byID := make(map[string]kongproto.SessionInfo, len(boot2.Terminals))
 	for _, ti := range boot2.Terminals {
 		byID[ti.ID] = ti
 	}
@@ -482,7 +481,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	if _, err := c1.Call(ctx, "agent.session.settle", map[string]any{"session_id": sessA, "settled": true}, nil); err != nil {
 		t.Fatalf("agent.session.settle: %v", err)
 	}
-	var gotA termsvc.SessionInfo
+	var gotA kongproto.SessionInfo
 	if _, err := c1.Call(ctx, "terminal.get", map[string]string{"terminal_id": termA.ID}, &gotA); err != nil {
 		t.Fatalf("expected termA alive after settle: %v", err)
 	}

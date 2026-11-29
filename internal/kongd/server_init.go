@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/devicesvc"
@@ -46,8 +47,8 @@ func (s *Server) buildAgentServiceOptions(
 		CodexTransportFactory:   s.deps.CodexTransportFactory,
 		AntigravityConnFactory:  s.deps.AntigravityConnFactory,
 		ClaudeProbeFunc:         s.deps.ClaudeProbe,
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
-			wireSnap := agentsvc.ProjectIndexForWire(snap)
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
+			wireSnap := agentproto.ProjectIndexForWire(snap)
 			s.mu.Lock()
 			s.broadcastAgentIndexLocked(wireSnap)
 			s.mu.Unlock()
@@ -67,9 +68,9 @@ func (s *Server) buildAgentServiceOptions(
 				s.extMgr.StopSessionMonitors(sessionID)
 			}
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if s.overlays != nil && ev.Item != nil && ev.Item.Kind == "user" {
-				tmp := []agentsvc.TurnItem{*ev.Item}
+				tmp := []agentproto.TurnItem{*ev.Item}
 				s.overlays.HydrateTurnItems(ev.SessionID, tmp)
 				if len(tmp[0].ExtensionOverlays) > 0 {
 					ev.Item = &tmp[0]
@@ -89,7 +90,7 @@ func (s *Server) buildAgentServiceOptions(
 				s.transports.liveActivity.NotifySessionEvent(ev)
 			}
 		},
-		OnTitleEvent: func(ev agentsvc.TitleEvent) {
+		OnTitleEvent: func(ev agentproto.TitleEvent) {
 			s.mu.Lock()
 			s.broadcastAllLocked("agent_title_event", ev)
 			s.mu.Unlock()
@@ -98,63 +99,63 @@ func (s *Server) buildAgentServiceOptions(
 		// bundle already ships. Records carry ids, kinds, counts, and statuses
 		// only, never message text.
 		Diag: s.logDiagnostic,
-		OnBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
+		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			if st.Driver == "" {
-				st.Driver = agentsvc.EngineCodex
+				st.Driver = agentproto.EngineCodex
 			}
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
-		OnCodexStatusChanged: func(st agentsvc.DaemonStatus) {
+		OnCodexStatusChanged: func(st agentproto.DaemonStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildCodexProviderStatusSnapshot(st))
+			s.broadcastAllLocked("provider_status_changed", agentproto.BuildCodexProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
-		OnAntigravityBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
+		OnAntigravityBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			if st.Driver == "" {
-				st.Driver = agentsvc.EngineAntigravity
+				st.Driver = agentproto.EngineAntigravity
 			}
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
-		OnAntigravityStatusChanged: func(st agentsvc.AntigravityStatus) {
+		OnAntigravityStatusChanged: func(st agentproto.AntigravityStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildAntigravityProviderStatusSnapshot(st))
+			s.broadcastAllLocked("provider_status_changed", agentproto.BuildAntigravityProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
-		OnClaudeStatusChanged: func(st agentsvc.ClaudeStatus) {
+		OnClaudeStatusChanged: func(st agentproto.ClaudeStatus) {
 			s.mu.Lock()
-			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildClaudeProviderStatusSnapshot("", st))
+			s.broadcastAllLocked("provider_status_changed", agentproto.BuildClaudeProviderStatusSnapshot("", st))
 			s.mu.Unlock()
 		},
-		OnProviderStatusChanged: func(snap agentsvc.ProviderStatusSnapshot) {
+		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_status_changed", snap)
 			s.mu.Unlock()
 		},
-		OnExternalCLIBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
+		OnExternalCLIBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
 		},
-		OnKongCLIStateChanged: func(st agentsvc.KongCLICommandState) {
+		OnKongCLIStateChanged: func(st agentproto.KongCLICommandState) {
 			s.mu.Lock()
 			s.broadcastAllLocked("kong_cli_changed", st)
 			s.mu.Unlock()
 		},
-		OnRateLimitsUpdated: func(lim usagesvc.ProviderAccountLimits) {
+		OnRateLimitsUpdated: func(lim kongproto.ProviderAccountLimits) {
 			s.mu.Lock()
 			s.broadcastAllLocked("account_rate_limits_updated", lim)
 			s.mu.Unlock()
 		},
-		OnScheduledTasksChanged: func(res agentsvc.ScheduledTaskListResult) {
+		OnScheduledTasksChanged: func(res agentproto.ScheduledTaskListResult) {
 			s.mu.Lock()
 			s.broadcastAllLocked("agent_scheduled_tasks_changed", res)
 			s.mu.Unlock()
 		},
-		OnDraftChanged: func(ev agentsvc.DraftEvent) {
+		OnDraftChanged: func(ev agentproto.DraftEvent) {
 			s.mu.Lock()
 			s.broadcastAllLocked("draft_changed", ev)
 			s.mu.Unlock()
@@ -177,13 +178,13 @@ func (s *Server) initUsageAndTerminalServices(
 		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
 		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
 		GrokBinaryResolver: func(ctx context.Context) string {
-			return agentSvc.ResolveExternalCLIBinaryPath(ctx, agentsvc.EngineGrok)
+			return agentSvc.ResolveExternalCLIBinaryPath(ctx, agentproto.EngineGrok)
 		},
-		ServiceTierResolver: func(sessionID, turnID, model string) usagesvc.Speed {
+		ServiceTierResolver: func(sessionID, turnID, model string) kongproto.Speed {
 			return agentSvc.ResolveTurnSpeed(sessionID, turnID, model)
 		},
-		LimitsProvider: func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
-			list := []usagesvc.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
+		LimitsProvider: func(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
+			list := []kongproto.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
 			if claudeLims := agentSvc.ClaudeUsageLimitsSnapshots(); len(claudeLims) > 0 {
 				list = append(list, claudeLims...)
 			}
@@ -201,12 +202,12 @@ func (s *Server) initUsageAndTerminalServices(
 	}
 	s.usage = usageSvc
 	s.terms = termsvc.NewServiceWithResourceEvents(
-		func(list []termsvc.SessionInfo) {
+		func(list []kongproto.SessionInfo) {
 			s.mu.Lock()
 			s.broadcastAllLocked("terminal_index_changed", map[string]any{"terminals": list})
 			s.mu.Unlock()
 		},
-		func(ev termsvc.Event) {
+		func(ev kongproto.Event) {
 			s.mu.Lock()
 			s.broadcastAllLocked("terminal_event", ev)
 			s.mu.Unlock()
@@ -237,7 +238,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	s.transports.peerHub = newPeerHub(s)
 	s.translator = newTranslatePlugin(s)
 	if s.agent != nil {
-		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentsvc.TurnOptions) error {
+		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 			if s.translator != nil {
 				origPrompt := prompt
 				var transformed bool
@@ -304,7 +305,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 			}
 			return env
 		},
-		OnStateChange: func(snap devicesvc.ServiceState) {
+		OnStateChange: func(snap kongproto.ServiceState) {
 			s.mu.Lock()
 			s.broadcastAllLocked("device_state_changed", snap)
 			s.mu.Unlock()

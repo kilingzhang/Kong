@@ -7,6 +7,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"time"
@@ -33,27 +34,27 @@ type olderTurnPage struct {
 // LoadOlderTurns fetches the slice of persisted turns immediately preceding beforeTurnID.
 func (d *Driver) LoadOlderTurns(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	beforeTurnID string,
 	budget int,
-) (agentsvc.OlderTurnsResult, error) {
+) (agentproto.OlderTurnsResult, error) {
 	if d.svc == nil {
-		return agentsvc.OlderTurnsResult{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.OlderTurnsResult{}, agentsvc.ErrUnsupportedCapability
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || strings.TrimSpace(beforeTurnID) == "" {
-		return agentsvc.OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return agentsvc.OlderTurnsResult{}, err
+		return agentproto.OlderTurnsResult{}, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rolloutPath, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj)
 	if err != nil {
-		return agentsvc.OlderTurnsResult{}, err
+		return agentproto.OlderTurnsResult{}, err
 	}
 	if budget <= 0 {
 		budget = agentsvc.HydrateBudgetBytes()
@@ -61,7 +62,7 @@ func (d *Driver) LoadOlderTurns(
 
 	pages, boundaryPage, boundaryIdx, err := walkOlderTurnPages(rpcCtx, proc, threadID, beforeTurnID)
 	if err != nil {
-		return agentsvc.OlderTurnsResult{}, err
+		return agentproto.OlderTurnsResult{}, err
 	}
 	if boundaryPage < 0 && len(pages) > 0 {
 		liveTurns, liveActive := d.svc.OverlayLiveStreamOnHydrate(sess.ID, d.svc.ActiveTurnForSession(sess.ID), nil)
@@ -78,7 +79,7 @@ func (d *Driver) LoadOlderTurns(
 		}
 	}
 	if boundaryPage < 0 {
-		return agentsvc.OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 
 	order := make(map[string]int)
@@ -96,7 +97,7 @@ func (d *Driver) LoadOlderTurns(
 	}
 	totalOlder := len(order)
 	if totalOlder == 0 {
-		return agentsvc.OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 
 	picked := make(map[string]protocol.Turn, olderTurnsTargetTurns)
@@ -115,7 +116,7 @@ func (d *Driver) LoadOlderTurns(
 		}
 		resp, err := proc.Client.Thread.TurnsList(rpcCtx, params)
 		if err != nil {
-			return agentsvc.OlderTurnsResult{}, err
+			return agentproto.OlderTurnsResult{}, err
 		}
 		for i := len(resp.Data) - 1; i >= 0 && pickedCount < olderTurnsTargetTurns; i-- {
 			t := resp.Data[i]
@@ -130,7 +131,7 @@ func (d *Driver) LoadOlderTurns(
 		}
 	}
 	if pickedCount == 0 {
-		return agentsvc.OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 
 	rawTurns := make([]protocol.Turn, 0, pickedCount)
@@ -153,12 +154,12 @@ func (d *Driver) LoadOlderTurns(
 	d.svc.ApplyFoldedSubagentTurns(sess, rolloutPath, turns, extractFoldedSubagentTurns(threadID, rawTurns, turns))
 	turns, _ = d.svc.HydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
 	agentsvc.StripConversationContextFromTurns(turns, sess)
-	res := agentsvc.HydrateResult{Turns: turns}
+	res := agentproto.HydrateResult{Turns: turns}
 	agentsvc.TrimHydrateResultToBudget(&res, budget)
 	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, res.Turns) {
 		agentsvc.TrimHydrateResultToBudget(&res, budget)
 	}
-	return agentsvc.OlderTurnsResult{
+	return agentproto.OlderTurnsResult{
 		Turns:   res.Turns,
 		HasMore: len(res.Turns) < totalOlder,
 	}, nil
@@ -167,13 +168,13 @@ func (d *Driver) LoadOlderTurns(
 // LoadSingleHydratedTurn hydrates one turn (or matching item) at higher text/output caps for chunked pulls.
 func (d *Driver) LoadSingleHydratedTurn(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	turnID, itemID string,
 	textCap, outputCap int,
-) (agentsvc.HydrateTurn, bool, error) {
+) (agentproto.HydrateTurn, bool, error) {
 	if d.svc == nil {
-		return agentsvc.HydrateTurn{}, false, agentsvc.ErrUnsupportedCapability
+		return agentproto.HydrateTurn{}, false, agentsvc.ErrUnsupportedCapability
 	}
 	cleanTurnID := strings.TrimSpace(turnID)
 	cleanItemID := strings.TrimSpace(itemID)
@@ -183,20 +184,20 @@ func (d *Driver) LoadSingleHydratedTurn(
 		if match, ok := findHydratedTurnMatch(liveTurns, cleanTurnID, cleanItemID); ok {
 			return match, true, nil
 		}
-		return agentsvc.HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 	if threadID == "" {
-		return agentsvc.HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return agentsvc.HydrateTurn{}, false, err
+		return agentproto.HydrateTurn{}, false, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rolloutPath, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj)
 	if err != nil {
-		return agentsvc.HydrateTurn{}, false, err
+		return agentproto.HydrateTurn{}, false, err
 	}
 
 	var rawTurns []protocol.Turn
@@ -241,10 +242,10 @@ func (d *Driver) LoadSingleHydratedTurn(
 	if match, ok := findHydratedTurnMatch(turns, cleanTurnID, cleanItemID); ok {
 		return match, true, nil
 	}
-	return agentsvc.HydrateTurn{}, false, nil
+	return agentproto.HydrateTurn{}, false, nil
 }
 
-func findHydratedTurnMatch(turns []agentsvc.HydrateTurn, cleanTurnID, cleanItemID string) (agentsvc.HydrateTurn, bool) {
+func findHydratedTurnMatch(turns []agentproto.HydrateTurn, cleanTurnID, cleanItemID string) (agentproto.HydrateTurn, bool) {
 	for _, t := range turns {
 		if cleanTurnID != "" && t.TurnID != cleanTurnID {
 			continue
@@ -258,7 +259,7 @@ func findHydratedTurnMatch(turns []agentsvc.HydrateTurn, cleanTurnID, cleanItemI
 			}
 		}
 	}
-	return agentsvc.HydrateTurn{}, false
+	return agentproto.HydrateTurn{}, false
 }
 
 func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, beforeTurnID string) ([]olderTurnPage, int, int, error) {
@@ -301,8 +302,8 @@ func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, 
 	return pages, -1, -1, nil
 }
 
-func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess agentsvc.Session, proj agentsvc.Project) (string, error) {
-	threadID := sess.NativeThreadIDForEngine(agentsvc.EngineCodex)
+func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess agentproto.Session, proj agentproto.Project) (string, error) {
+	threadID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if threadID == "" {
 		return "", errors.New("no codex native thread bound")
 	}
@@ -319,7 +320,7 @@ func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Proces
 	if d.ProtocolProfile().UsePaginatedHydration {
 		params.ExcludeTurns = protocol.Ptr(true)
 	}
-	if sess.EffectiveEngine() == agentsvc.EngineCodex {
+	if sess.EffectiveEngine() == agentproto.EngineCodex {
 		if sess.UserSelection.Model != "" {
 			params.Model = protocol.Ptr(sess.UserSelection.Model)
 		}

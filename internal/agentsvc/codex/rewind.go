@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
@@ -21,12 +22,12 @@ import (
 // ForkSession forks a Codex native thread and creates a linked Kong child session.
 func (d *Driver) ForkSession(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
-	opts agentsvc.ForkSessionOptions,
-) (agentsvc.Session, agentsvc.IndexSnapshot, error) {
+	sess agentproto.Session,
+	proj agentproto.Project,
+	opts agentproto.ForkSessionOptions,
+) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.Session{}, agentsvc.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	effModel := strings.TrimSpace(opts.Model)
 	if effModel == "" {
@@ -36,16 +37,16 @@ func (d *Driver) ForkSession(
 	if effEffort == "" {
 		effEffort = sess.UserSelection.Effort
 	}
-	effRuntime := agentsvc.NormalizeRuntimeMode(firstNonEmpty(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmpty(opts.RuntimeMode, sess.RuntimeMode))
 	sandboxMode, _, approval := protocolSandboxConfig(effRuntime)
 
 	newThreadID := ""
 	upstreamTitle := ""
-	srcThreadID := sess.NativeThreadIDForEngine(agentsvc.EngineCodex)
+	srcThreadID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if srcThreadID != "" {
 		proc, _, _, err := d.ensureProcess(ctx)
 		if err != nil {
-			return agentsvc.Session{}, agentsvc.IndexSnapshot{}, err
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
 		rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 		defer cancel()
@@ -77,7 +78,7 @@ func (d *Driver) ForkSession(
 		}
 		resp, err := proc.Client.Thread.Fork(rpcCtx, params)
 		if err != nil {
-			return agentsvc.Session{}, agentsvc.IndexSnapshot{}, err
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
 		newThreadID = resp.Thread.ID
 		d.markThreadLoaded(newThreadID)
@@ -100,7 +101,7 @@ func (d *Driver) ForkSession(
 	}
 	forked, snap, err := d.svc.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
-		return agentsvc.Session{}, agentsvc.IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if newThreadID != "" && title != "" && title != upstreamTitle && !titleAuto {
 		if proc, _, ok := d.currentProc(); ok {
@@ -116,7 +117,7 @@ func (d *Driver) ForkSession(
 }
 
 // CompactSession triggers upstream Codex thread compaction.
-func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project) error {
+func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error {
 	if d.svc == nil {
 		return d.compactStandalone(ctx, sess)
 	}
@@ -132,8 +133,8 @@ func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, proj
 		return err
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
-			st.BindProviderThread(agentsvc.DriverCodex, firstNonEmpty(sess.UserSelection.ProviderInstanceID, "codex:default"), sess.UserSelection.ServerID, threadID, 0)
+		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+			st.BindProviderThread(agentproto.DriverCodex, firstNonEmpty(sess.UserSelection.ProviderInstanceID, "codex:default"), sess.UserSelection.ServerID, threadID, 0)
 			return true
 		})
 	}
@@ -144,7 +145,7 @@ func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, proj
 		d.svc.ClearPreCompactionTokens(sess.ID)
 		return fmt.Errorf("compact session: %w", err)
 	}
-	d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+	d.svc.EmitSessionEvent(agentproto.SessionEvent{
 		Type:      "compacted",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -153,7 +154,7 @@ func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, proj
 	return nil
 }
 
-func (d *Driver) compactStandalone(ctx context.Context, sess agentsvc.Session) error {
+func (d *Driver) compactStandalone(ctx context.Context, sess agentproto.Session) error {
 	threadID := strings.TrimSpace(sess.ActiveNativeThreadID())
 	if threadID == "" {
 		if reg := d.resolveSessionByIDOrThread(sess.ID, ""); reg != nil {
@@ -181,28 +182,28 @@ func (d *Driver) compactStandalone(ctx context.Context, sess agentsvc.Session) e
 // RollbackSession rewinds the last numTurns turns using v2 thread/revert or legacy thread/rollback.
 func (d *Driver) RollbackSession(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	numTurns uint32,
-) (agentsvc.HydrateResult, error) {
+) (agentproto.HydrateResult, error) {
 	if d.svc == nil {
-		return agentsvc.HydrateResult{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
 	if numTurns == 0 {
 		numTurns = 1
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" {
-		return agentsvc.HydrateResult{}, errors.New("session has no thread history to roll back")
+		return agentproto.HydrateResult{}, errors.New("session has no thread history to roll back")
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
 	if err := d.ensureSessionLoadedProc(rpcCtx, proc, sess, proj); err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 
 	if !d.ProtocolProfile().UseThreadRevert {
@@ -211,7 +212,7 @@ func (d *Driver) RollbackSession(
 			NumTurns: numTurns,
 		})
 		if rbErr != nil {
-			return agentsvc.HydrateResult{}, rbErr
+			return agentproto.HydrateResult{}, rbErr
 		}
 		d.markThreadLoaded(resp.Thread.ID)
 		return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(resp.Thread.Status.Value))
@@ -219,20 +220,20 @@ func (d *Driver) RollbackSession(
 
 	beforeTurnID, totalTurns, lookupErr := resolveBeforeTurnIDForRollback(rpcCtx, proc, threadID, numTurns)
 	if lookupErr != nil {
-		return agentsvc.HydrateResult{}, lookupErr
+		return agentproto.HydrateResult{}, lookupErr
 	}
 	if totalTurns == 0 {
 		return d.svc.HydrateSession(ctx, sess.ID)
 	}
 	if beforeTurnID == "" {
-		return agentsvc.HydrateResult{}, errors.New("unable to resolve turn id for thread/revert")
+		return agentproto.HydrateResult{}, errors.New("unable to resolve turn id for thread/revert")
 	}
 	revResp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
 		ThreadID:     threadID,
 		BeforeTurnID: beforeTurnID,
 	})
 	if err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 	d.markThreadLoaded(revResp.Thread.ID)
 	return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(revResp.Thread.Status.Value))
@@ -241,29 +242,29 @@ func (d *Driver) RollbackSession(
 // RevertSession reverts Codex thread history strictly before beforeTurnID.
 func (d *Driver) RevertSession(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	beforeTurnID string,
-) (agentsvc.HydrateResult, error) {
+) (agentproto.HydrateResult, error) {
 	if d.svc == nil {
-		return agentsvc.HydrateResult{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
 	cleanTurn := strings.TrimSpace(beforeTurnID)
 	if cleanTurn == "" {
-		return agentsvc.HydrateResult{}, errors.New("before_turn_id is required")
+		return agentproto.HydrateResult{}, errors.New("before_turn_id is required")
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" {
-		return agentsvc.HydrateResult{}, errors.New("session has no thread history to revert")
+		return agentproto.HydrateResult{}, errors.New("session has no thread history to revert")
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
 	if err := d.ensureSessionLoadedProc(rpcCtx, proc, sess, proj); err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 
 	if !d.ProtocolProfile().UseThreadRevert {
@@ -284,7 +285,7 @@ func (d *Driver) RevertSession(
 			NumTurns: turnsNum,
 		})
 		if rbErr != nil {
-			return agentsvc.HydrateResult{}, rbErr
+			return agentproto.HydrateResult{}, rbErr
 		}
 		d.markThreadLoaded(rbResp.Thread.ID)
 		return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(rbResp.Thread.Status.Value))
@@ -295,7 +296,7 @@ func (d *Driver) RevertSession(
 		BeforeTurnID: cleanTurn,
 	})
 	if err != nil {
-		return agentsvc.HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 	d.markThreadLoaded(resp.Thread.ID)
 	return d.svc.FinishSessionRewind(ctx, sess, threadStatusToSessionStatus(resp.Thread.Status.Value))
@@ -304,15 +305,15 @@ func (d *Driver) RevertSession(
 // RewindNativeThread best-effort rewinds a native thread for multi-engine history rollback.
 func (d *Driver) RewindNativeThread(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	beforeTurnID string,
 	numTurns uint32,
 ) bool {
 	if numTurns == 0 {
 		return false
 	}
-	threadID := strings.TrimSpace(sess.NativeThreadIDForEngine(agentsvc.EngineCodex))
+	threadID := strings.TrimSpace(sess.NativeThreadIDForEngine(agentproto.EngineCodex))
 	if threadID == "" {
 		return false
 	}

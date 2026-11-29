@@ -5,13 +5,14 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"path/filepath"
 	"strings"
 )
 
 //archlint:keep platform-specific helper invoked by package tests
-func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot string) (TurnItem, string) {
+func mergeAntigravityToolItem(prev agentproto.TurnItem, u agyRawToolUpdate, projectRoot string) (agentproto.TurnItem, string) {
 	item, patch, _ := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, nil)
 	return item, patch
 }
@@ -35,7 +36,7 @@ type agyParsedToolIO struct {
 	inPrompt         string
 	inModel          string
 	launchedChildren []usagesvc.AntigravitySubagentLaunch
-	diffs            []FileChangeMeta
+	diffs            []agentproto.FileChangeMeta
 	unifiedPatch     string
 	title            string
 	lowerTitle       string
@@ -46,7 +47,7 @@ type agyParsedToolIO struct {
 	isListFiles      bool
 }
 
-func parseAntigravityToolIO(prev TurnItem, u agyRawToolUpdate, projectRoot, title, rawKind string) agyParsedToolIO {
+func parseAntigravityToolIO(prev agentproto.TurnItem, u agyRawToolUpdate, projectRoot, title, rawKind string) agyParsedToolIO {
 	var inFields struct {
 		Command          string               `json:"command"`
 		CommandLine      string               `json:"CommandLine"`
@@ -174,7 +175,7 @@ func parseAntigravityToolIO(prev TurnItem, u agyRawToolUpdate, projectRoot, titl
 	}
 }
 
-func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, projectRoot string, cachedEdit *agyCachedEditDiff) (TurnItem, string, *agyCachedEditDiff) {
+func mergeAntigravityToolItemWithEditCache(prev agentproto.TurnItem, u agyRawToolUpdate, projectRoot string, cachedEdit *agyCachedEditDiff) (agentproto.TurnItem, string, *agyCachedEditDiff) {
 	out := cloneTurnItem(prev)
 	title := ""
 	if u.Title != nil {
@@ -225,14 +226,14 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 }
 
 func applyAntigravityFileChangeUpdate(
-	out *TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string, cachedEdit *agyCachedEditDiff,
+	out *agentproto.TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string, cachedEdit *agyCachedEditDiff,
 ) (string, *agyCachedEditDiff) {
 	rawKind, locPath, locLine := io.rawKind, io.locPath, io.locLine
 	diffs, unifiedPatch := io.diffs, io.unifiedPatch
 	var nextCachedEdit *agyCachedEditDiff
 	out.Kind = "file_change"
 	if cachedEdit != nil && (len(cachedEdit.changes) > 0 || cachedEdit.omitted) {
-		out.Changes = append([]FileChangeMeta(nil), cachedEdit.changes...)
+		out.Changes = append([]agentproto.FileChangeMeta(nil), cachedEdit.changes...)
 		unifiedPatch = cachedEdit.patchText
 	} else {
 		// Try pre-edit real line location matching from rawInput before the edit mutates disk.
@@ -245,18 +246,18 @@ func applyAntigravityFileChangeUpdate(
 			if locatedPatch, omitted, matched := buildAntigravityLocatedPatch(locPath, u.RawInput, locLine, preText, hasPre); matched {
 				relPath := relativizePathIfUnder(locPath, projectRoot)
 				if omitted {
-					out.Changes = []FileChangeMeta{{
+					out.Changes = []agentproto.FileChangeMeta{{
 						Path: relPath,
 						Kind: "update",
 					}}
 					unifiedPatch = ""
 					nextCachedEdit = &agyCachedEditDiff{
-						changes: append([]FileChangeMeta(nil), out.Changes...),
+						changes: append([]agentproto.FileChangeMeta(nil), out.Changes...),
 						omitted: true,
 					}
 				} else if locatedPatch != "" {
 					diffBody, add, del := normalizeFileChangeDiff("update", locatedPatch, false)
-					out.Changes = []FileChangeMeta{{
+					out.Changes = []agentproto.FileChangeMeta{{
 						Path:      relPath,
 						Kind:      "update",
 						Additions: add,
@@ -267,7 +268,7 @@ func applyAntigravityFileChangeUpdate(
 						unifiedPatch = fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody)
 					}
 					nextCachedEdit = &agyCachedEditDiff{
-						changes:   append([]FileChangeMeta(nil), out.Changes...),
+						changes:   append([]agentproto.FileChangeMeta(nil), out.Changes...),
 						patchText: unifiedPatch,
 					}
 				}
@@ -275,17 +276,17 @@ func applyAntigravityFileChangeUpdate(
 				if addDiff, addCount, omitted, matched := buildAntigravityNewFileDiff(u.RawInput); matched {
 					relPath := relativizePathIfUnder(locPath, projectRoot)
 					if omitted {
-						out.Changes = []FileChangeMeta{{
+						out.Changes = []agentproto.FileChangeMeta{{
 							Path: relPath,
 							Kind: "add",
 						}}
 						unifiedPatch = ""
 						nextCachedEdit = &agyCachedEditDiff{
-							changes: append([]FileChangeMeta(nil), out.Changes...),
+							changes: append([]agentproto.FileChangeMeta(nil), out.Changes...),
 							omitted: true,
 						}
 					} else if addDiff != "" {
-						out.Changes = []FileChangeMeta{{
+						out.Changes = []agentproto.FileChangeMeta{{
 							Path:      relPath,
 							Kind:      "add",
 							Additions: addCount,
@@ -293,7 +294,7 @@ func applyAntigravityFileChangeUpdate(
 						}}
 						unifiedPatch = fmt.Sprintf("--- /dev/null\n+++ b/%s\n%s", relPath, addDiff)
 						nextCachedEdit = &agyCachedEditDiff{
-							changes:   append([]FileChangeMeta(nil), out.Changes...),
+							changes:   append([]agentproto.FileChangeMeta(nil), out.Changes...),
 							patchText: unifiedPatch,
 						}
 					}
@@ -304,7 +305,7 @@ func applyAntigravityFileChangeUpdate(
 			if len(diffs) > 0 {
 				out.Changes = diffs
 				nextCachedEdit = &agyCachedEditDiff{
-					changes:   append([]FileChangeMeta(nil), diffs...),
+					changes:   append([]agentproto.FileChangeMeta(nil), diffs...),
 					patchText: unifiedPatch,
 				}
 			} else if len(out.Changes) == 0 && locPath != "" {
@@ -312,7 +313,7 @@ func applyAntigravityFileChangeUpdate(
 				if rawKind == "delete" {
 					changeKind = "delete"
 				}
-				out.Changes = []FileChangeMeta{{
+				out.Changes = []agentproto.FileChangeMeta{{
 					Path: relativizePathIfUnder(locPath, projectRoot),
 					Kind: changeKind,
 				}}
@@ -323,7 +324,7 @@ func applyAntigravityFileChangeUpdate(
 	return unifiedPatch, nextCachedEdit
 }
 
-func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string) {
+func applyAntigravityOtherToolKind(out *agentproto.TurnItem, u agyRawToolUpdate, io *agyParsedToolIO, projectRoot string) {
 	rawKind, lowerTitle, title := io.rawKind, io.lowerTitle, io.title
 	urlStr, cmdStr, cwdStr, locPath, mergedOutput := io.urlStr, io.cmdStr, io.cwdStr, io.locPath, io.mergedOutput
 	isMCP, isListFiles := io.isMCP, io.isListFiles
@@ -368,7 +369,7 @@ func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyPar
 		} else if title != "" && out.Command == "" {
 			out.Command = title
 		}
-		out.Actions = []CommandActionMeta{{
+		out.Actions = []agentproto.CommandActionMeta{{
 			Kind: "list_files",
 			Path: locPath,
 			Name: filepath.Base(locPath),
@@ -382,7 +383,7 @@ func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyPar
 		rel := relativizePathIfUnder(locPath, projectRoot)
 		if rel != "" {
 			out.Command = firstNonEmptyString(out.Command, "read "+rel)
-			out.Actions = []CommandActionMeta{{
+			out.Actions = []agentproto.CommandActionMeta{{
 				Kind: "read",
 				Path: locPath,
 				Name: filepath.Base(locPath),
@@ -398,7 +399,7 @@ func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyPar
 		out.Kind = "command"
 		q := firstNonEmptyString(inFields.Query, inFields.QueryCap, locPath, title)
 		out.Command = firstNonEmptyString(out.Command, firstNonEmptyString(cmdStr, title, "search "+q))
-		out.Actions = []CommandActionMeta{{
+		out.Actions = []agentproto.CommandActionMeta{{
 			Kind:  "search",
 			Query: q,
 			Path:  locPath,
@@ -410,7 +411,7 @@ func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyPar
 	default:
 		out.Kind = "command"
 		if cmdStr != "" {
-			out.Command = UnwrapShellCommand(cmdStr)
+			out.Command = agentproto.UnwrapShellCommand(cmdStr)
 		} else if out.Command == "" && title != "" {
 			out.Command = title
 		}
@@ -430,7 +431,7 @@ func applyAntigravityOtherToolKind(out *TurnItem, u agyRawToolUpdate, io *agyPar
 	}
 }
 
-func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoot string) ([]FileChangeMeta, string) {
+func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoot string) ([]agentproto.FileChangeMeta, string) {
 	if len(raw) == 0 {
 		return nil, ""
 	}
@@ -446,7 +447,7 @@ func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoo
 	if json.Unmarshal(raw, &entries) != nil {
 		return nil, ""
 	}
-	var changes []FileChangeMeta
+	var changes []agentproto.FileChangeMeta
 	var allPatches []string
 	for _, e := range entries {
 		if e.Type != "diff" {
@@ -482,7 +483,7 @@ func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoo
 			synth := buildSimpleUnifiedHunk(oldStr, e.NewText)
 			diffBody, add, del = normalizeFileChangeDiff("update", synth, false)
 		}
-		changes = append(changes, FileChangeMeta{
+		changes = append(changes, agentproto.FileChangeMeta{
 			Path:      relPath,
 			Kind:      kind,
 			Additions: add,

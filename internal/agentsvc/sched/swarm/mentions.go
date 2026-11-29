@@ -3,10 +3,9 @@
 package swarm
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
-
-	"kong/internal/agentsvc"
 )
 
 // ParseMentions extracts deduplicated mention tokens (@name, @prefix, @all, @#channel) from text.
@@ -132,7 +131,7 @@ func ParseScreenshots(seq int64, sender, text string, createdAtMs int64) []Scree
 
 // MatchesMention reports whether any mention token in mentions addresses memberName
 // (exact @name, group @prefix matching "<prefix>-*", broadcast @all, or subscribed @#channel).
-func MatchesMention(mentions []string, memberName string, channels []string, plan *agentsvc.SwarmPlan) bool {
+func MatchesMention(mentions []string, memberName string, channels []string, plan *agentproto.SwarmPlan) bool {
 	if len(mentions) == 0 {
 		return false
 	}
@@ -187,7 +186,7 @@ func MatchesMention(mentions []string, memberName string, channels []string, pla
 func MentionsCoordinator(mentions []string) bool {
 	for _, raw := range mentions {
 		tok := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
-		if tok == agentsvc.SessionRoleCoordinator {
+		if tok == agentproto.SessionRoleCoordinator {
 			return true
 		}
 	}

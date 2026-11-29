@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,11 +11,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
-func (a *app) currentWorktreeSettingsForServer(serverID string) agentsvc.WorktreeSettings {
+func (a *app) currentWorktreeSettingsForServer(serverID string) agentproto.WorktreeSettings {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
 		target = localServerID
@@ -27,17 +27,17 @@ func (a *app) currentWorktreeSettingsForServer(serverID string) agentsvc.Worktre
 	if target == localServerID && a.agent.wtPrefsA.worktreeSettings != nil {
 		return *a.agent.wtPrefsA.worktreeSettings
 	}
-	return agentsvc.DefaultWorktreeSettings()
+	return agentproto.DefaultWorktreeSettings()
 }
 
-func (a *app) saveWorktreeSettingsChangeForServer(serverID string, next agentsvc.WorktreeSettings) {
+func (a *app) saveWorktreeSettingsChangeForServer(serverID string, next agentproto.WorktreeSettings) {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
 		target = localServerID
 	}
 	cp := next
 	if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-		a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+		a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 	}
 	a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
 	if target == localServerID {
@@ -69,7 +69,7 @@ func (a *app) runWorktreeCleanupNowFromSettings(serverID, projectID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var rep agentsvc.WorktreeCleanupReport
+		var rep agentproto.WorktreeCleanupReport
 		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.cleanup.run", map[string]any{
 			"project_id": rawPID,
 		}, &rep)
@@ -95,7 +95,7 @@ func (a *app) worktreeScopeProjects(tx locales.Messages) []selectOption {
 		target = localServerID
 	}
 	raw := a.agentUserProjects()
-	projs := make([]agentsvc.Project, 0, len(raw))
+	projs := make([]agentproto.Project, 0, len(raw))
 	nameCount := make(map[string]int, len(raw))
 	for _, proj := range raw {
 		if proj.IsCreation() || proj.ArchivedAt != nil {
@@ -134,14 +134,14 @@ type worktreeSettingsViewCtx struct {
 	scopePID       string
 	scopeRawPID    string
 	isProjectScope bool
-	cur            agentsvc.WorktreeSettings
-	resolved       agentsvc.ResolvedWorktreeSettings
+	cur            agentproto.WorktreeSettings
+	resolved       agentproto.ResolvedWorktreeSettings
 }
 
-func (a *app) mutateWorktreeProjectOverride(st worktreeSettingsViewCtx, fn func(ov *agentsvc.ProjectWorktreeOverride)) {
+func (a *app) mutateWorktreeProjectOverride(st worktreeSettingsViewCtx, fn func(ov *agentproto.ProjectWorktreeOverride)) {
 	next := a.currentWorktreeSettingsForServer(st.target)
 	if next.ProjectOverrides == nil {
-		next.ProjectOverrides = make(map[string]agentsvc.ProjectWorktreeOverride)
+		next.ProjectOverrides = make(map[string]agentproto.ProjectWorktreeOverride)
 	}
 	ov := next.ProjectOverrides[st.scopeRawPID]
 	fn(&ov)
@@ -246,7 +246,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		if sw.Changed() {
 			nextVal := startRemote
 			if st.isProjectScope {
-				a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+				a.mutateWorktreeProjectOverride(st, func(ov *agentproto.ProjectWorktreeOverride) {
 					ov.NewWorktreesStartFromOrigin = &nextVal
 				})
 			} else {
@@ -258,15 +258,15 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 	})
 
 	settingsRule(c, p)
-	brMode := agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode)
+	brMode := agentproto.NormalizeBranchNamingMode(resolved.BranchNamingMode)
 	brDesc := tx.WtSetBranchModeDesc()
-	if brMode == agentsvc.BranchNamingSemantic {
+	if brMode == agentproto.BranchNamingSemantic {
 		brDesc = tx.WtSetBranchModeSemanticDesc()
 	}
 	brOpts := []selectOption{
-		{Value: agentsvc.BranchNamingSemantic, Label: tx.WtSetBranchModeSemantic()},
-		{Value: agentsvc.BranchNamingStatic, Label: tx.WtSetBranchModeStatic()},
-		{Value: agentsvc.BranchNamingCustom, Label: tx.WtSetBranchModeCustom()},
+		{Value: agentproto.BranchNamingSemantic, Label: tx.WtSetBranchModeSemantic()},
+		{Value: agentproto.BranchNamingStatic, Label: tx.WtSetBranchModeStatic()},
+		{Value: agentproto.BranchNamingCustom, Label: tx.WtSetBranchModeCustom()},
 	}
 	settingsRow(c, p, tx.WtSetBranchModeLabel(), brDesc, func() {
 		sel := settingsSelect(c.Key("wt-set-brmode"), &brMode, brOpts).
@@ -274,7 +274,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		if sel.Changed() {
 			if st.isProjectScope {
 				v := brMode
-				a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+				a.mutateWorktreeProjectOverride(st, func(ov *agentproto.ProjectWorktreeOverride) {
 					ov.BranchNamingMode = &v
 				})
 			} else {
@@ -285,7 +285,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		}
 	})
 
-	if brMode == agentsvc.BranchNamingStatic {
+	if brMode == agentproto.BranchNamingStatic {
 		if !a.agent.wtPrefsA.wtSettingsPrefixInited {
 			a.agent.wtPrefsA.wtSettingsPrefixDraft = resolved.BranchNamePrefix
 			a.agent.wtPrefsA.wtSettingsPrefixInited = true
@@ -297,7 +297,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 			in.OnSubmit(func() {
 				v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsPrefixDraft)
 				if st.isProjectScope {
-					a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
+					a.mutateWorktreeProjectOverride(st, func(ov *agentproto.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
 				} else {
 					next := a.currentWorktreeSettingsForServer(st.target)
 					next.BranchNamePrefix = v
@@ -307,7 +307,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 		})
 	}
 
-	if brMode == agentsvc.BranchNamingCustom {
+	if brMode == agentproto.BranchNamingCustom {
 		if !a.agent.wtPrefsA.wtSettingsInstrInited {
 			a.agent.wtPrefsA.wtSettingsInstrDraft = resolved.BranchNameInstructions
 			a.agent.wtPrefsA.wtSettingsInstrInited = true
@@ -323,7 +323,7 @@ func (a *app) renderWorktreeBranchAndDirSection(c *ui.Context, st worktreeSettin
 			in.OnSubmit(func() {
 				v := strings.TrimSpace(a.agent.wtPrefsA.wtSettingsInstrDraft)
 				if st.isProjectScope {
-					a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
+					a.mutateWorktreeProjectOverride(st, func(ov *agentproto.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
 				} else {
 					next := a.currentWorktreeSettingsForServer(st.target)
 					next.BranchNameInstructions = v
@@ -343,34 +343,34 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 		ov := st.cur.ProjectOverrides[st.scopeRawPID]
 		mode := ov.CleanupMode
 		if mode == "" {
-			mode = agentsvc.WorktreeCleanupModeInherit
+			mode = agentproto.WorktreeCleanupModeInherit
 		}
 		modeDesc := tx.WtSetCleanupModeInheritDesc()
 		switch mode {
-		case agentsvc.WorktreeCleanupModeOff:
+		case agentproto.WorktreeCleanupModeOff:
 			modeDesc = tx.WtSetCleanupModeOffDesc()
-		case agentsvc.WorktreeCleanupModeCustom:
+		case agentproto.WorktreeCleanupModeCustom:
 			modeDesc = tx.WtSetCleanupModeCustomDesc()
 		}
 		modeOpts := []selectOption{
-			{Value: agentsvc.WorktreeCleanupModeInherit, Label: tx.WtSetCleanupModeInherit()},
-			{Value: agentsvc.WorktreeCleanupModeOff, Label: tx.WtSetCleanupModeOff()},
-			{Value: agentsvc.WorktreeCleanupModeCustom, Label: tx.WtSetCleanupModeCustom()},
+			{Value: agentproto.WorktreeCleanupModeInherit, Label: tx.WtSetCleanupModeInherit()},
+			{Value: agentproto.WorktreeCleanupModeOff, Label: tx.WtSetCleanupModeOff()},
+			{Value: agentproto.WorktreeCleanupModeCustom, Label: tx.WtSetCleanupModeCustom()},
 		}
 		settingsRow(c, p, tx.WtSetCleanupModeLabel(), modeDesc, func() {
 			sel := settingsSelect(c.Key("wt-set-cmode"), &mode, modeOpts).
 				MinWidth(140).Label(tx.WtSetCleanupModeLabel())
 			if sel.Changed() {
-				a.mutateWorktreeProjectOverride(st, func(o *agentsvc.ProjectWorktreeOverride) {
+				a.mutateWorktreeProjectOverride(st, func(o *agentproto.ProjectWorktreeOverride) {
 					o.CleanupMode = mode
-					if mode == agentsvc.WorktreeCleanupModeCustom && o.Cleanup == nil {
+					if mode == agentproto.WorktreeCleanupModeCustom && o.Cleanup == nil {
 						cCopy := st.cur.Cleanup
 						o.Cleanup = &cCopy
 					}
 				})
 			}
 		})
-		cleanupEditable = mode == agentsvc.WorktreeCleanupModeCustom
+		cleanupEditable = mode == agentproto.WorktreeCleanupModeCustom
 		if ov.Cleanup != nil {
 			effectiveRules = *ov.Cleanup
 		}
@@ -382,9 +382,9 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 	if !cleanupEditable {
 		return
 	}
-	saveCleanup := func(fn func(r *agentsvc.WorktreeCleanupRules)) {
+	saveCleanup := func(fn func(r *agentproto.WorktreeCleanupRules)) {
 		if st.isProjectScope {
-			a.mutateWorktreeProjectOverride(st, func(ov *agentsvc.ProjectWorktreeOverride) {
+			a.mutateWorktreeProjectOverride(st, func(ov *agentproto.ProjectWorktreeOverride) {
 				if ov.Cleanup == nil {
 					cCopy := st.cur.Cleanup
 					ov.Cleanup = &cCopy
@@ -402,7 +402,7 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 	settingsRow(c, p, tx.WtSetRuleOnDelete(), tx.WtSetRuleOnDeleteDesc(), func() {
 		sw := settingsSwitchKeyed(c.Key("wt-set-on-del"), &onDel).Label(tx.WtSetRuleOnDelete())
 		if sw.Changed() {
-			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnDelete = onDel })
+			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeOnDelete = onDel })
 		}
 	})
 	settingsRule(c, p)
@@ -411,36 +411,36 @@ func (a *app) renderWorktreeCleanupSection(c *ui.Context, st worktreeSettingsVie
 	settingsRow(c, p, tx.WtSetRuleOnMerge(), tx.WtSetRuleOnMergeDesc(), func() {
 		sw := settingsSwitchKeyed(c.Key("wt-set-on-merge"), &onMerge).Label(tx.WtSetRuleOnMerge())
 		if sw.Changed() {
-			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnMerge = onMerge })
+			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeOnMerge = onMerge })
 		}
 	})
 	settingsRule(c, p)
 
 	settingsRow(c, p, tx.WtSetRuleAfterDays(), tx.WtSetRuleAfterDaysDesc(), func() {
 		a.renderWorktreeRetentionControl(c, st, "wt-set-after-days", tx.WtSetRuleAfterDays(), effectiveRules.WorktreeAfterDays, func(next *int) {
-			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = next })
+			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeAfterDays = next })
 		})
 	})
 	settingsRule(c, p)
 
-	keepVal := agentsvc.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen)
+	keepVal := agentproto.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen)
 	keepDesc := tx.WtSetKeepUncommittedDesc()
 	switch keepVal {
-	case agentsvc.WorktreeKeepAnyLocalFiles:
+	case agentproto.WorktreeKeepAnyLocalFiles:
 		keepDesc = tx.WtSetKeepAnyLocalDesc()
-	case agentsvc.WorktreeKeepTrackedChanges:
+	case agentproto.WorktreeKeepTrackedChanges:
 		keepDesc = tx.WtSetKeepTrackedDesc()
 	}
 	keepOpts := []selectOption{
-		{Value: agentsvc.WorktreeKeepAnyLocalFiles, Label: tx.WtSetKeepAnyLocal()},
-		{Value: agentsvc.WorktreeKeepUncommittedChanges, Label: tx.WtSetKeepUncommitted()},
-		{Value: agentsvc.WorktreeKeepTrackedChanges, Label: tx.WtSetKeepTracked()},
+		{Value: agentproto.WorktreeKeepAnyLocalFiles, Label: tx.WtSetKeepAnyLocal()},
+		{Value: agentproto.WorktreeKeepUncommittedChanges, Label: tx.WtSetKeepUncommitted()},
+		{Value: agentproto.WorktreeKeepTrackedChanges, Label: tx.WtSetKeepTracked()},
 	}
 	settingsRow(c, p, tx.WtSetKeepWhenLabel(), keepDesc, func() {
 		sel := settingsSelect(c.Key("wt-set-keep"), &keepVal, keepOpts).
 			MinWidth(156).Label(tx.WtSetKeepWhenLabel())
 		if sel.Changed() {
-			saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeKeepWhen = keepVal })
+			saveCleanup(func(r *agentproto.WorktreeCleanupRules) { r.WorktreeKeepWhen = keepVal })
 		}
 	})
 }
@@ -493,7 +493,7 @@ func (a *app) worktreesAdvancedSection(c *ui.Context, p uiPalette, card ui.Color
 
 	resolved := a.resolvedWorktreeSettingsForProject(scopePID)
 	if !isProjectScope {
-		resolved = agentsvc.ResolvedWorktreeSettings{
+		resolved = agentproto.ResolvedWorktreeSettings{
 			WorktreesDirectory:          cur.WorktreesDirectory,
 			FastCheckout:                cur.FastCheckout,
 			NewWorktreesStartFromOrigin: cur.NewWorktreesStartFromOrigin,

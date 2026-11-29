@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
@@ -206,7 +206,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 			Command:   fmt.Sprintf("/bin/zsh -lc 'cat file%d.go'", i),
 			Completed: i < 3, Status: map[bool]string{true: "completed", false: "running"}[i < 3],
 			DurationMs: 400,
-			Actions:    []agentsvc.CommandActionMeta{{Kind: "read", Name: fmt.Sprintf("file%d.go", i), Path: fmt.Sprintf("file%d.go", i)}},
+			Actions:    []agentproto.CommandActionMeta{{Kind: "read", Name: fmt.Sprintf("file%d.go", i), Path: fmt.Sprintf("file%d.go", i)}},
 		})
 		sv.contentSeq++
 		tt.Frame()
@@ -295,14 +295,14 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 		{
 			ID: "cmd-r1", TurnID: "t-audit", Kind: "command", Completed: true, Status: "completed", DurationMs: 180,
 			Command: "sed -n '1,80p' codesandbox/web/src/api/client.ts",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
 			Output:  "export async function fetchSpaces() {}",
 		},
 		{ID: "th-2", TurnID: "t-audit", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1000, ThoughtText: "继续核对 client.ts 后半段鉴权逻辑。"},
 		{
 			ID: "cmd-r2", TurnID: "t-audit", Kind: "command", Completed: true, Status: "completed", DurationMs: 160,
 			Command: "sed -n '81,160p' codesandbox/web/src/api/client.ts",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
 			Output:  "export async function fetchSessions() {}",
 		},
 		{ID: "th-3", TurnID: "t-audit", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2000, ThoughtText: "启动浏览器脚本探查入口。"},
@@ -336,7 +336,7 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 		{
 			ID: "cmd-rg", TurnID: "t-audit", Kind: "command", Completed: true, Status: "completed", DurationMs: 350,
 			Command: "rg -n 'elapsedFull|耗时' web/src/ui",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "search", Query: "elapsedFull|耗时", Path: filepath.Join(h.repoDir, "web/src/ui")}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "search", Query: "elapsedFull|耗时", Path: filepath.Join(h.repoDir, "web/src/ui")}},
 			Output:  "web/src/ui/format.ts:12:elapsedFull",
 		},
 
@@ -555,7 +555,7 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 		{
 			ID: "cmd-read-1", TurnID: "t-min", Kind: "command", Completed: true, Status: "completed", DurationMs: 1000,
 			Command: "sed -n '1,80p' web/src/api/client.ts",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: clientPath, Name: "client.ts"}},
 		},
 		{
 			ID: "cmd-fail-1", TurnID: "t-min", Kind: "command", Completed: true, Status: "failed", DurationMs: 2000,

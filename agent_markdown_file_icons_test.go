@@ -1,13 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
@@ -113,13 +113,13 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 		{ID: "c-2", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", DurationMs: 28000, Command: "rg canSwitchPaneEngine ."},
 		{ID: "a-1", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md1},
 		{
-			ID: "sub-1", TurnID: "t-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			ID: "sub-1", TurnID: "t-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
 			DurationMs: 14000,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "agy:sub-1",
 				ThreadID:   "sub-1",
 				Title:      "Search switch service callers in Kong internal",
-				Status:     agentsvc.SubagentStatusCompleted,
+				Status:     agentproto.SubagentStatusCompleted,
 				Result:     "Verified all callers under internal/agentsvc/.",
 			}},
 		},

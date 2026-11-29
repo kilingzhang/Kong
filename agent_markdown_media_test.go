@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -101,7 +101,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -142,9 +142,9 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		videoPath, audioPath, pctVideoLink, filler,
 	)
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t-media"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "user_message", SessionID: sess.ID, TurnID: "t-media", ItemID: "u-media", Text: "确定已经改了吗 看起来没啥区别啊"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t-media"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: sess.ID, TurnID: "t-media", ItemID: "u-media", Text: "确定已经改了吗 看起来没啥区别啊"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  sess.ID,
 		TurnID:     "t-media",
@@ -153,7 +153,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		DurationMs: 8000,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t-media", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t-media", Status: "completed"})
 	tt.Frame()
 
 	// Scroll up so the embedded media cards sit in the middle and text sits behind the floating composer.
@@ -376,7 +376,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {

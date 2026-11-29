@@ -5,9 +5,9 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -16,22 +16,22 @@ type DraftGetInput struct {
 }
 
 type DraftGetOutput struct {
-	Found bool                    `json:"found"`
-	Draft *agentsvc.ComposerDraft `json:"draft,omitempty"`
+	Found bool                      `json:"found"`
+	Draft *agentproto.ComposerDraft `json:"draft,omitempty"`
 }
 
 type DraftListOutput struct {
-	Drafts map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
+	Drafts map[string]agentproto.ComposerDraft `json:"drafts,omitempty"`
 }
 
 type DraftPutInput struct {
-	Draft agentsvc.ComposerDraft `json:"draft"`
+	Draft agentproto.ComposerDraft `json:"draft"`
 }
 
 type DraftPutOutput struct {
-	Saved   bool                   `json:"saved"`
-	Changed bool                   `json:"changed"`
-	Draft   agentsvc.ComposerDraft `json:"draft"`
+	Saved   bool                     `json:"saved"`
+	Changed bool                     `json:"changed"`
+	Draft   agentproto.ComposerDraft `json:"draft"`
 }
 
 type DraftDeleteInput struct {

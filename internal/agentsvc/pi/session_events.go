@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
@@ -78,13 +79,13 @@ func (s *Session) Compact(ctx context.Context) error {
 					ctxWin = &w2
 				}
 			}
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "token_usage_updated",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
 				TurnID:    turnID,
 				Status:    agentsvc.TokenUsageStatusStepSync,
-				TokenUsage: &agentsvc.TokenUsageSnapshot{
+				TokenUsage: &agentproto.TokenUsageSnapshot{
 					TotalTokens:           cum.TotalTokens,
 					InputTokens:           cum.InputTokens,
 					CachedInputTokens:     cum.CachedInputTokens,
@@ -196,7 +197,7 @@ func (s *Session) finishActiveTurn(status, errText string) {
 	s.mu.Unlock()
 
 	s.flushOpenStreamItem(nativeID, turnID)
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -227,13 +228,13 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, text st
 		s.mu.Unlock()
 
 		nowMs := time.Now().UnixMilli()
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			ItemID:    prevID,
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:            prevID,
 				Kind:          prevKind,
 				Text:          prevText,
@@ -259,13 +260,13 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, text st
 	s.mu.Unlock()
 
 	if startedNew {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			ItemID:    itemID,
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:          itemID,
 				Kind:        itemKind,
 				Status:      "inProgress",
@@ -273,7 +274,7 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, text st
 			},
 		})
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      deltaType,
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -300,13 +301,13 @@ func (s *Session) flushOpenStreamItem(nativeID, turnID string) {
 	s.mu.Unlock()
 
 	nowMs := time.Now().UnixMilli()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    itemID,
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:            itemID,
 			Kind:          kind,
 			Text:          text,
@@ -466,7 +467,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		if delta == "" {
 			return
 		}
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "command_delta",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
@@ -535,13 +536,13 @@ func (s *Session) handlePiToolExecutionStart(raw json.RawMessage, nativeID, turn
 	s.inFlightTools[callID] = meta
 	s.mu.Unlock()
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    callID,
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:          callID,
 			Kind:        meta.ItemKind,
 			ToolName:    meta.ToolName,
@@ -597,13 +598,13 @@ func (s *Session) handlePiToolExecutionEnd(raw json.RawMessage, nativeID, turnID
 		stderrTail = agentsvc.CapUTF8BytesTail(output, agentsvc.MaxHandoffCommandTailBytes)
 	}
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    callID,
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:            callID,
 			Kind:          meta.ItemKind,
 			ToolName:      meta.ToolName,
@@ -672,7 +673,7 @@ func (s *Session) handleExtensionUIRequest(raw json.RawMessage, turnID string) {
 	}
 
 	if s.onApproval == nil {
-		if method == "confirm" && s.runtimeMode == agentsvc.RuntimeModeFullAccess {
+		if method == "confirm" && s.runtimeMode == agentproto.RuntimeModeFullAccess {
 			sendResp(map[string]any{"confirmed": true})
 			return
 		}
@@ -722,7 +723,7 @@ func (s *Session) handleExtensionUIRequest(raw json.RawMessage, turnID string) {
 		RequestID:   req.ID,
 		TurnID:      turnID,
 		ItemID:      req.ID,
-		Kind:        agentsvc.PendingRequestUserInput,
+		Kind:        agentproto.PendingRequestUserInput,
 		ToolName:    "PiExtensionUI",
 		Cwd:         s.cwd,
 		Arguments:   argsRaw,
@@ -829,7 +830,7 @@ func (s *Session) recordPiMessageUsage(raw json.RawMessage, nativeID, turnID str
 			ctxWin = &cw
 		}
 	}
-	snap := &agentsvc.TokenUsageSnapshot{
+	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               cum.TotalTokens,
 		InputTokens:               cum.InputTokens,
 		CachedInputTokens:         cum.CachedInputTokens,
@@ -842,7 +843,7 @@ func (s *Session) recordPiMessageUsage(raw json.RawMessage, nativeID, turnID str
 		LastReasoningOutputTokens: reasonTok,
 		ModelContextWindow:        ctxWin,
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,

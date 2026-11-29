@@ -2,13 +2,13 @@ package main
 
 import (
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/testpreview"
 )
@@ -60,20 +60,20 @@ func TestAgentViewDiagnosticsRecordShrinkAndMissingAnswer(t *testing.T) {
 	}
 	sv.itemByID = map[string]*agentRenderItem{"u1": sv.items[0], "t1": sv.items[1], "c1": sv.items[2]}
 
-	diagSess := agentsvc.Session{ID: "sess-diag", Status: "idle"}
+	diagSess := agentproto.Session{ID: "sess-diag", Status: "idle"}
 	diagSess.SetActiveNativeThreadID("thr-diag")
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: diagSess,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-1",
 			Status: "completed",
-			Items:  []agentsvc.TurnItem{{ID: "u1", Kind: "user", Text: "hi"}},
+			Items:  []agentproto.TurnItem{{ID: "u1", Kind: "user", Text: "hi"}},
 		}},
 	})
 
 	// A completed turn with items but no final answer is the exact signature of
 	// the "Worked for Ns and nothing rendered" report.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-diag",
 		ThreadID:   "thr-diag",
@@ -112,7 +112,7 @@ func TestAgentViewDiagnosticsSkipAnswerMissingWhenAnswerArrives(t *testing.T) {
 	}
 	sv.itemByID = map[string]*agentRenderItem{"u1": sv.items[0], "t1": sv.items[1], "a1": sv.items[2]}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-ok",
 		ThreadID:   "thr-ok",
@@ -241,13 +241,13 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 	sv.activeTurnID = "t1"
 
 	started := func(itemID, kind, command string) {
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: sessID,
 			TurnID:    "t1",
 			ItemID:    itemID,
 			Status:    kind,
-			Item:      &agentsvc.TurnItem{ID: itemID, Kind: kind, Command: command, Status: "inProgress"},
+			Item:      &agentproto.TurnItem{ID: itemID, Kind: kind, Command: command, Status: "inProgress"},
 		})
 	}
 	started("cmd-1", "command", "rg needles ~/dev")
@@ -265,13 +265,13 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 
 	// The completion arrives later: the log records how long the row had been
 	// reported, which separates a delayed event from a long background run.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
 		ItemID:    "cmd-1",
 		Status:    "command",
-		Item:      &agentsvc.TurnItem{ID: "cmd-1", Kind: "command", Command: "rg needles ~/dev", Status: "completed"},
+		Item:      &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Command: "rg needles ~/dev", Status: "completed"},
 	})
 	logText = readAgentDiagLog(t, logPath)
 	for _, want := range []string{`"event":"tool_completed_after_model_step"`, `"item_id":"cmd-1"`, `"previous_status":"running"`, `"reported_ms":`} {
@@ -283,7 +283,7 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 	// A row that never completes is recorded at turn end before the settle pass.
 	started("cmd-2", "command", "find /")
 	started("th-2", "thought", "")
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -291,9 +291,9 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 		Status:    "user",
 		Phase:     "steer",
 		Text:      "check the other directory too",
-		Item:      &agentsvc.TurnItem{ID: "u-steer", Kind: "user", Phase: "steer", Text: "check the other directory too", Status: "completed"},
+		Item:      &agentproto.TurnItem{ID: "u-steer", Kind: "user", Phase: "steer", Text: "check the other directory too", Status: "completed"},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  sessID,
 		TurnID:     "t1",
@@ -311,37 +311,37 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	a := newApp()
 	sessID := "sess-bg-ghost"
-	a.agent.index = agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{
+	a.agent.index = agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{
 			{
 				ID:                  sessID,
-				UserSelection:       agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+				UserSelection:       agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"},
 				Status:              "running",
 				BackgroundTaskCount: 1,
 			},
 		},
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessID,
 		TurnID:    "t1",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "t1",
 		ItemID:    "cmd-bg-1",
 		Status:    "command",
-		Item:      &agentsvc.TurnItem{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "running"},
+		Item:      &agentproto.TurnItem{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "running"},
 	})
 	// Later model step marks cmd-bg-1 as background-running.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "t1",
 		ItemID:    "th-1",
 		Status:    "thought",
-		Item:      &agentsvc.TurnItem{ID: "th-1", Kind: "thought", Status: "running"},
+		Item:      &agentproto.TurnItem{ID: "th-1", Kind: "thought", Status: "running"},
 	})
 	sv := a.agent.sessions[sessID]
 	if sv == nil {
@@ -353,12 +353,12 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	}
 
 	// turn_completed carries authoritative TurnItems with cmd-bg-1 already settled to "interrupted".
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
 		Status:    "completed",
-		TurnItems: []agentsvc.TurnItem{
+		TurnItems: []agentproto.TurnItem{
 			{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "interrupted"},
 			{ID: "th-1", Kind: "thought", Status: "completed"},
 		},
@@ -380,9 +380,9 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	}
 	sv.items = append(sv.items, orphan)
 	sv.indexRenderItem(orphan)
-	if !finalizeAgentStaleTurnItemsForSession(sv, agentsvc.Session{
+	if !finalizeAgentStaleTurnItemsForSession(sv, agentproto.Session{
 		ID:                  sessID,
-		UserSelection:       agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+		UserSelection:       agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"},
 		Status:              "idle",
 		BackgroundTaskCount: 0,
 	}) {

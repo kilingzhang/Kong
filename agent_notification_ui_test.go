@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -51,17 +51,17 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 
-	subPopo, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subPopo, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent",
 		ParentTurnID:    "turn-1",
 		ThreadID:        "th-sync",
 		SubagentID:      "codex:th-sync",
 		Title:           "Sync Reliability2",
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Model:           "gpt-5.4-mini",
 		ReasoningEffort: "low",
-		Status:          agentsvc.SubagentStatusCompleted,
+		Status:          agentproto.SubagentStatusCompleted,
 		Prompt:          "确认迁移完成后示例应用是否还能补齐离线期间的通知记录。",
 		Result:          "结论 不能。迁移全部完成后，当前示例应用无法补齐离线中断、程序重启、保存失败期间的通知。",
 		StartedAtMs:     now - 165000,
@@ -70,17 +70,17 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subAudit, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	subAudit, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  "th-parent",
 		ParentTurnID:    "turn-1",
 		ThreadID:        "th-audit",
 		SubagentID:      "codex:th-audit",
 		AgentPath:       "/root/audit_check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Model:           "gpt-5.4",
 		ReasoningEffort: "medium",
-		Status:          agentsvc.SubagentStatusFailed,
+		Status:          agentproto.SubagentStatusFailed,
 		Result:          "Upstream gateway timed out while verifying historical backfill endpoints.",
 		StartedAtMs:     now - 40000,
 		CompletedAtMs:   now - 8000,
@@ -105,15 +105,15 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 			Text:     "当前 OpenSpec 里的 D5、D10、D11 还需要等异步子代理复核完再最终落盘。",
 		},
 		{
-			ID: "n-sync", TurnID: "turn-wake-1", Kind: agentsvc.TurnItemKindNotification, Source: agentsvc.TurnItemSourceSubagentWake,
-			Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			ID: "n-sync", TurnID: "turn-wake-1", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceSubagentWake,
+			Completed: true, Status: agentproto.SubagentStatusCompleted,
 			StartedAtMs: now - 14000, CompletedAtMs: now - 14000,
 			Text: "结论 不能。迁移全部完成后，当前示例应用无法补齐离线中断、程序重启、保存失败期间的通知。",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "codex:th-sync", SessionID: subPopo.ID, ThreadID: "th-sync",
-				Title: "Sync Reliability2", Origin: agentsvc.SubagentOriginProviderNative,
+				Title: "Sync Reliability2", Origin: agentproto.SubagentOriginProviderNative,
 				Model: "gpt-5.4-mini", ReasoningEffort: "low",
-				Status:      agentsvc.SubagentStatusCompleted,
+				Status:      agentproto.SubagentStatusCompleted,
 				Result:      "结论 不能。迁移全部完成后，当前示例应用无法补齐离线中断、程序重启、保存失败期间的通知。",
 				StartedAtMs: now - 165000, CompletedAtMs: now - 14000,
 			}},
@@ -128,15 +128,15 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 			Text:     "子代理结论和现有证据一致：示例通知通道没有 ACK、NACK 和重投，当前只能按 **at-most-once** 处理。方案已经按这个事实改完。",
 		},
 		{
-			ID: "n-audit", TurnID: "turn-wake-2", Kind: agentsvc.TurnItemKindNotification, Source: agentsvc.TurnItemSourceSubagentWake,
-			Completed: true, Status: agentsvc.SubagentStatusFailed,
+			ID: "n-audit", TurnID: "turn-wake-2", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceSubagentWake,
+			Completed: true, Status: agentproto.SubagentStatusFailed,
 			StartedAtMs: now - 8000, CompletedAtMs: now - 8000,
 			Text: "Upstream gateway timed out while verifying historical backfill endpoints.",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "codex:th-audit", SessionID: subAudit.ID, ThreadID: "th-audit",
-				AgentPath: "/root/audit_check", Title: "Audit Check", Origin: agentsvc.SubagentOriginProviderNative,
+				AgentPath: "/root/audit_check", Title: "Audit Check", Origin: agentproto.SubagentOriginProviderNative,
 				Model: "gpt-5.4", ReasoningEffort: "medium",
-				Status:      agentsvc.SubagentStatusFailed,
+				Status:      agentproto.SubagentStatusFailed,
 				Result:      "Upstream gateway timed out while verifying historical backfill endpoints.",
 				StartedAtMs: now - 40000, CompletedAtMs: now - 8000,
 			}},

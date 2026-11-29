@@ -6,10 +6,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/usagesvc"
 )
 
@@ -47,7 +49,7 @@ type agyTranscriptRow struct {
 }
 
 func newAgyWireStateBuilder(
-	sess Session,
+	sess agentproto.Session,
 	threadID, dbPath, transcriptPath string,
 	rateTable usagesvc.RateTable,
 ) *agyWireStateBuilder {
@@ -63,7 +65,7 @@ func newAgyWireStateBuilder(
 		currentModel:      strings.TrimSpace(sess.UserSelection.Model),
 		currentEffort:     strings.TrimSpace(sess.UserSelection.Effort),
 		pendingCompactIdx: -1,
-		modelStats:        make(map[string]*CodexWireModelStats),
+		modelStats:        make(map[string]*agentproto.CodexWireModelStats),
 	}
 	usagesByStep := make(map[int][]int, len(dbUsages))
 	for i, u := range dbUsages {
@@ -84,7 +86,7 @@ func newAgyWireStateBuilder(
 func (b *agyWireStateBuilder) ensureTurn(ts string) *codexWireTurnState {
 	if b.curTurn == nil {
 		tsState := &codexWireTurnState{
-			summary: CodexWireTurnSummary{
+			summary: agentproto.CodexWireTurnSummary{
 				Index:     b.state.nextTurnIndex,
 				StartedAt: ts,
 				EndedAt:   ts,
@@ -115,7 +117,7 @@ func (b *agyWireStateBuilder) startTurn(ts, promptPreview string) *codexWireTurn
 		b.state.nextTurnIndex++
 	}
 	tsState := &codexWireTurnState{
-		summary: CodexWireTurnSummary{
+		summary: agentproto.CodexWireTurnSummary{
 			Index:         idx,
 			TurnID:        fmt.Sprintf("agy-turn-%d", idx),
 			StartedAt:     ts,
@@ -144,10 +146,10 @@ func (b *agyWireStateBuilder) applyUsage(turn *codexWireTurnState, u usagesvc.An
 	}
 
 	rec := usagesvc.UsageRecord{
-		Provider:  usagesvc.ProviderAntigravity,
+		Provider:  kongproto.ProviderAntigravity,
 		Model:     modelKey,
 		RateModel: u.RateModel,
-		Speed:     usagesvc.SpeedStandard,
+		Speed:     kongproto.SpeedStandard,
 		Totals:    u.Totals,
 	}
 	priced := usagesvc.PriceRecord(b.rateTable, rec, nil)
@@ -156,7 +158,7 @@ func (b *agyWireStateBuilder) applyUsage(turn *codexWireTurnState, u usagesvc.An
 
 	ms := b.state.modelStats[modelKey]
 	if ms == nil {
-		ms = &CodexWireModelStats{Model: modelKey}
+		ms = &agentproto.CodexWireModelStats{Model: modelKey}
 		b.state.modelStats[modelKey] = ms
 		b.state.modelOrder = append(b.state.modelOrder, modelKey)
 	}
@@ -168,7 +170,7 @@ func (b *agyWireStateBuilder) applyUsage(turn *codexWireTurnState, u usagesvc.An
 	ms.ReasoningTokens += dReason
 	ms.CostUSD += priced.CostUSD
 	ms.CacheSavingsUSD += saved
-	if ms.CostSource == "" || ms.CostSource == string(usagesvc.CostSourceUnpriced) {
+	if ms.CostSource == "" || ms.CostSource == string(kongproto.CostSourceUnpriced) {
 		ms.CostSource = string(priced.CostSource)
 	}
 
@@ -219,7 +221,7 @@ func (b *agyWireStateBuilder) applyUsage(turn *codexWireTurnState, u usagesvc.An
 		turn.summary.OutputTokens += dOut
 		turn.summary.CostUSD += priced.CostUSD
 		turn.summary.CacheSavingsUSD += saved
-		if turn.summary.CostSource == "" || turn.summary.CostSource == string(usagesvc.CostSourceUnpriced) {
+		if turn.summary.CostSource == "" || turn.summary.CostSource == string(kongproto.CostSourceUnpriced) {
 			turn.summary.CostSource = string(priced.CostSource)
 		}
 		recordTurnModelLocked(turn, modelKey, b.state.currentEffort)
@@ -237,7 +239,7 @@ func (b *agyWireStateBuilder) applyUsage(turn *codexWireTurnState, u usagesvc.An
 	return dIn, cached, dOut, deltaIn, stepCost, modelKey
 }
 
-func (b *agyWireStateBuilder) appendEntry(turn *codexWireTurnState, e CodexWireTraceEntry) {
+func (b *agyWireStateBuilder) appendEntry(turn *codexWireTurnState, e agentproto.CodexWireTraceEntry) {
 	b.state.nextSeq++
 	e.Seq = b.state.nextSeq
 	if e.ID == "" {
@@ -298,7 +300,7 @@ func (b *agyWireStateBuilder) handleTranscriptRow(lineNo int, row *agyTranscript
 			turn := b.ensureTurn(ts)
 			b.state.compactionCount++
 			cleaned, rawLen, trunc := sanitizeWireContent(raw)
-			b.appendEntry(turn, CodexWireTraceEntry{
+			b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 				Line: lineNo, Timestamp: ts, Kind: "compaction", Direction: "in", Role: "system",
 				Model: b.state.currentModel, Title: "context_summary",
 				Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -308,7 +310,7 @@ func (b *agyWireStateBuilder) handleTranscriptRow(lineNo int, row *agyTranscript
 		preview := cleanAntigravityUserPreview(raw)
 		turn := b.startTurn(ts, preview)
 		cleaned, rawLen, trunc := sanitizeWireContent(raw)
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "user", Direction: "out", Role: "user",
 			Model: b.state.currentModel, Title: "user",
 			Preview: preview, Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -320,7 +322,7 @@ func (b *agyWireStateBuilder) handleTranscriptRow(lineNo int, row *agyTranscript
 		}
 		turn := b.ensureTurn(ts)
 		cleaned, rawLen, trunc := sanitizeWireContent(raw)
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "developer", Direction: "out", Role: "system",
 			Model: b.state.currentModel, Title: classifyDeveloperTitle(cleaned),
 			Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -329,7 +331,7 @@ func (b *agyWireStateBuilder) handleTranscriptRow(lineNo int, row *agyTranscript
 		turn := b.ensureTurn(ts)
 		b.state.compactionCount++
 		cleaned, rawLen, trunc := sanitizeWireContent(row.Content)
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "compaction", Direction: "in", Role: "system",
 			Model: b.state.currentModel, Title: "checkpoint",
 			Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -349,7 +351,7 @@ func (b *agyWireStateBuilder) handleTranscriptRow(lineNo int, row *agyTranscript
 			toolName = (*pendingCalls)[0].name
 			*pendingCalls = (*pendingCalls)[1:]
 		}
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "tool_output", Direction: "out", Role: "tool",
 			CallID: callID, ToolName: toolName, Model: b.state.currentModel,
 			Title:   firstNonEmptyString(toolName, strings.ToLower(typ), "tool_output"),
@@ -384,7 +386,7 @@ func (b *agyWireStateBuilder) handlePlannerResponseRow(lineNo int, ts string, ro
 	emittedStart := len(turn.summary.Entries)
 	if think := strings.TrimSpace(row.Thinking); think != "" {
 		cleaned, rawLen, trunc := sanitizeWireContent(think)
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "reasoning", Direction: "in", Role: "assistant",
 			Model: stepModel, Title: "reasoning",
 			Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -398,7 +400,7 @@ func (b *agyWireStateBuilder) handlePlannerResponseRow(lineNo int, ts string, ro
 		}
 		cleaned, rawLen, trunc := sanitizeWireContent(strings.TrimSpace(string(rawArgs)))
 		toolName := firstNonEmptyString(strings.TrimSpace(tc.Name), "tool")
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "tool_call", Direction: "in", Role: "assistant",
 			CallID: tcID, ToolName: toolName, Model: stepModel, Title: toolName,
 			Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -407,7 +409,7 @@ func (b *agyWireStateBuilder) handlePlannerResponseRow(lineNo int, ts string, ro
 	}
 	if text := strings.TrimSpace(row.Content); text != "" {
 		cleaned, rawLen, trunc := sanitizeWireContent(text)
-		b.appendEntry(turn, CodexWireTraceEntry{
+		b.appendEntry(turn, agentproto.CodexWireTraceEntry{
 			Line: lineNo, Timestamp: ts, Kind: "assistant", Direction: "in", Role: "assistant",
 			Model: stepModel, Title: "assistant",
 			Preview: makeWirePreview(cleaned), Content: cleaned, RawBytes: rawLen, Truncated: trunc,
@@ -455,7 +457,7 @@ func (b *agyWireStateBuilder) foldUnmatchedDBUsages(sessTitle, transcriptPath st
 			if sIn > 0 {
 				cacheRate = float64(sCached) / float64(sIn)
 			}
-			b.appendEntry(targetTurn, CodexWireTraceEntry{
+			b.appendEntry(targetTurn, agentproto.CodexWireTraceEntry{
 				Timestamp: ts, Kind: "assistant", Direction: "in", Role: "assistant",
 				Model: mKey, Title: mKey,
 				Preview:           fmt.Sprintf("in %s · cached %s · out %s", formatWireTokensCompactShort(sIn), formatWireTokensCompactShort(sCached), formatWireTokensCompactShort(sOut)),

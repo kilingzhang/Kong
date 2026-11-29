@@ -3,11 +3,11 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -19,7 +19,7 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 		t.Fatalf("NewOverlayStore: %v", err)
 	}
 
-	ov1 := agentsvc.TurnItemOverlay{
+	ov1 := agentproto.TurnItemOverlay{
 		PluginID:     "translation",
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -31,13 +31,13 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 	if err := store.Put("translation", "sess-1", "item-u1", "hash-u1", ov1); err != nil {
 		t.Fatalf("Put ov1: %v", err)
 	}
-	ov2 := agentsvc.TurnItemOverlay{
+	ov2 := agentproto.TurnItemOverlay{
 		PluginID:    "translation",
 		Kind:        "assistant_translation",
 		Status:      "ready",
 		Translated:  "我已检查完日志。",
 		ReadingText: "我已检查完日志。",
-		Phrases: []agentsvc.TranslationPhrase{
+		Phrases: []agentproto.TranslationPhrase{
 			{Expression: "look into", Meaning: "调查", Example: "I'll look into it."},
 		},
 		ProviderKey: "pk-1",
@@ -62,7 +62,7 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 		t.Fatalf("reload OverlayStore: %v", err)
 	}
 
-	items := []agentsvc.TurnItem{
+	items := []agentproto.TurnItem{
 		{ID: "item-u1", Kind: "user", Text: "Please check the logs"},
 		{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."},
 	}
@@ -78,7 +78,7 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 	if err := reloaded.CopySession("sess-1", "sess-fork"); err != nil {
 		t.Fatalf("CopySession: %v", err)
 	}
-	forkItems := []agentsvc.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
+	forkItems := []agentproto.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
 	reloaded.HydrateTurnItems("sess-fork", forkItems)
 	if forkItems[0].ExtensionOverlays["translation"] == nil || forkItems[0].ExtensionOverlays["translation"].Translated != "我已检查完日志。" {
 		t.Fatalf("expected forked session overlay hydrated, got %+v", forkItems[0].ExtensionOverlays)
@@ -88,12 +88,12 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 	if err := reloaded.DeleteSession("sess-1"); err != nil {
 		t.Fatalf("DeleteSession: %v", err)
 	}
-	deletedItems := []agentsvc.TurnItem{{ID: "item-u1", Kind: "user", Text: "Please check the logs"}}
+	deletedItems := []agentproto.TurnItem{{ID: "item-u1", Kind: "user", Text: "Please check the logs"}}
 	reloaded.HydrateTurnItems("sess-1", deletedItems)
 	if deletedItems[0].ExtensionOverlays["translation"] != nil {
 		t.Fatalf("expected deleted session index to clear item mapping, got %+v", deletedItems[0].ExtensionOverlays)
 	}
-	forkItemsAfter := []agentsvc.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
+	forkItemsAfter := []agentproto.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
 	reloaded.HydrateTurnItems("sess-fork", forkItemsAfter)
 	if forkItemsAfter[0].ExtensionOverlays["translation"] == nil {
 		t.Fatal("expected forked session overlay to survive parent deletion")
@@ -101,7 +101,7 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 
 	// LRU cap (maxEntries = 3): inserting 2 more distinct hashes evicts oldest content entry.
 	for _, id := range []string{"item-3", "item-4"} {
-		_ = reloaded.Put("translation", "sess-2", id, "hash-"+id, agentsvc.TurnItemOverlay{
+		_ = reloaded.Put("translation", "sess-2", id, "hash-"+id, agentproto.TurnItemOverlay{
 			PluginID:   "translation",
 			Kind:       "assistant_translation",
 			Status:     "ready",
@@ -144,7 +144,7 @@ func TestBuiltInTranslationCatalogAndManifestValidation(t *testing.T) {
 }
 
 func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
-	opts := agentsvc.StartTurnOptions{
+	opts := agentproto.StartTurnOptions{
 		SessionID:    "sess-1",
 		Prompt:       "Check the logs",
 		ExtraContext: "Reply in English.",
@@ -153,7 +153,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal StartTurnOptions: %v", err)
 	}
-	var decoded agentsvc.StartTurnOptions
+	var decoded agentproto.StartTurnOptions
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal StartTurnOptions: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 		SessionID:   "sess-rpc",
 		ItemID:      "item-1",
 		ContentHash: "hash-1",
-		Overlay: agentsvc.TurnItemOverlay{
+		Overlay: agentproto.TurnItemOverlay{
 			PluginID:   "translation",
 			Kind:       "assistant_translation",
 			Status:     "ready",
@@ -188,7 +188,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 	if res == nil {
 		t.Fatal("expected non-nil response")
 	}
-	items := []agentsvc.TurnItem{{ID: "item-1", Kind: "assistant", Text: "Hello"}}
+	items := []agentproto.TurnItem{{ID: "item-1", Kind: "assistant", Text: "Hello"}}
 	srv.overlays.HydrateTurnItems("sess-rpc", items)
 	if items[0].ExtensionOverlays["translation"] == nil || items[0].ExtensionOverlays["translation"].Translated != "你好" {
 		t.Fatalf("expected hydrated overlay after RPC put, got %+v", items[0].ExtensionOverlays)
@@ -220,7 +220,7 @@ func TestOverlayStoreLRUTouchOnReadAndContentHashLookup(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.Put("translation", "sess-1", "item-1", "hash-1", agentsvc.TurnItemOverlay{
+	_ = store.Put("translation", "sess-1", "item-1", "hash-1", agentproto.TurnItemOverlay{
 		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第一条",
 	})
 	// Advance clock slightly by directly setting older LastUsedMs on hash-1 and newer on hash-2.
@@ -230,7 +230,7 @@ func TestOverlayStoreLRUTouchOnReadAndContentHashLookup(t *testing.T) {
 	store.byPlugin["translation"].Contents["hash-1"] = e1
 	store.mu.Unlock()
 
-	_ = store.Put("translation", "sess-1", "item-2", "hash-2", agentsvc.TurnItemOverlay{
+	_ = store.Put("translation", "sess-1", "item-2", "hash-2", agentproto.TurnItemOverlay{
 		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第二条",
 	})
 	store.mu.Lock()
@@ -240,11 +240,11 @@ func TestOverlayStoreLRUTouchOnReadAndContentHashLookup(t *testing.T) {
 	store.mu.Unlock()
 
 	// Touch hash-1 via HydrateTurnItems so hash-1 becomes MRU and hash-2 becomes LRU.
-	items := []agentsvc.TurnItem{{ID: "item-1", Kind: "assistant", Text: "First"}}
+	items := []agentproto.TurnItem{{ID: "item-1", Kind: "assistant", Text: "First"}}
 	store.HydrateTurnItems("sess-1", items)
 
 	// Insert hash-3 -> should evict hash-2 (LRU), keeping hash-1!
-	_ = store.Put("translation", "sess-1", "item-3", "hash-3", agentsvc.TurnItemOverlay{
+	_ = store.Put("translation", "sess-1", "item-3", "hash-3", agentproto.TurnItemOverlay{
 		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第三条",
 	})
 	if ov, ok := store.LookupByContentHash("translation", "hash-1"); !ok || ov.Translated != "第一条" {
@@ -263,7 +263,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	defer store.Close()
 
 	// Turn 1 stored under legacy item ID "item-u1".
-	if err := store.Put("translation", "sess-u", "item-u1", "hash-u1", agentsvc.TurnItemOverlay{
+	if err := store.Put("translation", "sess-u", "item-u1", "hash-u1", agentproto.TurnItemOverlay{
 		PluginID:     "translation",
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -274,7 +274,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 		t.Fatalf("Put turn 1: %v", err)
 	}
 	// Turn 2 recorded only in user_texts (or without overwriting item-u1), e.g. from another turn.
-	if err := store.Put("translation", "sess-u", "", "hash-u2", agentsvc.TurnItemOverlay{
+	if err := store.Put("translation", "sess-u", "", "hash-u2", agentproto.TurnItemOverlay{
 		PluginID:     "translation",
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -286,7 +286,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	}
 
 	// Colliding item-u1 with Turn 2's English text must reject Turn 1's overlay and match "啥意思" via userTextMap.
-	items := []agentsvc.TurnItem{
+	items := []agentproto.TurnItem{
 		{ID: "item-u1", Kind: "user", Text: "What does it mean?"},
 		{ID: "item-u1", Kind: "user", Text: "Something completely different"},
 	}
@@ -299,7 +299,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	}
 
 	// Two distinct Chinese prompts that translate to identical English must keep per-ID accuracy.
-	if err := store.Put("translation", "sess-dup", "t1-user", "hash-c1", agentsvc.TurnItemOverlay{
+	if err := store.Put("translation", "sess-dup", "t1-user", "hash-c1", agentproto.TurnItemOverlay{
 		PluginID:     "translation",
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -309,7 +309,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Put c1: %v", err)
 	}
-	if err := store.Put("translation", "sess-dup", "t2-user", "hash-c2", agentsvc.TurnItemOverlay{
+	if err := store.Put("translation", "sess-dup", "t2-user", "hash-c2", agentproto.TurnItemOverlay{
 		PluginID:     "translation",
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -319,7 +319,7 @@ func TestOverlayStoreUserItemIDCollisionGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Put c2: %v", err)
 	}
-	dupItems := []agentsvc.TurnItem{
+	dupItems := []agentproto.TurnItem{
 		{ID: "t1-user", Kind: "user", Text: "Continue"},
 		{ID: "t2-user", Kind: "user", Text: "Continue"},
 	}

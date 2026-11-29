@@ -4,6 +4,7 @@ package claude
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,15 +63,15 @@ esac
 	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), agentsvc.EngineClaude, agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), agentproto.EngineClaude, agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: fakeBin,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	branchRes, err := svc.GenerateClaudeText(context.Background(), agentsvc.ClaudeTextGenRequest{
-		Kind:              agentsvc.ClaudeTextGenKindBranch,
+	branchRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+		Kind:              agentproto.ClaudeTextGenKindBranch,
 		Cwd:               cwd,
 		Prompt:            "Add reusable Claude text generator",
 		IncludeJSONSchema: true,
@@ -79,8 +80,8 @@ esac
 		t.Fatalf("GenerateClaudeText(branch): res=%+v err=%v", branchRes, err)
 	}
 
-	commitRes, err := svc.GenerateClaudeText(context.Background(), agentsvc.ClaudeTextGenRequest{
-		Kind:              agentsvc.ClaudeTextGenKindCommit,
+	commitRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+		Kind:              agentproto.ClaudeTextGenKindCommit,
 		Cwd:               cwd,
 		Prompt:            "Summarize staged changes",
 		AllowGitInspect:   true,
@@ -90,8 +91,8 @@ esac
 		t.Fatalf("GenerateClaudeText(commit): res=%+v err=%v", commitRes, err)
 	}
 
-	prRes, err := svc.GenerateClaudeText(context.Background(), agentsvc.ClaudeTextGenRequest{
-		Kind:              agentsvc.ClaudeTextGenKindPR,
+	prRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+		Kind:              agentproto.ClaudeTextGenKindPR,
 		Cwd:               cwd,
 		Prompt:            "Draft pull request",
 		IncludeJSONSchema: true,

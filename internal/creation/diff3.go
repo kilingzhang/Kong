@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"kong/internal/kongproto"
 	"slices"
 	"sort"
 	"strings"
@@ -158,7 +159,7 @@ func hunksOverlapOrTouch(a, b patchHunk) bool {
 // Merge3 performs pure-Go three-way line merging of (base, ours, theirs).
 // When conflicting hunks appear, Merge3 sets clean=false and populates structured Conflicts
 // without ever writing conflict markers into merged.
-func Merge3(base, ours, theirs string) (merged string, clean bool, conflicts []ConflictHunk) {
+func Merge3(base, ours, theirs string) (merged string, clean bool, conflicts []kongproto.ConflictHunk) {
 	if ours == theirs {
 		return ours, true, nil
 	}
@@ -229,7 +230,7 @@ func Merge3(base, ours, theirs string) (merged string, clean bool, conflicts []C
 				out = append(out, oursCluster...)
 			} else {
 				clean = false
-				conflicts = append(conflicts, ConflictHunk{
+				conflicts = append(conflicts, kongproto.ConflictHunk{
 					BaseStartLine: cStart + 1,
 					BaseLines:     append([]string(nil), baseLines[cStart:cEnd]...),
 					OursLines:     oursCluster,
@@ -379,8 +380,8 @@ func UnifiedDiff(relPath, oldText, newText string) string {
 }
 
 // ComputePatchID returns a stable SHA-256 fingerprint across sorted path diffs.
-func ComputePatchID(deltas []FileDelta) string {
-	sorted := append([]FileDelta(nil), deltas...)
+func ComputePatchID(deltas []kongproto.FileDelta) string {
+	sorted := append([]kongproto.FileDelta(nil), deltas...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
 	h := sha256.New()
 	for _, d := range sorted {

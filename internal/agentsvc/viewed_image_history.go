@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,13 +32,13 @@ type viewedImageRolloutRecord struct {
 }
 
 type pendingViewedImage struct {
-	item     *TurnItem
+	item     *agentproto.TurnItem
 	callSeen bool
 }
 
 // Codex's ImageViewThreadItem contains only the original path. Its matching
 // view_image result in the thread rollout may still contain the image bytes.
-func (s *Service) restoreViewedImagesFromRollout(ctx context.Context, sessionID, rolloutPath string, turns []HydrateTurn) bool {
+func (s *Service) restoreViewedImagesFromRollout(ctx context.Context, sessionID, rolloutPath string, turns []agentproto.HydrateTurn) bool {
 	if strings.TrimSpace(rolloutPath) == "" {
 		return false
 	}
@@ -129,7 +130,7 @@ func (s *Service) restoreViewedImageRecord(sessionID string, line []byte, missin
 			continue
 		}
 		if saved, ok := s.materializeInlineImage(sessionID, "viewed", item.ID, content.ImageURL); ok {
-			item.Media = []MediaInput{{Kind: MediaKindLocalImage, Path: saved, Name: filepath.Base(item.Query)}}
+			item.Media = []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: saved, Name: filepath.Base(item.Query)}}
 			delete(missing, item.ID)
 			return
 		}

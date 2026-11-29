@@ -3,11 +3,10 @@
 package worktree
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
@@ -25,16 +24,16 @@ func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
 	if defaults.NewWorktreesStartFromOrigin {
 		t.Fatalf("default NewWorktreesStartFromOrigin should be false")
 	}
-	if defaults.BranchNamingMode != agentsvc.BranchNamingSemantic {
-		t.Fatalf("default BranchNamingMode=%q, want %q", defaults.BranchNamingMode, agentsvc.BranchNamingSemantic)
+	if defaults.BranchNamingMode != agentproto.BranchNamingSemantic {
+		t.Fatalf("default BranchNamingMode=%q, want %q", defaults.BranchNamingMode, agentproto.BranchNamingSemantic)
 	}
 	if defaults.BranchNamePrefix != "kong/" {
 		t.Fatalf("default BranchNamePrefix=%q, want kong/", defaults.BranchNamePrefix)
 	}
-	if defaults.WorktreeSubmodules != agentsvc.WorktreeSubmodulesRecursive {
+	if defaults.WorktreeSubmodules != agentproto.WorktreeSubmodulesRecursive {
 		t.Fatalf("default WorktreeSubmodules=%q, want recursive", defaults.WorktreeSubmodules)
 	}
-	if defaults.Cleanup.WorktreeKeepWhen != agentsvc.WorktreeKeepUncommittedChanges {
+	if defaults.Cleanup.WorktreeKeepWhen != agentproto.WorktreeKeepUncommittedChanges {
 		t.Fatalf("default WorktreeKeepWhen=%q, want uncommitted-changes", defaults.Cleanup.WorktreeKeepWhen)
 	}
 	if defaults.Cleanup.WorktreeOnDelete || defaults.Cleanup.WorktreeOnMerge || defaults.Cleanup.WorktreeUnchanged {
@@ -44,14 +43,14 @@ func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
 	// Updating WorktreesDirectory records previous directory, and disabling FastCheckout triggers purge callback.
 	dirA := filepath.Join(stateDir, "wt-a")
 	dirB := filepath.Join(stateDir, "wt-b")
-	if _, err := store.Update(func(s *agentsvc.WorktreeSettings) {
+	if _, err := store.Update(func(s *agentproto.WorktreeSettings) {
 		s.WorktreesDirectory = dirA
 		s.FastCheckout = true
 		s.Cleanup.WorktreeOnDelete = true
 	}); err != nil {
 		t.Fatalf("Update 1: %v", err)
 	}
-	updated, err := store.Update(func(s *agentsvc.WorktreeSettings) {
+	updated, err := store.Update(func(s *agentproto.WorktreeSettings) {
 		s.WorktreesDirectory = dirB
 		s.FastCheckout = false
 	})
@@ -68,21 +67,21 @@ func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
 	// Project overrides: inherit, off, custom.
 	days := 7
 	startOrigin := true
-	staticMode := agentsvc.BranchNamingStatic
-	if _, err := store.Update(func(s *agentsvc.WorktreeSettings) {
+	staticMode := agentproto.BranchNamingStatic
+	if _, err := store.Update(func(s *agentproto.WorktreeSettings) {
 		if s.ProjectOverrides == nil {
-			s.ProjectOverrides = map[string]agentsvc.ProjectWorktreeOverride{}
+			s.ProjectOverrides = map[string]agentproto.ProjectWorktreeOverride{}
 		}
-		s.ProjectOverrides["proj-off"] = agentsvc.ProjectWorktreeOverride{
-			CleanupMode: agentsvc.WorktreeCleanupModeOff,
+		s.ProjectOverrides["proj-off"] = agentproto.ProjectWorktreeOverride{
+			CleanupMode: agentproto.WorktreeCleanupModeOff,
 		}
-		s.ProjectOverrides["proj-custom"] = agentsvc.ProjectWorktreeOverride{
+		s.ProjectOverrides["proj-custom"] = agentproto.ProjectWorktreeOverride{
 			NewWorktreesStartFromOrigin: &startOrigin,
 			BranchNamingMode:            &staticMode,
-			CleanupMode:                 agentsvc.WorktreeCleanupModeCustom,
-			Cleanup: &agentsvc.WorktreeCleanupRules{
+			CleanupMode:                 agentproto.WorktreeCleanupModeCustom,
+			Cleanup: &agentproto.WorktreeCleanupRules{
 				WorktreeAfterDays: &days,
-				WorktreeKeepWhen:  agentsvc.WorktreeKeepAnyLocalFiles,
+				WorktreeKeepWhen:  agentproto.WorktreeKeepAnyLocalFiles,
 			},
 		}
 	}); err != nil {
@@ -106,7 +105,7 @@ func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
 	}
 
 	resCustom := reloaded.ResolveForProject("proj-custom")
-	if !resCustom.NewWorktreesStartFromOrigin || resCustom.BranchNamingMode != agentsvc.BranchNamingStatic {
+	if !resCustom.NewWorktreesStartFromOrigin || resCustom.BranchNamingMode != agentproto.BranchNamingStatic {
 		t.Fatalf("proj-custom overrides not applied: %+v", resCustom)
 	}
 	if resCustom.Cleanup.WorktreeOnDelete {
@@ -115,7 +114,7 @@ func TestSettingsStoreInheritanceAndPersistence(t *testing.T) {
 	if resCustom.Cleanup.WorktreeAfterDays == nil || *resCustom.Cleanup.WorktreeAfterDays != 7 {
 		t.Fatalf("proj-custom WorktreeAfterDays=%v, want 7", resCustom.Cleanup.WorktreeAfterDays)
 	}
-	if resCustom.Cleanup.WorktreeKeepWhen != agentsvc.WorktreeKeepAnyLocalFiles {
+	if resCustom.Cleanup.WorktreeKeepWhen != agentproto.WorktreeKeepAnyLocalFiles {
 		t.Fatalf("proj-custom WorktreeKeepWhen=%q, want any-local-files", resCustom.Cleanup.WorktreeKeepWhen)
 	}
 }

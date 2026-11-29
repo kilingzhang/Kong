@@ -10,14 +10,13 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 )
 
 const localServerID = "local"
 
 // ProviderEntry stores the latest unified provider snapshot observed on a server node.
 type ProviderEntry struct {
-	Snapshot  agentsvc.ProviderStatusSnapshot
+	Snapshot  agentproto.ProviderStatusSnapshot
 	UpdatedAt time.Time
 }
 
@@ -38,7 +37,7 @@ func NormalizeServerID(raw string) string {
 }
 
 // ApplyStatusSnapshot records snap under (serverID, normalized(snap.Driver)).
-func (c *ProviderCatalog) ApplyStatusSnapshot(serverID string, snap agentsvc.ProviderStatusSnapshot) {
+func (c *ProviderCatalog) ApplyStatusSnapshot(serverID string, snap agentproto.ProviderStatusSnapshot) {
 	if c == nil || strings.TrimSpace(snap.Driver) == "" {
 		return
 	}
@@ -46,7 +45,7 @@ func (c *ProviderCatalog) ApplyStatusSnapshot(serverID string, snap agentsvc.Pro
 	eng := agentproto.NormalizeEngine(snap.Driver)
 	cp := snap
 	cp.Driver = eng
-	cp.Models = agentsvc.CloneModelOptions(snap.Models)
+	cp.Models = agentproto.CloneModelOptions(snap.Models)
 	cp.SlashCommands = slices.Clone(snap.SlashCommands)
 	cp.SupportedRuntimeModes = slices.Clone(snap.SupportedRuntimeModes)
 
@@ -67,9 +66,9 @@ func (c *ProviderCatalog) ApplyStatusSnapshot(serverID string, snap agentsvc.Pro
 }
 
 // Snapshot returns the recorded ProviderStatusSnapshot for (serverID, engine), if any.
-func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentsvc.ProviderStatusSnapshot, bool) {
+func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentproto.ProviderStatusSnapshot, bool) {
 	if c == nil {
-		return agentsvc.ProviderStatusSnapshot{}, false
+		return agentproto.ProviderStatusSnapshot{}, false
 	}
 	sid := NormalizeServerID(serverID)
 	eng := agentproto.NormalizeEngine(engine)
@@ -77,10 +76,10 @@ func (c *ProviderCatalog) Snapshot(serverID, engine string) (agentsvc.ProviderSt
 	entry, ok := c.entries[sid][eng]
 	c.mu.RUnlock()
 	if !ok {
-		return agentsvc.ProviderStatusSnapshot{}, false
+		return agentproto.ProviderStatusSnapshot{}, false
 	}
 	out := entry.Snapshot
-	out.Models = agentsvc.CloneModelOptions(entry.Snapshot.Models)
+	out.Models = agentproto.CloneModelOptions(entry.Snapshot.Models)
 	out.SlashCommands = slices.Clone(entry.Snapshot.SlashCommands)
 	out.SupportedRuntimeModes = slices.Clone(entry.Snapshot.SupportedRuntimeModes)
 	return out, true
@@ -97,16 +96,16 @@ func (c *ProviderCatalog) Capabilities(serverID, engine string) agentproto.Provi
 }
 
 // Models returns the cloned model catalog for (serverID, engine), if recorded.
-func (c *ProviderCatalog) Models(serverID, engine string) []agentsvc.ModelOption {
+func (c *ProviderCatalog) Models(serverID, engine string) []agentproto.ModelOption {
 	snap, ok := c.Snapshot(serverID, engine)
 	if !ok || len(snap.Models) == 0 {
 		return nil
 	}
-	return agentsvc.CloneModelOptions(snap.Models)
+	return agentproto.CloneModelOptions(snap.Models)
 }
 
 // SlashCommands returns cloned provider-advertised slash commands for (serverID, engine).
-func (c *ProviderCatalog) SlashCommands(serverID, engine string) []agentsvc.ProviderSlashCommand {
+func (c *ProviderCatalog) SlashCommands(serverID, engine string) []agentproto.ProviderSlashCommand {
 	snap, ok := c.Snapshot(serverID, engine)
 	if !ok || len(snap.SlashCommands) == 0 {
 		return nil
@@ -124,8 +123,8 @@ func (c *ProviderCatalog) SupportedRuntimeModes(serverID, engine string) []strin
 }
 
 // FindModel resolves modelID (or the default model when empty) for (serverID, engine).
-func (c *ProviderCatalog) FindModel(serverID, engine, modelID string) (agentsvc.ModelOption, bool) {
-	return agentsvc.FindModelOption(c.Models(serverID, engine), modelID)
+func (c *ProviderCatalog) FindModel(serverID, engine, modelID string) (agentproto.ModelOption, bool) {
+	return agentproto.FindModelOption(c.Models(serverID, engine), modelID)
 }
 
 // SupportsFast reports whether (serverID, engine, modelID) permits fast/priority execution.

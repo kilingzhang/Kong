@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"kong/internal/archlint"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 )
 
 // IsForbiddenRepoPath returns true for host, gate, signing, and packaging files that creation may never modify.
@@ -26,6 +28,8 @@ func IsForbiddenRepoPath(rel string) bool {
 	case s == "cmd/kong" || strings.HasPrefix(s, "cmd/kong/"):
 		return true
 	case s == "internal/creation" || strings.HasPrefix(s, "internal/creation/"):
+		return true
+	case s == "internal/workshopslot" || strings.HasPrefix(s, "internal/workshopslot/"):
 		return true
 	case s == "internal/notices" || strings.HasPrefix(s, "internal/notices/"):
 		return true
@@ -77,71 +81,13 @@ func MatchesServerDomain(rel string) bool {
 	return false
 }
 
-func loadFeatureIndex(stateDir string) (FeatureIndex, error) {
-	var idx FeatureIndex
-	err := ReadJSONFile(FeaturesIndexPath(stateDir), &idx)
-	if errors.Is(err, os.ErrNotExist) {
-		return FeatureIndex{V: 1}, nil
-	}
-	if err != nil {
-		return FeatureIndex{V: 1}, err
-	}
-	if idx.V == 0 {
-		idx.V = 1
-	}
-	return idx, nil
-}
-
-// LoadBaseline loads the baseline indicated by features/index.json (or latest baseline).
-func LoadActiveBaseline(stateDir string) (*Baseline, error) {
-	idx, err := loadFeatureIndex(stateDir)
-	if err != nil {
-		return nil, err
-	}
-	if idx.Base != "" {
-		var b Baseline
-		if err := ReadJSONFile(BaselinePath(stateDir, idx.Base), &b); err == nil {
-			return &b, nil
-		}
-	}
-	entries, err := os.ReadDir(BaselinesDir(stateDir))
-	if err != nil {
-		return nil, err
-	}
-	for _, ent := range entries {
-		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-			var b Baseline
-			if err := ReadJSONFile(filepath.Join(BaselinesDir(stateDir), ent.Name()), &b); err == nil {
-				return &b, nil
-			}
-		}
-	}
-	return nil, os.ErrNotExist
-}
-
-// ListFeatures returns ordered FeaturePatches from disk.
-func ListFeatures(stateDir string) ([]FeaturePatch, error) {
-	idx, err := loadFeatureIndex(stateDir)
-	if err != nil {
-		return nil, err
-	}
-	var out []FeaturePatch
-	for _, id := range idx.Order {
-		var fp FeaturePatch
-		if err := ReadJSONFile(FeaturePath(stateDir, id), &fp); err == nil {
-			out = append(out, fp)
-		}
-	}
-	return out, nil
-}
-
 type stackEntry struct {
 	data []byte
 	sha  string
 	mode uint32
 }
 
-func applyDeltasToTree(stateDir string, tree map[string]stackEntry, deltas []FileDelta, label string) error {
+func applyDeltasToTree(stateDir string, tree map[string]stackEntry, deltas []kongproto.FileDelta, label string) error {
 	readContent := func(rel string) (string, bool, uint32, error) {
 		cur, ok := tree[rel]
 		if !ok {
@@ -207,7 +153,7 @@ func applyDeltasToTree(stateDir string, tree map[string]stackEntry, deltas []Fil
 	return nil
 }
 
-func baselineTree(base *Baseline) map[string]stackEntry {
+func baselineTree(base *kongproto.Baseline) map[string]stackEntry {
 	tree := make(map[string]stackEntry, len(base.Files))
 	for rel, entry := range base.Files {
 		tree[rel] = stackEntry{sha: entry.SHA256, mode: entry.Mode}
@@ -215,16 +161,16 @@ func baselineTree(base *Baseline) map[string]stackEntry {
 	return tree
 }
 
-func computeStackedTree(stateDir string, base *Baseline, features []FeaturePatch, includeDisabledID string) (map[string]stackEntry, error) {
+func computeStackedTree(stateDir string, base *kongproto.Baseline, features []kongproto.FeaturePatch, includeDisabledID string) (map[string]stackEntry, error) {
 	tree := baselineTree(base)
-	if wv, err := ActiveWorkingVersion(stateDir); err == nil && wv != nil && len(wv.Files) > 0 {
+	if wv, err := workshopslot.ActiveWorkingVersion(stateDir); err == nil && wv != nil && len(wv.Files) > 0 {
 		if err := applyDeltasToTree(stateDir, tree, wv.Files, wv.Name); err != nil {
 			return nil, err
 		}
 	}
 
 	for _, fp := range features {
-		active := (fp.Enabled && fp.Status == FeatureStatusActive) || fp.ID == includeDisabledID
+		active := (fp.Enabled && fp.Status == kongproto.FeatureStatusActive) || fp.ID == includeDisabledID
 		if !active {
 			continue
 		}
@@ -236,8 +182,8 @@ func computeStackedTree(stateDir string, base *Baseline, features []FeaturePatch
 }
 
 func materializeTreeToRepo(stateDir string, tree map[string]stackEntry) error {
-	repo := RepoDir(stateDir)
-	if err := EnsurePrivateDir(repo); err != nil {
+	repo := workshopslot.RepoDir(stateDir)
+	if err := workshopslot.EnsurePrivateDir(repo); err != nil {
 		return err
 	}
 
@@ -307,7 +253,7 @@ func materializeTreeToRepo(stateDir string, tree map[string]stackEntry) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return err
 		}
-		if err := WriteBytesAtomicNoSync(dst, ent.data, perm); err != nil {
+		if err := workshopslot.WriteBytesAtomicNoSync(dst, ent.data, perm); err != nil {
 			return err
 		}
 	}
@@ -316,11 +262,11 @@ func materializeTreeToRepo(stateDir string, tree map[string]stackEntry) error {
 
 // MaterializeRepo deterministically syncs <StateDir>/creation/repo with Baseline + active base version + enabled patches.
 func MaterializeRepo(stateDir string) error {
-	base, err := LoadActiveBaseline(stateDir)
+	base, err := workshopslot.LoadActiveBaseline(stateDir)
 	if err != nil {
 		return err
 	}
-	features, err := ListFeatures(stateDir)
+	features, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		return err
 	}
@@ -331,8 +277,8 @@ func MaterializeRepo(stateDir string) error {
 	return materializeTreeToRepo(stateDir, tree)
 }
 
-func diffTreeAgainstRepo(stateDir string, expected map[string]stackEntry) ([]FileDelta, error) {
-	repo := RepoDir(stateDir)
+func diffTreeAgainstRepo(stateDir string, expected map[string]stackEntry) ([]kongproto.FileDelta, error) {
+	repo := workshopslot.RepoDir(stateDir)
 	actualPaths := make(map[string]os.FileInfo)
 	if err := filepath.WalkDir(repo, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -368,7 +314,7 @@ func diffTreeAgainstRepo(stateDir string, expected map[string]stackEntry) ([]Fil
 		return nil, err
 	}
 
-	var deltas []FileDelta
+	var deltas []kongproto.FileDelta
 	allSet := make(map[string]struct{}, len(expected)+len(actualPaths))
 	for k := range expected {
 		allSet[k] = struct{}{}
@@ -418,7 +364,7 @@ func diffTreeAgainstRepo(stateDir string, expected map[string]stackEntry) ([]Fil
 				return nil, err
 			}
 		}
-		deltas = append(deltas, FileDelta{
+		deltas = append(deltas, kongproto.FileDelta{
 			Path:         rel,
 			BaseSHA256:   baseSHA,
 			TargetSHA256: targetSHA,
@@ -431,12 +377,12 @@ func diffTreeAgainstRepo(stateDir string, expected map[string]stackEntry) ([]Fil
 }
 
 // WorktreeDiff computes changed/added/deleted FileDeltas between the active stack and repo/.
-func WorktreeDiff(stateDir string) ([]FileDelta, error) {
-	base, err := LoadActiveBaseline(stateDir)
+func WorktreeDiff(stateDir string) ([]kongproto.FileDelta, error) {
+	base, err := workshopslot.LoadActiveBaseline(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	features, err := ListFeatures(stateDir)
+	features, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -488,11 +434,11 @@ func fileMatchesExpected(stateDir, path string, exp stackEntry, h hash.Hash, cop
 // IsWorktreeDirty reports whether repo/ differs from the active stacked tree without
 // reading objects/ or computing full unified diffs, returning on the first difference.
 func IsWorktreeDirty(stateDir string) (bool, error) {
-	base, err := LoadActiveBaseline(stateDir)
+	base, err := workshopslot.LoadActiveBaseline(stateDir)
 	if err != nil {
 		return false, err
 	}
-	features, err := ListFeatures(stateDir)
+	features, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		return false, err
 	}
@@ -501,7 +447,7 @@ func IsWorktreeDirty(stateDir string) (bool, error) {
 		return false, err
 	}
 
-	repo := RepoDir(stateDir)
+	repo := workshopslot.RepoDir(stateDir)
 	h := sha256.New()
 	copyBuf := make([]byte, 32*1024)
 	seen := 0

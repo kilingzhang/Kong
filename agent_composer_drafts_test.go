@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"os"
 	"path/filepath"
@@ -26,10 +27,10 @@ func newComposerDraftPersistTestApp(t *testing.T, svc *agentsvc.Service, prefsPa
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 		},
 	}
@@ -70,19 +71,19 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
 
 	// 1. Enter unsent draft via real UI typing + attachment, skill, mention, and request answers in s1.
-	pendingReq := agentsvc.PendingRequest{
+	pendingReq := agentproto.PendingRequest{
 		ID:   "req-1",
-		Kind: agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{{
+		Kind: agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{
 			ID:       "q1",
 			Header:   "Confirm",
 			Question: "Allow action?",
-			Options:  []agentsvc.PendingQuestionOption{{Label: "Allow", Description: "Proceed"}},
+			Options:  []agentproto.PendingQuestionOption{{Label: "Allow", Description: "Proceed"}},
 		}},
 	}
 	sv1 := a.agent.ensureSessionView(s1.ID)
 	sv1.hydration.hydrated = true
-	sv1.pendingRequests = []agentsvc.PendingRequest{pendingReq}
+	sv1.pendingRequests = []agentproto.PendingRequest{pendingReq}
 	a.switchBlockSession(blk, s1.ID)
 	tt.Frame()
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -93,8 +94,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
 	tt.Type("unsent draft in s1")
 	pv.attachments = []string{noteFile}
-	pv.selectedSkills = []agentsvc.SkillInput{{Name: "review", Path: "/tmp/review"}}
-	pv.mentions = []agentsvc.MentionInput{{Name: "note.txt", Path: noteFile}}
+	pv.selectedSkills = []agentproto.SkillInput{{Name: "review", Path: "/tmp/review"}}
+	pv.mentions = []agentproto.MentionInput{{Name: "note.txt", Path: noteFile}}
 	pv.reqDeck.reqActiveID = "req-1"
 	pv.reqDeck.reqDraftAnswers = map[string][]string{"q1": {"Allow"}}
 	tt.Frame()
@@ -138,7 +139,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	}
 	pv.draft = "unsent new session draft"
 	pv.attachments = []string{draftFile}
-	pv.pickerUI.sandboxOverride = agentsvc.RuntimeModeReadOnly
+	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeReadOnly
 	tt.Frame()
 
 	// Switch to s2, then back to New Session via agentCreateSession.
@@ -155,7 +156,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if len(pv.attachments) != 1 || pv.attachments[0] != draftFile {
 		t.Fatalf("expected unbound draft attachment restored, got %v", pv.attachments)
 	}
-	if pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected unbound draft sandbox override restored, got %q", pv.pickerUI.sandboxOverride)
 	}
 
@@ -174,14 +175,14 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	if len(pvB.attachments) != 1 || pvB.attachments[0] != draftFile {
 		t.Fatalf("expected unbound draft attachment restored after restart, got %v", pvB.attachments)
 	}
-	if pvB.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pvB.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected unbound draft sandbox override restored after restart, got %q", pvB.pickerUI.sandboxOverride)
 	}
 
 	// Switching to s1 and s2 in the restarted app restores their persisted drafts too.
 	svB1 := b.agent.ensureSessionView(s1.ID)
 	svB1.hydration.hydrated = true
-	svB1.pendingRequests = []agentsvc.PendingRequest{pendingReq}
+	svB1.pendingRequests = []agentproto.PendingRequest{pendingReq}
 	b.switchBlockSession(blkB, s1.ID)
 	ttB.Frame()
 	if pvB.draft != "unsent draft in s1" || len(pvB.attachments) != 1 || pvB.attachments[0] != noteFile {
@@ -414,7 +415,7 @@ func TestComposerDraftsFlushBeforeQuitAndCreationSnapshot(t *testing.T) {
 	a.switchBlockSession(blk, s1.ID)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "unsent before quit"
-	pv.selectedSkills = []agentsvc.SkillInput{{Name: "plan", Path: "/tmp/plan"}}
+	pv.selectedSkills = []agentproto.SkillInput{{Name: "plan", Path: "/tmp/plan"}}
 
 	// Flush synchronously as quit / creation snapshot does, before debounce timer fires.
 	snapPath := filepath.Join(t.TempDir(), "ui-snapshot.json")
@@ -443,7 +444,7 @@ func TestComposerDraftsSyncToServerAndWriteZeroDiskFiles(t *testing.T) {
 	var savedKey string
 	gw.Handle("draft.put", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var req struct {
-			Draft agentsvc.ComposerDraft `json:"draft"`
+			Draft agentproto.ComposerDraft `json:"draft"`
 		}
 		_ = json.Unmarshal(params, &req)
 		savedKey = req.Draft.Key
@@ -470,7 +471,7 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	var sentPutNode, sentPutKey, sentDelNode, sentDelKey string
 	gw.Handle("draft.put", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
 		var req struct {
-			Draft agentsvc.ComposerDraft `json:"draft"`
+			Draft agentproto.ComposerDraft `json:"draft"`
 		}
 		_ = json.Unmarshal(params, &req)
 		sentPutNode = nodeID
@@ -515,10 +516,10 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(qualifiedKey, pv)
 
-	rawPut, _ := json.Marshal(agentsvc.DraftEvent{
+	rawPut, _ := json.Marshal(agentproto.DraftEvent{
 		Action: "put",
 		Key:    "sess:sess-remote-1",
-		Draft: &agentsvc.ComposerDraft{
+		Draft: &agentproto.ComposerDraft{
 			Key:       "sess:sess-remote-1",
 			SessionID: "sess-remote-1",
 			Draft:     "typed on peer-b",
@@ -530,7 +531,7 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	}
 
 	// 3. Delete event from host:peer-b clears the open unmodified pane.
-	rawDel, _ := json.Marshal(agentsvc.DraftEvent{
+	rawDel, _ := json.Marshal(agentproto.DraftEvent{
 		Action: "delete",
 		Key:    "sess:sess-remote-1",
 	})
@@ -600,10 +601,10 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	// Simulate the server broadcasting draft_changed back after the 250ms draft.put flush.
 	key := agentchat.SessionDraftKey(sess.ID)
 	echoDraft := pv.draft
-	rawEcho, _ := json.Marshal(agentsvc.DraftEvent{
+	rawEcho, _ := json.Marshal(agentproto.DraftEvent{
 		Action: "put",
 		Key:    key,
-		Draft: &agentsvc.ComposerDraft{
+		Draft: &agentproto.ComposerDraft{
 			Key:       key,
 			SessionID: sess.ID,
 			Draft:     echoDraft,
@@ -651,13 +652,13 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	releaseFirst := make(chan struct{})
 	secondDone := make(chan struct{})
 	var mu sync.Mutex
-	var calls []agentsvc.ComposerDraft
+	var calls []agentproto.ComposerDraft
 	inFlight := 0
 	maxConcurrent := 0
 
 	gw.Handle("draft.put", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
 		var req struct {
-			Draft agentsvc.ComposerDraft `json:"draft"`
+			Draft agentproto.ComposerDraft `json:"draft"`
 		}
 		_ = json.Unmarshal(params, &req)
 		mu.Lock()
@@ -710,7 +711,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	mu.Lock()
 	firstDraft := calls[0]
 	mu.Unlock()
-	staleRaw, _ := json.Marshal(agentsvc.DraftEvent{
+	staleRaw, _ := json.Marshal(agentproto.DraftEvent{
 		Action: "put",
 		Key:    "sess:sess-remote-race",
 		Draft:  &firstDraft,
@@ -730,7 +731,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 
 	mu.Lock()
 	gotMaxConc := maxConcurrent
-	gotCalls := append([]agentsvc.ComposerDraft(nil), calls...)
+	gotCalls := append([]agentproto.ComposerDraft(nil), calls...)
 	mu.Unlock()
 	if gotMaxConc != 1 {
 		t.Fatalf("expected strictly serialized draft.put RPCs, got max concurrency %d", gotMaxConc)
@@ -748,7 +749,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	if pv.draft != "hello world" {
 		t.Fatalf("delayed stale draft_changed reverted draft to %q", pv.draft)
 	}
-	a.applyServerDraftsSnapshot("host:peer-b", map[string]agentsvc.ComposerDraft{
+	a.applyServerDraftsSnapshot("host:peer-b", map[string]agentproto.ComposerDraft{
 		"sess:sess-remote-race": firstDraft,
 	})
 	stored, ok := a.getPersistedComposerDraft(qKey)

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/ulikunitz/xz"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 )
 
 const (
@@ -43,7 +45,7 @@ type ResolvedToolchain struct {
 func ResolveToolchain(stateDir string) ResolvedToolchain {
 	dir := strings.TrimSpace(os.Getenv("KONG_CREATION_TOOLCHAIN_DIR"))
 	if dir == "" {
-		dir = ToolchainDir(stateDir)
+		dir = workshopslot.ToolchainDir(stateDir)
 	}
 	tc := ResolvedToolchain{
 		Dir:        dir,
@@ -125,7 +127,7 @@ func obtainVerifiedArchiveWithClient(ctx context.Context, p verifiedArchiveFetch
 	maxBytes, tmpDir, label, progress := p.maxBytes, p.tmpDir, p.label, p.progress
 	if envOverride != "" {
 		if local := strings.TrimSpace(os.Getenv(envOverride)); local != "" {
-			sum, err := FileSHA256(local)
+			sum, err := workshopslot.FileSHA256(local)
 			if err != nil {
 				return "", false, fmt.Errorf("read %s (%s): %w", envOverride, local, err)
 			}
@@ -298,8 +300,8 @@ func EnsureToolchain(ctx context.Context, stateDir string, progress func(stage s
 		return cur, nil
 	}
 
-	dir := ToolchainDir(stateDir)
-	if err := EnsurePrivateDir(dir); err != nil {
+	dir := workshopslot.ToolchainDir(stateDir)
+	if err := workshopslot.EnsurePrivateDir(dir); err != nil {
 		return ResolvedToolchain{}, err
 	}
 	tmpDir, err := os.MkdirTemp(dir, ".setup-*")
@@ -364,7 +366,7 @@ func EnsureToolchain(ctx context.Context, stateDir string, progress func(stage s
 	if !tc.Ready {
 		return ResolvedToolchain{}, errors.New("toolchain installation incomplete after extraction")
 	}
-	_ = WriteJSONAtomic(filepath.Join(dir, "ready.json"), tc)
+	_ = workshopslot.WriteJSONAtomic(filepath.Join(dir, "ready.json"), tc)
 	report("ready", 1.0)
 	return tc, nil
 }
@@ -415,7 +417,7 @@ func findLocalCachedSourceArchive(bundleID, expectedArchiveSHA string) (string, 
 	for _, dir := range localSourceCacheDirs(bundleID) {
 		cand := filepath.Join(dir, filename)
 		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			if sum, sErr := FileSHA256(cand); sErr == nil && strings.EqualFold(sum, want) {
+			if sum, sErr := workshopslot.FileSHA256(cand); sErr == nil && strings.EqualFold(sum, want) {
 				return cand, true
 			}
 		}
@@ -426,7 +428,7 @@ func findLocalCachedSourceArchive(bundleID, expectedArchiveSHA string) (string, 
 // EnsureSourceBaseline ensures the isolated creation repo/ matches the bundle's baseline
 // by reading a local archive, downloading and verifying the remote release archive, or falling
 // back to the local build cache for unpublished developer builds.
-func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*Baseline, *MigrationReport, error) {
+func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*kongproto.Baseline, *kongproto.MigrationReport, error) {
 	report := func(stage string, frac float64, detail string) {
 		if opts.OnProgress != nil {
 			opts.OnProgress(stage, frac, detail)
@@ -442,8 +444,8 @@ func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*Ba
 	}
 
 	if !opts.Force {
-		if _, err := os.Stat(filepath.Join(RepoDir(opts.StateDir), "go.mod")); err == nil {
-			if base, bErr := LoadActiveBaseline(opts.StateDir); bErr == nil {
+		if _, err := os.Stat(filepath.Join(workshopslot.RepoDir(opts.StateDir), "go.mod")); err == nil {
+			if base, bErr := workshopslot.LoadActiveBaseline(opts.StateDir); bErr == nil {
 				verOK := opts.BundleVersion == "" || base.Version == opts.BundleVersion
 				shaOK := opts.ExpectedSrcSHA == "" || strings.EqualFold(base.SrcSHA256, opts.ExpectedSrcSHA)
 				if verOK && shaOK {
@@ -454,9 +456,9 @@ func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*Ba
 		}
 	}
 
-	unpackLocal := func(arcPath string) (*Baseline, *MigrationReport, error) {
+	unpackLocal := func(arcPath string) (*kongproto.Baseline, *kongproto.MigrationReport, error) {
 		if opts.ExpectedArchiveSHA != "" {
-			sum, err := FileSHA256(arcPath)
+			sum, err := workshopslot.FileSHA256(arcPath)
 			if err != nil {
 				return nil, nil, fmt.Errorf("read source archive (%s): %w", arcPath, err)
 			}
@@ -496,8 +498,8 @@ func EnsureSourceBaseline(ctx context.Context, opts SourceBootstrapOptions) (*Ba
 		return nil, nil, errors.New("source archive URL is not configured")
 	}
 
-	dlRoot := filepath.Join(RootDir(opts.StateDir), "downloads")
-	if err := EnsurePrivateDir(dlRoot); err != nil {
+	dlRoot := filepath.Join(workshopslot.RootDir(opts.StateDir), "downloads")
+	if err := workshopslot.EnsurePrivateDir(dlRoot); err != nil {
 		return nil, nil, err
 	}
 	tmpDir, err := os.MkdirTemp(dlRoot, ".src-*")

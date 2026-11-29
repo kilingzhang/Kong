@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"regexp"
 	"runtime"
@@ -25,7 +26,7 @@ const (
 var strictPlainSemverRegex = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 type extCLIRuntimeEntry struct {
-	Config        ProviderBinaryConfig
+	Config        agentproto.ProviderBinaryConfig
 	CachedLatest  string
 	LastCheckedAt int64
 	Phase         string
@@ -38,9 +39,9 @@ type extCLIRuntimeEntry struct {
 }
 
 type persistedExtCLIRuntime struct {
-	Config              ProviderBinaryConfig `json:"config"`
-	CachedLatestVersion string               `json:"cached_latest_version,omitempty"`
-	LastCheckedAt       int64                `json:"last_checked_at,omitempty"`
+	Config              agentproto.ProviderBinaryConfig `json:"config"`
+	CachedLatestVersion string                          `json:"cached_latest_version,omitempty"`
+	LastCheckedAt       int64                           `json:"last_checked_at,omitempty"`
 }
 
 type persistedExternalCLIsDoc struct {
@@ -64,49 +65,49 @@ func externalCLISpecFor(driver string) (externalCLISpec, bool) {
 		exeSuffix = ".exe"
 	}
 	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case EngineClaude:
+	case agentproto.EngineClaude:
 		return externalCLISpec{
-			Driver:       EngineClaude,
+			Driver:       agentproto.EngineClaude,
 			ExeName:      "claude" + exeSuffix,
 			MiseTool:     "claude",
 			DefaultPkg:   "@anthropic-ai/claude-code",
 			NativeUpdate: []string{"update"},
 		}, true
-	case EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		return externalCLISpec{
-			Driver:       EngineOpenCode,
+			Driver:       agentproto.EngineOpenCode,
 			ExeName:      "opencode" + exeSuffix,
 			MiseTool:     "opencode",
 			DefaultPkg:   "@opencode/cli",
 			NativeUpdate: []string{"upgrade", "--method", "curl"},
 		}, true
-	case EngineGrok:
+	case agentproto.EngineGrok:
 		return externalCLISpec{
-			Driver:       EngineGrok,
+			Driver:       agentproto.EngineGrok,
 			ExeName:      "grok" + exeSuffix,
 			MiseTool:     "grok",
 			DefaultPkg:   "@xai-official/grok",
 			NativeUpdate: []string{"update"},
 		}, true
-	case EnginePi:
+	case agentproto.EnginePi:
 		return externalCLISpec{
-			Driver:       EnginePi,
+			Driver:       agentproto.EnginePi,
 			ExeName:      "pi" + exeSuffix,
 			MiseTool:     "pi",
 			DefaultPkg:   "@earendil-works/pi-coding-agent",
 			NativeUpdate: []string{"update", "--self"},
 		}, true
-	case EngineCursor:
+	case agentproto.EngineCursor:
 		return externalCLISpec{
-			Driver:       EngineCursor,
+			Driver:       agentproto.EngineCursor,
 			ExeName:      "cursor-agent" + exeSuffix,
 			MiseTool:     "",
 			DefaultPkg:   "",
 			NativeUpdate: []string{"update"},
 		}, true
-	case EngineKimi:
+	case agentproto.EngineKimi:
 		return externalCLISpec{
-			Driver:       EngineKimi,
+			Driver:       agentproto.EngineKimi,
 			ExeName:      "kimi" + exeSuffix,
 			MiseTool:     "",
 			DefaultPkg:   "",
@@ -121,29 +122,29 @@ const externalCLIsConfigKey = "external_clis"
 
 func (s *Service) initExternalCLIManager() {
 	s.extCLI.mu.Lock()
-	s.extCLI.updatePolicy = BinaryUpdatePolicyCheck
-	s.extCLI.checkIntervalHrs = DefaultBinaryCheckIntervalHours
-	for _, drv := range ExternalCLIDrivers {
+	s.extCLI.updatePolicy = agentproto.BinaryUpdatePolicyCheck
+	s.extCLI.checkIntervalHrs = agentproto.DefaultBinaryCheckIntervalHours
+	for _, drv := range agentproto.ExternalCLIDrivers {
 		s.extCLI.runtimes[drv] = &extCLIRuntimeEntry{
-			Config: normalizeProviderBinaryConfig(ProviderBinaryConfig{Mode: BinaryModeAuto}),
-			Phase:  BinaryPhaseIdle,
+			Config: normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeAuto}),
+			Phase:  agentproto.BinaryPhaseIdle,
 		}
 	}
 
 	var loadedProbes map[string]persistedAgyProbe
 	var doc persistedExternalCLIsDoc
 	if s.readConfigJSON(externalCLIsConfigKey, &doc) {
-		normShared := normalizeProviderBinaryConfig(ProviderBinaryConfig{
+		normShared := normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{
 			UpdatePolicy:       doc.UpdatePolicy,
 			CheckIntervalHours: doc.CheckIntervalHours,
 		})
 		s.extCLI.updatePolicy = normShared.UpdatePolicy
 		s.extCLI.checkIntervalHrs = normShared.CheckIntervalHours
-		for _, drv := range ExternalCLIDrivers {
+		for _, drv := range agentproto.ExternalCLIDrivers {
 			if saved, ok := doc.Runtimes[drv]; ok {
 				cfg := normalizeProviderBinaryConfig(saved.Config)
-				if cfg.Mode == BinaryModeManaged {
-					cfg.Mode = BinaryModeAuto
+				if cfg.Mode == agentproto.BinaryModeManaged {
+					cfg.Mode = agentproto.BinaryModeAuto
 				}
 				cfg.UpdatePolicy = s.extCLI.updatePolicy
 				cfg.CheckIntervalHours = s.extCLI.checkIntervalHrs
@@ -151,7 +152,7 @@ func (s *Service) initExternalCLIManager() {
 					Config:        cfg,
 					CachedLatest:  strings.TrimSpace(saved.CachedLatestVersion),
 					LastCheckedAt: saved.LastCheckedAt,
-					Phase:         BinaryPhaseIdle,
+					Phase:         agentproto.BinaryPhaseIdle,
 				}
 			}
 		}
@@ -237,7 +238,7 @@ func (s *Service) customExternalFeedOverrideLocked() string {
 }
 
 func (s *Service) shouldScheduleExternalCLIAutoCheckLocked() bool {
-	sharedCfg := ProviderBinaryConfig{
+	sharedCfg := agentproto.ProviderBinaryConfig{
 		UpdatePolicy:       s.extCLI.updatePolicy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	}
@@ -246,7 +247,7 @@ func (s *Service) shouldScheduleExternalCLIAutoCheckLocked() bool {
 
 func (s *Service) earliestExternalCLILastCheckedLocked() int64 {
 	var latest int64
-	for _, drv := range ExternalCLIDrivers {
+	for _, drv := range agentproto.ExternalCLIDrivers {
 		if rt := s.extCLI.runtimes[drv]; rt != nil && rt.LastCheckedAt > latest {
 			latest = rt.LastCheckedAt
 		}
@@ -262,7 +263,7 @@ func (s *Service) rescheduleExternalCLIAutoCheckLocked(mode binaryAutoScheduleMo
 	if s.closed.Load() || !s.shouldScheduleExternalCLIAutoCheckLocked() {
 		return
 	}
-	sharedCfg := ProviderBinaryConfig{
+	sharedCfg := agentproto.ProviderBinaryConfig{
 		UpdatePolicy:       s.extCLI.updatePolicy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	}
@@ -292,14 +293,14 @@ func (s *Service) runScheduledExternalCLIAutoCheck() {
 }
 
 // ExternalCLIRuntimesStatus returns the current resolved status of all managed external CLIs without network probes.
-func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]ProviderBinaryState {
+func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
-	out := make(map[string]ProviderBinaryState, len(ExternalCLIDrivers))
+	out := make(map[string]agentproto.ProviderBinaryState, len(agentproto.ExternalCLIDrivers))
 	s.extCLI.mu.Lock()
-	for _, drv := range ExternalCLIDrivers {
+	for _, drv := range agentproto.ExternalCLIDrivers {
 		out[drv] = s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	}
 	s.extCLI.mu.Unlock()
@@ -307,10 +308,10 @@ func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]Prov
 }
 
 // ExternalCLIBinaryStatus returns the current resolved status for one external CLI driver.
-func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (ProviderBinaryState, error) {
+func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -323,18 +324,18 @@ func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (P
 }
 
 // ConfigureExternalCLISharedPolicy updates UpdatePolicy and CheckIntervalHours across all external CLI runtimes.
-func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]ProviderBinaryState {
+func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	norm := normalizeProviderBinaryConfig(ProviderBinaryConfig{
+	norm := normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{
 		UpdatePolicy:       policy,
 		CheckIntervalHours: intervalHours,
 	})
 
 	s.extCLI.mu.Lock()
 	scheduleChanged := s.extCLI.updatePolicy != norm.UpdatePolicy || s.extCLI.checkIntervalHrs != norm.CheckIntervalHours
-	promotedToAuto := s.extCLI.updatePolicy != BinaryUpdatePolicyAuto && norm.UpdatePolicy == BinaryUpdatePolicyAuto
+	promotedToAuto := s.extCLI.updatePolicy != agentproto.BinaryUpdatePolicyAuto && norm.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto
 	s.extCLI.updatePolicy = norm.UpdatePolicy
 	s.extCLI.checkIntervalHrs = norm.CheckIntervalHours
 	for _, rt := range s.extCLI.runtimes {
@@ -349,7 +350,7 @@ func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy s
 	s.extCLI.mu.Unlock()
 
 	states := s.ExternalCLIRuntimesStatus(ctx)
-	for _, drv := range ExternalCLIDrivers {
+	for _, drv := range agentproto.ExternalCLIDrivers {
 		st := states[drv]
 		if promotedToAuto && st.Installed && st.UpdateAvailable && st.CanUpdate && st.ActiveSessionCount == 0 && !isBinaryPhaseActive(st.Phase) {
 			if upSt, err := s.StartExternalCLIBinaryUpdate(ctx, drv); err == nil {
@@ -363,17 +364,17 @@ func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy s
 }
 
 // ConfigureExternalCLIBinary updates custom binary path / mode / update policy for one external CLI runtime.
-func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string, cfg ProviderBinaryConfig) (ProviderBinaryState, error) {
+func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	nextCfg := normalizeProviderBinaryConfig(cfg)
-	if nextCfg.Mode == BinaryModeManaged {
-		nextCfg.Mode = BinaryModeAuto
+	if nextCfg.Mode == agentproto.BinaryModeManaged {
+		nextCfg.Mode = agentproto.BinaryModeAuto
 	}
 
 	s.extCLI.mu.Lock()
@@ -384,7 +385,7 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 	s.extCLI.updatePolicy = nextCfg.UpdatePolicy
 	s.extCLI.checkIntervalHrs = nextCfg.CheckIntervalHours
 	rt.Config = nextCfg
-	if drv == EngineClaude && (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) {
+	if drv == agentproto.EngineClaude && (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) {
 		s.claude.mu.Lock()
 		s.cancelClaudeStatusRefreshesLocked()
 		s.claude.mu.Unlock()
@@ -394,8 +395,8 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 		other.Config.CheckIntervalHours = nextCfg.CheckIntervalHours
 		other.Config.AutoUpdateEngines = nextCfg.AutoUpdateEngines
 	}
-	if (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) && rt.Phase == BinaryPhaseFailed {
-		rt.Phase = BinaryPhaseIdle
+	if (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) && rt.Phase == agentproto.BinaryPhaseFailed {
+		rt.Phase = agentproto.BinaryPhaseIdle
 		rt.ErrorKind = ""
 		rt.ErrorDetail = ""
 	}
@@ -418,31 +419,31 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 
 // MaybeAutoCheckExternalCLIBinaries runs overdue update checks (and idle updates when policy=="auto")
 // ONLY for external CLIs that are currently installed on the host.
-func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force bool) map[string]ProviderBinaryState {
+func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force bool) map[string]agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.extCLI.mu.Lock()
 	policy := s.extCLI.updatePolicy
-	interval := s.effectiveBinaryCheckInterval(ProviderBinaryConfig{
+	interval := s.effectiveBinaryCheckInterval(agentproto.ProviderBinaryConfig{
 		UpdatePolicy:       policy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	})
 	s.extCLI.mu.Unlock()
 
 	states := s.ExternalCLIRuntimesStatus(ctx)
-	if policy == BinaryUpdatePolicyManual {
+	if policy == agentproto.BinaryUpdatePolicyManual {
 		return states
 	}
 
-	for _, drv := range ExternalCLIDrivers {
+	for _, drv := range agentproto.ExternalCLIDrivers {
 		cur := states[drv]
 		if !cur.Installed || isBinaryPhaseActive(cur.Phase) {
 			continue
 		}
 		overdue := force || cur.LastCheckedAt <= 0 || time.Since(time.UnixMilli(cur.LastCheckedAt)) >= interval
 		if !overdue {
-			if policy == BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
+			if policy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
 				if upSt, err := s.StartExternalCLIBinaryUpdate(ctx, drv); err == nil {
 					states[drv] = upSt
 				}
@@ -452,7 +453,7 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 		checked, err := s.CheckExternalCLIBinaryUpdates(ctx, drv)
 		if err == nil {
 			states[drv] = checked
-			if policy == BinaryUpdatePolicyAuto && checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
+			if policy == agentproto.BinaryUpdatePolicyAuto && checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
 				if upSt, uErr := s.StartExternalCLIBinaryUpdate(ctx, drv); uErr == nil {
 					states[drv] = upSt
 				}
@@ -463,10 +464,10 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 }
 
 // CheckExternalCLIBinaryUpdates queries the upstream channel or package manager for the newest release of driver.
-func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver string) (ProviderBinaryState, error) {
+func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -480,7 +481,7 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("already_running", "Another CLI operation is already in progress.", nil)
 	}
-	rt.Phase = BinaryPhaseChecking
+	rt.Phase = agentproto.BinaryPhaseChecking
 	rt.ErrorKind = ""
 	rt.ErrorDetail = ""
 	rt.ProgressLine = ""
@@ -495,11 +496,11 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 
 	s.extCLI.mu.Lock()
 	if checkErr != nil {
-		rt.Phase = BinaryPhaseFailed
+		rt.Phase = agentproto.BinaryPhaseFailed
 		rt.ErrorKind = "check_failed"
 		rt.ErrorDetail = checkErr.Error()
 	} else {
-		rt.Phase = BinaryPhaseIdle
+		rt.Phase = agentproto.BinaryPhaseIdle
 		rt.ErrorKind = ""
 		rt.ErrorDetail = ""
 		if latest != "" {
@@ -519,10 +520,10 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 }
 
 // StartExternalCLIBinaryInstall runs the official installer or global package manager install for driver.
-func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver string) (ProviderBinaryState, error) {
+func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -538,7 +539,7 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 	}
 	binPath, args, desc, runEnv, ok := s.resolveExternalCLIInstallCommand(drv, baseEnv, mergedPath)
 	if !ok {
-		rt.Phase = BinaryPhaseFailed
+		rt.Phase = agentproto.BinaryPhaseFailed
 		rt.ErrorKind = "install_unavailable"
 		rt.ErrorDetail = desc
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
@@ -551,7 +552,7 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 	opCtx, opCancel := context.WithTimeout(context.Background(), externalCLIUpdateTimeout)
 	rt.OpCancel = opCancel
 	rt.OperationID = opID
-	rt.Phase = BinaryPhaseUpdating
+	rt.Phase = agentproto.BinaryPhaseUpdating
 	rt.TargetVersion = rt.CachedLatest
 	rt.ProgressLine = desc
 	rt.ErrorKind = ""
@@ -567,10 +568,10 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 }
 
 // StartExternalCLIBinaryUpdate runs the detected package-manager or built-in updater for driver.
-func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver string) (ProviderBinaryState, error) {
+func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver string) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -599,7 +600,7 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 	opCtx, opCancel := context.WithTimeout(context.Background(), externalCLIUpdateTimeout)
 	rt.OpCancel = opCancel
 	rt.OperationID = opID
-	rt.Phase = BinaryPhaseUpdating
+	rt.Phase = agentproto.BinaryPhaseUpdating
 	rt.TargetVersion = rt.CachedLatest
 	rt.ProgressLine = cand.UpdateCommand
 	rt.ErrorKind = ""
@@ -615,7 +616,7 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 	updateArgs := append([]string(nil), cand.UpdateArgs...)
 	updateCmd := cand.UpdateCommand
 	// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
-	if cand.Source == BinarySourcePnpm && rt.CachedLatest != "" && len(updateArgs) > 0 {
+	if cand.Source == agentproto.BinarySourcePnpm && rt.CachedLatest != "" && len(updateArgs) > 0 {
 		last := updateArgs[len(updateArgs)-1]
 		if strings.HasSuffix(last, "@latest") {
 			pinned := strings.TrimSuffix(last, "@latest") + "@" + rt.CachedLatest
@@ -630,10 +631,10 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 }
 
 // CancelExternalCLIBinaryOp cancels an in-flight install or update operation for driver.
-func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operationID string) (ProviderBinaryState, error) {
+func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operationID string) (agentproto.ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
-	if !IsExternalCLIDriver(drv) {
-		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+	if !agentproto.IsExternalCLIDriver(drv) {
+		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -658,7 +659,7 @@ func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operati
 	}
 	cancel := rt.OpCancel
 	rt.OpCancel = nil
-	rt.Phase = BinaryPhaseCancelled
+	rt.Phase = agentproto.BinaryPhaseCancelled
 	rt.ProgressLine = ""
 	rt.ErrorKind = "cancelled"
 	rt.ErrorDetail = ""
@@ -702,7 +703,7 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 		PreferErrorLine: true,
 		Throttle:        agentProgressThrottle,
 		OnProgress: func(line string) {
-			s.setExternalCLIPhase(drv, opID, BinaryPhaseUpdating, line)
+			s.setExternalCLIPhase(drv, opID, agentproto.BinaryPhaseUpdating, line)
 		},
 	}); err != nil {
 		s.finishExternalCLIWorkerErr(opCtx, drv, opID, desc, err)
@@ -715,13 +716,13 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == BinaryPhaseCancelled {
+	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
 		s.extCLI.mu.Unlock()
 		return
 	}
 	cand := s.resolveExternalCLICandidate(bgCtx, drv, rt.Config, baseEnv, mergedPath)
 	if requireInstalledAfter && !cand.Valid {
-		rt.Phase = BinaryPhaseFailed
+		rt.Phase = agentproto.BinaryPhaseFailed
 		rt.ProgressLine = ""
 		rt.ErrorKind = "verify_failed"
 		rt.ErrorDetail = fmt.Sprintf("%s finished, but the CLI executable was not found on PATH.", desc)
@@ -730,7 +731,7 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 		s.maybeBroadcastExternalCLIState(st)
 		return
 	}
-	rt.Phase = BinaryPhaseSucceeded
+	rt.Phase = agentproto.BinaryPhaseSucceeded
 	rt.ProgressLine = ""
 	rt.ErrorKind = ""
 	rt.ErrorDetail = ""
@@ -749,7 +750,7 @@ func (s *Service) setExternalCLIPhase(drv, opID, phase, progressLine string) {
 	baseEnv, mergedPath := s.buildBaseEnvironment(bgCtx)
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == BinaryPhaseCancelled {
+	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
 		s.extCLI.mu.Unlock()
 		return
 	}
@@ -767,17 +768,17 @@ func (s *Service) finishExternalCLIWorkerErr(opCtx context.Context, drv, opID, d
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == BinaryPhaseCancelled {
+	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
 		s.extCLI.mu.Unlock()
 		return
 	}
 	if errors.Is(ctxErr, context.Canceled) || errors.Is(err, context.Canceled) {
-		rt.Phase = BinaryPhaseCancelled
+		rt.Phase = agentproto.BinaryPhaseCancelled
 		rt.ProgressLine = ""
 		rt.ErrorKind = "cancelled"
 		rt.ErrorDetail = ""
 	} else {
-		rt.Phase = BinaryPhaseFailed
+		rt.Phase = agentproto.BinaryPhaseFailed
 		rt.ProgressLine = ""
 		rt.ErrorKind = "update_command_failed"
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
@@ -796,7 +797,7 @@ type extResolvedCandidate struct {
 	ExecutablePath string
 	RealPath       string
 	Source         string
-	Version        Semver
+	Version        agentproto.Semver
 	VersionRaw     string
 	NPMPackage     string
 	HomebrewKind   string

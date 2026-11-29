@@ -5,6 +5,7 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"maps"
 	"slices"
 	"time"
@@ -16,7 +17,7 @@ func (s *Service) resetAllRuntimeMaps() {
 	s.turnRT.startingTurnBySession = make(map[string]*pendingTurnStart)
 	s.turnRT.turnStartedAt = make(map[turnKey]time.Time)
 	s.turnRT.thoughtStartedAt = make(map[itemKey]time.Time)
-	s.turnRT.liveFileChanges = make(map[itemKey][]FileChangeMeta)
+	s.turnRT.liveFileChanges = make(map[itemKey][]agentproto.FileChangeMeta)
 	s.turnRT.runningCompactions = make(map[turnKey][]string)
 	s.turnRT.stepTimingBySession = make(map[string]*stepTimingState)
 	s.turnRT.turnDiffBySession = make(map[string]string)
@@ -51,14 +52,14 @@ func itemStartsAtResponseEnd(kind string) bool {
 
 // seedTokenUsageIfAbsent populates the in-memory token usage map from persisted session
 // history on hydrate so subsequent turns preserve prior context window & cumulative totals.
-func (s *Service) seedTokenUsageIfAbsent(sessionID string, usage *TokenUsageSnapshot) {
+func (s *Service) seedTokenUsageIfAbsent(sessionID string, usage *agentproto.TokenUsageSnapshot) {
 	if sessionID == "" || usage == nil {
 		return
 	}
 	s.tokens.tokenMu.Lock()
 	defer s.tokens.tokenMu.Unlock()
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	if _, exists := s.tokens.tokenUsageBySession[sessionID]; !exists {
 		s.tokens.tokenUsageBySession[sessionID] = *cloneTokenUsage(usage)
@@ -107,31 +108,31 @@ func (s *Service) clearActiveTurn(sessionID string) string {
 	return tid
 }
 
-func (s *Service) setLiveFileChanges(sessionID, turnID, itemID string, changes []FileChangeMeta) {
+func (s *Service) setLiveFileChanges(sessionID, turnID, itemID string, changes []agentproto.FileChangeMeta) {
 	if sessionID == "" || itemID == "" || len(changes) == 0 {
 		return
 	}
-	copied := append([]FileChangeMeta(nil), changes...)
+	copied := append([]agentproto.FileChangeMeta(nil), changes...)
 	s.turnRT.runtimeMu.Lock()
 	if s.turnRT.liveFileChanges == nil {
-		s.turnRT.liveFileChanges = make(map[itemKey][]FileChangeMeta)
+		s.turnRT.liveFileChanges = make(map[itemKey][]agentproto.FileChangeMeta)
 	}
 	s.turnRT.liveFileChanges[itemKey{sessionID: sessionID, turnID: turnID, itemID: itemID}] = copied
 	s.turnRT.runtimeMu.Unlock()
 }
 
-func (s *Service) lookupLiveFileChanges(sessionID, turnID, itemID string) []FileChangeMeta {
+func (s *Service) lookupLiveFileChanges(sessionID, turnID, itemID string) []agentproto.FileChangeMeta {
 	if sessionID == "" || itemID == "" {
 		return nil
 	}
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
 	if ch := s.turnRT.liveFileChanges[itemKey{sessionID: sessionID, turnID: turnID, itemID: itemID}]; len(ch) > 0 {
-		return append([]FileChangeMeta(nil), ch...)
+		return append([]agentproto.FileChangeMeta(nil), ch...)
 	}
 	for ik, ch := range s.turnRT.liveFileChanges {
 		if ik.sessionID == sessionID && ik.itemID == itemID && len(ch) > 0 {
-			return append([]FileChangeMeta(nil), ch...)
+			return append([]agentproto.FileChangeMeta(nil), ch...)
 		}
 	}
 	return nil
@@ -202,13 +203,13 @@ func (s *Service) notifyBackgroundWorkChanged() {
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 }
 
-func (s *Service) notifyIndexChanged(snap IndexSnapshot) {
+func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
 	if s.callbacks.onIndexChanged != nil {
 		s.callbacks.onIndexChanged(s.withPendingCounts(snap))
 	}
 }
 
-func (s *Service) emitEvent(ev SessionEvent) {
+func (s *Service) emitEvent(ev agentproto.SessionEvent) {
 	if s.batcher != nil {
 		s.batcher.EmitOrdered(ev)
 		return
@@ -228,7 +229,7 @@ func (s *Service) diagEvent(category, event string, fields map[string]any) {
 // diagTurnItemStats summarizes one turn's items without exposing any text: item
 // kinds, whether a final assistant answer exists, and that answer's byte length.
 // It also returns the last item kind so a missing answer is easy to spot.
-func diagTurnItemStats(items []TurnItem) (kinds map[string]int, hasAnswer bool, answerLen int, lastKind string) {
+func diagTurnItemStats(items []agentproto.TurnItem) (kinds map[string]int, hasAnswer bool, answerLen int, lastKind string) {
 	kinds = make(map[string]int)
 	answerLen = -1
 	for i := range items {
@@ -248,7 +249,7 @@ func diagTurnItemStats(items []TurnItem) (kinds map[string]int, hasAnswer bool, 
 }
 
 // DiagHydrateFields builds the structured diagnostic record logged after thread hydration.
-func DiagHydrateFields(sess Session, res HydrateResult, historyMode string, ephemeral bool, rolloutPath string, elapsedMs int64) map[string]any {
+func DiagHydrateFields(sess agentproto.Session, res agentproto.HydrateResult, historyMode string, ephemeral bool, rolloutPath string, elapsedMs int64) map[string]any {
 	kinds := make(map[string]int)
 	items := 0
 	for i := range res.Turns {

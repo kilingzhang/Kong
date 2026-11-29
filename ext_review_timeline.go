@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/locales"
 )
@@ -39,11 +39,11 @@ func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
 			}
 			id := "art-artideck-" + kind + "-" + slug
 			links.cards = append(links.cards, &agentRenderItem{
-				ID: "artitem-" + id, Kind: agentsvc.TurnItemKindExtensionArtifact,
+				ID: "artitem-" + id, Kind: agentproto.TurnItemKindExtensionArtifact,
 				TurnID: item.TurnID, Completed: true, Status: "completed",
 				CompletedAtMs: item.CompletedAtMs,
-				ArtifactCard: &agentsvc.ArtifactCardMeta{
-					ID: id, PluginID: agentsvc.ArtideckPluginID, Kind: kind, Slug: slug, Title: kind + " / " + slug, Status: "ready",
+				ArtifactCard: &agentproto.ArtifactCardMeta{
+					ID: id, PluginID: agentproto.ArtideckPluginID, Kind: kind, Slug: slug, Title: kind + " / " + slug, Status: "ready",
 				},
 			})
 		}
@@ -55,7 +55,7 @@ func (sv *agentSessionView) artideckReviewItem(kind, slug string) *agentRenderIt
 	return sv.artideckReviewItems[kind+"/"+slug]
 }
 
-func artideckReviewStatus(card *agentsvc.ArtifactCardMeta, tx locales.Messages) string {
+func artideckReviewStatus(card *agentproto.ArtifactCardMeta, tx locales.Messages) string {
 	if card == nil || card.Status != "submitted" {
 		return ""
 	}
@@ -67,7 +67,7 @@ func artideckReviewStatus(card *agentsvc.ArtifactCardMeta, tx locales.Messages) 
 
 // Merge a verified submission or its matching withdrawal into the displayed
 // card. Other events keep their own chronological entry.
-func mergeArtideckReviewEvent(slot *agentRenderItem, ev *agentsvc.ExtensionEventMeta) bool {
+func mergeArtideckReviewEvent(slot *agentRenderItem, ev *agentproto.ExtensionEventMeta) bool {
 	card := ev.Artifact
 	if ev.Withdrawal != nil {
 		if !slot.ArtifactCard.Feedback.MatchesWithdrawal(ev.Withdrawal) {
@@ -126,14 +126,14 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 	lastUserRow := -1
 	var lastUserAtMs int64
 	var aliases map[string]string
-	find := func(card *agentsvc.ArtifactCardMeta) *agentRenderItem {
+	find := func(card *agentproto.ArtifactCardMeta) *agentRenderItem {
 		path := card.Kind + "/" + card.Slug
 		if canonical := aliases[path]; canonical != "" {
 			path = canonical
 		}
 		return sv.artideckReviewItems[path]
 	}
-	index := func(slot *agentRenderItem, card *agentsvc.ArtifactCardMeta) {
+	index := func(slot *agentRenderItem, card *agentproto.ArtifactCardMeta) {
 		path := card.Kind + "/" + card.Slug
 		sv.artideckReviewItems[path] = slot
 		if canonical := aliases[path]; canonical != "" {
@@ -169,9 +169,9 @@ func (sv *agentSessionView) projectArtideckReviews() []*agentRenderItem {
 			lastUserRow, lastUserAtMs = i, max(it.SentAtMs, it.StartedAtMs)
 		}
 		legacy := it.legacyReviewCards()
-		structured := it.Kind == agentsvc.TurnItemKindExtensionArtifact && isInlineArtideckArtifact(it.ArtifactCard)
+		structured := it.Kind == agentproto.TurnItemKindExtensionArtifact && isInlineArtideckArtifact(it.ArtifactCard)
 		suppressedComment := it.ExtensionEvent != nil &&
-			(agentsvc.IsArtideckPluginID(it.ExtensionEvent.PluginID) || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
+			(agentproto.IsArtideckPluginID(it.ExtensionEvent.PluginID) || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
 			it.ExtensionEvent.EventType == "ryugi-comments"
 		if out == nil {
 			if !structured && len(legacy) == 0 && !suppressedComment {
@@ -450,7 +450,7 @@ func sanitizeExtensionEventBody(evType, body string) string {
 
 func formatExtensionFeedbackBubble(fb parsedExtensionFeedback, tx locales.Messages) (badge, heading, body string) {
 	badge = "Artideck"
-	if p := strings.TrimSpace(fb.Plugin); p != "" && !agentsvc.IsArtideckPluginID(p) {
+	if p := strings.TrimSpace(fb.Plugin); p != "" && !agentproto.IsArtideckPluginID(p) {
 		badge = p
 	}
 	switch {

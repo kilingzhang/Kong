@@ -1,14 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func setupWorkspaceSplitChats(t *testing.T, env *sidebarTestEnv) (*WorkspaceWindow, *UIBlock, *UIBlock) {
@@ -26,9 +25,9 @@ func setupWorkspaceSplitChats(t *testing.T, env *sidebarTestEnv) (*WorkspaceWind
 	return win, left, right
 }
 
-func openWorkspaceTestSideChat(t *testing.T, env *sidebarTestEnv, main *UIBlock) (agentsvc.Session, string) {
+func openWorkspaceTestSideChat(t *testing.T, env *sidebarTestEnv, main *UIBlock) (agentproto.Session, string) {
 	t.Helper()
-	side, snap, err := env.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+	side, snap, err := env.svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: main.SessionID,
 		Title:           "Workspace side chat",
 	})

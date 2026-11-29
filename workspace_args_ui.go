@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 )
 
@@ -74,8 +74,8 @@ type orchestratorTopStripArgs struct {
 	tx    locales.Messages
 	blk   *UIBlock
 	sv    *agentSessionView
-	sess  agentsvc.Session
-	orc   *agentsvc.OrchestratorState
+	sess  agentproto.Session
+	orc   *agentproto.OrchestratorState
 }
 
 type phoneRootNavArgs struct {
@@ -142,7 +142,7 @@ type profileModelEffortPopoverArgs struct {
 	tones agentTones
 	tx    locales.Messages
 	keyID string
-	prof  agentsvc.ExecutionProfile
+	prof  agentproto.ExecutionProfile
 }
 
 type workspaceHeaderActionsArgs struct {

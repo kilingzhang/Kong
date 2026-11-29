@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -25,7 +26,7 @@ type inFlightPromptSample struct {
 }
 
 func (s *Service) initExperimentalConfig() {
-	var cfg ExperimentalConfig
+	var cfg agentproto.ExperimentalConfig
 	if !s.readConfigJSON(agentExperimentalConfigKey, &cfg) {
 		return
 	}
@@ -34,24 +35,24 @@ func (s *Service) initExperimentalConfig() {
 	s.turnRT.runtimeMu.Unlock()
 }
 
-func (s *Service) persistExperimentalConfig(cfg ExperimentalConfig) {
+func (s *Service) persistExperimentalConfig(cfg agentproto.ExperimentalConfig) {
 	_ = s.writeConfigJSON(agentExperimentalConfigKey, cfg)
 }
 
 // ExperimentalStatus reports the active experimental switches and negotiated protocol support.
-func (s *Service) ExperimentalStatus() ExperimentalState {
+func (s *Service) ExperimentalStatus() agentproto.ExperimentalState {
 	prof := s.ProtocolProfile()
 	s.turnRT.runtimeMu.Lock()
 	cfg := s.turnRT.experimentalCfg
 	s.turnRT.runtimeMu.Unlock()
-	return ExperimentalState{
+	return agentproto.ExperimentalState{
 		Config:                   cfg,
 		SupportsPromptSuggestion: prof.SupportsPromptSuggestion,
 	}
 }
 
 // ConfigureExperimental persists and applies experimental runtime settings.
-func (s *Service) ConfigureExperimental(cfg ExperimentalConfig) ExperimentalState {
+func (s *Service) ConfigureExperimental(cfg agentproto.ExperimentalConfig) agentproto.ExperimentalState {
 	var cancels []cancelPromptSampleJob
 	s.turnRT.runtimeMu.Lock()
 	s.turnRT.experimentalCfg = cfg
@@ -88,10 +89,10 @@ func (s *Service) isFakeEngineSession(sessionID string) bool {
 		return false
 	}
 	sess, _, ok := s.store.FindSession(sessionID)
-	return ok && sess.EffectiveEngine() == EngineFake
+	return ok && sess.EffectiveEngine() == agentproto.EngineFake
 }
 
-func (s *Service) promptSuggestionForSession(sessionID string) *PromptSuggestion {
+func (s *Service) promptSuggestionForSession(sessionID string) *agentproto.PromptSuggestion {
 	if sessionID == "" {
 		return nil
 	}
@@ -111,7 +112,7 @@ func (s *Service) promptSuggestionForSession(sessionID string) *PromptSuggestion
 
 // PromptSuggestionForHydrate returns the active prompt suggestion for res when the session
 // is idle with no queued turns or active work and the suggestion matches the newest turn.
-func (s *Service) PromptSuggestionForHydrate(sessionID string, res HydrateResult) *PromptSuggestion {
+func (s *Service) PromptSuggestionForHydrate(sessionID string, res agentproto.HydrateResult) *agentproto.PromptSuggestion {
 	if s == nil || sessionID == "" || res.ActiveTurnID != "" || res.Session.Status != "idle" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || res.Session.IsCreation() || s.hasHeldTurnCompletion(sessionID) {
 		return nil
 	}
@@ -127,7 +128,7 @@ func (s *Service) PromptSuggestionForHydrate(sessionID string, res HydrateResult
 
 // PromptSuggestionForAttach returns the active prompt suggestion for an idle session when
 // handling lightweight attach/replay without full turn hydration.
-func (s *Service) PromptSuggestionForAttach(sessionID string) *PromptSuggestion {
+func (s *Service) PromptSuggestionForAttach(sessionID string) *agentproto.PromptSuggestion {
 	if s == nil || sessionID == "" {
 		return nil
 	}
@@ -151,7 +152,7 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 	if !ok || sess.IsCreation() || sess.ArchivedAt != nil || sess.IsSubagent() {
 		return false
 	}
-	isFake := sess.EffectiveEngine() == EngineFake
+	isFake := sess.EffectiveEngine() == agentproto.EngineFake
 	activeOrHeld := s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) || sess.Status != "idle"
 
 	s.turnRT.runtimeMu.Lock()
@@ -159,9 +160,9 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
-	ps := PromptSuggestion{TurnID: tid, Text: clean}
+	ps := agentproto.PromptSuggestion{TurnID: tid, Text: clean}
 	if s.turnRT.promptSuggestions == nil {
-		s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
+		s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
 	}
 	s.turnRT.promptSuggestions[sessionID] = ps
 	emitNow := !activeOrHeld && s.turnRT.activeTurnBySession[sessionID] == "" && s.turnRT.startingTurnBySession[sessionID] == nil
@@ -169,7 +170,7 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 		delete(s.turnRT.pendingDriverSugg, sessionID)
 	} else {
 		if s.turnRT.pendingDriverSugg == nil {
-			s.turnRT.pendingDriverSugg = make(map[string]PromptSuggestion)
+			s.turnRT.pendingDriverSugg = make(map[string]agentproto.PromptSuggestion)
 		}
 		s.turnRT.pendingDriverSugg[sessionID] = ps
 	}
@@ -205,7 +206,7 @@ func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID 
 			threadID = sess.ActiveNativeThreadID()
 		}
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sessionID,
 		ThreadID:  threadID,
@@ -257,7 +258,7 @@ func (s *Service) codexSamplingDriver() (SamplingDriver, bool) {
 	if s == nil {
 		return nil, false
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return nil, false
 	}
@@ -312,8 +313,8 @@ func (s *Service) cancelAllPromptSuggestions() {
 	s.finishCancelPromptSamples(jobs)
 }
 
-func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID string) {
-	if sess.ID == "" || threadID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil || sess.EffectiveEngine() != EngineCodex {
+func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string) {
+	if sess.ID == "" || threadID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil || sess.EffectiveEngine() != agentproto.EngineCodex {
 		return
 	}
 	if s.hasHeldTurnCompletion(sess.ID) || s.hasQueuedTurns(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
@@ -379,9 +380,9 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 				s.turnRT.activeTurnBySession[sess.ID] == "" &&
 				s.turnRT.startingTurnBySession[sess.ID] == nil {
 				if s.turnRT.promptSuggestions == nil {
-					s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
+					s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
 				}
-				s.turnRT.promptSuggestions[sess.ID] = PromptSuggestion{
+				s.turnRT.promptSuggestions[sess.ID] = agentproto.PromptSuggestion{
 					TurnID: turnID,
 					Text:   clean,
 				}
@@ -398,7 +399,7 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 			s.invalidatePromptSuggestion(sess.ID)
 			return
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "prompt_suggestion",
 			SessionID: sess.ID,
 			ThreadID:  threadID,
@@ -429,9 +430,9 @@ func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText stri
 		s.turnRT.startingTurnBySession[sess.ID] == nil {
 		prevJob = s.invalidatePromptSuggestionLocked(sess.ID, false)
 		if s.turnRT.promptSuggestions == nil {
-			s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
+			s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
 		}
-		s.turnRT.promptSuggestions[sess.ID] = PromptSuggestion{
+		s.turnRT.promptSuggestions[sess.ID] = agentproto.PromptSuggestion{
 			TurnID: sourceTurnID,
 			Text:   clean,
 		}
@@ -443,7 +444,7 @@ func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText stri
 	if !stored {
 		return
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sess.ID,
 		ThreadID:  threadID,

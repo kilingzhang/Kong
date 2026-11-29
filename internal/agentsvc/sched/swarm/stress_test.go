@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"runtime"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ func TestSleepRaceMentionStress(t *testing.T) {
 		RateLimitWindow: time.Minute,
 	})
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Sleep-race stress test"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestSleepRaceMentionStress(t *testing.T) {
 	siblingID := resSibling.Added[0].SessionID
 
 	// Keep busy-sibling running throughout to ensure sleep-boundary recovery does not wait on siblings.
-	_, _ = host.UpdateSession(siblingID, func(s *agentsvc.Session) { s.Status = "running" })
+	_, _ = host.UpdateSession(siblingID, func(s *agentproto.Session) { s.Status = "running" })
 
 	// Target reads initial brief.
 	tSess, _, _ := host.FindSession(targetID)
@@ -61,7 +62,7 @@ func TestSleepRaceMentionStress(t *testing.T) {
 	const iterations = 150
 	for iter := 0; iter < iterations; iter++ {
 		// Begin running turn on target.
-		_, _ = host.UpdateSession(targetID, func(s *agentsvc.Session) { s.Status = "running" })
+		_, _ = host.UpdateSession(targetID, func(s *agentproto.Session) { s.Status = "running" })
 		tSess, _, _ = host.FindSession(targetID)
 		_ = mod.BeforeTurnStart(ctx, &tSess, &agentsvc.TurnPlan{})
 
@@ -114,7 +115,7 @@ func TestSleepRaceMentionStress(t *testing.T) {
 			if i%5 == 0 {
 				runtime.Gosched()
 			}
-			_, _ = host.UpdateSession(targetID, func(s *agentsvc.Session) { s.Status = "idle" })
+			_, _ = host.UpdateSession(targetID, func(s *agentproto.Session) { s.Status = "idle" })
 			liveIdle, _, _ := host.FindSession(targetID)
 			if err := mod.OnSessionIdle(ctx, &liveIdle, agentsvc.TurnOutcome{Status: "completed"}); err != nil {
 				t.Errorf("iter %d OnSessionIdle: %v", i, err)
@@ -140,7 +141,7 @@ func TestConcurrentModuleBoardDeltaAndRateLimitStress(t *testing.T) {
 		RateLimitWindow: time.Minute,
 	})
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	swarmID, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Concurrent delta stress"})
 	if err != nil {
 		t.Fatalf("StartCollaboration: %v", err)

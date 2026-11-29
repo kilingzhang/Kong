@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"os/exec"
@@ -107,7 +108,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 
 	var (
 		evMu          sync.Mutex
-		setupEvents   []agentsvc.WorktreeSetupSnapshot
+		setupEvents   []agentproto.WorktreeSetupSnapshot
 		settingsCount int
 	)
 	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
@@ -119,8 +120,8 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 			switch ev.Type {
 			case "worktree_setup_changed":
 				var payload struct {
-					SessionID string                          `json:"session_id"`
-					Snapshot  *agentsvc.WorktreeSetupSnapshot `json:"snapshot"`
+					SessionID string                            `json:"session_id"`
+					Snapshot  *agentproto.WorktreeSetupSnapshot `json:"snapshot"`
 				}
 				if json.Unmarshal(ev.Data, &payload) == nil && payload.Snapshot != nil {
 					setupEvents = append(setupEvents, *payload.Snapshot)
@@ -136,24 +137,24 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	defer client.Close(ctx)
 
 	// 1. worktree.settings.get returns defaults.
-	var gotSettings agentsvc.WorktreeSettings
+	var gotSettings agentproto.WorktreeSettings
 	if _, err := client.Call(ctx, "worktree.settings.get", nil, &gotSettings); err != nil {
 		t.Fatalf("worktree.settings.get: %v", err)
 	}
-	if gotSettings.BranchNamingMode != agentsvc.BranchNamingSemantic {
+	if gotSettings.BranchNamingMode != agentproto.BranchNamingSemantic {
 		t.Fatalf("default BranchNamingMode=%q, want semantic", gotSettings.BranchNamingMode)
 	}
 
 	// 2. worktree.settings.update persists, returns updated settings, and broadcasts.
-	gotSettings.BranchNamingMode = agentsvc.BranchNamingStatic
+	gotSettings.BranchNamingMode = agentproto.BranchNamingStatic
 	gotSettings.BranchNamePrefix = "dev/"
-	var updated agentsvc.WorktreeSettings
+	var updated agentproto.WorktreeSettings
 	if _, err := client.Call(ctx, "worktree.settings.update", map[string]any{
 		"settings": gotSettings,
 	}, &updated); err != nil {
 		t.Fatalf("worktree.settings.update: %v", err)
 	}
-	if updated.BranchNamingMode != agentsvc.BranchNamingStatic || updated.BranchNamePrefix != "dev/" {
+	if updated.BranchNamingMode != agentproto.BranchNamingStatic || updated.BranchNamePrefix != "dev/" {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 	waitCond(t, 3*time.Second, "worktree_settings_changed broadcast", func() bool {
@@ -165,7 +166,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	// 3. agent.session.create with workspace_strategy=worktree creates session immediately and streams setup events.
 	repoDir := initTestGitRepo(t)
 	var addProjResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := client.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "wt-demo",
@@ -174,15 +175,15 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createResp struct {
-		Session       agentsvc.Session                `json:"session"`
-		SetupSnapshot *agentsvc.WorktreeSetupSnapshot `json:"setup_snapshot"`
+		Session       agentproto.Session                `json:"session"`
+		SetupSnapshot *agentproto.WorktreeSetupSnapshot `json:"setup_snapshot"`
 	}
 	if _, err := client.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": addProjResp.Project.ID,
 		"title":      "WT RPC Test",
 		"attach":     true,
-		"workspace_strategy": agentsvc.WorkspaceStrategy{
-			Type:    agentsvc.WorkspaceStrategyWorktree,
+		"workspace_strategy": agentproto.WorkspaceStrategy{
+			Type:    agentproto.WorkspaceStrategyWorktree,
 			BaseRef: "main",
 			Branch:  "feat/rpc-test",
 		},
@@ -199,7 +200,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		evMu.Lock()
 		defer evMu.Unlock()
 		for _, snap := range setupEvents {
-			if snap.SessionID == createResp.Session.ID && snap.Phase == agentsvc.WorktreeSetupPhaseDone {
+			if snap.SessionID == createResp.Session.ID && snap.Phase == agentproto.WorktreeSetupPhaseDone {
 				doneWTPath = snap.WorktreePath
 				return true
 			}
@@ -212,7 +213,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		t.Fatal("expected non-empty worktree path from setup event")
 	}
 
-	var cleanReport agentsvc.WorktreeCleanupReport
+	var cleanReport agentproto.WorktreeCleanupReport
 	if _, err := client.Call(ctx, "worktree.cleanup.run", map[string]any{
 		"dry_run": true,
 	}, &cleanReport); err != nil {
@@ -234,7 +235,7 @@ func TestSchedulingRuntimeReclaimSkipsSessionWorktrees(t *testing.T) {
 		ProjectID:         proj.ID,
 		ProjectRoot:       repo,
 		SessionID:         "sess-archived-1",
-		Origin:            agentsvc.WorktreeOriginSession,
+		Origin:            agentproto.WorktreeOriginSession,
 		Branch:            "feat/keep-me",
 		BaseRef:           "main",
 		UseBranchHashPath: true,

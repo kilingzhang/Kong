@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"net"
 	"strings"
 	"sync"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/irohp2p"
 
 	"github.com/egoist/mygo/native"
@@ -470,7 +470,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	// 3. Verify bidirectional RPCs work over the single shared QUIC connection.
 	var outB DraftPutOutput
 	if _, err := cliA.CallNode(ctx, "host:node-b", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:ab", SessionID: "ab", Draft: "A to B over merged P2P"},
+		Draft: agentproto.ComposerDraft{Key: "sess:ab", SessionID: "ab", Draft: "A to B over merged P2P"},
 	}, &outB); err != nil {
 		t.Fatalf("A -> B draft.put: %v", err)
 	}
@@ -480,7 +480,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 
 	var outA DraftPutOutput
 	if _, err := cliB.CallNode(ctx, "host:node-a", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:ba", SessionID: "ba", Draft: "B to A over merged P2P"},
+		Draft: agentproto.ComposerDraft{Key: "sess:ba", SessionID: "ba", Draft: "B to A over merged P2P"},
 	}, &outA); err != nil {
 		t.Fatalf("B -> A draft.put: %v", err)
 	}
@@ -524,7 +524,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 
 	// Mesh RPCs in BOTH directions must still succeed while the same-key app client is connected.
 	if _, err := cliB.CallNode(ctx, "host:node-a", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:ba2", SessionID: "ba2", Draft: "still alive with app conn"},
+		Draft: agentproto.ComposerDraft{Key: "sess:ba2", SessionID: "ba2", Draft: "still alive with app conn"},
 	}, &outA); err != nil {
 		t.Fatalf("B -> A draft.put failed after same-key app connect: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	if _, err := cliB.CallNode(ctx, "host:node-a", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:ba3", SessionID: "ba3", Draft: "B to A survives A outbound close"},
+		Draft: agentproto.ComposerDraft{Key: "sess:ba3", SessionID: "ba3", Draft: "B to A survives A outbound close"},
 	}, &outA); err != nil {
 		t.Fatalf("B -> A draft.put failed after A closed its outbound client: %v", err)
 	}
@@ -662,12 +662,12 @@ func TestIrohP2PSimultaneousMutualGlareConvergesToSingleConnection(t *testing.T)
 	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
 	waitForMeshNodeOnline(t, ctx, cliB, "host:node-a")
 	if _, err := cliA.CallNode(ctx, "host:node-b", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:glare-ab", SessionID: "glare-ab", Draft: "ok-ab"},
+		Draft: agentproto.ComposerDraft{Key: "sess:glare-ab", SessionID: "glare-ab", Draft: "ok-ab"},
 	}, nil); err != nil {
 		t.Fatalf("A -> B RPC after glare: %v", err)
 	}
 	if _, err := cliB.CallNode(ctx, "host:node-a", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:glare-ba", SessionID: "glare-ba", Draft: "ok-ba"},
+		Draft: agentproto.ComposerDraft{Key: "sess:glare-ba", SessionID: "glare-ba", Draft: "ok-ba"},
 	}, nil); err != nil {
 		t.Fatalf("B -> A RPC after glare: %v", err)
 	}

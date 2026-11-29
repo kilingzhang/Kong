@@ -3,12 +3,11 @@ package main
 import (
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 func TestRenderAntigravityAskCard(t *testing.T) {
@@ -40,18 +39,18 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy target."},
 	}
-	sv.pendingRequests = []agentsvc.PendingRequest{{
+	sv.pendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-ask-preview",
 		SessionID: sess.ID,
 		TurnID:    "t1",
-		Kind:      agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{
 			{
 				ID:       "q1",
 				Header:   "Deploy target",
 				Question: "Select environment",
 				IsOther:  true,
-				Options: []agentsvc.PendingQuestionOption{
+				Options: []agentproto.PendingQuestionOption{
 					{Label: "Staging", Description: "Safe pre-prod"},
 					{Label: "Prod", Description: "Live traffic"},
 				},
@@ -81,7 +80,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 
 	sv.pendingRequests = nil
 	sv.disclosures.answeredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
-		Questions: []agentsvc.PendingQuestion{
+		Questions: []agentproto.PendingQuestion{
 			{ID: "q1", Question: "Select environment"},
 			{ID: "q2", Question: "Provide signing secret", IsSecret: true},
 		},
@@ -116,18 +115,18 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 
 	sv.items = sv.items[:1]
 	sv.disclosures.answeredUserInputs = nil
-	sv.pendingRequests = []agentsvc.PendingRequest{{
+	sv.pendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-ask-multi",
 		SessionID: sess.ID,
 		TurnID:    "t1",
-		Kind:      agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{{
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{
 			ID:            "q1",
 			Header:        "Targets",
 			Question:      "Which environments should deploy?",
 			IsOther:       true,
 			IsMultiSelect: true,
-			Options: []agentsvc.PendingQuestionOption{
+			Options: []agentproto.PendingQuestionOption{
 				{Label: "Staging", Description: "Safe pre-prod"},
 				{Label: "Prod", Description: "Live traffic"},
 				{Label: "Canary", Description: "1% of traffic"},

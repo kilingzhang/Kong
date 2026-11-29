@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,8 +79,8 @@ func (m *testMockTransport) emitNotify(ctx context.Context, method string, param
 type agentTestHarness struct {
 	svc     *agentsvc.Service
 	tr      *testMockTransport
-	idxCh   chan agentsvc.IndexSnapshot
-	evtCh   chan agentsvc.SessionEvent
+	idxCh   chan agentproto.IndexSnapshot
+	evtCh   chan agentproto.SessionEvent
 	repoDir string
 }
 
@@ -130,17 +131,17 @@ func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req ag
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	}
 
-	idxCh := make(chan agentsvc.IndexSnapshot, 32)
-	evtCh := make(chan agentsvc.SessionEvent, 128)
+	idxCh := make(chan agentproto.IndexSnapshot, 32)
+	evtCh := make(chan agentproto.SessionEvent, 128)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/usr/local/bin/codex", nil
 		},
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			idxCh <- snap
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evtCh <- ev
 		},
 	})
@@ -162,8 +163,8 @@ func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req ag
 	}
 }
 
-func (h *agentTestHarness) pump(a *app, tt *testpreview.Tester) []agentsvc.SessionEvent {
-	var seen []agentsvc.SessionEvent
+func (h *agentTestHarness) pump(a *app, tt *testpreview.Tester) []agentproto.SessionEvent {
+	var seen []agentproto.SessionEvent
 	for {
 		select {
 		case snap := <-h.idxCh:
@@ -478,7 +479,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected New Session hero to transition to timeline after sending")
 	}
 	sessions := harness.svc.Index().Sessions
-	if len(sessions) != 1 || sessions[0].ProjectID != projGit.ID || sessions[0].RuntimeMode != agentsvc.RuntimeModeFullAccess {
+	if len(sessions) != 1 || sessions[0].ProjectID != projGit.ID || sessions[0].RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("unexpected auto-created session: %+v", sessions)
 	}
 	mu.Lock()
@@ -647,10 +648,10 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gpt-6.2-sol",
 				Model:                  "gpt-6.2-sol",

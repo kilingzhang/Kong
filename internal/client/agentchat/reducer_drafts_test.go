@@ -1,15 +1,14 @@
 package agentchat
 
 import (
+	"kong/internal/agentproto"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 func TestReducerHelpers(t *testing.T) {
-	reqs := []agentsvc.PendingRequest{
+	reqs := []agentproto.PendingRequest{
 		{ID: "r2", Kind: "command", CreatedAt: 20},
-		{ID: "r1", Kind: agentsvc.PendingRequestUserInput, CreatedAt: 10},
+		{ID: "r1", Kind: agentproto.PendingRequestUserInput, CreatedAt: 10},
 		{ID: "r0", Kind: "file_change", CreatedAt: 20},
 	}
 	if got := CountPendingApprovals(reqs); got != 2 {
@@ -25,7 +24,7 @@ func TestReducerHelpers(t *testing.T) {
 		t.Fatalf("NormalizeGoalUserPromptDisplay = %q", got)
 	}
 
-	pruned := PruneMentions("check @main.go please", []agentsvc.MentionInput{
+	pruned := PruneMentions("check @main.go please", []agentproto.MentionInput{
 		{Name: "main.go", Path: "/repo/main.go"},
 		{Name: "unused.go", Path: "/repo/unused.go"},
 		{Name: "main.go", Path: "/repo/main.go"},
@@ -34,7 +33,7 @@ func TestReducerHelpers(t *testing.T) {
 		t.Fatalf("unexpected PruneMentions: %+v", pruned)
 	}
 
-	cleaned := CleanSkills([]agentsvc.SkillInput{
+	cleaned := CleanSkills([]agentproto.SkillInput{
 		{Name: " foo ", Path: "/a"},
 		{Name: "foo", Path: "/a"},
 		{Name: " ", Path: " "},

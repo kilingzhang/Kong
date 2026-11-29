@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,7 +18,7 @@ type fakeClaudeStopDriver struct {
 	onTurnDone   chan struct{}
 }
 
-func (d *fakeClaudeStopDriver) Name() string { return DriverClaude }
+func (d *fakeClaudeStopDriver) Name() string { return agentproto.DriverClaude }
 
 func (d *fakeClaudeStopDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
 	return &fakeClaudeStopSession{
@@ -28,11 +29,11 @@ func (d *fakeClaudeStopDriver) OpenSession(_ context.Context, cfg ProviderSessio
 	}, nil
 }
 
-func (d *fakeClaudeStopDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+func (d *fakeClaudeStopDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, ErrUnsupportedCapability
 }
 
-func (d *fakeClaudeStopDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+func (d *fakeClaudeStopDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, ErrUnsupportedCapability
 }
 
@@ -42,10 +43,10 @@ type fakeClaudeStopSession struct {
 	driver  *fakeClaudeStopDriver
 	cfg     ProviderSessionConfig
 	thread  string
-	onEvent func(SessionEvent)
+	onEvent func(agentproto.SessionEvent)
 }
 
-func (s *fakeClaudeStopSession) Driver() string             { return DriverClaude }
+func (s *fakeClaudeStopSession) Driver() string             { return agentproto.DriverClaude }
 func (s *fakeClaudeStopSession) ProviderInstanceID() string { return "claude:default" }
 func (s *fakeClaudeStopSession) ServerID() string           { return s.cfg.ServerID }
 func (s *fakeClaudeStopSession) NativeThreadID() string     { return s.thread }
@@ -77,7 +78,7 @@ func (s *fakeClaudeStopSession) StopTask(_ context.Context, taskID string) error
 func (s *fakeClaudeStopSession) StartTurn(_ context.Context, _ ProviderTurnRequest) (string, error) {
 	turnID := "claude-wf-turn-1"
 	if s.onEvent != nil {
-		s.onEvent(SessionEvent{
+		s.onEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.thread,
@@ -92,15 +93,15 @@ func TestSubagentWorkflowMetaProjectAndWireIsolation(t *testing.T) {
 	phaseZero := 0
 	longPrompt := strings.Repeat("p", 500)
 	longResult := strings.Repeat("r", 900)
-	orig := &SubagentWorkflowMeta{
+	orig := &agentproto.SubagentWorkflowMeta{
 		Name: "Release Audit",
-		RunHandles: &SubagentWorkflowRunHandles{
+		RunHandles: &agentproto.SubagentWorkflowRunHandles{
 			RunID:         "run-99",
 			TranscriptDir: "/secret/cfg/projects/demo/subagents",
 			ScriptPath:    "/secret/cfg/projects/demo/script.js",
 		},
-		Phases: []SubagentWorkflowPhase{{Index: 0, Title: "Gather"}},
-		Agents: []SubagentWorkflowAgent{{
+		Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Gather"}},
+		Agents: []agentproto.SubagentWorkflowAgent{{
 			Index:          0,
 			Label:          "DiffReader",
 			State:          "running",
@@ -149,12 +150,12 @@ func TestSubagentWorkflowMetaProjectAndWireIsolation(t *testing.T) {
 		t.Fatalf("settled wire projection should bound long result, got len=%d", len(wireSettled.Agents[0].Result))
 	}
 
-	sessWire := ProjectSessionForWire(Session{
+	sessWire := agentproto.ProjectSessionForWire(agentproto.Session{
 		ID:     "ses-coord",
 		Status: "idle",
-		ProviderSubagent: &ProviderSubagentMeta{
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{
 			TaskType: "local_workflow",
-			Status:   SubagentStatusCompleted,
+			Status:   agentproto.SubagentStatusCompleted,
 			Workflow: orig,
 		},
 	})
@@ -170,24 +171,24 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	drv := &fakeUnifiedDriver{driverName: DriverClaude}
+	drv := &fakeUnifiedDriver{driverName: agentproto.DriverClaude}
 	svc.RegisterDriver(drv)
 
 	proj, _, err := svc.AddProject("PersistDemo", tmp)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	root, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Root",
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-sonnet-4-6",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, turnID, err := svc.StartTurnWithOptions(context.Background(), root.ID, "Launch background workflow", TurnOptions{
-		Engine: EngineClaude,
+	_, turnID, err := svc.StartTurnWithOptions(context.Background(), root.ID, "Launch background workflow", agentproto.TurnOptions{
+		Engine: agentproto.EngineClaude,
 		Model:  "claude-sonnet-4-6",
 	})
 	if err != nil {
@@ -197,24 +198,24 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 
 	// Emit initial subagent item on turnID via runtime tracker, then post-turn update after turn completed.
 	phaseZero := 0
-	runningWF := &SubagentWorkflowMeta{
+	runningWF := &agentproto.SubagentWorkflowMeta{
 		Name:   "Nightly Audit",
-		Phases: []SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
-		Agents: []SubagentWorkflowAgent{{Index: 0, Label: "Auditor", State: "running", PhaseIndex: &phaseZero}},
+		Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
+		Agents: []agentproto.SubagentWorkflowAgent{{Index: 0, Label: "Auditor", State: "running", PhaseIndex: &phaseZero}},
 	}
-	initialItem := &TurnItem{
+	initialItem := &agentproto.TurnItem{
 		ID:     "subagent:wf-post-1",
 		Kind:   "subagent",
-		Status: SubagentStatusRunning,
-		Subagents: []SubagentStateMeta{{
+		Status: agentproto.SubagentStatusRunning,
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "claude:wf-post-1",
 			TaskType:   "local_workflow",
 			Title:      "Workflow · Nightly Audit",
-			Status:     SubagentStatusRunning,
+			Status:     agentproto.SubagentStatusRunning,
 			Workflow:   runningWF,
 		}},
 	}
-	svc.handleDriverSessionEvent(root.ID, SessionEvent{
+	svc.handleDriverSessionEvent(root.ID, agentproto.SessionEvent{
 		Type:      "subagent_updated",
 		SessionID: root.ID,
 		TurnID:    turnID,
@@ -223,27 +224,27 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 		Item:      initialItem,
 	})
 
-	settledWF := &SubagentWorkflowMeta{
+	settledWF := &agentproto.SubagentWorkflowMeta{
 		Name:   "Nightly Audit",
-		Phases: []SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
-		Agents: []SubagentWorkflowAgent{{Index: 0, Label: "Auditor", State: "completed", ChildSessionID: "ses-child-auditor", PhaseIndex: &phaseZero}},
+		Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
+		Agents: []agentproto.SubagentWorkflowAgent{{Index: 0, Label: "Auditor", State: "completed", ChildSessionID: "ses-child-auditor", PhaseIndex: &phaseZero}},
 	}
-	settledItem := &TurnItem{
+	settledItem := &agentproto.TurnItem{
 		ID:            "subagent:wf-post-1",
 		Kind:          "subagent",
-		Status:        SubagentStatusCompleted,
+		Status:        agentproto.SubagentStatusCompleted,
 		CompletedAtMs: time.Now().UnixMilli(),
 		Text:          "Audit finished",
-		Subagents: []SubagentStateMeta{{
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "claude:wf-post-1",
 			TaskType:   "local_workflow",
 			Title:      "Workflow · Nightly Audit",
-			Status:     SubagentStatusCompleted,
+			Status:     agentproto.SubagentStatusCompleted,
 			Result:     "Audit finished",
 			Workflow:   settledWF,
 		}},
 	}
-	svc.handleDriverSessionEvent(root.ID, SessionEvent{
+	svc.handleDriverSessionEvent(root.ID, agentproto.SessionEvent{
 		Type:      "subagent_updated",
 		SessionID: root.ID,
 		TurnID:    turnID,
@@ -264,7 +265,7 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 	}
 	defer svc2.Close()
 	doc := svc2.loadLocalHistory(localHistoryNamespaceClaude, root.ID)
-	var found *TurnItem
+	var found *agentproto.TurnItem
 	for _, turn := range doc.Turns {
 		for i := range turn.Items {
 			if turn.Items[i].ID == "subagent:wf-post-1" {
@@ -272,7 +273,7 @@ func TestSubagentWorkflowPostTurnPersistAndReload(t *testing.T) {
 			}
 		}
 	}
-	if found == nil || found.Status != SubagentStatusCompleted || len(found.Subagents) != 1 || found.Subagents[0].Workflow == nil ||
+	if found == nil || found.Status != agentproto.SubagentStatusCompleted || len(found.Subagents) != 1 || found.Subagents[0].Workflow == nil ||
 		len(found.Subagents[0].Workflow.Agents) != 1 || found.Subagents[0].Workflow.Agents[0].State != "completed" {
 		t.Fatalf("post-turn workflow item not persisted across reload: %+v", found)
 	}
@@ -286,7 +287,7 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 	)
 	svc, err := New(Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.SessionID != "" {
 				mu.Lock()
 				childEvIDs = append(childEvIDs, ev.SessionID+":"+ev.Type)
@@ -305,34 +306,34 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootA, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "Root A", Engine: EngineClaude, Model: "claude-sonnet-4-6"})
+	rootA, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Root A", Engine: agentproto.EngineClaude, Model: "claude-sonnet-4-6"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootB, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "Root B", Engine: EngineClaude, Model: "claude-sonnet-4-6"})
+	rootB, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Root B", Engine: agentproto.EngineClaude, Model: "claude-sonnet-4-6"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	childA, _, _, err := svc.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	childA, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: rootA.ID,
 		SubagentID:      "claude:shared-task-1",
 		TaskType:        "local_workflow",
 		Title:           "Workflow · A",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		StartedAtMs:     1000,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	childB, _, _, err := svc.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	childB, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: rootB.ID,
 		SubagentID:      "claude:shared-task-1",
 		TaskType:        "local_workflow",
 		Title:           "Workflow · B",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		StartedAtMs:     1000,
 	})
 	if err != nil {
@@ -343,33 +344,33 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 	}
 
 	// Settle childA, then verify AllowReopen re-activates it.
-	if _, _, _, err := svc.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	if _, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: rootA.ID,
 		SubagentID:      "claude:shared-task-1",
-		Status:          SubagentStatusCompleted,
+		Status:          agentproto.SubagentStatusCompleted,
 		CompletedAtMs:   2000,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reopened, _, _, err := svc.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	reopened, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: rootA.ID,
 		SubagentID:      "claude:shared-task-1",
-		Status:          SubagentStatusRunning,
+		Status:          agentproto.SubagentStatusRunning,
 		StartedAtMs:     3000,
 		AllowReopen:     true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reopened.ProviderSubagent == nil || reopened.ProviderSubagent.Status != SubagentStatusRunning {
+	if reopened.ProviderSubagent == nil || reopened.ProviderSubagent.Status != agentproto.SubagentStatusRunning {
 		t.Fatalf("expected AllowReopen to flip status back to running, got %+v", reopened.ProviderSubagent)
 	}
 
 	// SyncSubagentChildTranscript writes turns + emits events.
-	turns := []HydrateTurn{{
+	turns := []agentproto.HydrateTurn{{
 		TurnID: "sub-turn-1",
 		Status: "inProgress",
-		Items: []TurnItem{{
+		Items: []agentproto.TurnItem{{
 			ID:     "wf-script-1",
 			Kind:   "user",
 			Source: "workflow_script",
@@ -377,7 +378,7 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 			Status: "completed",
 		}},
 	}}
-	svc.SyncSubagentChildTranscript(childA.ID, turns, []SessionEvent{{Type: "item_completed", TurnID: "sub-turn-1", ItemID: "wf-script-1", Item: &turns[0].Items[0]}})
+	svc.SyncSubagentChildTranscript(childA.ID, turns, []agentproto.SessionEvent{{Type: "item_completed", TurnID: "sub-turn-1", ItemID: "wf-script-1", Item: &turns[0].Items[0]}})
 	doc := svc.loadLocalHistory(localHistoryNamespaceClaude, childA.ID)
 	if len(doc.Turns) != 1 || len(doc.Turns[0].Items) != 1 || doc.Turns[0].Items[0].Source != "workflow_script" {
 		t.Fatalf("expected synced child transcript in local history, got %+v", doc.Turns)
@@ -396,16 +397,16 @@ func TestSubagentWorkflowUpsertCollisionReopenTranscriptSyncAndStopRouting(t *te
 	}
 
 	// Start turn on rootA so activeProviderSession(rootA.ID) exists, then interrupt both coordinator and member.
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), rootA.ID, "Go", TurnOptions{Engine: EngineClaude}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), rootA.ID, "Go", agentproto.TurnOptions{Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatal(err)
 	}
-	member, _, _, err := svc.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	member, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: childA.ID,
 		SubagentID:      "claude-wf-member:" + childA.ID + ":0",
 		TaskType:        "workflow_member",
 		Title:           "Worker 1",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)

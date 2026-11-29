@@ -5,19 +5,18 @@ package codex
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
-	"kong/internal/agentsvc"
 )
 
 func buildTurnInputs(
 	prompt string,
-	media []agentsvc.MediaInput,
-	skills []agentsvc.SkillInput,
-	mentions []agentsvc.MentionInput,
+	media []agentproto.MediaInput,
+	skills []agentproto.SkillInput,
+	mentions []agentproto.MentionInput,
 ) []protocol.UserInput {
 	trimmed := strings.TrimSpace(prompt)
 	var inputs []protocol.UserInput
@@ -27,7 +26,7 @@ func buildTurnInputs(
 	emittedMentionPaths := make(map[string]bool, len(media)+len(mentions))
 	for _, m := range media {
 		inputs = appendProtocolMediaInputs(inputs, m)
-		if strings.EqualFold(strings.TrimSpace(m.Kind), agentsvc.MediaKindFile) {
+		if strings.EqualFold(strings.TrimSpace(m.Kind), agentproto.MediaKindFile) {
 			if clean := strings.TrimSpace(m.Path); clean != "" {
 				emittedMentionPaths[clean] = true
 			}
@@ -62,29 +61,29 @@ func buildTurnInputs(
 	return inputs
 }
 
-func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentsvc.MediaInput) []protocol.UserInput {
+func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentproto.MediaInput) []protocol.UserInput {
 	switch strings.ToLower(strings.TrimSpace(m.Kind)) {
-	case strings.ToLower(agentsvc.MediaKindLocalImage):
+	case strings.ToLower(agentproto.MediaKindLocalImage):
 		if clean := strings.TrimSpace(m.Path); clean != "" {
 			inputs = append(inputs, &protocol.LocalImageUserInput{Path: clean, Detail: imageDetailPtr(m.Detail)})
 		}
-	case strings.ToLower(agentsvc.MediaKindImage):
+	case strings.ToLower(agentproto.MediaKindImage):
 		urlPtr := nonEmptyStringPtr(m.URL)
 		filePtr := nonEmptyStringPtr(m.FileID)
 		if urlPtr != nil || filePtr != nil {
 			inputs = append(inputs, &protocol.ImageUserInput{URL: urlPtr, FileID: filePtr, Detail: imageDetailPtr(m.Detail)})
 		}
-	case strings.ToLower(agentsvc.MediaKindLocalAudio):
+	case strings.ToLower(agentproto.MediaKindLocalAudio):
 		if clean := strings.TrimSpace(m.Path); clean != "" {
 			inputs = append(inputs, &protocol.LocalAudioUserInput{Path: clean})
 		}
-	case strings.ToLower(agentsvc.MediaKindAudio):
+	case strings.ToLower(agentproto.MediaKindAudio):
 		urlPtr := nonEmptyStringPtr(m.URL)
 		filePtr := nonEmptyStringPtr(m.FileID)
 		if urlPtr != nil || filePtr != nil {
 			inputs = append(inputs, &protocol.AudioUserInput{URL: urlPtr, FileID: filePtr})
 		}
-	case strings.ToLower(agentsvc.MediaKindFile):
+	case strings.ToLower(agentproto.MediaKindFile):
 		if clean := strings.TrimSpace(m.Path); clean != "" {
 			name := firstNonEmpty(strings.TrimSpace(m.Name), filepath.Base(clean))
 			if name == "." || name == "/" {
@@ -100,7 +99,7 @@ func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentsvc.MediaInpu
 }
 
 func imageDetailPtr(raw string) *protocol.ImageDetail {
-	if d := agentsvc.NormalizeImageDetail(raw); d != "" {
+	if d := agentproto.NormalizeImageDetail(raw); d != "" {
 		det := protocol.ImageDetail(d)
 		return &det
 	}

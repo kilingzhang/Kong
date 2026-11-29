@@ -5,7 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"strings"
 	"time"
@@ -15,24 +15,24 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 	switch method {
 	case "agent.turn.start":
 		var in struct {
-			SessionID       string                     `json:"session_id"`
-			Prompt          string                     `json:"prompt"`
-			Engine          string                     `json:"engine"`
-			Model           string                     `json:"model"`
-			ReasoningEffort string                     `json:"reasoning_effort"`
-			RuntimeMode     string                     `json:"runtime_mode"`
-			ServiceTier     string                     `json:"service_tier"`
-			ContextWindow   string                     `json:"context_window"`
-			AlwaysThinking  *bool                      `json:"always_thinking"`
-			Ultracode       bool                       `json:"ultracode"`
-			ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override"`
-			Handoff         *agentsvc.HandoffBundle    `json:"handoff"`
-			Attachments     []string                   `json:"attachments"`
-			Media           []agentsvc.MediaInput      `json:"media"`
-			Skills          []agentsvc.SkillInput      `json:"skills"`
-			Mentions        []agentsvc.MentionInput    `json:"mentions"`
-			ExtraContext    string                     `json:"extra_context"`
-			SkipTranslation bool                       `json:"skip_translation,omitempty"`
+			SessionID       string                       `json:"session_id"`
+			Prompt          string                       `json:"prompt"`
+			Engine          string                       `json:"engine"`
+			Model           string                       `json:"model"`
+			ReasoningEffort string                       `json:"reasoning_effort"`
+			RuntimeMode     string                       `json:"runtime_mode"`
+			ServiceTier     string                       `json:"service_tier"`
+			ContextWindow   string                       `json:"context_window"`
+			AlwaysThinking  *bool                        `json:"always_thinking"`
+			Ultracode       bool                         `json:"ultracode"`
+			ProfileOverride *agentproto.ExecutionProfile `json:"profile_override"`
+			Handoff         *agentproto.HandoffBundle    `json:"handoff"`
+			Attachments     []string                     `json:"attachments"`
+			Media           []agentproto.MediaInput      `json:"media"`
+			Skills          []agentproto.SkillInput      `json:"skills"`
+			Mentions        []agentproto.MentionInput    `json:"mentions"`
+			ExtraContext    string                       `json:"extra_context"`
+			SkipTranslation bool                         `json:"skip_translation,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
@@ -40,7 +40,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
-		turnOpts := agentsvc.TurnOptions{
+		turnOpts := agentproto.TurnOptions{
 			Engine:          in.Engine,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
@@ -82,7 +82,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		})
 
 	case "agent.turn.enqueue":
-		var in agentsvc.StartTurnOptions
+		var in agentproto.StartTurnOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
@@ -153,7 +153,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.turn.steer":
-		var in agentsvc.StartTurnOptions
+		var in agentproto.StartTurnOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
@@ -216,15 +216,15 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 
 	case "agent.request.respond":
 		var in struct {
-			SessionID          string                    `json:"session_id"`
-			SessionIDCamel     string                    `json:"sessionId"`
-			RequestID          string                    `json:"request_id"`
-			RequestIDCamel     string                    `json:"requestId"`
-			Decision           *agentsvc.RequestDecision `json:"decision"`
-			Action             string                    `json:"action"`
-			GrantScope         string                    `json:"grantScope"`
-			Answers            map[string][]string       `json:"answers"`
-			HandlerAttribution string                    `json:"handlerAttribution"`
+			SessionID          string                      `json:"session_id"`
+			SessionIDCamel     string                      `json:"sessionId"`
+			RequestID          string                      `json:"request_id"`
+			RequestIDCamel     string                      `json:"requestId"`
+			Decision           *agentproto.RequestDecision `json:"decision"`
+			Action             string                      `json:"action"`
+			GrantScope         string                      `json:"grantScope"`
+			Answers            map[string][]string         `json:"answers"`
+			HandlerAttribution string                      `json:"handlerAttribution"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -240,11 +240,11 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if reqID == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "request_id is required")
 		}
-		var dec agentsvc.RequestDecision
+		var dec agentproto.RequestDecision
 		if in.Decision != nil {
 			dec = *in.Decision
 		} else {
-			dec = agentsvc.RequestDecision{
+			dec = agentproto.RequestDecision{
 				Action:             in.Action,
 				GrantScope:         in.GrantScope,
 				Answers:            in.Answers,
@@ -330,7 +330,7 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		return marshalResp(map[string]any{"ok": true})
 
 	case "agent.session.fork":
-		var in agentsvc.ForkSessionOptions
+		var in agentproto.ForkSessionOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
@@ -350,7 +350,7 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		})
 
 	case "agent.sidechat.create":
-		var in agentsvc.CreateSideChatOptions
+		var in agentproto.CreateSideChatOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ParentSessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "parent_session_id is required")
 		}
@@ -536,7 +536,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
-		sess, snap, err := s.agent.SetSessionSelectionFull(in.SessionID, agentsvc.SessionSelectionUpdate{
+		sess, snap, err := s.agent.SetSessionSelectionFull(in.SessionID, agentproto.SessionSelectionUpdate{
 			Engine:             in.Engine,
 			ProviderInstanceID: in.ProviderInstanceID,
 			Model:              in.Model,
@@ -575,7 +575,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.review.start":
-		var in agentsvc.ReviewStartOptions
+		var in agentproto.ReviewStartOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
@@ -598,9 +598,9 @@ func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method s
 
 	case "agent.profile.upsert":
 		var wrapped struct {
-			Profile *agentsvc.ExecutionProfile `json:"profile"`
+			Profile *agentproto.ExecutionProfile `json:"profile"`
 		}
-		var in agentsvc.ExecutionProfile
+		var in agentproto.ExecutionProfile
 		if err := json.Unmarshal(payload, &wrapped); err == nil && wrapped.Profile != nil {
 			in = *wrapped.Profile
 		} else if err := json.Unmarshal(payload, &in); err != nil {

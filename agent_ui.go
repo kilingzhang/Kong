@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -633,13 +633,13 @@ type sidebarBucketsCacheState struct {
 	valid      bool
 	sig        uint64
 	ageMinute  int64
-	working    []agentsvc.Session
-	pinned     []agentsvc.Session
-	recentsAll []agentsvc.Session
-	recents    []agentsvc.Session
-	scheduled  []agentsvc.Session
-	older      []agentsvc.Session
-	settled    []agentsvc.Session
+	working    []agentproto.Session
+	pinned     []agentproto.Session
+	recentsAll []agentproto.Session
+	recents    []agentproto.Session
+	scheduled  []agentproto.Session
+	older      []agentproto.Session
+	settled    []agentproto.Session
 	anyRunning bool
 }
 
@@ -799,7 +799,7 @@ func (a *app) sidebarBucketsSignature() uint64 {
 	return h
 }
 
-func (a *app) agentSidebarShelfBucketsCached(now time.Time) (working, pinned, recents, scheduled, older, settled []agentsvc.Session, anyRunning bool) {
+func (a *app) agentSidebarShelfBucketsCached(now time.Time) (working, pinned, recents, scheduled, older, settled []agentproto.Session, anyRunning bool) {
 	sig := a.sidebarBucketsSignature()
 	ageMin := now.Unix() / 60
 	cache := &a.agent.sidebarShelves.sidebarBucketsCache

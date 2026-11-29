@@ -6,13 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"slices"
 	"strings"
 	"time"
 )
 
-func (s *Service) settleAntigravitySubagentEntry(sub *SubagentStateMeta, childID, nextStatus string, nowMs int64, overwriteSettled, wasSettled bool) bool {
+func (s *Service) settleAntigravitySubagentEntry(sub *agentproto.SubagentStateMeta, childID, nextStatus string, nowMs int64, overwriteSettled, wasSettled bool) bool {
 	changed := false
 	if overwriteSettled {
 		if sub.Status != nextStatus {
@@ -38,7 +39,7 @@ func (s *Service) settleAntigravitySubagentEntry(sub *SubagentStateMeta, childID
 
 type agyAsyncSubagentFinalizeArgs struct {
 	ts                 *agyActiveTurnState
-	it                 *TurnItem
+	it                 *agentproto.TurnItem
 	subagentBound      bool
 	preserveBackground bool
 	terminalToolStatus string
@@ -47,10 +48,10 @@ type agyAsyncSubagentFinalizeArgs struct {
 	nowMs              int64
 }
 
-func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagentFinalizeArgs) ([]SessionEvent, *agyDetachedToolRef, bool) {
+func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagentFinalizeArgs) ([]agentproto.SessionEvent, *agyDetachedToolRef, bool) {
 	ts, it := args.ts, args.it
 	terminalToolStatus, now, nowMs := args.terminalToolStatus, args.now, args.nowMs
-	var events []SessionEvent
+	var events []agentproto.SessionEvent
 	if args.preserveBackground {
 		isAsyncReceipt := args.subagentBound || len(usagesvc.ParseAntigravitySubagentLaunchOutput(it.Output)) > 0
 		anyChildActive := false
@@ -65,10 +66,10 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 			// Re-verify "completed" against the child DB because agy 1.5+ emits
 			// status="completed" on invoke_subagent immediately after spawning
 			// without rawOutput while the child conversation keeps running asynchronously.
-			if sub.Status == SubagentStatusFailed || sub.Status == SubagentStatusInterrupted || sub.Status == "declined" {
+			if sub.Status == agentproto.SubagentStatusFailed || sub.Status == agentproto.SubagentStatusInterrupted || sub.Status == "declined" {
 				continue
 			}
-			wasSettled := IsSubagentSettledStatus(sub.Status)
+			wasSettled := agentproto.IsSubagentSettledStatus(sub.Status)
 			if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(args.swarmMembers, sub, nowMs); settledSwarm {
 				if s.settleAntigravitySubagentEntry(sub, childID, swarmSt, nowMs, true, wasSettled) {
 					childChanged = true
@@ -78,15 +79,15 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 				st := inspectAntigravityConversationStateFn(childDB, -1)
 				if st.Known && st.Busy {
 					anyChildActive = true
-					if sub.Status != SubagentStatusRunning && sub.Status != SubagentStatusWaiting {
-						sub.Status = SubagentStatusRunning
+					if sub.Status != agentproto.SubagentStatusRunning && sub.Status != agentproto.SubagentStatusWaiting {
+						sub.Status = agentproto.SubagentStatusRunning
 						sub.CompletedAtMs = 0
 						childChanged = true
 					}
 				} else if st.Known && !st.Busy {
-					nextSubStatus := SubagentStatusCompleted
+					nextSubStatus := agentproto.SubagentStatusCompleted
 					if st.Failed {
-						nextSubStatus = SubagentStatusFailed
+						nextSubStatus = agentproto.SubagentStatusFailed
 					}
 					if s.settleAntigravitySubagentEntry(sub, childID, nextSubStatus, nowMs, true, wasSettled) {
 						childChanged = true
@@ -95,8 +96,8 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 					childStart := time.UnixMilli(firstNonZeroInt64(sub.StartedAtMs, it.StartedAtMs, ts.startedAtMs))
 					if agyDetachedSubagentSpawnGrace > 0 && now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
 						anyChildActive = true
-						if sub.Status != SubagentStatusRunning {
-							sub.Status = SubagentStatusRunning
+						if sub.Status != agentproto.SubagentStatusRunning {
+							sub.Status = agentproto.SubagentStatusRunning
 							sub.CompletedAtMs = 0
 							childChanged = true
 						}
@@ -127,7 +128,7 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 			}
 			if childChanged {
 				cp := cloneTurnItem(*it)
-				events = append(events, SessionEvent{
+				events = append(events, agentproto.SessionEvent{
 					Type:       "subagent_updated",
 					SessionID:  ts.sessionID,
 					ThreadID:   ts.threadID,
@@ -168,7 +169,7 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 			}
 		}
 		cp := cloneTurnItem(*it)
-		events = append(events, SessionEvent{
+		events = append(events, agentproto.SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  ts.sessionID,
 			ThreadID:   ts.threadID,
@@ -187,7 +188,7 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 		it.CompletedAtMs = nowMs
 	}
 	for j := range it.Subagents {
-		if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+		if agentproto.IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
 			it.Subagents[j].Status = terminalToolStatus
 			if it.Subagents[j].CompletedAtMs <= 0 {
 				it.Subagents[j].CompletedAtMs = nowMs
@@ -201,7 +202,7 @@ func (s *Service) reconcileAntigravityAsyncSubagentsLocked(args agyAsyncSubagent
 		}
 	}
 	cp := cloneTurnItem(*it)
-	events = append(events, SessionEvent{
+	events = append(events, agentproto.SessionEvent{
 		Type:       "subagent_updated",
 		SessionID:  ts.sessionID,
 		ThreadID:   ts.threadID,
@@ -219,7 +220,7 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 	subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown := s.inspectAntigravityTurnFinalizeState(ts, preserveBackground)
 
 	ts.mu.Lock()
-	var eventsToEmit []SessionEvent
+	var eventsToEmit []agentproto.SessionEvent
 	var detached []*agyDetachedToolRef
 	var settledToolIDs []string
 
@@ -255,7 +256,7 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 		if (it.Kind == "subagent" || it.Kind == "collab") && len(subagentLaunches) > 0 {
 			defaultSubStatus := terminalToolStatus
 			if preserveBackground && (it.Status == "running" || it.Status == "inProgress" || it.Status == "pending") {
-				defaultSubStatus = SubagentStatusRunning
+				defaultSubStatus = agentproto.SubagentStatusRunning
 			}
 			subagentBound = s.bindAntigravitySubagentLaunches(it, ts.startedAtMs, defaultSubStatus, subagentLaunches, usedSubagentConvs)
 		}
@@ -326,7 +327,7 @@ func (s *Service) inspectAntigravityTurnFinalizeState(ts *agyActiveTurnState, pr
 	return subagentLaunches, swarmMembers, runningBgTools, convBusy, convBusyKnown
 }
 
-func buildAntigravityDetachedToolRefLocked(ts *agyActiveTurnState, it *TurnItem, now time.Time) *agyDetachedToolRef {
+func buildAntigravityDetachedToolRefLocked(ts *agyActiveTurnState, it *agentproto.TurnItem, now time.Time) *agyDetachedToolRef {
 	it.Status = "running"
 	if it.StartedAtMs <= 0 {
 		it.StartedAtMs = ts.startedAtMs
@@ -359,7 +360,7 @@ func buildAntigravityDetachedToolRefLocked(ts *agyActiveTurnState, it *TurnItem,
 	}
 }
 
-func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *TurnItem, terminalToolStatus string, subagentBound bool, nowMs int64, eventsToEmit *[]SessionEvent, settledToolIDs *[]string) {
+func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *agentproto.TurnItem, terminalToolStatus string, subagentBound bool, nowMs int64, eventsToEmit *[]agentproto.SessionEvent, settledToolIDs *[]string) {
 	isToolItem := it.Kind != "user" && it.Kind != "thought" && it.Kind != "assistant" && it.Kind != "commentary" && it.Kind != "plan"
 	subagentEnriched := subagentBound
 	if subagentBound {
@@ -389,7 +390,7 @@ func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *Turn
 				it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
 			}
 			for j := range it.Subagents {
-				if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+				if agentproto.IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
 					it.Subagents[j].Status = terminalToolStatus
 					if it.Subagents[j].CompletedAtMs <= 0 {
 						it.Subagents[j].CompletedAtMs = nowMs
@@ -399,7 +400,7 @@ func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *Turn
 		}
 		if wasRunning || subagentEnriched {
 			cp := cloneTurnItem(*it)
-			*eventsToEmit = append(*eventsToEmit, SessionEvent{
+			*eventsToEmit = append(*eventsToEmit, agentproto.SessionEvent{
 				Type:       "subagent_updated",
 				SessionID:  ts.sessionID,
 				ThreadID:   ts.threadID,
@@ -422,7 +423,7 @@ func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *Turn
 			it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
 		}
 		cp := cloneTurnItem(*it)
-		*eventsToEmit = append(*eventsToEmit, SessionEvent{
+		*eventsToEmit = append(*eventsToEmit, agentproto.SessionEvent{
 			Type:       "item_completed",
 			SessionID:  ts.sessionID,
 			ThreadID:   ts.threadID,
@@ -439,9 +440,9 @@ func (s *Service) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *Turn
 	}
 }
 
-func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (SessionEvent, bool) {
+func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (agentproto.SessionEvent, bool) {
 	if ts.curStreamKind == "" || ts.curStreamID == "" {
-		return SessionEvent{}, false
+		return agentproto.SessionEvent{}, false
 	}
 	id := ts.curStreamID
 	ts.curStreamKind = ""
@@ -463,7 +464,7 @@ func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (
 				it.DurationMs = it.CompletedAtMs - it.StartedAtMs
 			}
 			cp := cloneTurnItem(*it)
-			return SessionEvent{
+			return agentproto.SessionEvent{
 				Type:           "item_completed",
 				SessionID:      ts.sessionID,
 				ThreadID:       ts.threadID,
@@ -478,7 +479,7 @@ func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (
 			}, true
 		}
 	}
-	return SessionEvent{}, false
+	return agentproto.SessionEvent{}, false
 }
 
 func (s *Service) shouldOpenAntigravityOutOfTurn(threadID, sessionUpdate string, raw json.RawMessage) bool {

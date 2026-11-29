@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/citation"
 	"kong/internal/testpreview"
 	"kong/locales"
@@ -124,15 +124,15 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 		tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
 		tt.Frame()
 	}
-	agentLabel := translationEngineDisplayLabel(agentsvc.EngineCodex)
+	agentLabel := translationEngineDisplayLabel(agentproto.EngineCodex)
 	agDefaultLbl := tx.ChatTransScopeAgentDefaultFmt(agentLabel)
 
 	// 1. Current-session toggle switch (true -> false -> true auto-clears override)
-	if !a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+	if !a.translationEnabledFor(sessID, agentproto.EngineCodex) {
 		t.Fatal("expected translation active initially")
 	}
 	clickSwitchByLabel(tx.ChatTransSessionToggleLabel())
-	if a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+	if a.translationEnabledFor(sessID, agentproto.EngineCodex) {
 		t.Fatal("expected session switch click to disable current-session translation")
 	}
 	if _, ok := tt.Find(tx.ChatTransStatusSessionOff()); !ok {
@@ -151,21 +151,21 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 
 	// Toggling session switch back ON to match agent default automatically clears session override.
 	clickSwitchByLabel(tx.ChatTransSessionToggleLabel())
-	if !a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+	if !a.translationEnabledFor(sessID, agentproto.EngineCodex) {
 		t.Fatal("expected second session switch click to re-enable translation")
 	}
-	if a.translationScopeSource(sessID, agentsvc.EngineCodex) == "session" {
+	if a.translationScopeSource(sessID, agentproto.EngineCodex) == "session" {
 		t.Fatal("expected matching session toggle to automatically clear stale session override")
 	}
 
 	// 2. Agent default switch (true -> false -> true)
-	wasAgentOn := a.translationAgentEnabled(agentsvc.EngineCodex)
+	wasAgentOn := a.translationAgentEnabled(agentproto.EngineCodex)
 	clickSwitchByLabel(agDefaultLbl)
-	if a.translationAgentEnabled(agentsvc.EngineCodex) == wasAgentOn {
+	if a.translationAgentEnabled(agentproto.EngineCodex) == wasAgentOn {
 		t.Fatal("expected agent default switch click to toggle agent override")
 	}
 	clickSwitchByLabel(agDefaultLbl)
-	if a.translationAgentEnabled(agentsvc.EngineCodex) != wasAgentOn {
+	if a.translationAgentEnabled(agentproto.EngineCodex) != wasAgentOn {
 		t.Fatal("expected second agent default switch click to restore agent override")
 	}
 
@@ -209,7 +209,7 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	// Toggle session override off via helper and confirm strip updates.
 	a.setTranslationSessionOverride(sessID, false)
 	tt.Frame()
-	if a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+	if a.translationEnabledFor(sessID, agentproto.EngineCodex) {
 		t.Fatal("expected session override false to take effect")
 	}
 }
@@ -423,7 +423,7 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 		Kind:      "user",
 		Text:      "Fix the nil check in main.go",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",
@@ -440,14 +440,14 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 		Kind:      "assistant",
 		Text:      "We can short-circuit the check early to avoid the nil dereference.",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
 				Translated:  "我们可以提前短路返回以避免空指针解引用。",
 				ReadingText: "我们可以提前短路返回以避免空指针解引用。",
-				Phrases: []agentsvc.TranslationPhrase{
+				Phrases: []agentproto.TranslationPhrase{
 					{
 						Expression: "short-circuit",
 						Meaning:    "短路提前返回",
@@ -594,7 +594,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	if !a.subsystems.translation.agentsMenuOpen {
 		t.Fatal("expected multi-select dropdown to remain open after toggling an item")
 	}
-	if a.translationAgentEnabled(agentsvc.EngineClaude) {
+	if a.translationAgentEnabled(agentproto.EngineClaude) {
 		t.Fatal("expected Claude disabled after toggling off")
 	}
 	if _, ok := tt.Find(tx.ExtTransAgentsCountFmt("7")); !ok {
@@ -613,7 +613,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 		t.Fatalf("failed to click Codex in Agents multi-select: %v", err)
 	}
 	tt.Frame()
-	if !a.translationAgentEnabled(agentsvc.EngineCodex) || a.translationAgentEnabled(agentsvc.EngineCursor) {
+	if !a.translationAgentEnabled(agentproto.EngineCodex) || a.translationAgentEnabled(agentproto.EngineCursor) {
 		t.Fatal("expected only Codex enabled after Clear + Codex")
 	}
 	// Escape closes the dropdown.
@@ -658,7 +658,7 @@ func TestTranslationUIStopButtonCancelsTranslatingOverlay(t *testing.T) {
 		Text:      "We can short-circuit the check early to avoid the nil dereference.",
 		Completed: true,
 		Status:    "completed",
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
@@ -739,11 +739,11 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 
 	// 1. While pinned at bottom, arriving async overlay keeps scroll pinned at bottom.
 	last := items[len(items)-1]
-	a.applyAgentExtensionOverlayEvent(sv, agentsvc.SessionEvent{
+	a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
 		SessionID: sessID,
 		ItemID:    last.ID,
-		Type:      agentsvc.SessionEventExtensionOverlay,
-		Overlay: &agentsvc.TurnItemOverlay{
+		Type:      agentproto.SessionEventExtensionOverlay,
+		Overlay: &agentproto.TurnItemOverlay{
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
@@ -767,11 +767,11 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	savedY := pv.scroll.Y
 
 	prev := items[len(items)-3]
-	a.applyAgentExtensionOverlayEvent(sv, agentsvc.SessionEvent{
+	a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
 		SessionID: sessID,
 		ItemID:    prev.ID,
-		Type:      agentsvc.SessionEventExtensionOverlay,
-		Overlay: &agentsvc.TurnItemOverlay{
+		Type:      agentproto.SessionEventExtensionOverlay,
+		Overlay: &agentproto.TurnItemOverlay{
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
@@ -888,7 +888,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		Kind:      "assistant",
 		Text:      "Sample Tool: The user guide says it never deletes or changes any local file, if true.",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
@@ -905,7 +905,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		Kind:      "user",
 		Text:      "Check @main.go for the bug",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",
@@ -922,7 +922,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		Kind:      "commentary",
 		Text:      "Let me inspect the entry point first before changing the handler.",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
@@ -968,7 +968,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 		Kind:      "user",
 		Text:      sentQuotePrompt,
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",
@@ -1095,7 +1095,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 		return kongrpc.MeshTranslateInvokeOutput{
 			Translated:  "我明白了，你想要一个人也能有团队协作的感觉。",
 			ReadingText: "我明白了，你想要一个人也能有团队协作的感觉。",
-			Phrases: []agentsvc.TranslationPhrase{
+			Phrases: []agentproto.TranslationPhrase{
 				{Expression: "team feel", Meaning: "团队协作的现场感", Example: "It captures the team feel offline."},
 			},
 		}, nil
@@ -1278,7 +1278,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 		gotForce = in.Force
 		hoverCalls++
 		mu.Unlock()
-		return agentsvc.TurnItemOverlay{
+		return agentproto.TurnItemOverlay{
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
@@ -1439,7 +1439,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 		Text:      sentPrompt,
 		Completed: true,
 		Status:    "completed",
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",
@@ -1478,14 +1478,14 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	a.prefs.Translation.Enabled = true
 	queuedOrig := "顺便给这部分补一下单元测试"
 	queuedSent := "Also add unit tests for this part"
-	a.recordPendingUserTranslation(sessID, blkID, queuedSent, &agentsvc.TurnItemOverlay{
+	a.recordPendingUserTranslation(sessID, blkID, queuedSent, &agentproto.TurnItemOverlay{
 		PluginID:     translationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
 		OriginalText: queuedOrig,
 		Translated:   queuedSent,
 	}, "")
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{
 		ID:     "opt-queue-reedit-1",
 		Prompt: queuedSent,
 	}}
@@ -1499,7 +1499,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	// 3. Send/RPC failure after translation restores OriginalText to composer.
 	failOrig := "检查连接池是否有泄漏"
 	failSent := "Check if the connection pool has a leak"
-	a.recordPendingUserTranslation(sessID, blkID, failSent, &agentsvc.TurnItemOverlay{
+	a.recordPendingUserTranslation(sessID, blkID, failSent, &agentproto.TurnItemOverlay{
 		PluginID:     translationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
@@ -1518,7 +1518,7 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 		Kind:      "user",
 		Text:      failSent,
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:     translationPluginID,
 				Kind:         "user_translation",

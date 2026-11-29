@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"maps"
 	"slices"
@@ -34,7 +34,7 @@ type claudeStatusQuery struct {
 type claudeSettingsFormState struct {
 	statusQuery      *claudeStatusQuery
 	inited           bool
-	lastSynced       agentsvc.ClaudeConfig
+	lastSynced       agentproto.ClaudeConfig
 	activeInstanceID string
 	addingInstance   bool
 	newInstanceName  string
@@ -99,7 +99,7 @@ func (a *app) mcpDriverForSession(sessionID string) string {
 			}
 		}
 	}
-	return agentsvc.EngineClaude
+	return agentproto.EngineClaude
 }
 
 func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string, services ui.Services) {
@@ -260,7 +260,7 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 	if !a.hasControlBackendFor(sid) {
 		return
 	}
-	driver := agentsvc.EngineClaude
+	driver := agentproto.EngineClaude
 	if sess, ok := a.agentFindSession(blk.SessionID); ok {
 		if eff := strings.TrimSpace(sess.EffectiveEngine()); eff != "" {
 			driver = eff
@@ -329,7 +329,7 @@ func parseClaudeCustomModelsText(raw string) []string {
 	return out
 }
 
-func claudeAccountInstanceEqual(a, b agentsvc.ClaudeAccountInstance) bool {
+func claudeAccountInstanceEqual(a, b agentproto.ClaudeAccountInstance) bool {
 	return a.ID == b.ID &&
 		a.Name == b.Name &&
 		a.ConfigDir == b.ConfigDir &&
@@ -341,7 +341,7 @@ func claudeAccountInstanceEqual(a, b agentsvc.ClaudeAccountInstance) bool {
 		maps.Equal(a.Env, b.Env)
 }
 
-func claudeConfigEqual(a, b agentsvc.ClaudeConfig) bool {
+func claudeConfigEqual(a, b agentproto.ClaudeConfig) bool {
 	if a.ActiveInstanceID != b.ActiveInstanceID ||
 		a.ConfigDir != b.ConfigDir ||
 		a.AutoCompactWindow != b.AutoCompactWindow ||
@@ -361,7 +361,7 @@ func claudeConfigEqual(a, b agentsvc.ClaudeConfig) bool {
 	return true
 }
 
-func claudePromptCacheTTL(st agentsvc.ClaudeStatus) time.Duration {
+func claudePromptCacheTTL(st agentproto.ClaudeStatus) time.Duration {
 	// Aligns with T3 Code: ~1h on first-party Claude OAuth subscriptions, ~5m on API keys / Bedrock / Vertex / gateways.
 	if st.CustomEndpoint != "" || (st.APIProvider != "" && st.APIProvider != "firstParty") || st.Account.AuthMode == "apiKey" {
 		return 5 * time.Minute
@@ -379,10 +379,10 @@ func formatClaudeCompactTokenCount(tokens int64) string {
 	return strconv.FormatInt(tokens, 10)
 }
 
-func (a *app) applyClaudeStatus(serverID string, st agentsvc.ClaudeStatus) {
+func (a *app) applyClaudeStatus(serverID string, st agentproto.ClaudeStatus) {
 	sid := normalizeServerID(serverID)
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentsvc.BuildClaudeProviderStatusSnapshot("", st))
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentproto.BuildClaudeProviderStatusSnapshot("", st))
 	}
 	if sid == localServerID {
 		a.agent.claude = st
@@ -397,7 +397,7 @@ func (a *app) applyClaudeStatus(serverID string, st agentsvc.ClaudeStatus) {
 	a.gw.mu.Unlock()
 }
 
-func (a *app) claudeStatusForServer(serverID string) (agentsvc.ClaudeStatus, bool) {
+func (a *app) claudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return a.agent.claude, a.agent.providerStat.claudeLoaded
@@ -407,7 +407,7 @@ func (a *app) claudeStatusForServer(serverID string) (agentsvc.ClaudeStatus, boo
 	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.providers.claudeStatus, cur.providers.claudeLoaded
 	}
-	return agentsvc.ClaudeStatus{}, false
+	return agentproto.ClaudeStatus{}, false
 }
 
 func (a *app) refreshClaudeStatusAsync() {
@@ -458,20 +458,20 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 		liveTimeout = 35 * time.Second
 	}
 	go func() {
-		var st agentsvc.ClaudeStatus
+		var st agentproto.ClaudeStatus
 		var err error
 		// Two-stage SWR: fetch zero-subprocess cached snapshot immediately (~1ms)
 		// so the model picker populates right away, then run live claude.refresh
 		// only when forced or when the cached snapshot is not yet probed / missing models.
-		var cached agentsvc.ClaudeStatus
+		var cached agentproto.ClaudeStatus
 		haveCached := false
 		if !force {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), fastTimeout)
-			var cachedSnap agentsvc.ProviderStatusSnapshot
-			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &cachedSnap)
+			var cachedSnap agentproto.ProviderStatusSnapshot
+			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
 			fastCancel()
 			if cacheErr == nil {
-				cached, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](cachedSnap)
+				cached, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](cachedSnap)
 				haveCached = true
 				snap := cached
 				a.runOnCodexBinaryMain(func() {
@@ -495,16 +495,16 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
-		var liveSnap agentsvc.ProviderStatusSnapshot
-		_, err = a.callServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "force": force}, &liveSnap)
+		var liveSnap agentproto.ProviderStatusSnapshot
+		_, err = a.callServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
 		if err == nil {
-			st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](liveSnap)
+			st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](liveSnap)
 		} else if haveCached {
 			st, err = cached, nil
 		} else {
-			var fbSnap agentsvc.ProviderStatusSnapshot
-			if _, cacheErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &fbSnap); cacheErr == nil {
-				if fallbackCached, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](fbSnap); ok {
+			var fbSnap agentproto.ProviderStatusSnapshot
+			if _, cacheErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &fbSnap); cacheErr == nil {
+				if fallbackCached, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](fbSnap); ok {
 					st, err = fallbackCached, nil
 				}
 			}
@@ -544,13 +544,13 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var (
-			st  agentsvc.ClaudeStatus
+			st  agentproto.ClaudeStatus
 			err error
 		)
 		if method == "provider.external_sessions.sync" {
 			var syncResp struct {
-				Imported int                     `json:"imported"`
-				Index    *agentsvc.IndexSnapshot `json:"index,omitempty"`
+				Imported int                       `json:"imported"`
+				Index    *agentproto.IndexSnapshot `json:"index,omitempty"`
 			}
 			_, err = a.callServerNode(ctx, sid, method, payload, &syncResp)
 			if err == nil {
@@ -558,15 +558,15 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 					a.recordMutationAgentIndex(sid, syncResp.Index)
 				})
 			}
-			var snap agentsvc.ProviderStatusSnapshot
-			if _, sErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentsvc.EngineClaude}, &snap); sErr == nil {
-				st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap)
+			var snap agentproto.ProviderStatusSnapshot
+			if _, sErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &snap); sErr == nil {
+				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}
 		} else {
-			var snap agentsvc.ProviderStatusSnapshot
+			var snap agentproto.ProviderStatusSnapshot
 			_, err = a.callServerNode(ctx, sid, method, payload, &snap)
 			if err == nil {
-				st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap)
+				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}
 		}
 		apply := func() {
@@ -583,24 +583,24 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 	}()
 }
 
-func (a *app) claudeModelsForServer(serverID string) []agentsvc.ModelOption {
+func (a *app) claudeModelsForServer(serverID string) []agentproto.ModelOption {
 	sid := normalizeServerID(serverID)
 	if st, ok := a.claudeStatusForServer(sid); ok && st.Installed {
-		if st.AuthStatus == agentsvc.ClaudeAuthStatusUnauthenticated {
+		if st.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
 			return nil
 		}
 		if len(st.Models) > 0 {
 			return st.Models
 		}
 		if sid == localServerID {
-			return agentsvc.BuiltInClaudeModels()
+			return agentproto.BuiltInClaudeModels()
 		}
 		return nil
 	}
 	if sid == localServerID {
-		binSt := a.currentExternalCLIBinaryState(agentsvc.EngineClaude)
+		binSt := a.currentExternalCLIBinaryState(agentproto.EngineClaude)
 		if binSt.Installed {
-			return agentsvc.BuiltInClaudeModels()
+			return agentproto.BuiltInClaudeModels()
 		}
 	}
 	return nil
@@ -617,15 +617,15 @@ func (a *app) claudeSlashCommandsForServer(serverID string) []string {
 // blocks sending with a clear reason when Claude CLI is missing, signed out,
 // or references a saved model unavailable in the probed catalog.
 func (a *app) agentClaudeSendBlockReason(tx locales.Messages, serverID, engine, modelID string) string {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineClaude {
+	if agentproto.NormalizeEngine(engine) != agentproto.EngineClaude {
 		return ""
 	}
 	sid := normalizeServerID(serverID)
 	st, loaded := a.claudeStatusForServer(sid)
 	if !loaded {
 		if sid == localServerID {
-			binSt := a.currentExternalCLIBinaryState(agentsvc.EngineClaude)
-			if !binSt.Installed && a.agent.binExtB.extBinaryLoaded[agentsvc.EngineClaude] {
+			binSt := a.currentExternalCLIBinaryState(agentproto.EngineClaude)
+			if !binSt.Installed && a.agent.binExtB.extBinaryLoaded[agentproto.EngineClaude] {
 				return tx.ClaudeStatusMissingBinary()
 			}
 		}
@@ -635,17 +635,17 @@ func (a *app) agentClaudeSendBlockReason(tx locales.Messages, serverID, engine, 
 		return tx.ClaudeStatusMissingBinary()
 	}
 	switch st.AuthState.Phase {
-	case agentsvc.ClaudeAuthPhaseStarting:
+	case agentproto.ClaudeAuthPhaseStarting:
 		return tx.ClaudeStatusStartingAuth()
-	case agentsvc.ClaudeAuthPhaseWaiting:
+	case agentproto.ClaudeAuthPhaseWaiting:
 		return tx.ClaudeStatusWaitingAuth()
 	}
-	if st.AuthStatus == agentsvc.ClaudeAuthStatusUnauthenticated {
+	if st.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
 		return tx.ClaudeStatusAuthRequired()
 	}
 	trimmedModel := strings.TrimSpace(modelID)
 	if trimmedModel != "" && st.Probed && len(st.Models) > 0 {
-		if _, found := agentsvc.FindModelOption(st.Models, trimmedModel); !found {
+		if _, found := agentproto.FindModelOption(st.Models, trimmedModel); !found {
 			return tx.ClaudeSendBlockModelUnavailable()
 		}
 	}

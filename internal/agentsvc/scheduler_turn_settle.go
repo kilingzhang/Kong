@@ -6,11 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
-func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
+func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.SessionEvent) {
 	ev.SessionID = sessionID
 	if ev.ThreadID == "" {
 		if sess, _, ok := s.store.FindSession(sessionID); ok {
@@ -104,9 +105,9 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		if ev.Item != nil {
 			if ev.Item.Kind == "user" {
 				raw := strings.TrimSpace(ev.Item.Text)
-				cleaned := StripHandoffContext(ev.Item.Text)
+				cleaned := agentproto.StripHandoffContext(ev.Item.Text)
 				if sess, _, ok := s.store.FindSession(sessionID); ok {
-					cleaned = StripConversationContext(ev.Item.Text, sess)
+					cleaned = agentproto.StripConversationContext(ev.Item.Text, sess)
 				}
 				if strings.HasPrefix(raw, schedulerContextOpenTag) &&
 					strings.TrimSpace(cleaned) == "" &&
@@ -204,7 +205,7 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 	s.beginTurnTracking(sessionID, "", sess.UserSelection.Clone(), true)
 	s.setTurnTrackingID(sessionID, turnID)
 	s.setTurnTrackingUserInput(sessionID, nil, nil, nil, nil, turnStartedAt)
-	if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+	if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
@@ -217,7 +218,7 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 	}
 }
 
-func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
+func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent) {
 	s.batcher.FlushTurn(sessionID, ev.TurnID)
 	s.cancelPendingRequestsForTurn(sessionID, ev.TurnID, "cancelled")
 	elapsedMs := s.completeTurnRuntime(sessionID, ev.TurnID)
@@ -256,7 +257,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 		if tr == nil {
 			tr = &activeTurnTracking{}
 		}
-		if stallKind == StallKindChannelSilent {
+		if stallKind == agentproto.StallKindChannelSilent {
 			tr.isTransientFault = true
 		}
 	}
@@ -342,7 +343,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 		s.invalidatePromptSuggestion(sessionID)
 		return
 	}
-	if sess.EffectiveEngine() == EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
+	if sess.EffectiveEngine() == agentproto.EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
 		s.scheduleClaudeIdleCompactionTimer(sessionID)
 	}
 
@@ -361,7 +362,7 @@ func (s *Service) buildTurnOutcome(
 	sessionID, turnID, status, errMsg string,
 	durMs int64,
 	tr *activeTurnTracking,
-	sess Session,
+	sess agentproto.Session,
 ) TurnOutcome {
 	diff, cmds, files := s.SessionDiffAndCommands(sessionID)
 	outcome := TurnOutcome{
@@ -467,10 +468,10 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 					s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
 					restoreItems = nil
 				}
-				nextOpts := TurnOptions{
+				nextOpts := agentproto.TurnOptions{
 					RuntimeMode:          sess.RuntimeMode,
 					IsSchedulerTurn:      true,
-					extensionInboxPrompt: true,
+					ExtensionInboxPrompt: true,
 				}
 				if _, turnID, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, "", nextOpts, nextEpoch); startErr == nil && turnID != "" {
 					return
@@ -568,14 +569,14 @@ func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
 func (s *Service) runSettledHookContinuation(
 	ctx context.Context,
 	hc HookChain,
-	sess Session,
+	sess agentproto.Session,
 	settledEpoch uint64,
 	outcome TurnOutcome,
 	retryPrompt string,
 	willDrainQueue bool,
 ) (bool, bool) {
 	sessionID := sess.ID
-	sessCopy := cloneSession(sess)
+	sessCopy := agentproto.CloneSession(sess)
 	action, err := hc.RunOnTurnSettled(ctx, &sessCopy, outcome)
 	if err != nil {
 		s.diagEvent("agent", "scheduler.settled_error", map[string]any{
@@ -604,7 +605,7 @@ func (s *Service) runSettledHookContinuation(
 			s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
 			s.clearTurnCycleStartedAt(sessionID)
 			detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
-			s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+			s.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 				Module:       "kernel",
 				EventKind:    "loop_guard",
 				Title:        "Scheduler continuation loop limit reached",
@@ -623,7 +624,7 @@ func (s *Service) runSettledHookContinuation(
 		if nextPrompt == "" {
 			nextPrompt = "Continue executing the active task."
 		}
-		nextOpts := TurnOptions{
+		nextOpts := agentproto.TurnOptions{
 			RuntimeMode:     sess.RuntimeMode,
 			ProfileOverride: action.ProfileOverride,
 			Handoff:         action.Handoff,
@@ -701,7 +702,7 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	if turnID == "" {
 		bgSt := providerSessionBackgroundState(managed.ps)
 		hasBg := bgSt.count > 0 || bgSt.wakeupPending
-		isRemote := strings.EqualFold(strings.TrimSpace(managed.ps.Driver()), DriverRemote)
+		isRemote := strings.EqualFold(strings.TrimSpace(managed.ps.Driver()), agentproto.DriverRemote)
 		if !hasBg && !isRemote {
 			return true, nil
 		}
@@ -710,7 +711,7 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	return true, managed.ps.InterruptTurn(ctx, turnID)
 }
 
-func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, bool, error) {
+func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, bool, error) {
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sess.ID]
 	var (
@@ -727,12 +728,12 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	}
 	s.providers.providerMu.Unlock()
 	if ps == nil || !ps.Alive() {
-		return Session{}, "", false, false, nil
+		return agentproto.Session{}, "", false, false, nil
 	}
 	expectedTurnID := s.activeTurn(sess.ID)
 	hostManaged := usesHostManagedTurnLifecycle(ps)
 	if !hostManaged && (sess.Status != "running" || expectedTurnID == "") {
-		return Session{}, "", false, false, nil
+		return agentproto.Session{}, "", false, false, nil
 	}
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -751,7 +752,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		ContextWindow:  firstNonEmptyString(opts.ContextWindow, sess.UserSelection.ContextWindow),
 		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, sess.UserSelection.AlwaysThinking),
 		Ultracode:      opts.Ultracode || sess.UserSelection.Ultracode,
-		RuntimeMode:    NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
+		RuntimeMode:    agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
 		Attachments:    cleanAttachments,
 		Media:          cleanMedia,
 		Skills:         cleanSkills,
@@ -760,11 +761,11 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
-		return Session{}, "", false, true, err
+		return agentproto.Session{}, "", false, true, err
 	}
 	if !hostManaged && !steered && strings.TrimSpace(turnID) == "" {
 		s.clearActiveTurnIfMatch(sess.ID, expectedTurnID)
-		return Session{}, "", false, false, nil
+		return agentproto.Session{}, "", false, false, nil
 	}
 	if turnID == "" {
 		turnID = expectedTurnID
@@ -776,7 +777,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		sess.PendingCount = s.pendingCountForSession(sess.ID)
 		return sess, turnID, steered, true, nil
 	}
-	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
+	if steered && !strings.EqualFold(strings.TrimSpace(ps.Driver()), agentproto.DriverRemote) {
 		if steeredItem, ok := buildTrackedProviderUserItem(providerUserItemInput{
 			turnID:      turnID,
 			sess:        sess,
@@ -790,7 +791,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		}); ok {
 			s.appendTurnTrackingSteer(sess.ID, steeredItem)
 			itemCopy := cloneTurnItem(steeredItem)
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: sess.ID,
 				ThreadID:  strings.TrimSpace(ps.NativeThreadID()),

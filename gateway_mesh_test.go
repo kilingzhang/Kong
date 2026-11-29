@@ -1,10 +1,11 @@
 package main
 
 import (
-	"kong/internal/termsvc"
+	"kong/internal/kongproto"
 )
+import ()
 
-func (a *app) onRemoteTerminalServerConnected(serverID string, list []termsvc.SessionInfo) {
+func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.SessionInfo) {
 	sid := normalizeServerID(serverID)
 	qualified := a.applyRemoteTerminalSessionIndex(sid, list)
 

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -307,9 +307,9 @@ func (a *app) renderModelEffortClaudeToggles(c *ui.Context, fc *modelEffortFrame
 	supports1M := hasMod && slices.Contains(modOpt.ContextWindows, "1m")
 	supportsThinkToggle := hasMod && modOpt.SupportsThinkingToggle
 	supportsUltra := hasMod && modOpt.SupportsUltracodeMode()
-	var clSt agentsvc.ClaudeStatus
+	var clSt agentproto.ClaudeStatus
 	hasMultiInst := false
-	if fc.effEngine == agentsvc.EngineClaude && props.onSelectProviderInstance != nil {
+	if fc.effEngine == agentproto.EngineClaude && props.onSelectProviderInstance != nil {
 		clSt, _ = a.claudeStatusForServer(fc.popSID)
 		hasMultiInst = len(clSt.Config.Instances) > 1
 	}
@@ -490,7 +490,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 		canFast = a.modelSupportsFastForEngine(popSID, effEngine, effModel)
 	}
 	fastCooldown := false
-	if effEngine == agentsvc.EngineClaude {
+	if effEngine == agentproto.EngineClaude {
 		if clSt, ok := a.claudeStatusForServer(popSID); ok && strings.EqualFold(strings.TrimSpace(clSt.FastModeState), "cooldown") {
 			fastCooldown = true
 		}

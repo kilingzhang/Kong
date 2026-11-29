@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -225,7 +226,7 @@ func TestACPAllFiveBackendsAndMCPBridgeAttachment(t *testing.T) {
 				SessionID:          "sess-1",
 				ProviderInstanceID: tc.instanceID,
 				Cwd:                "/tmp/work",
-				RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+				RuntimeMode:        agentproto.RuntimeModeFullAccess,
 				MCPEndpointURL:     "http://127.0.0.1:45123/mcp",
 				MCPBearerToken:     "tok-secret-xyz",
 			})
@@ -281,15 +282,15 @@ func TestACPHotSwitchStreamingAndUnsupportedCatalog(t *testing.T) {
 	}
 
 	var evMu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	turnDone := make(chan struct{})
 
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-kimi",
 		ProviderInstanceID: "acp:kimi",
 		Cwd:                "/tmp/work",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -471,16 +472,16 @@ func TestACPPermissionRoutingAndAdvertisedModels(t *testing.T) {
 		SessionID:          "sess-grok",
 		ProviderInstanceID: "acp:grok",
 		Cwd:                "/tmp",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				close(done)
 			}
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			approvalCalled = true
 			approvalSeen = req
-			return agentsvc.RequestDecision{Action: "allow"}, nil
+			return agentproto.RequestDecision{Action: "allow"}, nil
 		},
 	})
 	if err != nil {
@@ -502,7 +503,7 @@ func TestACPPermissionRoutingAndAdvertisedModels(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for permission turn completion")
 	}
-	if !approvalCalled || !approvalSeen.IsUserInput || approvalSeen.Kind != agentsvc.PendingRequestUserInput {
+	if !approvalCalled || !approvalSeen.IsUserInput || approvalSeen.Kind != agentproto.PendingRequestUserInput {
 		t.Fatalf("expected OnApproval for AskUserQuestion: called=%v req=%+v", approvalCalled, approvalSeen)
 	}
 }
@@ -636,7 +637,7 @@ func TestACPToolCallUpdatePreservesMetadataExitCodeAndStartTurnHotSwitch(t *test
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var steps []agentsvc.StepEvent
 	done := make(chan struct{})
 
@@ -644,8 +645,8 @@ func TestACPToolCallUpdatePreservesMetadataExitCodeAndStartTurnHotSwitch(t *test
 		SessionID:          "sess-acp-tools",
 		ProviderInstanceID: "acp:opencode",
 		Cwd:                "/tmp/repo",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -747,7 +748,7 @@ func TestACPForkCapabilityNegotiationAndHeadOnlyGuard(t *testing.T) {
 		SessionID:              "sess-open-fork",
 		ProviderInstanceID:     "acp:opencode",
 		Cwd:                    "/tmp/work",
-		RuntimeMode:            agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:            agentproto.RuntimeModeFullAccess,
 		ForkFromNativeThreadID: "acp-sess-100",
 	}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
 		t.Fatalf("OpenSession fork without capability = %v, want ErrUnsupportedCapability", err)
@@ -757,7 +758,7 @@ func TestACPForkCapabilityNegotiationAndHeadOnlyGuard(t *testing.T) {
 		SessionID:          "sess-no-fork",
 		ProviderInstanceID: "acp:opencode",
 		Cwd:                "/tmp/work",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
@@ -788,7 +789,7 @@ func TestACPForkCapabilityNegotiationAndHeadOnlyGuard(t *testing.T) {
 		SessionID:          "sess-with-fork",
 		ProviderInstanceID: "acp:kimi",
 		Cwd:                "/tmp/work",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("OpenSession with fork: %v", err)
@@ -881,14 +882,14 @@ func TestACPUsageUpdateAndPromptUsageNormalization(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var snaps []*agentsvc.TokenUsageSnapshot
+	var snaps []*agentproto.TokenUsageSnapshot
 	done := make(chan struct{})
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-acp-usage",
 		ProviderInstanceID: "acp:kimi",
 		Cwd:                "/tmp",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				mu.Lock()
@@ -959,7 +960,7 @@ func TestACPDynamicResolveExecutablePath(t *testing.T) {
 			SessionID:          "sess-" + tc.inst,
 			ProviderInstanceID: tc.inst,
 			Cwd:                "/tmp/work",
-			RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+			RuntimeMode:        agentproto.RuntimeModeFullAccess,
 		})
 		if err != nil {
 			t.Fatalf("OpenSession(%s): %v", tc.inst, err)
@@ -1146,7 +1147,7 @@ func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
 		SessionID:          "sess-http",
 		ProviderInstanceID: "acp:cursor",
 		Cwd:                "/tmp/work",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
 		MCPEndpointURL:     "http://127.0.0.1:45555/mcp",
 		MCPBearerToken:     "tok-http-123",
 		DelegatedTaskWillWake: func() bool {
@@ -1154,7 +1155,7 @@ func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
 			defer guardMu.Unlock()
 			return keepWarm
 		},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Item != nil && ev.Item.Kind == "plan" && strings.Contains(ev.Item.Text, "[x] Inspect files") {
 				planSeen = true
 			}
@@ -1162,11 +1163,11 @@ func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
 				close(turnDone)
 			}
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			if req.ToolName != "Elicitation" || !req.IsUserInput {
 				t.Errorf("unexpected approval req: %+v", req)
 			}
-			return agentsvc.RequestDecision{
+			return agentproto.RequestDecision{
 				Action:  "accept",
 				Answers: map[string][]string{"env": {"staging"}},
 			}, nil
@@ -1311,14 +1312,14 @@ func TestACPUsageUpdateAccumulationAcrossTurnsAndCompaction(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var snaps []*agentsvc.TokenUsageSnapshot
+	var snaps []*agentproto.TokenUsageSnapshot
 	done := make(chan struct{}, 4)
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-acp-acc",
 		ProviderInstanceID: "acp:kimi",
 		Cwd:                t.TempDir(),
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				mu.Lock()

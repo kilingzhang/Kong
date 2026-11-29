@@ -5,9 +5,9 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -44,7 +44,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		st, err := s.agent.ProviderStatus(ctx, in.Driver, agentsvc.ProviderStatusOptions{
+		st, err := s.agent.ProviderStatus(ctx, in.Driver, agentproto.ProviderStatusOptions{
 			InstanceID: in.InstanceID,
 			Cached:     in.Cached,
 		})
@@ -65,7 +65,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		st, err := s.agent.ProviderRefreshStatus(ctx, in.Driver, agentsvc.ProviderStatusOptions{
+		st, err := s.agent.ProviderRefreshStatus(ctx, in.Driver, agentproto.ProviderStatusOptions{
 			InstanceID:    in.InstanceID,
 			Force:         in.Force,
 			RefreshModels: in.RefreshModels,
@@ -114,10 +114,10 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 			return nil, mapAgentError(err)
 		}
 		return marshalResp(struct {
-			Driver string                 `json:"driver"`
-			Models []agentsvc.ModelOption `json:"models"`
+			Driver string                   `json:"driver"`
+			Models []agentproto.ModelOption `json:"models"`
 		}{
-			Driver: agentsvc.NormalizeEngine(in.Driver),
+			Driver: agentproto.NormalizeEngine(in.Driver),
 			Models: models,
 		})
 
@@ -165,10 +165,10 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 
 	case "provider.binary.configure":
 		var in struct {
-			Driver             string                        `json:"driver"`
-			Config             agentsvc.ProviderBinaryConfig `json:"config"`
-			UpdatePolicy       string                        `json:"update_policy"`
-			CheckIntervalHours float64                       `json:"check_interval_hours"`
+			Driver             string                          `json:"driver"`
+			Config             agentproto.ProviderBinaryConfig `json:"config"`
+			UpdatePolicy       string                          `json:"update_policy"`
+			CheckIntervalHours float64                         `json:"check_interval_hours"`
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
@@ -215,7 +215,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 	case "provider.binary.install":
 		var in struct {
 			Driver string `json:"driver"`
-			agentsvc.ProviderInstallOptions
+			agentproto.ProviderInstallOptions
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {

@@ -6,6 +6,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"time"
 )
 
@@ -101,9 +102,9 @@ type CodexRateLimitsData struct {
 
 // DaemonStatusProvider exposes shared daemon process health, cached status, and protocol profile.
 type DaemonStatusProvider interface {
-	DaemonStatus(ctx context.Context) DaemonStatus
-	CachedDaemonStatus() DaemonStatus
-	ProtocolProfile() CodexProtocolProfile
+	DaemonStatus(ctx context.Context) agentproto.DaemonStatus
+	CachedDaemonStatus() agentproto.DaemonStatus
+	ProtocolProfile() agentproto.CodexProtocolProfile
 	EnsureProcessReady(ctx context.Context) error
 	IsThreadLoaded(threadID string) bool
 }
@@ -118,20 +119,20 @@ type ProcessRecycleController interface {
 
 // HistoryPageProvider supplies paginated older turns and single-turn detail hydration.
 type HistoryPageProvider interface {
-	LoadOlderTurns(ctx context.Context, sess Session, proj Project, beforeTurnID string, budget int) (OlderTurnsResult, error)
-	LoadSingleHydratedTurn(ctx context.Context, sess Session, proj Project, turnID, itemID string, textCap, outputCap int) (HydrateTurn, bool, error)
+	LoadOlderTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error)
+	LoadSingleHydratedTurn(ctx context.Context, sess agentproto.Session, proj agentproto.Project, turnID, itemID string, textCap, outputCap int) (agentproto.HydrateTurn, bool, error)
 }
 
 // SessionRollbackDriver rewinds upstream thread turns by count or target turn ID.
 type SessionRollbackDriver interface {
-	RollbackSession(ctx context.Context, sess Session, proj Project, numTurns uint32) (HydrateResult, error)
-	RevertSession(ctx context.Context, sess Session, proj Project, beforeTurnID string) (HydrateResult, error)
-	RewindNativeThread(ctx context.Context, sess Session, proj Project, beforeTurnID string, numTurns uint32) bool
+	RollbackSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error)
+	RevertSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error)
+	RewindNativeThread(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, numTurns uint32) bool
 }
 
 // WorkspaceFileSearcher executes native driver workspace fuzzy file search.
 type WorkspaceFileSearcher interface {
-	SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]FuzzyFileHit, error)
+	SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]agentproto.FuzzyFileHit, error)
 }
 
 // SkillRootsSyncDriver synchronizes active extension skill directories with a live driver process.
@@ -141,23 +142,23 @@ type SkillRootsSyncDriver interface {
 
 // SkillsReloadProvider lists per-project or union skills with explicit reload control.
 type SkillsReloadProvider interface {
-	ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]SkillMeta, error)
-	ListUnionProjectSkills(ctx context.Context, proj Project, forceReload bool) ([]SkillMeta, error)
+	ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]agentproto.SkillMeta, error)
+	ListUnionProjectSkills(ctx context.Context, proj agentproto.Project, forceReload bool) ([]agentproto.SkillMeta, error)
 }
 
 // SamplingDriver executes and cancels side-effect-free thread text sampling (titles, prompt suggestions, handoffs).
 type SamplingDriver interface {
 	SampleThreadText(ctx context.Context, req ThreadSampleRequest) (ThreadSampleResult, error)
 	CancelThreadSample(reqID string)
-	LatestCompletedTurnID(ctx context.Context, sess Session, proj Project) (string, error)
+	LatestCompletedTurnID(ctx context.Context, sess agentproto.Session, proj agentproto.Project) (string, error)
 }
 
 // SessionLifecycleObserver mirrors session rename, archive, unarchive, and deletion upstream on supported drivers.
 type SessionLifecycleObserver interface {
-	OnSessionRenamed(ctx context.Context, sess Session, title string)
-	OnSessionArchived(ctx context.Context, sess Session)
-	OnSessionUnarchived(ctx context.Context, sess Session)
-	OnSessionDeleted(ctx context.Context, sess Session)
+	OnSessionRenamed(ctx context.Context, sess agentproto.Session, title string)
+	OnSessionArchived(ctx context.Context, sess agentproto.Session)
+	OnSessionUnarchived(ctx context.Context, sess agentproto.Session)
+	OnSessionDeleted(ctx context.Context, sess agentproto.Session)
 }
 
 // SubagentTurnController interrupts child subagent turns and fetches subagent thread headers.
@@ -169,7 +170,7 @@ type SubagentTurnController interface {
 // ResourceAbortDriver aborts an overloaded session's active turn, background terminals, and verifies resumability.
 type ResourceAbortDriver interface {
 	AbortSessionResources(ctx context.Context, sessionID, threadID, turnID string) error
-	VerifyThreadResumable(ctx context.Context, sess Session, proj Project) error
+	VerifyThreadResumable(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error
 }
 
 // AccountRateLimitsProvider probes account rate limits and redeems reset credits without leaking SDK types.
@@ -190,17 +191,17 @@ type CompactionHistoryDriver interface {
 
 // ThreadGoalDriver manages session goal persistence/sync on native driver threads.
 type ThreadGoalDriver interface {
-	GetThreadGoal(ctx context.Context, sess Session) (*GoalState, error)
-	SetThreadGoal(ctx context.Context, sess Session, proj Project, opts ThreadGoalSetOptions) (*GoalState, string, error)
-	ClearThreadGoal(ctx context.Context, sess Session) error
+	GetThreadGoal(ctx context.Context, sess agentproto.Session) (*agentproto.GoalState, error)
+	SetThreadGoal(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ThreadGoalSetOptions) (*agentproto.GoalState, string, error)
+	ClearThreadGoal(ctx context.Context, sess agentproto.Session) error
 }
 
 // ThreadItemInjector appends raw Responses API items upstream onto a driver thread.
 type ThreadItemInjector interface {
-	InjectThreadItems(ctx context.Context, sess Session, proj Project, items []json.RawMessage) (string, error)
+	InjectThreadItems(ctx context.Context, sess agentproto.Session, proj agentproto.Project, items []json.RawMessage) (string, error)
 }
 
 // ReviewStarter launches a native inline code review turn on a session thread.
 type ReviewStarter interface {
-	StartReview(ctx context.Context, sess Session, proj Project, opts ReviewStartOptions) (Session, string, error)
+	StartReview(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ReviewStartOptions) (agentproto.Session, string, error)
 }

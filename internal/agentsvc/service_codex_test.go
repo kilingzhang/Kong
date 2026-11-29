@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestServiceMultiTurnStreamInterruptAndHydrate(t *testing.T) {
 		mu             sync.Mutex
 		turnStarts     int
 		interruptCalls int
-		events         []agentsvc.SessionEvent
+		events         []agentproto.SessionEvent
 	)
 	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
@@ -224,7 +225,7 @@ func TestServiceMultiTurnStreamInterruptAndHydrate(t *testing.T) {
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -329,7 +330,7 @@ func TestServiceMultiTurnStreamInterruptAndHydrate(t *testing.T) {
 	if pendingID == "" {
 		t.Fatalf("timed out waiting for pending approval request")
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, pendingID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, pendingID, agentproto.RequestDecision{
 		Action:             "decline",
 		HandlerAttribution: "user",
 	}); err != nil {
@@ -412,7 +413,7 @@ func TestServiceToolItemsCommentarySummaryAndHydrate(t *testing.T) {
 	}
 	var (
 		mu            sync.Mutex
-		events        []agentsvc.SessionEvent
+		events        []agentproto.SessionEvent
 		turnStartBody map[string]any
 	)
 
@@ -658,7 +659,7 @@ func TestServiceToolItemsCommentarySummaryAndHydrate(t *testing.T) {
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -704,7 +705,7 @@ func TestServiceToolItemsCommentarySummaryAndHydrate(t *testing.T) {
 
 	mu.Lock()
 	summaryVal := turnStartBody["summary"]
-	evCopy := append([]agentsvc.SessionEvent(nil), events...)
+	evCopy := append([]agentproto.SessionEvent(nil), events...)
 	mu.Unlock()
 
 	if summaryVal != "auto" {
@@ -848,14 +849,14 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
-		t.Fatalf("expected initial runtime_mode=%q, got %q", agentsvc.RuntimeModeFullAccess, sess.RuntimeMode)
+	if sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
+		t.Fatalf("expected initial runtime_mode=%q, got %q", agentproto.RuntimeModeFullAccess, sess.RuntimeMode)
 	}
 
 	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "full access turn", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "read only turn", "", "", agentsvc.RuntimeModeReadOnly); err != nil {
+	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "read only turn", "", "", agentproto.RuntimeModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 
@@ -893,8 +894,8 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 	svc2.RegisterDriver(codex.NewDriver(codex.Options{Service: svc2}))
 	defer svc2.Close()
 	persisted, _, ok := svc2.TestStore().FindSession(sess.ID)
-	if !ok || persisted.RuntimeMode != agentsvc.RuntimeModeReadOnly {
-		t.Fatalf("expected persisted runtime_mode=%q, got ok=%v sess=%+v", agentsvc.RuntimeModeReadOnly, ok, persisted)
+	if !ok || persisted.RuntimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("expected persisted runtime_mode=%q, got ok=%v sess=%+v", agentproto.RuntimeModeReadOnly, ok, persisted)
 	}
 }
 
@@ -1020,7 +1021,7 @@ func TestServiceSetSessionSettledAndAutoReopen(t *testing.T) {
 
 	// Settling an unread failed session clears HasUnread and syncs AckedUnreadKey,
 	// even if SettledAt was already populated.
-	if _, _, err := svc2.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc2.TestStore().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "error"
 		st.HasUnread = true
 		st.LastUnreadKey = "turn:fail-1"
@@ -1035,7 +1036,7 @@ func TestServiceSetSessionSettledAndAutoReopen(t *testing.T) {
 		t.Fatalf("expected SetSessionSettled to clear HasUnread and ack unread key, got %+v", sess)
 	}
 	// Re-settling an already-settled session that still has HasUnread=true still clears HasUnread.
-	if _, _, err := svc2.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc2.TestStore().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.HasUnread = true
 		st.LastUnreadKey = "turn:fail-2"
 	}); err != nil {
@@ -1073,7 +1074,7 @@ func TestStartTurnCompletionAndInterruptRaces(t *testing.T) {
 		inFlightEntered   = make(chan struct{}, 1)
 		allowTurn2Return  = make(chan struct{})
 		interruptRecorded = make(chan string, 2)
-		turnDoneEvents    = make(chan agentsvc.SessionEvent, 8)
+		turnDoneEvents    = make(chan agentproto.SessionEvent, 8)
 		svcRef            *agentsvc.Service
 	)
 	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
@@ -1155,7 +1156,7 @@ func TestStartTurnCompletionAndInterruptRaces(t *testing.T) {
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				turnDoneEvents <- ev
 			}
@@ -1238,7 +1239,7 @@ func TestHydrateSessionSingleTurnBudgetAndProcessError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdateSession(sessErr.ID, func(s *agentsvc.Session) {
+	if _, _, err := st.UpdateSession(sessErr.ID, func(s *agentproto.Session) {
 		s.SetActiveNativeThreadID("thr-broken")
 	}); err != nil {
 		t.Fatal(err)
@@ -1319,7 +1320,7 @@ func TestHydrateSessionSingleTurnBudgetAndProcessError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svcBig.TestStore().UpdateSession(sessBig.ID, func(s *agentsvc.Session) {
+	if _, _, err := svcBig.TestStore().UpdateSession(sessBig.ID, func(s *agentproto.Session) {
 		s.SetActiveNativeThreadID("thr-big")
 	}); err != nil {
 		t.Fatal(err)
@@ -1400,7 +1401,7 @@ func TestServiceSetSessionUnreadLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldUpdatedAt := sess.UpdatedAt - 48*3600*1000
-	if _, _, _, err := svc.TestStore().UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+	if _, _, _, err := svc.TestStore().UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		st.UpdatedAt = oldUpdatedAt
 		st.CreatedAt = oldUpdatedAt
 		st.LastUnreadKey = "turn:old"

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 )
 
@@ -23,32 +24,32 @@ const (
 // beforeTurnID, ordered oldest to newest. Turns are trimmed from the older end
 // when the page exceeds budget so the returned block always stays adjacent to
 // the caller's loaded history.
-func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID string, budget int) (OlderTurnsResult, error) {
+func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error) {
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
-		return OlderTurnsResult{}, ErrSessionNotFound
+		return agentproto.OlderTurnsResult{}, ErrSessionNotFound
 	}
 	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID, budget); handled {
 		return older, nil
 	}
 	if sess.ActiveNativeThreadID() == "" || strings.TrimSpace(beforeTurnID) == "" {
-		return OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 	if budget <= 0 {
 		budget = olderTurnsBudgetBytes
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
-		return OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 	hp, ok := drv.(HistoryPageProvider)
 	if !ok {
-		return OlderTurnsResult{}, nil
+		return agentproto.OlderTurnsResult{}, nil
 	}
 	return hp.LoadOlderTurns(ctx, sess, proj, beforeTurnID, budget)
 }
 
-func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj Project, turnID, itemID string, textCap, outputCap int) (HydrateTurn, bool, error) {
+func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess agentproto.Session, proj agentproto.Project, turnID, itemID string, textCap, outputCap int) (agentproto.HydrateTurn, bool, error) {
 	cleanTurnID := strings.TrimSpace(turnID)
 	cleanItemID := strings.TrimSpace(itemID)
 	if len(sess.DistinctProviderEngines()) > 1 {
@@ -71,7 +72,7 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 				}
 			}
 		}
-		return HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 
 	// Check live active stream first when the turn has not persisted yet.
@@ -90,43 +91,43 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 				}
 			}
 		}
-		return HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 
 	if threadID == "" {
-		return HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
-		return HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 	hp, ok := drv.(HistoryPageProvider)
 	if !ok {
-		return HydrateTurn{}, false, nil
+		return agentproto.HydrateTurn{}, false, nil
 	}
 	return hp.LoadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, cleanItemID, textCap, outputCap)
 }
 
 // LoadTurnItems returns one transport-sized page of omitted intermediate steps
 // inside turnID immediately preceding beforeItemID.
-func (s *Service) LoadTurnItems(ctx context.Context, sessionID, turnID, beforeItemID string, budget int) (TurnItemsPageResult, error) {
+func (s *Service) LoadTurnItems(ctx context.Context, sessionID, turnID, beforeItemID string, budget int) (agentproto.TurnItemsPageResult, error) {
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
-		return TurnItemsPageResult{}, ErrSessionNotFound
+		return agentproto.TurnItemsPageResult{}, ErrSessionNotFound
 	}
 	cleanTurnID := strings.TrimSpace(turnID)
 	if cleanTurnID == "" {
-		return TurnItemsPageResult{}, nil
+		return agentproto.TurnItemsPageResult{}, nil
 	}
 	if budget <= 0 {
 		budget = hydrateBudgetBytes
 	}
 	fullTurn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, "", maxHydrateItemTextBytes, maxItemOutputBytes)
 	if err != nil {
-		return TurnItemsPageResult{}, err
+		return agentproto.TurnItemsPageResult{}, err
 	}
 	if !found || len(fullTurn.Items) == 0 {
-		return TurnItemsPageResult{TurnID: cleanTurnID}, nil
+		return agentproto.TurnItemsPageResult{TurnID: cleanTurnID}, nil
 	}
 
 	items := fullTurn.Items
@@ -148,22 +149,22 @@ func (s *Service) LoadTurnItems(ctx context.Context, sessionID, turnID, beforeIt
 			}
 		}
 		if matched < 0 {
-			return TurnItemsPageResult{TurnID: cleanTurnID}, nil
+			return agentproto.TurnItemsPageResult{TurnID: cleanTurnID}, nil
 		}
 		endIdx = matched
 	}
 	if endIdx <= prefixEnd {
-		return TurnItemsPageResult{TurnID: cleanTurnID}, nil
+		return agentproto.TurnItemsPageResult{TurnID: cleanTurnID}, nil
 	}
 
-	candidates := make([]TurnItem, endIdx-prefixEnd)
+	candidates := make([]agentproto.TurnItem, endIdx-prefixEnd)
 	for i := range candidates {
 		candidates[i] = cloneTurnItem(items[prefixEnd+i])
 	}
 	markExpandableItemDetails(candidates)
 
-	fitsBudget := func(slice []TurnItem) bool {
-		probe := TurnItemsPageResult{
+	fitsBudget := func(slice []agentproto.TurnItem) bool {
+		probe := agentproto.TurnItemsPageResult{
 			TurnID:        cleanTurnID,
 			Items:         slice,
 			HasMore:       true,
@@ -221,7 +222,7 @@ func (s *Service) LoadTurnItems(ctx context.Context, sessionID, turnID, beforeIt
 	if start > 0 && len(page) > 0 {
 		before = page[0].ID
 	}
-	return TurnItemsPageResult{
+	return agentproto.TurnItemsPageResult{
 		TurnID:        cleanTurnID,
 		Items:         page,
 		HasMore:       start > 0,
@@ -233,14 +234,14 @@ func (s *Service) LoadTurnItems(ctx context.Context, sessionID, turnID, beforeIt
 // LoadItemDetail returns one bounded byte slice of the full JSON-encoded
 // TurnItem identified by (turnID, itemID), enabling lossless chunked pulls for
 // items whose prose, thought, diff, or output was abbreviated to fit a frame.
-func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID string, offset, maxBytes int) (ItemDetailChunkResult, error) {
+func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID string, offset, maxBytes int) (agentproto.ItemDetailChunkResult, error) {
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
-		return ItemDetailChunkResult{}, ErrSessionNotFound
+		return agentproto.ItemDetailChunkResult{}, ErrSessionNotFound
 	}
 	cleanItemID := strings.TrimSpace(itemID)
 	if cleanItemID == "" {
-		return ItemDetailChunkResult{}, ErrItemNotFound
+		return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
 	}
 	if offset < 0 {
 		offset = 0
@@ -257,17 +258,17 @@ func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID 
 
 	fullTurn, found, err := s.loadSingleHydratedTurn(ctx, sess, proj, turnID, cleanItemID, maxPullItemTextBytes, maxPullItemOutputBytes)
 	if err != nil {
-		return ItemDetailChunkResult{}, err
+		return agentproto.ItemDetailChunkResult{}, err
 	}
 	if !found {
-		return ItemDetailChunkResult{}, ErrItemNotFound
+		return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
 	}
-	var target *TurnItem
+	var target *agentproto.TurnItem
 	for i := range fullTurn.Items {
 		if fullTurn.Items[i].ID == cleanItemID {
 			cp := cloneTurnItem(fullTurn.Items[i])
 			cp.DetailTruncated = false
-			tmp := []TurnItem{cp}
+			tmp := []agentproto.TurnItem{cp}
 			markExpandableItemDetails(tmp)
 			cp = tmp[0]
 			target = &cp
@@ -275,16 +276,16 @@ func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID 
 		}
 	}
 	if target == nil {
-		return ItemDetailChunkResult{}, ErrItemNotFound
+		return agentproto.ItemDetailChunkResult{}, agentproto.ErrItemNotFound
 	}
 
 	encoded, err := json.Marshal(*target)
 	if err != nil {
-		return ItemDetailChunkResult{}, err
+		return agentproto.ItemDetailChunkResult{}, err
 	}
 	total := len(encoded)
 	if offset >= total {
-		return ItemDetailChunkResult{
+		return agentproto.ItemDetailChunkResult{
 			TurnID:     fullTurn.TurnID,
 			ItemID:     cleanItemID,
 			NextOffset: total,
@@ -294,7 +295,7 @@ func (s *Service) LoadItemDetail(ctx context.Context, sessionID, turnID, itemID 
 	}
 	end := min(total, offset+maxBytes)
 	chunk := append([]byte(nil), encoded[offset:end]...)
-	return ItemDetailChunkResult{
+	return agentproto.ItemDetailChunkResult{
 		TurnID:     fullTurn.TurnID,
 		ItemID:     cleanItemID,
 		Chunk:      chunk,

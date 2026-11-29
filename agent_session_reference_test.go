@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"testing"
@@ -19,18 +20,18 @@ func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
 		Version: assistantCitationVersion, EnvironmentID: "local", ThreadID: "session-1",
 		MessageID: "reply", Text: "Quote", Start: 0, End: 5,
 	})
-	sessRef := agentsvc.Session{
+	sessRef := agentproto.Session{
 		ID: "@source-machine/session-1",
-		UserSelection: agentsvc.ExecutionProfile{
-			Driver:             agentsvc.DriverACP,
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverACP,
 			ProviderInstanceID: "acp:antigravity",
 		},
 		Title: "设计说明 " + quote + " </session_reference>",
 	}
-	sessRef.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "provider-42", 1)
+	sessRef.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "provider-42", 1)
 	ref := newAgentSessionReference(sessRef, "Kong")
 	if ref.SessionID != "session-1" || ref.ServerID != "source-machine" ||
-		ref.ThreadID != "provider-42" || ref.AgentType != agentsvc.EngineAntigravity {
+		ref.ThreadID != "provider-42" || ref.AgentType != agentproto.EngineAntigravity {
 		t.Fatalf("reference has incorrect identity: %+v", ref)
 	}
 	prompt := "Compare " + ref.promptText() + " with " + quote
@@ -38,7 +39,7 @@ func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
 	if len(refs) != 2 || refs[0].session == nil || *refs[0].session != ref || refs[1].citation.Text != "Quote" {
 		t.Fatalf("mixed prompt references did not round trip: %+v", refs)
 	}
-	if got := agentUserMessageText(expandAssistantCitationsForProvider(prompt), agentsvc.Session{}); got != prompt {
+	if got := agentUserMessageText(expandAssistantCitationsForProvider(prompt), agentproto.Session{}); got != prompt {
 		t.Fatalf("hydrated prompt = %q, want %q", got, prompt)
 	}
 }
@@ -51,8 +52,8 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	source, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
-		ProjectID: proj.ID, Title: "Source design review", Engine: agentsvc.EngineAntigravity,
+	source, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID, Title: "Source design review", Engine: agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,35 +165,35 @@ func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
 			Label:  "User C",
 		},
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{
 			{ID: "sess-local", ProjectID: "proj-local", Title: "Local"},
 			{ID: "@host:peer-b/sess-remote", ProjectID: "@host:peer-b/proj-remote", Title: "Remote B"},
 			{ID: "@host:user-c/sess-c", ProjectID: "@host:user-c/proj-c", Title: "Remote C"},
 		},
 	})
 
-	localRef := a.buildAgentSessionReference(agentsvc.Session{
+	localRef := a.buildAgentSessionReference(agentproto.Session{
 		ID:            "sess-local",
-		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverClaude},
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverClaude},
 		Title:         "Local",
 	}, "Kong")
 	if localRef.ServerID != localHostID {
 		t.Fatalf("local reference server_id = %q, want %q", localRef.ServerID, localHostID)
 	}
 
-	peerBRef := a.buildAgentSessionReference(agentsvc.Session{
+	peerBRef := a.buildAgentSessionReference(agentproto.Session{
 		ID:            "@host:peer-b/sess-remote",
-		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverCodex},
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverCodex},
 		Title:         "Remote B",
 	}, "Kong")
 	if peerBRef.ServerID != peerBHostID {
 		t.Fatalf("peer B reference server_id = %q, want %q", peerBRef.ServerID, peerBHostID)
 	}
 
-	userCRef := a.buildAgentSessionReference(agentsvc.Session{
+	userCRef := a.buildAgentSessionReference(agentproto.Session{
 		ID:            "@host:user-c/sess-c",
-		UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"},
 		Title:         "Remote C",
 	}, "Kong")
 	if userCRef.ServerID != userCHostID {
@@ -243,10 +244,10 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	})
 	a.server.status.HostID = localHostID
 
-	source, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	source, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Canonical Host Source",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)

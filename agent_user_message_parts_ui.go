@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -77,7 +77,7 @@ func (a *app) renderUserMessageSkillMentionChips(c *ui.Context, mc userMessageBo
 
 }
 
-func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRenderCtx, imageItems []agentsvc.MediaInput) {
+func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRenderCtx, imageItems []agentproto.MediaInput) {
 	tones, p, tx, location, itemKey, sidebarPreview := mc.tones, mc.p, mc.tx, mc.location, mc.itemKey, mc.sidebarPreview
 	if len(imageItems) > 0 {
 		ui.Row(c.Key("user-img-gallery-" + itemKey)).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -141,7 +141,7 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 							})
 						}
 					}
-					if !sidebarPreview && m.Detail != "" && m.Detail != agentsvc.ImageDetailAuto {
+					if !sidebarPreview && m.Detail != "" && m.Detail != agentproto.ImageDetailAuto {
 						detailTxt := agentImageDetailShortLabel(tx, m.Detail)
 						ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).
 							Background(p.SurfaceRaised.Alpha(0.90)).Border(0.5, p.Border).Children(func() {
@@ -155,7 +155,7 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 
 }
 
-func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRenderCtx, audioItems []agentsvc.MediaInput) {
+func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRenderCtx, audioItems []agentproto.MediaInput) {
 	tones, p, tx, location, itemKey, sidebarPreview := mc.tones, mc.p, mc.tx, mc.location, mc.itemKey, mc.sidebarPreview
 	if len(audioItems) > 0 {
 		ui.Column(c.Key("user-audio-list-" + itemKey)).Gap(6).MinWidth(0).Children(func() {
@@ -299,7 +299,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 
 }
 
-func (a *app) renderUserMessageFileChips(c *ui.Context, mc userMessageBodyRenderCtx, fileItems []agentsvc.MediaInput) {
+func (a *app) renderUserMessageFileChips(c *ui.Context, mc userMessageBodyRenderCtx, fileItems []agentproto.MediaInput) {
 	tones, p, tx, location, itemKey, sidebarPreview := mc.tones, mc.p, mc.tx, mc.location, mc.itemKey, mc.sidebarPreview
 	if len(fileItems) > 0 {
 		ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {

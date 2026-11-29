@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/translate"
 	"kong/locales"
 )
@@ -26,25 +26,25 @@ const (
 )
 
 type mobileOutboxEntry struct {
-	ID              string                  `json:"id"`
-	SessionID       string                  `json:"sessionId"`
-	ServerID        string                  `json:"serverId"`
-	BlockID         string                  `json:"blockId,omitempty"`
-	Prompt          string                  `json:"prompt"`
-	Engine          string                  `json:"engine,omitempty"`
-	Model           string                  `json:"model,omitempty"`
-	Effort          string                  `json:"effort,omitempty"`
-	SandboxMode     string                  `json:"sandboxMode,omitempty"`
-	ServiceTier     string                  `json:"serviceTier,omitempty"`
-	Attachments     []string                `json:"attachments,omitempty"`
-	Media           []agentsvc.MediaInput   `json:"media,omitempty"`
-	Skills          []agentsvc.SkillInput   `json:"skills,omitempty"`
-	Mentions        []agentsvc.MentionInput `json:"mentions,omitempty"`
-	CreatedAtMs     int64                   `json:"createdAtMs"`
-	State           string                  `json:"state"`
-	LastError       string                  `json:"lastError,omitempty"`
-	Attempts        int                     `json:"attempts,omitempty"`
-	SkipTranslation bool                    `json:"skipTranslation,omitempty"`
+	ID              string                    `json:"id"`
+	SessionID       string                    `json:"sessionId"`
+	ServerID        string                    `json:"serverId"`
+	BlockID         string                    `json:"blockId,omitempty"`
+	Prompt          string                    `json:"prompt"`
+	Engine          string                    `json:"engine,omitempty"`
+	Model           string                    `json:"model,omitempty"`
+	Effort          string                    `json:"effort,omitempty"`
+	SandboxMode     string                    `json:"sandboxMode,omitempty"`
+	ServiceTier     string                    `json:"serviceTier,omitempty"`
+	Attachments     []string                  `json:"attachments,omitempty"`
+	Media           []agentproto.MediaInput   `json:"media,omitempty"`
+	Skills          []agentproto.SkillInput   `json:"skills,omitempty"`
+	Mentions        []agentproto.MentionInput `json:"mentions,omitempty"`
+	CreatedAtMs     int64                     `json:"createdAtMs"`
+	State           string                    `json:"state"`
+	LastError       string                    `json:"lastError,omitempty"`
+	Attempts        int                       `json:"attempts,omitempty"`
+	SkipTranslation bool                      `json:"skipTranslation,omitempty"`
 }
 
 type mobileOutboxState struct {

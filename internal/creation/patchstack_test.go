@@ -1,6 +1,8 @@
 package creation
 
 import (
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,33 +120,33 @@ func TestPackBootstrapFeatureStackToggleAndExport(t *testing.T) {
 	if mig != nil || baseV1.Version != "1.0.0" {
 		t.Fatalf("unexpected initial baseline result: base=%+v mig=%+v", baseV1, mig)
 	}
-	if _, err := os.Stat(filepath.Join(RepoDir(stateDir), ".git")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(workshopslot.RepoDir(stateDir), ".git")); !os.IsNotExist(err) {
 		t.Fatalf(".git should have been excluded from archive/repo")
 	}
 
 	// Feature A edits ui.go.
-	uiPath := filepath.Join(RepoDir(stateDir), "ui.go")
+	uiPath := filepath.Join(workshopslot.RepoDir(stateDir), "ui.go")
 	if err := os.WriteFile(uiPath, []byte("package main\n\nconst title = \"Kong\"\nconst badge = \"Pro\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	featA, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{
 		Title:         "Add Pro badge",
 		PromptSummary: "Show Pro badge inside " + stateDir + " header",
-		Receipt:       &GateReceipt{V: 1, BuildID: "b1", BaseVersion: "1.0.0"},
+		Receipt:       &kongproto.GateReceipt{V: 1, BuildID: "b1", BaseVersion: "1.0.0"},
 	})
 	if err != nil || featA == nil {
 		t.Fatalf("RecordFeatureFromWorktree A: %v, %+v", err, featA)
 	}
 
 	// Feature B edits feature.go.
-	featFilePath := filepath.Join(RepoDir(stateDir), "feature.go")
+	featFilePath := filepath.Join(workshopslot.RepoDir(stateDir), "feature.go")
 	if err := os.WriteFile(featFilePath, []byte("package main\n\nfunc featureA() string { return \"on\" }\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	featB, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{
 		Title:         "Enable Feature A",
 		PromptSummary: "Turn featureA on",
-		Receipt:       &GateReceipt{V: 1, BuildID: "b2", BaseVersion: "1.0.0"},
+		Receipt:       &kongproto.GateReceipt{V: 1, BuildID: "b2", BaseVersion: "1.0.0"},
 	})
 	if err != nil || featB == nil {
 		t.Fatalf("RecordFeatureFromWorktree B: %v, %+v", err, featB)
@@ -215,7 +217,7 @@ func TestUpgradeMigrationCleanUpstreamedAndConflict(t *testing.T) {
 	}
 
 	// Feature 1: edits bottom of clean.go (will cleanly merge when upstream edits top).
-	_ = os.WriteFile(filepath.Join(RepoDir(stateDir), "clean.go"),
+	_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "clean.go"),
 		[]byte("package main\n\nconst a = 1\nconst b = 2\nconst c = 3\nconst d = 4\nconst e = 99\n"), 0644)
 	fClean, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{Title: "Bump e"})
 	if err != nil {
@@ -223,7 +225,7 @@ func TestUpgradeMigrationCleanUpstreamedAndConflict(t *testing.T) {
 	}
 
 	// Feature 2: flips fast = true in upstream.go (v2 will adopt exact same change -> upstreamed).
-	_ = os.WriteFile(filepath.Join(RepoDir(stateDir), "upstream.go"),
+	_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "upstream.go"),
 		[]byte("package main\n\nconst fast = true\n"), 0644)
 	fUpstream, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{Title: "Enable fast path"})
 	if err != nil {
@@ -231,7 +233,7 @@ func TestUpgradeMigrationCleanUpstreamedAndConflict(t *testing.T) {
 	}
 
 	// Feature 3: changes conflict.go return to "blue" (v2 changes same line to "emerald" -> conflict).
-	_ = os.WriteFile(filepath.Join(RepoDir(stateDir), "conflict.go"),
+	_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "conflict.go"),
 		[]byte("package main\n\nfunc color() string {\n\treturn \"blue\"\n}\n"), 0644)
 	fConflict, err := RecordFeatureFromWorktree(stateDir, RecordFeatureRequest{Title: "Blue accent"})
 	if err != nil {
@@ -268,27 +270,27 @@ func TestUpgradeMigrationCleanUpstreamedAndConflict(t *testing.T) {
 
 	// Materialized repo/ must have clean merge in clean.go, v2 content in upstream.go & conflict.go,
 	// and zero conflict markers anywhere on disk.
-	cleanBytes, _ := os.ReadFile(filepath.Join(RepoDir(stateDir), "clean.go"))
+	cleanBytes, _ := os.ReadFile(filepath.Join(workshopslot.RepoDir(stateDir), "clean.go"))
 	if !strings.Contains(string(cleanBytes), "const a = 100") || !strings.Contains(string(cleanBytes), "const e = 99") {
 		t.Fatalf("expected 3-way merged clean.go, got:\n%s", cleanBytes)
 	}
-	conflictBytes, _ := os.ReadFile(filepath.Join(RepoDir(stateDir), "conflict.go"))
+	conflictBytes, _ := os.ReadFile(filepath.Join(workshopslot.RepoDir(stateDir), "conflict.go"))
 	if strings.Contains(string(conflictBytes), "<<<<<<<") || !strings.Contains(string(conflictBytes), "emerald") {
 		t.Fatalf("expected clean official v2 in conflict.go with zero conflict markers, got:\n%s", conflictBytes)
 	}
 
-	feats, err := ListFeatures(stateDir)
+	feats, err := workshopslot.ListFeatures(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	statusByID := map[string]FeaturePatch{}
+	statusByID := map[string]kongproto.FeaturePatch{}
 	for _, f := range feats {
 		statusByID[f.ID] = f
 	}
-	if statusByID[fUpstream.ID].Status != FeatureStatusUpstreamed || statusByID[fUpstream.ID].UpstreamedInVersion != "2.0.0" {
+	if statusByID[fUpstream.ID].Status != kongproto.FeatureStatusUpstreamed || statusByID[fUpstream.ID].UpstreamedInVersion != "2.0.0" {
 		t.Fatalf("expected upstreamed feature retirement, got %+v", statusByID[fUpstream.ID])
 	}
-	if statusByID[fConflict.ID].Status != FeatureStatusNeedsAdaptation {
+	if statusByID[fConflict.ID].Status != kongproto.FeatureStatusNeedsAdaptation {
 		t.Fatalf("expected conflict feature isolated as needs_adaptation, got %+v", statusByID[fConflict.ID])
 	}
 	prompt := BuildAdaptationPrompt(stateDir, statusByID[fConflict.ID])
@@ -327,7 +329,7 @@ func TestPackSourceStrictAllowlistAndSizeCap(t *testing.T) {
 		t.Fatalf("BootstrapBaselineFromArchive: %v", err)
 	}
 
-	repo := RepoDir(stateDir)
+	repo := workshopslot.RepoDir(stateDir)
 	for _, want := range []string{
 		"go.mod",
 		"ui.go",
@@ -395,7 +397,7 @@ func TestIsWorktreeDirtyMatchesWorktreeDiffSemantics(t *testing.T) {
 	}
 
 	// Ignored paths do not dirty the worktree.
-	repo := RepoDir(stateDir)
+	repo := workshopslot.RepoDir(stateDir)
 	writeTestRepoTree(t, repo, map[string]string{
 		".DS_Store":     "junk",
 		"docs/notes.md": "ignored",

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 )
@@ -42,7 +42,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 	})
 }
 
-func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField) {
+func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField) {
 	p, tones, tx, pv, req := rc.Palette, rc.Tones, rc.Tx, rc.Pane, rc.Req
 	fieldLabel := firstNonEmpty(strings.TrimSpace(field.Title), field.Name)
 	vals := pv.reqDeck.reqDraftAnswers[field.Name]
@@ -80,7 +80,7 @@ func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field age
 	})
 }
 
-func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, fieldLabel string, vals []string) {
+func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string) {
 	dark, p, tones, surf, tx, pv, req, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
 	checked := len(vals) > 0 && (strings.EqualFold(strings.TrimSpace(vals[0]), "true") || vals[0] == "1")
@@ -144,7 +144,7 @@ func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, fi
 	})
 }
 
-func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, vals []string) {
+func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, vals []string) {
 	p, tones, surf, pv, req, submitting, disableMotion :=
 		rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
 	cur := ""
@@ -192,7 +192,7 @@ func (a *app) renderAgentMcpOptionField(c *ui.Context, rc agentReqRenderCtx, fie
 	})
 }
 
-func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, vals []string) {
+func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, vals []string) {
 	p, tones, surf, pv, req, submitting, disableMotion :=
 		rc.Palette, rc.Tones, rc.Surface, rc.Pane, rc.Req, rc.Submitting, rc.DisableMotion
 	ui.Row(c.Key("mcp-arr-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
@@ -259,7 +259,7 @@ func (a *app) renderAgentMcpArrayField(c *ui.Context, rc agentReqRenderCtx, fiel
 	})
 }
 
-func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field agentsvc.ElicitationField, fieldLabel string, vals []string, valid bool, errMsg string) {
+func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string, valid bool, errMsg string) {
 	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	ph := tx.AgentReqFieldPlaceholder()
@@ -318,7 +318,7 @@ func (a *app) renderAgentMcpTextField(c *ui.Context, rc agentReqRenderCtx, field
 				return
 			}
 			st.triggerBurst(c, disableMotion)
-			a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+			a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 				Action:             "accept",
 				Answers:            buildAgentMcpFormAnswers(req, pv),
 				HandlerAttribution: "user",

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 )
@@ -11,7 +11,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 	c *ui.Context,
 	p uiPalette,
 	tx locales.Messages,
-	filtered []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	detailPending bool,
 ) {
 	st := &a.settings.schedTasks
@@ -57,7 +57,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 			settingsDangerButton(c, "sched-deliv-clear-confirm", p, confirmLbl).
 				Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
 				if detailPending {
-					a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+					a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 						ID:          st.delivUI.deliveriesTaskID,
 						DeliveryIDs: []string{st.delivUI.selectedDeliveryID},
 					})
@@ -68,13 +68,13 @@ func (a *app) renderDeliveriesActionConfirmBar(
 					for _, d := range filtered {
 						ids = append(ids, d.ID)
 					}
-					a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+					a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 						ID:          st.delivUI.deliveriesTaskID,
 						DeliveryIDs: ids,
 					})
 					return
 				}
-				a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+				a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 					ID:  st.delivUI.deliveriesTaskID,
 					All: true,
 				})
@@ -87,7 +87,7 @@ func (a *app) renderDeliveriesDialogFooter(
 	c *ui.Context,
 	p uiPalette,
 	tx locales.Messages,
-	filtered []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	closeDialog func(),
 ) {
 	st := &a.settings.schedTasks
@@ -109,7 +109,7 @@ func (a *app) renderDeliveriesDialogFooter(
 					st.delivUI.deliveriesConfirmDeleteID = st.delivUI.selectedDeliveryID
 					return
 				}
-				a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+				a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 					ID:          st.delivUI.deliveriesTaskID,
 					DeliveryIDs: []string{st.delivUI.selectedDeliveryID},
 				})
@@ -244,7 +244,7 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 				settingsDangerButton(c, "sched-task-rot-confirm", p, tx.SchedTaskWebhookRotateAction()).Grow(1).MinHeight(btnH).OnClick(func() {
 					sid, tid := st.rotateServerID, st.rotateTaskID
 					cancel()
-					a.rotateScheduledTaskWebhookTokenAsync(sid, tid, func(task agentsvc.ScheduledTask, err error) {
+					a.rotateScheduledTaskWebhookTokenAsync(sid, tid, func(task agentproto.ScheduledTask, err error) {
 						if err != nil {
 							if st.editorUI.editorOpen && normalizeServerID(st.editorUI.draft.serverID) == normalizeServerID(sid) && st.editorUI.draft.editingID == tid {
 								st.editorUI.editorErr = err.Error()

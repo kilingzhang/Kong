@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -100,7 +101,7 @@ type extDeliveryRateState struct {
 
 type extensionSessionInbox struct {
 	mu           sync.Mutex
-	bySess       map[string][]ExtensionInboxItem
+	bySess       map[string][]agentproto.ExtensionInboxItem
 	rates        map[string]*extDeliveryRateState // key: pluginID + "\x00" + sessionID
 	extMu        sync.RWMutex
 	bridge       ExtensionRuntimeBridge
@@ -109,7 +110,7 @@ type extensionSessionInbox struct {
 
 func newExtensionSessionInbox() *extensionSessionInbox {
 	return &extensionSessionInbox{
-		bySess:       make(map[string][]ExtensionInboxItem),
+		bySess:       make(map[string][]agentproto.ExtensionInboxItem),
 		rates:        make(map[string]*extDeliveryRateState),
 		receiptWakes: make(map[string]map[string]bool),
 	}
@@ -167,7 +168,7 @@ func (s *Service) InvalidateAllExtensionCaches() {
 	s.syncAntigravitySkillConfig(false)
 	s.invalidateClaudeProbeCacheForExtensions()
 	go s.SyncCodexExtensionSkillRoots(context.Background(), "")
-	if drv, ok := s.Driver(DriverClaude); ok {
+	if drv, ok := s.Driver(agentproto.DriverClaude); ok {
 		if recycler, ok := drv.(interface{ RecycleIdleSessions() }); ok {
 			recycler.RecycleIdleSessions()
 		}
@@ -175,7 +176,7 @@ func (s *Service) InvalidateAllExtensionCaches() {
 }
 
 // ExtensionSkillsForProject enumerates skills exposed by active extensions for (projectID, projectRoot).
-func (s *Service) ExtensionSkillsForProject(projectID, projectRoot string) []SkillMeta {
+func (s *Service) ExtensionSkillsForProject(projectID, projectRoot string) []agentproto.SkillMeta {
 	b := s.ExtensionBridge()
 	if b == nil || !b.HasActiveExtensions() {
 		return nil
@@ -184,7 +185,7 @@ func (s *Service) ExtensionSkillsForProject(projectID, projectRoot string) []Ski
 	if len(specs) == 0 {
 		return nil
 	}
-	var out []SkillMeta
+	var out []agentproto.SkillMeta
 	seen := make(map[string]bool)
 	for _, sp := range specs {
 		includeAll := len(sp.IncludeNames) == 0 || slices.Contains(sp.IncludeNames, "*")
@@ -205,7 +206,7 @@ func (s *Service) ExtensionSkillsForProject(projectID, projectRoot string) []Ski
 }
 
 // ExtensionSkillsForCwd resolves projectID from cwd (if registered) and returns active extension skills.
-func (s *Service) ExtensionSkillsForCwd(cwd string) []SkillMeta {
+func (s *Service) ExtensionSkillsForCwd(cwd string) []agentproto.SkillMeta {
 	b := s.ExtensionBridge()
 	if b == nil || !b.HasActiveExtensions() {
 		return nil
@@ -233,7 +234,7 @@ func (s *Service) matchProjectForCwd(cwd string) (projectID string, projectRoot 
 		cleanCwd = filepath.Clean(resolved)
 	}
 	snap := s.store.Snapshot()
-	var best *Project
+	var best *agentproto.Project
 	var bestRootLen int
 	for i := range snap.Projects {
 		p := &snap.Projects[i]
@@ -255,7 +256,7 @@ func (s *Service) matchProjectForCwd(cwd string) (projectID string, projectRoot 
 		return best.ID, best.RootPath
 	}
 	// Fall back to active session worktrees stored outside the project's primary root.
-	var bestWtProj *Project
+	var bestWtProj *agentproto.Project
 	var bestWtLen int
 	for _, sess := range snap.Sessions {
 		if sess.ArchivedAt != nil || strings.TrimSpace(sess.WorktreePath) == "" {
@@ -285,13 +286,13 @@ func (s *Service) matchProjectForCwd(cwd string) (projectID string, projectRoot 
 
 // ResolveSessionContextForCwd resolves an unambiguous active session for cwd, refusing silently
 // guessing when >=2 concurrent sessions are running in cwd.
-func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextOutput {
+func (s *Service) ResolveSessionContextForCwd(cwd string) agentproto.ResolveSessionContextOutput {
 	cleanCwd := filepath.Clean(strings.TrimSpace(cwd))
 	if cleanCwd == "" {
-		return ResolveSessionContextOutput{}
+		return agentproto.ResolveSessionContextOutput{}
 	}
 	snap := s.store.Snapshot()
-	var matchedProj *Project
+	var matchedProj *agentproto.Project
 	for i := range snap.Projects {
 		p := &snap.Projects[i]
 		if p.ArchivedAt != nil {
@@ -305,7 +306,7 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 		}
 	}
 	if matchedProj == nil {
-		return ResolveSessionContextOutput{}
+		return agentproto.ResolveSessionContextOutput{}
 	}
 
 	var runningIDs []string
@@ -324,7 +325,7 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 	}
 
 	if len(runningIDs) == 1 {
-		return ResolveSessionContextOutput{
+		return agentproto.ResolveSessionContextOutput{
 			Resolved:    true,
 			SessionID:   runningIDs[0],
 			ProjectID:   matchedProj.ID,
@@ -332,7 +333,7 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 		}
 	}
 	if len(runningIDs) > 1 {
-		return ResolveSessionContextOutput{
+		return agentproto.ResolveSessionContextOutput{
 			Ambiguous:         true,
 			ProjectID:         matchedProj.ID,
 			ProjectRoot:       matchedProj.RootPath,
@@ -340,14 +341,14 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 		}
 	}
 	if recentIdleID != "" {
-		return ResolveSessionContextOutput{
+		return agentproto.ResolveSessionContextOutput{
 			Resolved:    true,
 			SessionID:   recentIdleID,
 			ProjectID:   matchedProj.ID,
 			ProjectRoot: matchedProj.RootPath,
 		}
 	}
-	return ResolveSessionContextOutput{
+	return agentproto.ResolveSessionContextOutput{
 		ProjectID:   matchedProj.ID,
 		ProjectRoot: matchedProj.RootPath,
 	}
@@ -355,10 +356,10 @@ func (s *Service) ResolveSessionContextForCwd(cwd string) ResolveSessionContextO
 
 // ResolveVisibleSessionByThreadID resolves a native provider thread/conversation ID
 // (including hidden subagent child threads) to its owning non-archived visible Session.
-func (s *Service) ResolveVisibleSessionByThreadID(threadID string) (Session, Project, bool) {
+func (s *Service) ResolveVisibleSessionByThreadID(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	sess, proj, ok := s.resolveSessionByThreadID(threadID)
 	if !ok {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	for depth := 0; depth < 8 && sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) != ""; depth++ {
 		parentSess, parentProj, found := s.store.FindSession(strings.TrimSpace(sess.Lineage.ParentSessionID))
@@ -368,7 +369,7 @@ func (s *Service) ResolveVisibleSessionByThreadID(threadID string) (Session, Pro
 		sess, proj = parentSess, parentProj
 	}
 	if sess.ArchivedAt != nil || sess.Status == "archived" {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return sess, proj, true
 }

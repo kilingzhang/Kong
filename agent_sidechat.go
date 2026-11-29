@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"math"
 	"slices"
@@ -9,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -37,17 +37,17 @@ func parseAgentSideChatCommand(text string) (string, bool) {
 }
 
 // codexSideChatsFor returns the live side chats opened beside parentID.
-func (a *app) agentSideChatsFor(parentID string) []agentsvc.Session {
+func (a *app) agentSideChatsFor(parentID string) []agentproto.Session {
 	if parentID == "" {
 		return nil
 	}
-	var chats []agentsvc.Session
+	var chats []agentproto.Session
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parentID && sess.ArchivedAt == nil {
 			chats = append(chats, sess)
 		}
 	}
-	slices.SortStableFunc(chats, func(left, right agentsvc.Session) int {
+	slices.SortStableFunc(chats, func(left, right agentproto.Session) int {
 		switch {
 		case left.CreatedAt < right.CreatedAt:
 			return -1
@@ -60,7 +60,7 @@ func (a *app) agentSideChatsFor(parentID string) []agentsvc.Session {
 	return chats
 }
 
-func (a *app) agentSideChatDisabledReasonForSession(tx locales.Messages, sess agentsvc.Session, hasSession bool) string {
+func (a *app) agentSideChatDisabledReasonForSession(tx locales.Messages, sess agentproto.Session, hasSession bool) string {
 	if !hasSession || sess.ID == "" {
 		return tx.AgentSideChatNeedsParentMessage()
 	}
@@ -86,16 +86,16 @@ func isDraftSideChatBlock(blk *UIBlock) bool {
 	return blk != nil && blk.Kind == blockKindAgentChat && blk.Companion && blk.SessionID == "" && blk.OwnerSessionID != ""
 }
 
-func (a *app) draftSideChatPreviewSession(blk *UIBlock, pv *agentPaneView) (agentsvc.Session, bool) {
+func (a *app) draftSideChatPreviewSession(blk *UIBlock, pv *agentPaneView) (agentproto.Session, bool) {
 	if a == nil || !isDraftSideChatBlock(blk) {
-		return agentsvc.Session{}, false
+		return agentproto.Session{}, false
 	}
 	parent, ok := a.agentFindSession(blk.OwnerSessionID)
 	if !ok {
-		return agentsvc.Session{}, false
+		return agentproto.Session{}, false
 	}
 	sel := parent.UserSelection
-	sel.ID = agentsvc.ProfileSlotInherit
+	sel.ID = agentproto.ProfileSlotInherit
 	sandbox := parent.RuntimeMode
 	if pv != nil {
 		if pv.pickerUI.modelOverride != "" {
@@ -109,17 +109,17 @@ func (a *app) draftSideChatPreviewSession(blk *UIBlock, pv *agentPaneView) (agen
 		}
 	}
 	if sandbox == "" {
-		sandbox = agentsvc.RuntimeModeFullAccess
+		sandbox = agentproto.RuntimeModeFullAccess
 	}
-	return agentsvc.Session{
+	return agentproto.Session{
 		ProjectID:     parent.ProjectID,
 		RuntimeMode:   sandbox,
 		UserSelection: sel,
-		Lineage: agentsvc.SessionLineage{
-			Kind:            agentsvc.LineageKindSideChatFleeting,
+		Lineage: agentproto.SessionLineage{
+			Kind:            agentproto.LineageKindSideChatFleeting,
 			ParentSessionID: parent.ID,
 		},
-		SideChat: &agentsvc.SideChatState{},
+		SideChat: &agentproto.SideChatState{},
 	}, true
 }
 
@@ -211,10 +211,10 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 	}
 	var (
 		atts         []string
-		media        []agentsvc.MediaInput
-		skills       []agentsvc.SkillInput
-		origMentions []agentsvc.MentionInput
-		mentions     []agentsvc.MentionInput
+		media        []agentproto.MediaInput
+		skills       []agentproto.SkillInput
+		origMentions []agentproto.MentionInput
+		mentions     []agentproto.MentionInput
 	)
 	if fromComposer {
 		atts = cloneAgentStrings(pv.attachments)
@@ -260,7 +260,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 	})
 }
 
-func (a *app) agentRequestDeleteSideChat(sess agentsvc.Session) {
+func (a *app) agentRequestDeleteSideChat(sess agentproto.Session) {
 	if sess.ID == "" {
 		return
 	}
@@ -295,17 +295,17 @@ func (a *app) agentRootCompanionParentID(sessionID string) string {
 }
 
 // codexSubagentsFor returns active child subagent sessions owned by parentID ordered by creation time.
-func (a *app) agentSubagentsFor(parentID string) []agentsvc.Session {
+func (a *app) agentSubagentsFor(parentID string) []agentproto.Session {
 	if parentID == "" {
 		return nil
 	}
-	var subs []agentsvc.Session
+	var subs []agentproto.Session
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsSubagent() && sess.ArchivedAt == nil && sess.Lineage.ParentSessionID == parentID {
 			subs = append(subs, sess)
 		}
 	}
-	slices.SortStableFunc(subs, func(left, right agentsvc.Session) int {
+	slices.SortStableFunc(subs, func(left, right agentproto.Session) int {
 		switch {
 		case left.CreatedAt < right.CreatedAt:
 			return -1
@@ -319,7 +319,7 @@ func (a *app) agentSubagentsFor(parentID string) []agentsvc.Session {
 }
 
 // codexResolveSubagentSession finds an active subagent session by session ID or thread ID.
-func (a *app) agentResolveSubagentSession(sessionID, threadID string) (agentsvc.Session, bool) {
+func (a *app) agentResolveSubagentSession(sessionID, threadID string) (agentproto.Session, bool) {
 	sid := strings.TrimSpace(sessionID)
 	tid := strings.TrimSpace(threadID)
 	if sid != "" {
@@ -338,7 +338,7 @@ func (a *app) agentResolveSubagentSession(sessionID, threadID string) (agentsvc.
 			}
 		}
 	}
-	return agentsvc.Session{}, false
+	return agentproto.Session{}, false
 }
 
 func (a *app) isOwnedCompanionChatBlock(blk *UIBlock, rootParentID string) bool {
@@ -571,7 +571,7 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(snap *agentsvc.IndexSnapshot, deleted bool) {
+	apply := func(snap *agentproto.IndexSnapshot, deleted bool) {
 		if !deleted {
 			return
 		}
@@ -588,8 +588,8 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
-			Deleted bool                    `json:"deleted"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+			Deleted bool                      `json:"deleted"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.close", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -607,7 +607,7 @@ func (a *app) agentPromoteSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+	apply := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		a.invalidateAllWindows()
 		_ = sess
@@ -617,8 +617,8 @@ func (a *app) agentPromoteSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.promote", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -641,7 +641,7 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+	apply := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		a.invalidateAllWindows()
 		_ = sess
@@ -652,8 +652,8 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.merge_back", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {

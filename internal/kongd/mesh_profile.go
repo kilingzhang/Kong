@@ -6,13 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
@@ -115,7 +115,7 @@ func meshProfileContentEqual(a, b kongproto.MeshProfile) bool {
 func (s *Server) applyMeshProfileSideEffects(p kongproto.MeshProfile) {
 	if s.agent != nil {
 		s.agent.SetPromptSuggestionsEnabled(p.Developer.PromptSuggestions)
-		s.agent.ConfigureArchivePolicy(context.Background(), agentsvc.ArchivePolicyConfig{
+		s.agent.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{
 			SettledAfter: p.Archive.AutoArchiveSettledAfter,
 		})
 	}

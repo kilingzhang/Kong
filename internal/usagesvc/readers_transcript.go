@@ -9,6 +9,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"hash/fnv"
 	"io"
+	"kong/internal/kongproto"
 	"os"
 	"strings"
 )
@@ -84,7 +85,7 @@ func parsePiLine(line []byte, state *PiScanState) []UsageRecord {
 	}
 
 	outTok := rawNonNegInt64(usage.Output)
-	totals := TokenTotals{
+	totals := kongproto.TokenTotals{
 		UncachedInputTokens: rawNonNegInt64(usage.Input),
 		CachedInputTokens:   rawNonNegInt64(usage.CacheRead),
 		CacheCreationTokens: rawNonNegInt64(usage.CacheWrite),
@@ -113,14 +114,14 @@ func parsePiLine(line []byte, state *PiScanState) []UsageRecord {
 	}
 	dkBytes, _ := json.Marshal([]string{"pi", root.ID, root.Timestamp, model})
 	return []UsageRecord{{
-		Provider:        ProviderPi,
+		Provider:        kongproto.ProviderPi,
 		TimestampMs:     tsMs,
 		Model:           model,
 		RateModel:       rateModel,
 		SessionID:       state.SessionID,
 		Totals:          totals,
 		ReportedCostUSD: reportedCost,
-		Speed:           SpeedStandard,
+		Speed:           kongproto.SpeedStandard,
 		DedupeKey:       string(dkBytes),
 	}}
 }
@@ -154,8 +155,8 @@ type grokTotalsRaw struct {
 	costUsdTicks        *float64
 }
 
-func (g grokTotalsRaw) toTotals() TokenTotals {
-	return TokenTotals{
+func (g grokTotalsRaw) toTotals() kongproto.TokenTotals {
+	return kongproto.TokenTotals{
 		UncachedInputTokens: max(0, g.inputTokens-g.cachedReadTokens-g.cacheCreationTokens),
 		CachedInputTokens:   g.cachedReadTokens,
 		CacheCreationTokens: g.cacheCreationTokens,
@@ -252,13 +253,13 @@ func parseGrokLine(line []byte) []UsageRecord {
 			return nil
 		}
 		return []UsageRecord{{
-			Provider:        ProviderGrok,
+			Provider:        kongproto.ProviderGrok,
 			TimestampMs:     tsMs,
 			Model:           "grok",
 			SessionID:       sid,
 			Totals:          tot,
 			ReportedCostUSD: grokTicksToUSD(topLevel.costUsdTicks),
-			Speed:           SpeedStandard,
+			Speed:           kongproto.SpeedStandard,
 			DedupeKey:       makeDK("grok"),
 		}}
 	}
@@ -295,13 +296,13 @@ func parseGrokLine(line []byte) []UsageRecord {
 			rep = &v
 		}
 		out = append(out, UsageRecord{
-			Provider:        ProviderGrok,
+			Provider:        kongproto.ProviderGrok,
 			TimestampMs:     tsMs,
 			Model:           e.model,
 			SessionID:       sid,
 			Totals:          tot,
 			ReportedCostUSD: rep,
-			Speed:           SpeedStandard,
+			Speed:           kongproto.SpeedStandard,
 			DedupeKey:       makeDK(e.model),
 		})
 	}
@@ -387,7 +388,7 @@ func parseOpenCodeMessageWithFallback(raw []byte, fb openCodeMessageFallback) *U
 		cacheWrite = nonNegInt64(cacheMap["write"])
 	}
 	// OpenCode output excludes reasoning; Kong/T3 normalize outputTokens inclusive of reasoning.
-	totals := TokenTotals{
+	totals := kongproto.TokenTotals{
 		UncachedInputTokens: nonNegInt64(tokens["input"]),
 		CachedInputTokens:   cacheRead,
 		CacheCreationTokens: cacheWrite,
@@ -422,14 +423,14 @@ func parseOpenCodeMessageWithFallback(raw []byte, fb openCodeMessageFallback) *U
 		dk = "opencode:" + id
 	}
 	return &UsageRecord{
-		Provider:        ProviderOpenCode,
+		Provider:        kongproto.ProviderOpenCode,
 		TimestampMs:     tsMs,
 		Model:           model,
 		RateModel:       rateModel,
 		SessionID:       sid,
 		Totals:          totals,
 		ReportedCostUSD: repCost,
-		Speed:           SpeedStandard,
+		Speed:           kongproto.SpeedStandard,
 		DedupeKey:       dk,
 	}
 }
@@ -527,7 +528,7 @@ func parseMuseLine(line []byte) []UsageRecord {
 	output := rawNonNegInt64(ev.Usage.OutputTokens)
 	reasoning := min(output, rawNonNegInt64(ev.Usage.ReasoningTokens))
 
-	totals := TokenTotals{
+	totals := kongproto.TokenTotals{
 		UncachedInputTokens: max(0, input-cached-cacheWrite),
 		CachedInputTokens:   cached,
 		CacheCreationTokens: cacheWrite,
@@ -544,12 +545,12 @@ func parseMuseLine(line []byte) []UsageRecord {
 	}
 	dkBytes, _ := json.Marshal([]string{"muse", srcID})
 	return []UsageRecord{{
-		Provider:    ProviderMuse,
+		Provider:    kongproto.ProviderMuse,
 		TimestampMs: recordedAt / 1000,
 		Model:       model,
 		SessionID:   root.Stream.ID,
 		Totals:      totals,
-		Speed:       SpeedStandard,
+		Speed:       kongproto.SpeedStandard,
 		DedupeKey:   string(dkBytes),
 	}}
 }
@@ -575,19 +576,19 @@ var (
 	museMarkers = [][]byte{[]byte(`"model_completed"`), []byte(`"automated_review_completed"`)}
 )
 
-func lineMatchesProvider(trimmed []byte, provider ProviderKind) bool {
-	if provider == ProviderClaude {
+func lineMatchesProvider(trimmed []byte, provider kongproto.ProviderKind) bool {
+	if provider == kongproto.ProviderClaude {
 		return bytes.Contains(trimmed, claudeAssistantMarker) && bytes.Contains(trimmed, claudeUsageMarker)
 	}
 	var markers [][]byte
 	switch provider {
-	case ProviderCodex:
+	case kongproto.ProviderCodex:
 		markers = agentMarkers
-	case ProviderPi:
+	case kongproto.ProviderPi:
 		markers = piMarkers
-	case ProviderGrok:
+	case kongproto.ProviderGrok:
 		markers = grokMarkers
-	case ProviderMuse:
+	case kongproto.ProviderMuse:
 		markers = museMarkers
 	default:
 		return true
@@ -616,7 +617,7 @@ func compactUsageRecords(records []UsageRecord) []UsageRecord {
 		}
 		if idx, exists := seenIdx[rec.DedupeKey]; exists {
 			hasDup = true
-			if rec.Provider == ProviderGrok {
+			if rec.Provider == kongproto.ProviderGrok {
 				out[idx] = smallestGrokCopy(out[idx], rec)
 			} else {
 				out[idx] = mergeUsageCopies(out[idx], rec)
@@ -656,8 +657,8 @@ func readGuardWindow(f *os.File, offset int64) (int, uint64, error) {
 	return n, fnv64Bytes(buf[:n]), nil
 }
 
-func readTranscriptFile(path string, provider ProviderKind, size int64, prev *cachedTranscriptFile) (transcriptReadOutput, error) {
-	if provider == ProviderOpenCode {
+func readTranscriptFile(path string, provider kongproto.ProviderKind, size int64, prev *cachedTranscriptFile) (transcriptReadOutput, error) {
+	if provider == kongproto.ProviderOpenCode {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return transcriptReadOutput{}, err
@@ -716,10 +717,10 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 			}
 		}
 		switch provider {
-		case ProviderCodex:
+		case kongproto.ProviderCodex:
 			cp := agentSt
 			out.agentState = &cp
-		case ProviderPi:
+		case kongproto.ProviderPi:
 			cp := piSt
 			out.piState = &cp
 		}
@@ -729,12 +730,12 @@ func readTranscriptFile(path string, provider ProviderKind, size int64, prev *ca
 
 func tryResumeTranscriptState(
 	f *os.File,
-	provider ProviderKind,
+	provider kongproto.ProviderKind,
 	size int64,
 	isZst bool,
 	prev *cachedTranscriptFile,
 ) (startOffset int64, resumed bool, agentSt AgentScanState, piSt PiScanState) {
-	if provider == ProviderCodex {
+	if provider == kongproto.ProviderCodex {
 		agentSt = initialAgentScanState()
 	}
 	if isZst || prev == nil || prev.ResumeOffset <= 0 || size < prev.ResumeOffset {
@@ -742,9 +743,9 @@ func tryResumeTranscriptState(
 	}
 	canResume := false
 	switch provider {
-	case ProviderCodex:
+	case kongproto.ProviderCodex:
 		canResume = prev.AgentState != nil
-	case ProviderPi:
+	case kongproto.ProviderPi:
 		canResume = prev.PiState != nil
 	default:
 		canResume = true
@@ -756,7 +757,7 @@ func tryResumeTranscriptState(
 	if gErr != nil || glen != prev.GuardLen || ghash != prev.GuardHash {
 		return 0, false, agentSt, piSt
 	}
-	if provider == ProviderCodex && prev.AgentState != nil {
+	if provider == kongproto.ProviderCodex && prev.AgentState != nil {
 		agentSt = *prev.AgentState
 		if len(prev.AgentState.UnreportedRequests) > 0 {
 			agentSt.UnreportedRequests = append([]agentUnreportedRequest(nil), prev.AgentState.UnreportedRequests...)
@@ -769,7 +770,7 @@ func tryResumeTranscriptState(
 			cp := *prev.AgentState.LatestCumulativeAtMs
 			agentSt.LatestCumulativeAtMs = &cp
 		}
-	} else if provider == ProviderPi && prev.PiState != nil {
+	} else if provider == kongproto.ProviderPi && prev.PiState != nil {
 		piSt = *prev.PiState
 	}
 	return prev.ResumeOffset, true, agentSt, piSt
@@ -777,7 +778,7 @@ func tryResumeTranscriptState(
 
 func scanTranscriptReaderLines(
 	br *bufio.Reader,
-	provider ProviderKind,
+	provider kongproto.ProviderKind,
 	startOffset int64,
 	agentSt *AgentScanState,
 	piSt *PiScanState,
@@ -793,15 +794,15 @@ func scanTranscriptReaderLines(
 		}
 		var recs []UsageRecord
 		switch provider {
-		case ProviderClaude:
+		case kongproto.ProviderClaude:
 			recs = parseClaudeLine(trimmed)
-		case ProviderCodex:
+		case kongproto.ProviderCodex:
 			recs = parseAgentLine(trimmed, agentSt)
-		case ProviderPi:
+		case kongproto.ProviderPi:
 			recs = parsePiLine(trimmed, piSt)
-		case ProviderGrok:
+		case kongproto.ProviderGrok:
 			recs = parseGrokLine(trimmed)
-		case ProviderMuse:
+		case kongproto.ProviderMuse:
 			recs = parseMuseLine(trimmed)
 		}
 		if len(recs) == 0 {

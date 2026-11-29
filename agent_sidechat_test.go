@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"os"
 	"path/filepath"
@@ -58,14 +59,14 @@ func TestSidebarHidesSideChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
 
 	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
-	for _, list := range [][]agentsvc.Session{working, pinned, recents, settled} {
+	for _, list := range [][]agentproto.Session{working, pinned, recents, settled} {
 		for _, sess := range list {
 			if sess.ID == side.ID {
 				t.Fatalf("side chat appeared in the sidebar shelves")
@@ -94,7 +95,7 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +210,12 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	side, _, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Side question"})
+	side, _, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Side question"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, _, err := h.svc.StartTurnWithOptions(ctx, side.ID, "Side question", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := h.svc.StartTurnWithOptions(ctx, side.ID, "Side question", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	h.tr.emitNotify(ctx, "turn/completed", map[string]any{
@@ -279,7 +280,7 @@ func TestParentChatListsSideChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	if _, snap, err = h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
+	if _, snap, err = h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
@@ -444,7 +445,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 		return
 	}
 
-	var side agentsvc.Session
+	var side agentproto.Session
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsSideChat() {
 			side = sess
@@ -480,7 +481,7 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	if _, snap, err = h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
+	if _, snap, err = h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
@@ -553,7 +554,7 @@ func TestSideChatClosePanePreservesUnused(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +639,7 @@ func TestSideChatToolbarFitsNarrowWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,12 +671,12 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	const host = "workstation"
 	const parentID = "@workstation/parent"
 	const sideID = "@workstation/side"
-	serverID, wire := a.routeAgentRPC(localServerID, agentsvc.CreateSideChatOptions{ParentSessionID: parentID})
+	serverID, wire := a.routeAgentRPC(localServerID, agentproto.CreateSideChatOptions{ParentSessionID: parentID})
 	params, ok := wire.(json.RawMessage)
 	if !ok {
 		t.Fatalf("expected serialized RPC params, got %T", wire)
 	}
-	var opts agentsvc.CreateSideChatOptions
+	var opts agentproto.CreateSideChatOptions
 	if err := json.Unmarshal(params, &opts); err != nil {
 		t.Fatal(err)
 	}
@@ -684,8 +685,8 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	}
 
 	var response struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	raw := json.RawMessage(`{"session":{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}},"index":{"sessions":[{"id":"parent","lineage":{"kind":"root"}},{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}}]}}`)
 	if err := json.Unmarshal(qualifyAgentRawPayload(host, raw), &response); err != nil {
@@ -705,8 +706,8 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	assertListed()
 
 	// Broadcasts arrive as Go structs; verify the link survives that path too.
-	a.applyAgentIndex(qualifyAgentIndex(host, agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{{ID: "parent"}, {ID: "side", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}}},
+	a.applyAgentIndex(qualifyAgentIndex(host, agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{ID: "parent"}, {ID: "side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}}},
 	}))
 	assertListed()
 }
@@ -717,26 +718,26 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	archivedAt := int64(42)
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
-		Sessions: []agentsvc.Session{
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
+		Sessions: []agentproto.Session{
 			{
 				ID:        "parent",
 				ProjectID: "project",
 				Title:     "Parent",
-				ProviderThreads: []agentsvc.ProviderThreadBinding{{
+				ProviderThreads: []agentproto.ProviderThreadBinding{{
 					Ref:                "pt-1",
-					Driver:             agentsvc.DriverCodex,
+					Driver:             agentproto.DriverCodex,
 					ProviderInstanceID: "codex:default",
 					NativeThreadID:     "parent-thread",
 				}},
 				ActiveThreadRef: "pt-1",
 			},
-			{ID: "visible", ProjectID: "project", Title: "Current side chat", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
+			{ID: "visible", ProjectID: "project", Title: "Current side chat", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
 		},
-		ArchivedSessions: []agentsvc.Session{
+		ArchivedSessions: []agentproto.Session{
 			{ID: "archived", ProjectID: "project", Title: "Archived main thread", ArchivedAt: &archivedAt},
-			{ID: "hidden", ProjectID: "project", Title: "Archived side chat", ArchivedAt: &archivedAt, Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
+			{ID: "hidden", ProjectID: "project", Title: "Archived side chat", ArchivedAt: &archivedAt, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
 		},
 	})
 	wl := a.ensureLayout()
@@ -838,8 +839,8 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 
 	pv := a.agent.ensurePaneView(blk.ID)
 	tracePath := filepath.Join(h.repoDir, "trace.txt")
-	skill := agentsvc.SkillInput{Name: "debug", Path: filepath.Join(h.repoDir, "skills", "debug", "SKILL.md")}
-	mention := agentsvc.MentionInput{Name: "main.go", Path: filepath.Join(h.repoDir, "main.go")}
+	skill := agentproto.SkillInput{Name: "debug", Path: filepath.Join(h.repoDir, "skills", "debug", "SKILL.md")}
+	mention := agentproto.MentionInput{Name: "main.go", Path: filepath.Join(h.repoDir, "main.go")}
 	cit := assistantCitationTestValue()
 	commandWithContext := "/btw why is @main.go slow? " + serializeAssistantCitation(cit)
 
@@ -847,10 +848,10 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	rejectNext = true
 	pv.draft = commandWithContext
 	pv.attachments = []string{tracePath}
-	pv.selectedSkills = []agentsvc.SkillInput{skill}
-	pv.mentions = []agentsvc.MentionInput{mention}
+	pv.selectedSkills = []agentproto.SkillInput{skill}
+	pv.mentions = []agentproto.MentionInput{mention}
 	a.agentSubmitOrSteer(blk.ID, commandWithContext)
-	if pv.draft != commandWithContext || !slices.Equal(pv.attachments, []string{tracePath}) || !slices.Equal(pv.selectedSkills, []agentsvc.SkillInput{skill}) || !slices.Equal(pv.mentions, []agentsvc.MentionInput{mention}) {
+	if pv.draft != commandWithContext || !slices.Equal(pv.attachments, []string{tracePath}) || !slices.Equal(pv.selectedSkills, []agentproto.SkillInput{skill}) || !slices.Equal(pv.mentions, []agentproto.MentionInput{mention}) {
 		t.Fatalf("failed side chat command altered parent composer state: draft=%q atts=%v skills=%v mentions=%v", pv.draft, pv.attachments, pv.selectedSkills, pv.mentions)
 	}
 	if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
@@ -916,16 +917,16 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	const prefix = "Merge-back context from a side chat.\n\nSide chat delta:\n" + digest
 	const wireText = prefix + "\n\nUser message:\n" + prompt
 	a := newApp()
-	parent := agentsvc.Session{ID: "parent", SideChat: &agentsvc.SideChatState{MergeBackPending: true, MergeBackDigest: digest}}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
+	parent := agentproto.Session{ID: "parent", SideChat: &agentproto.SideChatState{MergeBackPending: true, MergeBackDigest: digest}}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
 	sv := a.agent.ensureSessionView(parent.ID)
 	optimistic := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
 	sv.items = append(sv.items, optimistic)
 	sv.indexRenderItem(optimistic)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
 
-	item := &agentsvc.TurnItem{ID: "wire-user", Kind: "user", Text: wireText}
-	event := agentsvc.SessionEvent{
+	item := &agentproto.TurnItem{ID: "wire-user", Kind: "user", Text: wireText}
+	event := agentproto.SessionEvent{
 		SessionID: parent.ID, Type: "item_started", TurnID: "turn",
 		ItemID: item.ID, Text: wireText, Item: item,
 	}
@@ -937,7 +938,7 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	parent.SideChat.MergeBackPending = false
 	parent.SideChat.MergeBackDigest = ""
 	parent.SideChat.MergeBackPrefixes = []string{prefix}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
+	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
 	event.Type = "item_completed"
 	a.applyAgentSessionEvent(event)
 	if len(sv.items) != 1 || optimistic.optimistic || !optimistic.Completed || optimistic.Text != prompt {
@@ -961,7 +962,7 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Investigate latency"})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Investigate latency"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1004,33 +1005,33 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
-		Sessions: []agentsvc.Session{
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
+		Sessions: []agentproto.Session{
 			{
 				ID:        "parent",
 				ProjectID: "project",
 				Title:     "Parent thread",
-				ProviderThreads: []agentsvc.ProviderThreadBinding{{
+				ProviderThreads: []agentproto.ProviderThreadBinding{{
 					Ref:                "pt-1",
-					Driver:             agentsvc.DriverCodex,
+					Driver:             agentproto.DriverCodex,
 					ProviderInstanceID: "codex:default",
 					NativeThreadID:     "parent-thread",
 				}},
 				ActiveThreadRef: "pt-1",
 			},
-			{ID: "question", ProjectID: "project", Title: "First child", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 1},
-			{ID: "approval", ProjectID: "project", Title: "Second child", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 2},
+			{ID: "question", ProjectID: "project", Title: "First child", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 1},
+			{ID: "approval", ProjectID: "project", Title: "Second child", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 2},
 		},
 	})
 	question := a.agent.ensureSessionView("question")
-	question.pendingRequests = []agentsvc.PendingRequest{{
-		ID: "question-request", SessionID: "question", Kind: agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{{ID: "question", Question: "Which cache should I use?"}},
+	question.pendingRequests = []agentproto.PendingRequest{{
+		ID: "question-request", SessionID: "question", Kind: agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{ID: "question", Question: "Which cache should I use?"}},
 	}}
 	approval := a.agent.ensureSessionView("approval")
-	approval.pendingRequests = []agentsvc.PendingRequest{{
-		ID: "approval-request", SessionID: "approval", Kind: agentsvc.PendingRequestCommandExecution, Command: "go test",
+	approval.pendingRequests = []agentproto.PendingRequest{{
+		ID: "approval-request", SessionID: "approval", Kind: agentproto.PendingRequestCommandExecution, Command: "go test",
 	}}
 	wl := a.ensureLayout()
 	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
@@ -1050,9 +1051,9 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	}
 
 	question.pendingRequests = nil
-	parent.pendingRequests = []agentsvc.PendingRequest{{
-		ID: "parent-request", SessionID: "parent", Kind: agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{{ID: "parent-question", Question: "Should I continue?"}},
+	parent.pendingRequests = []agentproto.PendingRequest{{
+		ID: "parent-request", SessionID: "parent", Kind: agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{ID: "parent-question", Question: "Should I continue?"}},
 	}}
 	a.agentFocusSessionBlock("parent")
 	tt.Frame()
@@ -1110,11 +1111,11 @@ func TestSideChatPaneTargetsParentWindowAndReusesExistingPane(t *testing.T) {
 
 func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	a := newApp()
-	parent := agentsvc.Session{ID: "parent", Title: "Parent"}
-	side := agentsvc.Session{ID: "side", Title: "Side", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: parent.ID}}
-	other := agentsvc.Session{ID: "other", Title: "Other"}
-	peer := agentsvc.Session{ID: "peer", Title: "Independent chat"}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent, side, other, peer}})
+	parent := agentproto.Session{ID: "parent", Title: "Parent"}
+	side := agentproto.Session{ID: "side", Title: "Side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: parent.ID}}
+	other := agentproto.Session{ID: "other", Title: "Other"}
+	peer := agentproto.Session{ID: "peer", Title: "Independent chat"}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, side, other, peer}})
 	a.bindActivePaneToSession(parent.ID)
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
@@ -1165,7 +1166,7 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 
 	a.bindActivePaneToSession(other.ID)
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent, other, peer}})
+	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, other, peer}})
 	a.pruneStaleBlockSessions()
 	if a.term.sessionLayouts[key] != nil || a.agent.panes[sideBlockID] != nil {
 		t.Fatal("removing a parked side chat from the index left its pane allocated")

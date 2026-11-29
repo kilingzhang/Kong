@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"os"
 	"path/filepath"
@@ -68,11 +69,11 @@ var (
 type persistedAgyProbe = binmgr.ProbeRecord
 
 type persistedAntigravityBinaryConfig struct {
-	Config              ProviderBinaryConfig         `json:"config"`
-	CachedLatestVersion string                       `json:"cached_latest_version,omitempty"`
-	CachedAsset         *AntigravityReleaseAsset     `json:"cached_asset,omitempty"`
-	LastCheckedAt       int64                        `json:"last_checked_at,omitempty"`
-	ProbeCache          map[string]persistedAgyProbe `json:"probe_cache,omitempty"`
+	Config              agentproto.ProviderBinaryConfig     `json:"config"`
+	CachedLatestVersion string                              `json:"cached_latest_version,omitempty"`
+	CachedAsset         *agentproto.AntigravityReleaseAsset `json:"cached_asset,omitempty"`
+	LastCheckedAt       int64                               `json:"last_checked_at,omitempty"`
+	ProbeCache          map[string]persistedAgyProbe        `json:"probe_cache,omitempty"`
 }
 
 type agyManagedCompleteRecord struct {
@@ -157,7 +158,7 @@ func antigravityHostTarget() (target, exeName, format string, ok bool) {
 
 // ParseOfficialAntigravityManifest validates Google's official Antigravity CLI updater manifest
 // against the exact target platform, semver >= 1.5.0, SHA-512 digest, and GCS bucket layout.
-func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl bool) (*AntigravityReleaseAsset, bool) {
+func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl bool) (*agentproto.AntigravityReleaseAsset, bool) {
 	target, folder, file, exeName, format, ok := antigravityTargetSpec(goos, goarch, musl)
 	if !ok {
 		return nil, false
@@ -174,7 +175,7 @@ func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl boo
 	if !agyStrictSemverRx.MatchString(ver) {
 		return nil, false
 	}
-	sv, ok := parseSemverToken(ver)
+	sv, ok := agentproto.ParseSemverToken(ver)
 	if !ok || !sv.AtLeast(1, 5, 0) {
 		return nil, false
 	}
@@ -200,7 +201,7 @@ func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl boo
 	if tail != folder+"/"+file {
 		return nil, false
 	}
-	return &AntigravityReleaseAsset{
+	return &agentproto.AntigravityReleaseAsset{
 		Version:        ver,
 		Target:         target,
 		URL:            rawURL,
@@ -210,25 +211,25 @@ func ParseOfficialAntigravityManifest(body []byte, goos, goarch string, musl boo
 	}, true
 }
 
-func parseCustomAntigravityFeed(body []byte, target, defaultExe, defaultFormat string) (*AntigravityReleaseAsset, bool) {
+func parseCustomAntigravityFeed(body []byte, target, defaultExe, defaultFormat string) (*agentproto.AntigravityReleaseAsset, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return nil, false
 	}
 	var doc struct {
-		Version        string                             `json:"version"`
-		URL            string                             `json:"url"`
-		SHA512         string                             `json:"sha512"`
-		SHA256         string                             `json:"sha256"`
-		ArchiveBytes   int64                              `json:"archive_bytes"`
-		Format         string                             `json:"format"`
-		ExecutableName string                             `json:"executable_name"`
-		Assets         map[string]AntigravityReleaseAsset `json:"assets"`
+		Version        string                                        `json:"version"`
+		URL            string                                        `json:"url"`
+		SHA512         string                                        `json:"sha512"`
+		SHA256         string                                        `json:"sha256"`
+		ArchiveBytes   int64                                         `json:"archive_bytes"`
+		Format         string                                        `json:"format"`
+		ExecutableName string                                        `json:"executable_name"`
+		Assets         map[string]agentproto.AntigravityReleaseAsset `json:"assets"`
 	}
 	if err := json.Unmarshal(trimmed, &doc); err != nil {
 		return nil, false
 	}
-	normalize := func(a AntigravityReleaseAsset) (*AntigravityReleaseAsset, bool) {
+	normalize := func(a agentproto.AntigravityReleaseAsset) (*agentproto.AntigravityReleaseAsset, bool) {
 		if a.Version == "" {
 			a.Version = strings.TrimSpace(doc.Version)
 		}
@@ -264,7 +265,7 @@ func parseCustomAntigravityFeed(body []byte, target, defaultExe, defaultFormat s
 			return normalize(asset)
 		}
 	}
-	return normalize(AntigravityReleaseAsset{
+	return normalize(agentproto.AntigravityReleaseAsset{
 		Version:        doc.Version,
 		Target:         target,
 		URL:            doc.URL,
@@ -280,7 +281,7 @@ const antigravityBinaryConfigKey = "antigravity_binary_config"
 
 func (s *Service) initAntigravityBinaryManager() {
 	s.agy.bin.mu.Lock()
-	s.agy.bin.cfg = normalizeProviderBinaryConfig(ProviderBinaryConfig{})
+	s.agy.bin.cfg = normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{})
 	var loadedProbes map[string]persistedAgyProbe
 	var doc persistedAntigravityBinaryConfig
 	if s.readConfigJSON(antigravityBinaryConfigKey, &doc) {
@@ -345,7 +346,7 @@ func (s *Service) runScheduledAntigravityAutoCheck() {
 
 // MaybeAutoCheckAntigravityBinary checks for Antigravity CLI updates if installed and overdue (or force=true),
 // and starts a background update when UpdatePolicy == "auto" and no sessions/leases are active.
-func (s *Service) MaybeAutoCheckAntigravityBinary(ctx context.Context, force bool) (ProviderBinaryState, error) {
+func (s *Service) MaybeAutoCheckAntigravityBinary(ctx context.Context, force bool) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -358,18 +359,18 @@ func (s *Service) MaybeAutoCheckAntigravityBinary(ctx context.Context, force boo
 	s.agy.bin.mu.Unlock()
 
 	cur := s.AntigravityBinaryStatus(ctx)
-	if cfg.UpdatePolicy == BinaryUpdatePolicyManual || !cur.Installed || active {
+	if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyManual || !cur.Installed || active {
 		return cur, nil
 	}
 	overdue := force || lastChecked <= 0 || time.Since(time.UnixMilli(lastChecked)) >= interval
 	if !overdue {
-		if cfg.UpdatePolicy == BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 && leases == 0 {
+		if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 && leases == 0 {
 			return s.StartAntigravityBinaryUpdate(ctx)
 		}
 		return cur, nil
 	}
 	checked, err := s.CheckAntigravityBinaryUpdates(ctx)
-	if err == nil && cfg.UpdatePolicy == BinaryUpdatePolicyAuto &&
+	if err == nil && cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto &&
 		checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
 		s.agy.bin.mu.Lock()
 		curLeases := s.activeAgyLeaseCountLocked()
@@ -410,7 +411,7 @@ func (s *Service) saveAntigravityBinaryConfigLocked() error {
 
 func (s *Service) isAgyPhaseActiveLocked() bool {
 	switch s.agy.bin.phase {
-	case BinaryPhaseChecking, BinaryPhaseDownloading, BinaryPhaseExtracting, BinaryPhaseVerifying, BinaryPhaseUpdating, BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseChecking, agentproto.BinaryPhaseDownloading, agentproto.BinaryPhaseExtracting, agentproto.BinaryPhaseVerifying, agentproto.BinaryPhaseUpdating, agentproto.BinaryPhaseRemoving:
 		return true
 	default:
 		return false
@@ -434,7 +435,7 @@ func (s *Service) AntigravityProbeCount() int64 {
 
 // AntigravityBinaryStatus inspects the active Antigravity CLI runtime (`agy` on PATH or Kong-managed)
 // using the persisted file-fingerprint probe cache so unchanged binaries spawn 0 subprocesses.
-func (s *Service) AntigravityBinaryStatus(ctx context.Context) ProviderBinaryState {
+func (s *Service) AntigravityBinaryStatus(ctx context.Context) agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -492,7 +493,7 @@ func (s *Service) AcquireAntigravityBinary(ctx context.Context) (executablePath 
 
 // ConfigureAntigravityBinary persists Antigravity binary resolution mode, custom binary path,
 // release channel, and auto-update settings.
-func (s *Service) ConfigureAntigravityBinary(ctx context.Context, cfg ProviderBinaryConfig) (ProviderBinaryState, error) {
+func (s *Service) ConfigureAntigravityBinary(ctx context.Context, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -503,15 +504,15 @@ func (s *Service) ConfigureAntigravityBinary(ctx context.Context, cfg ProviderBi
 	channelChanged := prevCfg.Channel != nextCfg.Channel
 	modeOrPathChanged := prevCfg.Mode != nextCfg.Mode || prevCfg.CustomBinaryPath != nextCfg.CustomBinaryPath
 	scheduleChanged := prevCfg.UpdatePolicy != nextCfg.UpdatePolicy || prevCfg.CheckIntervalHours != nextCfg.CheckIntervalHours || channelChanged
-	promotedToAuto := prevCfg.UpdatePolicy != BinaryUpdatePolicyAuto && nextCfg.UpdatePolicy == BinaryUpdatePolicyAuto
+	promotedToAuto := prevCfg.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto && nextCfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto
 	s.agy.bin.cfg = nextCfg
 	if channelChanged {
 		s.agy.bin.cachedLatest = ""
 		s.agy.bin.cachedAsset = nil
 		s.agy.bin.lastCheckedAt = 0
 	}
-	if modeOrPathChanged && s.agy.bin.phase == BinaryPhaseFailed {
-		s.agy.bin.phase = BinaryPhaseIdle
+	if modeOrPathChanged && s.agy.bin.phase == agentproto.BinaryPhaseFailed {
+		s.agy.bin.phase = agentproto.BinaryPhaseIdle
 		s.agy.bin.errorKind = ""
 		s.agy.bin.errorDetail = ""
 	}
@@ -533,7 +534,7 @@ func (s *Service) ConfigureAntigravityBinary(ctx context.Context, cfg ProviderBi
 }
 
 // CheckAntigravityBinaryUpdates queries Google's official Antigravity CLI manifest (or Homebrew when brew-owned).
-func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -544,7 +545,7 @@ func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (ProviderBi
 		return s.buildAntigravityBinaryState(ctx), newBinaryOpError("already_running", "Another Antigravity binary operation is already in progress.", nil)
 	}
 	cfg := s.agy.bin.cfg
-	s.agy.bin.phase = BinaryPhaseChecking
+	s.agy.bin.phase = agentproto.BinaryPhaseChecking
 	s.agy.bin.errorKind = ""
 	s.agy.bin.errorDetail = ""
 	s.agy.bin.progressLine = ""
@@ -559,12 +560,12 @@ func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (ProviderBi
 
 	var (
 		latestVer string
-		asset     *AntigravityReleaseAsset
+		asset     *agentproto.AntigravityReleaseAsset
 		err       error
 	)
 
 	explicitFeed := s.effectiveAntigravityReleaseFeedURL() != ""
-	if !explicitFeed && active.Source == BinarySourceHomebrew && active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
+	if !explicitFeed && active.Source == agentproto.BinarySourceHomebrew && active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
 		formula := active.UpdateArgs[len(active.UpdateArgs)-1]
 		cask := len(active.UpdateArgs) >= 3 && active.UpdateArgs[1] == "--cask"
 		if brewVer, bErr := s.queryHomebrewLatestVersion(ctx, active.UpdateBin, formula, cask, baseEnv); bErr == nil && brewVer != "" {
@@ -594,14 +595,14 @@ func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (ProviderBi
 			s.agy.bin.errorKind = "check_failed"
 			s.agy.bin.errorDetail = err.Error()
 		}
-		s.agy.bin.phase = BinaryPhaseFailed
+		s.agy.bin.phase = agentproto.BinaryPhaseFailed
 	} else {
 		s.agy.bin.cachedLatest = latestVer
 		if asset != nil {
 			s.agy.bin.cachedAsset = asset
 		}
 		s.agy.bin.lastCheckedAt = time.Now().UnixMilli()
-		s.agy.bin.phase = BinaryPhaseIdle
+		s.agy.bin.phase = agentproto.BinaryPhaseIdle
 		s.agy.bin.errorKind = ""
 		s.agy.bin.errorDetail = ""
 		_ = s.saveAntigravityBinaryConfigLocked()
@@ -615,7 +616,7 @@ func (s *Service) CheckAntigravityBinaryUpdates(ctx context.Context) (ProviderBi
 
 // StartAntigravityBinaryInstall adopts an existing PATH `agy` installation directly if present,
 // or downloads, verifies (SHA-512 + ACP initialize), and activates a single Kong-managed copy.
-func (s *Service) StartAntigravityBinaryInstall(ctx context.Context, opts ProviderInstallOptions) (ProviderBinaryState, error) {
+func (s *Service) StartAntigravityBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -642,9 +643,9 @@ func (s *Service) StartAntigravityBinaryInstall(ctx context.Context, opts Provid
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	localCand := s.resolveAntigravityLocalCandidate(ctx, mergedPath, baseEnv)
 	// Single-copy invariant: if `agy` is already installed on PATH, adopt it directly instead of downloading a duplicate.
-	if !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode != BinaryModeCustom && localCand.Valid {
+	if !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode != agentproto.BinaryModeCustom && localCand.Valid {
 		s.reconcileAntigravitySingleCopyLocked(localCand)
-		s.agy.bin.phase = BinaryPhaseSucceeded
+		s.agy.bin.phase = agentproto.BinaryPhaseSucceeded
 		s.agy.bin.operationID = ""
 		s.agy.bin.downloaded = 0
 		s.agy.bin.totalBytes = 0
@@ -662,15 +663,15 @@ func (s *Service) StartAntigravityBinaryInstall(ctx context.Context, opts Provid
 
 func (s *Service) launchAntigravityDownloadLocked(
 	ctx context.Context,
-	opts ProviderInstallOptions,
+	opts agentproto.ProviderInstallOptions,
 	managedRoot string,
 	inPlaceRealPath string,
 	inPlaceExecPath string,
-) (ProviderBinaryState, error) {
+) (agentproto.ProviderBinaryState, error) {
 	opID := newBinaryOpID()
 	opCtx, opCancel := context.WithCancel(context.Background())
-	var preAsset *AntigravityReleaseAsset
-	if s.agy.bin.phase != BinaryPhaseFailed && s.agy.bin.phase != BinaryPhaseCancelled &&
+	var preAsset *agentproto.AntigravityReleaseAsset
+	if s.agy.bin.phase != agentproto.BinaryPhaseFailed && s.agy.bin.phase != agentproto.BinaryPhaseCancelled &&
 		s.agy.bin.cachedAsset != nil && (opts.Version == "" || opts.Version == s.agy.bin.cachedAsset.Version) {
 		cp := *s.agy.bin.cachedAsset
 		preAsset = &cp
@@ -678,7 +679,7 @@ func (s *Service) launchAntigravityDownloadLocked(
 
 	s.agy.bin.opCancel = opCancel
 	s.agy.bin.operationID = opID
-	s.agy.bin.phase = BinaryPhaseDownloading
+	s.agy.bin.phase = agentproto.BinaryPhaseDownloading
 	s.agy.bin.downloaded = 0
 	s.agy.bin.progressLine = ""
 	s.agy.bin.errorKind = ""
@@ -705,7 +706,7 @@ func (s *Service) launchAntigravityDownloadLocked(
 //     after SHA-512 and ACP initialize verification (or fall back to `agy update` if the directory is root-owned),
 //     keeping strictly one copy on the machine.
 //   - Kong-managed installs update `<stateDir>/tools/antigravity` and prune superseded unleased versions.
-func (s *Service) StartAntigravityBinaryUpdate(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) StartAntigravityBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -729,19 +730,19 @@ func (s *Service) StartAntigravityBinaryUpdate(ctx context.Context) (ProviderBin
 	}
 
 	// 1. Adopted package-manager upgrade path (Homebrew, npm, pnpm, bun, yarn, volta, mise).
-	if active.Valid && active.Source != BinarySourceManaged && active.Source != BinarySourceSystem && active.Source != BinarySourceCustom &&
+	if active.Valid && active.Source != agentproto.BinarySourceManaged && active.Source != agentproto.BinarySourceSystem && active.Source != agentproto.BinarySourceCustom &&
 		active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
 		return s.startAntigravityCommandUpdateLocked(ctx, active.UpdateBin, active.UpdateArgs, active.UpdateCommand, baseEnv)
 	}
 
 	// 2. Adopted standalone PATH binary (e.g. ~/.local/bin/agy): update that single file in place.
-	if active.Valid && active.Source == BinarySourceSystem {
+	if active.Valid && active.Source == agentproto.BinarySourceSystem {
 		targetReal := active.RealPath
 		if targetReal == "" {
 			targetReal = active.ExecutablePath
 		}
 		if targetReal != "" && isDirectoryWritable(filepath.Dir(targetReal)) && managedRoot != "" {
-			return s.launchAntigravityDownloadLocked(ctx, ProviderInstallOptions{Reinstall: true}, managedRoot, targetReal, active.ExecutablePath)
+			return s.launchAntigravityDownloadLocked(ctx, agentproto.ProviderInstallOptions{Reinstall: true}, managedRoot, targetReal, active.ExecutablePath)
 		}
 		// Directory requires elevated/external updater: run `agy update` on the existing binary.
 		if active.ExecutablePath != "" {
@@ -751,12 +752,12 @@ func (s *Service) StartAntigravityBinaryUpdate(ctx context.Context) (ProviderBin
 	}
 
 	// 3. Kong-managed runtime (or uninstalled state).
-	if active.Source == BinarySourceManaged || (!active.Valid && cfg.Mode != BinaryModeCustom) {
+	if active.Source == agentproto.BinarySourceManaged || (!active.Valid && cfg.Mode != agentproto.BinaryModeCustom) {
 		if managedRoot == "" {
 			s.agy.bin.mu.Unlock()
 			return s.buildAntigravityBinaryState(ctx), newBinaryOpError("managed_unavailable", "Managed Antigravity installation requires a state directory.", nil)
 		}
-		return s.launchAntigravityDownloadLocked(ctx, ProviderInstallOptions{Reinstall: false}, managedRoot, "", "")
+		return s.launchAntigravityDownloadLocked(ctx, agentproto.ProviderInstallOptions{Reinstall: false}, managedRoot, "", "")
 	}
 
 	s.agy.bin.mu.Unlock()
@@ -769,12 +770,12 @@ func (s *Service) startAntigravityCommandUpdateLocked(
 	args []string,
 	desc string,
 	env []string,
-) (ProviderBinaryState, error) {
+) (agentproto.ProviderBinaryState, error) {
 	opID := newBinaryOpID()
 	opCtx, opCancel := context.WithTimeout(context.Background(), codexUpdateCmdTimeout)
 	s.agy.bin.opCancel = opCancel
 	s.agy.bin.operationID = opID
-	s.agy.bin.phase = BinaryPhaseUpdating
+	s.agy.bin.phase = agentproto.BinaryPhaseUpdating
 	s.agy.bin.downloaded = 0
 	s.agy.bin.totalBytes = 0
 	s.agy.bin.targetVersion = s.agy.bin.cachedLatest
@@ -790,7 +791,7 @@ func (s *Service) startAntigravityCommandUpdateLocked(
 }
 
 // CancelAntigravityBinaryInstall cancels an in-flight Antigravity download, verification, or update operation.
-func (s *Service) CancelAntigravityBinaryInstall(ctx context.Context, operationID string) (ProviderBinaryState, error) {
+func (s *Service) CancelAntigravityBinaryInstall(ctx context.Context, operationID string) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -812,7 +813,7 @@ func (s *Service) CancelAntigravityBinaryInstall(ctx context.Context, operationI
 	}
 	cancel := s.agy.bin.opCancel
 	s.agy.bin.opCancel = nil
-	s.agy.bin.phase = BinaryPhaseCancelled
+	s.agy.bin.phase = agentproto.BinaryPhaseCancelled
 	s.agy.bin.errorKind = "cancelled"
 	s.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
 	s.agy.bin.progressLine = ""
@@ -828,7 +829,7 @@ func (s *Service) CancelAntigravityBinaryInstall(ctx context.Context, operationI
 
 // UninstallAntigravityBinary removes the Kong-managed Antigravity runtime under <stateDir>/tools/antigravity
 // while keeping Google credentials and session history untouched.
-func (s *Service) UninstallAntigravityBinary(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) UninstallAntigravityBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -851,7 +852,7 @@ func (s *Service) UninstallAntigravityBinary(ctx context.Context) (ProviderBinar
 		return s.buildAntigravityBinaryState(ctx), newBinaryOpError("custom_path_in_managed", "Clear custom_binary_path pointing inside managed Antigravity before uninstalling.", nil)
 	}
 
-	s.agy.bin.phase = BinaryPhaseRemoving
+	s.agy.bin.phase = agentproto.BinaryPhaseRemoving
 	s.agy.bin.errorKind = ""
 	s.agy.bin.errorDetail = ""
 	s.agy.bin.progressLine = ""
@@ -861,7 +862,7 @@ func (s *Service) UninstallAntigravityBinary(ctx context.Context) (ProviderBinar
 
 	if err := os.RemoveAll(managedRoot); err != nil {
 		s.agy.bin.mu.Lock()
-		s.agy.bin.phase = BinaryPhaseFailed
+		s.agy.bin.phase = agentproto.BinaryPhaseFailed
 		s.agy.bin.errorKind = "remove_failed"
 		s.agy.bin.errorDetail = fmt.Sprintf("Could not remove managed Antigravity directory: %v", err)
 		st := s.buildAntigravityBinaryStateLocked(ctx)
@@ -873,10 +874,10 @@ func (s *Service) UninstallAntigravityBinary(ctx context.Context) (ProviderBinar
 	s.invalidateAgyProbeCacheUnder(managedRoot)
 
 	s.agy.bin.mu.Lock()
-	if s.agy.bin.cfg.Mode == BinaryModeManaged {
-		s.agy.bin.cfg.Mode = BinaryModeAuto
+	if s.agy.bin.cfg.Mode == agentproto.BinaryModeManaged {
+		s.agy.bin.cfg.Mode = agentproto.BinaryModeAuto
 	}
-	s.agy.bin.phase = BinaryPhaseIdle
+	s.agy.bin.phase = agentproto.BinaryPhaseIdle
 	s.agy.bin.operationID = ""
 	s.agy.bin.targetVersion = ""
 	s.agy.bin.downloaded = 0

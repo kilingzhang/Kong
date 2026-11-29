@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 )
@@ -34,8 +34,8 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 			}
 			a.renderSidebarMachineScope(c, t, p, tones, m, tx)
 		}
-		projectsInScope := func(query string) []agentsvc.Project {
-			return slices.DeleteFunc(a.agentFilteredProjects(query), func(proj agentsvc.Project) bool {
+		projectsInScope := func(query string) []agentproto.Project {
+			return slices.DeleteFunc(a.agentFilteredProjects(query), func(proj agentproto.Project) bool {
 				sid, _ := splitServerEntityID(proj.ID)
 				return !a.agentIsMachineInScope(sid)
 			})
@@ -61,7 +61,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 		if a.agent.sidebarSearch.projectFilterHighlight >= totalActions {
 			a.agent.sidebarSearch.projectFilterHighlight = totalActions - 1
 		}
-		runHighlightAction := func(curFiltered []agentsvc.Project, idx int) bool {
+		runHighlightAction := func(curFiltered []agentproto.Project, idx int) bool {
 			total := 1 + len(curFiltered) + len(folderActions)
 			if idx < 0 || idx >= total {
 				return false

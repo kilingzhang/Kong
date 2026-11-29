@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -22,11 +22,11 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, _, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "First tab"})
+	first, _, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "First tab"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Second tab"})
+	second, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Second tab"})
 	if err != nil {
 		t.Fatal(err)
 	}

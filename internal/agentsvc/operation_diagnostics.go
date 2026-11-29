@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"syscall"
 )
 
-func (s *Service) diagOperationFailure(event, stage string, sess Session, err error) {
+func (s *Service) diagOperationFailure(event, stage string, sess agentproto.Session, err error) {
 	if s.diag == nil || errors.Is(err, context.Canceled) {
 		return
 	}

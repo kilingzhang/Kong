@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
@@ -23,7 +23,7 @@ type agentGoalPresentation struct {
 }
 
 func agentGoalStatusTitle(tx locales.Messages, status string) string {
-	switch agentsvc.NormalizeThreadGoalStatus(status) {
+	switch agentproto.NormalizeThreadGoalStatus(status) {
 	case "active":
 		return tx.AgentGoalStatusPursuing()
 	case "paused":
@@ -41,16 +41,16 @@ func agentGoalStatusTitle(tx locales.Messages, status string) string {
 	}
 }
 
-func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalState, working bool) agentGoalPresentation {
+func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentproto.GoalState, working bool) agentGoalPresentation {
 	return a.agentGoalPresentationAt(tx, goal, working, time.Now())
 }
 
-func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentsvc.GoalState, working bool, now time.Time) agentGoalPresentation {
+func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentproto.GoalState, working bool, now time.Time) agentGoalPresentation {
 	_ = now
 	if goal == nil {
 		return agentGoalPresentation{}
 	}
-	status := agentsvc.NormalizeThreadGoalStatus(goal.Status)
+	status := agentproto.NormalizeThreadGoalStatus(goal.Status)
 	title := agentGoalStatusTitle(tx, status)
 	if status == "active" && !working {
 		title = tx.AgentGoalStatusSet()
@@ -75,7 +75,7 @@ func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentsvc.GoalSt
 	}
 }
 
-func (a *app) effectiveSessionGoal(sv *agentSessionView, sess agentsvc.Session) *agentsvc.GoalState {
+func (a *app) effectiveSessionGoal(sv *agentSessionView, sess agentproto.Session) *agentproto.GoalState {
 	if sv != nil && sv.goal != nil {
 		return sv.goal
 	}
@@ -146,15 +146,15 @@ func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, surf agentSurf
 // agentMergedGoalCompletedEvent finds the latest goal_completed milestone when the
 // session's current Goal is completed so its Summary/Evidence renders merged inside
 // the bottom Goal card instead of duplicating a second "Goal completed" card in the trace.
-func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentsvc.GoalState) (*agentRenderItem, *agentsvc.SchedulerEventMeta) {
+func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentproto.GoalState) (*agentRenderItem, *agentproto.SchedulerEventMeta) {
 	if sv == nil || goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return nil, nil
 	}
-	status := agentsvc.NormalizeThreadGoalStatus(goal.Status)
+	status := agentproto.NormalizeThreadGoalStatus(goal.Status)
 	if status != "complete" && status != "completed" {
 		return nil, nil
 	}
-	matchesGoalWindow := func(ev *agentsvc.SchedulerEventMeta) bool {
+	matchesGoalWindow := func(ev *agentproto.SchedulerEventMeta) bool {
 		if ev == nil || goal.CreatedAt <= 0 || ev.CreatedAtMs <= 0 {
 			return true
 		}
@@ -476,7 +476,7 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 }
 
 func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
-	var prev *agentsvc.GoalState
+	var prev *agentproto.GoalState
 	if sv != nil && sv.goal != nil {
 		prev = sv.goal.Clone()
 		cp := sv.goal.Clone()
@@ -500,7 +500,7 @@ func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
 }
 
 func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSessionView) {
-	var prev *agentsvc.GoalState
+	var prev *agentproto.GoalState
 	if sv != nil && sv.goal != nil {
 		prev = sv.goal.Clone()
 		cp := sv.goal.Clone()
@@ -528,7 +528,7 @@ func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSession
 }
 
 func (a *app) triggerAgentGoalClear(blockID, sessionID string, sv *agentSessionView) {
-	var prev *agentsvc.GoalState
+	var prev *agentproto.GoalState
 	if sv != nil {
 		prev = sv.goal.Clone()
 		sv.goal = nil
@@ -677,11 +677,11 @@ func (a *app) finishAgentGoalCommand(sessionID, prompt string, sv *agentSessionV
 	a.setAgentSessionStatus(sessionID, "idle", "")
 	sv.contentSeq++
 
-	command := agentsvc.ParseGoalCommand(prompt, false)
+	command := agentproto.ParseGoalCommand(prompt, false)
 	if command != nil {
 		tx := a.msg()
 		switch command.Type {
-		case agentsvc.GoalCommandShow:
+		case agentproto.GoalCommandShow:
 			if sv.goal == nil {
 				a.queueToast("info", tx.AgentGoalNone(), "")
 			} else {
@@ -692,7 +692,7 @@ func (a *app) finishAgentGoalCommand(sessionID, prompt string, sv *agentSessionV
 				}
 				a.queueToast("info", summary, "")
 			}
-		case agentsvc.GoalCommandClear:
+		case agentproto.GoalCommandClear:
 			if sv.goal == nil {
 				a.queueToast("info", tx.AgentGoalNone(), "")
 			}

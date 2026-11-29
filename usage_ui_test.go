@@ -176,7 +176,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	gw := a.setTestAgentService(h.svc)
 	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
-		var in usagesvc.SummaryInput
+		var in kongproto.SummaryInput
 		_ = json.Unmarshal(params, &in)
 		return localSvc.GetSummary(ctx, in)
 	})
@@ -188,7 +188,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 		return localSvc.Limits(ctx, in.Refresh), nil
 	})
 	gw.Handle("usage.settings.update", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var patch usagesvc.UsageSettingsPatch
+		var patch kongproto.UsageSettingsPatch
 		_ = json.Unmarshal(params, &patch)
 		u, _, err := localSvc.UpdateSettings(patch)
 		return u, err
@@ -213,18 +213,18 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 
 	// Inject live Codex rate-limit event matching account_rate_limits_updated IPC notification.
 	delete(a.usage.limits, localServerID)
-	a.applyUsageRateLimitsEvent(localServerID, usagesvc.ProviderAccountLimits{
-		Driver:       usagesvc.ProviderCodex,
+	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+		Driver:       kongproto.ProviderCodex,
 		AccountKey:   "acct-pro-200",
 		Email:        "alice@example.com",
 		PlanType:     "Pro 200",
 		CheckedAt:    now.UTC().Format(time.RFC3339),
-		ResetCredits: &usagesvc.ResetCredits{AvailableCount: 2},
-		Credits:      &usagesvc.AccountCredits{HasCredits: true, Balance: "19368.51"},
-		Windows: []usagesvc.LimitWindow{
+		ResetCredits: &kongproto.ResetCredits{AvailableCount: 2},
+		Credits:      &kongproto.AccountCredits{HasCredits: true, Balance: "19368.51"},
+		Windows: []kongproto.LimitWindow{
 			{
 				ID:                 "primary",
-				Kind:               usagesvc.LimitWindowSession,
+				Kind:               kongproto.LimitWindowSession,
 				Label:              "5-hour session",
 				UsedPercent:        28,
 				WindowDurationMins: 300,
@@ -232,7 +232,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 			},
 			{
 				ID:                 "secondary",
-				Kind:               usagesvc.LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
 				UsedPercent:        42,
 				WindowDurationMins: 10080,
@@ -247,15 +247,15 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// Inject live credit deduction update while weekly hits 0% left and verify instant UI update + popover row.
-	a.applyUsageRateLimitsEvent(localServerID, usagesvc.ProviderAccountLimits{
-		Driver:     usagesvc.ProviderCodex,
+	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderCodex,
 		AccountKey: "codex-default",
 		CheckedAt:  now.Add(2 * time.Second).UTC().Format(time.RFC3339),
-		Credits:    &usagesvc.AccountCredits{HasCredits: true, Balance: "19366.25"},
-		Windows: []usagesvc.LimitWindow{
+		Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "19366.25"},
+		Windows: []kongproto.LimitWindow{
 			{
 				ID:                 "primary",
-				Kind:               usagesvc.LimitWindowSession,
+				Kind:               kongproto.LimitWindowSession,
 				Label:              "5-hour session",
 				UsedPercent:        100,
 				WindowDurationMins: 300,
@@ -263,7 +263,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 			},
 			{
 				ID:                 "secondary",
-				Kind:               usagesvc.LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
 				UsedPercent:        100,
 				WindowDurationMins: 10080,
@@ -277,17 +277,17 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// Inject live Antigravity quota pools (Gemini Argon, Gemini Carbon, Claude & GPT shared).
-	a.applyUsageRateLimitsEvent(localServerID, usagesvc.ProviderAccountLimits{
-		Driver:     usagesvc.ProviderAntigravity,
+	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderAntigravity,
 		AccountKey: "acct-antigravity-example",
 		Email:      "dev@example.com",
 		AuthMode:   "oauth-personal",
 		PlanType:   "oauth-personal",
 		CheckedAt:  now.UTC().Format(time.RFC3339),
-		Windows: []usagesvc.LimitWindow{
+		Windows: []kongproto.LimitWindow{
 			{
 				ID:                 "gemini-argon-5h",
-				Kind:               usagesvc.LimitWindowSession,
+				Kind:               kongproto.LimitWindowSession,
 				Label:              "Gemini Argon · 5-hour",
 				UsedPercent:        28,
 				WindowDurationMins: 300,
@@ -295,7 +295,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 			},
 			{
 				ID:                 "gemini-carbon-weekly",
-				Kind:               usagesvc.LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Gemini Carbon · Weekly",
 				UsedPercent:        12,
 				WindowDurationMins: 10080,
@@ -303,7 +303,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 			},
 			{
 				ID:                 "3p-5h",
-				Kind:               usagesvc.LimitWindowSession,
+				Kind:               kongproto.LimitWindowSession,
 				Label:              "Claude & GPT (shared) · 5-hour",
 				UsedPercent:        45,
 				WindowDurationMins: 300,
@@ -369,7 +369,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 			merged.Totals.Total(), merged.CostUSD, merged.UnpricedShare, merged.Warnings)
 	}
 	if _, err := exec.LookPath("sqlite3"); err == nil {
-		if got := merged.Providers[usagesvc.ProviderAntigravity].Totals.Total(); got == 0 {
+		if got := merged.Providers[kongproto.ProviderAntigravity].Totals.Total(); got == 0 {
 			t.Fatalf("expected Antigravity seeded provider in Cost view, providers=%+v", merged.Providers)
 		}
 		if !strings.Contains(strings.Join(tt.Texts(), "\n"), "Antigravity") {
@@ -578,11 +578,11 @@ func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
 	a.usage.open = true
 	now := time.Now()
 	a.usage.hostData.limitsNow = now
-	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.UTC().Format(time.RFC3339),
-		Accounts: []usagesvc.ProviderAccountLimits{{
-			Driver:            usagesvc.ProviderAntigravity,
+		Accounts: []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderAntigravity,
 			AccountKey:        "antigravity-auth-unavailable",
 			AuthMode:          "oauth-personal",
 			PlanType:          "oauth-personal",
@@ -657,9 +657,9 @@ func TestUsageLocalFallbackAndAntigravityLabels(t *testing.T) {
 	if isUsageMethodNotFound(fmt.Errorf("connection refused")) {
 		t.Fatal("unexpected match for unrelated error")
 	}
-	if got := usageWindowTitle(usagesvc.PoolWindow{
+	if got := usageWindowTitle(kongproto.PoolWindow{
 		PoolKey: "session:gemini-argon-5h",
-		Kind:    usagesvc.LimitWindowSession,
+		Kind:    kongproto.LimitWindowSession,
 		Label:   "Gemini Argon · 5-hour",
 	}, tx); got != "Gemini Argon · 5-hour" {
 		t.Fatalf("usageWindowTitle = %q, want Gemini Argon · 5-hour", got)
@@ -702,17 +702,17 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	th := &ui.Theme{Dark: false, Accent: pal.Accent}
 
 	// 1. Verify all 8 providers have display names, distinct icons, and non-transparent series colors.
-	wantNames := map[usagesvc.ProviderKind]string{
-		usagesvc.ProviderCodex:       "Codex",
-		usagesvc.ProviderClaude:      "Claude Code",
-		usagesvc.ProviderGrok:        "Grok Build",
-		usagesvc.ProviderCursor:      "Cursor",
-		usagesvc.ProviderOpenCode:    "OpenCode",
-		usagesvc.ProviderAntigravity: "Antigravity",
-		usagesvc.ProviderPi:          "Pi",
-		usagesvc.ProviderMuse:        "Muse Code",
+	wantNames := map[kongproto.ProviderKind]string{
+		kongproto.ProviderCodex:       "Codex",
+		kongproto.ProviderClaude:      "Claude Code",
+		kongproto.ProviderGrok:        "Grok Build",
+		kongproto.ProviderCursor:      "Cursor",
+		kongproto.ProviderOpenCode:    "OpenCode",
+		kongproto.ProviderAntigravity: "Antigravity",
+		kongproto.ProviderPi:          "Pi",
+		kongproto.ProviderMuse:        "Muse Code",
 	}
-	for _, p := range usagesvc.AllProviders {
+	for _, p := range kongproto.AllProviders {
 		if got := usageProviderDisplayName(p); got != wantNames[p] {
 			t.Fatalf("usageProviderDisplayName(%q) = %q, want %q", p, got, wantNames[p])
 		}
@@ -725,34 +725,34 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 
 	// 2. Verify Cursor window details, sole totalPercentUsed suppression, and popover titles.
-	soleTitle, soleDesc := usageCursorWindowDetails(usagesvc.ProviderCursor, usagesvc.PoolWindow{
-		ID: "totalPercentUsed", Kind: usagesvc.LimitWindowMonthly,
+	soleTitle, soleDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
+		ID: "totalPercentUsed", Kind: kongproto.LimitWindowMonthly,
 	}, 1, tx)
 	if soleTitle != tx.UsageLimitsWindowMonthly() || soleDesc != "" {
 		t.Fatalf("sole totalPercentUsed = (%q, %q), want (%q, \"\")", soleTitle, soleDesc, tx.UsageLimitsWindowMonthly())
 	}
-	ovTitle, ovDesc := usageCursorWindowDetails(usagesvc.ProviderCursor, usagesvc.PoolWindow{
-		ID: "totalPercentUsed", Kind: usagesvc.LimitWindowMonthly,
+	ovTitle, ovDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
+		ID: "totalPercentUsed", Kind: kongproto.LimitWindowMonthly,
 	}, 2, tx)
 	if ovTitle != tx.UsageLimitsCursorOverall() || ovDesc != tx.UsageLimitsCursorOverallDesc() {
 		t.Fatalf("multi totalPercentUsed = (%q, %q)", ovTitle, ovDesc)
 	}
-	cmTitle, cmDesc := usageCursorWindowDetails(usagesvc.ProviderCursor, usagesvc.PoolWindow{
-		ID: "autoPercentUsed", Kind: usagesvc.LimitWindowMonthly,
+	cmTitle, cmDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
+		ID: "autoPercentUsed", Kind: kongproto.LimitWindowMonthly,
 	}, 2, tx)
 	if cmTitle != tx.UsageLimitsCursorModels() || cmDesc != tx.UsageLimitsCursorModelsDesc() {
 		t.Fatalf("autoPercentUsed = (%q, %q)", cmTitle, cmDesc)
 	}
-	omTitle, omDesc := usageCursorWindowDetails(usagesvc.ProviderCursor, usagesvc.PoolWindow{
-		ID: "apiPercentUsed", Kind: usagesvc.LimitWindowMonthly,
+	omTitle, omDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
+		ID: "apiPercentUsed", Kind: kongproto.LimitWindowMonthly,
 	}, 2, tx)
 	if omTitle != tx.UsageLimitsCursorOtherModels() || omDesc != tx.UsageLimitsCursorOtherModelsDesc() {
 		t.Fatalf("apiPercentUsed = (%q, %q)", omTitle, omDesc)
 	}
-	if got := usageWindowTitle(usagesvc.PoolWindow{ID: "autoPercentUsed"}, tx); got != tx.UsageLimitsCursorModels() {
+	if got := usageWindowTitle(kongproto.PoolWindow{ID: "autoPercentUsed"}, tx); got != tx.UsageLimitsCursorModels() {
 		t.Fatalf("usageWindowTitle(autoPercentUsed) = %q", got)
 	}
-	if got := usageWindowTitle(usagesvc.PoolWindow{ID: "apiPercentUsed"}, tx); got != tx.UsageLimitsCursorOtherModels() {
+	if got := usageWindowTitle(kongproto.PoolWindow{ID: "apiPercentUsed"}, tx); got != tx.UsageLimitsCursorOtherModels() {
 		t.Fatalf("usageWindowTitle(apiPercentUsed) = %q", got)
 	}
 
@@ -809,8 +809,8 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := localSvc.UpdateSettings(usagesvc.UsageSettingsPatch{
-		LimitSources: map[string]*usagesvc.LimitSourceConfig{
+	if _, _, err := localSvc.UpdateSettings(kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
 			"hub-1": {
 				Kind:          "cliproxy",
 				Label:         "Cluster Alpha",
@@ -828,7 +828,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	a.agent.providerStat.daemonLoaded = true
 	gw := newFakeGateway("host:usage-test")
 	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
-		var in usagesvc.SummaryInput
+		var in kongproto.SummaryInput
 		_ = json.Unmarshal(params, &in)
 		return localSvc.GetSummary(ctx, in)
 	})
@@ -840,13 +840,13 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 		return localSvc.Limits(ctx, in.Refresh), nil
 	})
 	gw.Handle("usage.settings.update", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var patch usagesvc.UsageSettingsPatch
+		var patch kongproto.UsageSettingsPatch
 		_ = json.Unmarshal(params, &patch)
 		u, _, err := localSvc.UpdateSettings(patch)
 		return u, err
 	})
 	gw.Handle("usage.limits.consumeResetCredit", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
-		var in usagesvc.ConsumeResetCreditInput
+		var in kongproto.ConsumeResetCreditInput
 		_ = json.Unmarshal(params, &in)
 		return localSvc.ConsumeResetCredit(ctx, in)
 	})
@@ -871,24 +871,24 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 
 	// Inject Cursor multi-window + Hub Codex redeemable reset credit accounts into Limits state.
-	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.Format(time.RFC3339),
-		Accounts: []usagesvc.ProviderAccountLimits{
+		Accounts: []kongproto.ProviderAccountLimits{
 			{
-				Driver:     usagesvc.ProviderCursor,
+				Driver:     kongproto.ProviderCursor,
 				AccountKey: "cursor-1",
 				Email:      "cursor-billing@example.com",
 				PlanType:   "Pro",
 				CheckedAt:  now.Format(time.RFC3339),
-				Windows: []usagesvc.LimitWindow{
-					{ID: "totalPercentUsed", Kind: usagesvc.LimitWindowMonthly, Label: "Overall", UsedPercent: 45, ResetsAt: futureExp},
-					{ID: "autoPercentUsed", Kind: usagesvc.LimitWindowMonthly, Label: "Cursor Models", UsedPercent: 34, ResetsAt: futureExp},
-					{ID: "apiPercentUsed", Kind: usagesvc.LimitWindowMonthly, Label: "Other Models", UsedPercent: 61, ResetsAt: futureExp},
+				Windows: []kongproto.LimitWindow{
+					{ID: "totalPercentUsed", Kind: kongproto.LimitWindowMonthly, Label: "Overall", UsedPercent: 45, ResetsAt: futureExp},
+					{ID: "autoPercentUsed", Kind: kongproto.LimitWindowMonthly, Label: "Cursor Models", UsedPercent: 34, ResetsAt: futureExp},
+					{ID: "apiPercentUsed", Kind: kongproto.LimitWindowMonthly, Label: "Other Models", UsedPercent: 61, ResetsAt: futureExp},
 				},
 			},
 			{
-				Driver:       usagesvc.ProviderCodex,
+				Driver:       kongproto.ProviderCodex,
 				AccountKey:   "hub:hub-1:f-codex",
 				Email:        "hub-codex@example.com",
 				PlanType:     "pro",
@@ -897,18 +897,18 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 				SourceLabel:  "Cluster Alpha",
 				HubAccountID: "f-codex",
 				Redeemable:   true,
-				ResetCredits: &usagesvc.ResetCredits{
+				ResetCredits: &kongproto.ResetCredits{
 					AvailableCount: 2,
 					NextCreditID:   "cr-1",
-					Options: []usagesvc.ResetCreditOption{{
+					Options: []kongproto.ResetCreditOption{{
 						CreditID:       "cr-1",
 						Label:          "Session reset",
 						Description:    "Clears your 5-hour session window.",
 						AvailableCount: 2,
 					}},
 				},
-				Windows: []usagesvc.LimitWindow{
-					{ID: "primary", Kind: usagesvc.LimitWindowSession, Label: "Session", UsedPercent: 100, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
+				Windows: []kongproto.LimitWindow{
+					{ID: "primary", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 100, WindowDurationMins: 300, ResetsAt: now.Add(2 * time.Hour).Format(time.RFC3339)},
 				},
 			},
 		},
@@ -1045,14 +1045,14 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.
-	a.applyUsageRateLimitsEvent("lab-host", usagesvc.ProviderAccountLimits{
-		Driver:     usagesvc.ProviderCodex,
+	a.applyUsageRateLimitsEvent("lab-host", kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderCodex,
 		AccountKey: "codex-default",
 		CheckedAt:  now.Add(-time.Minute).Format(time.RFC3339),
-		Credits:    &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
-		Windows: []usagesvc.LimitWindow{{
+		Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
+		Windows: []kongproto.LimitWindow{{
 			ID:                 "secondary",
-			Kind:               usagesvc.LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Weekly",
 			UsedPercent:        21,
 			WindowDurationMins: 7 * 24 * 60,
@@ -1065,22 +1065,22 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 
 	// Same Codex account reported on both local and remote hosts (remote without workspaceId/resetCredits)
 	// must merge into 1 segment without doubling credits and list both hosts in the popover.
-	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.Format(time.RFC3339),
-		Accounts: []usagesvc.ProviderAccountLimits{{
-			Driver:       usagesvc.ProviderCodex,
+		Accounts: []kongproto.ProviderAccountLimits{{
+			Driver:       kongproto.ProviderCodex,
 			AccountKey:   "or@icloud.com",
 			Email:        "or@icloud.com",
 			WorkspaceID:  "acct-ws-1",
 			PlanType:     "pro",
 			CheckedAt:    now.Add(-time.Minute).Format(time.RFC3339),
-			Credits:      &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
-			ResetCredits: &usagesvc.ResetCredits{AvailableCount: 2},
+			Credits:      &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
+			ResetCredits: &kongproto.ResetCredits{AvailableCount: 2},
 			Redeemable:   true,
-			Windows: []usagesvc.LimitWindow{{
+			Windows: []kongproto.LimitWindow{{
 				ID:                 "secondary",
-				Kind:               usagesvc.LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
 				UsedPercent:        21,
 				WindowDurationMins: 7 * 24 * 60,
@@ -1088,18 +1088,18 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 			}},
 		}},
 	}
-	a.usage.limits["lab-host"] = usagesvc.LimitsSnapshot{
+	a.usage.limits["lab-host"] = kongproto.LimitsSnapshot{
 		HostID: "lab-host",
 		ReadAt: now.Format(time.RFC3339),
-		Accounts: []usagesvc.ProviderAccountLimits{{
-			Driver:     usagesvc.ProviderCodex,
+		Accounts: []kongproto.ProviderAccountLimits{{
+			Driver:     kongproto.ProviderCodex,
 			AccountKey: "or@icloud.com",
 			Email:      "or@icloud.com",
 			CheckedAt:  now.Format(time.RFC3339),
-			Credits:    &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
-			Windows: []usagesvc.LimitWindow{{
+			Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
+			Windows: []kongproto.LimitWindow{{
 				ID:                 "secondary",
-				Kind:               usagesvc.LimitWindowWeekly,
+				Kind:               kongproto.LimitWindowWeekly,
 				Label:              "Weekly",
 				UsedPercent:        21,
 				WindowDurationMins: 7 * 24 * 60,

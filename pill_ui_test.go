@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -423,7 +423,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	aAgent.prefs.Interface.Language = "en"
 	aAgent.setTestAgentService(h.svc)
 	aAgent.agent.providerStat.daemonLoaded = true
-	aAgent.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: ""}
+	aAgent.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
 	aAgent.agent.providerStat.daemonErr = "Connection to daemon timed out"
 	proj, _, err := h.svc.AddProject("PillBannerRepo", h.repoDir)
 	if err != nil {

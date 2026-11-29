@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 )
@@ -19,14 +20,14 @@ const (
 // locally persisted provider engine (Antigravity, Claude, and generic ACP / Pi), stored
 // in engine_session_state under (namespace, sessionID).
 type persistedSessionHistory struct {
-	SessionID          string              `json:"session_id"`
-	ThreadID           string              `json:"thread_id,omitempty"`
-	ExternalAppDataDir string              `json:"external_app_data_dir,omitempty"`
-	ResumeSessionAt    string              `json:"resume_session_at,omitempty"`
-	ForkHeadUUID       string              `json:"fork_head_uuid,omitempty"`
-	Turns              []HydrateTurn       `json:"turns,omitempty"`
-	TokenUsage         *TokenUsageSnapshot `json:"token_usage,omitempty"`
-	TurnDiff           string              `json:"turn_diff,omitempty"`
+	SessionID          string                         `json:"session_id"`
+	ThreadID           string                         `json:"thread_id,omitempty"`
+	ExternalAppDataDir string                         `json:"external_app_data_dir,omitempty"`
+	ResumeSessionAt    string                         `json:"resume_session_at,omitempty"`
+	ForkHeadUUID       string                         `json:"fork_head_uuid,omitempty"`
+	Turns              []agentproto.HydrateTurn       `json:"turns,omitempty"`
+	TokenUsage         *agentproto.TokenUsageSnapshot `json:"token_usage,omitempty"`
+	TurnDiff           string                         `json:"turn_diff,omitempty"`
 }
 
 type localHistoryCacheKey struct {
@@ -52,7 +53,7 @@ func clonePersistedSessionHistory(in persistedSessionHistory) persistedSessionHi
 		TurnDiff:           in.TurnDiff,
 	}
 	if len(in.Turns) > 0 {
-		out.Turns = make([]HydrateTurn, len(in.Turns))
+		out.Turns = make([]agentproto.HydrateTurn, len(in.Turns))
 		for i, t := range in.Turns {
 			out.Turns[i] = cloneTurnForBudget(t)
 		}
@@ -61,12 +62,12 @@ func clonePersistedSessionHistory(in persistedSessionHistory) persistedSessionHi
 }
 
 func localHistoryNamespaceForEngine(engine string) (string, bool) {
-	switch NormalizeEngine(engine) {
-	case EngineAntigravity:
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineAntigravity:
 		return localHistoryNamespaceAntigravity, true
-	case EngineClaude:
+	case agentproto.EngineClaude:
 		return localHistoryNamespaceClaude, true
-	case EngineFake:
+	case agentproto.EngineFake:
 		return localHistoryNamespaceFake, true
 	default:
 		if isNonAntigravityACPEngine(engine) {
@@ -76,13 +77,13 @@ func localHistoryNamespaceForEngine(engine string) (string, bool) {
 	}
 }
 
-func (s *Service) localHistoryNamespaceForSession(sess Session) (string, bool) {
+func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (string, bool) {
 	switch {
 	case s.usesSharedAntigravityRuntime(sess):
 		return localHistoryNamespaceAntigravity, true
-	case sess.EffectiveEngine() == EngineClaude:
+	case sess.EffectiveEngine() == agentproto.EngineClaude:
 		return localHistoryNamespaceClaude, true
-	case sess.EffectiveEngine() == EngineFake:
+	case sess.EffectiveEngine() == agentproto.EngineFake:
 		return localHistoryNamespaceFake, true
 	case s.isGenericACPSession(sess):
 		return localHistoryNamespaceACP, true

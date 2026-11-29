@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -20,7 +20,7 @@ const (
 
 type claudeTranscriptProjector struct {
 	seenUUIDs   map[string]bool
-	items       []agentsvc.TurnItem
+	items       []agentproto.TurnItem
 	itemIdx     map[string]int
 	openToolIDs map[string]bool
 	seq         int64
@@ -41,7 +41,7 @@ func newClaudeTranscriptProjector() *claudeTranscriptProjector {
 	}
 }
 
-func (p *claudeTranscriptProjector) upsertItem(item agentsvc.TurnItem) {
+func (p *claudeTranscriptProjector) upsertItem(item agentproto.TurnItem) {
 	if idx, exists := p.itemIdx[item.ID]; exists {
 		p.items[idx] = item
 		return
@@ -50,13 +50,13 @@ func (p *claudeTranscriptProjector) upsertItem(item agentsvc.TurnItem) {
 	p.items = append(p.items, item)
 }
 
-func (p *claudeTranscriptProjector) ensureOpeningItem(id, text, source string, startedAtMs int64) (agentsvc.TurnItem, bool) {
+func (p *claudeTranscriptProjector) ensureOpeningItem(id, text, source string, startedAtMs int64) (agentproto.TurnItem, bool) {
 	clean := strings.TrimSpace(text)
 	if p.openingDone || clean == "" {
-		return agentsvc.TurnItem{}, false
+		return agentproto.TurnItem{}, false
 	}
 	p.openingDone = true
-	it := agentsvc.TurnItem{
+	it := agentproto.TurnItem{
 		ID:            id,
 		Kind:          "user",
 		Source:        source,
@@ -76,7 +76,7 @@ func parseTranscriptTimestampMs(raw string) int64 {
 	return time.Now().UnixMilli()
 }
 
-func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, stopRequestedAtMs int64) []agentsvc.TurnItem {
+func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, stopRequestedAtMs int64) []agentproto.TurnItem {
 	if entry.IsMeta || entry.Message == nil {
 		return nil
 	}
@@ -106,7 +106,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 		if entry.Type == "assistant" && json.Unmarshal(trimmed, &txt) == nil && strings.TrimSpace(txt) != "" {
 			p.seq++
 			id := firstNonEmptyString(strings.TrimSpace(entry.UUID), fmt.Sprintf("sub-asst-%d", p.seq))
-			it := agentsvc.TurnItem{
+			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "assistant",
 				Text:          strings.TrimSpace(txt),
@@ -117,7 +117,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 			p.upsertItem(it)
 			p.textShown = true
 			p.turnEnded = true
-			return []agentsvc.TurnItem{it}
+			return []agentproto.TurnItem{it}
 		}
 		return nil
 	}
@@ -129,7 +129,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 		return nil
 	}
 
-	var changed []agentsvc.TurnItem
+	var changed []agentproto.TurnItem
 	hasToolUse := false
 	for _, blk := range blocks {
 		switch {
@@ -139,7 +139,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 			}
 			p.seq++
 			id := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-think-%d", firstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
-			it := agentsvc.TurnItem{
+			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "thought",
 				ThoughtText:   blk.Thinking,
@@ -161,7 +161,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 			}
 			p.seq++
 			id := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-text-%d", firstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
-			it := agentsvc.TurnItem{
+			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "assistant",
 				Text:          blk.Text,
@@ -190,14 +190,14 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 	return changed
 }
 
-func (p *claudeTranscriptProjector) buildToolStartItem(blk protocol.ContentBlock, tsMs int64) agentsvc.TurnItem {
+func (p *claudeTranscriptProjector) buildToolStartItem(blk protocol.ContentBlock, tsMs int64) agentproto.TurnItem {
 	p.seq++
 	toolID := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("sub-tool-%d", p.seq))
 	kind := "mcp_tool"
 	cmdStr := ""
 	queryStr := ""
 	toolCwd := ""
-	var changes []agentsvc.FileChangeMeta
+	var changes []agentproto.FileChangeMeta
 	switch strings.ToLower(strings.TrimSpace(blk.Name)) {
 	case "bash":
 		kind = "command"
@@ -222,7 +222,7 @@ func (p *claudeTranscriptProjector) buildToolStartItem(blk protocol.ContentBlock
 			queryStr = firstNonEmptyString(strings.TrimSpace(inObj.Query), strings.TrimSpace(inObj.URL))
 		}
 	}
-	return agentsvc.TurnItem{
+	return agentproto.TurnItem{
 		ID:          toolID,
 		Kind:        kind,
 		ToolName:    blk.Name,
@@ -240,12 +240,12 @@ func (p *claudeTranscriptProjector) applyToolResultBlock(
 	blk protocol.ContentBlock,
 	entry settings.TranscriptEntry,
 	tsMs, stopRequestedAtMs int64,
-) agentsvc.TurnItem {
-	var cur agentsvc.TurnItem
+) agentproto.TurnItem {
+	var cur agentproto.TurnItem
 	if idx, ok := p.itemIdx[toolID]; ok {
 		cur = p.items[idx]
 	} else {
-		cur = agentsvc.TurnItem{
+		cur = agentproto.TurnItem{
 			ID:          toolID,
 			Kind:        "mcp_tool",
 			StartedAtMs: tsMs,
@@ -309,11 +309,11 @@ func (p *claudeTranscriptProjector) applyToolResultBlock(
 	return cur
 }
 
-func (p *claudeTranscriptProjector) settleOpenTools(completedAtMs int64, status string) []agentsvc.TurnItem {
+func (p *claudeTranscriptProjector) settleOpenTools(completedAtMs int64, status string) []agentproto.TurnItem {
 	if len(p.openToolIDs) == 0 {
 		return nil
 	}
-	var changed []agentsvc.TurnItem
+	var changed []agentproto.TurnItem
 	for id := range p.openToolIDs {
 		idx, ok := p.itemIdx[id]
 		if !ok {
@@ -336,13 +336,13 @@ func (p *claudeTranscriptProjector) settleOpenTools(completedAtMs int64, status 
 	return changed
 }
 
-func (p *claudeTranscriptProjector) ensureFallbackResult(id, text string, atMs int64) (agentsvc.TurnItem, bool) {
+func (p *claudeTranscriptProjector) ensureFallbackResult(id, text string, atMs int64) (agentproto.TurnItem, bool) {
 	clean := strings.TrimSpace(text)
 	if p.textShown || p.resultShown || clean == "" {
-		return agentsvc.TurnItem{}, false
+		return agentproto.TurnItem{}, false
 	}
 	p.resultShown = true
-	it := agentsvc.TurnItem{
+	it := agentproto.TurnItem{
 		ID:            id,
 		Kind:          "assistant",
 		Text:          clean,
@@ -354,14 +354,14 @@ func (p *claudeTranscriptProjector) ensureFallbackResult(id, text string, atMs i
 	return it, true
 }
 
-func (p *claudeTranscriptProjector) buildHydrateTurns(turnID, status string, startedAtMs, completedAtMs int64) []agentsvc.HydrateTurn {
+func (p *claudeTranscriptProjector) buildHydrateTurns(turnID, status string, startedAtMs, completedAtMs int64) []agentproto.HydrateTurn {
 	var durMs int64
 	if completedAtMs > 0 && startedAtMs > 0 && completedAtMs > startedAtMs {
 		durMs = completedAtMs - startedAtMs
 	}
-	items := make([]agentsvc.TurnItem, len(p.items))
+	items := make([]agentproto.TurnItem, len(p.items))
 	copy(items, p.items)
-	return []agentsvc.HydrateTurn{{
+	return []agentproto.HydrateTurn{{
 		TurnID:        turnID,
 		Status:        status,
 		StartedAtMs:   startedAtMs,
@@ -371,12 +371,12 @@ func (p *claudeTranscriptProjector) buildHydrateTurns(turnID, status string, sta
 	}}
 }
 
-func projectClaudeTranscriptFileInto(txPath string, proj *claudeTranscriptProjector) []agentsvc.TurnItem {
+func projectClaudeTranscriptFileInto(txPath string, proj *claudeTranscriptProjector) []agentproto.TurnItem {
 	if proj == nil {
 		return nil
 	}
 	entries := settings.ReadTranscriptFileEntries(txPath)
-	var changed []agentsvc.TurnItem
+	var changed []agentproto.TurnItem
 	for _, entry := range entries {
 		changed = append(changed, proj.applyEntry(entry, 0)...)
 	}

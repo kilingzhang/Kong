@@ -4,68 +4,68 @@ package agentchat
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/client/gateway"
 )
 
 // StartTurnRequest describes the UI's intent to begin an agent turn on a session.
 type StartTurnRequest struct {
-	SessionID       string                     `json:"session_id"`
-	Prompt          string                     `json:"prompt"`
-	Engine          string                     `json:"engine,omitempty"`
-	Model           string                     `json:"model,omitempty"`
-	ReasoningEffort string                     `json:"reasoning_effort,omitempty"`
-	RuntimeMode     string                     `json:"runtime_mode,omitempty"`
-	ServiceTier     string                     `json:"service_tier,omitempty"`
-	ContextWindow   string                     `json:"context_window,omitempty"`
-	AlwaysThinking  *bool                      `json:"always_thinking,omitempty"`
-	Ultracode       bool                       `json:"ultracode,omitempty"`
-	ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override,omitempty"`
-	Handoff         *agentsvc.HandoffBundle    `json:"handoff,omitempty"`
-	Attachments     []string                   `json:"attachments,omitempty"`
-	Media           []agentsvc.MediaInput      `json:"media,omitempty"`
-	Skills          []agentsvc.SkillInput      `json:"skills,omitempty"`
-	Mentions        []agentsvc.MentionInput    `json:"mentions,omitempty"`
-	ExtraContext    string                     `json:"extra_context,omitempty"`
-	SkipTranslation bool                       `json:"skip_translation,omitempty"`
+	SessionID       string                       `json:"session_id"`
+	Prompt          string                       `json:"prompt"`
+	Engine          string                       `json:"engine,omitempty"`
+	Model           string                       `json:"model,omitempty"`
+	ReasoningEffort string                       `json:"reasoning_effort,omitempty"`
+	RuntimeMode     string                       `json:"runtime_mode,omitempty"`
+	ServiceTier     string                       `json:"service_tier,omitempty"`
+	ContextWindow   string                       `json:"context_window,omitempty"`
+	AlwaysThinking  *bool                        `json:"always_thinking,omitempty"`
+	Ultracode       bool                         `json:"ultracode,omitempty"`
+	ProfileOverride *agentproto.ExecutionProfile `json:"profile_override,omitempty"`
+	Handoff         *agentproto.HandoffBundle    `json:"handoff,omitempty"`
+	Attachments     []string                     `json:"attachments,omitempty"`
+	Media           []agentproto.MediaInput      `json:"media,omitempty"`
+	Skills          []agentproto.SkillInput      `json:"skills,omitempty"`
+	Mentions        []agentproto.MentionInput    `json:"mentions,omitempty"`
+	ExtraContext    string                       `json:"extra_context,omitempty"`
+	SkipTranslation bool                         `json:"skip_translation,omitempty"`
 }
 
 // StartTurnResult reports the updated session and assigned turn ID returned by the backend.
 type StartTurnResult struct {
-	Session agentsvc.Session `json:"session"`
-	TurnID  string           `json:"turn_id"`
+	Session agentproto.Session `json:"session"`
+	TurnID  string             `json:"turn_id"`
 }
 
 // AttachRequest configures an attach/hydrate RPC against a conversation session.
 type AttachRequest struct {
-	SessionID   string                          `json:"session_id"`
-	Hydrate     bool                            `json:"hydrate"`
-	AfterSeq    uint64                          `json:"after_seq,omitempty"`
-	HasAfterSeq bool                            `json:"-"`
-	BatchReplay bool                            `json:"batch_replay,omitempty"`
-	KnownTurns  []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
+	SessionID   string                            `json:"session_id"`
+	Hydrate     bool                              `json:"hydrate"`
+	AfterSeq    uint64                            `json:"after_seq,omitempty"`
+	HasAfterSeq bool                              `json:"-"`
+	BatchReplay bool                              `json:"batch_replay,omitempty"`
+	KnownTurns  []agentproto.KnownTurnFingerprint `json:"known_turns,omitempty"`
 }
 
 // SteerTurnResult reports the updated session, active turn ID, and steer acceptance flag.
 type SteerTurnResult struct {
-	Session agentsvc.Session `json:"session"`
-	TurnID  string           `json:"turn_id"`
-	Steered *bool            `json:"steered,omitempty"`
+	Session agentproto.Session `json:"session"`
+	TurnID  string             `json:"turn_id"`
+	Steered *bool              `json:"steered,omitempty"`
 }
 
 // Port defines the narrow conversational command boundary between Kong's UI layer
 // and any session backend (real gateway RPCs or in-memory test harnesses).
 type Port interface {
-	AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentsvc.HydrateResult, uint64, error)
+	AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentproto.HydrateResult, uint64, error)
 	StartTurn(ctx context.Context, serverID string, req StartTurnRequest) (StartTurnResult, uint64, error)
-	EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (agentsvc.EnqueueTurnResult, uint64, error)
-	SteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (SteerTurnResult, uint64, error)
+	EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (agentproto.EnqueueTurnResult, uint64, error)
+	SteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (SteerTurnResult, uint64, error)
 	InterruptTurn(ctx context.Context, serverID, sessionID string) error
 	ExtendTurnStall(ctx context.Context, serverID, sessionID string, duration time.Duration) error
-	RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentsvc.RequestDecision) error
+	RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentproto.RequestDecision) error
 	CompactSession(ctx context.Context, serverID, sessionID string) error
 	StopTask(ctx context.Context, serverID, driver, sessionID, taskID string) error
 }
@@ -114,7 +114,7 @@ func (p *GatewayPort) call(ctx context.Context, serverID, method string, params,
 	return p.caller.Call(ctx, NormalizeServerID(serverID), method, params, out)
 }
 
-func (p *GatewayPort) AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentsvc.HydrateResult, uint64, error) {
+func (p *GatewayPort) AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentproto.HydrateResult, uint64, error) {
 	params := map[string]any{
 		"session_id": req.SessionID,
 		"hydrate":    req.Hydrate,
@@ -128,7 +128,7 @@ func (p *GatewayPort) AttachSession(ctx context.Context, serverID string, req At
 	if len(req.KnownTurns) > 0 {
 		params["known_turns"] = req.KnownTurns
 	}
-	var res agentsvc.HydrateResult
+	var res agentproto.HydrateResult
 	gen, err := p.call(ctx, serverID, "agent.session.attach", params, &res)
 	return res, gen, err
 }
@@ -139,13 +139,13 @@ func (p *GatewayPort) StartTurn(ctx context.Context, serverID string, req StartT
 	return out, gen, err
 }
 
-func (p *GatewayPort) EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (agentsvc.EnqueueTurnResult, uint64, error) {
-	var out agentsvc.EnqueueTurnResult
+func (p *GatewayPort) EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (agentproto.EnqueueTurnResult, uint64, error) {
+	var out agentproto.EnqueueTurnResult
 	gen, err := p.call(ctx, serverID, "agent.turn.enqueue", req, &out)
 	return out, gen, err
 }
 
-func (p *GatewayPort) SteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (SteerTurnResult, uint64, error) {
+func (p *GatewayPort) SteerTurn(ctx context.Context, serverID string, req agentproto.StartTurnOptions) (SteerTurnResult, uint64, error) {
 	var out SteerTurnResult
 	gen, err := p.call(ctx, serverID, "agent.turn.steer", req, &out)
 	return out, gen, err
@@ -169,7 +169,7 @@ func (p *GatewayPort) ExtendTurnStall(ctx context.Context, serverID, sessionID s
 	return err
 }
 
-func (p *GatewayPort) RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentsvc.RequestDecision) error {
+func (p *GatewayPort) RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentproto.RequestDecision) error {
 	_, err := p.call(ctx, serverID, "agent.request.respond", map[string]any{
 		"session_id": sessionID,
 		"request_id": requestID,

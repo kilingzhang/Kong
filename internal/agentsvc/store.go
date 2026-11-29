@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/kongdb"
 	"path/filepath"
 	"sort"
@@ -29,9 +30,9 @@ type Store struct {
 	db                   *kongdb.DB
 	closed               bool
 	revision             uint64
-	projects             []Project
-	sessions             []Session
-	profiles             []ExecutionProfile
+	projects             []agentproto.Project
+	sessions             []agentproto.Session
+	profiles             []agentproto.ExecutionProfile
 	dismissedWarnings    []string
 	backgroundSessionIDs []string
 	now                  func() time.Time
@@ -120,10 +121,10 @@ func (s *Store) AddDismissedWarning(key string) (bool, error) {
 }
 
 // Profiles returns cloned persisted custom/overridden ExecutionProfiles.
-func (s *Store) Profiles() []ExecutionProfile {
+func (s *Store) Profiles() []agentproto.ExecutionProfile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]ExecutionProfile, len(s.profiles))
+	out := make([]agentproto.ExecutionProfile, len(s.profiles))
 	for i := range s.profiles {
 		out[i] = s.profiles[i].Clone()
 	}
@@ -131,24 +132,24 @@ func (s *Store) Profiles() []ExecutionProfile {
 }
 
 // SetProfiles persists the supplied ExecutionProfiles slice and bumps the store revision.
-func (s *Store) SetProfiles(profiles []ExecutionProfile) (IndexSnapshot, error) {
+func (s *Store) SetProfiles(profiles []agentproto.ExecutionProfile) (agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	prev := s.profiles
-	next := make([]ExecutionProfile, 0, len(profiles))
+	next := make([]agentproto.ExecutionProfile, 0, len(profiles))
 	for _, p := range profiles {
 		if strings.TrimSpace(p.ID) == "" {
 			continue
 		}
-		next = append(next, NormalizeExecutionProfile(p))
+		next = append(next, agentproto.NormalizeExecutionProfile(p))
 	}
 	s.profiles = next
 	s.revision++
 	if err := s.saveLocked(); err != nil {
 		s.profiles = prev
 		s.revision--
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	return s.snapshotLocked(), nil
 }
@@ -162,30 +163,30 @@ func (s *Store) loadLocked() error {
 		return fmt.Errorf("read agent store from kong.db: %w", err)
 	}
 	s.revision = state.Meta.Revision
-	s.projects = make([]Project, 0, len(state.Projects))
+	s.projects = make([]agentproto.Project, 0, len(state.Projects))
 	for _, r := range state.Projects {
-		var p Project
+		var p agentproto.Project
 		if err := json.Unmarshal([]byte(r.DataJSON), &p); err != nil {
 			return fmt.Errorf("decode project %s: %w", r.ID, err)
 		}
 		s.projects = append(s.projects, cloneProject(p))
 	}
-	s.sessions = make([]Session, 0, len(state.Sessions))
+	s.sessions = make([]agentproto.Session, 0, len(state.Sessions))
 	for _, r := range state.Sessions {
-		var sess Session
+		var sess agentproto.Session
 		if err := json.Unmarshal([]byte(r.DataJSON), &sess); err != nil {
 			return fmt.Errorf("decode session %s: %w", r.ID, err)
 		}
-		s.sessions = append(s.sessions, cloneSession(sess))
+		s.sessions = append(s.sessions, agentproto.CloneSession(sess))
 	}
-	s.profiles = make([]ExecutionProfile, 0, len(state.Profiles))
+	s.profiles = make([]agentproto.ExecutionProfile, 0, len(state.Profiles))
 	for _, r := range state.Profiles {
-		var p ExecutionProfile
+		var p agentproto.ExecutionProfile
 		if err := json.Unmarshal([]byte(r.DataJSON), &p); err != nil {
 			return fmt.Errorf("decode execution profile %s: %w", r.ID, err)
 		}
 		if strings.TrimSpace(p.ID) != "" {
-			s.profiles = append(s.profiles, NormalizeExecutionProfile(p))
+			s.profiles = append(s.profiles, agentproto.NormalizeExecutionProfile(p))
 		}
 	}
 	s.dismissedWarnings = normalizeWarningKeys(state.Meta.DismissedWarnings)
@@ -197,7 +198,7 @@ func (s *Store) loadLocked() error {
 		if s.projects[i].IsCreation() {
 			creationProjIDs[s.projects[i].ID] = true
 			if strings.TrimSpace(s.projects[i].Name) == "" {
-				s.projects[i].Name = CreationProjectName
+				s.projects[i].Name = agentproto.CreationProjectName
 				changed = true
 			}
 		}
@@ -209,27 +210,27 @@ func (s *Store) loadLocked() error {
 		}
 		if s.sessions[i].Lineage.Kind == "" {
 			if s.sessions[i].ProviderSubagent != nil {
-				s.sessions[i].Lineage.Kind = LineageKindSubagent
+				s.sessions[i].Lineage.Kind = agentproto.LineageKindSubagent
 			} else {
-				s.sessions[i].Lineage.Kind = LineageKindRoot
+				s.sessions[i].Lineage.Kind = agentproto.LineageKindRoot
 			}
 			changed = true
 		}
 		if creationProjIDs[s.sessions[i].ProjectID] && strings.TrimSpace(s.sessions[i].Lineage.Role) == "" {
-			s.sessions[i].Lineage.Role = SessionRoleCreation
+			s.sessions[i].Lineage.Role = agentproto.SessionRoleCreation
 			changed = true
 		}
-		normMode := NormalizeRuntimeMode(s.sessions[i].RuntimeMode)
+		normMode := agentproto.NormalizeRuntimeMode(s.sessions[i].RuntimeMode)
 		if s.sessions[i].RuntimeMode != normMode {
 			s.sessions[i].RuntimeMode = normMode
 			changed = true
 		}
-		s.sessions[i].UserSelection = NormalizeExecutionProfile(s.sessions[i].UserSelection)
+		s.sessions[i].UserSelection = agentproto.NormalizeExecutionProfile(s.sessions[i].UserSelection)
 		if s.sessions[i].ProviderThreads == nil {
-			s.sessions[i].ProviderThreads = []ProviderThreadBinding{}
+			s.sessions[i].ProviderThreads = []agentproto.ProviderThreadBinding{}
 		}
-		if sm := s.sessions[i].ProviderSubagent; sm != nil && len(sm.Prompt) > subagentPromptStoreMaxBytes {
-			sm.Prompt = truncateWireUTF8Bytes(sm.Prompt, subagentPromptStoreMaxBytes)
+		if sm := s.sessions[i].ProviderSubagent; sm != nil && len(sm.Prompt) > agentproto.SubagentPromptStoreMaxBytes {
+			sm.Prompt = agentproto.TruncateWireUTF8Bytes(sm.Prompt, agentproto.SubagentPromptStoreMaxBytes)
 			changed = true
 		}
 	}
@@ -286,7 +287,7 @@ func (s *Store) saveLocked() error {
 		sessRows = append(sessRows, kongdb.SessionRow{
 			ID:          sess.ID,
 			ProjectID:   sess.ProjectID,
-			Provider:    EngineForProfile(sess.UserSelection),
+			Provider:    agentproto.EngineForProfile(sess.UserSelection),
 			Status:      sess.Status,
 			Archived:    sess.ArchivedAt != nil,
 			Background:  bgSet[sess.ID],
@@ -336,7 +337,7 @@ func (s *Store) Close() error {
 }
 
 // Snapshot returns a consistent copy of active projects, sessions, and custom profiles.
-func (s *Store) Snapshot() IndexSnapshot {
+func (s *Store) Snapshot() agentproto.IndexSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.snapshotLocked()
@@ -345,15 +346,15 @@ func (s *Store) Snapshot() IndexSnapshot {
 // BumpRuntimeRevisionSnapshot advances the in-memory index revision for
 // runtime-projected changes (such as background tasks or pending approvals)
 // and returns a consistent snapshot without writing to disk.
-func (s *Store) BumpRuntimeRevisionSnapshot() IndexSnapshot {
+func (s *Store) BumpRuntimeRevisionSnapshot() agentproto.IndexSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.revision++
 	return s.snapshotLocked()
 }
 
-func (s *Store) snapshotLocked() IndexSnapshot {
-	projects := make([]Project, 0, len(s.projects))
+func (s *Store) snapshotLocked() agentproto.IndexSnapshot {
+	projects := make([]agentproto.Project, 0, len(s.projects))
 	activeProjects := make(map[string]struct{}, len(s.projects))
 	for _, p := range s.projects {
 		if p.ArchivedAt != nil {
@@ -378,17 +379,17 @@ func (s *Store) snapshotLocked() IndexSnapshot {
 		return pi.ID < pj.ID
 	})
 
-	sessions := make([]Session, 0, len(s.sessions))
-	var archivedSessions []Session
+	sessions := make([]agentproto.Session, 0, len(s.sessions))
+	var archivedSessions []agentproto.Session
 	for _, sess := range s.sessions {
 		if _, ok := activeProjects[sess.ProjectID]; !ok {
 			continue
 		}
 		if sess.ArchivedAt != nil {
-			archivedSessions = append(archivedSessions, cloneSession(sess))
+			archivedSessions = append(archivedSessions, agentproto.CloneSession(sess))
 			continue
 		}
-		sessions = append(sessions, cloneSession(sess))
+		sessions = append(sessions, agentproto.CloneSession(sess))
 	}
 	sort.SliceStable(sessions, func(i, j int) bool {
 		if sessions[i].UpdatedAt != sessions[j].UpdatedAt {
@@ -413,15 +414,15 @@ func (s *Store) snapshotLocked() IndexSnapshot {
 		return archivedSessions[i].ID < archivedSessions[j].ID
 	})
 
-	var profiles []ExecutionProfile
+	var profiles []agentproto.ExecutionProfile
 	if len(s.profiles) > 0 {
-		profiles = make([]ExecutionProfile, len(s.profiles))
+		profiles = make([]agentproto.ExecutionProfile, len(s.profiles))
 		for i := range s.profiles {
 			profiles[i] = s.profiles[i].Clone()
 		}
 	}
 
-	return IndexSnapshot{
+	return agentproto.IndexSnapshot{
 		Projects:         projects,
 		Sessions:         sessions,
 		ArchivedSessions: archivedSessions,
@@ -431,26 +432,26 @@ func (s *Store) snapshotLocked() IndexSnapshot {
 }
 
 // AddProject registers a workspace folder or returns the existing active project for that path.
-func (s *Store) AddProject(name, rootPath string) (Project, IndexSnapshot, bool, error) {
+func (s *Store) AddProject(name, rootPath string) (agentproto.Project, agentproto.IndexSnapshot, bool, error) {
 	return s.addProjectWithMeta(name, rootPath, nil)
 }
 
 // EnsureCreationProject registers or promotes the isolated Creation Mode workspace project with system metadata.
-func (s *Store) EnsureCreationProject(name, rootPath string) (Project, IndexSnapshot, error) {
+func (s *Store) EnsureCreationProject(name, rootPath string) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		name = CreationProjectName
+		name = agentproto.CreationProjectName
 	}
 	proj, snap, _, err := s.addProjectWithMeta(name, rootPath, map[string]string{
-		ProjectMetaSystemKey: SessionRoleCreation,
+		agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation,
 	})
 	return proj, snap, err
 }
 
-func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string) (Project, IndexSnapshot, bool, error) {
+func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string) (agentproto.Project, agentproto.IndexSnapshot, bool, error) {
 	cleaned, err := normalizeProjectPath(rootPath)
 	if err != nil {
-		return Project{}, IndexSnapshot{}, false, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, false, err
 	}
 	trimmedName := strings.TrimSpace(name)
 	if trimmedName == "" {
@@ -487,7 +488,7 @@ func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string
 				if err := s.saveLocked(); err != nil {
 					s.projects[i] = prev
 					s.revision--
-					return Project{}, IndexSnapshot{}, false, err
+					return agentproto.Project{}, agentproto.IndexSnapshot{}, false, err
 				}
 			}
 			return cloneProject(s.projects[i]), s.snapshotLocked(), false, nil
@@ -506,7 +507,7 @@ func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string
 			nowMs = existing.CreatedAt + 1
 		}
 	}
-	p := Project{
+	p := agentproto.Project{
 		ID:        newID("proj"),
 		Name:      trimmedName,
 		RootPath:  cleaned,
@@ -519,13 +520,13 @@ func (s *Store) addProjectWithMeta(name, rootPath string, meta map[string]string
 	if err := s.saveLocked(); err != nil {
 		s.projects = s.projects[:len(s.projects)-1]
 		s.revision--
-		return Project{}, IndexSnapshot{}, false, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, false, err
 	}
 	return cloneProject(p), s.snapshotLocked(), true, nil
 }
 
 // SetProjectPinned updates a project's pinned state and persists the store.
-func (s *Store) SetProjectPinned(projectID string, pinned bool) (Project, IndexSnapshot, error) {
+func (s *Store) SetProjectPinned(projectID string, pinned bool) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -537,7 +538,7 @@ func (s *Store) SetProjectPinned(projectID string, pinned bool) (Project, IndexS
 		}
 	}
 	if idx < 0 {
-		return Project{}, IndexSnapshot{}, ErrProjectNotFound
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, ErrProjectNotFound
 	}
 
 	prev := cloneProject(s.projects[idx])
@@ -562,13 +563,13 @@ func (s *Store) SetProjectPinned(projectID string, pinned bool) (Project, IndexS
 	if err := s.saveLocked(); err != nil {
 		s.projects[idx] = prev
 		s.revision--
-		return Project{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, err
 	}
 	return cloneProject(s.projects[idx]), s.snapshotLocked(), nil
 }
 
 // SetProjectScripts replaces a project's configured scripts after normalizing and validating entries.
-func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Project, IndexSnapshot, error) {
+func (s *Store) SetProjectScripts(projectID string, scripts []agentproto.ProjectScript) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -580,16 +581,16 @@ func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Pr
 		}
 	}
 	if idx < 0 {
-		return Project{}, IndexSnapshot{}, ErrProjectNotFound
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, ErrProjectNotFound
 	}
 
-	cleaned := make([]ProjectScript, 0, len(scripts))
+	cleaned := make([]agentproto.ProjectScript, 0, len(scripts))
 	seenIDs := make(map[string]struct{}, len(scripts))
 	for _, sc := range scripts {
 		name := strings.TrimSpace(sc.Name)
 		cmd := strings.TrimSpace(sc.Command)
 		if name == "" || cmd == "" {
-			return Project{}, IndexSnapshot{}, errors.New("script name and command are required")
+			return agentproto.Project{}, agentproto.IndexSnapshot{}, errors.New("script name and command are required")
 		}
 		id := strings.TrimSpace(sc.ID)
 		if id == "" {
@@ -602,11 +603,11 @@ func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Pr
 			id = newID("scr")
 		}
 		seenIDs[id] = struct{}{}
-		cleaned = append(cleaned, ProjectScript{
+		cleaned = append(cleaned, agentproto.ProjectScript{
 			ID:                  id,
 			Name:                name,
 			Command:             cmd,
-			Icon:                NormalizeProjectScriptIcon(sc.Icon),
+			Icon:                agentproto.NormalizeProjectScriptIcon(sc.Icon),
 			RunOnWorktreeCreate: sc.RunOnWorktreeCreate,
 			Async:               sc.Async,
 		})
@@ -624,13 +625,13 @@ func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Pr
 	if err := s.saveLocked(); err != nil {
 		s.projects[idx] = prev
 		s.revision--
-		return Project{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, err
 	}
 	return cloneProject(s.projects[idx]), s.snapshotLocked(), nil
 }
 
 // RemoveProject archives a project and its child sessions from active views.
-func (s *Store) RemoveProject(projectID string) (IndexSnapshot, error) {
+func (s *Store) RemoveProject(projectID string) (agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -643,11 +644,11 @@ func (s *Store) RemoveProject(projectID string) (IndexSnapshot, error) {
 		}
 	}
 	if idx < 0 {
-		return IndexSnapshot{}, ErrProjectNotFound
+		return agentproto.IndexSnapshot{}, ErrProjectNotFound
 	}
 
 	prevProj := cloneProject(s.projects[idx])
-	prevSessions := cloneSessions(s.sessions)
+	prevSessions := agentproto.CloneSessions(s.sessions)
 
 	s.projects[idx].ArchivedAt = &nowMs
 	s.projects[idx].PinnedAt = nil
@@ -668,14 +669,14 @@ func (s *Store) RemoveProject(projectID string) (IndexSnapshot, error) {
 		s.projects[idx] = prevProj
 		s.sessions = prevSessions
 		s.revision--
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	return s.snapshotLocked(), nil
 }
 
 // CreateSession adds a new session under an active project with default full-access RuntimeMode.
-func (s *Store) CreateSession(projectID, title, model, effort string) (Session, IndexSnapshot, error) {
-	return s.CreateSessionWithOptions(CreateSessionOptions{
+func (s *Store) CreateSession(projectID, title, model, effort string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Model:           model,
@@ -684,8 +685,8 @@ func (s *Store) CreateSession(projectID, title, model, effort string) (Session, 
 }
 
 // CreateSessionWithSandbox adds a new session under an active project with the specified RuntimeMode.
-func (s *Store) CreateSessionWithSandbox(projectID, title, model, effort, runtimeMode string) (Session, IndexSnapshot, error) {
-	return s.CreateSessionWithOptions(CreateSessionOptions{
+func (s *Store) CreateSessionWithSandbox(projectID, title, model, effort, runtimeMode string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Model:           model,
@@ -695,7 +696,7 @@ func (s *Store) CreateSessionWithSandbox(projectID, title, model, effort, runtim
 }
 
 // CreateSessionWithOptions adds a new Schema v2 session under an active project.
-func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -709,32 +710,32 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		}
 	}
 	if !hasProj {
-		return Session{}, IndexSnapshot{}, ErrProjectNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrProjectNotFound
 	}
 
 	role := strings.TrimSpace(opts.Role)
 	if role == "" && isCreationProj {
-		role = SessionRoleCreation
+		role = agentproto.SessionRoleCreation
 	}
-	lineage := SessionLineage{
-		Kind: LineageKindRoot,
+	lineage := agentproto.SessionLineage{
+		Kind: agentproto.LineageKindRoot,
 		Role: role,
 	}
 	if opts.Lineage != nil {
 		lineage = *opts.Lineage
 		if lineage.Kind == "" {
-			lineage.Kind = LineageKindRoot
+			lineage.Kind = agentproto.LineageKindRoot
 		}
 		if lineage.Role == "" {
 			lineage.Role = role
 		}
 	}
 
-	var sel ExecutionProfile
+	var sel agentproto.ExecutionProfile
 	if opts.UserSelection != nil {
-		sel = NormalizeExecutionProfile(*opts.UserSelection)
+		sel = agentproto.NormalizeExecutionProfile(*opts.UserSelection)
 	} else {
-		sel = NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
+		sel = agentproto.NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
 		if strings.TrimSpace(opts.ContextWindow) != "" {
 			sel.ContextWindow = strings.TrimSpace(opts.ContextWindow)
 		}
@@ -745,22 +746,22 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		if opts.Ultracode {
 			sel.Ultracode = true
 		}
-		sel = NormalizeExecutionProfile(sel)
+		sel = agentproto.NormalizeExecutionProfile(sel)
 	}
 
 	nowMs := s.now().UnixMilli()
-	sess := Session{
+	sess := agentproto.Session{
 		ID:              newID("sess"),
 		ProjectID:       opts.ProjectID,
 		Title:           strings.TrimSpace(opts.Title),
 		TitleAuto:       opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
 		Lineage:         lineage,
 		UserSelection:   sel,
-		RuntimeMode:     NormalizeRuntimeMode(opts.RuntimeMode),
+		RuntimeMode:     agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
 		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
 		WorktreePath:    strings.TrimSpace(opts.WorktreePath),
 		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
-		ProviderThreads: []ProviderThreadBinding{},
+		ProviderThreads: []agentproto.ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
@@ -770,16 +771,16 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 	if err := s.saveLocked(); err != nil {
 		s.sessions = s.sessions[:len(s.sessions)-1]
 		s.revision--
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return cloneSession(sess), s.snapshotLocked(), nil
+	return agentproto.CloneSession(sess), s.snapshotLocked(), nil
 }
 
 // FindLatestSessionByRole returns the most recently updated active session matching role.
-func (s *Store) FindLatestSessionByRole(role string) (Session, bool) {
+func (s *Store) FindLatestSessionByRole(role string) (agentproto.Session, bool) {
 	want := strings.TrimSpace(role)
 	if want == "" {
-		return Session{}, false
+		return agentproto.Session{}, false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -791,7 +792,7 @@ func (s *Store) FindLatestSessionByRole(role string) (Session, bool) {
 		}
 	}
 
-	var best Session
+	var best agentproto.Session
 	found := false
 	for i := range s.sessions {
 		sess := s.sessions[i]
@@ -802,7 +803,7 @@ func (s *Store) FindLatestSessionByRole(role string) (Session, bool) {
 			continue
 		}
 		if !found || sess.UpdatedAt > best.UpdatedAt || (sess.UpdatedAt == best.UpdatedAt && sess.ID < best.ID) {
-			best = cloneSession(sess)
+			best = agentproto.CloneSession(sess)
 			found = true
 		}
 	}
@@ -810,7 +811,7 @@ func (s *Store) FindLatestSessionByRole(role string) (Session, bool) {
 }
 
 // FindProject looks up an active project by ID.
-func (s *Store) FindProject(projectID string) (Project, bool) {
+func (s *Store) FindProject(projectID string) (agentproto.Project, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -819,11 +820,11 @@ func (s *Store) FindProject(projectID string) (Project, bool) {
 			return cloneProject(s.projects[i]), true
 		}
 	}
-	return Project{}, false
+	return agentproto.Project{}, false
 }
 
 // FindSession looks up an active session and its parent project.
-func (s *Store) FindSession(sessionID string) (Session, Project, bool) {
+func (s *Store) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -834,17 +835,17 @@ func (s *Store) FindSession(sessionID string) (Session, Project, bool) {
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return cloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
 			}
 		}
 	}
-	return Session{}, Project{}, false
+	return agentproto.Session{}, agentproto.Project{}, false
 }
 
 // FindSessionByThreadID looks up an active session associated with a native provider thread ID.
-func (s *Store) FindSessionByThreadID(threadID string) (Session, Project, bool) {
+func (s *Store) FindSessionByThreadID(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	if strings.TrimSpace(threadID) == "" {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -856,9 +857,9 @@ func (s *Store) FindSessionByThreadID(threadID string) (Session, Project, bool) 
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return cloneSession(sess), cloneProject(s.projects[j]), true
+				return agentproto.CloneSession(sess), cloneProject(s.projects[j]), true
 			}
 		}
 	}
-	return Session{}, Project{}, false
+	return agentproto.Session{}, agentproto.Project{}, false
 }

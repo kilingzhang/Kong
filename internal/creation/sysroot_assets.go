@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 )
 
 // CCWrapScript is the verified Apple CLT-free zig cc wrapper (0700).
@@ -86,7 +88,7 @@ exports:
 
 // WriteSysrootAndCCWrap materializes cc-wrap and the clean-room .tbd v4 stubs under toolchainDir.
 func WriteSysrootAndCCWrap(toolchainDir string) (string, error) {
-	if err := EnsurePrivateDir(toolchainDir); err != nil {
+	if err := workshopslot.EnsurePrivateDir(toolchainDir); err != nil {
 		return "", err
 	}
 	usrLib := filepath.Join(toolchainDir, "sysroot", "usr", "lib")
@@ -112,7 +114,7 @@ func WriteSysrootAndCCWrap(toolchainDir string) (string, error) {
 		return "", err
 	}
 	ccWrapPath := filepath.Join(toolchainDir, "cc-wrap")
-	if err := WriteBytesAtomic(ccWrapPath, []byte(CCWrapScript), 0700); err != nil {
+	if err := workshopslot.WriteBytesAtomic(ccWrapPath, []byte(CCWrapScript), 0700); err != nil {
 		return "", err
 	}
 	return ccWrapPath, nil
@@ -359,14 +361,14 @@ func cleanArchiveRelPath(name string) (string, error) {
 func storeObject(stateDir string, data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	hexSum := hex.EncodeToString(sum[:])
-	objPath := filepath.Join(ObjectsDir(stateDir), hexSum)
+	objPath := filepath.Join(workshopslot.ObjectsDir(stateDir), hexSum)
 	if _, err := os.Stat(objPath); err == nil {
 		return hexSum, nil
 	}
-	if err := os.MkdirAll(ObjectsDir(stateDir), 0700); err != nil {
+	if err := os.MkdirAll(workshopslot.ObjectsDir(stateDir), 0700); err != nil {
 		return "", err
 	}
-	if err := WriteBytesAtomicNoSync(objPath, data, 0600); err != nil {
+	if err := workshopslot.WriteBytesAtomicNoSync(objPath, data, 0600); err != nil {
 		return "", err
 	}
 	return hexSum, nil
@@ -376,17 +378,17 @@ func readObject(stateDir, hexSum string) ([]byte, error) {
 	if hexSum == "" {
 		return nil, nil
 	}
-	return os.ReadFile(filepath.Join(ObjectsDir(stateDir), hexSum))
+	return os.ReadFile(filepath.Join(workshopslot.ObjectsDir(stateDir), hexSum))
 }
 
 // BootstrapBaselineFromArchive unpacks src.tar.zst purely in Go (zero git CLI) into
 // objects/<sha256> and baselines/<version>.json, then materializes repo/ cleanly.
-func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath string) (*Baseline, *MigrationReport, error) {
+func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath string) (*kongproto.Baseline, *kongproto.MigrationReport, error) {
 	if version == "" {
 		return nil, nil, errors.New("baseline version is required")
 	}
-	for _, dir := range []string{RootDir(stateDir), ObjectsDir(stateDir), BaselinesDir(stateDir), FeaturesDir(stateDir), BuildsDir(stateDir), VersionsDir(stateDir), ExportsDir(stateDir)} {
-		if err := EnsurePrivateDir(dir); err != nil {
+	for _, dir := range []string{workshopslot.RootDir(stateDir), workshopslot.ObjectsDir(stateDir), workshopslot.BaselinesDir(stateDir), workshopslot.FeaturesDir(stateDir), workshopslot.BuildsDir(stateDir), workshopslot.VersionsDir(stateDir), workshopslot.ExportsDir(stateDir)} {
+		if err := workshopslot.EnsurePrivateDir(dir); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -404,7 +406,7 @@ func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath
 	defer zr.Close()
 
 	tr := tar.NewReader(zr)
-	files := make(map[string]BaselineFileEntry)
+	files := make(map[string]kongproto.BaselineFileEntry)
 	type rawEntry struct {
 		rel  string
 		mode uint32
@@ -439,7 +441,7 @@ func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath
 		if mode == 0 {
 			mode = 0644
 		}
-		files[rel] = BaselineFileEntry{SHA256: hexSum, Mode: mode}
+		files[rel] = kongproto.BaselineFileEntry{SHA256: hexSum, Mode: mode}
 		var bSum [32]byte
 		decoded, _ := hex.DecodeString(hexSum)
 		copy(bSum[:], decoded)
@@ -456,26 +458,26 @@ func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath
 		return nil, nil, fmt.Errorf("source archive checksum mismatch: got %s want %s", actualSrcSHA, expectedSrcSHA)
 	}
 
-	newBase := &Baseline{
+	newBase := &kongproto.Baseline{
 		Version:   version,
 		SrcSHA256: actualSrcSHA,
 		Files:     files,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := WriteJSONAtomic(BaselinePath(stateDir, version), newBase); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.BaselinePath(stateDir, version), newBase); err != nil {
 		return nil, nil, err
 	}
 
-	idx, _ := loadFeatureIndex(stateDir)
-	var oldBase *Baseline
+	idx, _ := workshopslot.LoadFeatureIndex(stateDir)
+	var oldBase *kongproto.Baseline
 	if idx.Base != "" && (idx.Base != version || idx.SrcSHA != actualSrcSHA) {
-		var prev Baseline
-		if err := ReadJSONFile(BaselinePath(stateDir, idx.Base), &prev); err == nil {
+		var prev kongproto.Baseline
+		if err := workshopslot.ReadJSONFile(workshopslot.BaselinePath(stateDir, idx.Base), &prev); err == nil {
 			oldBase = &prev
 		}
 	}
 
-	var report *MigrationReport
+	var report *kongproto.MigrationReport
 	if oldBase != nil {
 		report, err = MigrateStackToBaseline(stateDir, oldBase, newBase)
 		if err != nil {
@@ -485,7 +487,7 @@ func BootstrapBaselineFromArchive(stateDir, version, expectedSrcSHA, archivePath
 		idx.V = 1
 		idx.Base = version
 		idx.SrcSHA = actualSrcSHA
-		if err := WriteJSONAtomic(FeaturesIndexPath(stateDir), idx); err != nil {
+		if err := workshopslot.WriteJSONAtomic(workshopslot.FeaturesIndexPath(stateDir), idx); err != nil {
 			return nil, nil, err
 		}
 		if err := MaterializeRepo(stateDir); err != nil {

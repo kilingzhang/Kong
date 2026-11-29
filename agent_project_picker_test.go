@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,14 +55,14 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	a.server.status.HostLabel = "dev"
 	a.setTestAgentService(svc)
 
-	localProjects := []agentsvc.Project{
+	localProjects := []agentproto.Project{
 		{ID: "local-kong", Name: "Kong", RootPath: "/Users/dev/Kong"},
-		{ID: "local-creation", Name: agentsvc.CreationProjectName, RootPath: "/Users/dev/Kong", Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation}},
+		{ID: "local-creation", Name: agentproto.CreationProjectName, RootPath: "/Users/dev/Kong", Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation}},
 		{ID: "local-keelkit", Name: "keelkit", RootPath: "/Users/dev/keelkit"},
 		{ID: "local-lab", Name: "07", RootPath: "/Users/dev/07"},
 		{ID: "local-mygo", Name: "mygo-kong", RootPath: "/Users/dev/mygo-kong"},
 	}
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{Projects: localProjects})
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Projects: localProjects})
 
 	hosts := []kongproto.HostRecord{
 		{ID: "build-pc", Label: "build-pc"},
@@ -75,21 +76,21 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	}
 	a.gw.mu.Unlock()
 
-	a.recordServerAgentIndex("build-pc", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex("build-pc", agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "magic-comfy", Name: "ComfyUI-aki", RootPath: "/srv/ComfyUI-aki"},
 			{ID: "magic-lab", Name: "07", RootPath: "/srv/07"},
 			{ID: "magic-deepface", Name: "DeepFace", RootPath: "/srv/DeepFace"},
 		},
 	})
-	a.recordServerAgentIndex("dev-remote", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex("dev-remote", agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "dr-lab", Name: "07", RootPath: "/srv/dev-remote/07"},
 			{ID: "dr-game", Name: "Game", RootPath: "/srv/dev-remote/Game"},
 		},
 	})
-	a.recordServerAgentIndex("game", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex("game", agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "game-sampledata", Name: "sampledata", RootPath: "/srv/game/sampledata"},
 			{ID: "game-mini", Name: "mini-app-shell", RootPath: "/srv/game/mini-app-shell"},
 			{ID: "game-utility-x", Name: "utility-x-cli", RootPath: "/srv/game/utility-x-cli"},
@@ -361,8 +362,8 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	ma.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true}}
 	ma.gw.mu.Unlock()
 	ma.recordLocalAgentIndex(ma.agent.index)
-	ma.recordServerAgentIndex(remote.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
+	ma.recordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
 	})
 
 	mtt := ui.NewTesterWith(ma.view, 393, 852, ui.TesterOptions{

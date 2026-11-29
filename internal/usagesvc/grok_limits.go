@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/kongproto"
 	"math"
 	"net/http"
 	"net/url"
@@ -85,7 +86,7 @@ func (c *grokCachedToken) isExpired(now time.Time, margin time.Duration) bool {
 	return !now.Add(margin).Before(c.ExpiresAt)
 }
 
-func parseGrokUsageResponse(raw []byte, checkedAt string) ([]LimitWindow, bool) {
+func parseGrokUsageResponse(raw []byte, checkedAt string) ([]kongproto.LimitWindow, bool) {
 	var body struct {
 		Config *struct {
 			CreditUsagePercent *float64 `json:"creditUsagePercent"`
@@ -104,14 +105,14 @@ func parseGrokUsageResponse(raw []byte, checkedAt string) ([]LimitWindow, bool) 
 	if p != nil {
 		pType = strings.TrimPrefix(p.Type, "USAGE_PERIOD_TYPE_")
 	}
-	kind := LimitWindowOther
+	kind := kongproto.LimitWindowOther
 	label := "Subscription"
 	switch pType {
 	case "WEEKLY":
-		kind = LimitWindowWeekly
+		kind = kongproto.LimitWindowWeekly
 		label = "Weekly"
 	case "MONTHLY":
-		kind = LimitWindowMonthly
+		kind = kongproto.LimitWindowMonthly
 		label = "Monthly"
 	}
 
@@ -137,7 +138,7 @@ func parseGrokUsageResponse(raw []byte, checkedAt string) ([]LimitWindow, bool) 
 	usedPtr := body.Config.CreditUsagePercent
 	var used float64
 	if usedPtr == nil {
-		if (kind == LimitWindowWeekly || kind == LimitWindowMonthly) && okStart && okEnd && startMs < endMs {
+		if (kind == kongproto.LimitWindowWeekly || kind == kongproto.LimitWindowMonthly) && okStart && okEnd && startMs < endMs {
 			used = 0
 		} else {
 			return nil, true
@@ -153,11 +154,11 @@ func parseGrokUsageResponse(raw []byte, checkedAt string) ([]LimitWindow, bool) 
 	if okEnd && endMs > 0 {
 		resetsAt = time.UnixMilli(endMs).UTC().Format(time.RFC3339)
 	}
-	return []LimitWindow{{
+	return []kongproto.LimitWindow{{
 		ID:                 "subscription",
 		Kind:               kind,
 		Label:              label,
-		UsedPercent:        ClampPercent(used),
+		UsedPercent:        kongproto.ClampPercent(used),
 		WindowDurationMins: durMins,
 		ResetsAt:           resetsAt,
 	}}, true
@@ -738,7 +739,7 @@ func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
 	return false
 }
 
-func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
+func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 	if !s.isGrokCLIInstalled(ctx) {
 		s.mu.Lock()
 		s.quotas.grokLastLimits = nil
@@ -753,7 +754,7 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	client := s.httpClient
 	if !refresh && !s.quotas.grokLimitsAt.IsZero() && now.Sub(s.quotas.grokLimitsAt) < 60*time.Second && s.quotas.grokLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.quotas.grokLastLimits...)
+		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.grokLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -785,16 +786,16 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 		acctKey = "grok:" + sha256HexString(keyMaterial)
 	}
 
-	cacheResult := func(out []ProviderAccountLimits) []ProviderAccountLimits {
+	cacheResult := func(out []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
 		s.mu.Lock()
 		s.quotas.grokLastLimits = out
 		s.quotas.grokLimitsAt = now
 		s.mu.Unlock()
 		return out
 	}
-	expiredResult := func() []ProviderAccountLimits {
-		return cacheResult([]ProviderAccountLimits{{
-			Driver:            ProviderGrok,
+	expiredResult := func() []kongproto.ProviderAccountLimits {
+		return cacheResult([]kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderGrok,
 			AccountKey:        acctKey,
 			Email:             cred.Email,
 			CheckedAt:         checkedAt,
@@ -802,9 +803,9 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 			Message:           "Grok session expired. Run `grok login` to show usage limits.",
 		}})
 	}
-	failedResult := func() []ProviderAccountLimits {
-		return cacheResult([]ProviderAccountLimits{{
-			Driver:            ProviderGrok,
+	failedResult := func() []kongproto.ProviderAccountLimits {
+		return cacheResult([]kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderGrok,
 			AccountKey:        acctKey,
 			Email:             cred.Email,
 			CheckedAt:         checkedAt,
@@ -879,8 +880,8 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &errBody) == nil && strings.Contains(errBody.Error, "WKE=privacy-mode:") {
-			return cacheResult([]ProviderAccountLimits{{
-				Driver:            ProviderGrok,
+			return cacheResult([]kongproto.ProviderAccountLimits{{
+				Driver:            kongproto.ProviderGrok,
 				AccountKey:        acctKey,
 				Email:             cred.Email,
 				CheckedAt:         checkedAt,
@@ -897,8 +898,8 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderA
 	if !valid || len(windows) == 0 {
 		return nil
 	}
-	return cacheResult([]ProviderAccountLimits{{
-		Driver:     ProviderGrok,
+	return cacheResult([]kongproto.ProviderAccountLimits{{
+		Driver:     kongproto.ProviderGrok,
 		AccountKey: acctKey,
 		Email:      cred.Email,
 		CheckedAt:  checkedAt,

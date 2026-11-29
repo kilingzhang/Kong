@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/transport/relay"
 	"net/http"
 	"net/url"
@@ -436,14 +436,14 @@ func stringsForLiveActivityLocale(locale string) liveActivityStrings {
 }
 
 type liveActivityCandidate struct {
-	sess      agentsvc.Session
+	sess      agentproto.Session
 	priority  int // 4=approval, 3=input, 2=failed, 1=running
 	phase     string
 	startedAt int64
 }
 
 func (p *liveActivityPusher) computeContentState(
-	snap agentsvc.IndexSnapshot,
+	snap agentproto.IndexSnapshot,
 	rec *liveActivityDeviceRecord,
 	now time.Time,
 ) (relay.APNSLiveActivityContentState, bool) {
@@ -561,7 +561,7 @@ func (p *liveActivityPusher) computeContentState(
 	}, true
 }
 
-func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentsvc.IndexSnapshot) (cands []liveActivityCandidate, activeCount, attentionCount int) {
+func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.IndexSnapshot) (cands []liveActivityCandidate, activeCount, attentionCount int) {
 	for _, sess := range snap.Sessions {
 		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
 			continue

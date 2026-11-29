@@ -6,10 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
-	"kong/internal/usagesvc"
 	"net/http"
 	"os"
 	"sort"
@@ -45,22 +46,22 @@ type Options struct {
 	// with an isolated state directory instead of inheriting KONG_SERVER*.
 	ServerSocketPath                string
 	ServerEndpoint                  string
-	OnIndexChanged                  func(IndexSnapshot)
+	OnIndexChanged                  func(agentproto.IndexSnapshot)
 	OnSessionArchived               func(sessionID string)
-	OnSessionEvent                  func(SessionEvent)
-	OnTitleEvent                    func(TitleEvent)
-	OnBinaryStateChanged            func(ProviderBinaryState)
-	OnCodexStatusChanged            func(DaemonStatus)
-	OnAntigravityBinaryStateChanged func(ProviderBinaryState)
-	OnAntigravityStatusChanged      func(AntigravityStatus)
-	OnClaudeStatusChanged           func(ClaudeStatus)
-	OnProviderStatusChanged         func(ProviderStatusSnapshot)
-	ClaudeProbeFunc                 ClaudeProbeFunc
-	OnExternalCLIBinaryStateChanged func(ProviderBinaryState)
-	OnKongCLIStateChanged           func(KongCLICommandState)
-	OnRateLimitsUpdated             func(usagesvc.ProviderAccountLimits)
-	OnScheduledTasksChanged         func(ScheduledTaskListResult)
-	OnDraftChanged                  func(DraftEvent)
+	OnSessionEvent                  func(agentproto.SessionEvent)
+	OnTitleEvent                    func(agentproto.TitleEvent)
+	OnBinaryStateChanged            func(agentproto.ProviderBinaryState)
+	OnCodexStatusChanged            func(agentproto.DaemonStatus)
+	OnAntigravityBinaryStateChanged func(agentproto.ProviderBinaryState)
+	OnAntigravityStatusChanged      func(agentproto.AntigravityStatus)
+	OnClaudeStatusChanged           func(agentproto.ClaudeStatus)
+	OnProviderStatusChanged         func(agentproto.ProviderStatusSnapshot)
+	ClaudeProbeFunc                 agentproto.ClaudeProbeFunc
+	OnExternalCLIBinaryStateChanged func(agentproto.ProviderBinaryState)
+	OnKongCLIStateChanged           func(agentproto.KongCLICommandState)
+	OnRateLimitsUpdated             func(kongproto.ProviderAccountLimits)
+	OnScheduledTasksChanged         func(agentproto.ScheduledTaskListResult)
+	OnDraftChanged                  func(agentproto.DraftEvent)
 	WebhookBaseURLFunc              func() string
 	// ResourceEvent observes provider process and work lifecycle transitions.
 	// The callback should return promptly.
@@ -89,14 +90,14 @@ type Options struct {
 	// CodexTransportFactory overrides spawning `codex app-server` (primarily for unit tests).
 	CodexTransportFactory CodexMockTransportFactory
 	// AntigravityConnFactory overrides spawning `agy acp` (primarily for deterministic unit/UI tests).
-	AntigravityConnFactory AntigravityConnFactory
+	AntigravityConnFactory agentproto.AntigravityConnFactory
 	// Optional multi-engine drivers, HookChain, MCPGateway, and WorktreeManager wired by kongd.
 	Drivers    map[string]ProviderDriver
 	HookChain  HookChain
 	MCPGateway MCPGateway
 	Worktrees  WorktreeManager
 	// AntigravityMCPProvider resolves capability-negotiated per-session MCP servers for conversational Antigravity sessions.
-	AntigravityMCPProvider AntigravityMCPProvider
+	AntigravityMCPProvider agentproto.AntigravityMCPProvider
 	// Now optionally overrides the wall clock for deterministic tests.
 	Now func() time.Time
 	// Locale optionally returns the current UI BCP 47 locale tag (for example "zh-Hans" or "en")
@@ -244,14 +245,14 @@ func New(opts Options) (*Service, error) {
 			startingTurnBySession: make(map[string]*pendingTurnStart),
 			turnStartedAt:         make(map[turnKey]time.Time),
 			thoughtStartedAt:      make(map[itemKey]time.Time),
-			liveFileChanges:       make(map[itemKey][]FileChangeMeta),
+			liveFileChanges:       make(map[itemKey][]agentproto.FileChangeMeta),
 			runningCompactions:    make(map[turnKey][]string),
 			stepTimingBySession:   make(map[string]*stepTimingState),
 			turnDiffBySession:     make(map[string]string),
 			warningsBySession:     make(map[string][]string),
 			dismissedWarnBySess:   make(map[string]map[string]bool),
 			modelRerouteBySession: make(map[string]string),
-			promptSuggestions:     make(map[string]PromptSuggestion),
+			promptSuggestions:     make(map[string]agentproto.PromptSuggestion),
 			inFlightSamples:       make(map[string]*inFlightPromptSample),
 			titleSamples:          make(map[string]*inFlightTitleSample),
 			titleAttempts:         make(map[string]int),
@@ -260,7 +261,7 @@ func New(opts Options) (*Service, error) {
 			pendingReqs: make(map[string]*pendingRequestEntry),
 		},
 		tokens: tokenTelemetryState{
-			tokenUsageBySession:       make(map[string]TokenUsageSnapshot),
+			tokenUsageBySession:       make(map[string]agentproto.TokenUsageSnapshot),
 			preCompactTokensBySession: make(map[string]int64),
 		},
 		streams: itemStreamState{
@@ -269,11 +270,11 @@ func New(opts Options) (*Service, error) {
 			injectedDevItemsBySess:     make(map[string][]json.RawMessage),
 			awaitingContextRestore:     make(map[string]bool),
 			steeredMarkers:             make(map[string][]steeredTurnMarker),
-			answeredInputsBySess:       make(map[string][]AnsweredInputRecord),
+			answeredInputsBySess:       make(map[string][]agentproto.AnsweredInputRecord),
 			streamBySession:            make(map[string]*sessionStreamState),
 		},
 		queue: turnQueueState{
-			queuedBySession:   make(map[string][]QueuedTurn),
+			queuedBySession:   make(map[string][]agentproto.QueuedTurn),
 			drainingBySession: make(map[string]bool),
 		},
 		subagents: subagentRuntimeState{
@@ -286,7 +287,7 @@ func New(opts Options) (*Service, error) {
 			hookChain:             opts.HookChain,
 			mcpGateway:            opts.MCPGateway,
 			worktreeMgr:           opts.Worktrees,
-			recentCommandsBySess:  make(map[string][]CommandSummary),
+			recentCommandsBySess:  make(map[string][]agentproto.CommandSummary),
 			touchedFilesBySess:    make(map[string][]string),
 			maxSchedContinuations: defaultMaxSchedulerContinuations,
 		},
@@ -304,7 +305,7 @@ func New(opts Options) (*Service, error) {
 			worktreeLaunches: make(map[string]*worktreeLaunchState),
 		},
 	}
-	svc.wt.worktreeSetupTracker = NewWorktreeSetupTracker(func(sessionID string, snap *WorktreeSetupSnapshot) {
+	svc.wt.worktreeSetupTracker = NewWorktreeSetupTracker(func(sessionID string, snap *agentproto.WorktreeSetupSnapshot) {
 		svc.wt.worktreeLaunchMu.Lock()
 		cb := svc.wt.onWorktreeSetupChanged
 		svc.wt.worktreeLaunchMu.Unlock()
@@ -329,7 +330,7 @@ func New(opts Options) (*Service, error) {
 	if svc.version == "" {
 		svc.version = "0.2.12"
 	}
-	svc.batcher = NewDeltaBatcher(func(ev SessionEvent) {
+	svc.batcher = NewDeltaBatcher(func(ev agentproto.SessionEvent) {
 		svc.deliverSessionEvent(ev)
 	})
 	svc.stallMonitor = newTurnStallMonitor(svc, opts.SessionResourceActivity)
@@ -346,15 +347,15 @@ func New(opts Options) (*Service, error) {
 }
 
 // Index returns the current active project and session snapshot.
-func (s *Service) Index() IndexSnapshot {
+func (s *Service) Index() agentproto.IndexSnapshot {
 	return s.withPendingCounts(s.store.Snapshot())
 }
 
 // AddProject registers a workspace directory in the local project index.
-func (s *Service) AddProject(name, rootPath string) (Project, IndexSnapshot, error) {
+func (s *Service) AddProject(name, rootPath string) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	proj, snap, created, err := s.store.AddProject(name, rootPath)
 	if err != nil {
-		return Project{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, err
 	}
 	snap = s.withPendingCounts(snap)
 	if created {
@@ -364,16 +365,16 @@ func (s *Service) AddProject(name, rootPath string) (Project, IndexSnapshot, err
 }
 
 // RemoveProject archives a project and its sessions from active views.
-func (s *Service) RemoveProject(projectID string) (IndexSnapshot, error) {
+func (s *Service) RemoveProject(projectID string) (agentproto.IndexSnapshot, error) {
 	snap, err := s.store.RemoveProject(projectID)
 	if err != nil {
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	activeSessions := make(map[string]struct{}, len(snap.Sessions))
 	for _, sess := range snap.Sessions {
 		activeSessions[sess.ID] = struct{}{}
 	}
-	s.cancelPendingWhere("cancelled", false, func(r PendingRequest) bool {
+	s.cancelPendingWhere("cancelled", false, func(r agentproto.PendingRequest) bool {
 		_, stillActive := activeSessions[r.SessionID]
 		return !stillActive
 	})
@@ -385,30 +386,30 @@ func (s *Service) RemoveProject(projectID string) (IndexSnapshot, error) {
 }
 
 // SetProjectPinned pins or unpins an active project and broadcasts the updated snapshot.
-func (s *Service) SetProjectPinned(projectID string, pinned bool) (Project, IndexSnapshot, error) {
+func (s *Service) SetProjectPinned(projectID string, pinned bool) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	proj, snap, err := s.store.SetProjectPinned(projectID, pinned)
 	if err != nil {
-		return Project{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return proj, snap, nil
 }
 
 // SetProjectScripts updates the configured scripts of an active project and broadcasts the updated snapshot.
-func (s *Service) SetProjectScripts(projectID string, scripts []ProjectScript) (Project, IndexSnapshot, error) {
+func (s *Service) SetProjectScripts(projectID string, scripts []agentproto.ProjectScript) (agentproto.Project, agentproto.IndexSnapshot, error) {
 	proj, snap, err := s.store.SetProjectScripts(projectID, scripts)
 	if err != nil {
-		return Project{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return proj, snap, nil
 }
 
 // SetSessionPinned pins or unpins an active session and broadcasts the updated snapshot.
-func (s *Service) SetSessionPinned(sessionID string, pinned bool) (Session, IndexSnapshot, error) {
+func (s *Service) SetSessionPinned(sessionID string, pinned bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.SetSessionPinned(sessionID, pinned)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if sess.ScheduledTaskID != "" {
 		s.rescheduleScheduledTasks()
@@ -418,10 +419,10 @@ func (s *Service) SetSessionPinned(sessionID string, pinned bool) (Session, Inde
 }
 
 // SetSessionSettled marks or clears a session's settled state and broadcasts the snapshot.
-func (s *Service) SetSessionSettled(sessionID string, settled bool) (Session, IndexSnapshot, error) {
+func (s *Service) SetSessionSettled(sessionID string, settled bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.SetSessionSettled(sessionID, settled)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.rescheduleAutoArchive()
 	if sess.ScheduledTaskID != "" {
@@ -432,18 +433,18 @@ func (s *Service) SetSessionSettled(sessionID string, settled bool) (Session, In
 }
 
 // MovePinnedSession reorders a pinned session within the pinned section and broadcasts the snapshot.
-func (s *Service) MovePinnedSession(sessionID string, delta int) (Session, IndexSnapshot, error) {
+func (s *Service) MovePinnedSession(sessionID string, delta int) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.MovePinnedSession(sessionID, delta)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return sess, snap, nil
 }
 
 // CreateSession creates a new idle Codex session under projectID.
-func (s *Service) CreateSession(projectID, title, model, effort string) (Session, IndexSnapshot, error) {
-	return s.CreateSessionWithOptions(CreateSessionOptions{
+func (s *Service) CreateSession(projectID, title, model, effort string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Model:           model,
@@ -452,8 +453,8 @@ func (s *Service) CreateSession(projectID, title, model, effort string) (Session
 }
 
 // CreateSessionWithSandbox creates a new idle session under projectID with an initial RuntimeMode.
-func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, runtimeMode string) (Session, IndexSnapshot, error) {
-	return s.CreateSessionWithOptions(CreateSessionOptions{
+func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, runtimeMode string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Model:           model,
@@ -463,59 +464,59 @@ func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, runt
 }
 
 // CreateSessionWithOptions creates a new idle session with explicit role & runtime options.
-func (s *Service) CreateSessionWithOptions(opts CreateSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.CreateSessionWithOptions(opts)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return sess, snap, nil
 }
 
 // FindSession looks up an active session and its parent project.
-func (s *Service) FindSession(sessionID string) (Session, Project, bool) {
+func (s *Service) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	return s.store.FindSession(sessionID)
 }
 
 // EnsureCreationSession ensures the isolated Creation Mode system project and active creation session exist.
-func (s *Service) EnsureCreationSession(projectName, repoDir, title string, createNew bool) (Project, Session, IndexSnapshot, error) {
+func (s *Service) EnsureCreationSession(projectName, repoDir, title string, createNew bool) (agentproto.Project, agentproto.Session, agentproto.IndexSnapshot, error) {
 	proj, snap, err := s.store.EnsureCreationProject(projectName, repoDir)
 	if err != nil {
-		return Project{}, Session{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if !createNew {
-		if existing, ok := s.store.FindLatestSessionByRole(SessionRoleCreation); ok && existing.ProjectID == proj.ID {
+		if existing, ok := s.store.FindLatestSessionByRole(agentproto.SessionRoleCreation); ok && existing.ProjectID == proj.ID {
 			s.notifyIndexChanged(snap)
 			return proj, existing, snap, nil
 		}
 	}
-	sess, snap2, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
+	sess, snap2, err := s.store.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     title,
-		Role:      SessionRoleCreation,
+		Role:      agentproto.SessionRoleCreation,
 	})
 	if err != nil {
-		return Project{}, Session{}, IndexSnapshot{}, err
+		return agentproto.Project{}, agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap2)
 	return proj, sess, snap2, nil
 }
 
 // RenameSession updates a session's display title locally and upstream if backed by a thread.
-func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (Session, IndexSnapshot, error) {
+func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	cleanTitle := strings.TrimSpace(title)
 	if cleanTitle == "" {
-		return Session{}, IndexSnapshot{}, errors.New("session title must not be empty")
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session title must not be empty")
 	}
 	// A manual rename wins over any title sample still in flight.
 	s.cancelSessionTitleSample(sessionID)
-	sess, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	sess, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Title = cleanTitle
 		st.TitleAuto = false
 		st.TitlePending = false
 	})
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID != "" {
@@ -525,7 +526,7 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (S
 			}
 		}
 	}
-	if sess.EffectiveEngine() == EngineClaude {
+	if sess.EffectiveEngine() == agentproto.EngineClaude {
 		type claudeRenameSession interface {
 			RenameSession(ctx context.Context, title string) error
 		}
@@ -538,7 +539,7 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (S
 		}
 	}
 	s.notifyIndexChanged(snap)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_name_updated",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -548,15 +549,15 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (S
 }
 
 // ArchiveSession marks a session archived locally and archives the upstream Codex thread if running.
-func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSnapshot, error) {
+func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, error) {
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
 		if _, err := s.ArchiveSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
-			return IndexSnapshot{}, err
+			return agentproto.IndexSnapshot{}, err
 		}
 	}
 	nowMs := s.currentTime().UnixMilli()
 	pausedGoal := false
-	sess, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	sess, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.ArchivedAt = &nowMs
 		st.Status = "archived"
 		st.TurnStartedAt = nil
@@ -567,14 +568,14 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 			st.LastSettledAt = &preserved
 		}
 		st.SettledAt = nil
-		if g := st.Schedulers.Goal; g != nil && NormalizeThreadGoalStatus(g.Status) == "active" {
+		if g := st.Schedulers.Goal; g != nil && agentproto.NormalizeThreadGoalStatus(g.Status) == "active" {
 			g.Status = "paused"
 			g.UpdatedAt = nowMs / 1000
 			pausedGoal = true
 		}
 	})
 	if err != nil {
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	if pausedGoal {
 		s.EmitGoalState(sessionID, sess.Schedulers.Goal)
@@ -603,7 +604,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	if s.callbacks.onSessionArchived != nil {
 		s.callbacks.onSessionArchived(sessionID)
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		s.cleanupAntigravitySessionRuntime(ctx, sessionID, sess.ActiveNativeThreadID())
 	} else if sess.ActiveNativeThreadID() != "" {
 		if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
@@ -625,27 +626,27 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 }
 
 // ProtocolProfile returns the negotiated Codex app-server protocol profile.
-func (s *Service) ProtocolProfile() CodexProtocolProfile {
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+func (s *Service) ProtocolProfile() agentproto.CodexProtocolProfile {
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if ds, ok := drv.(DaemonStatusProvider); ok {
 			return ds.ProtocolProfile()
 		}
 	}
-	return BuildProtocolProfile(ParseCodexServerVersion("", s.codex.configuredServerVersion))
+	return BuildProtocolProfile(agentproto.ParseCodexServerVersion("", s.codex.configuredServerVersion))
 }
 
 // CachedStatus returns a zero-subprocess Codex status snapshot from in-memory
 // or disk-persisted model/account caches so UI model pickers populate immediately
 // without waiting for codex app-server cold startup.
-func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
+func (s *Service) CachedStatus(ctx context.Context) agentproto.DaemonStatus {
 	_ = ctx
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if ds, ok := drv.(DaemonStatusProvider); ok {
 			return ds.CachedDaemonStatus()
 		}
 	}
 	s.codex.catalog.mu.RLock()
-	models := CloneModelOptions(s.codex.catalog.cachedModels)
+	models := agentproto.CloneModelOptions(s.codex.catalog.cachedModels)
 	acct := s.codex.catalog.cachedAccount
 	cachedPath := s.codex.catalog.cachedBinPath
 	cachedVer := s.codex.catalog.cachedVersion
@@ -655,7 +656,7 @@ func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
 	if ver == "" {
 		ver = cachedVer
 	}
-	return DaemonStatus{
+	return agentproto.DaemonStatus{
 		Running:       false,
 		CodexPath:     cachedPath,
 		ServerVersion: ver,
@@ -666,8 +667,8 @@ func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
 }
 
 // Status reports shared Codex app-server health, account info, and available models.
-func (s *Service) Status(ctx context.Context) DaemonStatus {
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+func (s *Service) Status(ctx context.Context) agentproto.DaemonStatus {
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if ds, ok := drv.(DaemonStatusProvider); ok {
 			return ds.DaemonStatus(ctx)
 		}
@@ -813,11 +814,11 @@ func (s *Service) resetThreadToolConfigs() {
 }
 
 // StartTurn ensures a backing Codex thread exists/resumes, records prompt defaults, and starts a turn.
-func (s *Service) StartTurn(ctx context.Context, sessionID, prompt, model, effort string) (Session, string, error) {
-	return s.StartTurnWithOptions(ctx, sessionID, prompt, TurnOptions{Model: model, ReasoningEffort: effort})
+func (s *Service) StartTurn(ctx context.Context, sessionID, prompt, model, effort string) (agentproto.Session, string, error) {
+	return s.StartTurnWithOptions(ctx, sessionID, prompt, agentproto.TurnOptions{Model: model, ReasoningEffort: effort})
 }
 
 // StartTurnWithSandbox ensures a backing thread exists/resumes with runtime policy applied and starts a turn.
-func (s *Service) StartTurnWithSandbox(ctx context.Context, sessionID, prompt, model, effort, runtimeMode string) (Session, string, error) {
-	return s.StartTurnWithOptions(ctx, sessionID, prompt, TurnOptions{Model: model, ReasoningEffort: effort, RuntimeMode: runtimeMode})
+func (s *Service) StartTurnWithSandbox(ctx context.Context, sessionID, prompt, model, effort, runtimeMode string) (agentproto.Session, string, error) {
+	return s.StartTurnWithOptions(ctx, sessionID, prompt, agentproto.TurnOptions{Model: model, ReasoningEffort: effort, RuntimeMode: runtimeMode})
 }

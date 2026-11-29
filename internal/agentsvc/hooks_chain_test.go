@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,10 +17,10 @@ import (
 type stubSchedulerModule struct {
 	id         string
 	order      int
-	beforeFn   func(ctx context.Context, s *Session, plan *TurnPlan) error
-	approvalFn func(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error)
-	stepFn     func(ctx context.Context, s *Session, step StepEvent) error
-	settledFn  func(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error)
+	beforeFn   func(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error
+	approvalFn func(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error)
+	stepFn     func(ctx context.Context, s *agentproto.Session, step StepEvent) error
+	settledFn  func(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error)
 
 	beforeCalls   atomic.Int32
 	approvalCalls atomic.Int32
@@ -30,7 +31,7 @@ type stubSchedulerModule struct {
 func (m *stubSchedulerModule) ID() string { return m.id }
 func (m *stubSchedulerModule) Order() int { return m.order }
 
-func (m *stubSchedulerModule) BeforeTurnStart(ctx context.Context, s *Session, plan *TurnPlan) error {
+func (m *stubSchedulerModule) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error {
 	m.beforeCalls.Add(1)
 	if m.beforeFn != nil {
 		return m.beforeFn(ctx, s, plan)
@@ -38,7 +39,7 @@ func (m *stubSchedulerModule) BeforeTurnStart(ctx context.Context, s *Session, p
 	return nil
 }
 
-func (m *stubSchedulerModule) OnApprovalRequest(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error) {
+func (m *stubSchedulerModule) OnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
 	m.approvalCalls.Add(1)
 	if m.approvalFn != nil {
 		return m.approvalFn(ctx, s, req)
@@ -46,7 +47,7 @@ func (m *stubSchedulerModule) OnApprovalRequest(ctx context.Context, s *Session,
 	return ApprovalDecision{Action: ApprovalPassThrough}, nil
 }
 
-func (m *stubSchedulerModule) OnStepObserved(ctx context.Context, s *Session, step StepEvent) error {
+func (m *stubSchedulerModule) OnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error {
 	m.stepCalls.Add(1)
 	if m.stepFn != nil {
 		return m.stepFn(ctx, s, step)
@@ -54,7 +55,7 @@ func (m *stubSchedulerModule) OnStepObserved(ctx context.Context, s *Session, st
 	return nil
 }
 
-func (m *stubSchedulerModule) OnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error) {
+func (m *stubSchedulerModule) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error) {
 	m.settledCalls.Add(1)
 	if m.settledFn != nil {
 		return m.settledFn(ctx, s, outcome)
@@ -64,19 +65,19 @@ func (m *stubSchedulerModule) OnTurnSettled(ctx context.Context, s *Session, out
 
 type stubSwarmModule struct {
 	*stubSchedulerModule
-	pendingFn func(s *Session) bool
-	idleFn    func(ctx context.Context, s *Session, outcome TurnOutcome) error
+	pendingFn func(s *agentproto.Session) bool
+	idleFn    func(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error
 	idleCalls atomic.Int32
 }
 
-func (m *stubSwarmModule) HasPendingWork(s *Session) bool {
+func (m *stubSwarmModule) HasPendingWork(s *agentproto.Session) bool {
 	if m.pendingFn != nil {
 		return m.pendingFn(s)
 	}
 	return false
 }
 
-func (m *stubSwarmModule) OnSessionIdle(ctx context.Context, s *Session, outcome TurnOutcome) error {
+func (m *stubSwarmModule) OnSessionIdle(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) error {
 	m.idleCalls.Add(1)
 	if m.idleFn != nil {
 		return m.idleFn(ctx, s, outcome)
@@ -99,9 +100,9 @@ func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
 	chain.Register(swarmMod)
 
 	// Default session: all 3 SessionSchedulers pointers nil.
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID:            "sess-default",
-		UserSelection: NewUserSelectionProfile(EngineCodex, "gpt-5.4", "medium", ""),
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.4", "medium", ""),
 	}
 
 	plan := &TurnPlan{}
@@ -109,7 +110,7 @@ func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
 		t.Fatalf("RunBeforeTurnStart: %v", err)
 	}
 	dec, err := chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
-		Kind:     PendingRequestCommandExecution,
+		Kind:     agentproto.PendingRequestCommandExecution,
 		ToolName: "bash",
 	})
 	if err != nil {
@@ -147,7 +148,7 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 	orcMod := &stubSchedulerModule{
 		id:    "orchestrator",
 		order: OrderOrchestrator,
-		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+		beforeFn: func(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
 			seq = append(seq, "orchestrator")
 			plan.AppendContext = append(plan.AppendContext, "<plan>")
 			return nil
@@ -156,7 +157,7 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 	swarmMod := &stubSchedulerModule{
 		id:    "swarm",
 		order: OrderSwarm,
-		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+		beforeFn: func(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
 			seq = append(seq, "swarm")
 			plan.AppendContext = append(plan.AppendContext, "<swarm>")
 			return nil
@@ -165,7 +166,7 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+		beforeFn: func(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
 			seq = append(seq, "goal")
 			plan.AppendContext = append(plan.AppendContext, "<goal>")
 			return nil
@@ -183,12 +184,12 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 		t.Fatalf("unexpected module order: %v", gotIDs)
 	}
 
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-all3",
-		Schedulers: SessionSchedulers{
-			Goal:         &GoalState{Status: "active", Objective: "ship"},
-			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
-			Orchestrator: &OrchestratorState{Enabled: true, Phase: "plan"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active", Objective: "ship"},
+			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
 		},
 	}
 
@@ -205,7 +206,7 @@ func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
 
 	// Verify short-circuit on plan.AbortReason != "".
 	seq = nil
-	goalMod.beforeFn = func(_ context.Context, _ *Session, plan *TurnPlan) error {
+	goalMod.beforeFn = func(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
 		seq = append(seq, "goal")
 		plan.AbortReason = "token budget exceeded"
 		plan.AbortAsPaused = true
@@ -230,7 +231,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		approvalFn: func(_ context.Context, _ *Session, req ApprovalRequest) (ApprovalDecision, error) {
+		approvalFn: func(_ context.Context, _ *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
 			called = append(called, "goal")
 			if req.ToolName == "read_only_check" {
 				return ApprovalDecision{Action: ApprovalAllow, Reason: "auto-allowed"}, nil
@@ -241,7 +242,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 	orcMod := &stubSchedulerModule{
 		id:    "orchestrator",
 		order: OrderOrchestrator,
-		approvalFn: func(_ context.Context, _ *Session, req ApprovalRequest) (ApprovalDecision, error) {
+		approvalFn: func(_ context.Context, _ *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
 			called = append(called, "orchestrator")
 			return ApprovalDecision{Action: ApprovalDeny, Reason: "soft gate active"}, nil
 		},
@@ -249,19 +250,19 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 	chain.Register(orcMod)
 	chain.Register(goalMod)
 
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-approval",
-		Schedulers: SessionSchedulers{
-			Goal:         &GoalState{Status: "active"},
-			Orchestrator: &OrchestratorState{Enabled: true, Phase: "execute"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
 		},
 	}
 
 	// 1. IsUserInput == true MUST NEVER be blocked and invokes zero modules.
 	for _, req := range []ApprovalRequest{
-		{Kind: PendingRequestCommandExecution, ToolName: "AskUserQuestion", IsUserInput: true},
-		{Kind: PendingRequestUserInput, ToolName: "question"},
-		{Kind: PendingRequestDynamicToolCall, ToolName: "AskUserQuestion"},
+		{Kind: agentproto.PendingRequestCommandExecution, ToolName: "AskUserQuestion", IsUserInput: true},
+		{Kind: agentproto.PendingRequestUserInput, ToolName: "question"},
+		{Kind: agentproto.PendingRequestDynamicToolCall, ToolName: "AskUserQuestion"},
 	} {
 		dec, err := chain.RunOnApprovalRequest(context.Background(), sess, req)
 		if err != nil {
@@ -277,7 +278,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 
 	// 2. Short-circuit on ApprovalAllow from Goal (Orchestrator must not run).
 	dec, err := chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
-		Kind:     PendingRequestCommandExecution,
+		Kind:     agentproto.PendingRequestCommandExecution,
 		ToolName: "read_only_check",
 	})
 	if err != nil {
@@ -293,7 +294,7 @@ func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
 	// 3. Pass-through from Goal -> ApprovalDeny from Orchestrator.
 	called = nil
 	dec, err = chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
-		Kind:     PendingRequestCommandExecution,
+		Kind:     agentproto.PendingRequestCommandExecution,
 		ToolName: "bash",
 	})
 	if err != nil {
@@ -315,17 +316,17 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 	swarmMod := &stubSchedulerModule{
 		id:    "swarm",
 		order: OrderSwarm,
-		stepFn: func(_ context.Context, s *Session, _ StepEvent) error {
+		stepFn: func(_ context.Context, s *agentproto.Session, _ StepEvent) error {
 			seen = append(seen, "swarm")
 			// Simulate scoped_edit 2-failure hot promotion enabling Orchestrator in memory.
-			s.Schedulers.Orchestrator = &OrchestratorState{Enabled: true, Phase: "plan_review"}
+			s.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan_review"}
 			return errSwarm
 		},
 	}
 	orcMod := &stubSchedulerModule{
 		id:    "orchestrator",
 		order: OrderOrchestrator,
-		stepFn: func(_ context.Context, _ *Session, _ StepEvent) error {
+		stepFn: func(_ context.Context, _ *agentproto.Session, _ StepEvent) error {
 			seen = append(seen, "orchestrator")
 			return nil
 		},
@@ -333,7 +334,7 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		stepFn: func(_ context.Context, _ *Session, _ StepEvent) error {
+		stepFn: func(_ context.Context, _ *agentproto.Session, _ StepEvent) error {
 			seen = append(seen, "goal")
 			return nil
 		},
@@ -344,10 +345,10 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 	chain.Register(goalMod)
 
 	// Goal is nil (inactive), Swarm active, Orchestrator initially nil until Swarm promotes it.
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-worker",
-		Schedulers: SessionSchedulers{
-			Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "w1", Archetype: "scoped_edit"},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "w1", Archetype: "scoped_edit"},
 		},
 	}
 
@@ -362,23 +363,23 @@ func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
 
 func TestHookChainOnTurnSettledP1FaultRecoveryChain(t *testing.T) {
 	reg := NewProfileRegistry(
-		ExecutionProfile{
+		agentproto.ExecutionProfile{
 			ID:                 "primary",
-			Driver:             DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			ProviderInstanceID: "claude:default",
 			Model:              "claude-opus-4-6",
 			FailoverChain:      []string{"fallback-a", "fallback-b"},
 		},
-		ExecutionProfile{
+		agentproto.ExecutionProfile{
 			ID:                 "fallback-a",
-			Driver:             DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			ProviderInstanceID: "codex:default",
 			Model:              "gpt-5.3-codex-spark",
 			FailoverChain:      []string{"primary"}, // cyclic back-edge must NOT loop
 		},
-		ExecutionProfile{
+		agentproto.ExecutionProfile{
 			ID:                 "fallback-b",
-			Driver:             DriverClaude,
+			Driver:             agentproto.DriverClaude,
 			ProviderInstanceID: "claude:backup",
 			Model:              "claude-sonnet-4-6",
 		},
@@ -388,7 +389,7 @@ func TestHookChainOnTurnSettledP1FaultRecoveryChain(t *testing.T) {
 	orcMod := &stubSchedulerModule{
 		id:    "orchestrator",
 		order: OrderOrchestrator,
-		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase}, nil
 		},
 	}
@@ -396,11 +397,11 @@ func TestHookChainOnTurnSettledP1FaultRecoveryChain(t *testing.T) {
 	chain.Register(orcMod)
 	chain.Register(swarmMod)
 
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-failover",
-		Schedulers: SessionSchedulers{
-			Orchestrator: &OrchestratorState{Enabled: true, Phase: "execute"},
-			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
+		Schedulers: agentproto.SessionSchedulers{
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
+			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
 		},
 	}
 
@@ -484,7 +485,7 @@ func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: GuardPriorityGoal, NextPrompt: "continue goal"}, nil
 		},
 	}
@@ -492,7 +493,7 @@ func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
 		stubSchedulerModule: &stubSchedulerModule{
 			id:    "swarm",
 			order: OrderSwarm,
-			settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: GuardPrioritySwarmPark, NextPrompt: "unread mention"}, nil
 			},
 		},
@@ -500,7 +501,7 @@ func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
 	orcMod := &stubSchedulerModule{
 		id:    "orchestrator",
 		order: OrderOrchestrator,
-		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase, NextPrompt: "execute plan"}, nil
 		},
 	}
@@ -509,12 +510,12 @@ func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
 	chain.Register(swarmMod)
 	chain.Register(orcMod)
 
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-p2-wins",
-		Schedulers: SessionSchedulers{
-			Goal:         &GoalState{Status: "active"},
-			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
-			Orchestrator: &OrchestratorState{Enabled: true, Phase: "plan"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
 		},
 	}
 
@@ -547,7 +548,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *Session, outcome TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, outcome TurnOutcome) (SettledAction, error) {
 			order = append(order, "goal")
 			sawSwarmPending.Store(outcome.SwarmHasPending)
 			if outcome.SwarmHasPending {
@@ -572,7 +573,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 		stubSchedulerModule: &stubSchedulerModule{
 			id:    "swarm",
 			order: OrderSwarm,
-			settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 				order = append(order, "swarm")
 				seq := swarmSeq.Load()
 				if seq <= 0 {
@@ -588,7 +589,7 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 				}, nil
 			},
 		},
-		pendingFn: func(_ *Session) bool {
+		pendingFn: func(_ *agentproto.Session) bool {
 			return pendingWork.Load()
 		},
 	}
@@ -596,11 +597,11 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 	chain.Register(goalMod)
 	chain.Register(swarmMod)
 
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-p3",
-		Schedulers: SessionSchedulers{
-			Goal:  &GoalState{Status: "active", Objective: "finish"},
-			Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:  &agentproto.GoalState{Status: "active", Objective: "finish"},
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
 		},
 	}
 
@@ -656,10 +657,10 @@ func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) 
 	}
 
 	// 4. ResetSessionWatermarks allows StateSeq=5 to intercept again, without affecting another session.
-	otherSess := &Session{
+	otherSess := &agentproto.Session{
 		ID: "sess-other",
-		Schedulers: SessionSchedulers{
-			Swarm: &SwarmBinding{SwarmID: "sw-2", MemberName: "coordinator"},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-2", MemberName: "coordinator"},
 		},
 	}
 	swarmSeq.Store(5)
@@ -686,7 +687,7 @@ func TestHookChainConcurrentRaceSafety(t *testing.T) {
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			return SettledAction{
 				Kind:          SettledContinueTurn,
 				Tier:          TierStopGuard,
@@ -710,11 +711,11 @@ func TestHookChainConcurrentRaceSafety(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			sess := &Session{
+			sess := &agentproto.Session{
 				ID: "shared-session",
-				Schedulers: SessionSchedulers{
-					Goal:  &GoalState{Status: "active"},
-					Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "coord"},
+				Schedulers: agentproto.SessionSchedulers{
+					Goal:  &agentproto.GoalState{Status: "active"},
+					Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coord"},
 				},
 			}
 			_ = chain.RunBeforeTurnStart(context.Background(), sess, &TurnPlan{})
@@ -742,10 +743,10 @@ func TestHookChainUnboundSwarmSkipped(t *testing.T) {
 	chain.Register(swarmMod)
 
 	// Unbound SwarmBinding with empty SwarmID must NOT activate the swarm module.
-	sess := &Session{
+	sess := &agentproto.Session{
 		ID: "sess-unbound-swarm",
-		Schedulers: SessionSchedulers{
-			Swarm: &SwarmBinding{SwarmID: ""},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: ""},
 		},
 	}
 	if err := chain.RunBeforeTurnStart(context.Background(), sess, &TurnPlan{}); err != nil {
@@ -765,17 +766,17 @@ func TestHookChainUnboundSwarmSkipped(t *testing.T) {
 
 type mockHandoffProviderDriver struct {
 	name    string
-	onStart func(turnNum int, turnID string, req ProviderTurnRequest, emit func(SessionEvent))
+	onStart func(turnNum int, turnID string, req ProviderTurnRequest, emit func(agentproto.SessionEvent))
 }
 
 func (d *mockHandoffProviderDriver) Name() string { return d.name }
 func (d *mockHandoffProviderDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
 	return &mockHandoffProviderSession{cfg: cfg, drv: d}, nil
 }
-func (d *mockHandoffProviderDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+func (d *mockHandoffProviderDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, nil
 }
-func (d *mockHandoffProviderDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+func (d *mockHandoffProviderDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
 }
 func (d *mockHandoffProviderDriver) Close() error { return nil }
@@ -810,7 +811,7 @@ func (s *mockHandoffProviderSession) StartTurn(_ context.Context, req ProviderTu
 		if s.drv.onStart != nil {
 			s.drv.onStart(n, turnID, req, s.cfg.OnEvent)
 		} else if s.cfg.OnEvent != nil {
-			s.cfg.OnEvent(SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "turn_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.NativeThreadID(),
@@ -843,7 +844,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 	svc, err := New(Options{
 		StateDir: t.TempDir(),
 		Version:  "test",
-		OnIndexChanged: func(snap IndexSnapshot) {
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			if !recording.Load() {
 				return
 			}
@@ -853,7 +854,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 			}
 			statusMu.Unlock()
 		},
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if !recording.Load() || ev.Type != "turn_completed" {
 				return
 			}
@@ -870,8 +871,8 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 	turn1Gate := make(chan struct{})
 	turn1Started := make(chan struct{}, 1)
 	drv := &mockHandoffProviderDriver{
-		name: DriverClaude,
-		onStart: func(turnNum int, turnID string, req ProviderTurnRequest, emit func(SessionEvent)) {
+		name: agentproto.DriverClaude,
+		onStart: func(turnNum int, turnID string, req ProviderTurnRequest, emit func(agentproto.SessionEvent)) {
 			if turnNum == 1 {
 				select {
 				case turn1Started <- struct{}{}:
@@ -880,7 +881,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 				<-turn1Gate
 			}
 			time.Sleep(15 * time.Millisecond)
-			emit(SessionEvent{
+			emit(agentproto.SessionEvent{
 				Type:      "turn_completed",
 				SessionID: req.SessionID,
 				ThreadID:  "thr-" + req.SessionID,
@@ -895,15 +896,15 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	waitSessStatus := func(want string) Session {
+	waitSessStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
@@ -915,7 +916,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 	waitWillCont := func(n int) {
 		t.Helper()
@@ -958,11 +959,11 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 
 	// 1. Queue drain continuity on ProviderSession (Claude): Turn 1 completes with Turn 2 queued -> stays running.
 	recording.Store(true)
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", TurnOptions{Engine: EngineClaude}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", agentproto.TurnOptions{Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	<-turn1Started
-	if _, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: sess.ID, Prompt: "turn 2 queued", Engine: EngineClaude}); err != nil {
+	if _, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "turn 2 queued", Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatalf("EnqueueTurn: %v", err)
 	}
 	close(turn1Gate)
@@ -1002,7 +1003,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 	hc.Register(&stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, _ TurnOutcome) (SettledAction, error) {
 			switch phase.Add(1) {
 			case 1:
 				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, NextPrompt: "auto-continue"}, nil
@@ -1014,13 +1015,13 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 		},
 	})
 	svc.SetHookChain(hc)
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Schedulers.Goal = &GoalState{Status: "active", Objective: "test"}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Goal = &agentproto.GoalState{Status: "active", Objective: "test"}
 	}); err != nil {
 		t.Fatalf("enable goal: %v", err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal turn 1", TurnOptions{Engine: EngineClaude}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal turn 1", agentproto.TurnOptions{Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatalf("StartTurn goal: %v", err)
 	}
 	waitSessStatus("idle")
@@ -1051,7 +1052,7 @@ func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *test
 
 	// 3. SettledDeferredToSwarm must release held running status back to idle
 	//    and clear cycleStartedAtBySess so a future WakeSession starts a fresh clock.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal defer turn", TurnOptions{Engine: EngineClaude}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal defer turn", agentproto.TurnOptions{Engine: agentproto.EngineClaude}); err != nil {
 		t.Fatalf("StartTurn defer: %v", err)
 	}
 	waitSessStatus("idle")

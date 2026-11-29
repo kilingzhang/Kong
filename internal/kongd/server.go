@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/devicesvc"
@@ -353,8 +354,8 @@ type Server struct {
 // callbacks so daemon configuration stays decoupled from server domain types.
 type ServerDeps struct {
 	CodexTransportFactory  agentsvc.CodexMockTransportFactory
-	AntigravityConnFactory agentsvc.AntigravityConnFactory
-	ClaudeProbe            agentsvc.ClaudeProbeFunc
+	AntigravityConnFactory agentproto.AntigravityConnFactory
+	ClaudeProbe            agentproto.ClaudeProbeFunc
 	AgentDrivers           map[string]agentsvc.ProviderDriver
 	WorktreeManager        agentsvc.WorktreeManager
 	RemoteHostFactory      func() (kongproto.RemoteHostBackend, error)
@@ -455,7 +456,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	}
 	s.agent = agentSvc
 	s.applyMeshProfileSideEffects(s.MeshProfileSnapshot())
-	s.agentSubState.lastWireIndex = agentsvc.ProjectIndexForWire(agentSvc.Index())
+	s.agentSubState.lastWireIndex = agentproto.ProjectIndexForWire(agentSvc.Index())
 	s.agentSubState.lastWireMaxRev = s.agentSubState.lastWireIndex.Revision
 	s.agentSubState.hasLastWireIndex = true
 

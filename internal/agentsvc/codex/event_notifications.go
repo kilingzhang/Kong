@@ -7,6 +7,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -31,7 +32,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 			if d.svc == nil {
 				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
 					openSess.setTurnRuntimeMeta(nil, n.Diff)
-					openSess.emitSessionEvent(agentsvc.SessionEvent{
+					openSess.emitSessionEvent(agentproto.SessionEvent{
 						Type: "turn_diff_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, Text: n.Diff,
 					})
 				}
@@ -45,7 +46,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 			if !changed {
 				return
 			}
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type:      "turn_diff_updated",
 				SessionID: sess.ID,
 				ThreadID:  n.ThreadID,
@@ -59,7 +60,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 				return
 			}
 			if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-				openSess.emitSessionEvent(agentsvc.SessionEvent{
+				openSess.emitSessionEvent(agentproto.SessionEvent{
 					Type:     "thread_reverted",
 					ThreadID: n.ThreadID,
 				})
@@ -125,7 +126,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 				return
 			}
 			if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-				openSess.emitSessionEvent(agentsvc.SessionEvent{
+				openSess.emitSessionEvent(agentproto.SessionEvent{
 					Type:     "thread_name_updated",
 					ThreadID: n.ThreadID,
 					Title:    newTitle,
@@ -145,7 +146,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			if !ok || !d.svc.AppendSessionWarning(sess.ID, n.Message) {
 				return
 			}
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type: "warning", SessionID: sess.ID, ThreadID: *n.ThreadID, Text: n.Message,
 			})
 		}),
@@ -157,7 +158,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			if !ok || !d.svc.AppendSessionWarning(sess.ID, n.Message) {
 				return
 			}
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type: "guardian_warning", SessionID: sess.ID, ThreadID: n.ThreadID, Text: n.Message,
 			})
 		}),
@@ -166,7 +167,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 				return
 			}
 			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
-				d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				d.svc.EmitSessionEvent(agentproto.SessionEvent{
 					Type: "strict_review_required", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID,
 				})
 			}
@@ -180,7 +181,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 				return
 			}
 			rawAction, _ := json.Marshal(n.Action)
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type:      "guardian_review",
 				SessionID: sess.ID,
 				ThreadID:  n.ThreadID,
@@ -203,7 +204,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			if strings.EqualFold(string(n.Review.Status), "denied") && rationale != "" {
 				if d.svc.AppendSessionWarning(sess.ID, rationale) {
 					rawAction, _ := json.Marshal(n.Action)
-					d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+					d.svc.EmitSessionEvent(agentproto.SessionEvent{
 						Type:      "guardian_warning",
 						SessionID: sess.ID,
 						ThreadID:  n.ThreadID,
@@ -216,7 +217,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 					return
 				}
 			}
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type:      "guardian_review",
 				SessionID: sess.ID,
 				ThreadID:  n.ThreadID,
@@ -230,7 +231,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			summary := fmt.Sprintf("%s → %s (%s)", n.FromModel, n.ToModel, string(n.Reason))
 			if d.svc == nil {
 				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-					openSess.emitSessionEvent(agentsvc.SessionEvent{
+					openSess.emitSessionEvent(agentproto.SessionEvent{
 						Type: "model_rerouted", ThreadID: n.ThreadID, TurnID: n.TurnID, Text: summary,
 					})
 				}
@@ -243,7 +244,7 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			if !d.svc.SetSessionModelReroute(sess.ID, summary) {
 				return
 			}
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type: "model_rerouted", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID, Text: summary,
 			})
 		}),
@@ -272,7 +273,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 			}
 			if d.svc == nil {
 				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-					openSess.emitSessionEvent(agentsvc.SessionEvent{
+					openSess.emitSessionEvent(agentproto.SessionEvent{
 						Type:     "command_output_delta",
 						ThreadID: n.ThreadID,
 						TurnID:   n.TurnID,
@@ -287,7 +288,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 				return
 			}
 			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, n.TurnID)
-			d.emitForResolvedSession(sess.ID, sess.ActiveNativeThreadID(), agentsvc.SessionEvent{
+			d.emitForResolvedSession(sess.ID, sess.ActiveNativeThreadID(), agentproto.SessionEvent{
 				Type:     "command_output_delta",
 				ThreadID: sess.ActiveNativeThreadID(),
 				TurnID:   turnID,
@@ -308,7 +309,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 			if itemID == "hook-" {
 				return
 			}
-			ti := agentsvc.TurnItem{
+			ti := agentproto.TurnItem{
 				ID:       itemID,
 				Kind:     "hook_prompt",
 				Source:   "hook_run",
@@ -318,7 +319,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 				Status:   "running",
 			}
 			tiCopy := ti
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type:      "item_started",
 				SessionID: sess.ID,
 				ThreadID:  sess.ActiveNativeThreadID(),
@@ -357,7 +358,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 			case "failed", "error", "blocked":
 				status = "failed"
 			}
-			ti := agentsvc.TurnItem{
+			ti := agentproto.TurnItem{
 				ID:         itemID,
 				Kind:       "hook_prompt",
 				Source:     "hook_run",
@@ -369,7 +370,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 				Status:     status,
 			}
 			tiCopy := ti
-			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+			d.svc.EmitSessionEvent(agentproto.SessionEvent{
 				Type:       "item_completed",
 				SessionID:  sess.ID,
 				ThreadID:   sess.ActiveNativeThreadID(),
@@ -405,14 +406,14 @@ func (d *Driver) attachLegacyListeners(client *protocol.Client) []func() {
 		client.AddFileChangeOutputDeltaListener(func(n protocol.FileChangeOutputDeltaNotification) {
 			if d.svc == nil {
 				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-					openSess.emitSessionEvent(agentsvc.SessionEvent{
+					openSess.emitSessionEvent(agentproto.SessionEvent{
 						Type: "file_change_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
 					})
 				}
 				return
 			}
 			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
-				d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+				d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 					Type: "file_change_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
 				})
 			}
@@ -420,14 +421,14 @@ func (d *Driver) attachLegacyListeners(client *protocol.Client) []func() {
 		client.AddContextCompactedListener(func(n protocol.ContextCompactedNotification) {
 			if d.svc == nil {
 				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-					openSess.emitSessionEvent(agentsvc.SessionEvent{
+					openSess.emitSessionEvent(agentproto.SessionEvent{
 						Type: "compacted", ThreadID: n.ThreadID, TurnID: n.TurnID, Status: "completed",
 					})
 				}
 				return
 			}
 			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
-				d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				d.svc.EmitSessionEvent(agentproto.SessionEvent{
 					Type: "compacted", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID, Status: "completed",
 				})
 			}

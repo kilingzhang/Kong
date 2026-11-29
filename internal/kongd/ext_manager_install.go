@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net/http"
@@ -36,7 +36,7 @@ func (m *ExtensionManager) installWithArtideck(ctx context.Context, in kongrpc.P
 		return kongrpc.PluginInstallOutput{}, err
 	}
 	source := strings.TrimSpace(in.Source)
-	targetID := agentsvc.CanonicalArtideckPluginID(strings.TrimSpace(in.ID))
+	targetID := agentproto.CanonicalArtideckPluginID(strings.TrimSpace(in.ID))
 	if source == "" {
 		source = targetID
 	}

@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +25,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func waitForPendingReq(t *testing.T, svc *agentsvc.Service, sessionID string) agentsvc.PendingRequest {
+func waitForPendingReq(t *testing.T, svc *agentsvc.Service, sessionID string) agentproto.PendingRequest {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -34,7 +35,7 @@ func waitForPendingReq(t *testing.T, svc *agentsvc.Service, sessionID string) ag
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for pending request on session %s", sessionID)
-	return agentsvc.PendingRequest{}
+	return agentproto.PendingRequest{}
 }
 
 func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
@@ -57,17 +58,17 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 
 	var (
 		mu         sync.Mutex
-		events     []agentsvc.SessionEvent
-		indexSnaps []agentsvc.IndexSnapshot
+		events     []agentproto.SessionEvent
+		indexSnaps []agentproto.IndexSnapshot
 	)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			mu.Lock()
 			indexSnaps = append(indexSnaps, snap)
 			mu.Unlock()
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -112,7 +113,7 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 	}()
 
 	req := waitForPendingReq(t, svc, sess.ID)
-	if req.Kind != agentsvc.PendingRequestCommandExecution || !req.AllowSessionScope || req.NetworkHost != "api.example.com" || req.NetworkProtocol != "https" || req.Command != "curl https://api.example.com" {
+	if req.Kind != agentproto.PendingRequestCommandExecution || !req.AllowSessionScope || req.NetworkHost != "api.example.com" || req.NetworkProtocol != "https" || req.Command != "curl https://api.example.com" {
 		t.Fatalf("unexpected command PendingRequest: %+v", req)
 	}
 	if snap := svc.Index(); len(snap.Sessions) != 1 || snap.Sessions[0].PendingCount != 1 {
@@ -122,10 +123,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 	if err != nil || len(hyd.PendingRequests) != 1 || hyd.PendingRequests[0].ID != req.ID || hyd.Session.PendingCount != 1 {
 		t.Fatalf("expected pending request on HydrateSession, got %+v err=%v", hyd, err)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentsvc.RequestDecision{Action: "bogus"}); err == nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentproto.RequestDecision{Action: "bogus"}); err == nil {
 		t.Fatal("expected error for invalid decision action")
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentproto.RequestDecision{
 		Action:             "acceptForSession",
 		HandlerAttribution: "dispatcher",
 	}); err != nil {
@@ -200,7 +201,7 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 	if hReq.AllowSessionScope {
 		t.Fatalf("expected AllowSessionScope=false for humanCommand")
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, hReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, hReq.ID, agentproto.RequestDecision{
 		Action:             "acceptForSession",
 		HandlerAttribution: "user",
 	}); err != nil {
@@ -232,10 +233,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		fcCh <- respRes{r, e}
 	}()
 	fcReq := waitForPendingReq(t, svc, sess.ID)
-	if fcReq.Kind != agentsvc.PendingRequestFileChange || fcReq.GrantRoot != repoDir || !fcReq.AllowSessionScope {
+	if fcReq.Kind != agentproto.PendingRequestFileChange || fcReq.GrantRoot != repoDir || !fcReq.AllowSessionScope {
 		t.Fatalf("unexpected fileChange PendingRequest: %+v", fcReq)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, fcReq.ID, agentsvc.RequestDecision{Action: "acceptForSession"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, fcReq.ID, agentproto.RequestDecision{Action: "acceptForSession"}); err != nil {
 		t.Fatal(err)
 	}
 	fcRes := <-fcCh
@@ -271,13 +272,13 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		permDeclineCh <- respRes{r, e}
 	}()
 	pReq := waitForPendingReq(t, svc, sess.ID)
-	if pReq.Kind != agentsvc.PendingRequestPermissions || pReq.Permissions == nil ||
+	if pReq.Kind != agentproto.PendingRequestPermissions || pReq.Permissions == nil ||
 		!slices.Equal(pReq.Permissions.ReadRoots, []string{"/tmp/in"}) ||
 		!slices.Equal(pReq.Permissions.WriteRoots, []string{"/tmp/out"}) ||
 		!slices.Equal(pReq.Permissions.NetworkHosts, []string{"*"}) {
 		t.Fatalf("unexpected permissions summary: %+v", pReq)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, pReq.ID, agentsvc.RequestDecision{Action: "decline"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, pReq.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
 		t.Fatal(err)
 	}
 	pRes := <-permDeclineCh
@@ -307,7 +308,7 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		permAcceptCh <- respRes{r, e}
 	}()
 	pReq2 := waitForPendingReq(t, svc, sess.ID)
-	if err := svc.RespondRequest(context.Background(), sess.ID, pReq2.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, pReq2.ID, agentproto.RequestDecision{
 		Action:     "accept",
 		GrantScope: "session",
 	}); err != nil {
@@ -356,10 +357,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		uiCh <- respRes{r, e}
 	}()
 	uiReq := waitForPendingReq(t, svc, sess.ID)
-	if uiReq.Kind != agentsvc.PendingRequestUserInput || len(uiReq.Questions) != 2 || !uiReq.Questions[0].IsOther || !uiReq.Questions[1].IsSecret || len(uiReq.Questions[0].Options) != 2 {
+	if uiReq.Kind != agentproto.PendingRequestUserInput || len(uiReq.Questions) != 2 || !uiReq.Questions[0].IsOther || !uiReq.Questions[1].IsSecret || len(uiReq.Questions[0].Options) != 2 {
 		t.Fatalf("unexpected userInput PendingRequest: %+v", uiReq)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, uiReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, uiReq.ID, agentproto.RequestDecision{
 		Action:  "accept",
 		Answers: map[string][]string{"q1": {"canary", "stable"}},
 	}); err != nil {
@@ -392,10 +393,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		mcpCh <- respRes{r, e}
 	}()
 	mcpReq := waitForPendingReq(t, svc, sess.ID)
-	if mcpReq.Kind != agentsvc.PendingRequestMcpElicitation || mcpReq.ServerName != "github" || mcpReq.ElicitationMode != "url" || mcpReq.ElicitationURL != "https://github.com/login" || mcpReq.Reason != "Sign in to GitHub" {
+	if mcpReq.Kind != agentproto.PendingRequestMcpElicitation || mcpReq.ServerName != "github" || mcpReq.ElicitationMode != "url" || mcpReq.ElicitationURL != "https://github.com/login" || mcpReq.Reason != "Sign in to GitHub" {
 		t.Fatalf("unexpected MCP elicitation request: %+v", mcpReq)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, mcpReq.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, mcpReq.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatal(err)
 	}
 	mcpRes := <-mcpCh
@@ -467,10 +468,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		execCh <- respRes{r, e}
 	}()
 	execReq := waitForPendingReq(t, legacySvc, lSess.ID)
-	if execReq.Kind != agentsvc.PendingRequestCommandExecution || execReq.Command != "ls -la" || !execReq.AllowSessionScope {
+	if execReq.Kind != agentproto.PendingRequestCommandExecution || execReq.Command != "ls -la" || !execReq.AllowSessionScope {
 		t.Fatalf("unexpected legacy exec request: %+v", execReq)
 	}
-	if err := legacySvc.RespondRequest(context.Background(), lSess.ID, execReq.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := legacySvc.RespondRequest(context.Background(), lSess.ID, execReq.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatal(err)
 	}
 	execRes := <-execCh
@@ -498,10 +499,10 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 		patchCh <- respRes{r, e}
 	}()
 	patchReq := waitForPendingReq(t, legacySvc, lSess.ID)
-	if patchReq.Kind != agentsvc.PendingRequestFileChange || len(patchReq.Changes) != 1 || patchReq.Changes[0].Kind != "add" {
+	if patchReq.Kind != agentproto.PendingRequestFileChange || len(patchReq.Changes) != 1 || patchReq.Changes[0].Kind != "add" {
 		t.Fatalf("unexpected legacy patch request: %+v", patchReq)
 	}
-	if err := legacySvc.RespondRequest(context.Background(), lSess.ID, patchReq.ID, agentsvc.RequestDecision{Action: "decline"}); err != nil {
+	if err := legacySvc.RespondRequest(context.Background(), lSess.ID, patchReq.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
 		t.Fatal(err)
 	}
 	patchRes := <-patchCh
@@ -535,7 +536,7 @@ func TestM2ApprovalsAllKindsAndValidationRules(t *testing.T) {
 }
 
 func TestM2RequestCancellationLifecycle(t *testing.T) {
-	newTestService := func(t *testing.T) (*agentsvc.Service, *mockTransport, agentsvc.Session) {
+	newTestService := func(t *testing.T) (*agentsvc.Service, *mockTransport, agentproto.Session) {
 		t.Helper()
 		tmp := t.TempDir()
 		repoDir := filepath.Join(tmp, "repo")
@@ -736,11 +737,11 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -754,12 +755,12 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 	// 1. Idle SteerTurn falls back cleanly to StartTurnWithOptions with Skills & Mentions & Attachments.
 	attFile := filepath.Join(repoDir, "notes.txt")
 	skillFile := filepath.Join(repoDir, "SKILL.md")
-	_, turn1, err := svc.SteerTurn(context.Background(), agentsvc.StartTurnOptions{
+	_, turn1, err := svc.SteerTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID:   sess.ID,
 		Prompt:      "initial prompt",
 		Attachments: []string{attFile},
-		Skills:      []agentsvc.SkillInput{{Name: "my-skill", Path: skillFile}},
-		Mentions:    []agentsvc.MentionInput{{Name: "main.go", Path: filepath.Join(repoDir, "main.go")}},
+		Skills:      []agentproto.SkillInput{{Name: "my-skill", Path: skillFile}},
+		Mentions:    []agentproto.MentionInput{{Name: "main.go", Path: filepath.Join(repoDir, "main.go")}},
 	})
 	if err != nil || turn1 != "turn-s-1" {
 		t.Fatalf("expected idle SteerTurn fallback to start turn-s-1, got turn=%q err=%v", turn1, err)
@@ -778,11 +779,11 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 		"itemId":   "msg-stream-1",
 		"delta":    "buffered partial text",
 	})
-	_, steeredTurn, err := svc.SteerTurn(context.Background(), agentsvc.StartTurnOptions{
+	_, steeredTurn, err := svc.SteerTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID:   sess.ID,
 		Prompt:      "please use tests",
 		Attachments: []string{attFile},
-		Skills:      []agentsvc.SkillInput{{Name: "my-skill", Path: skillFile}},
+		Skills:      []agentproto.SkillInput{{Name: "my-skill", Path: skillFile}},
 	})
 	if err != nil || steeredTurn != turn1 {
 		t.Fatalf("SteerTurn active failed: turn=%q err=%v", steeredTurn, err)
@@ -859,7 +860,7 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 	mu.Lock()
 	steerErr = protocol.NewRPCError(&protocol.Error{Code: -32602, Message: "no active turn: expectedTurnId inactive"})
 	mu.Unlock()
-	_, turn2, err := svc.SteerTurn(context.Background(), agentsvc.StartTurnOptions{
+	_, turn2, err := svc.SteerTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    "follow-up after wire completion",
 	})
@@ -955,11 +956,11 @@ func TestM2SearchFilesListSkillsCompactAndTokenUsage(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -1084,7 +1085,7 @@ func TestM2SearchFilesListSkillsCompactAndTokenUsage(t *testing.T) {
 	mu.Unlock()
 
 	tr.emitNotify(context.Background(), "skills/changed", map[string]any{})
-	var skillsReloaded []agentsvc.SkillMeta
+	var skillsReloaded []agentproto.SkillMeta
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		skillsReloaded, err = svc.ListSkills(context.Background(), proj.ID, false)
@@ -1128,20 +1129,20 @@ func TestM2SearchFilesListSkillsCompactAndTokenUsage(t *testing.T) {
 }
 
 func TestM2MultimodalMentionDeduplication(t *testing.T) {
-	cleanMedia := []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: "/tmp/shot.png", Detail: agentsvc.ImageDetailHigh, Name: "Screenshot"},
-		{Kind: agentsvc.MediaKindImage, URL: "https://cdn.example.com/pic.png?w=800", Detail: agentsvc.ImageDetailLow},
-		{Kind: agentsvc.MediaKindImage, FileID: "file-img-1"},
-		{Kind: agentsvc.MediaKindAudio, URL: "data:audio/wav;base64,UklGRg==", Name: "Inline clip", DurationMs: 1200, MimeType: "audio/wav"},
-		{Kind: agentsvc.MediaKindAudio, URL: "https://cdn.example.com/voice.mp3?token=abc"},
-		{Kind: agentsvc.MediaKindLocalAudio, Path: "/tmp/voice.m4a", DurationMs: 2500, MimeType: "audio/mp4"},
-		{Kind: agentsvc.MediaKindFile, Path: "/tmp/vector.svg"},
-		{Kind: agentsvc.MediaKindLocalAudio, Path: "/tmp/extra.wav"},
-		{Kind: agentsvc.MediaKindFile, Path: "/tmp/main.go"},
+	cleanMedia := []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: "/tmp/shot.png", Detail: agentproto.ImageDetailHigh, Name: "Screenshot"},
+		{Kind: agentproto.MediaKindImage, URL: "https://cdn.example.com/pic.png?w=800", Detail: agentproto.ImageDetailLow},
+		{Kind: agentproto.MediaKindImage, FileID: "file-img-1"},
+		{Kind: agentproto.MediaKindAudio, URL: "data:audio/wav;base64,UklGRg==", Name: "Inline clip", DurationMs: 1200, MimeType: "audio/wav"},
+		{Kind: agentproto.MediaKindAudio, URL: "https://cdn.example.com/voice.mp3?token=abc"},
+		{Kind: agentproto.MediaKindLocalAudio, Path: "/tmp/voice.m4a", DurationMs: 2500, MimeType: "audio/mp4"},
+		{Kind: agentproto.MediaKindFile, Path: "/tmp/vector.svg"},
+		{Kind: agentproto.MediaKindLocalAudio, Path: "/tmp/extra.wav"},
+		{Kind: agentproto.MediaKindFile, Path: "/tmp/main.go"},
 	}
 	// Mention deduplication: file items already emitted via media must not emit duplicate MentionUserInput,
 	// while localImage path in mentions is preserved if explicitly mentioned.
-	inputs := buildTurnInputs("", cleanMedia, []agentsvc.SkillInput{{Name: "sk", Path: "/tmp/SKILL.md"}}, []agentsvc.MentionInput{
+	inputs := buildTurnInputs("", cleanMedia, []agentproto.SkillInput{{Name: "sk", Path: "/tmp/SKILL.md"}}, []agentproto.MentionInput{
 		{Name: "vector.svg", Path: "/tmp/vector.svg"},
 		{Name: "main.go", Path: "/tmp/main.go"},
 		{Name: "shot.png", Path: "/tmp/shot.png"},
@@ -1290,11 +1291,11 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: stateDir,
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -1321,7 +1322,7 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 
 	// 2. Media-only BMP + TIFF transcoding turn + graceful fallback for missing/corrupt BMP + autoTitle = "sample.bmp".
 	sessBMP, _, _ := svc.CreateSession(proj.ID, "", "gpt-default", "medium")
-	updatedBMP, turn1, err := svc.StartTurnWithOptions(context.Background(), sessBMP.ID, "", agentsvc.TurnOptions{
+	updatedBMP, turn1, err := svc.StartTurnWithOptions(context.Background(), sessBMP.ID, "", agentproto.TurnOptions{
 		Attachments: []string{bmpPath, tiffPath, missingBMPPath, corruptBMPPath},
 	})
 	if err != nil || turn1 != "turn-mm-1" {
@@ -1370,8 +1371,8 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 	// 3. Remote URL media-only session autoTitle does not fall back to "." from filepath.Base("").
 	sessURL, _, _ := svc.CreateSession(proj.ID, "", "gpt-default", "medium")
 	remoteURL := "https://cdn.example.com/diagram.png"
-	updatedURL, _, err := svc.StartTurnWithOptions(context.Background(), sessURL.ID, "", agentsvc.TurnOptions{
-		Media: []agentsvc.MediaInput{{Kind: agentsvc.MediaKindImage, URL: remoteURL, Detail: agentsvc.ImageDetailHigh}},
+	updatedURL, _, err := svc.StartTurnWithOptions(context.Background(), sessURL.ID, "", agentproto.TurnOptions{
+		Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindImage, URL: remoteURL, Detail: agentproto.ImageDetailHigh}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1383,21 +1384,21 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 	// 4. All 6 non-text UserInput variants via StartTurnWithOptions + media-only SteerTurn + HydrateSession round-trip.
 	sessFull, _, _ := svc.CreateSession(proj.ID, "Full MM", "gpt-default", "medium")
 	dataImg := "data:image/png;base64,iVBORw0KGgo="
-	fullMedia := []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: pngPath, Detail: agentsvc.ImageDetailHigh},
-		{Kind: agentsvc.MediaKindImage, URL: "https://example.com/a.png", Detail: agentsvc.ImageDetailLow},
-		{Kind: agentsvc.MediaKindImage, FileID: "file-img-99", Detail: agentsvc.ImageDetailOriginal},
-		{Kind: agentsvc.MediaKindImage, URL: dataImg},
-		{Kind: agentsvc.MediaKindLocalAudio, Path: wavPath, Name: "Voice memo", DurationMs: 4200, MimeType: "audio/wav"},
-		{Kind: agentsvc.MediaKindAudio, URL: "https://example.com/a.mp3"},
-		{Kind: agentsvc.MediaKindAudio, FileID: "file-aud-88"},
-		{Kind: agentsvc.MediaKindFile, Path: pdfPath},
-		{Kind: agentsvc.MediaKindFile, Path: svgPath},
-		{Kind: agentsvc.MediaKindFile, Path: codePath},
+	fullMedia := []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: pngPath, Detail: agentproto.ImageDetailHigh},
+		{Kind: agentproto.MediaKindImage, URL: "https://example.com/a.png", Detail: agentproto.ImageDetailLow},
+		{Kind: agentproto.MediaKindImage, FileID: "file-img-99", Detail: agentproto.ImageDetailOriginal},
+		{Kind: agentproto.MediaKindImage, URL: dataImg},
+		{Kind: agentproto.MediaKindLocalAudio, Path: wavPath, Name: "Voice memo", DurationMs: 4200, MimeType: "audio/wav"},
+		{Kind: agentproto.MediaKindAudio, URL: "https://example.com/a.mp3"},
+		{Kind: agentproto.MediaKindAudio, FileID: "file-aud-88"},
+		{Kind: agentproto.MediaKindFile, Path: pdfPath},
+		{Kind: agentproto.MediaKindFile, Path: svgPath},
+		{Kind: agentproto.MediaKindFile, Path: codePath},
 	}
-	_, turnFull, err := svc.StartTurnWithOptions(context.Background(), sessFull.ID, "inspect all media", agentsvc.TurnOptions{
+	_, turnFull, err := svc.StartTurnWithOptions(context.Background(), sessFull.ID, "inspect all media", agentproto.TurnOptions{
 		Media:  fullMedia,
-		Skills: []agentsvc.SkillInput{{Name: "vision-skill", Path: filepath.Join(repoDir, "SKILL.md")}},
+		Skills: []agentproto.SkillInput{{Name: "vision-skill", Path: filepath.Join(repoDir, "SKILL.md")}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1431,12 +1432,12 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 	}
 
 	// Media-only SteerTurn while turnFull is running.
-	_, steeredTurn, err := svc.SteerTurn(context.Background(), agentsvc.StartTurnOptions{
+	_, steeredTurn, err := svc.SteerTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID: sessFull.ID,
 		Prompt:    "",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalAudio, Path: wavPath, Name: "Voice steer", DurationMs: 1850, MimeType: "audio/wav"},
-			{Kind: agentsvc.MediaKindImage, URL: "https://example.com/steer.png", Detail: agentsvc.ImageDetailAuto},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalAudio, Path: wavPath, Name: "Voice steer", DurationMs: 1850, MimeType: "audio/wav"},
+			{Kind: agentproto.MediaKindImage, URL: "https://example.com/steer.png", Detail: agentproto.ImageDetailAuto},
 		},
 	})
 	if err != nil || steeredTurn != turnFull {
@@ -1451,7 +1452,7 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 	mu.Unlock()
 
 	evMu.Lock()
-	var steerEv *agentsvc.SessionEvent
+	var steerEv *agentproto.SessionEvent
 	for i := range events {
 		if events[i].Type == "item_completed" && events[i].SessionID == sessFull.ID && events[i].Phase == "steer" {
 			evCopy := events[i]
@@ -1507,14 +1508,14 @@ func TestM2MultimodalEndToEndTranscodeSteerHydrateAndModalities(t *testing.T) {
 		t.Fatalf("expected 2 hydrated user items, got %+v", hyd.Turns)
 	}
 	it0 := hyd.Turns[0].Items[0]
-	if len(it0.Media) != 7 || it0.Media[0].Detail != agentsvc.ImageDetailHigh || it0.Media[1].Detail != agentsvc.ImageDetailLow || it0.Media[2].FileID != "file-img-99" || it0.Media[2].Detail != agentsvc.ImageDetailOriginal || it0.Media[3].Kind != agentsvc.MediaKindLocalAudio || it0.Media[4].Kind != agentsvc.MediaKindAudio || it0.Media[5].FileID != "file-aud-88" || it0.Media[6].Kind != agentsvc.MediaKindFile {
+	if len(it0.Media) != 7 || it0.Media[0].Detail != agentproto.ImageDetailHigh || it0.Media[1].Detail != agentproto.ImageDetailLow || it0.Media[2].FileID != "file-img-99" || it0.Media[2].Detail != agentproto.ImageDetailOriginal || it0.Media[3].Kind != agentproto.MediaKindLocalAudio || it0.Media[4].Kind != agentproto.MediaKindAudio || it0.Media[5].FileID != "file-aud-88" || it0.Media[6].Kind != agentproto.MediaKindFile {
 		t.Fatalf("unexpected hydrated Media on item 0: %+v", it0.Media)
 	}
 	if !slices.Equal(it0.Attachments, []string{pngPath, wavPath, svgPath}) || len(it0.Skills) != 1 {
 		t.Fatalf("unexpected hydrated Attachments/Skills: atts=%v skills=%+v", it0.Attachments, it0.Skills)
 	}
 	it1 := hyd.Turns[0].Items[1]
-	if it1.Phase != "steer" || len(it1.Media) != 2 || it1.Media[0].Name != "Voice steer" || it1.Media[0].DurationMs != 1850 || it1.Media[0].MimeType != "audio/wav" || it1.Media[1].Detail != agentsvc.ImageDetailAuto {
+	if it1.Phase != "steer" || len(it1.Media) != 2 || it1.Media[0].Name != "Voice steer" || it1.Media[0].DurationMs != 1850 || it1.Media[0].MimeType != "audio/wav" || it1.Media[1].Detail != agentproto.ImageDetailAuto {
 		t.Fatalf("unexpected hydrated steered media item: %+v", it1)
 	}
 
@@ -1543,11 +1544,11 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1591,7 +1592,7 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 	if !slices.Equal(req.ExecpolicyAmendment, []string{"go", "test", "./..."}) {
 		t.Fatalf("expected ExecpolicyAmendment parsed, got %+v", req.ExecpolicyAmendment)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentproto.RequestDecision{
 		Action:             "acceptWithExecpolicyAmendment",
 		GrantScope:         "session",
 		HandlerAttribution: "user",
@@ -1631,7 +1632,7 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 	if nReq.NetworkPolicyAmendment == nil || nReq.NetworkPolicyAmendment.Action != "allow" || nReq.NetworkPolicyAmendment.Host != "pkg.go.dev" {
 		t.Fatalf("expected NetworkPolicyAmendment parsed, got %+v", nReq.NetworkPolicyAmendment)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, nReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, nReq.ID, agentproto.RequestDecision{
 		Action:             "applyNetworkPolicyAmendment",
 		HandlerAttribution: "user",
 	}); err != nil {
@@ -1668,7 +1669,7 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 	if hReq.AllowSessionScope || len(hReq.ExecpolicyAmendment) != 0 {
 		t.Fatalf("expected humanCommand to suppress rule amendments, got %+v", hReq)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, hReq.ID, agentsvc.RequestDecision{Action: "acceptWithExecpolicyAmendment"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, hReq.ID, agentproto.RequestDecision{Action: "acceptWithExecpolicyAmendment"}); err != nil {
 		t.Fatal(err)
 	}
 	hRes := <-humCh
@@ -1755,7 +1756,7 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 	if fReq.ElicitationFields[1].MinValue == nil || *fReq.ElicitationFields[1].MinValue != 1 || fReq.ElicitationFields[1].MaxValue == nil || *fReq.ElicitationFields[1].MaxValue != 65535 {
 		t.Fatalf("expected integer bounds parsed on port, got %+v", fReq.ElicitationFields[1])
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, fReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, fReq.ID, agentproto.RequestDecision{
 		Action: "accept",
 		Answers: map[string][]string{
 			"environment":  {"prod"},
@@ -1822,7 +1823,7 @@ func TestM2PolicyAmendmentsAndMcpFormElicitation(t *testing.T) {
 		oReq.ElicitationFields[2].Name != "max_tokens" || oReq.ElicitationFields[2].IsSecret {
 		t.Fatalf("unexpected openaiForm parsed fields: %+v", oReq.ElicitationFields)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, oReq.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, oReq.ID, agentproto.RequestDecision{
 		Action: "accept",
 		Answers: map[string][]string{
 			"endpoint":   {"https://custom.example.com"},
@@ -1902,7 +1903,7 @@ func TestHydrateSessionRecoversTokenUsageFromRollout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		st.SetActiveNativeThreadID("thr-rollout")
 		return true
 	}); err != nil {
@@ -2057,7 +2058,7 @@ func TestHydrateSessionRecoversTokenUsageFromRollout(t *testing.T) {
 	}
 
 	// Model switch clears previous session speed on subsequent update.
-	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		st.UserSelection.Model = "o3-new-model"
 		return true
 	}); err != nil {
@@ -2145,7 +2146,7 @@ func TestNormalizeFileChangeDiffAndLiveApprovalChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		st.SetActiveNativeThreadID("thr-live-fc")
 		return true
 	}); err != nil {
@@ -2196,7 +2197,7 @@ func TestNormalizeFileChangeDiffAndLiveApprovalChanges(t *testing.T) {
 		req.Changes[0].Additions != 2 || !strings.Contains(req.Changes[0].Diff, "+first line") {
 		t.Fatalf("expected server-populated PendingRequest.Changes, got %+v", req.Changes)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, req.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatal(err)
 	}
 	if res := <-reqCh; res.err != nil {
@@ -2307,7 +2308,7 @@ func TestM2ServiceTierCatalogSupportAndMidSessionReset(t *testing.T) {
 	if len(st.Models) != 2 || !st.Models[0].SupportsFast() || st.Models[1].SupportsFast() {
 		t.Fatalf("unexpected model SupportsFast flags: %+v", st.Models)
 	}
-	if m, ok := agentsvc.FindModelOption(st.Models, "codex/gpt-6.2-sol"); !ok || !m.SupportsFast() {
+	if m, ok := agentproto.FindModelOption(st.Models, "codex/gpt-6.2-sol"); !ok || !m.SupportsFast() {
 		t.Fatalf("expected codex/gpt-6.2-sol prefix lookup to match gpt-6.2-sol, ok=%v m=%+v", ok, m)
 	}
 
@@ -2321,7 +2322,7 @@ func TestM2ServiceTierCatalogSupportAndMidSessionReset(t *testing.T) {
 	}
 
 	// 1. Supported model + ServiceTier="fast" -> sends "serviceTier":"fast" and records SpeedFast.
-	_, t1, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 1", agentsvc.TurnOptions{
+	_, t1, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 1", agentproto.TurnOptions{
 		Model:       "gpt-6.2-sol",
 		ServiceTier: "fast",
 	})
@@ -2333,7 +2334,7 @@ func TestM2ServiceTierCatalogSupportAndMidSessionReset(t *testing.T) {
 	}
 
 	// 2. Supported model + ServiceTier="default" (toggled off mid-session) -> sends "serviceTier":null to clear sticky override.
-	_, t2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 2", agentsvc.TurnOptions{
+	_, t2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 2", agentproto.TurnOptions{
 		Model:       "gpt-6.2-sol",
 		ServiceTier: "default",
 	})
@@ -2345,7 +2346,7 @@ func TestM2ServiceTierCatalogSupportAndMidSessionReset(t *testing.T) {
 	}
 
 	// 3. Unsupported model + ServiceTier="fast" -> sends "serviceTier":null and never records SpeedFast.
-	_, t3, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 3", agentsvc.TurnOptions{
+	_, t3, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "turn 3", agentproto.TurnOptions{
 		Model:       "auto/deepseek-v4.1-flash",
 		ServiceTier: "fast",
 	})

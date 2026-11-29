@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,7 +19,6 @@ import (
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/usagesvc"
 )
 
 // InMemoryAgentDispatcher dispatches Kong Server agent/CLI/FS/Git/draft/config RPCs
@@ -53,10 +53,10 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 			Orchestrator: orcMod,
 			Swarm:        swarmMod,
 		}
-		if _, hasCodex := svc.DriverForEngine(agentsvc.EngineCodex); !hasCodex {
+		if _, hasCodex := svc.DriverForEngine(agentproto.EngineCodex); !hasCodex {
 			svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 		}
-		if _, hasFake := svc.DriverForEngine(agentsvc.EngineFake); !hasFake {
+		if _, hasFake := svc.DriverForEngine(agentproto.EngineFake); !hasFake {
 			var fakeAssetsDir string
 			if strings.TrimSpace(svc.StateDir()) != "" {
 				fakeAssetsDir = filepath.Join(svc.StateDir(), "fake-demo-assets")
@@ -189,7 +189,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		}
 		raw, apiErr = marshalResp(DraftDeleteOutput{Deleted: deleted, Key: strings.TrimSpace(in.Key)})
 	case method == "usage.limits":
-		snap := usagesvc.LimitsSnapshot{
+		snap := kongproto.LimitsSnapshot{
 			HostID: "host:test-local",
 			ReadAt: time.Now().Format(time.RFC3339),
 		}

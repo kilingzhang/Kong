@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"mime"
 	"os"
 	"os/exec"
@@ -33,13 +34,13 @@ var claudeImagesUnsupportedRE = regexp.MustCompile(`(?i)image.*(not support|unsu
 
 func claudeTextGenSchemaForKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case agentsvc.ClaudeTextGenKindBranch:
+	case agentproto.ClaudeTextGenKindBranch:
 		return `{"type":"object","properties":{"branch_name":{"type":"string"}},"required":["branch_name"],"additionalProperties":false}`
-	case agentsvc.ClaudeTextGenKindCommit:
+	case agentproto.ClaudeTextGenKindCommit:
 		return `{"type":"object","properties":{"subject":{"type":"string"},"body":{"type":"string"}},"required":["subject"],"additionalProperties":false}`
-	case agentsvc.ClaudeTextGenKindPR:
+	case agentproto.ClaudeTextGenKindPR:
 		return `{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"}},"required":["title","description"],"additionalProperties":false}`
-	case agentsvc.ClaudeTextGenKindTitle:
+	case agentproto.ClaudeTextGenKindTitle:
 		return `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}`
 	default:
 		return ""
@@ -48,13 +49,13 @@ func claudeTextGenSchemaForKind(kind string) string {
 
 func claudeTextGenSystemPromptForKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case agentsvc.ClaudeTextGenKindBranch:
+	case agentproto.ClaudeTextGenKindBranch:
 		return "Generate a short, lowercase kebab-case git branch name (e.g. fix/oauth-refresh or feat/claude-instances). Return only the requested JSON object."
-	case agentsvc.ClaudeTextGenKindCommit:
+	case agentproto.ClaudeTextGenKindCommit:
 		return "Generate a concise imperative git commit subject (<=72 chars) and optional short body summarizing why the change was made. Return only the requested JSON object."
-	case agentsvc.ClaudeTextGenKindPR:
+	case agentproto.ClaudeTextGenKindPR:
 		return "Generate a clear pull request title and concise markdown description summarizing the motivation, key changes, and verification. Return only the requested JSON object."
-	case agentsvc.ClaudeTextGenKindTitle:
+	case agentproto.ClaudeTextGenKindTitle:
 		return agentsvc.SessionTitlePrompt
 	default:
 		return ""
@@ -111,7 +112,7 @@ type claudeTextGenRunSpec struct {
 	cliEffort         string
 	schemaJSON        string
 	prompt            string
-	cfg               agentsvc.ClaudeConfig
+	cfg               agentproto.ClaudeConfig
 	settingsJSONBytes []byte
 	imgBlocks         []map[string]any
 	allowGitInspect   bool
@@ -120,7 +121,7 @@ type claudeTextGenRunSpec struct {
 
 // GenerateText runs a non-persistent Claude Code CLI text-generation pass (matching T3 Code
 // ClaudeTextGeneration.ts) for session titles, git branch names, commit messages, and PR descriptions.
-func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenRequest) (agentsvc.ProviderTextGenResult, error) {
+func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGenRequest) (agentproto.ProviderTextGenResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -132,25 +133,25 @@ func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenR
 		}
 	}
 	if binPath == "" {
-		return agentsvc.ProviderTextGenResult{}, errors.New("Claude Code CLI (`claude`) is not installed")
+		return agentproto.ProviderTextGenResult{}, errors.New("Claude Code CLI (`claude`) is not installed")
 	}
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	if kind == "" {
-		kind = agentsvc.ClaudeTextGenKindTitle
+		kind = agentproto.ClaudeTextGenKindTitle
 	}
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
-		return agentsvc.ProviderTextGenResult{}, errors.New("prompt is required")
+		return agentproto.ProviderTextGenResult{}, errors.New("prompt is required")
 	}
-	if sys := claudeTextGenSystemPromptForKind(kind); sys != "" && kind != agentsvc.ClaudeTextGenKindTitle {
+	if sys := claudeTextGenSystemPromptForKind(kind); sys != "" && kind != agentproto.ClaudeTextGenKindTitle {
 		prompt = sys + "\n\n" + prompt
 	}
 
 	var (
-		cfg             agentsvc.ClaudeConfig
+		cfg             agentproto.ClaudeConfig
 		cfgDir          string
 		baseEnv         []string
-		models          []agentsvc.ModelOption
+		models          []agentproto.ModelOption
 		routes          map[string]string
 		modelIsTextOnly bool
 	)
@@ -180,7 +181,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenR
 	// Route canonical slug through probed Bedrock/Vertex/gateway routes when available.
 	if routed := strings.TrimSpace(routes[model]); routed != "" {
 		model = routed
-	} else if cat, ok := agentsvc.ResolveClaudeCatalogModel(models, model); ok {
+	} else if cat, ok := agentproto.ResolveClaudeCatalogModel(models, model); ok {
 		if routed := strings.TrimSpace(routes[cat.Model]); routed != "" {
 			model = routed
 		}
@@ -191,13 +192,13 @@ func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenR
 	}
 
 	schemaJSON := ""
-	if req.IncludeJSONSchema || kind == agentsvc.ClaudeTextGenKindBranch || kind == agentsvc.ClaudeTextGenKindCommit || kind == agentsvc.ClaudeTextGenKindPR {
+	if req.IncludeJSONSchema || kind == agentproto.ClaudeTextGenKindBranch || kind == agentproto.ClaudeTextGenKindCommit || kind == agentproto.ClaudeTextGenKindPR {
 		schemaJSON = claudeTextGenSchemaForKind(kind)
 	}
 
 	// Isolate title generation in an empty temp dir so project CLAUDE.md never pollutes titles.
 	effCwd := strings.TrimSpace(req.Cwd)
-	if kind == agentsvc.ClaudeTextGenKindTitle && !req.AllowGitInspect {
+	if kind == agentproto.ClaudeTextGenKindTitle && !req.AllowGitInspect {
 		if tmpDir, tErr := os.MkdirTemp("", "kong-claude-title-*"); tErr == nil {
 			effCwd = tmpDir
 			defer os.RemoveAll(tmpDir)
@@ -205,7 +206,7 @@ func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenR
 	}
 
 	settingsJSONBytes := buildClaudeTextGenSettingsJSON(cfg, effCwd, req)
-	cliEffort, promptEffort := agentsvc.NormalizeClaudeEffortForModel(model, req.Effort)
+	cliEffort, promptEffort := agentproto.NormalizeClaudeEffortForModel(model, req.Effort)
 	if promptEffort != "" {
 		prompt = promptEffort + "\n\n" + prompt
 	}
@@ -239,18 +240,18 @@ func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenR
 	stdout, stderr, err := d.runTextGenWithRetry(chainCtx, spec, baseEnv)
 	if err != nil {
 		if msg := extractClaudeTextGenError(stdout); msg != "" {
-			return agentsvc.ProviderTextGenResult{}, errors.New(msg)
+			return agentproto.ProviderTextGenResult{}, errors.New(msg)
 		}
 		if sErr := strings.TrimSpace(string(stderr)); sErr != "" {
-			return agentsvc.ProviderTextGenResult{}, errors.New(sErr)
+			return agentproto.ProviderTextGenResult{}, errors.New(sErr)
 		}
-		return agentsvc.ProviderTextGenResult{}, err
+		return agentproto.ProviderTextGenResult{}, err
 	}
 
 	return parseClaudeTextGenOutput(kind, stdout)
 }
 
-func buildClaudeTextGenSettingsJSON(cfg agentsvc.ClaudeConfig, effCwd string, req agentsvc.ProviderTextGenRequest) []byte {
+func buildClaudeTextGenSettingsJSON(cfg agentproto.ClaudeConfig, effCwd string, req agentproto.ProviderTextGenRequest) []byte {
 	// Build merged --settings JSON (merging launchArgs --settings beneath disableAllHooks + options).
 	settingsObj := map[string]any{}
 	if strings.TrimSpace(cfg.LaunchArgs) != "" {
@@ -464,14 +465,14 @@ func extractClaudeTextGenError(stdout []byte) string {
 	return ""
 }
 
-func parseClaudeTextGenOutput(kind string, stdout []byte) (agentsvc.ProviderTextGenResult, error) {
-	out := agentsvc.ProviderTextGenResult{Kind: kind}
+func parseClaudeTextGenOutput(kind string, stdout []byte) (agentproto.ProviderTextGenResult, error) {
+	out := agentproto.ProviderTextGenResult{Kind: kind}
 	if env, ok := decodeClaudeTextGenEnvelope(stdout); ok {
 		if env.IsError || env.Subtype == "error_max_structured_output_retries" {
 			if msg := extractClaudeTextGenError(stdout); msg != "" {
-				return agentsvc.ProviderTextGenResult{}, errors.New(msg)
+				return agentproto.ProviderTextGenResult{}, errors.New(msg)
 			}
-			return agentsvc.ProviderTextGenResult{}, errors.New("claude text generation failed")
+			return agentproto.ProviderTextGenResult{}, errors.New("claude text generation failed")
 		}
 		if len(env.StructuredOutput) > 0 {
 			rawSO := bytes.TrimSpace(env.StructuredOutput)
@@ -513,20 +514,20 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (agentsvc.ProviderText
 	}
 
 	switch kind {
-	case agentsvc.ClaudeTextGenKindTitle:
+	case agentproto.ClaudeTextGenKindTitle:
 		if out.Title == "" {
 			out.Title = agentsvc.SanitizeGeneratedSessionTitle(out.Text)
 		} else {
 			out.Title = agentsvc.SanitizeGeneratedSessionTitle(out.Title)
 		}
 		out.Text = out.Title
-	case agentsvc.ClaudeTextGenKindBranch:
+	case agentproto.ClaudeTextGenKindBranch:
 		if out.BranchName == "" {
 			out.BranchName = strings.Trim(strings.TrimSpace(out.Text), "`\"' \n\r\t")
 		}
 		out.BranchName = sanitizeGeneratedBranchName(out.BranchName)
 		out.Text = out.BranchName
-	case agentsvc.ClaudeTextGenKindCommit:
+	case agentproto.ClaudeTextGenKindCommit:
 		if out.Subject == "" {
 			if first, rest, ok := strings.Cut(out.Text, "\n"); ok {
 				out.Subject = strings.TrimSpace(first)
@@ -545,7 +546,7 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (agentsvc.ProviderText
 				out.Text = out.Subject
 			}
 		}
-	case agentsvc.ClaudeTextGenKindPR:
+	case agentproto.ClaudeTextGenKindPR:
 		if out.Title == "" && out.Text != "" {
 			if first, rest, ok := strings.Cut(out.Text, "\n"); ok {
 				out.Title = strings.TrimLeft(strings.TrimSpace(first), "# ")

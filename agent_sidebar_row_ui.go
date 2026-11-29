@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -13,7 +13,7 @@ type agentSidebarSessionRowSpec struct {
 	p                 uiPalette
 	m                 UIMetrics
 	tx                locales.Messages
-	sess              agentsvc.Session
+	sess              agentproto.Session
 	active            bool
 	keyPrefix         string
 	searchHighlighted bool
@@ -147,7 +147,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 	buildSessionRow(ui.Color{}, nil)
 }
 
-func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentsvc.Session, activelyRunning, waitingBackground bool) {
+func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentproto.Session, activelyRunning, waitingBackground bool) {
 	if c.WindowHidden() {
 		return
 	}
@@ -174,7 +174,7 @@ func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentsvc.Session, acti
 	}
 }
 
-func sessionHasActiveTurnStall(sess agentsvc.Session) bool {
+func sessionHasActiveTurnStall(sess agentproto.Session) bool {
 	return !(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) &&
 		sess.HasActiveWork() &&
 		sess.TurnStall != nil &&

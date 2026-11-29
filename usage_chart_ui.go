@@ -7,40 +7,40 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
 type usageChartPoint struct {
 	key        string
 	label      string
-	byProvider map[usagesvc.ProviderKind]float64
+	byProvider map[kongproto.ProviderKind]float64
 	total      float64
 }
 
 func usageBuildChartSeries(
-	win usagesvc.Window,
-	merged usagesvc.MergedUsage,
+	win kongproto.Window,
+	merged kongproto.MergedUsage,
 	metric string,
 	tx locales.Messages,
-) ([]usageChartPoint, []usagesvc.ProviderKind) {
+) ([]usageChartPoint, []kongproto.ProviderKind) {
 	isCost := metric != "tokens"
 	var keys []string
-	if win.Resolution == usagesvc.ResolutionHour {
-		keys = usagesvc.EnumerateHourStarts(win.SinceTime, win.UntilTime)
+	if win.Resolution == kongproto.ResolutionHour {
+		keys = kongproto.EnumerateHourStarts(win.SinceTime, win.UntilTime)
 	} else {
-		keys = usagesvc.EnumerateDays(win.SinceDay, win.UntilDay)
+		keys = kongproto.EnumerateDays(win.SinceDay, win.UntilDay)
 	}
 	points := make([]usageChartPoint, 0, len(keys))
 	for _, k := range keys {
 		lbl := usageFormatDayLabel(k, tx)
-		if win.Resolution == usagesvc.ResolutionHour {
+		if win.Resolution == kongproto.ResolutionHour {
 			lbl = usageFormatHourLabel(k, tx)
 		}
 		pt := usageChartPoint{
 			key:        k,
 			label:      lbl,
-			byProvider: make(map[usagesvc.ProviderKind]float64, len(merged.ActiveProviders)),
+			byProvider: make(map[kongproto.ProviderKind]float64, len(merged.ActiveProviders)),
 		}
 		if per, ok := merged.Periods[k]; ok {
 			if isCost {
@@ -60,7 +60,7 @@ func usageBuildChartSeries(
 	}
 
 	// Draw largest series in back and smaller series on top so none get occluded.
-	seriesOrder := append([]usagesvc.ProviderKind(nil), merged.ActiveProviders...)
+	seriesOrder := append([]kongproto.ProviderKind(nil), merged.ActiveProviders...)
 	sort.SliceStable(seriesOrder, func(i, j int) bool {
 		pi := merged.Providers[seriesOrder[i]]
 		pj := merged.Providers[seriesOrder[j]]
@@ -187,17 +187,17 @@ func formatChartTick(v float64, isCost bool) string {
 			return "$0"
 		}
 		if v < 1 {
-			return usagesvc.FormatUSD(v)
+			return kongproto.FormatUSD(v)
 		}
 		if math.Abs(v-math.Round(v)) < 0.005 {
-			return "$" + usagesvc.FormatCount(int64(math.Round(v)))
+			return "$" + kongproto.FormatCount(int64(math.Round(v)))
 		}
-		return usagesvc.FormatUSD(v)
+		return kongproto.FormatUSD(v)
 	}
 	if v == 0 {
 		return "0"
 	}
-	return usagesvc.FormatTokens(int64(math.Round(v)))
+	return kongproto.FormatTokens(int64(math.Round(v)))
 }
 
 type usageChartSpec struct {
@@ -210,7 +210,7 @@ type usageChartTooltipArgs struct {
 	uv     usageViewCtx
 	spec   usageChartSpec
 	ptItem usageChartPoint
-	series []usagesvc.ProviderKind
+	series []kongproto.ProviderKind
 	bounds ui.Rect
 	px     float32
 	py     float32
@@ -220,7 +220,7 @@ type usageChartPlotArgs struct {
 	uv       usageViewCtx
 	spec     usageChartSpec
 	points   []usageChartPoint
-	series   []usagesvc.ProviderKind
+	series   []kongproto.ProviderKind
 	ticks    []float64
 	maxVal   float64
 	hoverIdx int
@@ -262,9 +262,9 @@ func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs)
 			if spec.singleSeriesOnly {
 				col = p.Accent
 			}
-			valStr := usagesvc.FormatTokens(int64(math.Round(val)))
+			valStr := kongproto.FormatTokens(int64(math.Round(val)))
 			if isCost {
-				valStr = usagesvc.FormatUSD(val)
+				valStr = kongproto.FormatUSD(val)
 			}
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(col)
@@ -273,9 +273,9 @@ func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs)
 			})
 		}
 		if len(series) > 1 {
-			totStr := usagesvc.FormatTokens(int64(math.Round(ptItem.total)))
+			totStr := kongproto.FormatTokens(int64(math.Round(ptItem.total)))
 			if isCost {
-				totStr = usagesvc.FormatUSD(ptItem.total)
+				totStr = kongproto.FormatUSD(ptItem.total)
 			}
 			ui.Row(c).FillWidth().Padding(4, 0, 0, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).
 				AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {

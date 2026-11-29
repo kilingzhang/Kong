@@ -3,7 +3,7 @@
 package claude
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"time"
 )
 
@@ -69,7 +69,7 @@ func (s *Session) onPendingWakeupExpired(gen uint64) {
 	s.mu.Unlock()
 
 	if activeTurn == "" {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                    "background_tasks_changed",
 			SessionID:               s.sessionID,
 			ThreadID:                nativeID,
@@ -108,7 +108,7 @@ func (s *Session) ensureAutonomousTurn() (turnID, nativeID string) {
 	if proc != nil && proc.PID() > 0 {
 		sharedDescendantTracker.MarkWorking(proc.PID())
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,

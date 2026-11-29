@@ -6,6 +6,7 @@ package codex
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -21,11 +22,11 @@ const (
 	maxItemOutputBytes      = 256 * 1024
 )
 
-func convertTurns(turns []protocol.Turn) []agentsvc.HydrateTurn {
+func convertTurns(turns []protocol.Turn) []agentproto.HydrateTurn {
 	return convertTurnsWithLimits(turns, maxHydrateItemTextBytes, maxItemOutputBytes)
 }
 
-func convertProtocolTurns(threadID string, turns []protocol.Turn, onItem func(string, protocol.ThreadItem)) []agentsvc.HydrateTurn {
+func convertProtocolTurns(threadID string, turns []protocol.Turn, onItem func(string, protocol.ThreadItem)) []agentproto.HydrateTurn {
 	if onItem != nil {
 		for _, t := range turns {
 			for _, rw := range t.Items {
@@ -38,13 +39,13 @@ func convertProtocolTurns(threadID string, turns []protocol.Turn, onItem func(st
 	return convertTurns(turns)
 }
 
-func convertTurnsWithLimits(turns []protocol.Turn, textCap, outputCap int) []agentsvc.HydrateTurn {
+func convertTurnsWithLimits(turns []protocol.Turn, textCap, outputCap int) []agentproto.HydrateTurn {
 	if len(turns) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.HydrateTurn, 0, len(turns))
+	out := make([]agentproto.HydrateTurn, 0, len(turns))
 	for _, t := range turns {
-		ht := agentsvc.HydrateTurn{
+		ht := agentproto.HydrateTurn{
 			TurnID: t.ID,
 			Status: string(t.Status),
 		}
@@ -141,11 +142,11 @@ func threadItemHasUnfinishedStart(raw protocol.ThreadItem) bool {
 	}
 }
 
-func convertThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
+func convertThreadItem(raw protocol.ThreadItem) (agentproto.TurnItem, bool) {
 	return convertThreadItemWithLimits(raw, maxHydrateItemTextBytes, maxItemOutputBytes)
 }
 
-func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int) (agentsvc.TurnItem, bool) {
+func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int) (agentproto.TurnItem, bool) {
 	switch raw.(type) {
 	case *protocol.UserMessageThreadItem, *protocol.ReasoningThreadItem, *protocol.AgentMessageThreadItem, *protocol.PlanThreadItem:
 		return convertCodexTextualThreadItem(raw, textCap)
@@ -158,12 +159,12 @@ func convertThreadItemWithLimits(raw protocol.ThreadItem, textCap, outputCap int
 	}
 }
 
-func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentsvc.TurnItem, bool) {
+func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentproto.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.UserMessageThreadItem:
 		media, attachments, skills := userInputsMediaAndSkills(it.Content)
 		rawText := joinUserInputs(it.Content)
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "user",
 			Text:            agentsvc.TruncateUTF8Bytes(rawText, textCap),
@@ -177,7 +178,7 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agents
 	case *protocol.ReasoningThreadItem:
 		rawSum := joinNonEmpty(it.Summary, "\n\n")
 		rawTxt := joinNonEmpty(it.Content, "\n")
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "thought",
 			ThoughtSummary:  agentsvc.TruncateUTF8Bytes(rawSum, textCap),
@@ -198,7 +199,7 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agents
 		if phase == string(protocol.MessagePhaseCommentary) {
 			kind = "commentary"
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            kind,
 			Phase:           phase,
@@ -211,7 +212,7 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agents
 			DetailTruncated: textCap > 0 && len(it.Text) > textCap,
 		}, true
 	case *protocol.PlanThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "plan",
 			Source:          "proposed",
@@ -224,10 +225,10 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agents
 			HasDetail:       strings.TrimSpace(it.Text) != "",
 		}, true
 	}
-	return agentsvc.TurnItem{}, false
+	return agentproto.TurnItem{}, false
 }
 
-func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (agentsvc.TurnItem, bool) {
+func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (agentproto.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.CommandExecutionThreadItem:
 		durMs := durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs)
@@ -249,12 +250,12 @@ func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (
 		if it.Source != nil {
 			source = string(*it.Source)
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "command",
 			Source:          source,
 			ProcessID:       strings.TrimSpace(derefStr(it.ProcessId)),
-			Command:         agentsvc.UnwrapShellCommand(it.Command),
+			Command:         agentproto.UnwrapShellCommand(it.Command),
 			Cwd:             it.Cwd,
 			Output:          output,
 			ExitCode:        exitCode,
@@ -277,7 +278,7 @@ func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (
 				}
 			}
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "file_change",
 			Changes:         changes,
@@ -289,10 +290,10 @@ func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (
 			HasDetail:       hasDiff,
 		}, true
 	}
-	return agentsvc.TurnItem{}, false
+	return agentproto.TurnItem{}, false
 }
 
-func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsvc.TurnItem, bool) {
+func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentproto.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.McpToolCallThreadItem:
 		durMs := durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs)
@@ -308,7 +309,7 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsv
 			text = agentsvc.TruncateHeadTailUTF8Bytes(rawText, outputCap)
 		}
 		query := formatToolArgumentsJSON(it.Arguments)
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "mcp_tool",
 			ToolServer:      it.Server,
@@ -334,7 +335,7 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsv
 		rawText := summarizeDynamicToolContent(it.ContentItems)
 		query := formatToolArgumentsJSON(it.Arguments)
 		media := extractDynamicToolMedia(it.ContentItems)
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "mcp_tool",
 			Source:          "dynamic",
@@ -356,7 +357,7 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsv
 			query = extractWebSearchActionQuery(it.Action.Value)
 		}
 		rawOut := formatWebSearchDetails(it, query)
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "web_search",
 			Source:          webSearchActionKind(it.Action),
@@ -370,7 +371,7 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsv
 			HasDetail:       strings.TrimSpace(rawOut) != "",
 		}, true
 	case *protocol.ImageViewThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "image_view",
 			Query:         it.Path,
@@ -381,17 +382,17 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentsv
 			HasDetail:     strings.TrimSpace(it.Path) != "",
 		}, true
 	}
-	return agentsvc.TurnItem{}, false
+	return agentproto.TurnItem{}, false
 }
 
-func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) (agentsvc.TurnItem, bool) {
+func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) (agentproto.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.CollabAgentToolCallThreadItem:
 		prompt := strings.TrimSpace(derefStr(it.Prompt))
 		modelName := strings.TrimSpace(derefStr(it.Model))
 		rawOut := formatCollabAgentStates(it.AgentsStates)
 		subs := extractSubagentStates(it)
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:              it.ID,
 			Kind:            "collab",
 			ToolName:        string(it.Tool),
@@ -414,7 +415,7 @@ func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) 
 		case protocol.SubAgentActivityKindInterrupted:
 			status = "interrupted"
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "collab",
 			ToolName:      it.AgentPath,
@@ -424,7 +425,7 @@ func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) 
 			Status:        status,
 		}, true
 	case *protocol.ContextCompactionThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "compaction",
 			StartedAtMs:   derefInt64Ptr(it.StartedAtMs),
@@ -437,10 +438,10 @@ func convertCodexCollabOrMetaThreadItem(raw protocol.ThreadItem, outputCap int) 
 	}
 }
 
-func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
+func convertExtraThreadItem(raw protocol.ThreadItem) (agentproto.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.EnteredReviewModeThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "review_entered",
 			Source:        "entered",
@@ -451,7 +452,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 			Status:        "completed",
 		}, true
 	case *protocol.ExitedReviewModeThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "review_exited",
 			Source:        "exited",
@@ -462,20 +463,20 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 			Status:        "completed",
 		}, true
 	case *protocol.ImageGenerationThreadItem:
-		var media []agentsvc.MediaInput
+		var media []agentproto.MediaInput
 		if p := strings.TrimSpace(derefStr(it.SavedPath)); p != "" {
-			media = append(media, agentsvc.MediaInput{
-				Kind: agentsvc.MediaKindLocalImage,
+			media = append(media, agentproto.MediaInput{
+				Kind: agentproto.MediaKindLocalImage,
 				Path: p,
 				Name: filepath.Base(p),
 			})
 		} else if fid := strings.TrimSpace(derefStr(it.FileID)); fid != "" {
-			media = append(media, agentsvc.MediaInput{
-				Kind:   agentsvc.MediaKindImage,
+			media = append(media, agentproto.MediaInput{
+				Kind:   agentproto.MediaKindImage,
 				FileID: fid,
 			})
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "image_gen",
 			Query:         firstNonEmpty(strings.TrimSpace(derefStr(it.SavedPath)), strings.TrimSpace(derefStr(it.FileID))),
@@ -498,7 +499,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 				texts = append(texts, frag.Text)
 			}
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "hook_prompt",
 			Query:         firstRun,
@@ -519,7 +520,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 		if it.CompletedAtMs == nil {
 			st = "running"
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:         it.ID,
 			Kind:       "sleep",
 			Query:      strconv.FormatInt(dur, 10),
@@ -527,7 +528,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 			Status:     st,
 		}, true
 	case *protocol.FunctionCallOutputThreadItem:
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:         it.ID,
 			Kind:       "tool_output",
 			ToolServer: derefStr(it.Namespace),
@@ -538,9 +539,9 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 		}, true
 	case *protocol.UnknownThreadItem:
 		if it.Type == "" || it.Type == protocol.UnmarshalErrorItemType {
-			return agentsvc.TurnItem{}, false
+			return agentproto.TurnItem{}, false
 		}
-		return agentsvc.TurnItem{
+		return agentproto.TurnItem{
 			ID:       unknownThreadItemID(it),
 			Kind:     "unknown_item",
 			ToolName: it.Type,
@@ -548,7 +549,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 			Status:   "completed",
 		}, true
 	default:
-		return agentsvc.TurnItem{}, false
+		return agentproto.TurnItem{}, false
 	}
 }
 
@@ -632,19 +633,19 @@ func joinUserInputs(inputs []protocol.UserInput) string {
 	return strings.Join(parts, "\n")
 }
 
-func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInput, []string, []agentsvc.SkillInput) {
-	var media []agentsvc.MediaInput
-	var skills []agentsvc.SkillInput
+func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentproto.MediaInput, []string, []agentproto.SkillInput) {
+	var media []agentproto.MediaInput
+	var skills []agentproto.SkillInput
 	for _, raw := range inputs {
 		switch in := raw.(type) {
 		case *protocol.LocalImageUserInput:
 			if in != nil && strings.TrimSpace(in.Path) != "" {
-				m := agentsvc.MediaInput{
-					Kind: agentsvc.MediaKindLocalImage,
+				m := agentproto.MediaInput{
+					Kind: agentproto.MediaKindLocalImage,
 					Path: filepath.Clean(strings.TrimSpace(in.Path)),
 				}
 				if in.Detail != nil {
-					m.Detail = agentsvc.NormalizeImageDetail(string(*in.Detail))
+					m.Detail = agentproto.NormalizeImageDetail(string(*in.Detail))
 				}
 				media = append(media, m)
 			}
@@ -653,21 +654,21 @@ func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInpu
 				u := strings.TrimSpace(derefStr(in.URL))
 				fid := strings.TrimSpace(derefStr(in.FileID))
 				if u != "" || fid != "" {
-					m := agentsvc.MediaInput{
-						Kind:   agentsvc.MediaKindImage,
+					m := agentproto.MediaInput{
+						Kind:   agentproto.MediaKindImage,
 						URL:    u,
 						FileID: fid,
 					}
 					if in.Detail != nil {
-						m.Detail = agentsvc.NormalizeImageDetail(string(*in.Detail))
+						m.Detail = agentproto.NormalizeImageDetail(string(*in.Detail))
 					}
 					media = append(media, m)
 				}
 			}
 		case *protocol.LocalAudioUserInput:
 			if in != nil && strings.TrimSpace(in.Path) != "" {
-				media = append(media, agentsvc.MediaInput{
-					Kind: agentsvc.MediaKindLocalAudio,
+				media = append(media, agentproto.MediaInput{
+					Kind: agentproto.MediaKindLocalAudio,
 					Path: filepath.Clean(strings.TrimSpace(in.Path)),
 				})
 			}
@@ -676,8 +677,8 @@ func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInpu
 				u := strings.TrimSpace(derefStr(in.URL))
 				fid := strings.TrimSpace(derefStr(in.FileID))
 				if u != "" || fid != "" {
-					media = append(media, agentsvc.MediaInput{
-						Kind:   agentsvc.MediaKindAudio,
+					media = append(media, agentproto.MediaInput{
+						Kind:   agentproto.MediaKindAudio,
 						URL:    u,
 						FileID: fid,
 					})
@@ -688,8 +689,8 @@ func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInpu
 				pth := cleanURIOrPath(in.Path)
 				name := strings.TrimSpace(in.Name)
 				if !hasURIScheme(pth) && (pth != "" || name != "") {
-					media = append(media, agentsvc.MediaInput{
-						Kind: agentsvc.MediaKindFile,
+					media = append(media, agentproto.MediaInput{
+						Kind: agentproto.MediaKindFile,
 						Path: pth,
 						Name: name,
 					})
@@ -697,7 +698,7 @@ func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInpu
 			}
 		case *protocol.SkillUserInput:
 			if in != nil && (in.Name != "" || in.Path != "") {
-				skills = append(skills, agentsvc.SkillInput{Name: in.Name, Path: in.Path})
+				skills = append(skills, agentproto.SkillInput{Name: in.Name, Path: in.Path})
 			}
 		}
 	}
@@ -710,8 +711,8 @@ func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]agentsvc.MediaInpu
 	return media, attachments, skills
 }
 
-func extractUserInputMentions(inputs []protocol.UserInput) []agentsvc.MentionInput {
-	var mentions []agentsvc.MentionInput
+func extractUserInputMentions(inputs []protocol.UserInput) []agentproto.MentionInput {
+	var mentions []agentproto.MentionInput
 	for _, raw := range inputs {
 		if in, ok := raw.(*protocol.MentionUserInput); ok && in != nil {
 			pth := cleanURIOrPath(in.Path)
@@ -720,18 +721,18 @@ func extractUserInputMentions(inputs []protocol.UserInput) []agentsvc.MentionInp
 				name = baseNameURI(pth)
 			}
 			if name != "" || pth != "" {
-				mentions = append(mentions, agentsvc.MentionInput{Name: name, Path: pth})
+				mentions = append(mentions, agentproto.MentionInput{Name: name, Path: pth})
 			}
 		}
 	}
 	return mentions
 }
 
-func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []agentsvc.SubagentStateMeta {
+func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []agentproto.SubagentStateMeta {
 	if it == nil {
 		return nil
 	}
-	seen := make(map[string]agentsvc.SubagentStateMeta, len(it.AgentsStates)+len(it.ReceiverThreadIds))
+	seen := make(map[string]agentproto.SubagentStateMeta, len(it.AgentsStates)+len(it.ReceiverThreadIds))
 	order := make([]string, 0, len(it.AgentsStates)+len(it.ReceiverThreadIds))
 	for _, rcv := range it.ReceiverThreadIds {
 		id := strings.TrimSpace(rcv)
@@ -739,7 +740,7 @@ func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []agentsv
 			continue
 		}
 		if _, ok := seen[id]; !ok {
-			seen[id] = agentsvc.SubagentStateMeta{ThreadID: id, Status: "running"}
+			seen[id] = agentproto.SubagentStateMeta{ThreadID: id, Status: "running"}
 			order = append(order, id)
 		}
 	}
@@ -761,7 +762,7 @@ func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []agentsv
 			if id == "" {
 				continue
 			}
-			seen[id] = agentsvc.SubagentStateMeta{
+			seen[id] = agentproto.SubagentStateMeta{
 				ThreadID: id,
 				Status:   string(st.Status),
 				Message:  strings.TrimSpace(derefStr(st.Message)),
@@ -771,7 +772,7 @@ func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []agentsv
 	if len(order) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.SubagentStateMeta, 0, len(order))
+	out := make([]agentproto.SubagentStateMeta, 0, len(order))
 	for _, id := range order {
 		out = append(out, seen[id])
 	}

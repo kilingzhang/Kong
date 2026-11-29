@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 )
 
@@ -118,7 +118,7 @@ func (a *app) renderRightPanelSideChatSurface(c *ui.Context, rc *rightPanelRende
 	if subBlk == nil {
 		return
 	}
-	var sideSess agentsvc.Session
+	var sideSess agentproto.Session
 	hasSideSess := false
 	if subBlk.SessionID != "" {
 		if sess, ok := a.agentFindSession(subBlk.SessionID); ok && sess.IsSideChat() {

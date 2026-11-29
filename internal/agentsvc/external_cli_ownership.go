@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"net/http"
 	"net/url"
@@ -24,7 +25,7 @@ import (
 func (s *Service) resolveExternalCLICandidate(
 	ctx context.Context,
 	drv string,
-	cfg ProviderBinaryConfig,
+	cfg agentproto.ProviderBinaryConfig,
 	baseEnv []string,
 	mergedPath string,
 ) extResolvedCandidate {
@@ -32,7 +33,7 @@ func (s *Service) resolveExternalCLICandidate(
 	if !ok {
 		return extResolvedCandidate{}
 	}
-	if cfg.Mode == BinaryModeCustom {
+	if cfg.Mode == agentproto.BinaryModeCustom {
 		trimmed := strings.TrimSpace(cfg.CustomBinaryPath)
 		if trimmed == "" {
 			return extResolvedCandidate{
@@ -64,7 +65,7 @@ func (s *Service) resolveExternalCLICandidate(
 			}
 		}
 		cand := s.populateExternalCLIOwnership(spec, absPath, realPath, sv, baseEnv, mergedPath)
-		cand.Source = BinarySourceCustom
+		cand.Source = agentproto.BinarySourceCustom
 		return cand
 	}
 
@@ -111,13 +112,13 @@ type extCLIOwnershipCtx struct {
 func (s *Service) populateExternalCLIOwnership(
 	spec externalCLISpec,
 	absPath, realPath string,
-	sv Semver,
+	sv agentproto.Semver,
 	baseEnv []string,
 	mergedPath string,
 ) extResolvedCandidate {
 	npmPkg := spec.DefaultPkg
 	miseUpgradeAllowed := true
-	if spec.Driver == EngineOpenCode && sv.Known && !sv.AtLeast(2, 0, 0) {
+	if spec.Driver == agentproto.EngineOpenCode && sv.Known && !sv.AtLeast(2, 0, 0) {
 		npmPkg = "opencode-ai"
 		miseUpgradeAllowed = false
 	}
@@ -126,7 +127,7 @@ func (s *Service) populateExternalCLIOwnership(
 		Valid:          true,
 		ExecutablePath: absPath,
 		RealPath:       realPath,
-		Source:         BinarySourceSystem,
+		Source:         agentproto.BinarySourceSystem,
 		Version:        sv,
 		VersionRaw:     sv.Raw,
 		NPMPackage:     npmPkg,
@@ -173,7 +174,7 @@ func classifyExternalCLIMiseNixOrWindows(cand *extResolvedCandidate, in extCLIOw
 		strings.Contains(in.normResolved, "/mise/shims/") ||
 		strings.Contains(in.normResolved, "/mise/command-wrappers/")
 	if looksMise {
-		cand.Source = BinarySourceMise
+		cand.Source = agentproto.BinarySourceMise
 		if in.miseUpgradeAllowed && in.spec.MiseTool != "" {
 			miseBin := findCommandNearOrPath("", "mise", in.mergedPath)
 			cand.MiseBin = miseBin
@@ -191,12 +192,12 @@ func classifyExternalCLIMiseNixOrWindows(cand *extResolvedCandidate, in extCLIOw
 	}
 
 	// 2b. Windows WinGet & Chocolatey ownership for Claude Code (matching T3 Code maintenanceResolver).
-	if in.spec.Driver == EngineClaude {
+	if in.spec.Driver == agentproto.EngineClaude {
 		if strings.Contains(in.normReal, "/winget/packages/anthropic.claudecode") ||
 			strings.Contains(in.normResolved, "/winget/links/claude") ||
 			strings.Contains(in.normReal, "anthropic.claudecode_microsoft.winget") {
 			wingetBin := findCommandNearOrPath("", "winget", in.mergedPath)
-			cand.Source = BinarySourceNative
+			cand.Source = agentproto.BinarySourceNative
 			cand.UpdateBin = wingetBin
 			cand.UpdateArgs = []string{"upgrade", "--id", "Anthropic.ClaudeCode", "-e"}
 			cand.UpdateCommand = "winget upgrade --id Anthropic.ClaudeCode -e"
@@ -204,7 +205,7 @@ func classifyExternalCLIMiseNixOrWindows(cand *extResolvedCandidate, in extCLIOw
 		}
 		if strings.Contains(in.normResolved, "/chocolatey/bin/claude") || strings.Contains(in.normReal, "/chocolatey/lib/claude") {
 			chocoBin := findCommandNearOrPath("", "choco", in.mergedPath)
-			cand.Source = BinarySourceNative
+			cand.Source = agentproto.BinarySourceNative
 			cand.UpdateBin = chocoBin
 			cand.UpdateArgs = []string{"upgrade", "claude-code", "-y"}
 			cand.UpdateCommand = "choco upgrade claude-code -y"
@@ -219,25 +220,25 @@ func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwners
 	//    but yielding to proven npm global installs)
 	if in.npmPrefix == "" {
 		switch in.spec.Driver {
-		case EngineClaude:
+		case agentproto.EngineClaude:
 			// Match T3 Code ClaudeMaintenance.ts: only classify as official native installer when the
 			// real target lives in Claude's native directories (never misclassify ~/.local/bin/claude
 			// symlinks pointing to Homebrew/nvm/etc. or custom wrapper scripts).
 			if strings.HasSuffix(in.normResolved, "/.local/bin/claude.exe") ||
 				strings.Contains(in.normReal, "/.local/share/claude/") ||
 				strings.Contains(in.normReal, "/claude/versions/") {
-				cand.Source = BinarySourceNative
+				cand.Source = agentproto.BinarySourceNative
 				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"update"}
 				cand.UpdateCommand = "claude update"
 				return true
 			}
-		case EngineOpenCode:
+		case agentproto.EngineOpenCode:
 			if strings.HasSuffix(in.normResolved, "/.opencode/bin/opencode") ||
 				strings.HasSuffix(in.normResolved, "/.opencode/bin/opencode.exe") ||
 				strings.HasSuffix(in.normReal, "/.opencode/bin/opencode") ||
 				strings.HasSuffix(in.normReal, "/.opencode/bin/opencode.exe") {
-				cand.Source = BinarySourceNative
+				cand.Source = agentproto.BinarySourceNative
 				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"upgrade", "--method", "curl"}
 				cand.UpdateCommand = "opencode upgrade --method curl"
@@ -246,20 +247,20 @@ func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwners
 				}
 				return true
 			}
-		case EngineCursor:
+		case agentproto.EngineCursor:
 			if strings.HasSuffix(in.normResolved, "/.local/bin/cursor-agent") ||
 				strings.HasSuffix(in.normResolved, "/.local/bin/cursor-agent.exe") ||
 				strings.Contains(in.normReal, "/.local/share/cursor-agent/") ||
 				strings.Contains(in.normReal, "/cursor-agent/") {
-				cand.Source = BinarySourceNative
+				cand.Source = agentproto.BinarySourceNative
 				cand.UpdateBin = in.absPath
 				cand.UpdateArgs = []string{"update"}
 				cand.UpdateCommand = "cursor-agent update"
 				return true
 			}
-		case EngineKimi:
+		case agentproto.EngineKimi:
 			if strings.Contains(in.normReal, "/uv/tools/kimi-cli/") || strings.HasSuffix(in.normResolved, "/.local/bin/kimi") {
-				cand.Source = BinarySourceNative
+				cand.Source = agentproto.BinarySourceNative
 				if uvBin := findCommandNearOrPath("", "uv", in.mergedPath); uvBin != "" {
 					cand.UpdateBin = uvBin
 					cand.UpdateArgs = []string{"tool", "upgrade", "kimi-cli"}
@@ -271,9 +272,9 @@ func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwners
 	}
 
 	// 4. Grok special handling: Homebrew cask or Grok's own `grok update`
-	if in.spec.Driver == EngineGrok {
+	if in.spec.Driver == agentproto.EngineGrok {
 		if hb, ok := detectHomebrewOwnership(in.realPath, in.mergedPath); ok && hb.Kind == "cask" {
-			cand.Source = BinarySourceHomebrew
+			cand.Source = agentproto.BinarySourceHomebrew
 			cand.HomebrewKind = hb.Kind
 			cand.HomebrewName = hb.PackageName
 			cand.HomebrewBin = hb.BrewBin
@@ -283,9 +284,9 @@ func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwners
 			return true
 		}
 		if in.npmPrefix != "" {
-			cand.Source = BinarySourceNpm
+			cand.Source = agentproto.BinarySourceNpm
 		} else {
-			cand.Source = BinarySourceNative
+			cand.Source = agentproto.BinarySourceNative
 		}
 		cand.UpdateBin = in.absPath
 		cand.UpdateArgs = []string{"update"}
@@ -305,7 +306,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 5. Vite+ global
 	if strings.Contains(in.normResolved, "/.vite-plus/bin/") || strings.Contains(in.normResolved, "/.local/share/vite-plus/bin/") {
 		vpBin := findCommandNearOrPath("", "vp", in.mergedPath)
-		cand.Source = BinarySourceVitePlus
+		cand.Source = agentproto.BinarySourceVitePlus
 		cand.UpdateBin = vpBin
 		cand.UpdateArgs = []string{"i", "-g", in.npmPkg}
 		cand.UpdateCommand = "vp i -g " + in.npmPkg
@@ -315,7 +316,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 6. Bun global
 	if strings.Contains(in.normResolved, "/.bun/bin/") || strings.Contains(in.normReal, "/.bun/bin/") {
 		bunBin := findCommandNearOrPath("", "bun", in.mergedPath)
-		cand.Source = BinarySourceBun
+		cand.Source = agentproto.BinarySourceBun
 		cand.UpdateBin = bunBin
 		cand.UpdateArgs = []string{"i", "-g", in.npmPkg + "@latest"}
 		cand.UpdateCommand = "bun i -g " + in.npmPkg + "@latest"
@@ -325,7 +326,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 7. pnpm global
 	if strings.Contains(in.normResolved, "/pnpm/") || strings.Contains(in.normReal, "/pnpm/") {
 		pnpmBin := findCommandNearOrPath("", "pnpm", in.mergedPath)
-		cand.Source = BinarySourcePnpm
+		cand.Source = agentproto.BinarySourcePnpm
 		cand.UpdateBin = pnpmBin
 		cand.UpdateArgs = []string{"add", "-g", in.npmPkg + "@latest"}
 		cand.UpdateCommand = "pnpm add -g " + in.npmPkg + "@latest"
@@ -335,7 +336,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 8. Yarn global
 	if strings.Contains(in.normReal, "/yarn/") && strings.Contains(in.normReal, "/global/node_modules/") {
 		yarnBin := findCommandNearOrPath("", "yarn", in.mergedPath)
-		cand.Source = BinarySourceYarn
+		cand.Source = agentproto.BinarySourceYarn
 		cand.UpdateBin = yarnBin
 		cand.UpdateArgs = []string{"global", "add", in.npmPkg + "@latest"}
 		cand.UpdateCommand = "yarn global add " + in.npmPkg + "@latest"
@@ -345,7 +346,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 9. Volta shim
 	if strings.TrimSuffix(filepath.Base(in.normReal), ".exe") == "volta-shim" {
 		voltaBin := findCommandNearOrPath("", "volta", in.mergedPath)
-		cand.Source = BinarySourceVolta
+		cand.Source = agentproto.BinarySourceVolta
 		cand.UpdateBin = voltaBin
 		cand.UpdateArgs = []string{"install", in.npmPkg + "@latest"}
 		cand.UpdateCommand = "volta install " + in.npmPkg + "@latest"
@@ -355,7 +356,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	// 10. npm global (`<prefix>/lib/node_modules/<pkg>/...`)
 	if in.npmPrefix != "" {
 		npmBin := findCommandNearOrPath(filepath.Join(in.npmPrefix, "bin", "npm"), "npm", in.mergedPath)
-		cand.Source = BinarySourceNpm
+		cand.Source = agentproto.BinarySourceNpm
 		cand.UpdateBin = npmBin
 		cand.UpdateArgs = []string{"install", "-g", "--prefix", in.npmPrefix, "--allow-scripts=" + in.npmPkg, in.npmPkg + "@latest"}
 		cand.UpdateCommand = "npm install -g " + in.npmPkg + "@latest"
@@ -364,7 +365,7 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 
 	// 11. Homebrew formula or cask
 	if hb, ok := detectHomebrewOwnership(in.realPath, in.mergedPath); ok {
-		cand.Source = BinarySourceHomebrew
+		cand.Source = agentproto.BinarySourceHomebrew
 		cand.HomebrewBin = hb.BrewBin
 		cand.HomebrewName = hb.PackageName
 		cand.HomebrewKind = hb.Kind
@@ -375,8 +376,8 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 	}
 
 	// 12. Standalone Pi binary supports `pi update --self` outside foreign node_modules
-	if in.spec.Driver == EnginePi && !strings.Contains(in.normReal, "/node_modules/") && !strings.Contains(in.normResolved, "/node_modules/") {
-		cand.Source = BinarySourceNative
+	if in.spec.Driver == agentproto.EnginePi && !strings.Contains(in.normReal, "/node_modules/") && !strings.Contains(in.normResolved, "/node_modules/") {
+		cand.Source = agentproto.BinarySourceNative
 		cand.UpdateBin = in.absPath
 		cand.UpdateArgs = []string{"update", "--self"}
 		cand.UpdateCommand = "pi update --self"
@@ -491,7 +492,7 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 	}
 
 	switch drv {
-	case EngineClaude:
+	case agentproto.EngineClaude:
 		if runtime.GOOS != "windows" {
 			if _, cErr := findBinaryInPath(mergedPath, "curl"); cErr == nil && isExecutableRegularFile("/bin/bash") {
 				return "/bin/bash", []string{"-c", "curl -fsSL https://claude.ai/install.sh | bash"}, "curl -fsSL https://claude.ai/install.sh | bash", baseEnv, true
@@ -499,7 +500,7 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 		}
 		return pkgInstall("@anthropic-ai/claude-code", true)
 
-	case EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		if runtime.GOOS != "windows" {
 			if _, cErr := findBinaryInPath(mergedPath, "curl"); cErr == nil && isExecutableRegularFile("/bin/bash") {
 				return "/bin/bash", []string{"-c", "curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path"}, "curl -fsSL https://opencode.ai/install | bash", baseEnv, true
@@ -507,13 +508,13 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 		}
 		return pkgInstall("opencode-ai", false)
 
-	case EngineGrok:
+	case agentproto.EngineGrok:
 		return pkgInstall("@xai-official/grok", true)
 
-	case EnginePi:
+	case agentproto.EnginePi:
 		return pkgInstall("@earendil-works/pi-coding-agent", false)
 
-	case EngineCursor:
+	case agentproto.EngineCursor:
 		if runtime.GOOS != "windows" {
 			if _, cErr := findBinaryInPath(mergedPath, "curl"); cErr == nil && isExecutableRegularFile("/bin/bash") {
 				return "/bin/bash", []string{"-c", "curl -fsSL https://cursor.com/install | bash"}, "curl -fsSL https://cursor.com/install | bash", baseEnv, true
@@ -521,7 +522,7 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 		}
 		return "", nil, "Install Cursor CLI via https://cursor.com/cli.", nil, false
 
-	case EngineKimi:
+	case agentproto.EngineKimi:
 		if uvBin, uvErr := findBinaryInPath(mergedPath, "uv"); uvErr == nil {
 			return uvBin, []string{"tool", "install", "--python", "3.13", "kimi-cli"}, "uv tool install --python 3.13 kimi-cli", baseEnv, true
 		}
@@ -551,7 +552,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 	}
 
 	// 1. Homebrew install: trust brew's formula/cask version
-	if cand.Valid && cand.Source == BinarySourceHomebrew && cand.HomebrewBin != "" && cand.HomebrewName != "" {
+	if cand.Valid && cand.Source == agentproto.BinarySourceHomebrew && cand.HomebrewBin != "" && cand.HomebrewName != "" {
 		ver, err := s.queryHomebrewLatestVersion(ctx, cand.HomebrewBin, cand.HomebrewName, cand.HomebrewKind == "cask", baseEnv)
 		if err == nil && ver != "" {
 			return ver, nil
@@ -559,7 +560,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 	}
 
 	// 2. mise install: query `mise latest <tool>`
-	if cand.Valid && cand.Source == BinarySourceMise && cand.MiseBin != "" && cand.MiseTool != "" {
+	if cand.Valid && cand.Source == agentproto.BinarySourceMise && cand.MiseBin != "" && cand.MiseTool != "" {
 		probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		cmd := exec.CommandContext(probeCtx, cand.MiseBin, "latest", cand.MiseTool)
 		hideCmdWindow(cmd)
@@ -568,18 +569,18 @@ func (s *Service) lookupExternalCLILatestVersion(
 		out, err := cmd.Output()
 		cancel()
 		if err == nil {
-			if sv := ParseCodexServerVersion("", strings.TrimSpace(string(out))); sv.Known {
+			if sv := agentproto.ParseCodexServerVersion("", strings.TrimSpace(string(out))); sv.Known {
 				return sv.Raw, nil
 			}
 		}
 	}
 
 	// 3. Claude Code native install: query official Claude Code release channel (`latest` or `stable`)
-	if drv == EngineClaude && (!cand.Valid || cand.Source == BinarySourceNative) {
+	if drv == agentproto.EngineClaude && (!cand.Valid || cand.Source == agentproto.BinarySourceNative) {
 		ch := readClaudeAutoUpdatesChannel(baseEnv)
 		if ver, err := s.fetchClaudeNativeLatestVersion(ctx, ch); err == nil && ver != "" {
 			return ver, nil
-		} else if cand.Source == BinarySourceNative && err != nil {
+		} else if cand.Source == agentproto.BinarySourceNative && err != nil {
 			return "", err
 		}
 	}
@@ -593,7 +594,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 		return "", nil
 	}
 	ver, err := s.fetchNPMPackageLatestVersion(ctx, pkg)
-	if err != nil && drv == EngineOpenCode && pkg == "@opencode/cli" {
+	if err != nil && drv == agentproto.EngineOpenCode && pkg == "@opencode/cli" {
 		if fbVer, fbErr := s.fetchNPMPackageLatestVersion(ctx, "opencode-ai"); fbErr == nil && fbVer != "" {
 			return fbVer, nil
 		}
@@ -736,21 +737,21 @@ func (s *Service) fetchNPMPackageLatestVersion(ctx context.Context, pkgName stri
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return "", err
 	}
-	sv := ParseCodexServerVersion("", strings.TrimSpace(doc.Version))
+	sv := agentproto.ParseCodexServerVersion("", strings.TrimSpace(doc.Version))
 	if !sv.Known {
 		return "", fmt.Errorf("npm registry did not return a valid version for %s", pkgName)
 	}
 	return sv.Raw, nil
 }
 
-func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, realPath string, env []string) (Semver, bool) {
+func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, realPath string, env []string) (agentproto.Semver, bool) {
 	fpKey, ok := buildAgyFingerprintKey(execPath, realPath)
 	if !ok {
-		return Semver{}, false
+		return agentproto.Semver{}, false
 	}
 
 	if cached, hit := s.extCLI.probes.Get(fpKey); hit {
-		sv := ParseCodexServerVersion("", cached.VersionRaw)
+		sv := agentproto.ParseCodexServerVersion("", cached.VersionRaw)
 		if sv.Known {
 			return sv, true
 		}
@@ -778,11 +779,11 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 	runErr := cmd.Run()
 	cancel()
 	if runErr != nil {
-		return Semver{}, false
+		return agentproto.Semver{}, false
 	}
-	sv := ParseCodexServerVersion("", out.String())
+	sv := agentproto.ParseCodexServerVersion("", out.String())
 	if !sv.Known {
-		return Semver{}, false
+		return agentproto.Semver{}, false
 	}
 
 	s.extCLI.probes.Put(fpKey, persistedAgyProbe{
@@ -796,10 +797,10 @@ func (s *Service) invalidateAllExtCLIProbeCache() {
 	s.extCLI.probes.Clear()
 }
 
-func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, baseEnv []string, mergedPath string) ProviderBinaryState {
+func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, baseEnv []string, mergedPath string) agentproto.ProviderBinaryState {
 	rt := s.extCLI.runtimes[drv]
 	if rt == nil {
-		return ProviderBinaryState{Driver: drv, Phase: BinaryPhaseIdle}
+		return agentproto.ProviderBinaryState{Driver: drv, Phase: agentproto.BinaryPhaseIdle}
 	}
 	cfg := rt.Config
 	cfg.UpdatePolicy = s.extCLI.updatePolicy
@@ -818,7 +819,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 
 	phase := rt.Phase
 	if phase == "" {
-		phase = BinaryPhaseIdle
+		phase = agentproto.BinaryPhaseIdle
 	}
 
 	errKind := rt.ErrorKind
@@ -832,12 +833,12 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 	authStatus := ""
 	if cand.Valid {
 		compat = "supported"
-		if drv != EngineClaude {
+		if drv != agentproto.EngineClaude {
 			authStatus = detectExternalCLIAuthStatus(drv, baseEnv)
 		}
 	}
 
-	return ProviderBinaryState{
+	return agentproto.ProviderBinaryState{
 		Driver:             drv,
 		Config:             cfg,
 		Installed:          cand.Valid,
@@ -850,10 +851,10 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 		LatestVersion:      latestVer,
 		UpdateAvailable:    updateAvail,
 		UpdateCommand:      cand.UpdateCommand,
-		CanInstallManaged:  canInstall && cfg.Mode != BinaryModeCustom,
+		CanInstallManaged:  canInstall && cfg.Mode != agentproto.BinaryModeCustom,
 		CanUpdate:          canUpdate,
 		CanRemoveManaged:   false,
-		CanRemove:          removePlan.valid() && cfg.Mode != BinaryModeCustom,
+		CanRemove:          removePlan.valid() && cfg.Mode != agentproto.BinaryModeCustom,
 		RemoveCommand:      removePlan.Command,
 		RemoveBin:          removePlan.Bin,
 		RemoveArgs:         removePlan.Args,
@@ -870,7 +871,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 	}
 }
 
-func (s *Service) maybeBroadcastExternalCLIState(st ProviderBinaryState) {
+func (s *Service) maybeBroadcastExternalCLIState(st agentproto.ProviderBinaryState) {
 	if s.extCLI.onStateChanged == nil || st.Driver == "" {
 		return
 	}
@@ -888,7 +889,7 @@ func (s *Service) maybeBroadcastExternalCLIState(st ProviderBinaryState) {
 	cb := s.extCLI.onStateChanged
 	s.extCLI.mu.Unlock()
 	cb(st)
-	if st.Driver == EngineClaude && (st.Phase == "" || st.Phase == BinaryPhaseIdle) {
+	if st.Driver == agentproto.EngineClaude && (st.Phase == "" || st.Phase == agentproto.BinaryPhaseIdle) {
 		s.claude.mu.Lock()
 		changed := s.claude.cachedProbe == nil || s.claude.cachedProbe.Installed != st.Installed || strings.TrimSpace(s.claude.cachedProbe.BinaryPath) != strings.TrimSpace(st.ExecutablePath)
 		s.claude.mu.Unlock()

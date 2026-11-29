@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -33,8 +34,8 @@ type Options struct {
 	ResolveExecutablePath func(ctx context.Context, backend string) string
 	TransportFactory      TransportFactory
 	StdioFactory          agentsvc.StdioPipeFactory
-	ModelCatalogProvider  func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
-	SkillCatalogProvider  func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	ModelCatalogProvider  func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
+	SkillCatalogProvider  func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	IdleTimeout           time.Duration
 }
 
@@ -48,14 +49,14 @@ type Driver struct {
 	backends     map[string]BackendConfig
 	resolveExe   func(ctx context.Context, backend string) string
 	factory      TransportFactory
-	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
-	skillCatalog func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
+	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	idleTimeout  time.Duration
 
 	mu                 sync.RWMutex
 	closed             bool
 	sessions           map[*Session]struct{}
-	discoveredModel    map[string][]agentsvc.ModelOption
+	discoveredModel    map[string][]agentproto.ModelOption
 	discoveredCommands map[string][]string
 }
 
@@ -102,14 +103,14 @@ func NewDriver(opts Options) *Driver {
 		skillCatalog:       opts.SkillCatalogProvider,
 		idleTimeout:        idleTimeout,
 		sessions:           make(map[*Session]struct{}),
-		discoveredModel:    make(map[string][]agentsvc.ModelOption),
+		discoveredModel:    make(map[string][]agentproto.ModelOption),
 		discoveredCommands: make(map[string][]string),
 	}
 }
 
 // Name returns "acp".
 func (d *Driver) Name() string {
-	return agentsvc.DriverACP
+	return agentproto.DriverACP
 }
 
 func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (SpawnSpec, string, error) {
@@ -180,7 +181,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	if instID == "" {
 		instID = "acp:" + backend
 	}
-	mode := agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode)
+	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 
 	s := &Session{
 		driver:                d,
@@ -346,7 +347,7 @@ func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agen
 }
 
 // ListModels returns discovered models for providerInstanceID or ErrUnsupportedCapability.
-func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error) {
 	if d.modelCatalog != nil {
 		return d.modelCatalog(ctx, providerInstanceID)
 	}
@@ -360,7 +361,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	}
 	d.mu.RUnlock()
 	if len(models) > 0 {
-		out := make([]agentsvc.ModelOption, len(models))
+		out := make([]agentproto.ModelOption, len(models))
 		copy(out, models)
 		return out, nil
 	}
@@ -368,7 +369,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 }
 
 // ListSkills returns discovered skills for cwd or ErrUnsupportedCapability.
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	if d.skillCatalog != nil {
 		return d.skillCatalog(ctx, cwd)
 	}
@@ -406,9 +407,9 @@ type Session struct {
 	cwd                string
 	runtimeMode        string
 
-	onEvent               func(agentsvc.SessionEvent)
+	onEvent               func(agentproto.SessionEvent)
 	onStep                func(agentsvc.StepEvent)
-	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 	delegatedTaskWillWake func() bool
 
 	mu                      sync.Mutex
@@ -435,9 +436,9 @@ type Session struct {
 	inFlightTools           map[string]inFlightACPTool
 	lastContextWindow       int64
 	lastUsedTokens          int64
-	cumUsage                agentsvc.TokenUsageSnapshot
+	cumUsage                agentproto.TokenUsageSnapshot
 	turnHasUsageUpdate      bool
-	turnUsageUpdateSnap     agentsvc.TokenUsageSnapshot
+	turnUsageUpdateSnap     agentproto.TokenUsageSnapshot
 	turnSawCompaction       bool
 }
 
@@ -451,7 +452,7 @@ type inFlightACPTool struct {
 	StartedAtMs int64
 }
 
-func (s *Session) Driver() string { return agentsvc.DriverACP }
+func (s *Session) Driver() string { return agentproto.DriverACP }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 

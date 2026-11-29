@@ -17,7 +17,6 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
-	"kong/internal/usagesvc"
 )
 
 func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
@@ -152,8 +151,8 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	}
 
 	// 1. usage.summary
-	win := usagesvc.MakeWindow(7, now, time.UTC)
-	var sum usagesvc.Summary
+	win := kongproto.MakeWindow(7, now, time.UTC)
+	var sum kongproto.Summary
 	call("usage.summary", win.ToInput(false), &sum)
 	if len(sum.Buckets) != 1 || sum.Buckets[0].Totals.Total() != 1100 {
 		t.Fatalf("unexpected usage.summary buckets: %+v", sum.Buckets)
@@ -161,9 +160,9 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 
 	// 2. usage.settings.update + broadcast
 	aliasTarget := "gpt-5.4"
-	var settingsOut usagesvc.UsageSettings
-	call("usage.settings.update", usagesvc.UsageSettingsPatch{
-		PriceOverrides: map[string]*usagesvc.ModelPriceOverride{
+	var settingsOut kongproto.UsageSettings
+	call("usage.settings.update", kongproto.UsageSettingsPatch{
+		PriceOverrides: map[string]*kongproto.ModelPriceOverride{
 			"gpt-5.4": {InputCostPerMillionTokens: 10, OutputCostPerMillionTokens: 20},
 		},
 		ModelAliases: map[string]*string{
@@ -175,7 +174,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	}
 
 	// Verify custom price override took effect in usage.summary
-	var sumOverridden usagesvc.Summary
+	var sumOverridden kongproto.Summary
 	call("usage.summary", win.ToInput(false), &sumOverridden)
 	// 800 uncached + 200 cached (fallback input rate) = 1000 * 10/M = 0.01; 100 out * 20/M = 0.002 => 0.012
 	if len(sumOverridden.Buckets) != 1 || sumOverridden.Buckets[0].CostUSD < 0.0119 || sumOverridden.Buckets[0].CostUSD > 0.0121 {
@@ -183,7 +182,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	}
 
 	// 3. usage.limits
-	var lim usagesvc.LimitsSnapshot
+	var lim kongproto.LimitsSnapshot
 	call("usage.limits", map[string]bool{"refresh": true}, &lim)
 	if len(lim.Accounts) != 1 || len(lim.Accounts[0].Windows) != 2 {
 		t.Fatalf("unexpected usage.limits: %+v", lim)
@@ -212,7 +211,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 		case msgBytes := <-peer.outCh:
 			var ev kongproto.EventMessage
 			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
-				var acct usagesvc.ProviderAccountLimits
+				var acct kongproto.ProviderAccountLimits
 				if err := json.Unmarshal(ev.Payload.Payload, &acct); err != nil {
 					t.Fatal(err)
 				}
@@ -244,7 +243,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 		case msgBytes := <-peer.outCh:
 			var ev kongproto.EventMessage
 			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
-				var acct usagesvc.ProviderAccountLimits
+				var acct kongproto.ProviderAccountLimits
 				if err := json.Unmarshal(ev.Payload.Payload, &acct); err != nil {
 					t.Fatal(err)
 				}
@@ -436,9 +435,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 		}
 	}
 
-	var updated usagesvc.UsageSettings
-	call("usage.settings.update", usagesvc.UsageSettingsPatch{
-		LimitSources: map[string]*usagesvc.LimitSourceConfig{
+	var updated kongproto.UsageSettings
+	call("usage.settings.update", kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
 			"hub-1": {
 				Kind:          "cliproxy",
 				Label:         "Team Hub",
@@ -459,25 +458,25 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	}
 
 	// Toggle Enabled false->true with empty ManagementKey and verify stored secret is preserved!
-	call("usage.settings.update", usagesvc.UsageSettingsPatch{
-		LimitSources: map[string]*usagesvc.LimitSourceConfig{
+	call("usage.settings.update", kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
 			"hub-1": {Kind: "cliproxy", Label: "Team Hub", URL: hubSrv.URL, Enabled: false},
 		},
 	}, &updated)
-	call("usage.settings.update", usagesvc.UsageSettingsPatch{
-		LimitSources: map[string]*usagesvc.LimitSourceConfig{
+	call("usage.settings.update", kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
 			"hub-1": {Kind: "cliproxy", Label: "Team Hub", URL: hubSrv.URL, Enabled: true},
 		},
 	}, &updated)
 
-	var snap usagesvc.LimitsSnapshot
+	var snap kongproto.LimitsSnapshot
 	call("usage.limits", map[string]any{"refresh": true}, &snap)
-	var hubAcc *usagesvc.ProviderAccountLimits
-	var nativeAcc *usagesvc.ProviderAccountLimits
+	var hubAcc *kongproto.ProviderAccountLimits
+	var nativeAcc *kongproto.ProviderAccountLimits
 	for i := range snap.Accounts {
 		if snap.Accounts[i].SourceID == "hub-1" {
 			hubAcc = &snap.Accounts[i]
-		} else if snap.Accounts[i].Driver == usagesvc.ProviderCodex {
+		} else if snap.Accounts[i].Driver == kongproto.ProviderCodex {
 			nativeAcc = &snap.Accounts[i]
 		}
 	}
@@ -488,9 +487,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 		t.Fatalf("expected native Codex account alongside hub account")
 	}
 
-	var hubRes usagesvc.ConsumeResetCreditResult
-	call("usage.limits.consumeResetCredit", usagesvc.ConsumeResetCreditInput{
-		Driver:    usagesvc.ProviderCodex,
+	var hubRes kongproto.ConsumeResetCreditResult
+	call("usage.limits.consumeResetCredit", kongproto.ConsumeResetCreditInput{
+		Driver:    kongproto.ProviderCodex,
 		SourceID:  "hub-1",
 		AccountID: hubAcc.HubAccountID,
 		CreditID:  hubAcc.ResetCredits.NextCreditID,
@@ -499,9 +498,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 		t.Fatalf("unexpected hub redeem outcome=%+v consume=%v resetQuota=%v", hubRes, hubConsumeCalled, resetQuotaCalled)
 	}
 
-	var natRes usagesvc.ConsumeResetCreditResult
-	call("usage.limits.consumeResetCredit", usagesvc.ConsumeResetCreditInput{
-		Driver:     usagesvc.ProviderCodex,
+	var natRes kongproto.ConsumeResetCreditResult
+	call("usage.limits.consumeResetCredit", kongproto.ConsumeResetCreditInput{
+		Driver:     kongproto.ProviderCodex,
 		AccountKey: nativeAcc.AccountKey,
 		RequestID:  "nat-req-1",
 	}, &natRes)
@@ -510,9 +509,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	}
 
 	// Remove hub via nil patch value.
-	updated = usagesvc.UsageSettings{}
-	call("usage.settings.update", usagesvc.UsageSettingsPatch{
-		LimitSources: map[string]*usagesvc.LimitSourceConfig{"hub-1": nil},
+	updated = kongproto.UsageSettings{}
+	call("usage.settings.update", kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{"hub-1": nil},
 	}, &updated)
 	if len(updated.LimitSources) != 0 {
 		t.Fatalf("expected hub removal, got %+v", updated.LimitSources)
@@ -661,7 +660,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("usage.limits(refresh=false) failed: %+v", apiErr)
 	}
-	var lim usagesvc.LimitsSnapshot
+	var lim kongproto.LimitsSnapshot
 	if err := json.Unmarshal(rawOut, &lim); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +688,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 		},
 	})
 	deadline := time.After(2 * time.Second)
-	var broadcasted usagesvc.ProviderAccountLimits
+	var broadcasted kongproto.ProviderAccountLimits
 	gotBroadcast := false
 	for !gotBroadcast {
 		select {
@@ -716,7 +715,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("usage.limits(refresh=true) failed: %+v", apiErr)
 	}
-	var limFallback usagesvc.LimitsSnapshot
+	var limFallback kongproto.LimitsSnapshot
 	if err := json.Unmarshal(rawOut, &limFallback); err != nil {
 		t.Fatal(err)
 	}

@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -239,8 +239,8 @@ func (a *app) appendProviderSlashDefs(
 		}
 		defs = append(defs, agentSlashDef{providerSlash: cmdName, desc: dDesc, searchDesc: dDesc})
 	}
-	if effEngine == agentsvc.EngineClaude {
-		detailByCmd := make(map[string]agentsvc.ClaudeSlashCommand)
+	if effEngine == agentproto.EngineClaude {
+		detailByCmd := make(map[string]agentproto.ClaudeSlashCommand)
 		if clSt, ok := a.claudeStatusForServer(slashSID); ok {
 			for _, d := range clSt.SlashCommandDetails {
 				n := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d.Name), "/"))
@@ -274,7 +274,7 @@ func (a *app) appendProviderSlashDefs(
 		}
 		return defs
 	}
-	if effEngine == agentsvc.EngineAntigravity {
+	if effEngine == agentproto.EngineAntigravity {
 		cmdDesc := tx.AgySlashProviderCommandDesc()
 		for _, rawCmd := range a.antigravitySlashCommandsForServer(slashSID) {
 			cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")

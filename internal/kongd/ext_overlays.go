@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongdb"
 	"kong/internal/kongrpc"
 )
@@ -25,8 +25,8 @@ const (
 )
 
 type overlayContentEntry struct {
-	Overlay    agentsvc.TurnItemOverlay `json:"overlay"`
-	LastUsedMs int64                    `json:"last_used_ms"`
+	Overlay    agentproto.TurnItemOverlay `json:"overlay"`
+	LastUsedMs int64                      `json:"last_used_ms"`
 }
 
 type pluginOverlayDiskState struct {
@@ -111,7 +111,7 @@ func overlayTextHash(s string) string {
 }
 
 // Put stores an overlay for (pluginID, sessionID, itemID) and flushes the plugin state atomically.
-func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) error {
+func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov agentproto.TurnItemOverlay) error {
 	if s == nil {
 		return nil
 	}
@@ -248,31 +248,31 @@ func (s *OverlayStore) writePluginFile(pid string, raw []byte) error {
 
 // LookupByContentHash looks up a cached overlay across sessions by (pluginID, contentHash)
 // and updates its LRU LastUsedMs timestamp on hit.
-func (s *OverlayStore) LookupByContentHash(pluginID, contentHash string) (agentsvc.TurnItemOverlay, bool) {
+func (s *OverlayStore) LookupByContentHash(pluginID, contentHash string) (agentproto.TurnItemOverlay, bool) {
 	if s == nil {
-		return agentsvc.TurnItemOverlay{}, false
+		return agentproto.TurnItemOverlay{}, false
 	}
 	pid := strings.TrimSpace(pluginID)
 	hk := strings.TrimSpace(contentHash)
 	if pid == "" || hk == "" {
-		return agentsvc.TurnItemOverlay{}, false
+		return agentproto.TurnItemOverlay{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ps := s.byPlugin[pid]
 	if ps == nil {
-		return agentsvc.TurnItemOverlay{}, false
+		return agentproto.TurnItemOverlay{}, false
 	}
 	ent, ok := ps.Contents[hk]
 	if !ok {
-		return agentsvc.TurnItemOverlay{}, false
+		return agentproto.TurnItemOverlay{}, false
 	}
 	ent.LastUsedMs = time.Now().UnixMilli()
 	ps.Contents[hk] = ent
 	return *ent.Overlay.Clone(), true
 }
 
-func userOverlayMatchesItemText(ov agentsvc.TurnItemOverlay, itemText string) bool {
+func userOverlayMatchesItemText(ov agentproto.TurnItemOverlay, itemText string) bool {
 	if ov.Kind != "user_translation" {
 		return true
 	}
@@ -290,7 +290,7 @@ func userOverlayMatchesItemText(ov agentsvc.TurnItemOverlay, itemText string) bo
 
 // HydrateTurnItems attaches stored display overlays onto TurnItems in place without
 // mutating item text or native provider history, updating LRU timestamps on hits.
-func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnItem) {
+func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentproto.TurnItem) {
 	if s == nil || len(items) == 0 {
 		return
 	}
@@ -346,7 +346,7 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnI
 				continue
 			}
 			if it.ExtensionOverlays == nil {
-				it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}
 			it.ExtensionOverlays[pid] = ent.Overlay.Clone()
 			touched = append(touched, touchedKey{pid: pid, hash: hashKey})
@@ -370,7 +370,7 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnI
 }
 
 // HydrateTurns hydrates all items across a slice of HydrateTurn.
-func (s *OverlayStore) HydrateTurns(sessionID string, turns []agentsvc.HydrateTurn) {
+func (s *OverlayStore) HydrateTurns(sessionID string, turns []agentproto.HydrateTurn) {
 	if s == nil || len(turns) == 0 {
 		return
 	}

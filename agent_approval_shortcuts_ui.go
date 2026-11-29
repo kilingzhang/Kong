@@ -1,42 +1,42 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
-func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv *agentPaneView, st *agentDeckUIState, req agentsvc.PendingRequest) {
+func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv *agentPaneView, st *agentDeckUIState, req agentproto.PendingRequest) {
 	tx := a.tx(c)
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
 	switch req.Kind {
-	case agentsvc.PendingRequestCommandExecution:
+	case agentproto.PendingRequestCommandExecution:
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			HandlerAttribution: "user",
 		})
-	case agentsvc.PendingRequestFileChange:
+	case agentproto.PendingRequestFileChange:
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			HandlerAttribution: "user",
 		})
-	case agentsvc.PendingRequestPermissions:
+	case agentproto.PendingRequestPermissions:
 		scope := "turn"
 		if pv.reqDeck.reqScopeSession {
 			scope = "session"
 		}
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			GrantScope:         scope,
 			HandlerAttribution: "user",
 		})
-	case agentsvc.PendingRequestUserInput:
+	case agentproto.PendingRequestUserInput:
 		st.cancelAgentQuestionAdvance()
 		if len(req.Questions) > 0 {
 			qIdx := max(0, min(pv.reqDeck.reqQuestionIdx, len(req.Questions)-1))
@@ -56,18 +56,18 @@ func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv 
 			agentRecordAnsweredUserInput(sv, req, answers, c.Now())
 		}
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			Answers:            answers,
 			HandlerAttribution: "user",
 		})
-	case agentsvc.PendingRequestMcpElicitation:
+	case agentproto.PendingRequestMcpElicitation:
 		if len(req.ElicitationFields) > 0 {
 			if !isAgentMcpFormValid(tx, req, pv) {
 				return
 			}
 			st.triggerBurst(c, disableMotion)
-			a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+			a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 				Action:             "accept",
 				Answers:            buildAgentMcpFormAnswers(req, pv),
 				HandlerAttribution: "user",
@@ -75,13 +75,13 @@ func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv 
 			return
 		}
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			HandlerAttribution: "user",
 		})
-	case agentsvc.PendingRequestDynamicToolCall:
+	case agentproto.PendingRequestDynamicToolCall:
 		st.triggerBurst(c, disableMotion)
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             "accept",
 			Answers:            buildAgentDynamicToolAnswers(pv),
 			HandlerAttribution: "user",
@@ -89,8 +89,8 @@ func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv 
 	}
 }
 
-func (a *app) bindAgentUserInputOptionShortcuts(c *ui.Context, pv *agentPaneView, st *agentDeckUIState, req agentsvc.PendingRequest) {
-	if req.Kind != agentsvc.PendingRequestUserInput || len(req.Questions) == 0 {
+func (a *app) bindAgentUserInputOptionShortcuts(c *ui.Context, pv *agentPaneView, st *agentDeckUIState, req agentproto.PendingRequest) {
+	if req.Kind != agentproto.PendingRequestUserInput || len(req.Questions) == 0 {
 		return
 	}
 	q := req.Questions[pv.reqDeck.reqQuestionIdx]

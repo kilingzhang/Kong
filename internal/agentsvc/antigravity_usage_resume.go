@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/redact"
 	"kong/internal/usagesvc"
 	"slices"
@@ -79,7 +80,7 @@ func (s *Service) prepareAntigravityAutoResume(ctx context.Context, ts *agyActiv
 	return resumePrompt, true
 }
 
-func (s *Service) resetBrokenAntigravityThread(sessionID, oldThreadID string, client *agyACPClient, turns []HydrateTurn) {
+func (s *Service) resetBrokenAntigravityThread(sessionID, oldThreadID string, client *agyACPClient, turns []agentproto.HydrateTurn) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -102,7 +103,7 @@ func (s *Service) resetBrokenAntigravityThread(sessionID, oldThreadID string, cl
 			ModelContextWindow: s.resolveSessionModelContextWindow(sessionID),
 		},
 	)
-	if _, snap, _, err := s.store.UpdateSessionAny(sessionID, true, func(st *Session) bool {
+	if _, snap, _, err := s.store.UpdateSessionAny(sessionID, true, func(st *agentproto.Session) bool {
 		st.ClearActiveProviderThread()
 		sc := st.EnsureSideChatState()
 		if strings.TrimSpace(handoffCtx) != "" {
@@ -196,16 +197,16 @@ func absInt64(v int64) int64 {
 	return v
 }
 
-func readAntigravityDBTokenUsage(dbPath string) (latest TokenUsageSnapshot, cumulative TokenUsageSnapshot, stepCount int, lastStepIdx int64, hasStepIdx bool, latestWasCompaction bool, ok bool) {
+func readAntigravityDBTokenUsage(dbPath string) (latest agentproto.TokenUsageSnapshot, cumulative agentproto.TokenUsageSnapshot, stepCount int, lastStepIdx int64, hasStepIdx bool, latestWasCompaction bool, ok bool) {
 	if strings.TrimSpace(dbPath) == "" {
-		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false, false
+		return agentproto.TokenUsageSnapshot{}, agentproto.TokenUsageSnapshot{}, 0, -1, false, false, false
 	}
 	steps, err := usagesvc.LoadAntigravityConversationUsage(dbPath)
 	if err != nil || len(steps) == 0 {
-		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false, false
+		return agentproto.TokenUsageSnapshot{}, agentproto.TokenUsageSnapshot{}, 0, -1, false, false, false
 	}
-	var lastRegular *TokenUsageSnapshot
-	var fallbackLast *TokenUsageSnapshot
+	var lastRegular *agentproto.TokenUsageSnapshot
+	var fallbackLast *agentproto.TokenUsageSnapshot
 	var speed sessionSpeedTracker
 	lastStepIdx = -1
 	for _, u := range steps {
@@ -237,7 +238,7 @@ func readAntigravityDBTokenUsage(dbPath string) (latest TokenUsageSnapshot, cumu
 		cumulative.ReasoningOutputTokens += reasonTok
 		cumulative.TotalTokens += callTotal
 		latestWasCompaction = u.IsCompaction
-		snap := TokenUsageSnapshot{
+		snap := agentproto.TokenUsageSnapshot{
 			LastTurnTotalTokens:       callTotal,
 			LastInputTokens:           inTok,
 			LastCachedInputTokens:     cached,
@@ -254,7 +255,7 @@ func readAntigravityDBTokenUsage(dbPath string) (latest TokenUsageSnapshot, cumu
 		chosen = fallbackLast
 	}
 	if chosen == nil {
-		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false, false
+		return agentproto.TokenUsageSnapshot{}, agentproto.TokenUsageSnapshot{}, 0, -1, false, false, false
 	}
 	chosen.TokensPerSecond = speed.displayRate()
 	chosen.SpeedModel = speed.model
@@ -311,9 +312,9 @@ func (s *Service) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUs
 		ctxWin = &sz
 	}
 
-	var next TokenUsageSnapshot
+	var next agentproto.TokenUsageSnapshot
 	if (dbHasNewStep || dbMatchesReported) && !(latestWasCompaction && reportedUsed > 0 && !dbMatchesReported) {
-		next = TokenUsageSnapshot{
+		next = agentproto.TokenUsageSnapshot{
 			TotalTokens:               cumulative.TotalTokens,
 			InputTokens:               cumulative.InputTokens,
 			CachedInputTokens:         cumulative.CachedInputTokens,
@@ -346,7 +347,7 @@ func (s *Service) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUs
 			outTok = cumulative.OutputTokens
 			reasonTok = cumulative.ReasoningOutputTokens
 		}
-		next = TokenUsageSnapshot{
+		next = agentproto.TokenUsageSnapshot{
 			TotalTokens:           totalTok,
 			InputTokens:           inTok,
 			CachedInputTokens:     cachedTok,
@@ -364,14 +365,14 @@ func (s *Service) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUs
 	}
 	nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, next)
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	s.tokens.tokenUsageBySession[ts.sessionID] = next
 	s.tokens.tokenMu.Unlock()
 	s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
 
 	snapCopy := cloneTokenUsage(&next)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  ts.sessionID,
 		ThreadID:   ts.threadID,
@@ -402,7 +403,7 @@ func (s *Service) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, pro
 			sz := *prev.ModelContextWindow
 			ctxWin = &sz
 		}
-		next := TokenUsageSnapshot{
+		next := agentproto.TokenUsageSnapshot{
 			TotalTokens:               cumulative.TotalTokens,
 			InputTokens:               cumulative.InputTokens,
 			CachedInputTokens:         cumulative.CachedInputTokens,
@@ -423,14 +424,14 @@ func (s *Service) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, pro
 		unchanged := hasPrev && tokenUsageSnapshotsEqual(prev, next)
 		nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, next)
 		if s.tokens.tokenUsageBySession == nil {
-			s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+			s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 		}
 		s.tokens.tokenUsageBySession[ts.sessionID] = next
 		s.tokens.tokenMu.Unlock()
 		s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
 
 		if !unchanged {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "token_usage_updated",
 				SessionID:  ts.sessionID,
 				ThreadID:   ts.threadID,
@@ -478,13 +479,13 @@ func (s *Service) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, pro
 	}
 	nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, nextSnap)
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	s.tokens.tokenUsageBySession[ts.sessionID] = nextSnap
 	s.tokens.tokenMu.Unlock()
 	s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
 
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  ts.sessionID,
 		ThreadID:   ts.threadID,
@@ -493,7 +494,7 @@ func (s *Service) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, pro
 	})
 }
 
-func tokenUsageSnapshotsEqual(a, b TokenUsageSnapshot) bool {
+func tokenUsageSnapshotsEqual(a, b agentproto.TokenUsageSnapshot) bool {
 	if a.TotalTokens != b.TotalTokens ||
 		a.InputTokens != b.InputTokens ||
 		a.CachedInputTokens != b.CachedInputTokens ||
@@ -517,7 +518,7 @@ func tokenUsageSnapshotsEqual(a, b TokenUsageSnapshot) bool {
 	return true
 }
 
-func (s *Service) healAntigravityHydratedTokenUsage(sess Session, threadID string, cur *TokenUsageSnapshot) *TokenUsageSnapshot {
+func (s *Service) healAntigravityHydratedTokenUsage(sess agentproto.Session, threadID string, cur *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
 	needsHeal := cur == nil ||
 		(cur.LastTurnTotalTokens > 0 && cur.LastCachedInputTokens == 0 && cur.LastOutputTokens == 0) ||
 		(cur.LastCachedInputTokens > cur.LastInputTokens) ||
@@ -531,7 +532,7 @@ func (s *Service) healAntigravityHydratedTokenUsage(sess Session, threadID strin
 	if !ok || stepCount == 0 {
 		return cur
 	}
-	healed := &TokenUsageSnapshot{
+	healed := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               cumulative.TotalTokens,
 		InputTokens:               cumulative.InputTokens,
 		CachedInputTokens:         cumulative.CachedInputTokens,
@@ -563,7 +564,7 @@ func (s *Service) healAntigravityHydratedTokenUsage(sess Session, threadID strin
 	}
 	s.tokens.tokenMu.Lock()
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	s.tokens.tokenUsageBySession[sess.ID] = *cloneTokenUsage(healed)
 	s.tokens.tokenMu.Unlock()

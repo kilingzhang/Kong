@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,11 +31,11 @@ func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	announceArtifact := func(kind, slug string) NotifyArtifactOutput {
+	announceArtifact := func(kind, slug string) agentproto.NotifyArtifactOutput {
 		t.Helper()
-		out, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
+		out, err := svc.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
 			PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
-			Artifact: ArtifactCardMeta{Kind: kind, Slug: slug},
+			Artifact: agentproto.ArtifactCardMeta{Kind: kind, Slug: slug},
 		}, "timeline_card_only")
 		if err != nil || !out.Recorded {
 			t.Fatalf("notify returned %+v, %v", out, err)
@@ -56,22 +57,22 @@ func TestArtideckFeedbackReceiptPersistsOnOriginalCard(t *testing.T) {
 	if canonical := ResolveArtideckReviewRef(root, "artboard/mXQ2Vk123"); canonical != "artboard/review" {
 		t.Fatalf("canonical reference = %q", canonical)
 	}
-	announce := func(kind string) NotifyArtifactOutput { return announceArtifact(kind, "review") }
+	announce := func(kind string) agentproto.NotifyArtifactOutput { return announceArtifact(kind, "review") }
 	sibling, _, err := svc.CreateSession(project.ID, "A different session", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
+	if _, err := svc.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
 		PluginID: "artideck", SessionID: sibling.ID, ProjectRoot: root,
-		Artifact: ArtifactCardMeta{Kind: "artboard", Slug: "review"},
+		Artifact: agentproto.ArtifactCardMeta{Kind: "artboard", Slug: "review"},
 	}, "timeline_card_only"); err != nil {
 		t.Fatal(err)
 	}
 	card := announceArtifact("artboard", "mXQ2Vk123")
 	doc := announce("document")
-	deliver := func(typ, artifact, eventBody, message string) DeliverExtensionEventOutput {
+	deliver := func(typ, artifact, eventBody, message string) agentproto.DeliverExtensionEventOutput {
 		t.Helper()
-		in := DeliverExtensionEventInput{
+		in := agentproto.DeliverExtensionEventInput{
 			Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: artifact,
 			Type: typ, WakeMessage: message, DeliveryMode: "notify_only",
 			Event: json.RawMessage(fmt.Sprintf(`{"type":%q,"project":%q,"artifact":%q,%s}`, typ, root, artifact, eventBody)),
@@ -189,7 +190,7 @@ func TestArtideckFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	const artifact = "document/review"
-	in := DeliverExtensionEventInput{
+	in := agentproto.DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: artifact,
 		Type: "ryugi-answers", WakeMessage: "Artideck answers submitted.\nchoice → A",
 		Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":%q,"submit":"one","questions":1}`, root, artifact)),
@@ -212,7 +213,7 @@ func TestArtideckFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 	if !svc.HasPendingExtensionInbox(session.ID) {
 		t.Fatal("failed wake did not survive restart")
 	}
-	if _, _, err := svc.store.UpdateSession(session.ID, func(s *Session) { s.Status = "running" }); err != nil {
+	if _, _, err := svc.store.UpdateSession(session.ID, func(s *agentproto.Session) { s.Status = "running" }); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

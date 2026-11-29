@@ -7,6 +7,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"syscall"
@@ -70,8 +71,8 @@ type attachedClientState struct {
 
 type driverCatalogState struct {
 	modelsLoaded bool
-	cachedModels []agentsvc.ModelOption
-	lastAccount  agentsvc.AccountStatus
+	cachedModels []agentproto.ModelOption
+	lastAccount  agentproto.AccountStatus
 }
 
 // Driver implements agentsvc.ProviderDriver and all optional Codex capabilities over a shared app-server.
@@ -111,7 +112,7 @@ func NewDriver(opts Options) *Driver {
 		parentByChildThread: make(map[string]string),
 		dynamicTools:        make(map[string]DynamicToolHandler),
 		procState: driverProcState{
-			serverProfile: agentsvc.BuildProtocolProfile(agentsvc.ParseCodexServerVersion("", initVer)),
+			serverProfile: agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", initVer)),
 			loadedThreads: make(map[string]bool),
 		},
 	}
@@ -126,7 +127,7 @@ func NewDriver(opts Options) *Driver {
 
 // Name returns `"codex"`.
 func (d *Driver) Name() string {
-	return agentsvc.DriverCodex
+	return agentproto.DriverCodex
 }
 
 func (d *Driver) ensureClientReady(ctx context.Context, proc *appserver.Process) error {
@@ -246,7 +247,7 @@ func (d *Driver) resolveSessionByIDOrThread(sessionID, threadID string) *Session
 // OpenSession opens, forks, or resumes a Codex native thread on the shared app-server.
 func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
 	instID := firstNonEmpty(strings.TrimSpace(cfg.ProviderInstanceID), "codex:default")
-	mode := agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode)
+	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 	if d.svc != nil {
 		d.mu.RLock()
 		closed := d.closed

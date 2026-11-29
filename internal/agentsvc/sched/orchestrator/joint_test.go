@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -34,12 +35,12 @@ func newJointGateway() *jointGateway {
 	}
 }
 
-func (g *jointGateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+func (g *jointGateway) AttachSession(sess *agentproto.Session) (string, string, error) {
 	return "http://127.0.0.1:0/mcp", "tok", nil
 }
 func (g *jointGateway) RevokeSession(sessionID string) {}
-func (g *jointGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
-	var out []agentsvc.ToolDescriptor
+func (g *jointGateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
+	var out []agentproto.ToolDescriptor
 	if goal.ExposeGoalComplete(sess) {
 		out = append(out, goal.ToolDescriptor())
 	}
@@ -55,7 +56,7 @@ func (g *jointGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescr
 	if !isGated {
 		return out
 	}
-	var trimmed []agentsvc.ToolDescriptor
+	var trimmed []agentproto.ToolDescriptor
 	for _, td := range out {
 		if slices.Contains(allowed, td.Name) {
 			trimmed = append(trimmed, td)
@@ -100,28 +101,28 @@ func (g *jointGateway) CallTool(ctx context.Context, callerSessionID, toolName s
 
 type jointHost struct {
 	mu       sync.Mutex
-	sessions map[string]agentsvc.Session
+	sessions map[string]agentproto.Session
 	profiles *agentsvc.ProfileRegistry
 	gw       *jointGateway
-	events   map[string][]agentsvc.SchedulerEventMeta
+	events   map[string][]agentproto.SchedulerEventMeta
 	diff     map[string]string
-	cmds     map[string][]agentsvc.CommandSummary
+	cmds     map[string][]agentproto.CommandSummary
 	touched  map[string][]string
 }
 
 func newJointHost() *jointHost {
 	return &jointHost{
-		sessions: make(map[string]agentsvc.Session),
+		sessions: make(map[string]agentproto.Session),
 		profiles: agentsvc.NewProfileRegistry(),
 		gw:       newJointGateway(),
-		events:   make(map[string][]agentsvc.SchedulerEventMeta),
+		events:   make(map[string][]agentproto.SchedulerEventMeta),
 		diff:     make(map[string]string),
-		cmds:     make(map[string][]agentsvc.CommandSummary),
+		cmds:     make(map[string][]agentproto.CommandSummary),
 		touched:  make(map[string][]string),
 	}
 }
 
-func cloneSess(s agentsvc.Session) agentsvc.Session {
+func cloneSess(s agentproto.Session) agentproto.Session {
 	cp := s
 	cp.UserSelection = s.UserSelection.Clone()
 	cp.SideChat = s.SideChat.Clone()
@@ -131,38 +132,38 @@ func cloneSess(s agentsvc.Session) agentsvc.Session {
 	return cp
 }
 
-func (h *jointHost) put(s agentsvc.Session) {
+func (h *jointHost) put(s agentproto.Session) {
 	h.mu.Lock()
 	h.sessions[s.ID] = cloneSess(s)
 	h.mu.Unlock()
 }
 
-func (h *jointHost) get(id string) agentsvc.Session {
+func (h *jointHost) get(id string) agentproto.Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return cloneSess(h.sessions[id])
 }
 
 func (h *jointHost) StateDir() string { return "/tmp/joint-state" }
-func (h *jointHost) FindSession(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *jointHost) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
-	return cloneSess(s), agentsvc.Project{ID: s.ProjectID, RootPath: "/repo"}, true
+	return cloneSess(s), agentproto.Project{ID: s.ProjectID, RootPath: "/repo"}, true
 }
-func (h *jointHost) FindSessionAny(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *jointHost) FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	return h.FindSession(sessionID)
 }
-func (h *jointHost) ChildSessions(parentSessionID string) []agentsvc.Session { return nil }
-func (h *jointHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (agentsvc.Session, error) {
+func (h *jointHost) ChildSessions(parentSessionID string) []agentproto.Session { return nil }
+func (h *jointHost) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
 	cp := cloneSess(s)
 	if fn != nil {
@@ -171,39 +172,39 @@ func (h *jointHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) 
 	h.sessions[sessionID] = cloneSess(cp)
 	return cloneSess(cp), nil
 }
-func (h *jointHost) ResolveProfile(slotOrID string, parent agentsvc.Session, author *agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, error) {
+func (h *jointHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
-func (h *jointHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentsvc.Session, error) {
-	return agentsvc.Session{}, errors.New("unused")
+func (h *jointHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
+	return agentproto.Session{}, errors.New("unused")
 }
-func (h *jointHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+func (h *jointHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
 func (h *jointHost) InterruptSession(ctx context.Context, sessionID string) error { return nil }
 func (h *jointHost) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	return nil
 }
-func (h *jointHost) SessionDiffAndCommands(sessionID string) (string, []agentsvc.CommandSummary, []string) {
+func (h *jointHost) SessionDiffAndCommands(sessionID string) (string, []agentproto.CommandSummary, []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.diff[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.touched[sessionID])
 }
-func (h *jointHost) EmitSchedulerEvent(sessionID string, ev agentsvc.SchedulerEventMeta) {
+func (h *jointHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	h.mu.Lock()
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *jointHost) EmitSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {}
-func (h *jointHost) Gateway() agentsvc.MCPGateway                                         { return h.gw }
-func (h *jointHost) Worktrees() agentsvc.WorktreeManager                                  { return nil }
+func (h *jointHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
+func (h *jointHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
+func (h *jointHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
 
 type pendingFlag struct {
 	mu      sync.Mutex
 	pending bool
 }
 
-func (p *pendingFlag) HasPendingWork(s *agentsvc.Session) bool {
+func (p *pendingFlag) HasPendingWork(s *agentproto.Session) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.pending
@@ -215,7 +216,7 @@ func (p *pendingFlag) set(v bool) {
 	p.mu.Unlock()
 }
 
-func toolNames(descs []agentsvc.ToolDescriptor) []string {
+func toolNames(descs []agentproto.ToolDescriptor) []string {
 	names := make([]string, len(descs))
 	for i, d := range descs {
 		names[i] = d.Name
@@ -224,7 +225,7 @@ func toolNames(descs []agentsvc.ToolDescriptor) []string {
 }
 
 // runJointBeforeTurn simulates HookChain ordered BeforeTurnStart (Goal[10] -> Orchestrator[30]).
-func runJointBeforeTurn(ctx context.Context, s *agentsvc.Session, gMod *goal.Module, oMod *orchestrator.Module) (*agentsvc.TurnPlan, error) {
+func runJointBeforeTurn(ctx context.Context, s *agentproto.Session, gMod *goal.Module, oMod *orchestrator.Module) (*agentsvc.TurnPlan, error) {
 	plan := &agentsvc.TurnPlan{}
 	if err := gMod.BeforeTurnStart(ctx, s, plan); err != nil {
 		return plan, err
@@ -239,7 +240,7 @@ func runJointBeforeTurn(ctx context.Context, s *agentsvc.Session, gMod *goal.Mod
 }
 
 // runJointSettled simulates HookChain P2 (Orchestrator) -> P3 (Goal Guard [32]) cascade.
-func runJointSettled(ctx context.Context, s *agentsvc.Session, out agentsvc.TurnOutcome, gMod *goal.Module, oMod *orchestrator.Module) (agentsvc.SettledAction, error) {
+func runJointSettled(ctx context.Context, s *agentproto.Session, out agentsvc.TurnOutcome, gMod *goal.Module, oMod *orchestrator.Module) (agentsvc.SettledAction, error) {
 	actP2, err := oMod.OnTurnSettled(ctx, s, out)
 	if err != nil {
 		return agentsvc.SettledAction{}, err
@@ -259,25 +260,25 @@ func TestJointGoalPlusOrchestratorLifecycle(t *testing.T) {
 	oMod := orchestrator.New(host, orchestrator.WithClock(func() time.Time { return now }))
 
 	// Wire both modules' tools into the joint gateway via RegisterTools.
-	gMod.RegisterTools(func(desc agentsvc.ToolDescriptor, _ func(*agentsvc.Session) bool, h goal.ToolHandler) {
+	gMod.RegisterTools(func(desc agentproto.ToolDescriptor, _ func(*agentproto.Session) bool, h goal.ToolHandler) {
 		host.gw.handler[desc.Name] = h
 	})
-	oMod.RegisterTools(func(desc agentsvc.ToolDescriptor, _ func(*agentsvc.Session) bool, h orchestrator.ToolHandler) {
+	oMod.RegisterTools(func(desc agentproto.ToolDescriptor, _ func(*agentproto.Session) bool, h orchestrator.ToolHandler) {
 		host.gw.handler[desc.Name] = h
 	})
 
-	sess := agentsvc.Session{
+	sess := agentproto.Session{
 		ID:            "joint-1",
 		ProjectID:     "proj-1",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineCodex, "gpt-5.4", "medium", ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.4", "medium", ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		Status:        "idle",
 	}
 	host.put(sess)
 
 	// Enable both Orchestrator and Goal.
-	if err := oMod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := oMod.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatalf("Enable orchestrator: %v", err)
 	}
 	cmd, err := goal.ParseCommand("/goal set Implement parser and pass tests --max-turns 8 --max-tokens 100k", false)
@@ -299,7 +300,7 @@ func TestJointGoalPlusOrchestratorLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeforeTurnStart turn 1: %v", err)
 	}
-	if plan1.ProfileOverride == nil || plan1.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if plan1.ProfileOverride == nil || plan1.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected planner profile on turn 1, got %+v", plan1.ProfileOverride)
 	}
 	if !strings.Contains(strings.Join(plan1.AppendContext, "\n"), "<goal_contract>") {
@@ -314,7 +315,7 @@ func TestJointGoalPlusOrchestratorLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OnTurnSettled turn 1: %v", err)
 	}
-	if act1.Kind != agentsvc.SettledContinueTurn || act1.Tier != agentsvc.TierIntraTurnPhase || act1.ProfileOverride.ID != agentsvc.ProfileSlotExecutor {
+	if act1.Kind != agentsvc.SettledContinueTurn || act1.Tier != agentsvc.TierIntraTurnPhase || act1.ProfileOverride.ID != agentproto.ProfileSlotExecutor {
 		t.Fatalf("expected P2 handoff to executor, got %+v", act1)
 	}
 
@@ -340,7 +341,7 @@ func TestJointGoalPlusOrchestratorLifecycle(t *testing.T) {
 	// Executor finishes turn 2 WITHOUT calling orc_enter_plan_mode:
 	// P2 Orchestrator rests -> P3 Goal Guard [32] routes into Orchestrator plan_review with planner profile!
 	host.diff[sess.ID] = "diff --git a/parser.go b/parser.go\n+func Parse() error { return nil }\n"
-	host.cmds[sess.ID] = []agentsvc.CommandSummary{{Command: "go test ./...", ExitCode: 0}}
+	host.cmds[sess.ID] = []agentproto.CommandSummary{{Command: "go test ./...", ExitCode: 0}}
 	act2, err := runJointSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "turn-2", Status: "completed", TokensUsed: 4200}, gMod, oMod)
 	if err != nil {
 		t.Fatalf("OnTurnSettled turn 2: %v", err)
@@ -348,7 +349,7 @@ func TestJointGoalPlusOrchestratorLifecycle(t *testing.T) {
 	if act2.Kind != agentsvc.SettledContinueTurn || act2.Tier != agentsvc.TierStopGuard || act2.GuardPriority != agentsvc.GuardPriorityGoal {
 		t.Fatalf("expected P3 Goal Guard routing to plan_review, got %+v", act2)
 	}
-	if act2.ProfileOverride == nil || act2.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if act2.ProfileOverride == nil || act2.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected planner profile override from Goal Guard, got %+v", act2.ProfileOverride)
 	}
 	if host.get(sess.ID).Schedulers.Orchestrator.Phase != orchestrator.PhasePlanReview {
@@ -388,14 +389,14 @@ func TestJointThreeLayerGoalOrchestratorSwarmComposition(t *testing.T) {
 	gMod := goal.New(host, goal.WithSwarmPendingInspector(swarmPending))
 	oMod := orchestrator.New(host)
 
-	sess := agentsvc.Session{
+	sess := agentproto.Session{
 		ID:            "coord-1",
 		ProjectID:     "proj-1",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot, SwarmID: "sw-9", Role: agentsvc.SessionRoleCoordinator},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineClaude, "claude-opus-4-6", "high", ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-9", Role: agentproto.SessionRoleCoordinator},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-opus-4-6", "high", ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{
 				SwarmID:                "sw-9",
 				MemberName:             "coordinator",
 				Mode:                   "adaptive",
@@ -404,7 +405,7 @@ func TestJointThreeLayerGoalOrchestratorSwarmComposition(t *testing.T) {
 		},
 	}
 	host.put(sess)
-	_ = oMod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	_ = oMod.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 	_, _ = gMod.SetGoal(ctx, sess.ID, goal.SetOptions{Objective: "Deliver all 3 swarm tracks", MaxTurns: 10})
 
 	// Turn 1 while Swarm workers are running:
@@ -455,12 +456,12 @@ func TestJointLiveOrchestratorDisableKeepsGoalActive(t *testing.T) {
 	gMod := goal.New(host)
 	oMod := orchestrator.New(host)
 
-	sess := agentsvc.Session{
+	sess := agentproto.Session{
 		ID:            "live-off",
 		ProjectID:     "proj-1",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineCodex, "gpt-5.4", "xhigh", ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-5.4", "xhigh", ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 	}
 	host.put(sess)
 	_ = oMod.Enable(&sess, "", "")

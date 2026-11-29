@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"strings"
 	"time"
 )
 
-func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravityStatus) {
+func (a *app) applyAntigravityStatus(serverID string, st agentproto.AntigravityStatus) {
 	sid := normalizeServerID(serverID)
 	now := time.Now()
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentsvc.BuildAntigravityProviderStatusSnapshot(st))
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentproto.BuildAntigravityProviderStatusSnapshot(st))
 	}
 	if sid == localServerID {
 		a.agent.providerStat.antigravity = st
@@ -23,7 +23,7 @@ func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravitySta
 		a.agent.providerStat.antigravityLoading = false
 		a.agent.providerStat.antigravityUpdatedAt = now
 		a.agent.providerStat.antigravityErr = ""
-		if st.AuthState.Phase != agentsvc.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentsvc.AntigravityAuthPhaseVerifying {
+		if st.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentproto.AntigravityAuthPhaseVerifying {
 			a.agent.providerStat.antigravityCallbackIn = ""
 			a.agent.providerStat.agySettings.callbackURL = ""
 			a.agent.providerStat.antigravityAutoOpened = ""
@@ -38,14 +38,14 @@ func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravitySta
 		cur.providers.antigravityUpdatedAt = now
 	}
 	a.gw.mu.Unlock()
-	if st.AuthState.Phase != agentsvc.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentsvc.AntigravityAuthPhaseVerifying {
+	if st.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentproto.AntigravityAuthPhaseVerifying {
 		if r := a.remoteDeviceSettings(sid); r != nil {
 			r.agyForm.callbackURL = ""
 		}
 	}
 }
 
-func (a *app) antigravityStatusForServer(serverID string) (agentsvc.AntigravityStatus, bool) {
+func (a *app) antigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return a.agent.providerStat.antigravity, a.agent.providerStat.antigravityLoaded
@@ -55,7 +55,7 @@ func (a *app) antigravityStatusForServer(serverID string) (agentsvc.AntigravityS
 	if cur := a.gw.nodes[sid]; cur != nil {
 		return cur.providers.antigravityStatus, cur.providers.antigravityLoaded
 	}
-	return agentsvc.AntigravityStatus{}, false
+	return agentproto.AntigravityStatus{}, false
 }
 
 func (a *app) antigravityLoadingForServer(serverID string) bool {
@@ -120,11 +120,11 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 		defer cancel()
-		var stSnap agentsvc.ProviderStatusSnapshot
+		var stSnap agentproto.ProviderStatusSnapshot
 		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
-			"driver": agentsvc.EngineAntigravity,
+			"driver": agentproto.EngineAntigravity,
 		}, &stSnap)
-		st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](stSnap)
+		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](stSnap)
 		// If Antigravity is installed and signed in on this server, but its cold-start
 		// in-memory/disk model cache is empty, self-heal via provider.refresh
 		// instead of leaving the picker permanently empty. Apply the initial status first
@@ -179,13 +179,13 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				}
 
 				refCtx, refCancel := context.WithTimeout(context.Background(), refreshTimeout)
-				var refSnap agentsvc.ProviderStatusSnapshot
+				var refSnap agentproto.ProviderStatusSnapshot
 				_, refErr := a.callServerNode(refCtx, sid, "provider.refresh", map[string]any{
-					"driver":         agentsvc.EngineAntigravity,
+					"driver":         agentproto.EngineAntigravity,
 					"refresh_models": true,
 				}, &refSnap)
 				refCancel()
-				refreshed, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](refSnap)
+				refreshed, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](refSnap)
 				if refErr == nil && (len(refreshed.Models) > 0 || refreshed.Installed) {
 					st = refreshed
 				}
@@ -692,7 +692,7 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		sv.hydration.hydrateAttempt = 0
 		sv.hydration.hydrateError = false
 		sv.clearTurnError()
-		var hyd agentsvc.HydrateResult
+		var hyd agentproto.HydrateResult
 		_, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &hyd)
@@ -725,7 +725,7 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
 		defer cancel()
-		var res agentsvc.HydrateResult
+		var res agentproto.HydrateResult
 		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &res)

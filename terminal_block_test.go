@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
-	"kong/internal/termsvc"
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
@@ -186,11 +186,11 @@ func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlock
 	t.Fatalf("timed out waiting for terminal text %q; got:\n%s", needle, got)
 }
 
-func testTerminalBackendGet(t *testing.T, a *app, termID string) (termsvc.SessionInfo, bool) {
+func testTerminalBackendGet(t *testing.T, a *app, termID string) (kongproto.SessionInfo, bool) {
 	t.Helper()
-	var info termsvc.SessionInfo
+	var info kongproto.SessionInfo
 	if _, err := a.callNode(context.Background(), "", "terminal.get", map[string]string{"terminal_id": termID}, &info); err != nil {
-		return termsvc.SessionInfo{}, false
+		return kongproto.SessionInfo{}, false
 	}
 	return info, true
 }
@@ -214,7 +214,7 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	a.prefs.Interface.AutoBalance = true
 
 	dir := t.TempDir()
-	a.agent.index.Projects = []agentsvc.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
+	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
 	a.agent.sidebarSearch.selectedProjectID = "proj-1"
 
 	tt := newTester(t, a)
@@ -484,14 +484,14 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	blk.TerminalID = "term-bell-1"
 	v := a.ensureTerminalViewStruct(termID)
 	v.terminalID = "term-bell-1"
-	v.info = termsvc.SessionInfo{ID: "term-bell-1", Title: "zsh"}
+	v.info = kongproto.SessionInfo{ID: "term-bell-1", Title: "zsh"}
 	v.hasInfo = true
 
 	// Focus back on chat pane so terminal is unfocused
 	wl.activeWindow().FocusedBlockID = chatID
 
 	a.prefs.Notifications.Terminal = false
-	a.handleTerminalEvent(termsvc.Event{TerminalID: "term-bell-1", Kind: "bell"})
+	a.handleTerminalEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "bell"})
 	if !v.unreadBell {
 		t.Fatal("expected unread bell dot state when terminal is unfocused")
 	}
@@ -500,7 +500,7 @@ func TestTerminalNotificationsBellAndOSC(t *testing.T) {
 	}
 
 	a.prefs.Notifications.Terminal = true
-	a.handleTerminalEvent(termsvc.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
+	a.handleTerminalEvent(kongproto.Event{TerminalID: "term-bell-1", Kind: "notify", Title: "Build", Body: "All green"})
 	if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.Title != "Build" || a.subsystems.notices.toast.Body != "All green" {
 		t.Fatalf("expected OSC notification toast, got %+v", a.subsystems.notices.toast)
 	}
@@ -948,7 +948,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.bindCreatedAgentSessionAndStartTurn(proj.ID, chatBlk.ID, "hello terminal", "", "", agentsvc.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
+	a.bindCreatedAgentSessionAndStartTurn(proj.ID, chatBlk.ID, "hello terminal", "", "", agentproto.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
 	tt.Frame()
 
 	if wl.Blocks[termID] == nil {
@@ -1056,7 +1056,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	tt.Frame()
 
 	// Simulate bell event on parked terminal and click Quick Palette entry -> restores sessA & focuses terminal.
-	a.handleTerminalEvent(termsvc.Event{TerminalID: termID, Kind: "bell"})
+	a.handleTerminalEvent(kongproto.Event{TerminalID: termID, Kind: "bell"})
 	if v := a.term.views[termBlkID]; v == nil || !v.unreadBell {
 		t.Fatalf("expected unreadBell set on parked terminal view, got %+v", v)
 	}
@@ -1078,8 +1078,8 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	}
 
 	// Simulate backend terminal metadata arriving on reconnect for sessB while sessA is active.
-	var reconnInfo termsvc.SessionInfo
-	if _, err := a.callNode(context.Background(), "", "terminal.create", termsvc.CreateParams{
+	var reconnInfo kongproto.SessionInfo
+	if _, err := a.callNode(context.Background(), "", "terminal.create", kongproto.CreateParams{
 		ID:             "reconn-term-b",
 		ProjectID:      proj.ID,
 		AgentSessionID: sessB.ID,
@@ -1088,7 +1088,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	}, &reconnInfo); err != nil {
 		t.Fatal(err)
 	}
-	a.onTerminalServerConnected([]termsvc.SessionInfo{reconnInfo})
+	a.onTerminalServerConnected([]kongproto.SessionInfo{reconnInfo})
 	stB := a.term.sessionLayouts["sess:"+sessB.ID]
 	if stB == nil || len(stB.Blocks) != 1 {
 		t.Fatalf("expected onTerminalServerConnected to queue reconn-term-b in sessB stash, got %+v", stB)

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -272,19 +273,19 @@ func PruneAgentDeviceLaunchers(stateDir string, liveSessions map[string]struct{}
 	}
 }
 
-func AgentDeviceTargetArgs(device DeviceSummary) []string {
-	if device.Platform == PlatformIOS {
+func AgentDeviceTargetArgs(device kongproto.DeviceSummary) []string {
+	if device.Platform == kongproto.PlatformIOS {
 		return []string{"--platform", "ios", "--udid", device.ID}
 	}
 	return []string{"--platform", "android", "--serial", device.ID}
 }
 
-func AgentDeviceQuickStart(device DeviceSummary, command string) string {
+func AgentDeviceQuickStart(device kongproto.DeviceSummary, command string) string {
 	exe := shellWord(command)
 	run := func(args string) string { return exe + " " + args }
 	platformNote := "The Android snapshot helper installs itself on first use."
 	screenshotExtra := ""
-	if device.Platform == PlatformIOS {
+	if device.Platform == kongproto.PlatformIOS {
 		platformNote = "First use builds an XCTest runner and can take a couple of minutes; later commands are fast."
 		screenshotExtra = "iOS saves 1x points; add --pixel-density <n> (3 on most iPhones) for device resolution, "
 	}

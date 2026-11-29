@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
 
@@ -14,7 +15,7 @@ func TestResourceTerminalProcessOwnership(t *testing.T) {
 	svc := NewServiceWithResourceEvents(nil, nil, func(ev resourcediag.Event) { events <- ev })
 	t.Cleanup(func() { _ = svc.Close() })
 	const owner = "session-owner"
-	if _, err := svc.Create(CreateParams{
+	if _, err := svc.Create(kongproto.CreateParams{
 		Cwd: t.TempDir(), Command: []string{"/bin/sh", "-c", "exit 0"}, AgentSessionID: owner,
 	}); err != nil {
 		t.Fatal(err)
@@ -44,7 +45,7 @@ func TestResourceTerminalProcessTracksRebinding(t *testing.T) {
 	events := make(chan resourcediag.Event, 4)
 	svc := NewServiceWithResourceEvents(nil, nil, func(ev resourcediag.Event) { events <- ev })
 	t.Cleanup(func() { _ = svc.Close() })
-	info, err := svc.Create(CreateParams{
+	info, err := svc.Create(kongproto.CreateParams{
 		Cwd: t.TempDir(), Command: []string{"/bin/sh", "-c", "read answer"},
 	})
 	if err != nil {

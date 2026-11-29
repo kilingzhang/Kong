@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"os"
@@ -687,9 +687,9 @@ func DiscoverWorkspaceFileScripts(dir string) []kongrpc.FSFileScriptItem {
 					}
 					icon := strings.TrimSpace(item.Icon)
 					if icon == "" {
-						icon = agentsvc.InferProjectScriptIcon(name, cmd)
+						icon = agentproto.InferProjectScriptIcon(name, cmd)
 					} else {
-						icon = agentsvc.NormalizeProjectScriptIcon(icon)
+						icon = agentproto.NormalizeProjectScriptIcon(icon)
 					}
 					out = append(out, kongrpc.FSFileScriptItem{
 						Name:    name,
@@ -718,7 +718,7 @@ func DiscoverWorkspaceFileScripts(dir string) []kongrpc.FSFileScriptItem {
 						out = append(out, kongrpc.FSFileScriptItem{
 							Name:    name,
 							Command: cmd,
-							Icon:    agentsvc.InferProjectScriptIcon(name, cmd),
+							Icon:    agentproto.InferProjectScriptIcon(name, cmd),
 							Source:  "t3.json",
 						})
 						if len(out) >= maxDiscovered {
@@ -752,7 +752,7 @@ func DiscoverWorkspaceFileScripts(dir string) []kongrpc.FSFileScriptItem {
 				out = append(out, kongrpc.FSFileScriptItem{
 					Name:    name,
 					Command: runCmd,
-					Icon:    agentsvc.InferProjectScriptIcon(name, rawCmd),
+					Icon:    agentproto.InferProjectScriptIcon(name, rawCmd),
 					Source:  "package.json",
 				})
 				if len(out) >= maxDiscovered {

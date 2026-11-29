@@ -1,14 +1,14 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
-func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorktreeControlsArgs, boundSess agentsvc.Session) {
+func (a *app) renderComposerLockedWorktreeChip(c *ui.Context, args composerWorktreeControlsArgs, boundSess agentproto.Session) {
 	p, tx, blk, currentBranch, metaCtrlH, iconOnlyBranch :=
 		args.p, args.tx, args.blk, args.currentBranch, args.metaCtrlH, args.iconOnlyBranch
 	wtBranch := strings.TrimSpace(boundSess.Branch)
@@ -74,7 +74,7 @@ func (a *app) renderComposerLockedBranchChip(c *ui.Context, args composerWorktre
 	})
 }
 
-func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Element, args composerWorktreeControlsArgs, strat agentsvc.WorkspaceStrategy) {
+func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Element, args composerWorktreeControlsArgs, strat agentproto.WorkspaceStrategy) {
 	p, tones, surf, tx, blk, pv, proj, currentBranch :=
 		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.proj, args.currentBranch
 	prevWT, hasPrev := a.lastWorktreeForProject(proj.ID)
@@ -98,12 +98,12 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 			})
 			row.OnClick(onPick)
 		}
-		renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentsvc.WorkspaceStrategyLocal, func() {
-			pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyLocal
+		renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentproto.WorkspaceStrategyLocal, func() {
+			pv.wtPicker.wtMode = agentproto.WorkspaceStrategyLocal
 			pv.wtPicker.wtModeMenuOpen = false
 		})
-		renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentsvc.WorkspaceStrategyWorktree, func() {
-			pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyWorktree
+		renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentproto.WorkspaceStrategyWorktree, func() {
+			pv.wtPicker.wtMode = agentproto.WorkspaceStrategyWorktree
 			if pv.wtPicker.wtBaseBranch == "" && currentBranch != "" {
 				pv.wtPicker.wtBaseBranch = currentBranch
 			}
@@ -114,8 +114,8 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 			if br == "" {
 				br = filepath.Base(prevWT.Path)
 			}
-			renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentsvc.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
-				pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
+			renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentproto.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
+				pv.wtPicker.wtMode = agentproto.WorkspaceStrategyExistingWorktree
 				pv.wtPicker.wtExistingPath = prevWT.Path
 				pv.wtPicker.wtExistingBranch = prevWT.Branch
 				pv.wtPicker.wtModeMenuOpen = false
@@ -124,7 +124,7 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 	})
 }
 
-func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Element, args composerWorktreeControlsArgs, strat agentsvc.WorkspaceStrategy, baseBranch string) {
+func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Element, args composerWorktreeControlsArgs, strat agentproto.WorkspaceStrategy, baseBranch string) {
 	p, tones, surf, tx, blk, pv, currentBranch :=
 		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.currentBranch
 	renderTDAnchoredPopover(c, "composer-wt-base-menu-"+blk.ID, baseBtn, &pv.wtPicker.wtBaseMenuOpen, 270, surf, func() {

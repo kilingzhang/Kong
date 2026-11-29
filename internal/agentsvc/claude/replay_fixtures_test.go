@@ -5,7 +5,7 @@ package claude
 import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,7 +174,7 @@ func TestClaudeSleepTimerAndGitPushHookAlignment(t *testing.T) {
 	}
 
 	avail := settings.ResolveBypassAvailability(t.TempDir(), repoDir, map[string]any{"disableAutoMode": "disable"})
-	if !avail.AutoDisabled || avail.AutoSource != agentsvc.RuntimeModeLimitUserSettings {
+	if !avail.AutoDisabled || avail.AutoSource != agentproto.RuntimeModeLimitUserSettings {
 		t.Fatalf("expected launch-arg disableAutoMode to classify as user-settings, got %+v", avail)
 	}
 }

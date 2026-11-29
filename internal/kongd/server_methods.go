@@ -6,15 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 )
 
 type pendingPerformEntry struct {
@@ -140,15 +139,15 @@ func (s *Server) broadcastAllLocked(evType string, payload any) {
 	}
 }
 
-func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
-	var delta agentsvc.IndexDelta
+func (s *Server) broadcastAgentIndexLocked(wireSnap agentproto.IndexSnapshot) {
+	var delta agentproto.IndexDelta
 	hasDelta := false
 	if s.agentSubState.hasLastWireIndex {
 		if wireSnap.Revision > 0 && wireSnap.Revision < s.agentSubState.lastWireMaxRev {
 			return
 		}
 		var changed bool
-		delta, changed = agentsvc.ComputeIndexDelta(s.agentSubState.lastWireIndex, wireSnap)
+		delta, changed = agentproto.ComputeIndexDelta(s.agentSubState.lastWireIndex, wireSnap)
 		if !changed {
 			if wireSnap.Revision > s.agentSubState.lastWireMaxRev {
 				s.agentSubState.lastWireMaxRev = wireSnap.Revision
@@ -198,59 +197,59 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 
 func marshalResp(v any) (json.RawMessage, *kongproto.APIError) {
 	switch tv := v.(type) {
-	case agentsvc.IndexSnapshot:
-		v = agentsvc.ProjectIndexForWire(tv)
-	case *agentsvc.IndexSnapshot:
+	case agentproto.IndexSnapshot:
+		v = agentproto.ProjectIndexForWire(tv)
+	case *agentproto.IndexSnapshot:
 		if tv != nil {
-			proj := agentsvc.ProjectIndexForWire(*tv)
+			proj := agentproto.ProjectIndexForWire(*tv)
 			v = &proj
 		}
-	case agentsvc.Session:
-		v = agentsvc.StripInternalSessionFields(tv)
-	case *agentsvc.Session:
+	case agentproto.Session:
+		v = agentproto.StripInternalSessionFields(tv)
+	case *agentproto.Session:
 		if tv != nil {
-			clean := agentsvc.StripInternalSessionFields(*tv)
+			clean := agentproto.StripInternalSessionFields(*tv)
 			v = &clean
 		}
-	case agentsvc.EnqueueTurnResult:
-		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+	case agentproto.EnqueueTurnResult:
+		tv.Session = agentproto.StripInternalSessionFields(tv.Session)
 		v = tv
-	case agentsvc.SteerQueuedTurnResult:
-		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+	case agentproto.SteerQueuedTurnResult:
+		tv.Session = agentproto.StripInternalSessionFields(tv.Session)
 		v = tv
-	case agentsvc.HydrateResult:
-		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+	case agentproto.HydrateResult:
+		tv.Session = agentproto.StripInternalSessionFields(tv.Session)
 		v = tv
-	case *agentsvc.HydrateResult:
+	case *agentproto.HydrateResult:
 		if tv != nil {
 			cp := *tv
-			cp.Session = agentsvc.StripInternalSessionFields(cp.Session)
+			cp.Session = agentproto.StripInternalSessionFields(cp.Session)
 			v = &cp
 		}
 	case kongrpc.BootstrapOutput:
 		if !tv.AgentIndexUnchanged {
-			tv.AgentIndex = agentsvc.ProjectIndexForWire(tv.AgentIndex)
+			tv.AgentIndex = agentproto.ProjectIndexForWire(tv.AgentIndex)
 		}
 		v = tv
 	case map[string]any:
 		if idx, ok := tv["index"]; ok {
 			switch iv := idx.(type) {
-			case agentsvc.IndexSnapshot:
-				tv["index"] = agentsvc.ProjectIndexForWire(iv)
-			case *agentsvc.IndexSnapshot:
+			case agentproto.IndexSnapshot:
+				tv["index"] = agentproto.ProjectIndexForWire(iv)
+			case *agentproto.IndexSnapshot:
 				if iv != nil {
-					proj := agentsvc.ProjectIndexForWire(*iv)
+					proj := agentproto.ProjectIndexForWire(*iv)
 					tv["index"] = &proj
 				}
 			}
 		}
 		if sessVal, ok := tv["session"]; ok {
 			switch sv := sessVal.(type) {
-			case agentsvc.Session:
-				tv["session"] = agentsvc.StripInternalSessionFields(sv)
-			case *agentsvc.Session:
+			case agentproto.Session:
+				tv["session"] = agentproto.StripInternalSessionFields(sv)
+			case *agentproto.Session:
 				if sv != nil {
-					clean := agentsvc.StripInternalSessionFields(*sv)
+					clean := agentproto.StripInternalSessionFields(*sv)
 					tv["session"] = &clean
 				}
 			}
@@ -270,7 +269,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	}
 	isMeshPeer := in.PeerOnly || (cc != nil && cc.client != nil && cc.client.Info != nil &&
 		strings.EqualFold(strings.TrimSpace(cc.client.Info.Kind), "mesh_peer"))
-	var terminals []termsvc.SessionInfo
+	var terminals []kongproto.SessionInfo
 	if s.terms != nil {
 		terminals = s.terms.List()
 	}
@@ -300,7 +299,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	agentIndex := s.agent.Index()
 	omitArch := in.OmitArchived || isMeshPeer
 	var indexUnchanged bool
-	var indexDeltas []agentsvc.IndexDelta
+	var indexDeltas []agentproto.IndexDelta
 	if in.KnownIndexRevision > 0 &&
 		strings.TrimSpace(in.KnownInstanceID) != "" &&
 		strings.TrimSpace(in.KnownInstanceID) == s.instanceID {
@@ -309,16 +308,16 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		s.mu.Unlock()
 		if unchanged {
 			indexUnchanged = true
-			agentIndex = agentsvc.IndexSnapshot{}
+			agentIndex = agentproto.IndexSnapshot{}
 		} else if ok {
 			indexDeltas = deltas
-			agentIndex = agentsvc.IndexSnapshot{}
+			agentIndex = agentproto.IndexSnapshot{}
 		}
 	}
 	if !indexUnchanged && len(indexDeltas) == 0 && omitArch {
 		agentIndex.ArchivedSessions = nil
 	}
-	var drafts map[string]agentsvc.ComposerDraft
+	var drafts map[string]agentproto.ComposerDraft
 	var meshProf *kongproto.MeshProfile
 	var nodeCfg *kongproto.NodeConfig
 	var wsLayout *kongproto.WorkspaceLayoutDocument

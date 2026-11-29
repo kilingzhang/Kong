@@ -1,10 +1,10 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
@@ -57,7 +57,7 @@ func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
 
 func (a *app) renderAgentCompanionTabStrip(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, currentSess agentsvc.Session,
+	blk *UIBlock, currentSess agentproto.Session,
 ) {
 	if blk == nil || len(blk.SideChatTabs) <= 1 {
 		return
@@ -108,7 +108,7 @@ func (a *app) renderAgentCompanionTabStrip(
 						if tabSess.ProviderSubagent != nil {
 							st = tabSess.ProviderSubagent.Status
 						}
-						subStatus := firstNonEmptyString(st, agentsvc.SubagentStatusCompleted)
+						subStatus := firstNonEmptyString(st, agentproto.SubagentStatusCompleted)
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
 					} else if need := a.agentSideChatAttentionKind(tabSess); need != "" {
 						dotColor := p.Info
@@ -160,11 +160,11 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 	if sess.ProviderSubagent != nil {
 		rawSt = sess.ProviderSubagent.Status
 	}
-	subStatus := firstNonEmptyString(rawSt, agentsvc.SubagentStatusCompleted)
-	if sess.Status == "running" && !agentsvc.IsSubagentSettledStatus(subStatus) && subStatus != agentsvc.SubagentStatusWaiting {
-		subStatus = agentsvc.SubagentStatusRunning
+	subStatus := firstNonEmptyString(rawSt, agentproto.SubagentStatusCompleted)
+	if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
+		subStatus = agentproto.SubagentStatusRunning
 	}
-	active := agentsvc.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
+	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
 	title := formatAgentSubagentSessionTitle(sess)
 
 	narrow := leafW > 0 && leafW < 340
@@ -262,7 +262,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 
 func (a *app) renderAgentSubagentContextBanner(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, sess agentsvc.Session,
+	blk *UIBlock, sess agentproto.Session,
 ) {
 	if !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
@@ -302,17 +302,17 @@ func (a *app) renderAgentSubagentContextBanner(
 
 func (a *app) renderAgentProviderSubagentBar(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, sess agentsvc.Session, paneW float32,
+	blk *UIBlock, sess agentproto.Session, paneW float32,
 ) {
 	rawSt := ""
 	if sess.ProviderSubagent != nil {
 		rawSt = sess.ProviderSubagent.Status
 	}
-	subStatus := firstNonEmptyString(rawSt, agentsvc.SubagentStatusCompleted)
-	if sess.Status == "running" && !agentsvc.IsSubagentSettledStatus(subStatus) && subStatus != agentsvc.SubagentStatusWaiting {
-		subStatus = agentsvc.SubagentStatusRunning
+	subStatus := firstNonEmptyString(rawSt, agentproto.SubagentStatusCompleted)
+	if sess.Status == "running" && !agentproto.IsSubagentSettledStatus(subStatus) && subStatus != agentproto.SubagentStatusWaiting {
+		subStatus = agentproto.SubagentStatusRunning
 	}
-	active := agentsvc.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
+	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
 	sidePad := float32(16)
 	colMaxW := a.agentChatColumnMaxWidth(paneW)
 	lane := a.resolveAgentChatLane(c, blk, a.agent.panes[blk.ID], paneW, sidePad, colMaxW)

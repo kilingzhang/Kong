@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 type integrationPreferences struct {
@@ -121,15 +121,15 @@ func (a *app) agentsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	}
 	switch a.settings.subpage {
 	case "agent_codex":
-		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineCodex)
+		a.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
 		return
 	case "agent_claude":
-		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineClaude)
+		a.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
 		a.claudeAccountMainSection(c, p, card)
 		a.claudeAccountAdvancedSection(c, p, card)
 		return
 	case "agent_antigravity":
-		a.cliRuntimeSingleSubpage(c, p, card, agentsvc.EngineAntigravity)
+		a.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
 		a.antigravityAccountSettingsSection(c, p, card)
 		return
 	case "agent_profiles":
@@ -301,14 +301,14 @@ func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card u
 				OnChange(onChange)
 		})
 	})
-	var codexSt agentsvc.ProviderBinaryState
+	var codexSt agentproto.ProviderBinaryState
 	if target == localServerID {
 		codexSt = a.currentCodexBinaryState()
 	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexAgyBins.codexBinaryLoaded {
 		codexSt = r.codexAgyBins.codexBinary
 	}
 	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
-		if sv := agentsvc.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
+		if sv := agentproto.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
 			settingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
 		}
 	}

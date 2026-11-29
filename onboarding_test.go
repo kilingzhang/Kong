@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -331,7 +332,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
 	a.agent.providerStat.daemon.Account.SignedIn = true
 	a.server.connected = true
-	a.agent.index.Projects = []agentsvc.Project{{
+	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-demo",
 		Name:     "DemoProject",
 		RootPath: "/Users/example/DemoProject",
@@ -626,7 +627,7 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
 	a.agent.providerStat.daemon.Account.SignedIn = true
 	a.server.connected = true
-	a.agent.index.Projects = []agentsvc.Project{{
+	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-kong",
 		Name:     "Kong",
 		RootPath: "/Users/example/Kong",

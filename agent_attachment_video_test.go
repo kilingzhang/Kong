@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/locales"
 )
@@ -78,10 +78,10 @@ func TestAgentAttachVideoFilesFromPhotoLibrary(t *testing.T) {
 	if len(pv.media) != 2 {
 		t.Fatalf("expected 2 attached video media items, got %d: %+v", len(pv.media), pv.media)
 	}
-	if pv.media[0].Kind != agentsvc.MediaKindFile || pv.media[0].Path != movPath {
+	if pv.media[0].Kind != agentproto.MediaKindFile || pv.media[0].Path != movPath {
 		t.Fatalf("media[0] = %+v, want MediaKindFile path %q", pv.media[0], movPath)
 	}
-	if pv.media[1].Kind != agentsvc.MediaKindFile || pv.media[1].Path != mp4Path {
+	if pv.media[1].Kind != agentproto.MediaKindFile || pv.media[1].Path != mp4Path {
 		t.Fatalf("media[1] = %+v, want MediaKindFile path %q", pv.media[1], mp4Path)
 	}
 	if !slices.Equal(pv.attachments, []string{movPath, mp4Path}) {

@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"kong/internal/pathfmt"
@@ -28,7 +28,7 @@ type agentProjectPickerHost struct {
 	label         string
 	connected     bool
 	canOpenFolder bool
-	projects      []agentsvc.Project
+	projects      []agentproto.Project
 }
 
 type agentProjectPickerStateKey struct {
@@ -72,10 +72,10 @@ type projectPickerRenderCtx struct {
 func (a *app) collectProjectPickerHosts() ([]agentProjectPickerHost, int) {
 	allProjs := a.agentUserProjects()
 	if a.isDesktopPlatform() && runtime.GOOS == "darwin" && !a.hasCreationProject() {
-		allProjs = append(allProjs, agentsvc.Project{
+		allProjs = append(allProjs, agentproto.Project{
 			ID:   virtualCreationProjectID,
-			Name: agentsvc.CreationProjectName,
-			Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
+			Name: agentproto.CreationProjectName,
+			Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 		})
 	}
 
@@ -147,7 +147,7 @@ func (a *app) filterProjectPickerHosts(tx locales.Messages, hosts []agentProject
 			continue
 		}
 		hostMatch := strings.Contains(strings.ToLower(h.label), q)
-		matched := make([]agentsvc.Project, 0, len(h.projects))
+		matched := make([]agentproto.Project, 0, len(h.projects))
 		for _, proj := range h.projects {
 			disp := a.projectDisplayName(tx, proj)
 			if hostMatch ||

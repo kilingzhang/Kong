@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"os"
 	"os/exec"
@@ -158,7 +159,7 @@ func (s *Service) resolveManagedCandidate(ctx context.Context, baseEnv []string,
 		ExecutablePath: binPath,
 		RealPath:       probe.RealPath,
 		PackageRoot:    versionDir,
-		Source:         BinarySourceManaged,
+		Source:         agentproto.BinarySourceManaged,
 		Version:        probe.Version,
 		VersionRaw:     probe.Version.Raw,
 		Compatibility:  compat,
@@ -253,7 +254,7 @@ func (s *Service) customCandidate(ctx context.Context, rawPath string, baseEnv [
 		Valid:          true,
 		ExecutablePath: absPath,
 		RealPath:       probe.RealPath,
-		Source:         BinarySourceCustom,
+		Source:         agentproto.BinarySourceCustom,
 		Version:        probe.Version,
 		VersionRaw:     probe.Version.Raw,
 		Compatibility:  compat,
@@ -261,11 +262,11 @@ func (s *Service) customCandidate(ctx context.Context, rawPath string, baseEnv [
 	}
 }
 
-func pickActiveCandidate(cfg ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
+func pickActiveCandidate(cfg agentproto.ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
 	switch cfg.Mode {
-	case BinaryModeCustom:
+	case agentproto.BinaryModeCustom:
 		return custom
-	case BinaryModeManaged:
+	case agentproto.BinaryModeManaged:
 		return managed
 	default: // BinaryModeAuto
 		if managed.Valid && local.Valid {
@@ -285,10 +286,10 @@ func pickActiveCandidate(cfg ProviderBinaryConfig, managed, local, custom resolv
 }
 
 // ProbeCodexCLI runs `<binPath> --version` once with a short timeout to determine the CLI semver.
-func ProbeCodexCLI(ctx context.Context, binPath string, env []string) Semver {
+func ProbeCodexCLI(ctx context.Context, binPath string, env []string) agentproto.Semver {
 	cleanPath := strings.TrimSpace(binPath)
 	if cleanPath == "" {
-		return Semver{}
+		return agentproto.Semver{}
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -305,12 +306,12 @@ func ProbeCodexCLI(ctx context.Context, binPath string, env []string) Semver {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return Semver{}
+		return agentproto.Semver{}
 	}
-	return ParseCodexServerVersion("", out.String())
+	return agentproto.ParseCodexServerVersion("", out.String())
 }
 
-func (s *Service) probeBinaryVersionCached(ctx context.Context, binPath string, env []string) Semver {
+func (s *Service) probeBinaryVersionCached(ctx context.Context, binPath string, env []string) agentproto.Semver {
 	probe, _ := s.probeBinaryCached(ctx, binPath, env, false)
 	return probe.Version
 }
@@ -393,7 +394,7 @@ func (s *Service) invalidateAllProbeCache() {
 	s.codex.bin.probeMu.Unlock()
 }
 
-func classifyBinaryCompatibility(sv Semver) (compat, mode string) {
+func classifyBinaryCompatibility(sv agentproto.Semver) (compat, mode string) {
 	if !sv.Known {
 		return "unavailable", ""
 	}
@@ -425,58 +426,58 @@ func detectBinaryOwnership(resolvedPath, realPath string, env []string, mergedPa
 		strings.Contains(normResolved, "/mise/command-wrappers/") {
 		miseBin := findCommandNearOrPath("", "mise", mergedPath)
 		args := []string{"upgrade", "codex"}
-		return BinarySourceMise, "mise upgrade codex", miseBin, args
+		return agentproto.BinarySourceMise, "mise upgrade codex", miseBin, args
 	}
 
 	// 2. Vite+ global
 	if strings.Contains(normResolved, "/.vite-plus/bin/") || strings.Contains(normResolved, "/.local/share/vite-plus/bin/") {
 		vpBin := findCommandNearOrPath("", "vp", mergedPath)
 		args := []string{"i", "-g", "@openai/codex"}
-		return BinarySourceVitePlus, "vp i -g @openai/codex", vpBin, args
+		return agentproto.BinarySourceVitePlus, "vp i -g @openai/codex", vpBin, args
 	}
 
 	// 3. bun global
 	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
 		bunBin := findCommandNearOrPath("", "bun", mergedPath)
 		args := []string{"i", "-g", "@openai/codex@latest"}
-		return BinarySourceBun, "bun i -g @openai/codex@latest", bunBin, args
+		return agentproto.BinarySourceBun, "bun i -g @openai/codex@latest", bunBin, args
 	}
 
 	// 4. pnpm global
 	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
 		pnpmBin := findCommandNearOrPath("", "pnpm", mergedPath)
 		args := []string{"add", "-g", "@openai/codex@latest"}
-		return BinarySourcePnpm, "pnpm add -g @openai/codex@latest", pnpmBin, args
+		return agentproto.BinarySourcePnpm, "pnpm add -g @openai/codex@latest", pnpmBin, args
 	}
 
 	// 5. yarn global
 	if strings.Contains(normReal, "/yarn/") && strings.Contains(normReal, "/global/node_modules/") {
 		yarnBin := findCommandNearOrPath("", "yarn", mergedPath)
 		args := []string{"global", "add", "@openai/codex@latest"}
-		return BinarySourceYarn, "yarn global add @openai/codex@latest", yarnBin, args
+		return agentproto.BinarySourceYarn, "yarn global add @openai/codex@latest", yarnBin, args
 	}
 
 	// 6. Volta shim
 	if strings.TrimSuffix(filepath.Base(normReal), ".exe") == "volta-shim" {
 		voltaBin := findCommandNearOrPath("", "volta", mergedPath)
 		args := []string{"install", "@openai/codex@latest"}
-		return BinarySourceVolta, "volta install @openai/codex@latest", voltaBin, args
+		return agentproto.BinarySourceVolta, "volta install @openai/codex@latest", voltaBin, args
 	}
 
 	// 7. npm global package (`<prefix>/lib/node_modules/@openai/codex/...` or `<prefix>/node_modules/@openai/codex/...`)
 	if prefix := detectExactNPMGlobalPrefix(realPath, "@openai/codex"); prefix != "" {
 		npmBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
 		args := []string{"install", "-g", "--prefix", prefix, "@openai/codex@latest"}
-		return BinarySourceNpm, "npm install -g @openai/codex@latest", npmBin, args
+		return agentproto.BinarySourceNpm, "npm install -g @openai/codex@latest", npmBin, args
 	}
 
 	// 8. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`)
 	if hb, ok := detectHomebrewOwnership(realPath, mergedPath); ok {
-		return BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
+		return agentproto.BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
 	}
 
 	_ = env
-	return BinarySourceSystem, "", "", nil
+	return agentproto.BinarySourceSystem, "", "", nil
 }
 
 func findCommandNearOrPath(preferred, name, mergedPath string) string {
@@ -536,7 +537,7 @@ func (s *Service) broadcastCurrentBinaryState(ctx context.Context) {
 	s.maybeBroadcastBinaryState(st)
 }
 
-func (s *Service) maybeBroadcastBinaryState(st ProviderBinaryState) {
+func (s *Service) maybeBroadcastBinaryState(st agentproto.ProviderBinaryState) {
 	if s.codex.bin.onStateChanged == nil {
 		return
 	}
@@ -558,13 +559,13 @@ func (s *Service) maybeBroadcastBinaryState(st ProviderBinaryState) {
 	}
 }
 
-func (s *Service) buildBinaryState(ctx context.Context) ProviderBinaryState {
+func (s *Service) buildBinaryState(ctx context.Context) agentproto.ProviderBinaryState {
 	s.codex.bin.mu.Lock()
 	defer s.codex.bin.mu.Unlock()
 	return s.buildBinaryStateLocked(ctx)
 }
 
-func (s *Service) buildBinaryStateLocked(ctx context.Context) ProviderBinaryState {
+func (s *Service) buildBinaryStateLocked(ctx context.Context) agentproto.ProviderBinaryState {
 	cfg := normalizeProviderBinaryConfig(s.codex.bin.cfg)
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	managedCand := s.resolveManagedCandidate(ctx, baseEnv, false)
@@ -600,13 +601,13 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) ProviderBinaryStat
 
 	phase := s.codex.bin.phase
 	if phase == "" {
-		phase = BinaryPhaseIdle
+		phase = agentproto.BinaryPhaseIdle
 	}
 
 	target := agentHostTarget()
 	canInstallManaged := managedRoot != "" && (target != "" || s.effectiveReleaseFeedURL() != "")
 	canUpdate := false
-	if active.Source == BinarySourceManaged || (active.Source == BinarySourceSystem && cfg.Mode == BinaryModeAuto) {
+	if active.Source == agentproto.BinarySourceManaged || (active.Source == agentproto.BinarySourceSystem && cfg.Mode == agentproto.BinaryModeAuto) {
 		canUpdate = canInstallManaged && updateAvail
 	} else if active.UpdateCommand != "" {
 		canUpdate = updateAvail
@@ -625,7 +626,7 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) ProviderBinaryStat
 	} else if totalBytes == 0 && target != "" && s.effectiveReleaseFeedURL() == "" {
 		if fb, ok := pinnedFallbackAsset(target); ok {
 			totalBytes = fb.ArchiveBytes
-			if latestVer == "" && active.Source == BinarySourceManaged && active.VersionRaw != "" && compareSemverStrings(active.VersionRaw, fb.Version) < 0 {
+			if latestVer == "" && active.Source == agentproto.BinarySourceManaged && active.VersionRaw != "" && compareSemverStrings(active.VersionRaw, fb.Version) < 0 {
 				latestVer = fb.Version
 				updateAvail = true
 				canUpdate = canInstallManaged
@@ -634,12 +635,12 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) ProviderBinaryStat
 	}
 
 	removePlan := binaryRemovalPlan{}
-	if active.Valid && active.Source != BinarySourceManaged && cfg.Mode != BinaryModeCustom {
-		removePlan = removalPlanForResolvedCandidate(EngineCodex, active, baseEnv, mergedPath)
+	if active.Valid && active.Source != agentproto.BinarySourceManaged && cfg.Mode != agentproto.BinaryModeCustom {
+		removePlan = removalPlanForResolvedCandidate(agentproto.EngineCodex, active, baseEnv, mergedPath)
 	}
 
-	return ProviderBinaryState{
-		Driver:                EngineCodex,
+	return agentproto.ProviderBinaryState{
+		Driver:                agentproto.EngineCodex,
 		Config:                cfg,
 		Installed:             active.Valid,
 		ExecutablePath:        active.ExecutablePath,
@@ -707,7 +708,7 @@ func (s *Service) activeTurnCountForEngine(engine string) int {
 		}
 		sessEngine := strings.ToLower(strings.TrimSpace(sess.EffectiveEngine()))
 		if sessEngine == "" {
-			sessEngine = EngineCodex
+			sessEngine = agentproto.EngineCodex
 		}
 		if sessEngine == engine {
 			count++
@@ -720,7 +721,7 @@ func (s *Service) codexProcessRecycleController() (ProcessRecycleController, boo
 	if s == nil {
 		return nil, false
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return nil, false
 	}

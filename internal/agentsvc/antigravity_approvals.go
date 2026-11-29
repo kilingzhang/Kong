@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,8 +15,8 @@ import (
 )
 
 type agyPermissionPolicyInput struct {
-	sess                Session
-	proj                Project
+	sess                agentproto.Session
+	proj                agentproto.Project
 	req                 agyPermissionRequest
 	mem                 agySessionApprovalMemory
 	turnID              string
@@ -25,7 +26,7 @@ type agyPermissionPolicyInput struct {
 	sessionScopeWarning string
 	isEdit              bool
 	kind                string
-	diffs               []FileChangeSummary
+	diffs               []agentproto.FileChangeSummary
 	cancelResp          map[string]any
 }
 
@@ -110,15 +111,15 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 	return s.awaitAntigravityApprovalDecision(ctx, in)
 }
 
-func (s *Service) handleAntigravityInteractionPermission(ctx context.Context, sess Session, req agyPermissionRequest, turnID string, cancelResp map[string]any) (any, error, bool) {
-	opts := make([]PendingQuestionOption, 0, len(req.Options))
+func (s *Service) handleAntigravityInteractionPermission(ctx context.Context, sess agentproto.Session, req agyPermissionRequest, turnID string, cancelResp map[string]any) (any, error, bool) {
+	opts := make([]agentproto.PendingQuestionOption, 0, len(req.Options))
 	labelToOptionID := make(map[string]string, len(req.Options))
 	for _, o := range req.Options {
 		if strings.TrimSpace(o.OptionID) == "" {
 			continue
 		}
 		lbl := firstNonEmptyString(o.Name, o.OptionID)
-		opts = append(opts, PendingQuestionOption{
+		opts = append(opts, agentproto.PendingQuestionOption{
 			Label: lbl,
 		})
 		labelToOptionID[lbl] = o.OptionID
@@ -127,20 +128,20 @@ func (s *Service) handleAntigravityInteractionPermission(ctx context.Context, se
 		return nil, nil, false
 	}
 	qText := firstNonEmptyString(req.ToolCall.Title, "Choose an option.")
-	pReq := PendingRequest{
-		Kind:      PendingRequestUserInput,
+	pReq := agentproto.PendingRequest{
+		Kind:      agentproto.PendingRequestUserInput,
 		SessionID: sess.ID,
 		ThreadID:  req.SessionID,
 		TurnID:    turnID,
 		ItemID:    req.ToolCall.ToolCallID,
-		Questions: []PendingQuestion{{
+		Questions: []agentproto.PendingQuestion{{
 			ID:       req.ToolCall.ToolCallID,
 			Header:   "Question",
 			Question: qText,
 			Options:  opts,
 		}},
 	}
-	resp, err := s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
+	resp, err := s.waitPendingRequest(ctx, pReq, cancelResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
 		case "decline", "cancel":
 			return cancelResp, "cancelled", nil
@@ -190,23 +191,23 @@ func (s *Service) evaluateAntigravityPermissionPolicy(ctx context.Context, in ag
 			aReq := ApprovalRequest{
 				TurnID:   in.turnID,
 				ItemID:   in.req.ToolCall.ToolCallID,
-				Kind:     PendingRequestCommandExecution,
+				Kind:     agentproto.PendingRequestCommandExecution,
 				ToolName: firstNonEmptyString(in.req.ToolCall.Title, in.kind),
 			}
 			if in.isEdit {
-				aReq.Kind = PendingRequestFileChange
+				aReq.Kind = agentproto.PendingRequestFileChange
 				for _, d := range in.diffs {
-					aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: d.Path, Kind: d.Kind})
+					aReq.Changes = append(aReq.Changes, agentproto.FileChangeMeta{Path: d.Path, Kind: d.Kind})
 				}
 				if len(aReq.Changes) == 0 {
 					for _, loc := range in.req.ToolCall.Locations {
 						if p := strings.TrimSpace(loc.Path); p != "" {
-							aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: p, Kind: in.kind})
+							aReq.Changes = append(aReq.Changes, agentproto.FileChangeMeta{Path: p, Kind: in.kind})
 						}
 					}
 				}
 			}
-			sessCopy := cloneSession(in.sess)
+			sessCopy := agentproto.CloneSession(in.sess)
 			if dec, dErr := hc.RunOnApprovalRequest(ctx, &sessCopy, aReq); dErr == nil {
 				if dec.Action == ApprovalDeny {
 					if in.rejectID != "" {
@@ -225,11 +226,11 @@ func (s *Service) evaluateAntigravityPermissionPolicy(ctx context.Context, in ag
 		return selectedOutcome(in.allowOnceID), nil, true
 	}
 
-	runtimeMode := NormalizeRuntimeMode(in.sess.RuntimeMode)
-	if runtimeMode == RuntimeModeFullAccess && in.allowOnceID != "" {
+	runtimeMode := agentproto.NormalizeRuntimeMode(in.sess.RuntimeMode)
+	if runtimeMode == agentproto.RuntimeModeFullAccess && in.allowOnceID != "" {
 		return selectedOutcome(in.allowOnceID), nil, true
 	}
-	if runtimeMode != RuntimeModeAuto {
+	if runtimeMode != agentproto.RuntimeModeAuto {
 		if (in.kind == "read" || in.kind == "search") && in.allowOnceID != "" {
 			allSafe := len(in.req.ToolCall.Locations) > 0
 			for _, loc := range in.req.ToolCall.Locations {
@@ -247,7 +248,7 @@ func (s *Service) evaluateAntigravityPermissionPolicy(ctx context.Context, in ag
 			if in.mem.allowEdits {
 				return selectedOutcome(in.allowOnceID), nil, true
 			}
-			if runtimeMode == RuntimeModeWorkspaceWrite && antigravityMutationStaysInWorkspace(in.req.ToolCall, in.proj.RootPath) {
+			if runtimeMode == agentproto.RuntimeModeWorkspaceWrite && antigravityMutationStaysInWorkspace(in.req.ToolCall, in.proj.RootPath) {
 				return selectedOutcome(in.allowOnceID), nil, true
 			}
 		}
@@ -261,12 +262,12 @@ func (s *Service) evaluateAntigravityPermissionPolicy(ctx context.Context, in ag
 
 func (s *Service) awaitAntigravityApprovalDecision(ctx context.Context, in agyPermissionPolicyInput) (any, error) {
 	// Build PendingRequest for user approval.
-	var pReq PendingRequest
+	var pReq agentproto.PendingRequest
 	if in.isEdit {
 		changes := in.diffs
 		if len(changes) == 0 {
 			for _, loc := range in.req.ToolCall.Locations {
-				changes = append(changes, FileChangeSummary{
+				changes = append(changes, agentproto.FileChangeSummary{
 					Path: relativizePathIfUnder(loc.Path, in.proj.RootPath),
 					Kind: "update",
 				})
@@ -274,7 +275,7 @@ func (s *Service) awaitAntigravityApprovalDecision(ctx context.Context, in agyPe
 			if len(changes) == 0 {
 				if rawPaths, unknown := antigravityChangedPathsOfToolCall(in.req.ToolCall); !unknown {
 					for _, rp := range rawPaths {
-						changes = append(changes, FileChangeSummary{
+						changes = append(changes, agentproto.FileChangeSummary{
 							Path: relativizePathIfUnder(rp, in.proj.RootPath),
 							Kind: "update",
 						})
@@ -282,8 +283,8 @@ func (s *Service) awaitAntigravityApprovalDecision(ctx context.Context, in agyPe
 				}
 			}
 		}
-		pReq = PendingRequest{
-			Kind:                PendingRequestFileChange,
+		pReq = agentproto.PendingRequest{
+			Kind:                agentproto.PendingRequestFileChange,
 			SessionID:           in.sess.ID,
 			ThreadID:            in.req.SessionID,
 			TurnID:              in.turnID,
@@ -308,21 +309,21 @@ func (s *Service) awaitAntigravityApprovalDecision(ctx context.Context, in agyPe
 		}
 		cmd := firstNonEmptyString(inCmd.CommandLine, inCmd.CommandLineSnake, inCmd.CommandLineCamel, inCmd.Command, in.req.ToolCall.Title)
 		cwd := firstNonEmptyString(inCmd.CwdCap, inCmd.WorkingDirectory, inCmd.Cwd, in.proj.RootPath)
-		pReq = PendingRequest{
-			Kind:                PendingRequestCommandExecution,
+		pReq = agentproto.PendingRequest{
+			Kind:                agentproto.PendingRequestCommandExecution,
 			SessionID:           in.sess.ID,
 			ThreadID:            in.req.SessionID,
 			TurnID:              in.turnID,
 			ItemID:              in.req.ToolCall.ToolCallID,
 			Reason:              in.req.ToolCall.Title,
-			Command:             UnwrapShellCommand(cmd),
+			Command:             agentproto.UnwrapShellCommand(cmd),
 			Cwd:                 cwd,
 			AllowSessionScope:   in.allowAlwaysID != "",
 			SessionScopeWarning: in.sessionScopeWarning,
 		}
 	}
 
-	return s.waitPendingRequest(ctx, pReq, in.cancelResp, func(decision RequestDecision) (any, string, error) {
+	return s.waitPendingRequest(ctx, pReq, in.cancelResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		action := strings.TrimSpace(decision.Action)
 		grantSession := action == "acceptForSession" || (action == "accept" && strings.EqualFold(strings.TrimSpace(decision.GrantScope), "session"))
 		switch action {
@@ -382,13 +383,13 @@ type agyParsedFormField struct {
 	title       string
 	description string
 	required    bool
-	options     []PendingQuestionOption
+	options     []agentproto.PendingQuestionOption
 	optionVals  map[string]string // label -> raw value
 	validValues map[string]bool
 	companionID string
 }
 
-func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMessage string) ([]PendingQuestion, func(map[string][]string) (map[string]any, error), bool) {
+func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMessage string) ([]agentproto.PendingQuestion, func(map[string][]string) (map[string]any, error), bool) {
 	activeFields, byID, ok := parseAntigravityElicitationFormFields(rawSchema)
 	if !ok {
 		return nil, nil, false
@@ -542,7 +543,7 @@ func parseAntigravitySingleFormField(id string, rawProp json.RawMessage, require
 		}
 	case "boolean":
 		pf.kind = "boolean"
-		pf.options = []PendingQuestionOption{
+		pf.options = []agentproto.PendingQuestionOption{
 			{Label: "Yes", Description: "true"},
 			{Label: "No", Description: "false"},
 		}
@@ -558,8 +559,8 @@ func parseAntigravitySingleFormField(id string, rawProp json.RawMessage, require
 	return pf, true
 }
 
-func buildAntigravityElicitationQuestions(activeFields []*agyParsedFormField, byID map[string]*agyParsedFormField, fallbackMessage string) []PendingQuestion {
-	questions := make([]PendingQuestion, 0, len(activeFields))
+func buildAntigravityElicitationQuestions(activeFields []*agyParsedFormField, byID map[string]*agyParsedFormField, fallbackMessage string) []agentproto.PendingQuestion {
+	questions := make([]agentproto.PendingQuestion, 0, len(activeFields))
 	for _, pf := range activeFields {
 		header := pf.title
 		if header == "" || (pf.description == "" && pf.title != "") {
@@ -577,7 +578,7 @@ func buildAntigravityElicitationQuestions(activeFields []*agyParsedFormField, by
 			}
 		}
 		qText := firstNonEmptyString(pf.description, pf.title, companionQuestion, fallbackMessage, header)
-		questions = append(questions, PendingQuestion{
+		questions = append(questions, agentproto.PendingQuestion{
 			ID:            pf.id,
 			Header:        header,
 			Question:      qText,
@@ -741,7 +742,7 @@ func sortIndexedAntigravityFormFields(fields []*agyParsedFormField) {
 	}
 }
 
-func parseSchemaChoiceOptions(enumVals []string, titledRaw json.RawMessage) ([]PendingQuestionOption, []string) {
+func parseSchemaChoiceOptions(enumVals []string, titledRaw json.RawMessage) ([]agentproto.PendingQuestionOption, []string) {
 	if len(titledRaw) > 0 {
 		var entries []struct {
 			Const       string `json:"const"`
@@ -749,14 +750,14 @@ func parseSchemaChoiceOptions(enumVals []string, titledRaw json.RawMessage) ([]P
 			Description string `json:"description"`
 		}
 		if json.Unmarshal(titledRaw, &entries) == nil && len(entries) > 0 {
-			var opts []PendingQuestionOption
+			var opts []agentproto.PendingQuestionOption
 			var vals []string
 			for _, e := range entries {
 				if e.Const == "" {
 					continue
 				}
 				lbl := firstNonEmptyString(e.Title, e.Const)
-				opts = append(opts, PendingQuestionOption{
+				opts = append(opts, agentproto.PendingQuestionOption{
 					Label:       lbl,
 					Description: strings.TrimSpace(e.Description),
 				})
@@ -768,13 +769,13 @@ func parseSchemaChoiceOptions(enumVals []string, titledRaw json.RawMessage) ([]P
 		}
 	}
 	if len(enumVals) > 0 {
-		opts := make([]PendingQuestionOption, 0, len(enumVals))
+		opts := make([]agentproto.PendingQuestionOption, 0, len(enumVals))
 		vals := make([]string, 0, len(enumVals))
 		for _, v := range enumVals {
 			if strings.TrimSpace(v) == "" {
 				continue
 			}
-			opts = append(opts, PendingQuestionOption{Label: v})
+			opts = append(opts, agentproto.PendingQuestionOption{Label: v})
 			vals = append(vals, v)
 		}
 		return opts, vals
@@ -832,8 +833,8 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 	}
 
 	if strings.EqualFold(strings.TrimSpace(req.Mode), "url") || strings.TrimSpace(req.URL) != "" {
-		pReq := PendingRequest{
-			Kind:            PendingRequestMcpElicitation,
+		pReq := agentproto.PendingRequest{
+			Kind:            agentproto.PendingRequestMcpElicitation,
 			SessionID:       sessID,
 			ThreadID:        threadID,
 			TurnID:          turnID,
@@ -842,7 +843,7 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 			ElicitationMode: "url",
 			ElicitationURL:  strings.TrimSpace(req.URL),
 		}
-		return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
+		return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision agentproto.RequestDecision) (any, string, error) {
 			switch strings.TrimSpace(decision.Action) {
 			case "accept":
 				return map[string]any{"action": "accept"}, "accepted", nil
@@ -861,8 +862,8 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 		return declineResp, nil
 	}
 	itemID := firstNonEmptyString(req.ElicitationID, newID("ask"))
-	pReq := PendingRequest{
-		Kind:      PendingRequestUserInput,
+	pReq := agentproto.PendingRequest{
+		Kind:      agentproto.PendingRequestUserInput,
 		SessionID: sessID,
 		ThreadID:  threadID,
 		TurnID:    turnID,
@@ -870,7 +871,7 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 		Reason:    req.Message,
 		Questions: questions,
 	}
-	return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision RequestDecision) (any, string, error) {
+	return s.waitPendingRequest(ctx, pReq, cancelResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		switch strings.TrimSpace(decision.Action) {
 		case "", "accept", "answer", "answered":
 			content, err := buildContent(decision.Answers)

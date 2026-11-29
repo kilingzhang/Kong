@@ -5,7 +5,8 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
-	"kong/internal/usagesvc"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,16 +18,16 @@ type turnRuntimeState struct {
 	startingTurnBySession map[string]*pendingTurnStart
 	turnStartedAt         map[turnKey]time.Time
 	thoughtStartedAt      map[itemKey]time.Time
-	liveFileChanges       map[itemKey][]FileChangeMeta
+	liveFileChanges       map[itemKey][]agentproto.FileChangeMeta
 	runningCompactions    map[turnKey][]string
 	stepTimingBySession   map[string]*stepTimingState
 	turnDiffBySession     map[string]string
 	warningsBySession     map[string][]string
 	dismissedWarnBySess   map[string]map[string]bool
 	modelRerouteBySession map[string]string
-	experimentalCfg       ExperimentalConfig
-	promptSuggestions     map[string]PromptSuggestion
-	pendingDriverSugg     map[string]PromptSuggestion
+	experimentalCfg       agentproto.ExperimentalConfig
+	promptSuggestions     map[string]agentproto.PromptSuggestion
+	pendingDriverSugg     map[string]agentproto.PromptSuggestion
 	inFlightSamples       map[string]*inFlightPromptSample
 	sampleSeq             atomic.Uint64
 	titleSamples          map[string]*inFlightTitleSample
@@ -44,7 +45,7 @@ type hookRegistryState struct {
 	hookChain             HookChain
 	mcpGateway            MCPGateway
 	worktreeMgr           WorktreeManager
-	recentCommandsBySess  map[string][]CommandSummary
+	recentCommandsBySess  map[string][]agentproto.CommandSummary
 	touchedFilesBySess    map[string][]string
 	slashHandlers         []SlashCommandHandler
 	interjectionHandlers  []UserInterjectionHandler
@@ -84,12 +85,12 @@ type schedCoordinatorState struct {
 
 type tokenTelemetryState struct {
 	tokenMu                   sync.Mutex
-	tokenUsageBySession       map[string]TokenUsageSnapshot
+	tokenUsageBySession       map[string]agentproto.TokenUsageSnapshot
 	speedBySession            map[string]*sessionSpeedTracker
 	preCompactTokensBySession map[string]int64
-	fakeLimits                *usagesvc.ProviderAccountLimits
+	fakeLimits                *kongproto.ProviderAccountLimits
 	turnSpeedMu               sync.Mutex
-	turnSpeedByKey            map[turnKey]usagesvc.Speed
+	turnSpeedByKey            map[turnKey]kongproto.Speed
 }
 
 type itemStreamState struct {
@@ -99,15 +100,15 @@ type itemStreamState struct {
 	injectedDevItemsBySess     map[string][]json.RawMessage
 	awaitingContextRestore     map[string]bool
 	steeredMarkers             map[string][]steeredTurnMarker
-	answeredInputsBySess       map[string][]AnsweredInputRecord
+	answeredInputsBySess       map[string][]agentproto.AnsweredInputRecord
 	streamMu                   sync.Mutex
 	streamBySession            map[string]*sessionStreamState
 }
 
 type turnQueueState struct {
 	queueMu           sync.Mutex
-	queuedBySession   map[string][]QueuedTurn
-	queuedMetaByID    map[string]TurnOptions
+	queuedBySession   map[string][]agentproto.QueuedTurn
+	queuedMetaByID    map[string]agentproto.TurnOptions
 	drainingBySession map[string]bool
 	beforeSend        QueuedTurnPromptTransform
 }
@@ -120,7 +121,7 @@ type subagentRuntimeState struct {
 	interruptedNativeTurns    map[string]int64
 	wokenSubagents            map[string]int64
 	subagentBackfillInFlight  map[string]bool
-	wakeAttrByTurn            map[string]SubagentStateMeta
+	wakeAttrByTurn            map[string]agentproto.SubagentStateMeta
 	pendingWakes              map[string][]pendingSubagentWake
 	wakeSeq                   uint64
 	disableSubagentParentWake bool
@@ -147,7 +148,7 @@ type bgSearchRecoveryState struct {
 type archiveSweepState struct {
 	autoArchiveMu      sync.Mutex
 	autoArchiveSweepMu sync.Mutex
-	autoArchiveCfg     ArchivePolicyConfig
+	autoArchiveCfg     agentproto.ArchivePolicyConfig
 	autoArchiveTimer   *time.Timer
 }
 
@@ -157,19 +158,19 @@ type worktreeServiceState struct {
 	worktreeLaunches        map[string]*worktreeLaunchState
 	worktreeHandoffInFlight map[string]bool
 	worktreeSetupPTY        SetupScriptPTY
-	onWorktreeSetupChanged  func(sessionID string, snap *WorktreeSetupSnapshot)
-	worktreeTurnDispatcher  func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error
+	onWorktreeSetupChanged  func(sessionID string, snap *agentproto.WorktreeSetupSnapshot)
+	worktreeTurnDispatcher  func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error
 	worktreeBranchGenerator WorktreeBranchTextGenFunc
 }
 
 type serviceEventCallbacks struct {
-	onIndexChanged          func(IndexSnapshot)
+	onIndexChanged          func(agentproto.IndexSnapshot)
 	onSessionArchived       func(sessionID string)
-	onSessionEvent          func(SessionEvent)
-	onTitleEvent            func(TitleEvent)
-	onProviderStatusChanged func(ProviderStatusSnapshot)
-	onRateLimitsUpdated     func(usagesvc.ProviderAccountLimits)
-	onScheduledTasksChanged func(ScheduledTaskListResult)
-	onDraftChanged          func(DraftEvent)
+	onSessionEvent          func(agentproto.SessionEvent)
+	onTitleEvent            func(agentproto.TitleEvent)
+	onProviderStatusChanged func(agentproto.ProviderStatusSnapshot)
+	onRateLimitsUpdated     func(kongproto.ProviderAccountLimits)
+	onScheduledTasksChanged func(agentproto.ScheduledTaskListResult)
+	onDraftChanged          func(agentproto.DraftEvent)
 	webhookBaseURLFn        func() string
 }

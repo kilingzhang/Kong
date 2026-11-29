@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -102,13 +103,13 @@ func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported thread, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-two" }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-two" }) {
 		t.Fatalf("expected thr-two in snapshot sessions: %+v", snap.Sessions)
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-one" }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-one" }) {
 		t.Fatalf("unselected thr-one should not be imported: %+v", snap.Sessions)
 	}
-	if slices.ContainsFunc(snap.ArchivedSessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-arch" }) {
+	if slices.ContainsFunc(snap.ArchivedSessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-arch" }) {
 		t.Fatalf("unselected thr-arch should not be imported: %+v", snap.ArchivedSessions)
 	}
 
@@ -154,7 +155,7 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Claude Repo", repoDir)
@@ -177,10 +178,10 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Claude session, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == id1 }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == id1 }) {
 		t.Fatalf("expected %s to be imported", id1)
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == id2 }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == id2 }) {
 		t.Fatalf("expected unselected %s not to be imported", id2)
 	}
 
@@ -251,10 +252,10 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Antigravity session, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "agy-conv-1" }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "agy-conv-1" }) {
 		t.Fatalf("expected agy-conv-1 to be imported")
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return strings.TrimSpace(s.ActiveNativeThreadID()) == "agy-conv-2" }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return strings.TrimSpace(s.ActiveNativeThreadID()) == "agy-conv-2" }) {
 		t.Fatalf("expected unselected agy-conv-2 not to be imported")
 	}
 
@@ -353,7 +354,7 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	if _, _, err := svc.AddProject("RepoOne", repoOne); err != nil {
@@ -398,7 +399,7 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Resync Repo", repoDir)

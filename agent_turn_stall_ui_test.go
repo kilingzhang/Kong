@@ -3,12 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
@@ -38,8 +37,8 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 
 	now := time.Now()
 	turnStartMs := now.Add(-6 * time.Minute).UnixMilli()
-	stallState := &agentsvc.SessionStallState{
-		Kind:        agentsvc.StallKindSingleCoreSpin,
+	stallState := &agentproto.SessionStallState{
+		Kind:        agentproto.StallKindSingleCoreSpin,
 		SinceMs:     now.Add(-5*time.Minute - 5*time.Second).UnixMilli(),
 		WarnedAtMs:  now.UnixMilli(),
 		ProcessName: "python3",
@@ -143,8 +142,8 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	a := newApp()
 	sessID := "s-reconcile-stall"
-	a.agent.index = agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{{
+	a.agent.index = agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{
 			ID:        sessID,
 			ProjectID: "p-1",
 			Status:    "running",
@@ -152,14 +151,14 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	}
 	sigEmpty := a.sidebarBucketsSignature()
 
-	st1 := &agentsvc.SessionStallState{
-		Kind:        agentsvc.StallKindIdleProcess,
+	st1 := &agentproto.SessionStallState{
+		Kind:        agentproto.StallKindIdleProcess,
 		SinceMs:     1000,
 		ProcessName: "node",
 		ProcessPID:  4242,
 		CPUPercent:  0,
 	}
-	auth := agentsvc.Session{ID: sessID, Status: "running", TurnStall: st1}
+	auth := agentproto.Session{ID: sessID, Status: "running", TurnStall: st1}
 	if !a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected reconcile to report dirty when TurnStall is set")
 	}
@@ -195,22 +194,22 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
 	now := time.UnixMilli(st1.SinceMs).Add(8*time.Minute + 5*time.Second)
-	if got := formatAgentTurnStallText(tx, now, &agentsvc.SessionStallState{
-		Kind:        agentsvc.StallKindIdleProcess,
+	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+		Kind:        agentproto.StallKindIdleProcess,
 		SinceMs:     st1.SinceMs,
 		ProcessName: "node",
 		ProcessPID:  4242,
 	}); got != "node (PID 4242) idle with no output for 8m" {
 		t.Fatalf("idle text = %q", got)
 	}
-	if got := formatAgentTurnStallText(tx, now, &agentsvc.SessionStallState{
-		Kind:    agentsvc.StallKindChannelSilent,
+	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+		Kind:    agentproto.StallKindChannelSilent,
 		SinceMs: st1.SinceMs,
 	}); got != "No response from agent for 8m" {
 		t.Fatalf("channel silent text = %q", got)
 	}
-	if got := formatAgentTurnStallText(tx, now, &agentsvc.SessionStallState{
-		Kind:    agentsvc.StallKindSilentOutput,
+	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+		Kind:    agentproto.StallKindSilentOutput,
 		SinceMs: st1.SinceMs,
 		Command: "cargo test",
 	}); got != "No output for 8m · cargo test" {

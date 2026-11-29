@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,9 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/workshopslot"
 )
 
 func writeMiniRepoFiles(t *testing.T, dir string, files map[string]string) {
@@ -103,7 +106,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	var (
 		evMu       sync.Mutex
-		selfEvents []creation.StatusSnapshot
+		selfEvents []kongproto.StatusSnapshot
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -113,7 +116,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "creation_changed" {
-				var snap creation.StatusSnapshot
+				var snap kongproto.StatusSnapshot
 				if json.Unmarshal(ev.Data, &snap) == nil {
 					evMu.Lock()
 					selfEvents = append(selfEvents, snap)
@@ -128,7 +131,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 	defer c.Close(context.Background())
 
 	// 1. Initial creation.status with v1 bundle info -> repo not yet unpacked.
-	var st creation.StatusSnapshot
+	var st kongproto.StatusSnapshot
 	if _, err := c.Call(ctx, "creation.status", map[string]any{
 		"active_slot":       "factory",
 		"core_build_id":     "factory",
@@ -144,34 +147,34 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	// 2. creation.open_session unpacks src.tar.zst and creates isolated creation session.
 	var openRes struct {
-		Project agentsvc.Project        `json:"project"`
-		Session agentsvc.Session        `json:"session"`
-		Status  creation.StatusSnapshot `json:"status"`
+		Project agentproto.Project       `json:"project"`
+		Session agentproto.Session       `json:"session"`
+		Status  kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{}, &openRes); err != nil {
 		t.Fatalf("creation.open_session: %v", err)
 	}
-	if !openRes.Project.IsCreation() || openRes.Project.Name != agentsvc.CreationProjectName || !openRes.Session.IsCreation() || !openRes.Status.RepoReady {
+	if !openRes.Project.IsCreation() || openRes.Project.Name != agentproto.CreationProjectName || !openRes.Session.IsCreation() || !openRes.Status.RepoReady {
 		t.Fatalf("unexpected open_session response: %+v", openRes)
 	}
 
 	// 3. Record a clean feature (cfg.go bottom line) + a conflicting feature (ui.go top line).
-	_ = os.WriteFile(filepath.Join(creation.RepoDir(stateDir), "cfg.go"),
+	_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "cfg.go"),
 		[]byte("package main\n\nconst a = 1\nconst b = 2\nconst c = 99\n"), 0o644)
 	fClean, err := creation.RecordFeatureFromWorktree(stateDir, creation.RecordFeatureRequest{
 		Title:   "Update c",
-		Receipt: &creation.GateReceipt{V: 1, BuildID: "b1", BaseVersion: "1.0.0"},
+		Receipt: &kongproto.GateReceipt{V: 1, BuildID: "b1", BaseVersion: "1.0.0"},
 	})
 	if err != nil || fClean == nil {
 		t.Fatalf("record fClean: %v", err)
 	}
 
-	_ = os.WriteFile(filepath.Join(creation.RepoDir(stateDir), "ui.go"),
+	_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "ui.go"),
 		[]byte("package main\n\nconst appLabel = \"Kong Custom\"\nconst extra = \"old\"\n"), 0o644)
 	fConf, err := creation.RecordFeatureFromWorktree(stateDir, creation.RecordFeatureRequest{
 		Title:         "Custom Label",
 		PromptSummary: "Rename Kong inside " + stateDir,
-		Receipt:       &creation.GateReceipt{V: 1, BuildID: "b2", BaseVersion: "1.0.0"},
+		Receipt:       &kongproto.GateReceipt{V: 1, BuildID: "b2", BaseVersion: "1.0.0"},
 	})
 	if err != nil || fConf == nil {
 		t.Fatalf("record fConf: %v", err)
@@ -179,9 +182,9 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	// 4. Toggle fConf off & back on via RPC + export sanitized contribution patch.
 	var toggleRes struct {
-		Feature     creation.FeaturePatch   `json:"feature"`
-		AllDisabled bool                    `json:"all_disabled"`
-		Status      creation.StatusSnapshot `json:"status"`
+		Feature     kongproto.FeaturePatch   `json:"feature"`
+		AllDisabled bool                     `json:"all_disabled"`
+		Status      kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.feature.toggle", map[string]any{"feature_id": fConf.ID, "enabled": false}, &toggleRes); err != nil {
 		t.Fatalf("toggle off: %v", err)
@@ -193,7 +196,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 		t.Fatalf("toggle on: %v", err)
 	}
 
-	var expRes creation.ExportResult
+	var expRes kongproto.ExportResult
 	if _, err := c.Call(ctx, "creation.feature.export_patch", map[string]any{"feature_id": fConf.ID}, &expRes); err != nil {
 		t.Fatalf("export_patch: %v", err)
 	}
@@ -202,7 +205,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 	}
 
 	// 5. Simulate official upgrade (v1 -> v2) via creation.status.
-	var upgSt creation.StatusSnapshot
+	var upgSt kongproto.StatusSnapshot
 	if _, err := c.Call(ctx, "creation.status", map[string]any{
 		"active_slot":             "factory",
 		"archive_path":            arcV2,
@@ -219,8 +222,8 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	// 6. Call creation.migration.adapt -> returns AI adaptation prompt + session.
 	var adaptRes struct {
-		Session agentsvc.Session `json:"session"`
-		Prompt  string           `json:"prompt"`
+		Session agentproto.Session `json:"session"`
+		Prompt  string             `json:"prompt"`
 	}
 	if _, err := c.Call(ctx, "creation.migration.adapt", map[string]any{"feature_id": fConf.ID}, &adaptRes); err != nil {
 		t.Fatalf("creation.migration.adapt: %v", err)
@@ -323,9 +326,9 @@ func TestCreationBundleInfoReanchorsMovedBundleAndOpenSessionBootstrapsDirectly(
 	defer c.Close(context.Background())
 
 	var openRes struct {
-		Project agentsvc.Project        `json:"project"`
-		Session agentsvc.Session        `json:"session"`
-		Status  creation.StatusSnapshot `json:"status"`
+		Project agentproto.Project       `json:"project"`
+		Session agentproto.Session       `json:"session"`
+		Status  kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{
 		"title":               "Creation Mode",
@@ -336,7 +339,7 @@ func TestCreationBundleInfoReanchorsMovedBundleAndOpenSessionBootstrapsDirectly(
 	}, &openRes); err != nil {
 		t.Fatalf("creation.open_session direct bootstrap failed: %v", err)
 	}
-	if !openRes.Status.RepoReady || !openRes.Project.IsCreation() || openRes.Project.Name != agentsvc.CreationProjectName || !openRes.Session.IsCreation() {
+	if !openRes.Status.RepoReady || !openRes.Project.IsCreation() || openRes.Project.Name != agentproto.CreationProjectName || !openRes.Session.IsCreation() {
 		t.Fatalf("unexpected direct open_session result: %+v", openRes)
 	}
 }
@@ -354,7 +357,7 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	archiveSHA, err := creation.FileSHA256(arcPath)
+	archiveSHA, err := workshopslot.FileSHA256(arcPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,9 +413,9 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 
 	// 1. Slim open_session without any bundled src.tar.zst must open immediately with RepoReady=false.
 	var openRes struct {
-		Project agentsvc.Project        `json:"project"`
-		Session agentsvc.Session        `json:"session"`
-		Status  creation.StatusSnapshot `json:"status"`
+		Project agentproto.Project       `json:"project"`
+		Session agentproto.Session       `json:"session"`
+		Status  kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{
 		"title":                 "Creation Mode",
@@ -428,17 +431,17 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 		t.Fatalf("expected non-blocking open with RepoReady=false, got %+v", openRes)
 	}
 
-	waitSourceDone := func() creation.StatusSnapshot {
+	waitSourceDone := func() kongproto.StatusSnapshot {
 		dl := time.Now().Add(5 * time.Second)
 		for time.Now().Before(dl) {
-			var snap creation.StatusSnapshot
+			var snap kongproto.StatusSnapshot
 			if _, sErr := c.Call(ctx, "creation.status", map[string]any{}, &snap); sErr == nil && !snap.SourceInstalling {
 				return snap
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 		t.Fatal("timed out waiting for creation.source.setup")
-		return creation.StatusSnapshot{}
+		return kongproto.StatusSnapshot{}
 	}
 
 	// 2. Tampered remote archive must be rejected via SHA-256 verification and leave RepoReady=false.
@@ -462,7 +465,7 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 	if !okSnap.RepoReady || okSnap.SourceError != "" || okSnap.BaselineVersion != "1.2.0" || okSnap.BaselineSHA256 != srcSHA {
 		t.Fatalf("expected ready source workspace after on-demand download, got %+v", okSnap)
 	}
-	if _, err := os.Stat(filepath.Join(creation.RepoDir(stateDir), "go.mod")); err != nil {
+	if _, err := os.Stat(filepath.Join(workshopslot.RepoDir(stateDir), "go.mod")); err != nil {
 		t.Fatalf("expected unpacked repo/go.mod: %v", err)
 	}
 
@@ -545,7 +548,7 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 	defer c.Close(context.Background())
 
 	var openRes struct {
-		Status creation.StatusSnapshot `json:"status"`
+		Status kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{
 		"archive_path":      arcV1,
@@ -556,37 +559,37 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 	}
 
 	// Modify ui.go and populate pending slot artifacts.
-	uiPath := filepath.Join(creation.RepoDir(stateDir), "ui.go")
+	uiPath := filepath.Join(workshopslot.RepoDir(stateDir), "ui.go")
 	if err := os.WriteFile(uiPath, []byte("package main\nconst mode = \"minimal\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pendingDir := creation.SlotDir(stateDir, creation.SlotPending)
-	if err := creation.EnsurePrivateDir(pendingDir); err != nil {
+	pendingDir := workshopslot.SlotDir(stateDir, kongproto.SlotPending)
+	if err := workshopslot.EnsurePrivateDir(pendingDir); err != nil {
 		t.Fatal(err)
 	}
 	dylibBytes := []byte("pending-dylib-rpc")
-	if err := creation.WriteBytesAtomic(filepath.Join(pendingDir, "libKongCore.dylib"), dylibBytes, 0o700); err != nil {
+	if err := workshopslot.WriteBytesAtomic(filepath.Join(pendingDir, "libKongCore.dylib"), dylibBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rec := &creation.GateReceipt{
+	rec := &kongproto.GateReceipt{
 		V:           1,
 		BuildID:     "sd-rpc-1",
 		BaseVersion: "1.0.0",
 		SrcSHA256:   srcSHA,
 		DylibCDHash: "0123456789abcdef0123456789abcdef01234567",
 	}
-	if dSha, dErr := creation.FileSHA256(filepath.Join(pendingDir, "libKongCore.dylib")); dErr == nil {
+	if dSha, dErr := workshopslot.FileSHA256(filepath.Join(pendingDir, "libKongCore.dylib")); dErr == nil {
 		rec.DylibSHA256 = dSha
 	}
-	_ = creation.WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), rec)
+	_ = workshopslot.WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), rec)
 
 	// 1. Save pending slot via creation.version.save.
 	var saveOut struct {
-		Version *creation.SavedVersion  `json:"version"`
-		Status  creation.StatusSnapshot `json:"status"`
+		Version *kongproto.SavedVersion  `json:"version"`
+		Status  kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.save", map[string]any{
-		"source_slot": creation.SlotPending,
+		"source_slot": kongproto.SlotPending,
 		"name":        "极简模式",
 		"set_working": true,
 	}, &saveOut); err != nil {
@@ -598,10 +601,10 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 	vID := saveOut.Version.ID
 
 	// Simulate slot-a running this version.
-	_ = creation.SetActiveSlotWithVersion(stateDir, creation.SlotA, "creation", rec.BuildID, vID)
-	var activeSnap creation.StatusSnapshot
+	_ = workshopslot.SetActiveSlotWithVersion(stateDir, kongproto.SlotA, "creation", rec.BuildID, vID)
+	var activeSnap kongproto.StatusSnapshot
 	if _, err := c.Call(ctx, "creation.status", map[string]any{
-		"active_slot":   creation.SlotA,
+		"active_slot":   kongproto.SlotA,
 		"core_build_id": rec.BuildID,
 	}, &activeSnap); err != nil {
 		t.Fatalf("creation.status custom slot: %v", err)
@@ -612,7 +615,7 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 2. Rename via RPC.
 	var renameOut struct {
-		Status creation.StatusSnapshot `json:"status"`
+		Status kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.rename", map[string]any{
 		"version_id": vID,
@@ -626,11 +629,11 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 3. Checkout Factory ("factory") via RPC -> resets repo while runtime remains slot-a.
 	var checkoutOut struct {
-		Session agentsvc.Session        `json:"session"`
-		Status  creation.StatusSnapshot `json:"status"`
+		Session agentproto.Session       `json:"session"`
+		Status  kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.checkout", map[string]any{
-		"version_id":   creation.SlotFactory,
+		"version_id":   kongproto.SlotFactory,
 		"open_session": true,
 	}, &checkoutOut); err != nil {
 		t.Fatalf("creation.version.checkout factory: %v", err)
@@ -645,9 +648,9 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 4. Stage saved version back to pending/ via creation.version.stage_activate.
 	var stageOut struct {
-		ReadyForHotswap bool                    `json:"ready_for_hotswap"`
-		Rebuilding      bool                    `json:"rebuilding"`
-		Status          creation.StatusSnapshot `json:"status"`
+		ReadyForHotswap bool                     `json:"ready_for_hotswap"`
+		Rebuilding      bool                     `json:"rebuilding"`
+		Status          kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.stage_activate", map[string]any{
 		"version_id": vID,
@@ -660,7 +663,7 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 5. Delete via RPC.
 	var delOut struct {
-		Status creation.StatusSnapshot `json:"status"`
+		Status kongproto.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.delete", map[string]any{
 		"version_id": vID,
@@ -740,7 +743,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 		t.Fatalf("creation.open_session: %v", err)
 	}
 
-	uiPath := filepath.Join(creation.RepoDir(stateDir), "ui.go")
+	uiPath := filepath.Join(workshopslot.RepoDir(stateDir), "ui.go")
 	orig, err := os.ReadFile(uiPath)
 	if err != nil {
 		t.Fatal(err)
@@ -749,7 +752,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var st creation.StatusSnapshot
+	var st kongproto.StatusSnapshot
 	if _, err := c.Call(ctx, "creation.status", map[string]any{}, &st); err != nil {
 		t.Fatalf("creation.status dirty: %v", err)
 	}
@@ -760,7 +763,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 	if err := os.WriteFile(uiPath, orig, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var cleanSt creation.StatusSnapshot
+	var cleanSt kongproto.StatusSnapshot
 	if _, err := c.Call(ctx, "creation.status", map[string]any{}, &cleanSt); err != nil {
 		t.Fatalf("creation.status clean: %v", err)
 	}

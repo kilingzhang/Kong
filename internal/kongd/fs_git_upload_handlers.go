@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,7 +153,7 @@ func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ kongproto.Principa
 	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && out.WorktreePath != "" {
 		wt := out.WorktreePath
 		br := out.Branch
-		_, _, _ = s.agent.UpdateSessionWorkspace(sid, agentsvc.SessionWorkspacePatch{
+		_, _, _ = s.agent.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 			WorktreePath: &wt,
 			Branch:       &br,
 		})

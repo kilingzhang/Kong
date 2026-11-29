@@ -12,7 +12,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
-	"kong/internal/usagesvc"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -43,7 +42,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 	var a *app
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: stateDir,
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			post(func() {
 				if a != nil {
 					a.recordLocalAgentIndex(snap)
@@ -54,7 +53,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 				}
 			})
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			post(func() {
 				if a != nil {
 					a.applyAgentSessionEvent(ev)
@@ -64,7 +63,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 				}
 			})
 		},
-		OnTitleEvent: func(tev agentsvc.TitleEvent) {
+		OnTitleEvent: func(tev agentproto.TitleEvent) {
 			post(func() {
 				if a != nil {
 					a.handleAgentTitleEvent(tev)
@@ -72,14 +71,14 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 				}
 			})
 		},
-		OnProviderStatusChanged: func(snap agentsvc.ProviderStatusSnapshot) {
+		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {
 			post(func() {
 				if a != nil && a.applyProviderStatusSnapshot(localServerID, snap) {
 					a.invalidateAllWindows()
 				}
 			})
 		},
-		OnRateLimitsUpdated: func(acct usagesvc.ProviderAccountLimits) {
+		OnRateLimitsUpdated: func(acct kongproto.ProviderAccountLimits) {
 			post(func() {
 				if a != nil {
 					a.applyUsageRateLimitsEvent(localServerID, acct)
@@ -164,11 +163,11 @@ func (h *sandboxIntegrationHarness) pumpUntilIdle(tt *testpreview.Tester, sessID
 
 func (h *sandboxIntegrationHarness) createFakeSession(title string) string {
 	h.t.Helper()
-	sess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   h.projID,
 		Title:       title,
 		Engine:      agentproto.EngineFake,
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		h.t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -621,7 +620,7 @@ func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsT
 	a := h.app
 	hasAuto := func(opts []selectOption) bool {
 		for _, o := range opts {
-			if o.Value == agentsvc.RuntimeModeAuto {
+			if o.Value == agentproto.RuntimeModeAuto {
 				return true
 			}
 		}

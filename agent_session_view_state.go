@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"time"
 )
 
@@ -86,9 +86,9 @@ type agentSessionSavedPaneState struct {
 	savedScrollY                  float32
 	savedPinnedBottom             bool
 	savedAttachments              []string
-	savedMedia                    []agentsvc.MediaInput
-	savedSelectedSkills           []agentsvc.SkillInput
-	savedMentions                 []agentsvc.MentionInput
+	savedMedia                    []agentproto.MediaInput
+	savedSelectedSkills           []agentproto.SkillInput
+	savedMentions                 []agentproto.MentionInput
 	savedReqQuestionIdx           int
 	savedReqActiveID              string
 	savedReqScopeSession          bool
@@ -103,13 +103,13 @@ type agentSessionSchedUIState struct {
 	orchestratorSoftGateNotice string
 	orchestratorPaneUI         *orchestratorPaneUIState
 	wireInspectorUI            *wireInspectorUIState
-	schedulerEvents            []agentsvc.SchedulerEventMeta
+	schedulerEvents            []agentproto.SchedulerEventMeta
 	swarmBoard                 *agentSwarmBoardView
 	swarmBoardUI               *swarmBoardUIState
 	swarmDeltaInFlight         bool
 	swarmDeltaRequestedZero    bool
 	swarmDeltaLastAfterSeq     int64
-	queuedTurns                []agentsvc.QueuedTurn
+	queuedTurns                []agentproto.QueuedTurn
 	queueEventSeq              uint64
 	queueOpInFlight            map[string]bool
 	optQueueActions            map[string]string

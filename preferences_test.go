@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -329,8 +329,8 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 			Label:      "kong-lab-pc-01",
 			Online:     true,
 			NodeConfig: &remoteNC,
-			AgentIndex: agentsvc.IndexSnapshot{
-				Projects: []agentsvc.Project{
+			AgentIndex: agentproto.IndexSnapshot{
+				Projects: []agentproto.Project{
 					{ID: remoteRawProjID, Name: "RemoteRepo", RootPath: "/srv/remote"},
 				},
 			},
@@ -345,37 +345,37 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 			Driver string `json:"driver"`
 		}
 		_ = json.Unmarshal(raw, &in)
-		switch agentsvc.NormalizeEngine(in.Driver) {
-		case agentsvc.EngineCodex:
+		switch agentproto.NormalizeEngine(in.Driver) {
+		case agentproto.EngineCodex:
 			if nodeID != remoteNodeID {
-				return agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{Running: true, CodexPath: "/usr/local/bin/codex"}), nil
+				return agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{Running: true, CodexPath: "/usr/local/bin/codex"}), nil
 			}
-			return agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{
+			return agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{
 				Running:   true,
 				CodexPath: "/usr/bin/codex",
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{Model: "gpt-remote-only", DisplayName: "GPT Remote Only", SupportedEfforts: []string{"low", "high"}},
 				},
 			}), nil
-		case agentsvc.EngineAntigravity:
+		case agentproto.EngineAntigravity:
 			if nodeID != remoteNodeID {
-				return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{}), nil
+				return agentproto.BuildAntigravityProviderStatusSnapshot(agentproto.AntigravityStatus{}), nil
 			}
 			// Cold-start remote server: installed & signed in, empty cached models.
-			return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{
+			return agentproto.BuildAntigravityProviderStatusSnapshot(agentproto.AntigravityStatus{
 				Installed: true,
-				Account:   agentsvc.AccountStatus{SignedIn: true},
+				Account:   agentproto.AccountStatus{SignedIn: true},
 			}), nil
-		case agentsvc.EngineClaude:
+		case agentproto.EngineClaude:
 			if nodeID != remoteNodeID {
-				return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{}), nil
+				return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{}), nil
 			}
-			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{
+			return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{
 				Installed: true,
 				Probed:    false,
 			}), nil
 		default:
-			return agentsvc.ProviderStatusSnapshot{Driver: in.Driver}, nil
+			return agentproto.ProviderStatusSnapshot{Driver: in.Driver}, nil
 		}
 	})
 	gw.Handle("provider.refresh", func(_ context.Context, nodeID string, raw json.RawMessage) (any, error) {
@@ -383,45 +383,45 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 			Driver string `json:"driver"`
 		}
 		_ = json.Unmarshal(raw, &in)
-		switch agentsvc.NormalizeEngine(in.Driver) {
-		case agentsvc.EngineAntigravity:
+		switch agentproto.NormalizeEngine(in.Driver) {
+		case agentproto.EngineAntigravity:
 			if nodeID != remoteNodeID {
-				return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{}), nil
+				return agentproto.BuildAntigravityProviderStatusSnapshot(agentproto.AntigravityStatus{}), nil
 			}
 			if agyRefreshAttempts.Add(1) == 1 {
 				return nil, errors.New("transient p2p timeout")
 			}
-			return agentsvc.BuildAntigravityProviderStatusSnapshot(agentsvc.AntigravityStatus{
+			return agentproto.BuildAntigravityProviderStatusSnapshot(agentproto.AntigravityStatus{
 				Installed: true,
-				Account:   agentsvc.AccountStatus{SignedIn: true},
-				Models: []agentsvc.ModelOption{
+				Account:   agentproto.AccountStatus{SignedIn: true},
+				Models: []agentproto.ModelOption{
 					{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true},
 				},
 			}), nil
-		case agentsvc.EngineClaude:
+		case agentproto.EngineClaude:
 			if nodeID != remoteNodeID {
-				return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{}), nil
+				return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{}), nil
 			}
-			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{
+			return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{
 				Installed: true,
 				Probed:    true,
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{Model: "codemaker/deepseek-flash[1m]", DisplayName: "DeepSeek Flash 1M"},
 				},
 			}), nil
 		default:
-			return agentsvc.ProviderStatusSnapshot{Driver: in.Driver}, nil
+			return agentproto.ProviderStatusSnapshot{Driver: in.Driver}, nil
 		}
 	})
 	gw.Handle("provider.binary.list", func(_ context.Context, nodeID string, _ json.RawMessage) (any, error) {
 		if nodeID != remoteNodeID {
-			return map[string]agentsvc.ProviderBinaryState{}, nil
+			return map[string]agentproto.ProviderBinaryState{}, nil
 		}
 		if extListAttempts.Add(1) == 1 {
 			return nil, errors.New("transient p2p timeout")
 		}
-		return map[string]agentsvc.ProviderBinaryState{
-			agentsvc.EngineCursor: {Driver: agentsvc.EngineCursor, Installed: true},
+		return map[string]agentproto.ProviderBinaryState{
+			agentproto.EngineCursor: {Driver: agentproto.EngineCursor, Installed: true},
 		}, nil
 	})
 
@@ -449,11 +449,11 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 
 	// 2. Custom Claude favorite is NOT prematurely hidden on remote server while Probed==false.
 	//    Calling favoriteComposerModelRows also triggers the first (failing) cli.runtime.list probe.
-	a.applyClaudeStatus(remoteNodeID, agentsvc.ClaudeStatus{Installed: true, Probed: false})
-	favs := a.favoriteComposerModelRows(a.msg(), remoteNodeID, true, agentsvc.EngineCodex)
+	a.applyClaudeStatus(remoteNodeID, agentproto.ClaudeStatus{Installed: true, Probed: false})
+	favs := a.favoriteComposerModelRows(a.msg(), remoteNodeID, true, agentproto.EngineCodex)
 	foundCustomClaude := false
 	for _, r := range favs {
-		if r.Engine == agentsvc.EngineClaude && r.Value == "codemaker/deepseek-flash[1m]" {
+		if r.Engine == agentproto.EngineClaude && r.Value == "codemaker/deepseek-flash[1m]" {
 			foundCustomClaude = true
 			break
 		}
@@ -499,12 +499,12 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.extBinariesByServer[remoteNodeID][agentsvc.EngineCursor].Installed {
+	if !a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.extBinariesByServer[remoteNodeID][agentproto.EngineCursor].Installed {
 		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.binExtB.extBinariesServerLoaded[remoteNodeID], a.agent.binExtB.extBinariesByServer[remoteNodeID])
 	}
 
 	// Retry Antigravity via scope switch -> second attempt succeeds!
-	a.ensureModelCatalogForScopeAsync(remoteNodeID, agentsvc.EngineAntigravity)
+	a.ensureModelCatalogForScopeAsync(remoteNodeID, agentproto.EngineAntigravity)
 	if agyMods := a.antigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
 		t.Fatalf("expected Antigravity retry after transient refresh failure to populate models, got %+v (attempts=%d)", agyMods, agyRefreshAttempts.Load())
 	}

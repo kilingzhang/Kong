@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,8 +12,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -443,7 +442,7 @@ func (a *app) explorerHeaderChromeVisible(blk *UIBlock, root string) bool {
 	return len(data.Entries) > 0
 }
 
-func (a *app) syncExplorersAfterFileChange(sessionID string, changes []agentsvc.FileChangeMeta, completed bool) {
+func (a *app) syncExplorersAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 	if !completed || len(changes) == 0 || a.layout == nil {
 		return
 	}

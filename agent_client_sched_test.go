@@ -2,22 +2,21 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 func TestRouteAgentRPC_WrappedProfileUpsertPreservesServerID(t *testing.T) {
 	a := &app{}
-	prof := agentsvc.ExecutionProfile{
+	prof := agentproto.ExecutionProfile{
 		ID:                 "remote-gpu-worker",
-		Driver:             agentsvc.DriverRemote,
+		Driver:             agentproto.DriverRemote,
 		ProviderInstanceID: "remote:linux-gpu",
 		ServerID:           "host:linux-gpu",
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 		PreferHeteroAuthor: true,
-		FailoverChain:      []string{agentsvc.ProfileSlotExecutor},
+		FailoverChain:      []string{agentproto.ProfileSlotExecutor},
 	}
 
 	// agentUpsertProfile wraps profile under {"profile": ...} so routeAgentRPC routes to the
@@ -33,7 +32,7 @@ func TestRouteAgentRPC_WrappedProfileUpsertPreservesServerID(t *testing.T) {
 		t.Fatalf("marshal rewritten params: %v", err)
 	}
 	var decoded struct {
-		Profile agentsvc.ExecutionProfile `json:"profile"`
+		Profile agentproto.ExecutionProfile `json:"profile"`
 	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal rewritten params: %v", err)
@@ -54,7 +53,7 @@ func TestQualifyAgentResponseJSON_QualifiesSwarmSenderSessionID(t *testing.T) {
 		"messages":[{"seq":2,"sender":"worker-1","sender_session_id":"sess-w1","text":"hi"}]
 	}`)
 	qualified := qualifyAgentRawPayload("host:linux-gpu", raw)
-	var out agentsvc.SwarmBoardDelta
+	var out agentproto.SwarmBoardDelta
 	if err := json.Unmarshal(qualified, &out); err != nil {
 		t.Fatalf("unmarshal qualified delta: %v", err)
 	}
@@ -71,16 +70,16 @@ func TestApplyAgentSwarmBoardDelta_ZeroLastSeqDoesNotAdvanceCursor(t *testing.T)
 	a := &app{}
 	a.agent.sessions = make(map[string]*agentSessionView)
 
-	a.applyAgentSwarmBoardDelta("sess-1", agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-1",
 		LastSeq: 3,
-		Messages: []agentsvc.SwarmBoardMessage{
+		Messages: []agentproto.SwarmBoardMessage{
 			{Seq: 1, Sender: "coord", Text: "m1"},
 			{Seq: 3, Sender: "worker", Text: "m3"},
 		},
 	})
 	// Simulate an envelope-trimmed fallback notification (LastSeq=0, HasMore=true, Messages=nil).
-	a.applyAgentSwarmBoardDelta("sess-1", agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-1",
 		LastSeq: 0,
 		HasMore: true,

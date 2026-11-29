@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
@@ -122,7 +122,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 		if reviewPending {
 			return
 		}
-		var opts agentsvc.ReviewStartOptions
+		var opts agentproto.ReviewStartOptions
 		opts.TargetKind = pv.reqDeck.reviewTargetKind
 		switch pv.reqDeck.reviewTargetKind {
 		case "baseBranch":
@@ -251,7 +251,7 @@ func (a *app) renderAgentReviewBody(c *ui.Context, surf agentSurfaceSpec, args a
 
 func (a *app) renderAgentSessionNoticesBar(
 	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	sv *agentSessionView, sess agentsvc.Session,
+	sv *agentSessionView, sess agentproto.Session,
 ) {
 	if sv == nil {
 		return
@@ -437,7 +437,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 					}
 				}
 				st.triggerBurst(c, disableMotion)
-				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "accept",
 					Answers:            buildAgentDynamicToolAnswers(pv),
 					HandlerAttribution: "user",
@@ -458,7 +458,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 				Key: "dyntool-decline-" + req.ID, Label: tx.AgentReqDecline(),
 				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "decline",
 						HandlerAttribution: "user",
 					})
@@ -481,7 +481,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 				Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
 					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "accept",
 						Answers:            buildAgentDynamicToolAnswers(pv),
 						HandlerAttribution: "user",

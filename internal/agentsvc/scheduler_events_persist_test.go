@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 )
 
@@ -24,8 +25,8 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc1.store.UpdateSession(sess.ID, func(st *Session) {
-		st.UserSelection.Driver = DriverACP
+	if _, _, err := svc1.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.UserSelection.Driver = agentproto.DriverACP
 		st.UserSelection.ProviderInstanceID = "acp:antigravity"
 	}); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -33,7 +34,7 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 
 	// Simulate real /goal lifecycle:
 	// 1. goal_set emitted just before Turn 1 starts (TargetTurnID empty).
-	svc1.EmitSchedulerEvent(sess.ID, SchedulerEventMeta{
+	svc1.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
 		Module:      "goal",
 		EventKind:   "goal_set",
 		Title:       "Goal activated",
@@ -44,13 +45,13 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 	svc1.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-goal-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:        "turn-1",
 				Status:        "completed",
 				StartedAtMs:   1050,
 				CompletedAtMs: 2500,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 测试下 goal", StartedAtMs: 1050, CompletedAtMs: 1050, Status: "completed"},
 					{ID: "cmd-1", Kind: "command", Command: "git status --short", StartedAtMs: 1200, CompletedAtMs: 1500, Status: "completed"},
 					{ID: "a-1", Kind: "assistant", Text: "已完成 goal 功能测试。", StartedAtMs: 2200, CompletedAtMs: 2500, Status: "completed"},
@@ -59,7 +60,7 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 		},
 	})
 	// 3. goal_completed emitted mid-turn (after command, before final assistant reply).
-	svc1.EmitSchedulerEvent(sess.ID, SchedulerEventMeta{
+	svc1.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
 		Module:       "goal",
 		EventKind:    "goal_completed",
 		Title:        "Goal completed",
@@ -122,13 +123,13 @@ func TestArtideckReviewHydratesBeforeProviderHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded, err := json.Marshal(empty)
-	var decoded HydrateResult
+	var decoded agentproto.HydrateResult
 	if err != nil || json.Unmarshal(encoded, &decoded) != nil || decoded.SupplementalItems == nil {
 		t.Fatalf("empty additive history must survive transfer: %+v, %v", decoded, err)
 	}
-	notice, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
+	notice, err := svc.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
 		PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
-		Artifact: ArtifactCardMeta{Kind: "document", Slug: "review"},
+		Artifact: agentproto.ArtifactCardMeta{Kind: "document", Slug: "review"},
 	}, "timeline_card_only")
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ Check go.mod.
 	}
 
 	skills := DiscoverSkills(cfgDir, cwd)
-	byName := make(map[string]agentsvc.SkillMeta, len(skills))
+	byName := make(map[string]agentproto.SkillMeta, len(skills))
 	for _, sk := range skills {
 		byName[sk.Name] = sk
 	}
@@ -112,7 +113,7 @@ func TestDiscoverSkillsPluginsUserInvocationOnlyAndOverrides(t *testing.T) {
 		Cwd:        cwd,
 		LaunchArgs: `--plugin-dir "` + pluginDir + `"`,
 	})
-	byName := make(map[string]agentsvc.SkillMeta, len(skills))
+	byName := make(map[string]agentproto.SkillMeta, len(skills))
 	for _, sk := range skills {
 		byName[sk.Name] = sk
 	}
@@ -275,7 +276,7 @@ func TestDiscoverSkillsShadowsUniversalWhenMerged(t *testing.T) {
 	}
 	defer svc.Close()
 
-	if _, err := svc.ConfigureClaude(context.Background(), agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	drv := NewDriver(Options{Service: svc})
@@ -285,7 +286,7 @@ func TestDiscoverSkillsShadowsUniversalWhenMerged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListClaudeSkills: %v", err)
 	}
-	byName := make(map[string]agentsvc.SkillMeta, len(claudeSkills))
+	byName := make(map[string]agentproto.SkillMeta, len(claudeSkills))
 	for _, sk := range claudeSkills {
 		byName[sk.Name] = sk
 	}
@@ -303,11 +304,11 @@ func TestDiscoverSkillsShadowsUniversalWhenMerged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	scopedSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentsvc.EngineClaude, true)
+	scopedSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentproto.EngineClaude, true)
 	if err != nil {
 		t.Fatalf("ListSkillsForEngine(claude): %v", err)
 	}
-	scopedByName := make(map[string]agentsvc.SkillMeta, len(scopedSkills))
+	scopedByName := make(map[string]agentproto.SkillMeta, len(scopedSkills))
 	for _, sk := range scopedSkills {
 		scopedByName[sk.Name] = sk
 	}

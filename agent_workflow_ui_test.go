@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -47,10 +47,10 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	parent, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Root Session",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-sonnet-4-6",
 	})
 	if err != nil {
@@ -58,22 +58,22 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	}
 
 	phaseZero := 0
-	wf := &agentsvc.SubagentWorkflowMeta{
+	wf := &agentproto.SubagentWorkflowMeta{
 		Name:   "Release Check",
-		Phases: []agentsvc.SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
-		Agents: []agentsvc.SubagentWorkflowAgent{
+		Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Audit"}},
+		Agents: []agentproto.SubagentWorkflowAgent{
 			{Index: 0, Label: "A1", State: "completed", PhaseIndex: &phaseZero},
 			{Index: 1, Label: "A2", State: "completed", PhaseIndex: &phaseZero},
 			{Index: 2, Label: "A3", State: "running", PhaseIndex: &phaseZero},
 		},
 	}
-	coordSess, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	coordSess, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		SubagentID:      "claude:wf-row-1",
 		TaskType:        "local_workflow",
 		Title:           "Workflow · Release Check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		Workflow:        wf,
 	})
 	if err != nil {
@@ -87,24 +87,24 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run workflow check"},
 		{
-			ID: "subagent:wf-row-1", TurnID: "t1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "subagent:wf-row-1", TurnID: "t1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SessionID:  coordSess.ID,
 				SubagentID: "claude:wf-row-1",
 				TaskType:   "local_workflow",
 				Title:      "Workflow · Release Check",
-				Status:     agentsvc.SubagentStatusRunning,
+				Status:     agentproto.SubagentStatusRunning,
 				Workflow:   wf,
 			}},
 		},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Completed: true, Status: "completed", Text: "Launched workflow."},
 		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "Inspect legacy detached agent"},
 		{
-			ID: "subagent:orphan-1", TurnID: "t2", Kind: "subagent", Status: agentsvc.SubagentStatusRunning,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			ID: "subagent:orphan-1", TurnID: "t2", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "claude:orphan-1",
 				Title:      "Legacy Detached Agent",
-				Status:     agentsvc.SubagentStatusRunning,
+				Status:     agentproto.SubagentStatusRunning,
 			}},
 		},
 	}
@@ -163,8 +163,8 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			root, _, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
-				ProjectID: proj.ID, Title: "Main Session", Engine: agentsvc.EngineClaude, Model: "claude-sonnet-4-6",
+			root, _, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+				ProjectID: proj.ID, Title: "Main Session", Engine: agentproto.EngineClaude, Model: "claude-sonnet-4-6",
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -172,10 +172,10 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 
 			now := time.Now().UnixMilli()
 			phaseZero, phaseOne := 0, 1
-			wfInit := &agentsvc.SubagentWorkflowMeta{
+			wfInit := &agentproto.SubagentWorkflowMeta{
 				Name:   "PR Verification",
-				Phases: []agentsvc.SubagentWorkflowPhase{{Index: 0, Title: "Inspect"}, {Index: 1, Title: "Report"}},
-				Agents: []agentsvc.SubagentWorkflowAgent{
+				Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Inspect"}, {Index: 1, Title: "Report"}},
+				Agents: []agentproto.SubagentWorkflowAgent{
 					{Index: 0, Label: "CodeScanner", State: "completed", PhaseIndex: &phaseZero, ToolCalls: 6, TotalTokens: 2400, DurationMs: 4200, Model: "claude-haiku-4-5"},
 					{Index: 1, Label: "TestRunner", State: "running", PhaseIndex: &phaseOne, Model: "claude-sonnet-4-6"},
 					{Index: 2, Label: "SummaryDraft", State: "queued"},
@@ -184,13 +184,13 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 				ToolCalls:   6,
 				DurationMs:  5100,
 			}
-			coord, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+			coord, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: root.ID,
 				SubagentID:      "claude:wf-coord-1",
 				TaskType:        "local_workflow",
 				Title:           "Workflow · PR Verification",
-				Origin:          agentsvc.SubagentOriginProviderNative,
-				Status:          agentsvc.SubagentStatusRunning,
+				Origin:          agentproto.SubagentOriginProviderNative,
+				Status:          agentproto.SubagentStatusRunning,
 				Model:           "claude-sonnet-4-6",
 				Workflow:        wfInit,
 				StartedAtMs:     now - 5100,
@@ -198,13 +198,13 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			member1, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+			member1, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: coord.ID,
 				SubagentID:      "claude-wf-member:" + coord.ID + ":0",
 				TaskType:        "workflow_member",
 				Title:           "CodeScanner",
-				Origin:          agentsvc.SubagentOriginProviderNative,
-				Status:          agentsvc.SubagentStatusCompleted,
+				Origin:          agentproto.SubagentOriginProviderNative,
+				Status:          agentproto.SubagentStatusCompleted,
 				Model:           "claude-haiku-4-5",
 				StartedAtMs:     now - 5000,
 				CompletedAtMs:   now - 800,
@@ -213,13 +213,13 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 				t.Fatal(err)
 			}
 			wfInit.Agents[0].ChildSessionID = member1.ID
-			_, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+			_, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: root.ID,
 				SubagentID:      "claude:wf-coord-1",
 				TaskType:        "local_workflow",
 				Title:           "Workflow · PR Verification",
-				Origin:          agentsvc.SubagentOriginProviderNative,
-				Status:          agentsvc.SubagentStatusRunning,
+				Origin:          agentproto.SubagentOriginProviderNative,
+				Status:          agentproto.SubagentStatusRunning,
 				Workflow:        wfInit,
 			})
 			if err != nil {
@@ -317,51 +317,51 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
-		ProjectID: proj.ID, Title: "Parent Claude", Engine: agentsvc.EngineClaude, Model: "claude-sonnet-4-6",
+	root, _, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID, Title: "Parent Claude", Engine: agentproto.EngineClaude, Model: "claude-sonnet-4-6",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	phaseZero := 0
-	wf := &agentsvc.SubagentWorkflowMeta{
+	wf := &agentproto.SubagentWorkflowMeta{
 		Name:   "Schema Check",
-		Phases: []agentsvc.SubagentWorkflowPhase{{Index: 0, Title: "Validate"}},
-		Agents: []agentsvc.SubagentWorkflowAgent{
+		Phases: []agentproto.SubagentWorkflowPhase{{Index: 0, Title: "Validate"}},
+		Agents: []agentproto.SubagentWorkflowAgent{
 			{Index: 0, Label: "MigrationLint", State: "running", PhaseIndex: &phaseZero, ToolCalls: 2},
 		},
 	}
-	coord, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	coord, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: root.ID,
 		SubagentID:      "claude:wf-td-1",
 		TaskType:        "local_workflow",
 		Title:           "Workflow · Schema Check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		Workflow:        wf,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	member, _, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: coord.ID,
 		SubagentID:      "claude-wf-member:" + coord.ID + ":0",
 		TaskType:        "workflow_member",
 		Title:           "MigrationLint",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	wf.Agents[0].ChildSessionID = member.ID
-	_, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	_, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: root.ID,
 		SubagentID:      "claude:wf-td-1",
 		TaskType:        "local_workflow",
 		Title:           "Workflow · Schema Check",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 		Workflow:        wf,
 	})
 	if err != nil {
@@ -432,7 +432,7 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	stopped := false
 	for time.Now().Before(deadline) {
-		if cur, _, ok := h.svc.FindSession(coord.ID); ok && cur.ProviderSubagent != nil && cur.ProviderSubagent.Status == agentsvc.SubagentStatusInterrupted {
+		if cur, _, ok := h.svc.FindSession(coord.ID); ok && cur.ProviderSubagent != nil && cur.ProviderSubagent.Status == agentproto.SubagentStatusInterrupted {
 			stopped = true
 			break
 		}

@@ -5,16 +5,17 @@ package orchestrator
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
-func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToExecute(s *agentproto.Session, fromPhase, planText, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
-	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
-	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+	plannerSlot := slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner)
+	execSlot := slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor)
 
 	orc.ActivePlan = planText
 	orc.Phase = PhaseExecute
@@ -22,7 +23,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 	orc.ConsecutiveCmdFailures = 0
 
 	if m.host != nil {
-		_, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
 				cur.Schedulers.Orchestrator.ActivePlan = planText
 				cur.Schedulers.Orchestrator.Phase = PhaseExecute
@@ -71,7 +72,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 		queuedDelta,
 	)
 
-	ev := agentsvc.SchedulerEventMeta{
+	ev := agentproto.SchedulerEventMeta{
 		Module:       ModuleID,
 		EventKind:    EventKindPhaseHandoff,
 		ReasonCode:   "plan_to_execute",
@@ -104,7 +105,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 	}, nil
 }
 
-func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToPlanReview(s *agentproto.Session, reason, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	displayDetail := summarizeText(reason, 200)
 	if isInternalOrchestratorMarkerText(displayDetail) {
 		displayDetail = ""
@@ -112,17 +113,17 @@ func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrie
 	return m.transitionToPlanReviewWithDisplay(s, reason, displayDetail, handoffBrief, handbackReason, outcome)
 }
 
-func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, displayDetail, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToPlanReviewWithDisplay(s *agentproto.Session, reason, displayDetail, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
-	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
-	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+	plannerSlot := slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner)
+	execSlot := slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor)
 
 	orc.Phase = PhasePlanReview
 	orc.InvocationsSinceHandoff = 0
 	orc.ConsecutiveCmdFailures = 0
 
 	if m.host != nil {
-		_, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		_, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
 				cur.Schedulers.Orchestrator.Phase = PhasePlanReview
 				cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
@@ -172,7 +173,7 @@ func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, 
 		queuedDelta,
 	)
 
-	ev := agentsvc.SchedulerEventMeta{
+	ev := agentproto.SchedulerEventMeta{
 		Module:       ModuleID,
 		EventKind:    EventKindPhaseHandoff,
 		ReasonCode:   "execute_to_review",
@@ -243,7 +244,7 @@ func (m *Module) engageSoftGate(sessionID string, reason SoftGateReason, notice,
 			case SoftGateTwoFailures:
 				reasonCode = "two_failures"
 			}
-			m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+			m.host.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindSoftGate,
 				ReasonCode:   reasonCode,
@@ -256,7 +257,7 @@ func (m *Module) engageSoftGate(sessionID string, reason SoftGateReason, notice,
 	}
 }
 
-func (m *Module) resolveProfile(slot string, sess agentsvc.Session) (agentsvc.ExecutionProfile, error) {
+func (m *Module) resolveProfile(slot string, sess agentproto.Session) (agentproto.ExecutionProfile, error) {
 	if m.host != nil {
 		return m.host.ResolveProfile(slot, sess, nil)
 	}
@@ -267,9 +268,9 @@ func (m *Module) resolveProfile(slot string, sess agentsvc.Session) (agentsvc.Ex
 func (m *Module) collectWorkspaceContext(
 	sessionID string,
 	outcome agentsvc.TurnOutcome,
-	localCmds []agentsvc.CommandSummary,
+	localCmds []agentproto.CommandSummary,
 	localTouched []string,
-) (unifiedDiff string, recentCmds []agentsvc.CommandSummary, touchedFiles []string) {
+) (unifiedDiff string, recentCmds []agentproto.CommandSummary, touchedFiles []string) {
 	unifiedDiff = outcome.UnifiedDiff
 	recentCmds = slices.Clone(outcome.RecentCommands)
 	touchedFiles = slices.Clone(outcome.TouchedFiles)
@@ -301,11 +302,11 @@ func (m *Module) collectWorkspaceContext(
 	return unifiedDiff, recentCmds, touchedFiles
 }
 
-func isCoordinatorPassthrough(s *agentsvc.Session) bool {
+func isCoordinatorPassthrough(s *agentproto.Session) bool {
 	return s != nil && s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough
 }
 
-func isOrchestratorActive(s *agentsvc.Session) bool {
+func isOrchestratorActive(s *agentproto.Session) bool {
 	if s == nil || s.Schedulers.Orchestrator == nil || !s.Schedulers.Orchestrator.Enabled {
 		return false
 	}
@@ -390,7 +391,7 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func appendCommandSummary(list []agentsvc.CommandSummary, cmd agentsvc.CommandSummary) []agentsvc.CommandSummary {
+func appendCommandSummary(list []agentproto.CommandSummary, cmd agentproto.CommandSummary) []agentproto.CommandSummary {
 	list = append(list, cmd)
 	if len(list) > maxLocalRecentCommands {
 		list = slices.Clone(list[len(list)-maxLocalRecentCommands:])
@@ -465,24 +466,24 @@ func extractHandoffText(payload json.RawMessage, fallback string) string {
 	return strings.TrimSpace(fallback)
 }
 
-func (m *Module) isCodexExecutorProfile(s agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+func (m *Module) isCodexExecutorProfile(s agentproto.Session, orc *agentproto.OrchestratorState) bool {
 	if orc != nil {
-		execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+		execSlot := slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor)
 		if execProf, err := m.resolveProfile(execSlot, s); err == nil {
 			if drv := strings.ToLower(strings.TrimSpace(execProf.Driver)); drv != "" {
-				return drv == agentsvc.DriverCodex
+				return drv == agentproto.DriverCodex
 			}
 		}
 	}
-	return s.EffectiveEngine() == agentsvc.EngineCodex
+	return s.EffectiveEngine() == agentproto.EngineCodex
 }
 
-func (m *Module) isCrossAgentSlotPair(s agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+func (m *Module) isCrossAgentSlotPair(s agentproto.Session, orc *agentproto.OrchestratorState) bool {
 	if orc == nil {
 		return false
 	}
-	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
-	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+	plannerSlot := slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner)
+	execSlot := slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor)
 	plannerProf, err1 := m.resolveProfile(plannerSlot, s)
 	execProf, err2 := m.resolveProfile(execSlot, s)
 	if err1 != nil || err2 != nil {
@@ -533,7 +534,7 @@ func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGa
 	return b.String()
 }
 
-func hasActiveGoal(s *agentsvc.Session) bool {
+func hasActiveGoal(s *agentproto.Session) bool {
 	return s != nil && s.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(s.Schedulers.Goal.Status), "active")
 }
 

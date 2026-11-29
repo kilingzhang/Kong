@@ -5,6 +5,7 @@
 package acp
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 
@@ -36,7 +37,7 @@ func (s *Session) recordPromptUsage(nativeID, turnID string, u *protocol.PromptU
 	}
 	s.mu.Unlock()
 
-	snap := &agentsvc.TokenUsageSnapshot{
+	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:           cum.TotalTokens,
 		InputTokens:           cum.InputTokens,
 		CachedInputTokens:     cum.CachedInputTokens,
@@ -54,7 +55,7 @@ func (s *Session) recordPromptUsage(nativeID, turnID string, u *protocol.PromptU
 	} else {
 		snap.LastTurnTotalTokens = lastUsed
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
@@ -96,12 +97,12 @@ func (s *Session) flushOpenStreamItem(nativeID, turnID string) {
 	}
 }
 
-func (s *Session) closeOpenStreamLocked(nativeID, turnID string) (agentsvc.SessionEvent, bool) {
+func (s *Session) closeOpenStreamLocked(nativeID, turnID string) (agentproto.SessionEvent, bool) {
 	ev, _, ok := s.stream.Close(s.sessionID, nativeID, turnID, "completed")
 	return ev, ok
 }
 
-func (s *Session) emitEvent(ev agentsvc.SessionEvent) {
+func (s *Session) emitEvent(ev agentproto.SessionEvent) {
 	if s.onEvent != nil {
 		s.onEvent(ev)
 	}
@@ -157,14 +158,14 @@ func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string, cap
 	})
 }
 
-func extractModelsFromSessionResult(res protocol.SessionResult) []agentsvc.ModelOption {
+func extractModelsFromSessionResult(res protocol.SessionResult) []agentproto.ModelOption {
 	extracted := protocol.ExtractModels(res)
 	if len(extracted) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.ModelOption, len(extracted))
+	out := make([]agentproto.ModelOption, len(extracted))
 	for i, m := range extracted {
-		out[i] = agentsvc.ModelOption{
+		out[i] = agentproto.ModelOption{
 			ID:          m.ID,
 			Model:       m.ID,
 			DisplayName: m.DisplayName,

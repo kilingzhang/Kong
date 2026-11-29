@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"math"
 	"slices"
@@ -13,7 +13,7 @@ import (
 func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 	switch evType {
 	case "agent_index_changed":
-		var snap agentsvc.IndexSnapshot
+		var snap agentproto.IndexSnapshot
 		if json.Unmarshal(raw, &snap) == nil {
 			prevLocalRev := a.agent.index.Revision
 			if a.hasRemoteHosts() {
@@ -33,7 +33,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			return true
 		}
 	case "agent_index_delta":
-		var delta agentsvc.IndexDelta
+		var delta agentproto.IndexDelta
 		if json.Unmarshal(raw, &delta) == nil {
 			curLocal := a.agent.index
 			if a.hasRemoteHosts() {
@@ -41,10 +41,10 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 				curLocal = a.gw.localAgentIndex
 				a.gw.mu.RUnlock()
 			}
-			if delta.Revision > 0 && (delta.Revision < curLocal.Revision || (delta.Revision == curLocal.Revision && !agentsvc.IndexDeltaHasChanges(delta))) {
+			if delta.Revision > 0 && (delta.Revision < curLocal.Revision || (delta.Revision == curLocal.Revision && !agentproto.IndexDeltaHasChanges(delta))) {
 				return false
 			}
-			next, ok := agentsvc.ApplyIndexDelta(curLocal, delta)
+			next, ok := agentproto.ApplyIndexDelta(curLocal, delta)
 			if !ok {
 				a.resyncAgentIndexAsync(localServerID)
 				return false
@@ -58,19 +58,19 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			return true
 		}
 	case "agent_session_event":
-		var sev agentsvc.SessionEvent
+		var sev agentproto.SessionEvent
 		if json.Unmarshal(raw, &sev) == nil {
 			a.applyAgentSessionEvent(sev)
 			return a.agentSessionEventRequiresRedraw(sev)
 		}
 	case "agent_session_events_batch":
-		var batch []agentsvc.SessionEvent
+		var batch []agentproto.SessionEvent
 		if json.Unmarshal(raw, &batch) == nil {
 			_, needRedraw := a.applyAgentReplayedEvents(batch)
 			return needRedraw
 		}
 	case "agent_title_event":
-		var tev agentsvc.TitleEvent
+		var tev agentproto.TitleEvent
 		if json.Unmarshal(raw, &tev) == nil {
 			a.handleAgentTitleEvent(tev)
 			return true
@@ -83,44 +83,44 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		}
 	case "worktree_setup_changed":
 		var ev struct {
-			SessionID string                          `json:"session_id"`
-			Snapshot  *agentsvc.WorktreeSetupSnapshot `json:"snapshot"`
+			SessionID string                            `json:"session_id"`
+			Snapshot  *agentproto.WorktreeSetupSnapshot `json:"snapshot"`
 		}
 		if json.Unmarshal(raw, &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
 			a.setAgentWorktreeSetupSnapshot(ev.SessionID, ev.Snapshot)
 			return true
 		}
 	case "worktree_settings_changed":
-		var settings agentsvc.WorktreeSettings
+		var settings agentproto.WorktreeSettings
 		if json.Unmarshal(raw, &settings) == nil {
 			cp := settings
 			a.agent.wtPrefsA.worktreeSettings = &cp
 			return true
 		}
 	case "provider_binary_changed":
-		var st agentsvc.ProviderBinaryState
+		var st agentproto.ProviderBinaryState
 		if json.Unmarshal(raw, &st) == nil {
 			return a.applyLocalProviderBinaryState(st)
 		}
 	case "provider_status_changed":
-		var snap agentsvc.ProviderStatusSnapshot
+		var snap agentproto.ProviderStatusSnapshot
 		if json.Unmarshal(raw, &snap) == nil {
 			return a.applyProviderStatusSnapshot(localServerID, snap)
 		}
 	case "kong_cli_changed":
-		var st agentsvc.KongCLICommandState
+		var st agentproto.KongCLICommandState
 		if json.Unmarshal(raw, &st) == nil {
 			a.applyKongCLIState(st)
 			return true
 		}
 	case "agent_experimental_changed":
-		var st agentsvc.ExperimentalState
+		var st agentproto.ExperimentalState
 		if json.Unmarshal(raw, &st) == nil {
 			a.applyAgentExperimentalState(st)
 			return true
 		}
 	case "agent_archive_policy_changed":
-		var cfg agentsvc.ArchivePolicyConfig
+		var cfg agentproto.ArchivePolicyConfig
 		if json.Unmarshal(raw, &cfg) == nil {
 			a.applyAgentArchivePolicy(cfg)
 			return true
@@ -131,37 +131,37 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 	return false
 }
 
-func (a *app) applyProviderStatusSnapshot(serverID string, snap agentsvc.ProviderStatusSnapshot) bool {
+func (a *app) applyProviderStatusSnapshot(serverID string, snap agentproto.ProviderStatusSnapshot) bool {
 	if a != nil {
 		a.agent.providerStat.catalog.ApplyStatusSnapshot(serverID, snap)
 	}
-	norm := agentsvc.NormalizeEngine(snap.Driver)
+	norm := agentproto.NormalizeEngine(snap.Driver)
 	switch norm {
-	case agentsvc.EngineCodex:
-		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](snap); ok {
+	case agentproto.EngineCodex:
+		if st, ok := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](snap); ok {
 			a.applyCodexStatus(serverID, st)
 			return true
 		}
-	case agentsvc.EngineAntigravity:
-		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap); ok {
+	case agentproto.EngineAntigravity:
+		if st, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap); ok {
 			a.applyAntigravityStatus(serverID, st)
 			return true
 		}
-	case agentsvc.EngineClaude:
-		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap); ok {
+	case agentproto.EngineClaude:
+		if st, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap); ok {
 			a.applyClaudeStatus(serverID, st)
 			return true
 		}
 	}
-	return strings.TrimSpace(snap.Driver) != "" && (snap.HasCapabilities || len(snap.Models) > 0 || norm == agentsvc.EngineFake)
+	return strings.TrimSpace(snap.Driver) != "" && (snap.HasCapabilities || len(snap.Models) > 0 || norm == agentproto.EngineFake)
 }
 
-func (a *app) applyLocalProviderBinaryState(st agentsvc.ProviderBinaryState) bool {
-	switch agentsvc.NormalizeEngine(st.Driver) {
-	case agentsvc.EngineCodex:
+func (a *app) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) bool {
+	switch agentproto.NormalizeEngine(st.Driver) {
+	case agentproto.EngineCodex:
 		a.applyCodexBinaryState(st)
 		return true
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		a.applyAntigravityBinaryState(st)
 		return true
 	default:
@@ -173,7 +173,7 @@ func (a *app) applyLocalProviderBinaryState(st agentsvc.ProviderBinaryState) boo
 	return false
 }
 
-func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
+func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	prevSelected := a.agent.sidebarSearch.selectedProjectID
 	a.agent.index = snap
 	a.settings.archiveCache.valid = false

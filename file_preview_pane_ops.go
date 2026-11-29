@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
 	"kong/locales"
@@ -182,7 +182,7 @@ func (fp *filePreviewPane) applyTargetDiff(target filePreviewTarget, resetScroll
 		fp.clearDiff()
 		return
 	}
-	meta := agentsvc.FileChangeMeta{
+	meta := agentproto.FileChangeMeta{
 		Path:      target.Path,
 		Kind:      target.DiffKind,
 		MovePath:  target.DiffMovePath,
@@ -330,7 +330,7 @@ func (a *app) syncTurnDiffPreviewPanes(sessionID, diff string) {
 	}
 }
 
-func (a *app) syncFilePreviewAfterFileChange(sessionID string, changes []agentsvc.FileChangeMeta, completed bool) {
+func (a *app) syncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 	if len(changes) == 0 {
 		return
 	}

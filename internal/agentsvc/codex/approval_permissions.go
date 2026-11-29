@@ -6,6 +6,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -25,8 +26,8 @@ func (d *Driver) handlePermissionsApproval(ctx context.Context, params protocol.
 		return defaultResp, nil
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:              agentsvc.PendingRequestPermissions,
+	req := agentproto.PendingRequest{
+		Kind:              agentproto.PendingRequestPermissions,
 		SessionID:         sess.ID,
 		ThreadID:          params.ThreadID,
 		TurnID:            d.svc.ResolveTurnIDForThread(sess, params.ThreadID, params.TurnID),
@@ -41,7 +42,7 @@ func (d *Driver) handlePermissionsApproval(ctx context.Context, params protocol.
 	if dec, aErr := d.svc.EvaluateSchedulerApproval(ctx, sess, agentsvc.ApprovalRequest{
 		TurnID: req.TurnID,
 		ItemID: req.ItemID,
-		Kind:   agentsvc.PendingRequestPermissions,
+		Kind:   agentproto.PendingRequestPermissions,
 		Cwd:    req.Cwd,
 	}); aErr == nil && dec.Action != agentsvc.ApprovalPassThrough {
 		switch dec.Action {
@@ -56,7 +57,7 @@ func (d *Driver) handlePermissionsApproval(ctx context.Context, params protocol.
 		}
 	}
 
-	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		return mapPermissionsDecision(decision, params.Permissions)
 	})
 	if err != nil {
@@ -78,8 +79,8 @@ func (d *Driver) handleLegacyExecCommandApproval(ctx context.Context, params pro
 		return defaultResp, nil
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:              agentsvc.PendingRequestCommandExecution,
+	req := agentproto.PendingRequest{
+		Kind:              agentproto.PendingRequestCommandExecution,
 		SessionID:         sess.ID,
 		ThreadID:          params.ConversationID,
 		TurnID:            d.svc.ResolveTurnIDForThread(sess, params.ConversationID, ""),
@@ -91,7 +92,7 @@ func (d *Driver) handleLegacyExecCommandApproval(ctx context.Context, params pro
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
-	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		rev, outcome, mapErr := mapLegacyReviewDecision(decision, req)
 		if mapErr != nil {
 			return nil, "", mapErr
@@ -117,8 +118,8 @@ func (d *Driver) handleLegacyApplyPatchApproval(ctx context.Context, params prot
 		return defaultResp, nil
 	}
 
-	req := agentsvc.PendingRequest{
-		Kind:              agentsvc.PendingRequestFileChange,
+	req := agentproto.PendingRequest{
+		Kind:              agentproto.PendingRequestFileChange,
 		SessionID:         sess.ID,
 		ThreadID:          params.ConversationID,
 		TurnID:            d.svc.ResolveTurnIDForThread(sess, params.ConversationID, ""),
@@ -130,7 +131,7 @@ func (d *Driver) handleLegacyApplyPatchApproval(ctx context.Context, params prot
 	}
 	agentsvc.ApplySubagentAttribution(&req, subagent)
 
-	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentsvc.RequestDecision) (any, string, error) {
+	resp, err := d.svc.WaitPendingRequest(ctx, req, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		rev, outcome, mapErr := mapLegacyReviewDecision(decision, req)
 		if mapErr != nil {
 			return nil, "", mapErr
@@ -144,8 +145,8 @@ func (d *Driver) handleLegacyApplyPatchApproval(ctx context.Context, params prot
 	return typed, nil
 }
 
-func summarizeRequestedPermissions(profile protocol.RequestPermissionProfile) *agentsvc.PermissionSummary {
-	summary := &agentsvc.PermissionSummary{}
+func summarizeRequestedPermissions(profile protocol.RequestPermissionProfile) *agentproto.PermissionSummary {
+	summary := &agentproto.PermissionSummary{}
 	if profile.FileSystem != nil {
 		if len(profile.FileSystem.Read) > 0 {
 			summary.ReadRoots = append(summary.ReadRoots, profile.FileSystem.Read...)
@@ -267,7 +268,7 @@ func cloneGrantedPermissionProfile(in protocol.RequestPermissionProfile) protoco
 	return out
 }
 
-func mapPermissionsDecision(decision agentsvc.RequestDecision, requested protocol.RequestPermissionProfile) (protocol.PermissionsRequestApprovalResponse, string, error) {
+func mapPermissionsDecision(decision agentproto.RequestDecision, requested protocol.RequestPermissionProfile) (protocol.PermissionsRequestApprovalResponse, string, error) {
 	action := strings.TrimSpace(decision.Action)
 	switch action {
 	case "decline":
@@ -290,7 +291,7 @@ func mapPermissionsDecision(decision agentsvc.RequestDecision, requested protoco
 	}
 }
 
-func mapLegacyReviewDecision(decision agentsvc.RequestDecision, req agentsvc.PendingRequest) (protocol.ReviewDecisionWrapper, string, error) {
+func mapLegacyReviewDecision(decision agentproto.RequestDecision, req agentproto.PendingRequest) (protocol.ReviewDecisionWrapper, string, error) {
 	switch strings.TrimSpace(decision.Action) {
 	case "accept":
 		if strings.EqualFold(strings.TrimSpace(decision.GrantScope), "session") {
@@ -333,13 +334,13 @@ func mapLegacyReviewDecision(decision agentsvc.RequestDecision, req agentsvc.Pen
 	}
 }
 
-func convertLegacyFileChanges(changes map[string]protocol.FileChangeWrapper) []agentsvc.FileChangeSummary {
+func convertLegacyFileChanges(changes map[string]protocol.FileChangeWrapper) []agentproto.FileChangeSummary {
 	if len(changes) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.FileChangeSummary, 0, len(changes))
+	out := make([]agentproto.FileChangeSummary, 0, len(changes))
 	for path, ch := range changes {
-		meta := agentsvc.FileChangeSummary{Path: path, Kind: "update"}
+		meta := agentproto.FileChangeSummary{Path: path, Kind: "update"}
 		switch v := ch.Value.(type) {
 		case *protocol.AddFileChange:
 			if v != nil {

@@ -5,6 +5,7 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -15,20 +16,20 @@ const codexModelsCacheConfigKey = "codex_models_cache"
 type codexCatalogState struct {
 	mu             sync.RWMutex
 	modelsLoaded   bool
-	cachedModels   []ModelOption
-	cachedAccount  AccountStatus
+	cachedModels   []agentproto.ModelOption
+	cachedAccount  agentproto.AccountStatus
 	cachedBinPath  string
 	cachedVersion  string
 	lastBroadcast  string
-	onStatusChange func(DaemonStatus)
+	onStatusChange func(agentproto.DaemonStatus)
 }
 
 type persistedCodexModelsCache struct {
-	CodexPath     string        `json:"codex_path,omitempty"`
-	ServerVersion string        `json:"server_version,omitempty"`
-	Account       AccountStatus `json:"account,omitempty"`
-	Models        []ModelOption `json:"models,omitempty"`
-	UpdatedAt     int64         `json:"updated_at,omitempty"`
+	CodexPath     string                   `json:"codex_path,omitempty"`
+	ServerVersion string                   `json:"server_version,omitempty"`
+	Account       agentproto.AccountStatus `json:"account,omitempty"`
+	Models        []agentproto.ModelOption `json:"models,omitempty"`
+	UpdatedAt     int64                    `json:"updated_at,omitempty"`
 }
 
 func (s *Service) initCodexModelsCache() {
@@ -38,7 +39,7 @@ func (s *Service) initCodexModelsCache() {
 	}
 	s.codex.catalog.mu.Lock()
 	if len(cached.Models) > 0 {
-		s.codex.catalog.cachedModels = CloneModelOptions(cached.Models)
+		s.codex.catalog.cachedModels = agentproto.CloneModelOptions(cached.Models)
 		s.codex.catalog.modelsLoaded = true
 	}
 	s.codex.catalog.cachedAccount = cached.Account
@@ -55,32 +56,32 @@ func (s *Service) saveCodexModelsCacheLocked() {
 		CodexPath:     s.codex.catalog.cachedBinPath,
 		ServerVersion: s.codex.catalog.cachedVersion,
 		Account:       s.codex.catalog.cachedAccount,
-		Models:        CloneModelOptions(s.codex.catalog.cachedModels),
+		Models:        agentproto.CloneModelOptions(s.codex.catalog.cachedModels),
 		UpdatedAt:     time.Now().UnixMilli(),
 	}
 	_ = s.writeConfigJSON(codexModelsCacheConfigKey, doc)
 }
 
 // CachedCodexCatalogSnapshot returns the currently cached Codex models, account summary, binary path, and version.
-func (s *Service) CachedCodexCatalogSnapshot() (models []ModelOption, acct AccountStatus, binPath, serverVer string) {
+func (s *Service) CachedCodexCatalogSnapshot() (models []agentproto.ModelOption, acct agentproto.AccountStatus, binPath, serverVer string) {
 	if s == nil {
-		return nil, AccountStatus{}, "", ""
+		return nil, agentproto.AccountStatus{}, "", ""
 	}
 	s.codex.catalog.mu.RLock()
 	defer s.codex.catalog.mu.RUnlock()
-	return CloneModelOptions(s.codex.catalog.cachedModels),
+	return agentproto.CloneModelOptions(s.codex.catalog.cachedModels),
 		s.codex.catalog.cachedAccount,
 		s.codex.catalog.cachedBinPath,
 		s.codex.catalog.cachedVersion
 }
 
 // RecordCodexStatusCache persists the latest observed Codex account and model catalog.
-func (s *Service) RecordCodexStatusCache(binPath, serverVer string, acct AccountStatus, models []ModelOption) {
+func (s *Service) RecordCodexStatusCache(binPath, serverVer string, acct agentproto.AccountStatus, models []agentproto.ModelOption) {
 	if s == nil {
 		return
 	}
 	s.codex.catalog.mu.Lock()
-	s.codex.catalog.cachedModels = CloneModelOptions(models)
+	s.codex.catalog.cachedModels = agentproto.CloneModelOptions(models)
 	s.codex.catalog.modelsLoaded = true
 	if strings.TrimSpace(binPath) != "" {
 		s.codex.catalog.cachedBinPath = strings.TrimSpace(binPath)
@@ -94,7 +95,7 @@ func (s *Service) RecordCodexStatusCache(binPath, serverVer string, acct Account
 }
 
 // MaybeBroadcastCodexStatus emits OnCodexStatusChanged only when serialized status changes.
-func (s *Service) MaybeBroadcastCodexStatus(status DaemonStatus) {
+func (s *Service) MaybeBroadcastCodexStatus(status agentproto.DaemonStatus) {
 	if s == nil {
 		return
 	}
@@ -118,12 +119,12 @@ func (s *Service) MaybeBroadcastCodexStatus(status DaemonStatus) {
 }
 
 // SetCachedCodexModels replaces the cached Codex model list and persists it.
-func (s *Service) SetCachedCodexModels(models []ModelOption) {
+func (s *Service) SetCachedCodexModels(models []agentproto.ModelOption) {
 	if s == nil {
 		return
 	}
 	s.codex.catalog.mu.Lock()
-	s.codex.catalog.cachedModels = CloneModelOptions(models)
+	s.codex.catalog.cachedModels = agentproto.CloneModelOptions(models)
 	s.codex.catalog.modelsLoaded = true
 	s.saveCodexModelsCacheLocked()
 	s.codex.catalog.mu.Unlock()

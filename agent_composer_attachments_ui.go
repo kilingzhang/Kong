@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"net/url"
@@ -74,18 +74,18 @@ func (a *app) agentScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion boo
 
 func agentImageDetailShortLabel(tx locales.Messages, detail string) string {
 	switch detail {
-	case agentsvc.ImageDetailLow:
+	case agentproto.ImageDetailLow:
 		return tx.AgentImageDetailLow()
-	case agentsvc.ImageDetailHigh:
+	case agentproto.ImageDetailHigh:
 		return tx.AgentImageDetailHigh()
-	case agentsvc.ImageDetailOriginal:
+	case agentproto.ImageDetailOriginal:
 		return tx.AgentImageDetailOriginal()
 	default:
 		return tx.AgentImageDetailAuto()
 	}
 }
 
-func agentMediaItemSource(m agentsvc.MediaInput) string {
+func agentMediaItemSource(m agentproto.MediaInput) string {
 	return firstNonEmpty(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
 }
 
@@ -94,9 +94,9 @@ func agentMediaIsHTTPURL(raw string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-func agentMediaDisplayName(tx locales.Messages, m agentsvc.MediaInput) string {
+func agentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string {
 	switch m.Kind {
-	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if m.Path != "" {
 			base := filepath.Base(m.Path)
 			if strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "pasted-") {
@@ -112,7 +112,7 @@ func agentMediaDisplayName(tx locales.Messages, m agentsvc.MediaInput) string {
 		}
 		return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentRemoteImageLabel())
 
-	case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path != "" {
 			base := filepath.Base(m.Path)
 			if strings.HasPrefix(base, "voice-") {
@@ -147,7 +147,7 @@ func (a *app) agentMessageLocation(blockID, projectRoot string) agentUserMessage
 	return agentUserMessageLocation{blockID, projectRoot, a.blockWorkspaceServerIDByID(blockID)}
 }
 
-func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentsvc.MediaInput) {
+func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentproto.MediaInput) {
 	if m.Path != "" {
 		a.openFilePreviewFromBlock(location.blockID, location.projectRoot, filePreviewTarget{Path: m.Path, ServerID: location.serverID})
 		return
@@ -157,7 +157,7 @@ func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentsvc
 	}
 }
 
-func (a *app) agentMediaDuration(m agentsvc.MediaInput) time.Duration {
+func (a *app) agentMediaDuration(m agentproto.MediaInput) time.Duration {
 	if m.DurationMs > 0 {
 		return time.Duration(m.DurationMs) * time.Millisecond
 	}
@@ -316,7 +316,7 @@ func renderAgentComposerSkillChips(c *ui.Context, args agentComposerDeckArgs) {
 	}
 }
 
-func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentproto.MediaInput, renderRemove func()) {
 	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
 	src := agentMediaItemSource(m)
 	displayName := agentMediaDisplayName(tx, m)
@@ -368,7 +368,7 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 	})
 }
 
-func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentproto.MediaInput, renderRemove func()) {
 	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
 	src := agentMediaItemSource(m)
 	displayName := agentMediaDisplayName(tx, m)
@@ -431,7 +431,7 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 	})
 }
 
-func (a *app) renderAgentComposerFileChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentsvc.MediaInput, renderRemove func()) {
+func (a *app) renderAgentComposerFileChip(c *ui.Context, args agentComposerDeckArgs, i int, m agentproto.MediaInput, renderRemove func()) {
 	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
 	displayName := agentMediaDisplayName(tx, m)
 	canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL)
@@ -483,9 +483,9 @@ func (a *app) renderAgentComposerChips(c *ui.Context, args agentComposerDeckArgs
 				rm.OnClick(func() { a.agentRemoveMedia(blk.ID, i) })
 			}
 			switch m.Kind {
-			case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+			case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 				a.renderAgentComposerImageChip(c, args, i, m, renderRemove)
-			case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+			case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 				a.renderAgentComposerAudioChip(c, args, i, m, renderRemove)
 			default:
 				a.renderAgentComposerFileChip(c, args, i, m, renderRemove)
@@ -729,7 +729,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	})
 }
 
-func agentMentionChipDisplay(projectRoot string, m agentsvc.MentionInput) (label, tooltip string, target filePreviewTarget, canOpen bool) {
+func agentMentionChipDisplay(projectRoot string, m agentproto.MentionInput) (label, tooltip string, target filePreviewTarget, canOpen bool) {
 	name := strings.TrimSpace(m.Name)
 	rawPath := strings.TrimSpace(m.Path)
 	if name == "" && rawPath != "" {

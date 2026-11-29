@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -47,17 +47,17 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	}
 	diffText := "@@ -0,0 +1,4 @@\n+" + strings.Join(rawLines, "\n+")
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-add"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-add", ItemID: "u-add", Text: "写到文件里"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-add"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-add", ItemID: "u-add", Text: "写到文件里"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s1.ID,
 		TurnID:    "t-add",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "fc-add-1",
 			Kind:   "file_change",
 			Status: "running",
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 4,
@@ -65,17 +65,17 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 			}},
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:        "req-add-1",
 			SessionID: s1.ID,
 			TurnID:    "t-add",
 			ItemID:    "fc-add-1",
-			Kind:      agentsvc.PendingRequestFileChange,
+			Kind:      agentproto.PendingRequestFileChange,
 			GrantRoot: proj.RootPath,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 4,
@@ -150,18 +150,18 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	if err := os.WriteFile(latePath, []byte(diskBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-add-1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-add-1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-add",
 		ItemID:    "fc-add-1",
 		Status:    "file_change",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "fc-add-1",
 			Kind:   "file_change",
 			Status: "completed",
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 4,
@@ -210,7 +210,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 
 	// Markdown file with diff exposes 3-way [Diff | Preview | Source].
 	mdDiff := "@@ -1,1 +1,2 @@\n # Project Notes\n+Added line from patch"
-	mdTarget, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	mdTarget, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      readme,
 		Kind:      "update",
 		Additions: 1,
@@ -285,7 +285,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 
 func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	// Verify Markdown "+ item" bullet under legacy raw add vs normalized diff + move footer cleanup.
-	mdAdd := agentsvc.FileChangeMeta{Path: "notes.md", Kind: "add", Diff: "+ bullet one\n- bullet two\n"}
+	mdAdd := agentproto.FileChangeMeta{Path: "notes.md", Kind: "add", Diff: "+ bullet one\n- bullet two\n"}
 	rows, hasHunks, adds, dels := parseFileChangeDiffRows(mdAdd)
 	if !hasHunks || adds != 2 || dels != 0 || len(rows) != 3 || rows[1].raw != "++ bullet one" {
 		t.Fatalf("unexpected raw md add parse: hasHunks=%v adds=%d dels=%d rows=%+v", hasHunks, adds, dels, rows)
@@ -300,7 +300,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 			"item-merge": {
 				ID:   "item-merge",
 				Kind: "file_change",
-				Changes: []agentsvc.FileChangeMeta{{
+				Changes: []agentproto.FileChangeMeta{{
 					Path: "new.go",
 					Kind: "add",
 					Diff: "package main\nfunc hi() {}\n",
@@ -308,10 +308,10 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 			},
 		},
 	}
-	mergedReq := resolveAgentPendingRequestItemFallback(sv, agentsvc.PendingRequest{
-		Kind:   agentsvc.PendingRequestFileChange,
+	mergedReq := resolveAgentPendingRequestItemFallback(sv, agentproto.PendingRequest{
+		Kind:   agentproto.PendingRequestFileChange,
 		ItemID: "item-merge",
-		Changes: []agentsvc.FileChangeMeta{{
+		Changes: []agentproto.FileChangeMeta{{
 			Path: "new.go",
 			Kind: "add",
 		}},
@@ -330,26 +330,26 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	if fileExistsOnDisk(deletedPath) {
 		t.Fatalf("expected %s not to exist", deletedPath)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-del"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-del", ItemID: "u-del", Text: "删掉旧文件"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-del"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-del", ItemID: "u-del", Text: "删掉旧文件"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-del",
 		ItemID:    "fc-del-1",
 		Status:    "file_change",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "fc-del-1",
 			Kind:   "file_change",
 			Status: "completed",
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path: "removed-old.go",
 				Kind: "delete",
 				Diff: "package legacy\n\nfunc oldFn() {}\n",
 			}},
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-del", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-del", Status: "completed"})
 	tt.Frame()
 
 	// Expand trace group + step if collapsed and click removed-old.go in the diff card.
@@ -392,7 +392,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	}
 
 	// Empty 0-line added file also renders empty-diff card instead of File Not Found.
-	emptyTarget, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	emptyTarget, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path: "empty.txt",
 		Kind: "add",
 		Diff: "",
@@ -422,7 +422,7 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	}
 	diffText := "@@ -0,0 +1,80 @@\n" + strings.Join(bodyLines, "\n")
 
-	tgt, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	tgt, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      "big_generated.go",
 		Kind:      "add",
 		Additions: 80,
@@ -579,7 +579,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		t.Fatalf("floated turn diff preview state = %+v", floatFP)
 	}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: diff2})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: diff2})
 	tt.Frame()
 	for name, pane := range map[string]*filePreviewPane{"tiled": fp, "floating": floatFP} {
 		if pane.diffView.diffRaw != diff2 {
@@ -594,8 +594,8 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	}
 
 	diff3 := "@@ -0,0 +1,1 @@\n+hydrated revision line\n"
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
-		Session:  agentsvc.Session{ID: s1.ID},
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
+		Session:  agentproto.Session{ID: s1.ID},
 		TurnDiff: diff3,
 	})
 	tt.Frame()
@@ -635,7 +635,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		}
 	}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: ""})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: ""})
 	tt.Frame()
 	if !hasTextFragment(tt, a.msg().FilePreviewEmptyDiffBody()) {
 		t.Fatalf("empty turn diff should show the empty diff card, texts=%v", tt.Texts())
@@ -653,7 +653,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	diffText := "@@ -0,0 +1,2 @@\n+first line of the turn diff\n+second line of the turn diff\n"
-	tgt, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	tgt, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      "late-night.txt",
 		Kind:      "add",
 		Additions: 2,
@@ -800,7 +800,7 @@ func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	diffText := "@@ -0,0 +1,2 @@\n+shortcut float first line\n+shortcut float second line\n"
-	tgt, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	tgt, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      "shortcut-float.txt",
 		Kind:      "add",
 		Additions: 2,
@@ -888,32 +888,32 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	tt.Frame()
 
 	diffText := "@@ -0,0 +1,5 @@\n+深夜改完最后一行代码，手还停在键盘上。\n+程序已经跑通了，你却又点开一个文件。\n+那里有个变量名不太顺眼，还有一段逻辑似乎能再短一点。\n+这时窗外传来第一辆公交车的声音。\n+你终于合上电脑。那个变量名，明天应该也还在。"
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap-diff"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap-diff"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-snap-diff",
 		ItemID:    "u-snap-diff",
 		Status:    "user",
 		Text:      "写到文件里",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "u-snap-diff",
 			Kind:   "user",
 			Status: "completed",
 			Text:   "写到文件里",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:        "req-snap-diff",
 			SessionID: s1.ID,
 			TurnID:    "t-snap-diff",
 			ItemID:    "fc-snap-diff",
-			Kind:      agentsvc.PendingRequestFileChange,
+			Kind:      agentproto.PendingRequestFileChange,
 			GrantRoot: proj.RootPath,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 5,
@@ -960,17 +960,17 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	if err := os.WriteFile(latePath, []byte("深夜改完最后一行代码，手还停在键盘上。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-snap-diff",
 		ItemID:    "fc-snap-diff",
 		Status:    "file_change",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "fc-snap-diff",
 			Kind:   "file_change",
 			Status: "completed",
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 5,
@@ -989,7 +989,7 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if goTgt, ok := makeFileChangePreviewTarget(agentsvc.FileChangeMeta{
+	if goTgt, ok := makeFileChangePreviewTarget(agentproto.FileChangeMeta{
 		Path:      svcGo,
 		Kind:      "update",
 		Additions: 2,
@@ -1011,15 +1011,15 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-tray"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-tray"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-tray",
 		ItemID:    "u-tray",
 		Status:    "user",
 		Text:      "写到文件里",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "u-tray",
 			Kind:   "user",
 			Status: "completed",
@@ -1042,17 +1042,17 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	}
 	diffText := "@@ -0,0 +1,5 @@\n+" + strings.Join(rawLines, "\n+")
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:        "req-tray-1",
 			SessionID: s1.ID,
 			TurnID:    "t-tray",
 			ItemID:    "fc-tray-1",
-			Kind:      agentsvc.PendingRequestFileChange,
+			Kind:      agentproto.PendingRequestFileChange,
 			GrantRoot: proj.RootPath,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path:      "late-night.txt",
 				Kind:      "add",
 				Additions: 5,
@@ -1101,8 +1101,8 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 		t.Fatalf("expected active animation frame while spark burst is in progress")
 	}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-tray-1", Outcome: "accepted"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-tray", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-tray-1", Outcome: "accepted"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-tray", Status: "completed"})
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
@@ -1128,29 +1128,29 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	a.motion = int(motionOff)
 
 	// Pre-create one chat turn item so idle render has clean bubble layout without background cosmos animation.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-audit"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-audit"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-audit",
 		ItemID:    "u-audit",
 		Status:    "user",
 		Text:      "请帮我修改配置并提交发布前检查",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "u-audit",
 			Kind:   "user",
 			Status: "completed",
 			Text:   "请帮我修改配置并提交发布前检查",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-audit",
 		ItemID:    "a-audit",
 		Status:    "assistant",
 		Text:      "我已经准备好变更清单，并等待你的确认。",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "a-audit",
 			Kind:   "assistant",
 			Status: "completed",
@@ -1203,17 +1203,17 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 
 	reqCases := []struct {
 		name string
-		req  agentsvc.PendingRequest
+		req  agentproto.PendingRequest
 		prep func(pv *agentPaneView)
 	}{
 		{
 			name: "01_filechange_add",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:        "audit-fc-add",
-				Kind:      agentsvc.PendingRequestFileChange,
+				Kind:      agentproto.PendingRequestFileChange,
 				SessionID: s1.ID,
 				GrantRoot: proj.RootPath,
-				Changes: []agentsvc.FileChangeSummary{{
+				Changes: []agentproto.FileChangeSummary{{
 					Path:      "late-night.txt",
 					Kind:      "add",
 					Additions: 5,
@@ -1223,14 +1223,14 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "02_filechange_multi",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:                "audit-fc-multi",
-				Kind:              agentsvc.PendingRequestFileChange,
+				Kind:              agentproto.PendingRequestFileChange,
 				SessionID:         s1.ID,
 				GrantRoot:         proj.RootPath,
 				AllowSessionScope: true,
 				Reason:            "更新 API 路由与主题样式表，并移除过时脚本",
-				Changes: []agentsvc.FileChangeSummary{
+				Changes: []agentproto.FileChangeSummary{
 					{
 						Path:      "internal/api/router.go",
 						Kind:      "update",
@@ -1245,9 +1245,9 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "03_command_full_4btn",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:                  "audit-cmd-4btn",
-				Kind:                agentsvc.PendingRequestCommandExecution,
+				Kind:                agentproto.PendingRequestCommandExecution,
 				SessionID:           s1.ID,
 				Command:             "git push origin main --force-with-lease",
 				Cwd:                 proj.RootPath,
@@ -1258,13 +1258,13 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "04_permissions_inline_scope",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:                "audit-perm",
-				Kind:              agentsvc.PendingRequestPermissions,
+				Kind:              agentproto.PendingRequestPermissions,
 				SessionID:         s1.ID,
 				AllowSessionScope: true,
 				Reason:            "需要访问项目配置目录及发布验证接口以完成环境探测",
-				Permissions: &agentsvc.PermissionSummary{
+				Permissions: &agentproto.PermissionSummary{
 					ReadRoots:    []string{proj.RootPath + "/config"},
 					WriteRoots:   []string{proj.RootPath + "/dist"},
 					NetworkHosts: []string{"api.github.com", "registry.npmjs.org"},
@@ -1274,17 +1274,17 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "05_userinput_options_other",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:        "audit-ui",
-				Kind:      agentsvc.PendingRequestUserInput,
+				Kind:      agentproto.PendingRequestUserInput,
 				SessionID: s1.ID,
-				Questions: []agentsvc.PendingQuestion{
+				Questions: []agentproto.PendingQuestion{
 					{
 						ID:       "deploy_mode",
 						Header:   "发布策略",
 						Question: "选择这次桌面端构建的签名与发布验证路径？",
 						IsOther:  true,
-						Options: []agentsvc.PendingQuestionOption{
+						Options: []agentproto.PendingQuestionOption{
 							{Label: "先跑 VM 无头验证再构建签名包", Description: "在 cua-pool macOS VM 完成检查后更新 /Applications/Kong.app"},
 							{Label: "仅执行本地单元测试", Description: "跳过 GUI 安装，保留当前已安装版本"},
 						},
@@ -1303,17 +1303,17 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "05b_userinput_selected",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:        "audit-ui-sel",
-				Kind:      agentsvc.PendingRequestUserInput,
+				Kind:      agentproto.PendingRequestUserInput,
 				SessionID: s1.ID,
-				Questions: []agentsvc.PendingQuestion{
+				Questions: []agentproto.PendingQuestion{
 					{
 						ID:       "deploy_mode",
 						Header:   "发布策略",
 						Question: "选择这次桌面端构建的签名与发布验证路径？",
 						IsOther:  true,
-						Options: []agentsvc.PendingQuestionOption{
+						Options: []agentproto.PendingQuestionOption{
 							{Label: "先跑 VM 无头验证再构建签名包", Description: "在 cua-pool macOS VM 完成检查后更新 /Applications/Kong.app"},
 							{Label: "仅执行本地单元测试", Description: "跳过 GUI 安装，保留当前已安装版本"},
 						},
@@ -1332,21 +1332,21 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 		},
 		{
 			name: "06_mcp_url_and_form",
-			req: agentsvc.PendingRequest{
+			req: agentproto.PendingRequest{
 				ID:             "audit-mcp",
-				Kind:           agentsvc.PendingRequestMcpElicitation,
+				Kind:           agentproto.PendingRequestMcpElicitation,
 				SessionID:      s1.ID,
 				ServerName:     "github-release",
 				Reason:         "请确认外部授权链接并补充本次发布说明参数",
 				ElicitationURL: "https://github.com/login/device?user_code=KONG-9012&redirect_uri=kong://oauth/callback",
-				ElicitationFields: []agentsvc.ElicitationField{
+				ElicitationFields: []agentproto.ElicitationField{
 					{Name: "prerelease", Title: "标记为 Pre-release", Type: "boolean", Default: []string{"true"}},
 					{
 						Name:     "channel",
 						Title:    "分发渠道",
 						Type:     "string",
 						Required: true,
-						Options: []agentsvc.ElicitationOption{
+						Options: []agentproto.ElicitationOption{
 							{Value: "canary", Label: "Canary"},
 							{Value: "beta", Label: "Beta"},
 							{Value: "stable", Label: "Stable"},
@@ -1357,7 +1357,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 						Name:  "targets",
 						Title: "附加产物",
 						Type:  "array",
-						Options: []agentsvc.ElicitationOption{
+						Options: []agentproto.ElicitationOption{
 							{Value: "dsym", Label: "dSYM 符号表"},
 							{Value: "sha256", Label: "SHA256 校验"},
 						},
@@ -1402,7 +1402,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 
 		for idx, rc := range reqCases {
 			reqCopy := rc.req
-			a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
+			a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 			if pv := a.agent.ensurePaneView(blkID); pv != nil && rc.prep != nil {
@@ -1421,7 +1421,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 				cropAndSave(th.tag+"_07_sidebar_badge", tt, 1280, ui.Rect{X: 0, Y: 70, W: 280, H: 220}, 0, 0, 0)
 			}
 
-			a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
+			a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -1459,7 +1459,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 						continue
 					}
 					reqCopy := rc.req
-					a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
+					a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
 					ttNarrow.Advance(250 * time.Millisecond)
 					ttNarrow.Frame()
 					if pv := a.agent.ensurePaneView(blkID); pv != nil && rc.prep != nil {
@@ -1473,7 +1473,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 						groupRect = st.lastGroupBounds
 					}
 					cropAndSave(ns.prefix+"_"+th.tag+"_"+rc.name, ttNarrow, ns.width, groupRect, 12, 16, 16)
-					a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
+					a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
 					ttNarrow.Advance(250 * time.Millisecond)
 					ttNarrow.Frame()
 				}

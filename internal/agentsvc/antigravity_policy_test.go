@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"os"
 	"path/filepath"
@@ -95,17 +96,17 @@ func TestAntigravityChangedPathsAndRuntimeModeAuto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "auto test",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.RuntimeMode = RuntimeModeAuto
-		st.BindProviderThread(DriverACP, "acp:antigravity", "", "thr-auto-1", time.Now().UnixMilli())
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.RuntimeMode = agentproto.RuntimeModeAuto
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "thr-auto-1", time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,9 +142,9 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	peer := newMockACPPeer(t)
 	var (
 		evMu   sync.Mutex
-		events []SessionEvent
+		events []agentproto.SessionEvent
 	)
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		evMu.Lock()
 		events = append(events, ev)
 		evMu.Unlock()
@@ -153,10 +154,10 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "plan+swarm",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +178,7 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	svc.handleAntigravityToolUpdate(ts, updateFollow)
 
 	ts.mu.Lock()
-	itemsCopy := append([]TurnItem(nil), ts.items...)
+	itemsCopy := append([]agentproto.TurnItem(nil), ts.items...)
 	ts.mu.Unlock()
 	if len(itemsCopy) != 1 || itemsCopy[0].Kind != "plan" || itemsCopy[0].Status != "completed" ||
 		!strings.Contains(itemsCopy[0].Text, "- [x] Audit code") || !strings.Contains(itemsCopy[0].Text, "- [-] Run tests") ||
@@ -203,7 +204,7 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 
 	// #42649: swarm action=add creates subagent item + readable swarm board actions + killed/parked settlement.
 	rawAdd := json.RawMessage(`{"action":"add","name":"worker","brief":"Audit packages","tasks":["Check a","Check b"]}`)
-	itemAdd, _, _ := mergeAntigravityToolItemWithEditCache(TurnItem{ID: "call-swarm-add"}, agyRawToolUpdate{
+	itemAdd, _, _ := mergeAntigravityToolItemWithEditCache(agentproto.TurnItem{ID: "call-swarm-add"}, agyRawToolUpdate{
 		ToolCallID: "call-swarm-add",
 		RawInput:   rawAdd,
 		Title:      ptrString("Run swarm"),
@@ -212,7 +213,7 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	if itemAdd.Kind != "subagent" || len(itemAdd.Subagents) != 2 || itemAdd.Subagents[0].Role != "@worker-1" || itemAdd.Subagents[1].Role != "@worker-2" {
 		t.Fatalf("unexpected swarm add item: %+v", itemAdd)
 	}
-	itemKill, _, _ := mergeAntigravityToolItemWithEditCache(TurnItem{ID: "call-swarm-kill"}, agyRawToolUpdate{
+	itemKill, _, _ := mergeAntigravityToolItemWithEditCache(agentproto.TurnItem{ID: "call-swarm-kill"}, agyRawToolUpdate{
 		ToolCallID: "call-swarm-kill",
 		RawInput:   json.RawMessage(`{"action":"kill","name":"worker-1"}`),
 		Title:      ptrString("Run swarm"),
@@ -225,12 +226,12 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 		"child-k": {ConversationID: "child-k", Name: "w1", Killed: true},
 		"child-p": {ConversationID: "child-p", Name: "w2", Parked: true},
 	}
-	sKilled := SubagentStateMeta{ThreadID: "child-k", Status: SubagentStatusRunning}
-	if settled, st := applyAntigravitySwarmMemberSettlement(members, &sKilled, 12345); !settled || st != SubagentStatusInterrupted {
+	sKilled := agentproto.SubagentStateMeta{ThreadID: "child-k", Status: agentproto.SubagentStatusRunning}
+	if settled, st := applyAntigravitySwarmMemberSettlement(members, &sKilled, 12345); !settled || st != agentproto.SubagentStatusInterrupted {
 		t.Fatalf("expected killed swarm member to settle interrupted, got (%v, %q)", settled, st)
 	}
-	sParked := SubagentStateMeta{ThreadID: "child-p", Status: SubagentStatusRunning}
-	if settled, st := applyAntigravitySwarmMemberSettlement(members, &sParked, 12345); !settled || st != SubagentStatusCompleted {
+	sParked := agentproto.SubagentStateMeta{ThreadID: "child-p", Status: agentproto.SubagentStatusRunning}
+	if settled, st := applyAntigravitySwarmMemberSettlement(members, &sParked, 12345); !settled || st != agentproto.SubagentStatusCompleted {
 		t.Fatalf("expected parked swarm member to settle completed, got (%v, %q)", settled, st)
 	}
 	_ = ctx
@@ -272,7 +273,7 @@ func TestAntigravityElicitationOptionalAndQuestionHeader(t *testing.T) {
 
 func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	// 1. #41699 & #42931: thinking-level catalog preservation across probe & non-authoritative live session.
-	existing := []ModelOption{
+	existing := []agentproto.ModelOption{
 		{ID: "claude-opus-4-6", DisplayName: "Claude Opus 4.6", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
 		{ID: "gemini-3-pro", DisplayName: "Gemini 3 Pro", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 	}
@@ -329,7 +330,7 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	var capsEmbed agyInitResult
 	capsEmbed.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt: "check file", media: []MediaInput{{Path: badTxt, Kind: MediaKindFile, Name: "raw.txt", MimeType: "text/plain"}},
+		prompt: "check file", media: []agentproto.MediaInput{{Path: badTxt, Kind: agentproto.MediaKindFile, Name: "raw.txt", MimeType: "text/plain"}},
 		caps: capsEmbed, runtimeVer: "1.5.2", modelID: "gemini-3-pro",
 	})
 	if err != nil || len(blocks) == 0 || !strings.Contains(blocks[0]["text"].(string), "[File: "+badTxt+"]") {
@@ -361,8 +362,8 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 		return "end_turn", nil
 	}
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	svc.ConfigureAntigravityAuth(context.Background(), AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	svc.ConfigureAntigravityAuth(context.Background(), agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "test-key",
 	})
 	rawDrv, _ := svc.Driver(DriverAntigravity)
@@ -378,12 +379,12 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	}
 
 	proj, _, _ := svc.AddProject("SteerProj", t.TempDir())
-	sess, _, _ := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "steer",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
-	_, _, err = svc.StartTurnWithOptions(context.Background(), sess.ID, "initial prompt", TurnOptions{})
+	_, _, err = svc.StartTurnWithOptions(context.Background(), sess.ID, "initial prompt", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("StartTurn: %v", err)
 	}
@@ -397,7 +398,7 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	if !drv.Capabilities().SupportsNonDestructiveSteer {
 		t.Fatal("expected SupportsNonDestructiveSteer=true on 1.5.2")
 	}
-	_, _, steered, sErr := svc.steerAntigravityTurn(context.Background(), mustFindSession(svc, sess.ID), StartTurnOptions{
+	_, _, steered, sErr := svc.steerAntigravityTurn(context.Background(), mustFindSession(svc, sess.ID), agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    "follow-up steer",
 	})
@@ -428,14 +429,14 @@ func TestAntigravityRefreshModelsConcreteSetupError(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "test-key",
 	})
 	// Force binary resolution failure without connFactory -> must return concrete error & populate status.Error (#42475).
 	svc.agy.rt.connFactory = nil
-	if _, cfgErr := svc.ConfigureAntigravityBinary(ctx, ProviderBinaryConfig{
-		Mode:             BinaryModeCustom,
+	if _, cfgErr := svc.ConfigureAntigravityBinary(ctx, agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: "/nonexistent/agy/binary-42475",
 	}); cfgErr != nil {
 		t.Fatalf("ConfigureAntigravityBinary: %v", cfgErr)
@@ -446,7 +447,7 @@ func TestAntigravityRefreshModelsConcreteSetupError(t *testing.T) {
 	}
 }
 
-func mustFindSession(s *Service, id string) Session {
+func mustFindSession(s *Service, id string) agentproto.Session {
 	sess, _, _ := s.store.FindSession(id)
 	return sess
 }

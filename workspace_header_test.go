@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,7 +146,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 
 	ctxWin := int64(128000)
 	sv1 := a.agent.ensureSessionView(sess1.ID)
-	sv1.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv1.tokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:         48200,
 		LastTurnTotalTokens: 48200,
 		ModelContextWindow:  &ctxWin,
@@ -210,23 +211,23 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Frame()
 
 	// 3b. Verify clickable Subagent rows under Lineage and absence of bottom chip row above composer.
-	subSess := agentsvc.Session{
+	subSess := agentproto.Session{
 		ID:        "ses_sub_remotehost",
 		ProjectID: proj1.ID,
 		Title:     "RemoteHost Native",
-		Lineage: agentsvc.SessionLineage{
-			Kind:            agentsvc.LineageKindSubagent,
+		Lineage: agentproto.SessionLineage{
+			Kind:            agentproto.LineageKindSubagent,
 			ParentSessionID: sess1.ID,
 		},
-		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
-			Origin:    agentsvc.SubagentOriginAppOwned,
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{
+			Origin:    agentproto.SubagentOriginAppOwned,
 			AgentPath: "/root/RemoteHost Native",
 			Role:      "explorer",
-			Status:    agentsvc.SubagentStatusRunning,
+			Status:    agentproto.SubagentStatusRunning,
 		},
 	}
 	subSnap := a.agent.index
-	subSnap.Sessions = append(append([]agentsvc.Session(nil), subSnap.Sessions...), subSess)
+	subSnap.Sessions = append(append([]agentproto.Session(nil), subSnap.Sessions...), subSess)
 	a.applyAgentIndex(subSnap)
 	tt.Frame()
 	if tt.HasText(tx.AgentSubagentRowLabel()) {

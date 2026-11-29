@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -140,7 +140,7 @@ type agentToolCardPrepArgs struct {
 	sv           *agentSessionView
 	projectRoot  string
 	item         *agentRenderItem
-	primaryAct   *agentsvc.CommandActionMeta
+	primaryAct   *agentproto.CommandActionMeta
 	image        *agentImageView
 	failed       bool
 	cardHovered  bool

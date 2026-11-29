@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/url"
@@ -30,7 +31,7 @@ type mockACPPeer struct {
 	mu                sync.Mutex
 	promptHandler     func(peer *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error)
 	loadHandler       func(peer *mockACPPeerConn, sessionID string)
-	authHandler       func(peer *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error
+	authHandler       func(peer *mockACPPeerConn, methodID string, spec agentproto.AntigravitySpawnSpec) error
 	authResult        map[string]any
 	initCapabilities  map[string]any
 	models            []agyConfigChoice
@@ -39,7 +40,7 @@ type mockACPPeer struct {
 	closedSessions    []string
 	cancelledSessions []string
 	lastInitParams    map[string]any
-	lastSpawnSpec     AntigravitySpawnSpec
+	lastSpawnSpec     agentproto.AntigravitySpawnSpec
 	lastSessionNewReq map[string]any
 	sessionNewReqs    []map[string]any
 	setConfigCalls    []string
@@ -56,7 +57,7 @@ type mockClientReply struct {
 
 type mockACPPeerConn struct {
 	peer      *mockACPPeer
-	spec      AntigravitySpawnSpec
+	spec      agentproto.AntigravitySpawnSpec
 	stdinR    *io.PipeReader
 	stdoutW   *io.PipeWriter
 	stderrW   *io.PipeWriter
@@ -89,8 +90,8 @@ func newMockACPPeer(t *testing.T) *mockACPPeer {
 	}
 }
 
-func (p *mockACPPeer) factory() AntigravityConnFactory {
-	return func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
+func (p *mockACPPeer) factory() agentproto.AntigravityConnFactory {
+	return func(ctx context.Context, spec agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 		stdinR, stdinW := io.Pipe()
 		stdoutR, stdoutW := io.Pipe()
 		stderrR, stderrW := io.Pipe()
@@ -118,7 +119,7 @@ func (p *mockACPPeer) factory() AntigravityConnFactory {
 			})
 			return nil
 		}
-		return AntigravityStdioPipes{
+		return agentproto.AntigravityStdioPipes{
 			Stdin:         stdinW,
 			Stdout:        stdoutR,
 			Stderr:        stderrR,
@@ -504,11 +505,11 @@ func strconvQuote(s string) string {
 	return string(b)
 }
 
-func setupIsolatedAntigravityService(t *testing.T, peer *mockACPPeer, onEvent func(SessionEvent)) (*Service, string) {
+func setupIsolatedAntigravityService(t *testing.T, peer *mockACPPeer, onEvent func(agentproto.SessionEvent)) (*Service, string) {
 	return setupIsolatedAntigravityServiceWithIndex(t, peer, onEvent, nil)
 }
 
-func setupIsolatedAntigravityServiceWithIndex(t *testing.T, peer *mockACPPeer, onEvent func(SessionEvent), onIndex func(IndexSnapshot)) (*Service, string) {
+func setupIsolatedAntigravityServiceWithIndex(t *testing.T, peer *mockACPPeer, onEvent func(agentproto.SessionEvent), onIndex func(agentproto.IndexSnapshot)) (*Service, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell mock")
@@ -557,8 +558,8 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	}
 
 	// 2. Configure API key and verify raw key is redacted from status but persisted with 0600 permissions.
-	stKey, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	stKey, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyTestRuntimeKey",
 	})
 	if err != nil {
@@ -573,8 +574,8 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	}
 
 	// 3. Switch to OAuth Personal and run interactive loopback callback flow.
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method:      AntigravityAuthOAuthPersonal,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method:      agentproto.AntigravityAuthOAuthPersonal,
 		ClearAPIKey: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -600,7 +601,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	defer cbSrv.Close()
 
 	redirectURI := "http://" + ln.Addr().String() + "/"
-	peer.authHandler = func(conn *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error {
+	peer.authHandler = func(conn *mockACPPeerConn, methodID string, spec agentproto.AntigravitySpawnSpec) error {
 		if spec.ACPDir != "" {
 			if _, statErr := os.Stat(filepath.Join(spec.ACPDir, "acp_token.json")); statErr == nil {
 				return nil
@@ -627,7 +628,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartAntigravityLogin: %v", err)
 	}
-	if stWait.AuthState.Phase != AntigravityAuthPhaseWaiting || !strings.Contains(stWait.AuthState.AuthorizationURL, "accounts.google.com") {
+	if stWait.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting || !strings.Contains(stWait.AuthState.AuthorizationURL, "accounts.google.com") {
 		t.Fatalf("expected waiting OAuth state with Google URL, got %+v", stWait.AuthState)
 	}
 
@@ -688,8 +689,8 @@ func TestAntigravityNewSessionDefaultsToFullAccess(t *testing.T) {
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "test-runtime-key",
 	}); err != nil {
 		t.Fatal(err)
@@ -698,9 +699,9 @@ func TestAntigravityNewSessionDefaultsToFullAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -750,9 +751,9 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	peer := newMockACPPeer(t)
 	var (
 		evMu   sync.Mutex
-		events []SessionEvent
+		events []agentproto.SessionEvent
 	)
-	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		evMu.Lock()
 		events = append(events, ev)
 		evMu.Unlock()
@@ -760,8 +761,8 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	ctx := context.Background()
 
 	// Configure API key auth so client starts immediately.
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyTestRuntimeKey",
 	}); err != nil {
 		t.Fatal(err)
@@ -774,19 +775,19 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Agy Runtime Test",
-		Engine:          EngineAntigravity,
+		Engine:          agentproto.EngineAntigravity,
 		Model:           "gemini-4-carbon",
 		ReasoningEffort: "high",
-		RuntimeMode:     RuntimeModeReadOnly,
+		RuntimeMode:     agentproto.RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.EffectiveEngine() != EngineAntigravity {
-		t.Fatalf("Session.EffectiveEngine() = %q, want %q", sess.EffectiveEngine(), EngineAntigravity)
+	if sess.EffectiveEngine() != agentproto.EngineAntigravity {
+		t.Fatalf("Session.EffectiveEngine() = %q, want %q", sess.EffectiveEngine(), agentproto.EngineAntigravity)
 	}
 
 	// Turn 1:
@@ -940,13 +941,13 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		return "end_turn", nil
 	}
 
-	_, turnID, err := svc.StartTurnWithOptions(ctx, sess.ID, "Update main.go", TurnOptions{})
+	_, turnID, err := svc.StartTurnWithOptions(ctx, sess.ID, "Update main.go", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 
 	// Wait for command approval request and respond with acceptForSession.
-	waitAndRespond := func(wantKind PendingRequestKind, dec RequestDecision) {
+	waitAndRespond := func(wantKind agentproto.PendingRequestKind, dec agentproto.RequestDecision) {
 		t.Helper()
 		deadline := time.Now().Add(4 * time.Second)
 		for time.Now().Before(deadline) {
@@ -964,13 +965,13 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		t.Fatalf("timed out waiting for pending request kind %q", wantKind)
 	}
 
-	waitAndRespond(PendingRequestCommandExecution, RequestDecision{Action: "acceptForSession"})
-	waitAndRespond(PendingRequestUserInput, RequestDecision{
+	waitAndRespond(agentproto.PendingRequestCommandExecution, agentproto.RequestDecision{Action: "acceptForSession"})
+	waitAndRespond(agentproto.PendingRequestUserInput, agentproto.RequestDecision{
 		Answers: map[string][]string{
 			"interaction_001": {"Yes, proceed"},
 		},
 	})
-	waitAndRespond(PendingRequestUserInput, RequestDecision{
+	waitAndRespond(agentproto.PendingRequestUserInput, agentproto.RequestDecision{
 		Answers: map[string][]string{
 			"select_0": {"eu-central1-custom"},
 		},
@@ -1004,7 +1005,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		t.Fatalf("unexpected hydrated turns: %+v", hyd.Turns)
 	}
 	items := hyd.Turns[0].Items
-	wantKinds := []string{"user", "thought", "command", "file_change", TurnItemKindAnsweredInput, TurnItemKindAnsweredInput, "thought", "assistant"}
+	wantKinds := []string{"user", "thought", "command", "file_change", agentproto.TurnItemKindAnsweredInput, agentproto.TurnItemKindAnsweredInput, "thought", "assistant"}
 	if len(items) != len(wantKinds) {
 		t.Fatalf("hydrated item kinds = %v (len %d), want %v", itemKinds(items), len(items), wantKinds)
 	}
@@ -1027,26 +1028,26 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	}
 
 	// Verify SideChat creation + ForkSession + RollbackSession.
-	side, _, err := svc.CreateSideChat(CreateSideChatOptions{
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: sess.ID,
 		Title:           "Side branch",
 	})
 	if err != nil {
 		t.Fatalf("CreateSideChat: %v", err)
 	}
-	if side.EffectiveEngine() != EngineAntigravity {
-		t.Fatalf("sidechat EffectiveEngine = %q, want %q", side.EffectiveEngine(), EngineAntigravity)
+	if side.EffectiveEngine() != agentproto.EngineAntigravity {
+		t.Fatalf("sidechat EffectiveEngine = %q, want %q", side.EffectiveEngine(), agentproto.EngineAntigravity)
 	}
 
-	forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{
+	forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 		SessionID: sess.ID,
 		Title:     "Forked Agy",
 	})
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if forked.EffectiveEngine() != EngineAntigravity {
-		t.Fatalf("forked EffectiveEngine = %q, want %q", forked.EffectiveEngine(), EngineAntigravity)
+	if forked.EffectiveEngine() != agentproto.EngineAntigravity {
+		t.Fatalf("forked EffectiveEngine = %q, want %q", forked.EffectiveEngine(), agentproto.EngineAntigravity)
 	}
 	forkHyd, err := svc.HydrateSession(ctx, forked.ID)
 	if err != nil || len(forkHyd.Turns) != 1 {
@@ -1075,7 +1076,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 			}
 			return "end_turn", nil
 		}
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Trigger quota check", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Trigger quota check", agentproto.TurnOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		deadline = time.Now().Add(4 * time.Second)
@@ -1127,8 +1128,8 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	for _, s := range snap.Sessions {
 		if s.ActiveNativeThreadID() == "ext-conv-77" {
 			extSessID = s.ID
-			if s.EffectiveEngine() != EngineAntigravity {
-				t.Fatalf("imported session EffectiveEngine = %q, want %q", s.EffectiveEngine(), EngineAntigravity)
+			if s.EffectiveEngine() != agentproto.EngineAntigravity {
+				t.Fatalf("imported session EffectiveEngine = %q, want %q", s.EffectiveEngine(), agentproto.EngineAntigravity)
 			}
 			break
 		}
@@ -1152,7 +1153,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	}
 }
 
-func itemKinds(items []TurnItem) []string {
+func itemKinds(items []agentproto.TurnItem) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
 		out[i] = it.Kind
@@ -1192,8 +1193,8 @@ func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
 	_ = os.MkdirAll(filepath.Dir(ownTokenPath), 0700)
 	_ = os.WriteFile(ownTokenPath, []byte(`{"client_id":"kong-cid","client_secret":"kong-sec","refresh_token":"kong-rtok","email":"ent@example.com"}`), 0600)
 
-	stBizIncomplete, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method:     AntigravityAuthOAuthBusiness,
+	stBizIncomplete, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method:     agentproto.AntigravityAuthOAuthBusiness,
 		GCPProject: "ent-proj",
 	})
 	if err != nil {
@@ -1202,8 +1203,8 @@ func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
 	if stBizIncomplete.Account.SignedIn {
 		t.Fatalf("expected oauth-business without GCPLocation to stay signed out, got %+v", stBizIncomplete.Account)
 	}
-	stBizReady, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method:      AntigravityAuthOAuthBusiness,
+	stBizReady, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method:      agentproto.AntigravityAuthOAuthBusiness,
 		GCPProject:  "ent-proj",
 		GCPLocation: "global",
 	})
@@ -1233,10 +1234,10 @@ func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Parity Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "claude-opus-5-5",
 	})
 	if err != nil {
@@ -1300,7 +1301,7 @@ func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
 		return "end_turn", nil
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Check parity", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Check parity", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -1405,21 +1406,21 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 
 	// 1. Verify selectAntigravitySessionMCPServers capability negotiation priority: acp > http > stdio (v1 vs v2).
-	cfg := AntigravitySessionMCPConfig{
+	cfg := agentproto.AntigravitySessionMCPConfig{
 		MCPOverHTTP: true,
-		StdioServers: []AntigravityMCPServer{{
+		StdioServers: []agentproto.AntigravityMCPServer{{
 			Name:    "kong",
 			Command: "/usr/local/bin/kong",
 			Args:    []string{"mcp-bridge"},
-			Env:     []AntigravityMCPKeyValue{{Name: "KONG_TOKEN", Value: "sec"}},
+			Env:     []agentproto.AntigravityMCPKeyValue{{Name: "KONG_TOKEN", Value: "sec"}},
 		}},
-		HTTPServers: []AntigravityMCPServer{{
+		HTTPServers: []agentproto.AntigravityMCPServer{{
 			Type:    "http",
 			Name:    "kong",
 			URL:     "http://127.0.0.1:41234/mcp",
-			Headers: []AntigravityMCPKeyValue{{Name: "Authorization", Value: "Bearer tok"}},
+			Headers: []agentproto.AntigravityMCPKeyValue{{Name: "Authorization", Value: "Bearer tok"}},
 		}},
-		ACPServers: []AntigravityMCPServer{{
+		ACPServers: []agentproto.AntigravityMCPServer{{
 			Type:     "acp",
 			Name:     "kong",
 			ServerID: "kong",
@@ -1510,7 +1511,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 		PurePATHOnly:           false,
 		KongCLIHomeDir:         homeDir,
 		AntigravityConnFactory: peer.factory(),
-		AntigravityMCPProvider: func(_ context.Context, _ Session, _ Project) AntigravitySessionMCPConfig {
+		AntigravityMCPProvider: func(_ context.Context, _ agentproto.Session, _ agentproto.Project) agentproto.AntigravitySessionMCPConfig {
 			return cfg
 		},
 	})
@@ -1523,8 +1524,8 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
 
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyParityKey",
 	}); err != nil {
 		t.Fatal(err)
@@ -1558,13 +1559,13 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Parity",
-		Engine:          EngineAntigravity,
+		Engine:          agentproto.EngineAntigravity,
 		Model:           "gemini-4-carbon",
 		ReasoningEffort: "high",
-		RuntimeMode:     RuntimeModeWorkspaceWrite,
+		RuntimeMode:     agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1590,7 +1591,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 		return "end_turn", nil
 	}
 
-	runTurnAndWait := func(text string, opts TurnOptions) []map[string]any {
+	runTurnAndWait := func(text string, opts agentproto.TurnOptions) []map[string]any {
 		t.Helper()
 		mu.Lock()
 		before := len(receivedPrompts)
@@ -1620,7 +1621,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 
 	// Turn 1: first turn wraps <kong_instructions> + <user_request> and appends trailing <runtime_info>.
-	p1 := runTurnAndWait("Inspect main.go", TurnOptions{})
+	p1 := runTurnAndWait("Inspect main.go", agentproto.TurnOptions{})
 	if len(p1) != 2 {
 		t.Fatalf("Turn 1 expected 2 text blocks (wrapped prompt + runtime_info), got %+v", p1)
 	}
@@ -1651,13 +1652,13 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 
 	// Turn 2: unchanged state deduplicates both <kong_instructions> and <runtime_info>.
-	p2 := runTurnAndWait("Second turn", TurnOptions{})
+	p2 := runTurnAndWait("Second turn", agentproto.TurnOptions{})
 	if len(p2) != 1 || p2[0]["text"] != "Second turn" {
 		t.Fatalf("Turn 2 expected bare prompt without repeated instructions, got %+v", p2)
 	}
 
 	// Turn 3: native `/` slash command bypasses all wrappers & <runtime_info> even on mode change.
-	p3 := runTurnAndWait("/compact keep summary", TurnOptions{RuntimeMode: RuntimeModeReadOnly})
+	p3 := runTurnAndWait("/compact keep summary", agentproto.TurnOptions{RuntimeMode: agentproto.RuntimeModeReadOnly})
 	if len(p3) != 1 || p3[0]["text"] != "/compact keep summary" {
 		t.Fatalf("Turn 3 native slash command must remain unwrapped, got %+v", p3)
 	}
@@ -1677,7 +1678,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 
 	// Turn 4: after compaction + Read-only mode switch, re-delivers BOTH Read-only instructions AND <runtime_info>!
-	p4 := runTurnAndWait("Check diff", TurnOptions{RuntimeMode: RuntimeModeReadOnly})
+	p4 := runTurnAndWait("Check diff", agentproto.TurnOptions{RuntimeMode: agentproto.RuntimeModeReadOnly})
 	if len(p4) != 2 {
 		t.Fatalf("Turn 4 after compaction expected 2 blocks, got %+v", p4)
 	}
@@ -1689,19 +1690,19 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 
 	// Turn 5: same Read-only state with no new compaction -> deduplicated again!
-	p5 := runTurnAndWait("Still read-only", TurnOptions{RuntimeMode: RuntimeModeReadOnly})
+	p5 := runTurnAndWait("Still read-only", agentproto.TurnOptions{RuntimeMode: agentproto.RuntimeModeReadOnly})
 	if len(p5) != 1 || p5[0]["text"] != "Still read-only" {
 		t.Fatalf("Turn 5 expected deduplicated prompt after compaction consumed, got %+v", p5)
 	}
 
 	// 4. Verify Creation Mode session: uses _meta.antigravity.systemPrompt.append when advertised,
 	//    and falls back to <kong_instructions> when unadvertised.
-	createProj, createSess, _, err := svc.EnsureCreationSession(CreationProjectName, repoDir, "Creation Parity", true)
+	createProj, createSess, _, err := svc.EnsureCreationSession(agentproto.CreationProjectName, repoDir, "Creation Parity", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = svc.store.UpdateSession(createSess.ID, func(st *Session) {
-		st.UserSelection.Driver = DriverACP
+	_, _, err = svc.store.UpdateSession(createSess.ID, func(st *agentproto.Session) {
+		st.UserSelection.Driver = agentproto.DriverACP
 		st.UserSelection.ProviderInstanceID = "acp:antigravity"
 		st.UserSelection.Model = "gemini-4-carbon"
 	})
@@ -1710,7 +1711,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 	sess = createSess
 	_ = createProj
-	pCreateAdv := runTurnAndWait("Build feature", TurnOptions{})
+	pCreateAdv := runTurnAndWait("Build feature", agentproto.TurnOptions{})
 	peer.mu.Lock()
 	createNewAdv := peer.lastSessionNewReq
 	peer.mu.Unlock()
@@ -1729,14 +1730,14 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	peer.mu.Unlock()
 	svc.recycleAntigravityClient()
 	time.Sleep(30 * time.Millisecond)
-	_, _, _ = svc.store.UpdateSession(createSess.ID, func(st *Session) {
+	_, _, _ = svc.store.UpdateSession(createSess.ID, func(st *agentproto.Session) {
 		st.ProviderThreads = nil
 		st.ActiveThreadRef = ""
 		if st.SideChat != nil {
 			st.SideChat.ContextDelivered = false
 		}
 	})
-	pCreateFB := runTurnAndWait("Build fallback", TurnOptions{})
+	pCreateFB := runTurnAndWait("Build fallback", agentproto.TurnOptions{})
 	peer.mu.Lock()
 	createNewFB := peer.lastSessionNewReq
 	peer.mu.Unlock()
@@ -1783,7 +1784,7 @@ func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 	// 2. Login browser PATH shim must capture the OAuth URL to file even when child stderr is discarded
 	//    (matching agy 1.5.12 calling exec.Command("open", url) / exec.Command("xdg-open", url) with stderr -> /dev/null).
 	runTmp := t.TempDir()
-	spec := AntigravitySpawnSpec{
+	spec := agentproto.AntigravitySpawnSpec{
 		Env:    []string{"PATH=/usr/bin:/bin"},
 		TmpDir: runTmp,
 	}
@@ -1861,7 +1862,7 @@ func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartAntigravityLogin: %v", err)
 	}
-	if !stAfter.Account.SignedIn || stAfter.AuthState.Phase != AntigravityAuthPhaseSucceeded {
+	if !stAfter.Account.SignedIn || stAfter.AuthState.Phase != agentproto.AntigravityAuthPhaseSucceeded {
 		t.Fatalf("expected keyring sign-in to mark SignedIn=true & phase=succeeded without acp_token.json, got account=%+v authState=%+v", stAfter.Account, stAfter.AuthState)
 	}
 	if stAfter.Account.AccountLabel != "Google AI Ultra" {
@@ -1891,8 +1892,8 @@ func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 
 	// Switching auth method must clear persisted SignedIn and AccountLabel.
 	svcReloaded.agy.rt.connFactory = peer.factory()
-	stSwitched, err := svcReloaded.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method:      AntigravityAuthOAuthBusiness,
+	stSwitched, err := svcReloaded.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method:      agentproto.AntigravityAuthOAuthBusiness,
 		GCPProject:  "corp-proj",
 		GCPLocation: "us-central1",
 	})
@@ -1941,8 +1942,8 @@ func TestResolveAntigravitySessionMCPServersInjectsCtrlMCP(t *testing.T) {
 	}
 	defer func() { _ = svc.Close() }()
 
-	sess := Session{ID: "sess-agy-orc"}
-	proj := Project{ID: "proj-1", RootPath: t.TempDir()}
+	sess := agentproto.Session{ID: "sess-agy-orc"}
+	proj := agentproto.Project{ID: "proj-1", RootPath: t.TempDir()}
 
 	httpClient := &agyACPClient{}
 	httpClient.initRes.AgentCapabilities.MCPCapabilities.HTTP = true
@@ -2001,7 +2002,7 @@ func TestResolveAntigravitySessionMCPServersInjectsCtrlMCP(t *testing.T) {
 }
 
 func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(t *testing.T) {
-	sess := Session{ID: "sess-agy-ap"}
+	sess := agentproto.Session{ID: "sess-agy-ap"}
 
 	// 1. Even when agy advertises _meta.antigravity.systemPrompt.append, non-Creation sessions
 	//    must NOT inject ExecutionProfile.AppendPrompt into real ACP _meta.antigravity.systemPrompt.append
@@ -2022,7 +2023,7 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 	// 2. ExecutionProfile.AppendPrompt is delivered via simulated user wrapper (<kong_instructions> + <user_request>),
 	//    deduplicated when unchanged, re-delivered when slot AppendPrompt changes or after compaction.
 	st1 := agyPromptInstructionState{
-		sandboxMode:  RuntimeModeFullAccess,
+		sandboxMode:  agentproto.RuntimeModeFullAccess,
 		appendPrompt: "Always reply in concise Chinese.",
 	}
 	wrapped, didWrap := wrapAntigravityPromptWithInstructions("Hello", st1, nil, false, "")
@@ -2039,7 +2040,7 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 	}
 	// Changing AppendPrompt (e.g. switching planner -> executor slot) re-delivers cleanly without touching ACP systemPrompt.
 	st2 := agyPromptInstructionState{
-		sandboxMode:  RuntimeModeFullAccess,
+		sandboxMode:  agentproto.RuntimeModeFullAccess,
 		appendPrompt: "Executor mode: run targeted tests.",
 	}
 	wrapped2, didWrap3 := wrapAntigravityPromptWithInstructions("Run", st2, &st1, false, "")
@@ -2070,7 +2071,7 @@ func TestAntigravityAppendPromptUsesSimulatedUserInstructionsNotACPSystemPrompt(
 	}
 
 	// 4. StripHandoffContext strips <kong_instructions> and unwraps <user_request> cleanly on replay.
-	if stripped := StripHandoffContext(wrappedSched); stripped != "Fix bug" {
+	if stripped := agentproto.StripHandoffContext(wrappedSched); stripped != "Fix bug" {
 		t.Fatalf("expected StripHandoffContext to unwrap <kong_instructions>+<user_request> to %q, got %q", "Fix bug", stripped)
 	}
 }
@@ -2085,10 +2086,10 @@ type agyMockSettledModule struct {
 
 func (m *agyMockSettledModule) ID() string { return "orchestrator" }
 func (m *agyMockSettledModule) Order() int { return OrderOrchestrator }
-func (m *agyMockSettledModule) BeforeTurnStart(_ context.Context, _ *Session, plan *TurnPlan) error {
-	prof := ExecutionProfile{
-		ID:                 ProfileSlotPlanner,
-		Driver:             DriverACP,
+func (m *agyMockSettledModule) BeforeTurnStart(_ context.Context, _ *agentproto.Session, plan *TurnPlan) error {
+	prof := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
+		Driver:             agentproto.DriverACP,
 		ProviderInstanceID: "acp:antigravity",
 		Model:              "gemini-4-carbon",
 		Effort:             "high",
@@ -2096,16 +2097,16 @@ func (m *agyMockSettledModule) BeforeTurnStart(_ context.Context, _ *Session, pl
 	plan.ProfileOverride = &prof
 	return nil
 }
-func (m *agyMockSettledModule) OnApprovalRequest(_ context.Context, _ *Session, _ ApprovalRequest) (ApprovalDecision, error) {
+func (m *agyMockSettledModule) OnApprovalRequest(_ context.Context, _ *agentproto.Session, _ ApprovalRequest) (ApprovalDecision, error) {
 	return ApprovalDecision{Action: ApprovalPassThrough}, nil
 }
-func (m *agyMockSettledModule) OnStepObserved(_ context.Context, _ *Session, step StepEvent) error {
+func (m *agyMockSettledModule) OnStepObserved(_ context.Context, _ *agentproto.Session, step StepEvent) error {
 	m.mu.Lock()
 	m.steps = append(m.steps, step)
 	m.mu.Unlock()
 	return nil
 }
-func (m *agyMockSettledModule) OnTurnSettled(_ context.Context, _ *Session, outcome TurnOutcome) (SettledAction, error) {
+func (m *agyMockSettledModule) OnTurnSettled(_ context.Context, _ *agentproto.Session, outcome TurnOutcome) (SettledAction, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.settled = append(m.settled, outcome)
@@ -2148,8 +2149,8 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
 
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyOrchKey",
 	}); err != nil {
 		t.Fatal(err)
@@ -2165,8 +2166,8 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Schedulers.Orchestrator = &OrchestratorState{
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 			Enabled: true,
 			Phase:   "plan",
 		}
@@ -2174,9 +2175,9 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 		t.Fatal(err)
 	}
 
-	execOverride := ExecutionProfile{
-		ID:                 ProfileSlotExecutor,
-		Driver:             DriverACP,
+	execOverride := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
+		Driver:             agentproto.DriverACP,
 		ProviderInstanceID: "acp:antigravity",
 		Model:              "gemini-4-carbon",
 		Effort:             "high",
@@ -2268,7 +2269,7 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	if !ok {
 		t.Fatal("session disappeared")
 	}
-	if cur.UserSelection.Driver != DriverCodex || cur.UserSelection.Model != "gpt-5.4" {
+	if cur.UserSelection.Driver != agentproto.DriverCodex || cur.UserSelection.Model != "gpt-5.4" {
 		t.Fatalf("expected persisted UserSelection untouched (codex/gpt-5.4), got %+v", cur.UserSelection)
 	}
 }
@@ -2320,10 +2321,10 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	// 1. Supported image/png becomes native image block; gif & svg fall back to text path.
 	blocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
 		prompt: "inspect media",
-		media: []MediaInput{
-			{Kind: MediaKindLocalImage, Path: pngPath},
-			{Kind: MediaKindLocalImage, Path: gifPath},
-			{Kind: MediaKindLocalImage, Path: svgPath},
+		media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: pngPath},
+			{Kind: agentproto.MediaKindLocalImage, Path: gifPath},
+			{Kind: agentproto.MediaKindLocalImage, Path: svgPath},
 		},
 		caps: caps145, runtimeVer: "1.4.5", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
 	})
@@ -2341,7 +2342,7 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	// 2. MP4 video becomes resource_link ONLY on 1.4.5 + Gemini model (non-Windows).
 	if runtime.GOOS != "windows" {
 		vBlocks, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-			prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+			prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
 			caps: caps145, runtimeVer: "1.4.5", modelID: "agy-opaque", modelDisplayName: "Gemini Pro",
 		})
 		if err != nil {
@@ -2354,7 +2355,7 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 
 	// 3. Non-Gemini model or non-1.4.5 runtime falls back to text path for MP4.
 	vClaude, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+		prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
 		caps: caps145, runtimeVer: "1.4.5", modelID: "claude-opus-5-5", modelDisplayName: "Claude Opus 5.5",
 	})
 	if err != nil {
@@ -2366,7 +2367,7 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 	caps151 := caps145
 	caps151.AgentInfo.Version = "1.5.1"
 	v151, err := buildAntigravityPromptBlocks(antigravityPromptBuildInput{
-		prompt: "watch clip", media: []MediaInput{{Kind: MediaKindFile, Path: mp4Path}},
+		prompt: "watch clip", media: []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: mp4Path}},
 		caps: caps151, runtimeVer: "1.5.1", modelID: "gemini-3.8-flash", modelDisplayName: "Gemini 3.8 Flash",
 	})
 	if err != nil {
@@ -2408,9 +2409,9 @@ func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 	peer := newMockACPPeer(t)
 	var (
 		evMu         sync.Mutex
-		completedEvs []SessionEvent
+		completedEvs []agentproto.SessionEvent
 	)
-	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Type == "item_completed" && ev.ItemID == "sub-open-read-1" {
 			evMu.Lock()
 			completedEvs = append(completedEvs, ev)
@@ -2429,10 +2430,10 @@ func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Immediate Client Read",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2488,7 +2489,7 @@ func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 		return "end_turn", nil
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Read notes", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Read notes", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -2543,16 +2544,16 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Watchdog Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Schedulers.Orchestrator = &OrchestratorState{Enabled: true, Phase: "plan"}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan"}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2568,7 +2569,7 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 		return "cancelled", nil
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Stall please", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Stall please", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions stall: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -2593,11 +2594,11 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 	}
 
 	// Case 2: Pending approval pauses the inactivity watchdog (> 2x timeout) and completes cleanly.
-	sess2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess2, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
 		Title:       "Watchdog Approval Pause",
-		Engine:      EngineAntigravity,
-		RuntimeMode: RuntimeModeReadOnly,
+		Engine:      agentproto.EngineAntigravity,
+		RuntimeMode: agentproto.RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2628,7 +2629,7 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 	}
 	peer.mu.Unlock()
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess2.ID, "Need approval", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess2.ID, "Need approval", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions approval: %v", err)
 	}
 
@@ -2649,7 +2650,7 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 		t.Fatal("expected pending permission request for approval pause test")
 	}
 	time.Sleep(240 * time.Millisecond)
-	if err := svc.RespondRequest(ctx, sess2.ID, reqID, RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(ctx, sess2.ID, reqID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatalf("RespondRequest: %v", err)
 	}
 
@@ -2697,16 +2698,16 @@ func TestAntigravityInspectOutcomePropagatesFaultFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Inspect Fault Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Schedulers.Orchestrator = &OrchestratorState{Enabled: true, Phase: "plan"}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan"}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2715,7 +2716,7 @@ func TestAntigravityInspectOutcomePropagatesFaultFlags(t *testing.T) {
 		return "end_turn", nil
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Trigger hidden quota error", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Trigger hidden quota error", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -2768,11 +2769,11 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: project.ID, Engine: EngineAntigravity})
+	session, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: project.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, turnID, err := svc.StartTurnWithOptions(ctx, session.ID, "Start work", TurnOptions{})
+	started, turnID, err := svc.StartTurnWithOptions(ctx, session.ID, "Start work", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2785,13 +2786,13 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	completed := make(chan SessionEvent, 1)
+	completed := make(chan agentproto.SessionEvent, 1)
 	restarted, err := New(Options{
 		StateDir:               stateDir,
 		Version:                "test",
 		PurePATHOnly:           true,
 		AntigravityConnFactory: peer.factory(),
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.SessionID == session.ID && ev.Type == "turn_completed" {
 				completed <- ev
 			}
@@ -2808,7 +2809,7 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 	if !ok || recovered.Status != "interrupted" || !recovered.InterruptedByRestart || recovered.LastError != "" {
 		t.Fatalf("recovered session: status=%q restart=%v error=%q", recovered.Status, recovered.InterruptedByRestart, recovered.LastError)
 	}
-	_, continuedTurnID, err := restarted.StartTurnWithOptions(ctx, session.ID, "continue", TurnOptions{})
+	_, continuedTurnID, err := restarted.StartTurnWithOptions(ctx, session.ID, "continue", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2834,7 +2835,7 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 	}
 	interrupted := history.Turns[0]
 	if interrupted.TurnID != turnID || interrupted.Status != "interrupted" || interrupted.ErrorMessage != "" ||
-		!slices.ContainsFunc(interrupted.Items, func(item TurnItem) bool { return item.Text == "Partial reply" }) {
+		!slices.ContainsFunc(interrupted.Items, func(item agentproto.TurnItem) bool { return item.Text == "Partial reply" }) {
 		t.Fatalf("shutdown did not preserve the interrupted turn: %+v", interrupted)
 	}
 	if got := promptCalls.Load(); got != 2 {
@@ -2845,7 +2846,7 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 func TestAntigravityRestartPreservesPendingApprovalExclusion(t *testing.T) {
 	peer := newMockACPPeer(t)
 	approvalOpened := make(chan struct{}, 1)
-	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Type == "request_opened" {
 			approvalOpened <- struct{}{}
 		}
@@ -2868,15 +2869,15 @@ func TestAntigravityRestartPreservesPendingApprovalExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	session, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   project.ID,
-		Engine:      EngineAntigravity,
-		RuntimeMode: RuntimeModeReadOnly,
+		Engine:      agentproto.EngineAntigravity,
+		RuntimeMode: agentproto.RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, session.ID, "Use a tool", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, session.ID, "Use a tool", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -2909,7 +2910,7 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(sessionID string, want string) Session {
+	waitStatus := func(sessionID string, want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -2958,15 +2959,15 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 		return nil
 	}
 
-	sess1, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess1, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Auto Resume 401",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess1.ID, "Long task crossing OAuth refresh", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess1.ID, "Long task crossing OAuth refresh", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	cur1 := waitStatus(sess1.ID, "idle")
@@ -2995,15 +2996,15 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 			ResumePrompt: "continue",
 		}
 	}
-	sess2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess2, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Auto Resume Cap",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess2.ID, "Persistent 401", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess2.ID, "Persistent 401", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	cur2 := waitStatus(sess2.ID, "error")
@@ -3025,15 +3026,15 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 			ThreadBroken: true,
 		}
 	}
-	sess3, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess3, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Broken Thread Recovery",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess3.ID, "Trigger invalid thinking signature", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess3.ID, "Trigger invalid thinking signature", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	cur3 := waitStatus(sess3.ID, "error")
@@ -3087,15 +3088,15 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
 		return nil
 	}
-	sess4, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess4, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Out Of Turn Auto Resume 401",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess4.ID, "Initial prompt", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess4.ID, "Initial prompt", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	waitStatus(sess4.ID, "idle")
@@ -3153,8 +3154,8 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 		"<USER_SETTINGS_CHANGE>\nThe user changed setting Model Selection.\n</USER_SETTINGS_CHANGE>"
 
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyMidTurnHydrateTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -3196,9 +3197,9 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
@@ -3206,7 +3207,7 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 	}
 
 	wantPrompt := "排查下 为什么每次更新Kong Server后 每次都会弹授权"
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, wantPrompt, TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, wantPrompt, agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	var threadID string
@@ -3255,20 +3256,20 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 
 	// 2. Verify StripConversationContext, StripHandoffContext, cleanAntigravityUserPreview,
 	//    summarizeSideChatItem, and image-only empty unwrap all strip XML envelopes cleanly.
-	if got := unwrapAntigravityTranscriptUserText(rawTranscriptEnvelope); got != wantPrompt {
+	if got := agentproto.UnwrapAntigravityTranscriptUserText(rawTranscriptEnvelope); got != wantPrompt {
 		t.Fatalf("unwrapAntigravityTranscriptUserText = %q, want %q", got, wantPrompt)
 	}
-	if got := StripConversationContext(rawTranscriptEnvelope, sess); got != wantPrompt {
+	if got := agentproto.StripConversationContext(rawTranscriptEnvelope, sess); got != wantPrompt {
 		t.Fatalf("StripConversationContext = %q, want %q", got, wantPrompt)
 	}
 	if got := cleanAntigravityUserPreview(rawTranscriptEnvelope); got != wantPrompt {
 		t.Fatalf("cleanAntigravityUserPreview = %q, want %q", got, wantPrompt)
 	}
-	if got := summarizeSideChatItem(TurnItem{Kind: "user", Text: rawTranscriptEnvelope}); got != "- User: "+wantPrompt {
+	if got := summarizeSideChatItem(agentproto.TurnItem{Kind: "user", Text: rawTranscriptEnvelope}); got != "- User: "+wantPrompt {
 		t.Fatalf("summarizeSideChatItem = %q, want %q", got, "- User: "+wantPrompt)
 	}
 	imageOnlyEnvelope := "<USER_REQUEST>\n<kong_instructions>\n## Kong interaction mode: Default\n</kong_instructions>\n\n<user_request>\n</user_request><runtime_info>info</runtime_info>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n- /tmp/a.png\n</ADDITIONAL_METADATA>"
-	if got := unwrapAntigravityTranscriptUserText(imageOnlyEnvelope); got != "" {
+	if got := agentproto.UnwrapAntigravityTranscriptUserText(imageOnlyEnvelope); got != "" {
 		t.Fatalf("expected empty string for image-only wrapped envelope, got %q", got)
 	}
 
@@ -3278,7 +3279,7 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 		t.Fatalf("expected 1 persisted turn on disk, got %d", len(stored.Turns))
 	}
 	realTurn := stored.Turns[0]
-	forkedSess, _, err := svc.ForkSession(ctx, ForkSessionOptions{SessionID: sess.ID, Title: "Forked Clean"})
+	forkedSess, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{SessionID: sess.ID, Title: "Forked Clean"})
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
@@ -3313,14 +3314,14 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var eventsMu sync.Mutex
-	var events []SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var events []agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		eventsMu.Lock()
 		events = append(events, ev)
 		eventsMu.Unlock()
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyBackgroundTaskTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -3367,17 +3368,17 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
-		Engine:      EngineAntigravity,
+		Engine:      agentproto.EngineAntigravity,
 		Model:       "gemini-4-carbon",
-		RuntimeMode: RuntimeModeWorkspaceWrite,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	_, turn1ID, err := svc.StartTurnWithOptions(ctx, sess.ID, "run background build", TurnOptions{})
+	_, turn1ID, err := svc.StartTurnWithOptions(ctx, sess.ID, "run background build", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
@@ -3390,7 +3391,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	<-promptDone
 
 	// Wait for Turn 1 to finish while call_bg_1 stays detached & running.
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -3402,7 +3403,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 	waitStatus("idle")
 
@@ -3417,7 +3418,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	if hyd1.Session.TurnStartedAt == nil || *hyd1.Session.TurnStartedAt != turn1StartedAt {
 		t.Fatalf("expected HydrateSession TurnStartedAt=%d preserved while detached bg task runs, got %+v", turn1StartedAt, hyd1.Session.TurnStartedAt)
 	}
-	var bgItem *TurnItem
+	var bgItem *agentproto.TurnItem
 	for i := range hyd1.Turns[0].Items {
 		if hyd1.Turns[0].Items[i].ID == "call_bg_1" {
 			bgItem = &hyd1.Turns[0].Items[i]
@@ -3517,7 +3518,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 		}
 	}()
 
-	var pendingReq PendingRequest
+	var pendingReq agentproto.PendingRequest
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		reqs := svc.PendingRequests(sess.ID)
@@ -3533,7 +3534,7 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	if pendingReq.TurnID == "" || pendingReq.TurnID == turn1ID {
 		t.Fatalf("expected out-of-turn pending request to carry continuation turn ID, got %q (turn1=%q)", pendingReq.TurnID, turn1ID)
 	}
-	if err := svc.RespondRequest(ctx, sess.ID, pendingReq.ID, RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(ctx, sess.ID, pendingReq.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatalf("RespondRequest: %v", err)
 	}
 	select {
@@ -3610,8 +3611,8 @@ func TestAntigravitySessionLoadReplayDoesNotTriggerOutOfTurnWakeup(t *testing.T)
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyLoadReplayFenceTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -3647,23 +3648,23 @@ func TestAntigravitySessionLoadReplayDoesNotTriggerOutOfTurnWakeup(t *testing.T)
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	// Pre-bind an existing thread ID so StartTurn calls session/load first.
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, "existing-thread-1", time.Now().UnixMilli())
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", st.UserSelection.ServerID, "existing-thread-1", time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "new prompt after load", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "new prompt after load", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -3699,8 +3700,8 @@ func TestAntigravityOutOfTurnSupersededByNewUserTurn(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSySupersedeTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -3731,16 +3732,16 @@ func TestAntigravityOutOfTurnSupersededByNewUserTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "first prompt", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "first prompt", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -3766,7 +3767,7 @@ func TestAntigravityOutOfTurnSupersededByNewUserTurn(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "follow-up from user", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "follow-up from user", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 2 while out-of-turn active: %v", err)
 	}
 	deadline = time.Now().Add(5 * time.Second)
@@ -3815,8 +3816,8 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyActiveCountBgTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -3881,9 +3882,9 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
@@ -3905,7 +3906,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	}
 
 	// 1. Finite detached background task keeps ActiveTurnCount() >= 1 and prevents cross-project client recycle.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start build", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start build", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	waitStatus("idle")
@@ -3973,7 +3974,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	}
 
 	// 4. If a finite background task completes with no subsequent wakeup, ActiveTurnCount() expires cleanly after grace.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start tests", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start tests", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 2: %v", err)
 	}
 	waitStatus("idle")
@@ -4003,7 +4004,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
 
 	// 5. An IsDaemon: true dev server detached task does NOT hold ActiveTurnCount() > 0.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start dev server", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start dev server", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 3: %v", err)
 	}
 	waitStatus("idle")
@@ -4016,7 +4017,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
 
 	// Closing the server settles its live tool handles. The unfinished session must survive that teardown.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start another build", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start another build", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitStatus("idle")
@@ -4050,15 +4051,15 @@ func TestAntigravityDetachedBackgroundTaskLogTailAndCount(t *testing.T) {
 	peer := newMockACPPeer(t)
 	var deltaMu sync.Mutex
 	var deltaBuf strings.Builder
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Type == "command_output_delta" && ev.ItemID == "call_tail_bg_1" {
 			deltaMu.Lock()
 			deltaBuf.WriteString(ev.Delta)
 			deltaMu.Unlock()
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyLogTailTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -4090,15 +4091,15 @@ func TestAntigravityDetachedBackgroundTaskLogTailAndCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "publish", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "publish", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -4230,8 +4231,8 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		ctx := context.Background()
 		peer := newMockACPPeer(t)
 		svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-		if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-			Method: AntigravityAuthGeminiAPIKey,
+		if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+			Method: agentproto.AntigravityAuthGeminiAPIKey,
 			APIKey: "AIzaSyStallTest",
 		}); err != nil {
 			t.Fatal(err)
@@ -4259,15 +4260,15 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 			Model:     "gemini-4-carbon",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "test", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "test", agentproto.TurnOptions{}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -4327,7 +4328,7 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var timedOutItem *TurnItem
+		var timedOutItem *agentproto.TurnItem
 		for i := range hyd.Turns[0].Items {
 			if hyd.Turns[0].Items[i].ID == "call_stall_1" {
 				timedOutItem = &hyd.Turns[0].Items[i]
@@ -4357,8 +4358,8 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		ctx := context.Background()
 		peer := newMockACPPeer(t)
 		svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-		if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-			Method: AntigravityAuthGeminiAPIKey,
+		if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+			Method: agentproto.AntigravityAuthGeminiAPIKey,
 			APIKey: "AIzaSyMaxDurTest",
 		}); err != nil {
 			t.Fatal(err)
@@ -4394,15 +4395,15 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 			Model:     "gemini-4-carbon",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run", agentproto.TurnOptions{}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -4482,24 +4483,24 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessMem, _, err := svcMem.CreateSessionWithOptions(CreateSessionOptions{
+	sessMem, _, err := svcMem.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: projMem.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	itemA := TurnItem{
+	itemA := agentproto.TurnItem{
 		ID:        "call_sub_A",
 		Kind:      "subagent",
 		Status:    "completed",
-		Subagents: []SubagentStateMeta{{Role: "Researcher"}},
+		Subagents: []agentproto.SubagentStateMeta{{Role: "Researcher"}},
 	}
-	itemB := TurnItem{
+	itemB := agentproto.TurnItem{
 		ID:        "call_sub_B",
 		Kind:      "subagent",
 		Status:    "completed",
-		Subagents: []SubagentStateMeta{{Role: "Auditor"}},
+		Subagents: []agentproto.SubagentStateMeta{{Role: "Auditor"}},
 	}
 	launches := []usagesvc.AntigravitySubagentLaunch{
 		{ToolCallID: "call_sub_A", ConversationID: "conv-a-1", Role: "Researcher", Prompt: "A1"},
@@ -4526,13 +4527,13 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 
 	// 2. Native mode sync: full-access -> yolo, read-only -> default via resolveAntigravityTargetMode.
 	avail := []string{"default", "auto_edit", "yolo"}
-	if got := resolveAntigravityTargetMode(RuntimeModeFullAccess, avail); got != "yolo" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeFullAccess, avail); got != "yolo" {
 		t.Fatalf("full-access mode = %q, want yolo", got)
 	}
-	if got := resolveAntigravityTargetMode(RuntimeModeWorkspaceWrite, avail); got != "auto_edit" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeWorkspaceWrite, avail); got != "auto_edit" {
 		t.Fatalf("workspace-write mode = %q, want auto_edit", got)
 	}
-	if got := resolveAntigravityTargetMode(RuntimeModeReadOnly, avail); got != "default" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeReadOnly, avail); got != "default" {
 		t.Fatalf("read-only mode = %q, want default", got)
 	}
 
@@ -4557,8 +4558,8 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyWatchdogToolPauseTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -4600,15 +4601,15 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -4620,10 +4621,10 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q (err=%q)", want, cur.Status, cur.LastError)
-		return Session{}
+		return agentproto.Session{}
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "long tool", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "long tool", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur1 := waitStatus("idle")
@@ -4632,7 +4633,7 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 	}
 
 	// Turn 2: wedged with no tools -> times out and recycles s.agy.rt.client to nil.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "wedged turn", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "wedged turn", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur2 := waitStatus("error")
@@ -4670,8 +4671,8 @@ func TestAntigravityInactivityTimeoutRecyclesClientBeforeGoalContinuation(t *tes
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyWatchdogGoalContinueTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -4709,7 +4710,7 @@ func TestAntigravityInactivityTimeoutRecyclesClientBeforeGoalContinuation(t *tes
 	goalMod := &stubSchedulerModule{
 		id:    "goal",
 		order: OrderGoal,
-		settledFn: func(_ context.Context, _ *Session, outcome TurnOutcome) (SettledAction, error) {
+		settledFn: func(_ context.Context, _ *agentproto.Session, outcome TurnOutcome) (SettledAction, error) {
 			if outcome.Status == "failed" && outcome.IsTransientFault {
 				return SettledAction{
 					Kind:          SettledContinueTurn,
@@ -4731,20 +4732,20 @@ func TestAntigravityInactivityTimeoutRecyclesClientBeforeGoalContinuation(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.Schedulers.Goal = &GoalState{Status: "active", Objective: "Finish archive"}
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Schedulers.Goal = &agentproto.GoalState{Status: "active", Objective: "Finish archive"}
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start archive", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start archive", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -4810,8 +4811,8 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyQueueBgTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -4890,9 +4891,9 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
@@ -4919,11 +4920,11 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	}
 
 	// 1. Start Turn 1, queue a follow-up while running, then let Turn 1 return end_turn with detached bg tool still running.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start bg test", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start bg test", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	<-turn1Entered
-	enqRes, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: sess.ID, Prompt: "queued follow-up 1"})
+	enqRes, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "queued follow-up 1"})
 	if err != nil || enqRes.Dispatched || len(enqRes.QueuedTurns) != 1 {
 		t.Fatalf("expected queued follow-up 1 to queue, got res=%+v err=%v", enqRes, err)
 	}
@@ -4938,7 +4939,7 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	if q := svc.QueuedTurns(sess.ID); len(q) != 1 {
 		t.Fatalf("expected 1 queued turn held while background task runs, got %d", len(q))
 	}
-	if got := svc.activeTurnCountForEngine(EngineAntigravity); got != 1 {
+	if got := svc.activeTurnCountForEngine(agentproto.EngineAntigravity); got != 1 {
 		t.Fatalf("expected activeTurnCountForEngine(antigravity) == 1 while background task runs, got %d", got)
 	}
 	if cur, _, _ := svc.store.FindSession(sess.ID); cur.HasUnread {
@@ -4972,7 +4973,7 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	if got := svc.ActiveTurnCount(); got != 1 {
 		t.Fatalf("expected ActiveTurnCount() == 1 past wakeup grace while conversation DB reports busy=true, got %d", got)
 	}
-	if got := svc.activeTurnCountForEngine(EngineAntigravity); got != 1 {
+	if got := svc.activeTurnCountForEngine(agentproto.EngineAntigravity); got != 1 {
 		t.Fatalf("expected activeTurnCountForEngine(antigravity) == 1 past wakeup grace while DB reports busy=true, got %d", got)
 	}
 	sameClient, err := svc.ensureAntigravityClient(ctx, t.TempDir())
@@ -5006,11 +5007,11 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 
 	// 4. Turn 3 starts a detached bg task, user queues AFTER end_turn while bg task is active,
 	//    then bg task completes with NO out-of-turn wakeup -> queue watcher drains after wakeup grace.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start bg build", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start bg build", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 3: %v", err)
 	}
 	waitStatus("idle")
-	enqRes2, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: sess.ID, Prompt: "queued during bg"})
+	enqRes2, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: sess.ID, Prompt: "queued during bg"})
 	if err != nil || enqRes2.Dispatched || len(enqRes2.QueuedTurns) != 1 {
 		t.Fatalf("expected EnqueueTurn during detached bg task to queue instead of dispatching, got res=%+v err=%v", enqRes2, err)
 	}
@@ -5044,10 +5045,10 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Agy Rollback Continuation",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -5055,12 +5056,12 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID:  sess.ID,
-		TokenUsage: &TokenUsageSnapshot{LastTurnTotalTokens: 1200},
-		Turns: []HydrateTurn{
+		TokenUsage: &agentproto.TokenUsageSnapshot{LastTurnTotalTokens: 1200},
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-0",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-0", Kind: "user", Text: "First request", Status: "completed"},
 					{ID: "a-0", Kind: "assistant", Text: "First reply", Status: "completed"},
 				},
@@ -5068,7 +5069,7 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "Second request", Status: "completed"},
 					{ID: "a-1", Kind: "assistant", Text: "Running tests...", Status: "completed"},
 				},
@@ -5076,14 +5077,14 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 			{
 				TurnID: "turn-2-wakeup",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "a-2", Kind: "assistant", Text: "Tests passed.", Status: "completed"},
 				},
 			},
 			{
 				TurnID: "turn-3-wakeup",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "a-3", Kind: "assistant", Text: "All done.", Status: "completed"},
 				},
 			},
@@ -5144,7 +5145,7 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
-	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap IndexSnapshot) {
+	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap agentproto.IndexSnapshot) {
 		if !recording.Load() {
 			return
 		}
@@ -5158,8 +5159,8 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 			statesMu.Unlock()
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyNoFlickerTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -5191,16 +5192,16 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
@@ -5212,11 +5213,11 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 
 	recording.Store(true)
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 	waitStatus("idle")
@@ -5265,7 +5266,7 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 	statesMu.Lock()
 	states = nil
 	statesMu.Unlock()
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.HasUnread = false
 	}); err != nil {
 		t.Fatalf("reset HasUnread: %v", err)
@@ -5327,7 +5328,7 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
-	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap IndexSnapshot) {
+	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap agentproto.IndexSnapshot) {
 		for _, s := range snap.Sessions {
 			if recording.Load() {
 				statesMu.Lock()
@@ -5347,8 +5348,8 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 			}
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyDelayedWakeupTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -5383,16 +5384,16 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-neon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
@@ -5404,12 +5405,12 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 
 	// 1. Start turn 1 with detached schedule tool; DB is NOT busy yet when tool_call_update(completed) arrives.
 	recording.Store(true)
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "schedule check", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "schedule check", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
 	waitStatus("idle")
@@ -5478,7 +5479,7 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 
 	// 2. Silent detached tool with NO subsequent wakeup: BackgroundWakeupPending must auto-clear
 	//    and emit an index update once agyOutOfTurnWakeupGrace elapses.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "silent bg", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "silent bg", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurn 2: %v", err)
 	}
 	waitStatus("idle")
@@ -5551,7 +5552,7 @@ func TestUnifiedSessionLivenessAcrossProviderBgTasksHeldCompletionAndAutoArchive
 	}
 
 	oldSettled := time.Now().Add(-48 * time.Hour).UnixMilli()
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.SettledAt = &oldSettled
 	}); err != nil {
 		t.Fatalf("UpdateSession SettledAt: %v", err)
@@ -5759,9 +5760,9 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 	// Hydrate self-heal restores both breakdown and DB-derived TokensPerSecond when TokensPerSecond <= 0.
 	win := int64(1048576)
 	healed := svc.healAntigravityHydratedTokenUsage(
-		Session{ID: "sess-agy-heal"},
+		agentproto.Session{ID: "sess-agy-heal"},
 		threadID,
-		&TokenUsageSnapshot{
+		&agentproto.TokenUsageSnapshot{
 			TotalTokens:               318757,
 			InputTokens:               318757,
 			LastTurnTotalTokens:       318757,
@@ -5835,7 +5836,7 @@ func TestNeutralizeAntigravitySlashCommands(t *testing.T) {
 				t.Fatalf("neutralizeAntigravitySlashCommands:\ngot:  %q\nwant: %q", got, tc.want)
 			}
 			if tc.name != "idempotent on already neutralized text" {
-				if restored := restoreNeutralizedAntigravitySlashCommands(got); restored != tc.in {
+				if restored := agentproto.RestoreNeutralizedAntigravitySlashCommands(got); restored != tc.in {
 					t.Fatalf("restoreNeutralizedAntigravitySlashCommands:\ngot:  %q\nwant: %q", restored, tc.in)
 				}
 			}
@@ -5923,24 +5924,24 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Slash Safe Session",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	handoff := &HandoffBundle{
+	handoff := &agentproto.HandoffBundle{
 		Kind:        "user_switch",
 		Instruction: "Continue directly.",
-		RecentCommands: []CommandSummary{
+		RecentCommands: []agentproto.CommandSummary{
 			{ExitCode: 0, Command: "go test .", StderrTail: "Ended 13:25 /goal Keep CPU at zero\n/plan review\n/swarm status\n/tmp/scratch/goal-render"},
 		},
 	}
 	userPrompt := "我们现在的 /goal 实现是全局通用的吗？可以用 /grill-me 聊聊"
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, userPrompt, TurnOptions{
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, userPrompt, agentproto.TurnOptions{
 		Handoff: handoff,
 	}); err != nil {
 		t.Fatalf("StartTurnWithOptions turn 1: %v", err)
@@ -5999,7 +6000,7 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 	}
 
 	// 3. Turn 2 verifies dynamically advertised slash commands (/custom-skill) are also neutralized in injected context.
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "继续检查", TurnOptions{
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "继续检查", agentproto.TurnOptions{
 		AppendContext: []string{"Previous trace mentioned /custom-skill and /goal."},
 	}); err != nil {
 		t.Fatalf("StartTurnWithOptions turn 2: %v", err)
@@ -6027,9 +6028,9 @@ func TestAntigravityLiveThoughtStampsStartedAndCompletedTimestamps(t *testing.T)
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var evMu sync.Mutex
-	var thoughtStartEv *SessionEvent
-	var thoughtDoneEv *SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var thoughtStartEv *agentproto.SessionEvent
+	var thoughtDoneEv *agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Item == nil || ev.Item.Kind != "thought" {
 			return
 		}
@@ -6044,8 +6045,8 @@ func TestAntigravityLiveThoughtStampsStartedAndCompletedTimestamps(t *testing.T)
 			thoughtDoneEv = &cp
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyLiveThoughtTimestamps",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -6074,17 +6075,17 @@ func TestAntigravityLiveThoughtStampsStartedAndCompletedTimestamps(t *testing.T)
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Thought Timestamps",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "check timestamps", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "check timestamps", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
 
@@ -6150,10 +6151,10 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Archive BG Cleanup",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
@@ -6161,8 +6162,8 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 	}
 	threadID := "thr-archive-bg-1"
 	nowMs := time.Now().UnixMilli()
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -6219,17 +6220,17 @@ func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
 func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 	// 1. Verify mode mapping for Antigravity 1.5.x modes (with and without "auto").
 	avail15Auto := []string{"default", "accept-edits", "auto", "plan"}
-	if got := resolveAntigravityTargetMode(RuntimeModeFullAccess, avail15Auto); got != "auto" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeFullAccess, avail15Auto); got != "auto" {
 		t.Fatalf("1.5.x full-access with auto = %q, want auto", got)
 	}
-	if got := resolveAntigravityTargetMode(RuntimeModeWorkspaceWrite, avail15Auto); got != "accept-edits" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeWorkspaceWrite, avail15Auto); got != "accept-edits" {
 		t.Fatalf("1.5.x workspace-write = %q, want accept-edits", got)
 	}
-	if got := resolveAntigravityTargetMode(RuntimeModeReadOnly, avail15Auto); got != "default" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeReadOnly, avail15Auto); got != "default" {
 		t.Fatalf("1.5.x read-only = %q, want default", got)
 	}
 	avail15NoAuto := []string{"default", "accept-edits", "plan"}
-	if got := resolveAntigravityTargetMode(RuntimeModeFullAccess, avail15NoAuto); got != "accept-edits" {
+	if got := resolveAntigravityTargetMode(agentproto.RuntimeModeFullAccess, avail15NoAuto); got != "accept-edits" {
 		t.Fatalf("1.5.x full-access without auto = %q, want accept-edits", got)
 	}
 
@@ -6238,20 +6239,20 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var specsMu sync.Mutex
-	var spawnedSpecs []AntigravitySpawnSpec
+	var spawnedSpecs []agentproto.AntigravitySpawnSpec
 
 	baseFactory := peer.factory()
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
 	svc.agy.rt.mu.Lock()
-	svc.agy.rt.connFactory = func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
+	svc.agy.rt.connFactory = func(ctx context.Context, spec agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 		specsMu.Lock()
 		spawnedSpecs = append(spawnedSpecs, spec)
 		specsMu.Unlock()
 		return baseFactory(ctx, spec)
 	}
 	svc.agy.rt.mu.Unlock()
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSySkipPermsIsolationTest",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -6271,32 +6272,32 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessFull, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sessFull, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
-		Engine:      EngineAntigravity,
-		RuntimeMode: RuntimeModeFullAccess,
+		Engine:      agentproto.EngineAntigravity,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessWS, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sessWS, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
-		Engine:      EngineAntigravity,
-		RuntimeMode: RuntimeModeWorkspaceWrite,
+		Engine:      agentproto.EngineAntigravity,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessSched, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sessSched, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
-		Engine:      EngineAntigravity,
-		RuntimeMode: RuntimeModeFullAccess,
+		Engine:      agentproto.EngineAntigravity,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sessSched.ID, func(st *Session) {
-		st.Schedulers.Goal = &GoalState{Status: "active"}
+	if _, _, err := svc.store.UpdateSession(sessSched.ID, func(st *agentproto.Session) {
+		st.Schedulers.Goal = &agentproto.GoalState{Status: "active"}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -6316,25 +6317,25 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 	}
 
 	// Start full-access session -> must spawn skip-permissions client.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "full turn", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "full turn", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(sessFull.ID)
 
 	// Start workspace-write session -> must spawn a separate restricted client WITHOUT --dangerously-skip-permissions.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessWS.ID, "ws turn", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessWS.ID, "ws turn", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(sessWS.ID)
 
 	// Start scheduler-gated full-access session -> must reuse restricted client (not skip-permissions client).
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessSched.ID, "sched turn", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessSched.ID, "sched turn", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(sessSched.ID)
 
 	specsMu.Lock()
-	gotSpecs := append([]AntigravitySpawnSpec(nil), spawnedSpecs...)
+	gotSpecs := append([]agentproto.AntigravitySpawnSpec(nil), spawnedSpecs...)
 	specsMu.Unlock()
 	if len(gotSpecs) != 2 {
 		t.Fatalf("expected exactly 2 isolated ACP processes (1 skip-perms + 1 restricted), got %d: %+v", len(gotSpecs), gotSpecs)
@@ -6365,7 +6366,7 @@ func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
 	}
 
 	// Switching sessFull down to workspace-write must migrate it cleanly onto restrictedClient!
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "downgrade mode", TurnOptions{RuntimeMode: RuntimeModeWorkspaceWrite}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "downgrade mode", agentproto.TurnOptions{RuntimeMode: agentproto.RuntimeModeWorkspaceWrite}); err != nil {
 		t.Fatal(err)
 	}
 	waitIdle(sessFull.ID)
@@ -6434,9 +6435,9 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var eventsMu sync.Mutex
-	var subagentEvents []SessionEvent
-	var turnCompletedEvents []SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var subagentEvents []agentproto.SessionEvent
+	var turnCompletedEvents []agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		eventsMu.Lock()
 		switch ev.Type {
 		case "subagent_updated":
@@ -6446,8 +6447,8 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 		}
 		eventsMu.Unlock()
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyAsyncSubagentTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -6504,16 +6505,16 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-neon",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -6525,10 +6526,10 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "compare mobile", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "compare mobile", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	afterTurn1 := waitStatus("idle")
@@ -6542,7 +6543,7 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 		t.Fatalf("expected ActiveTurnCount() == 1 while async subagent runs, got %d", got)
 	}
 	idx := svc.Index()
-	var parentIdx, childIdx *Session
+	var parentIdx, childIdx *agentproto.Session
 	for i := range idx.Sessions {
 		if idx.Sessions[i].ID == sess.ID {
 			parentIdx = &idx.Sessions[i]
@@ -6554,16 +6555,16 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	if parentIdx == nil || parentIdx.BackgroundTaskCount != 1 {
 		t.Fatalf("expected parent BackgroundTaskCount == 1, got %+v", parentIdx)
 	}
-	if childIdx == nil || childIdx.ProviderSubagent == nil || childIdx.ProviderSubagent.Status != SubagentStatusRunning {
+	if childIdx == nil || childIdx.ProviderSubagent == nil || childIdx.ProviderSubagent.Status != agentproto.SubagentStatusRunning {
 		t.Fatalf("expected live running child subagent session in index, got %+v", childIdx)
 	}
 
 	// Verify turn_completed carried CompletedAtMs > 0 and kept the subagent item as kind="subagent", status="running".
 	tcDeadline := time.Now().Add(3 * time.Second)
-	var tcEvs []SessionEvent
+	var tcEvs []agentproto.SessionEvent
 	for time.Now().Before(tcDeadline) {
 		eventsMu.Lock()
-		tcEvs = append([]SessionEvent(nil), turnCompletedEvents...)
+		tcEvs = append([]agentproto.SessionEvent(nil), turnCompletedEvents...)
 		eventsMu.Unlock()
 		if len(tcEvs) > 0 {
 			break
@@ -6577,7 +6578,7 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var subItem *TurnItem
+	var subItem *agentproto.TurnItem
 	for i := range hyd1.Turns[0].Items {
 		if hyd1.Turns[0].Items[i].ID == "call_async_sub_1" {
 			subItem = &hyd1.Turns[0].Items[i]
@@ -6598,7 +6599,7 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	for time.Now().Before(deadline) {
 		eventsMu.Lock()
 		for _, ev := range subagentEvents {
-			if ev.ItemID == "call_async_sub_1" && ev.Status == SubagentStatusWaiting {
+			if ev.ItemID == "call_async_sub_1" && ev.Status == agentproto.SubagentStatusWaiting {
 				sawWaiting = true
 				break
 			}
@@ -6627,14 +6628,14 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var settledSub *TurnItem
+	var settledSub *agentproto.TurnItem
 	for i := range hyd2.Turns[0].Items {
 		if hyd2.Turns[0].Items[i].ID == "call_async_sub_1" {
 			settledSub = &hyd2.Turns[0].Items[i]
 		}
 	}
 	if settledSub == nil || settledSub.Status != "completed" || len(settledSub.Subagents) != 1 ||
-		settledSub.Subagents[0].Status != SubagentStatusCompleted ||
+		settledSub.Subagents[0].Status != agentproto.SubagentStatusCompleted ||
 		!strings.Contains(settledSub.Subagents[0].Result, "Found 3 layout differences") {
 		t.Fatalf("expected settled subagent with transcript summary, got %+v", settledSub)
 	}
@@ -6722,16 +6723,16 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var eventsMu sync.Mutex
-	var turnCompletedEvents []SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var turnCompletedEvents []agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Type == "turn_completed" {
 			eventsMu.Lock()
 			turnCompletedEvents = append(turnCompletedEvents, ev)
 			eventsMu.Unlock()
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyAsyncSubagentNoOutTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -6825,16 +6826,16 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-neon",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -6846,10 +6847,10 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "deep audit", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "deep audit", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	afterTurn1 := waitStatus("idle")
@@ -6862,8 +6863,8 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	}
 
 	idx := svc.Index()
-	var parentIdx *Session
-	childrenByThread := make(map[string]*Session)
+	var parentIdx *agentproto.Session
+	childrenByThread := make(map[string]*agentproto.Session)
 	for i := range idx.Sessions {
 		sItem := &idx.Sessions[i]
 		if sItem.ID == sess.ID {
@@ -6881,7 +6882,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 		"child-no-out-2": "RemoteView Auditor",
 	} {
 		child := childrenByThread[tid]
-		if child == nil || child.ProviderSubagent == nil || child.ProviderSubagent.Status != SubagentStatusRunning {
+		if child == nil || child.ProviderSubagent == nil || child.ProviderSubagent.Status != agentproto.SubagentStatusRunning {
 			t.Fatalf("expected running child session for %s, got %+v", tid, child)
 		}
 		if child.Title != wantTitle || child.ProviderSubagent.Role != wantTitle {
@@ -6893,7 +6894,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	itemsByID := make(map[string]TurnItem)
+	itemsByID := make(map[string]agentproto.TurnItem)
 	for _, it := range hyd1.Turns[0].Items {
 		itemsByID[it.ID] = it
 	}
@@ -6903,7 +6904,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	} {
 		it, ok := itemsByID[callID]
 		if !ok || it.Kind != "subagent" || it.Status != "running" || len(it.Subagents) != 1 ||
-			it.Subagents[0].ThreadID != wantThread || it.Subagents[0].Status != SubagentStatusRunning {
+			it.Subagents[0].ThreadID != wantThread || it.Subagents[0].Status != agentproto.SubagentStatusRunning {
 			t.Fatalf("expected running hydrated subagent item for %s -> %s, got %+v", callID, wantThread, it)
 		}
 	}
@@ -6992,16 +6993,16 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var eventsMu sync.Mutex
-	var turnCompleted []SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var turnCompleted []agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		if ev.Type == "turn_completed" {
 			eventsMu.Lock()
 			turnCompleted = append(turnCompleted, ev)
 			eventsMu.Unlock()
 		}
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyOutOfTurnBusyTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -7032,15 +7033,15 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-carbon",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -7100,7 +7101,7 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 		time.Sleep(10 * time.Millisecond)
 	}
 	eventsMu.Lock()
-	tc := append([]SessionEvent(nil), turnCompleted...)
+	tc := append([]agentproto.SessionEvent(nil), turnCompleted...)
 	eventsMu.Unlock()
 	if len(tc) < 2 {
 		t.Fatalf("expected at least 2 turn_completed events, got %+v", tc)
@@ -7266,14 +7267,14 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	var eventsMu sync.Mutex
-	var events []SessionEvent
-	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+	var events []agentproto.SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev agentproto.SessionEvent) {
 		eventsMu.Lock()
 		events = append(events, ev)
 		eventsMu.Unlock()
 	})
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyBgPreservedAcrossError",
 	}); err != nil {
 		t.Fatalf("ConfigureAntigravityAuth: %v", err)
@@ -7335,17 +7336,17 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
-		Engine:      EngineAntigravity,
+		Engine:      agentproto.EngineAntigravity,
 		Model:       "gemini-4-carbon",
-		RuntimeMode: RuntimeModeWorkspaceWrite,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -7357,11 +7358,11 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
-		return Session{}
+		return agentproto.Session{}
 	}
 
 	// 1. Start Turn 1, which fails via inspected DB error while call_bg_err_1 is already running in background.
-	_, turn1ID, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", TurnOptions{})
+	_, turn1ID, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("StartTurnWithOptions(1): %v", err)
 	}
@@ -7377,7 +7378,7 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	if hyd1.Session.BackgroundTaskCount != 1 {
 		t.Fatalf("expected hydrated BackgroundTaskCount=1, got %d", hyd1.Session.BackgroundTaskCount)
 	}
-	var bgItem1 *TurnItem
+	var bgItem1 *agentproto.TurnItem
 	for i := range hyd1.Turns[0].Items {
 		if hyd1.Turns[0].Items[i].ID == "call_bg_err_1" {
 			bgItem1 = &hyd1.Turns[0].Items[i]
@@ -7422,7 +7423,7 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	}
 
 	// 2. Turn 2 spawns call_bg_notext_2 with no trailing model step, confirmed running via DB task_details.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start silent bg", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start silent bg", agentproto.TurnOptions{}); err != nil {
 		t.Fatalf("StartTurnWithOptions(2): %v", err)
 	}
 	waitStatus("idle")
@@ -7444,8 +7445,8 @@ func TestAntigravityInactivityTimeoutDoesNotRecycleSharedClientWithOtherActiveTu
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSySharedClientIsolationTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -7514,23 +7515,23 @@ func TestAntigravityInactivityTimeoutDoesNotRecycleSharedClientWithOtherActiveTu
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessA, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	sessA, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessB, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	sessB, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessB.ID, "session-B work", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessB.ID, "session-B work", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A wedge", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A wedge", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(sid, want string) Session {
+	waitStatus := func(sid, want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -7542,7 +7543,7 @@ func TestAntigravityInactivityTimeoutDoesNotRecycleSharedClientWithOtherActiveTu
 		}
 		cur, _, _ := svc.store.FindSession(sid)
 		t.Fatalf("session %s timed out waiting for status %q, got %q (err=%q)", sid, want, cur.Status, cur.LastError)
-		return Session{}
+		return agentproto.Session{}
 	}
 
 	curA1 := waitStatus(sessA.ID, "error")
@@ -7556,7 +7557,7 @@ func TestAntigravityInactivityTimeoutDoesNotRecycleSharedClientWithOtherActiveTu
 	<-bDoneCh
 
 	// Follow-up turn on session A should resume cleanly on the still-healthy shared ACP client.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A retry", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A retry", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	curA2 := waitStatus(sessA.ID, "idle")
@@ -7589,8 +7590,8 @@ func TestAntigravityInTurnBackgroundCommandPausesInactivityWatchdog(t *testing.T
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyBgCommandWatchdogTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -7646,12 +7647,12 @@ func TestAntigravityInTurnBackgroundCommandPausesInactivityWatchdog(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -7663,10 +7664,10 @@ func TestAntigravityInTurnBackgroundCommandPausesInactivityWatchdog(t *testing.T
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q (err=%q)", want, cur.Status, cur.LastError)
-		return Session{}
+		return agentproto.Session{}
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "download archive", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "download archive", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur1 := waitStatus("idle")
@@ -7674,7 +7675,7 @@ func TestAntigravityInTurnBackgroundCommandPausesInactivityWatchdog(t *testing.T
 		t.Fatalf("expected non-daemon in-turn background command to pause inactivity watchdog, got %q", cur1.LastError)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start daemon", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start daemon", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur2 := waitStatus("error")
@@ -7687,8 +7688,8 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
+	if _, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyGhostLoadedSessionTest",
 	}); err != nil {
 		t.Fatal(err)
@@ -7740,12 +7741,12 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	waitStatus := func(want string) Session {
+	waitStatus := func(want string) agentproto.Session {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -7757,11 +7758,11 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 		}
 		cur, _, _ := svc.store.FindSession(sess.ID)
 		t.Fatalf("timed out waiting for status %q, got %q (err=%q)", want, cur.Status, cur.LastError)
-		return Session{}
+		return agentproto.Session{}
 	}
 
 	// Turn 1 establishes threadID on conn 1.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur1 := waitStatus("idle")
@@ -7781,7 +7782,7 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 	svc.agy.rt.mu.Unlock()
 
 	// Turn 2 must NOT treat client == nil as loadedOnTarget; it must call session/resume on conn 2.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 2", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 2", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur2 := waitStatus("error")
@@ -7790,7 +7791,7 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 	}
 
 	// Turn 3 must recover automatically because Session not found evicted loadedSessions[threadID].
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 3", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 3", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	cur3 := waitStatus("idle")

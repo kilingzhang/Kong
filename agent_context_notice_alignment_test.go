@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -29,7 +29,7 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: parent.ID,
 		Title:           "Side thread",
 	})
@@ -37,15 +37,15 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	sub, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	sub, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ThreadID:        "sub-thread",
 		SubagentID:      "codex:sub-thread",
 		AgentPath:       "/root/context_check",
 		Role:            "worker",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusCompleted,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusCompleted,
 	})
 	if err != nil {
 		t.Fatal(err)

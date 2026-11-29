@@ -6,7 +6,8 @@ import (
 	"encoding/hex"
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/termsvc"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ type sessionPaneLayout struct {
 type terminalRuntime struct {
 	mu       sync.Mutex
 	cwdMu    sync.Mutex
-	sessions map[string]termsvc.SessionInfo
+	sessions map[string]kongproto.SessionInfo
 	views    map[string]*terminalBlockView
 	// sessionLayouts is keyed by sessionPaneOwnerKey and holds every parked
 	// pane kind, not only terminals.
@@ -60,9 +61,9 @@ type terminalBlockView struct {
 	attaching    bool
 	attachGen    uint64
 	term         *paneTerminal
-	conn         *termsvc.StreamConn
+	conn         *kongrpc.StreamConn
 	viewHandle   ui.Handle
-	info         termsvc.SessionInfo
+	info         kongproto.SessionInfo
 	hasInfo      bool
 	errMsg       string
 	unreadBell   bool
@@ -98,7 +99,7 @@ type terminalAppliedChromeState struct {
 
 func newTerminalRuntime() terminalRuntime {
 	return terminalRuntime{
-		sessions:       make(map[string]termsvc.SessionInfo),
+		sessions:       make(map[string]kongproto.SessionInfo),
 		views:          make(map[string]*terminalBlockView),
 		sessionLayouts: make(map[string]*sessionPaneLayout),
 	}
@@ -109,7 +110,7 @@ func (a *app) shutdownTerminals() {
 	views := a.term.views
 	a.term.views = make(map[string]*terminalBlockView)
 	a.term.sessionLayouts = make(map[string]*sessionPaneLayout)
-	a.term.sessions = make(map[string]termsvc.SessionInfo)
+	a.term.sessions = make(map[string]kongproto.SessionInfo)
 	a.term.nextGen++
 	a.term.mu.Unlock()
 
@@ -135,7 +136,7 @@ func (a *app) detachTerminalBlockView(blockID string) {
 	a.term.nextGen++
 	v := a.term.views[blockID]
 	var term *paneTerminal
-	var conn *termsvc.StreamConn
+	var conn *kongrpc.StreamConn
 	if v != nil {
 		v.attachGen = a.term.nextGen
 		v.attaching = false
@@ -386,7 +387,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 
 func (a *app) terminalLiveCwd(v *terminalBlockView, blk *UIBlock) string {
 	var term *paneTerminal
-	var info termsvc.SessionInfo
+	var info kongproto.SessionInfo
 	if a != nil && v != nil {
 		a.term.mu.Lock()
 		term, info = v.term, v.info
@@ -425,7 +426,7 @@ func (a *app) setTerminalBlockCwd(blk *UIBlock, cwd string) {
 	a.term.cwdMu.Unlock()
 }
 
-func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessionID string, command []string) termsvc.CreateParams {
+func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessionID string, command []string) kongproto.CreateParams {
 	if len(command) == 0 && a.canOpenInLocalHostShell(serverID) {
 		switch a.prefs.Terminal.ShellMode {
 		case "zsh":
@@ -464,7 +465,7 @@ func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessi
 	}
 	_, rawProjID := splitServerEntityID(projectID)
 	_, rawSessID := splitServerEntityID(agentSessionID)
-	return termsvc.CreateParams{
+	return kongproto.CreateParams{
 		ProjectID:      rawProjID,
 		AgentSessionID: rawSessID,
 		Cwd:            cwd,
@@ -641,7 +642,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 
-			var info termsvc.SessionInfo
+			var info kongproto.SessionInfo
 			var err error
 			if tryGet {
 				_, err = a.callServerNode(ctx, targetSID, "terminal.get", map[string]string{"terminal_id": rawID}, &info)
@@ -661,7 +662,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 
 			rawTermID := info.ID
 			qualifiedInfo := qualifySingleTerminalInfo(targetSID, info)
-			onMeta := func(meta termsvc.SessionInfo) {
+			onMeta := func(meta kongproto.SessionInfo) {
 				qMeta := qualifySingleTerminalInfo(targetSID, meta)
 				a.agentRunOnMain(func() {
 					a.applyTerminalMeta(blockID, qMeta)

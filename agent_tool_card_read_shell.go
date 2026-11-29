@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -73,7 +73,7 @@ func parseAgentReadLines(rawLines []string) ([]agentReadLine, bool) {
 	return out, useGutter
 }
 
-func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentsvc.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
+func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentproto.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
 	fallbackName := ""
 	if act != nil {
 		rawPath = strings.TrimSpace(act.Path)
@@ -81,7 +81,7 @@ func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentsv
 	}
 	cmd := ""
 	if item != nil {
-		cmd = strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+		cmd = strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	}
 	rel = firstNonEmpty(agentRelPath(projectRoot, rawPath), fallbackName, firstSingleLine(cmd))
 	lang = editor.LanguageFor(filepath.Base(firstNonEmpty(rawPath, rel)))
@@ -95,7 +95,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 	t, p, tones, tx, blockID, projectRoot, item, act :=
 		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
 	rawPath, rel, _, lang := agentReadActionMeta(projectRoot, item, act)
-	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	rawLines := agentSplitLines(item.Output)
 	parsed, useGutter := parseAgentReadLines(rawLines)
 
@@ -245,7 +245,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 	entries := collectAgentListEntries(item.Output)
 
 	win := computeAgentLineWindow(len(entries), 8, 0, 1)
-	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	hasMore := win.hiddenCount > 0 || (len(entries) == 0 && agentCommandClamped(cmd))
 
 	var actions []agentToolCardAction
@@ -385,7 +385,7 @@ func formatAgentShellPromptDir(projectRoot, itemCwd string) string {
 func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
 	p, tones, tx, sv, projectRoot, item, failed, cardHovered :=
 		args.p, args.tones, args.tx, args.sv, args.projectRoot, args.item, args.failed, args.cardHovered
-	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	lines := agentSplitLines(item.Output)
 	promptDir := formatAgentShellPromptDir(projectRoot, item.Cwd)
 
@@ -588,7 +588,7 @@ func isUIUnifiedDiffText(raw, kind string) bool {
 	return nonEmpty > 0
 }
 
-func parseFileChangeDiffRows(ch agentsvc.FileChangeMeta) (rows []agentDiffRow, hasHunks bool, adds, dels int) {
+func parseFileChangeDiffRows(ch agentproto.FileChangeMeta) (rows []agentDiffRow, hasHunks bool, adds, dels int) {
 	kind := strings.TrimSpace(ch.Kind)
 	if (kind == "add" || kind == "delete") && ch.Diff != "" && !isUIUnifiedDiffText(ch.Diff, kind) {
 		norm := strings.ReplaceAll(ch.Diff, "\r\n", "\n")
@@ -663,7 +663,7 @@ func parseFileChangeDiffRows(ch agentsvc.FileChangeMeta) (rows []agentDiffRow, h
 	return rows, hasHunks, adds, dels
 }
 
-func effectiveFileChangeCounts(ch agentsvc.FileChangeMeta) (adds, dels int) {
+func effectiveFileChangeCounts(ch agentproto.FileChangeMeta) (adds, dels int) {
 	if ch.Additions > 0 || ch.Deletions > 0 {
 		return ch.Additions, ch.Deletions
 	}
@@ -675,7 +675,7 @@ func effectiveFileChangeCounts(ch agentsvc.FileChangeMeta) (adds, dels int) {
 }
 
 type parsedFileChange struct {
-	ch       agentsvc.FileChangeMeta
+	ch       agentproto.FileChangeMeta
 	rawPath  string
 	rel      string
 	rows     []agentDiffRow

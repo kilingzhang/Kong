@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 
@@ -31,15 +31,15 @@ func (a *app) renderAgentPendingRequestCard(
 
 	hdrTitle := tx.AgentReqCommandTitle()
 	switch req.Kind {
-	case agentsvc.PendingRequestCommandExecution:
+	case agentproto.PendingRequestCommandExecution:
 		hdrTitle = tx.AgentReqCommandTitle()
-	case agentsvc.PendingRequestFileChange:
+	case agentproto.PendingRequestFileChange:
 		hdrTitle = tx.AgentReqFileChangeTitle()
-	case agentsvc.PendingRequestPermissions:
+	case agentproto.PendingRequestPermissions:
 		hdrTitle = tx.AgentReqPermissionsTitle()
-	case agentsvc.PendingRequestUserInput:
+	case agentproto.PendingRequestUserInput:
 		hdrTitle = tx.AgentReqUserInputTitle()
-	case agentsvc.PendingRequestDynamicToolCall:
+	case agentproto.PendingRequestDynamicToolCall:
 		hdrTitle = tx.AgentReqDynamicToolTitle()
 	}
 
@@ -51,7 +51,7 @@ func (a *app) renderAgentPendingRequestCard(
 	var activeQHeader string
 	showQStep := false
 	qStepCur, qStepTotal := 1, 0
-	if req.Kind == agentsvc.PendingRequestUserInput && len(req.Questions) > 0 {
+	if req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0 {
 		qIdx := pv.reqDeck.reqQuestionIdx
 		if qIdx < 0 {
 			qIdx = 0
@@ -97,7 +97,7 @@ func (a *app) renderAgentPendingRequestCard(
 			})
 			hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
 			hasBadges := hasSubagent ||
-				(req.Kind == agentsvc.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "") ||
+				(req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "") ||
 				activeQHeader != "" || req.ForwardedToDispatcher || showQStep || queueLen > 1
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
@@ -122,7 +122,7 @@ func (a *app) renderAgentPendingRequestCard(
 							agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
 						}
 					}
-					if req.Kind == agentsvc.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
+					if req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
 						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
 					}
 					if activeQHeader != "" {
@@ -143,15 +143,15 @@ func (a *app) renderAgentPendingRequestCard(
 		})
 
 		switch req.Kind {
-		case agentsvc.PendingRequestCommandExecution:
+		case agentproto.PendingRequestCommandExecution:
 			a.renderAgentCommandApprovalBody(c, rc)
-		case agentsvc.PendingRequestFileChange:
+		case agentproto.PendingRequestFileChange:
 			a.renderAgentFileChangeApprovalBody(c, rc)
-		case agentsvc.PendingRequestPermissions:
+		case agentproto.PendingRequestPermissions:
 			a.renderAgentPermissionsApprovalBody(c, rc)
-		case agentsvc.PendingRequestUserInput:
+		case agentproto.PendingRequestUserInput:
 			a.renderAgentUserInputBody(c, rc)
-		case agentsvc.PendingRequestDynamicToolCall:
+		case agentproto.PendingRequestDynamicToolCall:
 			a.renderAgentDynamicToolCallBody(c, rc)
 		}
 
@@ -280,7 +280,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 			Key: prefix + "-decline", Label: tx.AgentReqDecline(),
 			Danger: true, Disabled: submitting, DisableMotion: disableMotion,
 			OnClick: func() {
-				a.agentRespondRequest(sessionID, reqID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
 					Action:             "decline",
 					HandlerAttribution: "user",
 				})
@@ -304,7 +304,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 					Key: prefix + "-allow-rule", Label: tx.AgentReqAllowAlwaysRule(),
 					Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						a.agentRespondRequest(sessionID, reqID, agentsvc.RequestDecision{
+						a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
 							Action:             ruleAction,
 							GrantScope:         "session",
 							HandlerAttribution: "user",
@@ -322,7 +322,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 					Key: prefix + "-allow-session", Label: tx.AgentReqAllowSession(),
 					Disabled: submitting, DisableMotion: disableMotion,
 					OnClick: func() {
-						a.agentRespondRequest(sessionID, reqID, agentsvc.RequestDecision{
+						a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
 							Action:             "acceptForSession",
 							GrantScope:         "session",
 							HandlerAttribution: "user",
@@ -343,7 +343,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 				Primary: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
 					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, reqID, agentsvc.RequestDecision{
+					a.agentRespondRequest(sessionID, reqID, agentproto.RequestDecision{
 						Action:             "accept",
 						HandlerAttribution: "user",
 					})
@@ -363,7 +363,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 }
 
 type agentFileChangeDiffPreview struct {
-	ch        agentsvc.FileChangeSummary
+	ch        agentproto.FileChangeSummary
 	target    filePreviewTarget
 	canOpen   bool
 	rootFound string
@@ -543,7 +543,7 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 	monoTiny := a.scaledCardMonoFont(10)
 	monoSmall := a.scaledCardMonoFont(10.5)
 	monoMedium := a.scaledCardMonoFont(11.5)
-	rows, _, _, _ := parseFileChangeDiffRows(agentsvc.FileChangeMeta{
+	rows, _, _, _ := parseFileChangeDiffRows(agentproto.FileChangeMeta{
 		Path:     prev.ch.Path,
 		Kind:     prev.ch.Kind,
 		MovePath: prev.ch.MovePath,
@@ -700,7 +700,7 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 				Key: "perm-decline", Label: tx.AgentReqDecline(),
 				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
 				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "decline",
 						HandlerAttribution: "user",
 					})
@@ -788,7 +788,7 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 							scope = "session"
 						}
 						st.triggerBurst(c, disableMotion)
-						a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+						a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 							Action:             "accept",
 							GrantScope:         scope,
 							HandlerAttribution: "user",

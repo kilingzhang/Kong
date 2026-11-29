@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,7 @@ type agyLoginWorkerInput struct {
 }
 
 // StartAntigravityLogin begins an interactive Antigravity sign-in flow and captures the OAuth URL.
-func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus, error) {
+func (s *Service) StartAntigravityLogin(ctx context.Context) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -51,7 +52,7 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 
 	s.agy.rt.mu.Lock()
 	authCfg := s.agy.auth.persisted
-	method := NormalizeAntigravityAuthMethod(authCfg.Method)
+	method := agentproto.NormalizeAntigravityAuthMethod(authCfg.Method)
 	if issue := antigravityAuthConfigIssue(authCfg); issue != "" {
 		s.agy.rt.mu.Unlock()
 		release()
@@ -67,8 +68,8 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 		done:      make(chan struct{}),
 	}
 	s.agy.auth.loginFlow = flow
-	s.agy.auth.state = AntigravityAuthState{
-		Phase:     AntigravityAuthPhaseStarting,
+	s.agy.auth.state = agentproto.AntigravityAuthState{
+		Phase:     agentproto.AntigravityAuthPhaseStarting,
 		FlowID:    flowID,
 		ExpiresAt: expiresAt,
 	}
@@ -111,14 +112,14 @@ func (s *Service) runAntigravityLoginFlowWorker(in agyLoginWorkerInput) {
 	setupCwd, cwdErr := os.MkdirTemp("", "kong-agy-setup-*")
 	if cwdErr != nil {
 		in.release()
-		s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, cwdErr.Error())
+		s.finishAntigravityLoginFlow(in.flow, agentproto.AntigravityAuthPhaseFailed, cwdErr.Error())
 		return
 	}
 	defer os.RemoveAll(setupCwd)
 
 	client, spec, captureFile, err := s.startAntigravityLoginClient(in, setupCwd)
 	if err != nil {
-		s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, err.Error())
+		s.finishAntigravityLoginFlow(in.flow, agentproto.AntigravityAuthPhaseFailed, err.Error())
 		return
 	}
 
@@ -149,9 +150,9 @@ func (s *Service) runAntigravityLoginFlowWorker(in agyLoginWorkerInput) {
 	if authErr != nil {
 		_ = client.Close()
 		if errors.Is(in.loginCtx.Err(), context.Canceled) {
-			s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseCancelled, "")
+			s.finishAntigravityLoginFlow(in.flow, agentproto.AntigravityAuthPhaseCancelled, "")
 		} else {
-			s.finishAntigravityLoginFlow(in.flow, AntigravityAuthPhaseFailed, authErr.Error())
+			s.finishAntigravityLoginFlow(in.flow, agentproto.AntigravityAuthPhaseFailed, authErr.Error())
 		}
 		return
 	}
@@ -159,11 +160,11 @@ func (s *Service) runAntigravityLoginFlowWorker(in agyLoginWorkerInput) {
 	s.finalizeAntigravityLoginSuccess(in.loginCtx, in.flow, client, spec, setupCwd, authRes)
 }
 
-func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd string) (*agyACPClient, AntigravitySpawnSpec, string, error) {
+func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd string) (*agyACPClient, agentproto.AntigravitySpawnSpec, string, error) {
 	spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(in.exePath, in.baseEnv, in.authCfg, setupCwd, false)
 	if prepErr != nil {
 		in.release()
-		return nil, AntigravitySpawnSpec{}, "", prepErr
+		return nil, agentproto.AntigravitySpawnSpec{}, "", prepErr
 	}
 	captureFile, shimErr := installAntigravityLoginBrowserLauncher(&spec)
 	if shimErr != nil {
@@ -171,7 +172,7 @@ func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd s
 		if cleanupTmp != nil {
 			cleanupTmp()
 		}
-		return nil, AntigravitySpawnSpec{}, "", shimErr
+		return nil, agentproto.AntigravitySpawnSpec{}, "", shimErr
 	}
 	releaseAll := func() {
 		in.release()
@@ -194,8 +195,8 @@ func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd s
 				in.flow.authURL = authURL
 				in.flow.redirectURI = redirectURI
 				in.flow.oauthState = state
-				s.agy.auth.state = AntigravityAuthState{
-					Phase:            AntigravityAuthPhaseWaiting,
+				s.agy.auth.state = agentproto.AntigravityAuthState{
+					Phase:            agentproto.AntigravityAuthPhaseWaiting,
 					FlowID:           in.flow.flowID,
 					AuthorizationURL: authURL,
 					ExpiresAt:        in.flow.expiresAt,
@@ -211,16 +212,16 @@ func (s *Service) startAntigravityLoginClient(in agyLoginWorkerInput, setupCwd s
 		OnSessionUpdate: s.handleAntigravitySessionUpdate,
 	})
 	if startErr != nil {
-		return nil, AntigravitySpawnSpec{}, "", startErr
+		return nil, agentproto.AntigravitySpawnSpec{}, "", startErr
 	}
 	return client, spec, captureFile, nil
 }
 
-func (s *Service) finalizeAntigravityLoginSuccess(loginCtx context.Context, flow *activeAntigravityLoginFlow, client *agyACPClient, spec AntigravitySpawnSpec, setupCwd string, authRes agyAuthenticateResult) {
+func (s *Service) finalizeAntigravityLoginSuccess(loginCtx context.Context, flow *activeAntigravityLoginFlow, client *agyACPClient, spec agentproto.AntigravitySpawnSpec, setupCwd string, authRes agyAuthenticateResult) {
 	s.agy.rt.mu.Lock()
 	if s.agy.auth.loginFlow == flow {
-		s.agy.auth.state = AntigravityAuthState{
-			Phase:  AntigravityAuthPhaseVerifying,
+		s.agy.auth.state = agentproto.AntigravityAuthState{
+			Phase:  agentproto.AntigravityAuthPhaseVerifying,
 			FlowID: flow.flowID,
 		}
 	}
@@ -250,8 +251,8 @@ func (s *Service) finalizeAntigravityLoginSuccess(loginCtx context.Context, flow
 	if len(slash) > 0 {
 		s.agy.rt.slashCommands = slash
 	}
-	s.agy.auth.state = AntigravityAuthState{
-		Phase:  AntigravityAuthPhaseSucceeded,
+	s.agy.auth.state = agentproto.AntigravityAuthState{
+		Phase:  agentproto.AntigravityAuthPhaseSucceeded,
 		FlowID: flow.flowID,
 	}
 	_ = s.saveAntigravityAuthLocked()
@@ -266,12 +267,12 @@ func (s *Service) finishAntigravityLoginFlow(flow *activeAntigravityLoginFlow, p
 	s.agy.rt.mu.Lock()
 	if s.agy.auth.loginFlow == flow {
 		s.agy.auth.loginFlow = nil
-		s.agy.auth.state = AntigravityAuthState{
+		s.agy.auth.state = agentproto.AntigravityAuthState{
 			Phase:   phase,
 			FlowID:  flow.flowID,
 			Message: errMsg,
 		}
-		if phase == AntigravityAuthPhaseFailed && errMsg != "" {
+		if phase == agentproto.AntigravityAuthPhaseFailed && errMsg != "" {
 			s.agy.auth.lastErr = errMsg
 		}
 	}
@@ -284,8 +285,8 @@ func (s *Service) cancelActiveAntigravityLoginFlow(markCancelled bool) {
 	flow := s.agy.auth.loginFlow
 	s.agy.auth.loginFlow = nil
 	if flow != nil && markCancelled {
-		s.agy.auth.state = AntigravityAuthState{
-			Phase:  AntigravityAuthPhaseCancelled,
+		s.agy.auth.state = agentproto.AntigravityAuthState{
+			Phase:  agentproto.AntigravityAuthPhaseCancelled,
 			FlowID: flow.flowID,
 		}
 	}
@@ -300,7 +301,7 @@ func (s *Service) cancelActiveAntigravityLoginFlow(markCancelled bool) {
 }
 
 // CancelAntigravityLogin aborts an in-flight interactive Antigravity login flow.
-func (s *Service) CancelAntigravityLogin(ctx context.Context) (AntigravityStatus, error) {
+func (s *Service) CancelAntigravityLogin(ctx context.Context) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -309,7 +310,7 @@ func (s *Service) CancelAntigravityLogin(ctx context.Context) (AntigravityStatus
 }
 
 // SubmitAntigravityAuthCallback validates and forwards a pasted loopback OAuth redirect URL to the active login listener.
-func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallbackURL string) (AntigravityStatus, error) {
+func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallbackURL string) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -335,8 +336,8 @@ func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallback
 
 	s.agy.rt.mu.Lock()
 	if s.agy.auth.loginFlow == flow {
-		s.agy.auth.state = AntigravityAuthState{
-			Phase:            AntigravityAuthPhaseVerifying,
+		s.agy.auth.state = agentproto.AntigravityAuthState{
+			Phase:            agentproto.AntigravityAuthPhaseVerifying,
 			FlowID:           flowID,
 			AuthorizationURL: flow.authURL,
 			ExpiresAt:        expiresAt,
@@ -360,7 +361,7 @@ func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallback
 }
 
 // LogoutAntigravity clears stored Antigravity OAuth tokens / API keys and invokes native ACP `logout`.
-func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, error) {
+func (s *Service) LogoutAntigravity(ctx context.Context) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -391,13 +392,13 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 	s.agy.auth.persisted.ExplicitLoggedOut = true
 	s.agy.auth.persisted.SignedIn = false
 	s.agy.auth.persisted.AccountLabel = ""
-	if s.agy.auth.persisted.Method == AntigravityAuthGeminiAPIKey || s.agy.auth.persisted.Method == AntigravityAuthAgentPlatform {
+	if s.agy.auth.persisted.Method == agentproto.AntigravityAuthGeminiAPIKey || s.agy.auth.persisted.Method == agentproto.AntigravityAuthAgentPlatform {
 		s.agy.auth.persisted.APIKey = ""
 	}
 	s.agy.rt.cachedModels = nil
 	s.agy.rt.slashCommands = nil
 	s.agy.auth.signedInMem = false
-	s.agy.auth.state = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
+	s.agy.auth.state = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseIdle}
 	s.agy.auth.lastErr = ""
 	_ = s.saveAntigravityAuthLocked()
 	s.agy.rt.mu.Unlock()
@@ -488,7 +489,7 @@ func (s *Service) invokeDisposableAntigravityLogout(ctx context.Context, authCfg
 
 // RefreshAntigravityModels queries a disposable Antigravity ACP runtime for available models and thinking levels,
 // matching T3 Code AntigravityDriver.refreshModels.
-func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStatus, error) {
+func (s *Service) RefreshAntigravityModels(ctx context.Context) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -614,7 +615,7 @@ func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStat
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
 }
 
-func (s *Service) discoverModelsOnDisposableClient(ctx context.Context, client *agyACPClient, probeCwd string) ([]ModelOption, []string, string) {
+func (s *Service) discoverModelsOnDisposableClient(ctx context.Context, client *agyACPClient, probeCwd string) ([]agentproto.ModelOption, []string, string) {
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -700,7 +701,7 @@ func modelOptionIDFromConfigOptions(opts []agyConfigOption) string {
 	return ""
 }
 
-func parseModelsFromConfigOptions(opts []agyConfigOption) []ModelOption {
+func parseModelsFromConfigOptions(opts []agyConfigOption) []agentproto.ModelOption {
 	var modelOpt *agyConfigOption
 	for i := range opts {
 		if opts[i].ID == "model" && opts[i].Type == "select" {
@@ -717,7 +718,7 @@ func parseModelsFromConfigOptions(opts []agyConfigOption) []ModelOption {
 	}
 	cur := strings.TrimSpace(modelOpt.CurrentValue)
 	modalities := []string{"text", "image"}
-	out := make([]ModelOption, 0, len(choices))
+	out := make([]agentproto.ModelOption, 0, len(choices))
 	defaultAssigned := false
 	for _, ch := range choices {
 		id := strings.TrimSpace(ch.Value)
@@ -732,7 +733,7 @@ func parseModelsFromConfigOptions(opts []agyConfigOption) []ModelOption {
 		if isDef {
 			defaultAssigned = true
 		}
-		out = append(out, ModelOption{
+		out = append(out, agentproto.ModelOption{
 			ID:              id,
 			Model:           id,
 			DisplayName:     disp,

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"runtime"
 	"slices"
 	"strconv"
@@ -404,9 +405,9 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 		SessionID:          "sess-claude-1",
 		ProviderInstanceID: "claude:work",
 		Cwd:                "/tmp/repo",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		Profile: agentsvc.ExecutionProfile{
-			Driver: agentsvc.DriverClaude,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		Profile: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude,
 			Model:  "claude-opus-4-6",
 			Effort: "high",
 		},
@@ -523,11 +524,11 @@ func TestClaudeIdleExitGuardedByDelegatedTaskWillWakeAndTransparentResume(t *tes
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:             "sess-idle",
 		Cwd:                   "/tmp/repo",
-		RuntimeMode:           agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:           agentproto.RuntimeModeFullAccess,
 		MCPEndpointURL:        "http://127.0.0.1:41234/mcp",
 		MCPBearerToken:        "tok-resume",
 		DelegatedTaskWillWake: delegatedPending.Load,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				turnDoneCh <- ev.TurnID
 			}
@@ -611,24 +612,24 @@ func TestClaudeCanUseToolAskUserQuestionAndSoftGateDenyInFullAccess(t *testing.T
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-tools",
 		Cwd:         "/tmp/repo",
-		RuntimeMode: agentsvc.RuntimeModeFullAccess, // full-access / bypassPermissions
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess, // full-access / bypassPermissions
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				close(turnDone)
 			}
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			approvalMu.Lock()
 			seenReqs = append(seenReqs, req)
 			approvalMu.Unlock()
 			if req.IsUserInput {
-				return agentsvc.RequestDecision{
+				return agentproto.RequestDecision{
 					Action:  "allow",
 					Answers: map[string][]string{"q1": {"Yes, deploy"}},
 				}, nil
 			}
 			// Simulate HookChain soft-gate denying Bash during GateToolsUntil window.
-			return agentsvc.RequestDecision{Action: "deny"}, nil
+			return agentproto.RequestDecision{Action: "deny"}, nil
 		},
 	})
 	if err != nil {
@@ -654,7 +655,7 @@ func TestClaudeCanUseToolAskUserQuestionAndSoftGateDenyInFullAccess(t *testing.T
 		approvalMu.Unlock()
 		t.Fatalf("expected 2 OnApproval calls in full-access mode, got %d", len(seenReqs))
 	}
-	if !seenReqs[0].IsUserInput || seenReqs[0].ToolName != "AskUserQuestion" || seenReqs[0].Kind != agentsvc.PendingRequestUserInput {
+	if !seenReqs[0].IsUserInput || seenReqs[0].ToolName != "AskUserQuestion" || seenReqs[0].Kind != agentproto.PendingRequestUserInput {
 		approvalMu.Unlock()
 		t.Fatalf("unexpected AskUserQuestion request: %+v", seenReqs[0])
 	}
@@ -691,7 +692,7 @@ func TestClaudeNativeForkSession(t *testing.T) {
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-parent",
 		Cwd:         "/tmp/repo",
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
@@ -773,7 +774,7 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 	defer drv.Close()
 
 	var evMu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var steps []agentsvc.StepEvent
 	turnDone := make(chan string, 2)
 
@@ -781,8 +782,8 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 		SessionID:          "sess-stream",
 		ProviderInstanceID: "claude:default",
 		Cwd:                "/tmp/repo",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -1001,15 +1002,15 @@ func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var steps []agentsvc.StepEvent
 	done := make(chan struct{})
 
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-multi",
 		Cwd:         "/tmp/repo",
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1090,7 +1091,7 @@ func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
 func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *testing.T) {
 	turnNum := 0
 	var mu sync.Mutex
-	var usages []*agentsvc.TokenUsageSnapshot
+	var usages []*agentproto.TokenUsageSnapshot
 	turnDone := make(chan string, 4)
 
 	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
@@ -1251,8 +1252,8 @@ func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *t
 		SessionID:          "sess-cl-usage",
 		ProviderInstanceID: "claude:default",
 		Cwd:                t.TempDir(),
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				mu.Lock()
@@ -1331,9 +1332,9 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:             "sess-ext-switch",
 		Cwd:                   "/tmp/repo",
-		RuntimeMode:           agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:           agentproto.RuntimeModeFullAccess,
 		DelegatedTaskWillWake: delegatedPending.Load,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				turnDoneCh <- ev.TurnID
 			}
@@ -1561,14 +1562,14 @@ func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	turnDone := make(chan string, 4)
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-cl-speed",
 		ProviderInstanceID: "claude:default",
 		Cwd:                t.TempDir(),
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				mu.Lock()
 				events = append(events, ev)
@@ -1594,7 +1595,7 @@ func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 	}
 
 	mu.Lock()
-	t1Events := append([]agentsvc.SessionEvent(nil), events...)
+	t1Events := append([]agentproto.SessionEvent(nil), events...)
 	events = nil
 	mu.Unlock()
 
@@ -1633,7 +1634,7 @@ func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 	}
 
 	mu.Lock()
-	t2Events := append([]agentsvc.SessionEvent(nil), events...)
+	t2Events := append([]agentproto.SessionEvent(nil), events...)
 	mu.Unlock()
 	if len(t2Events) != 2 {
 		t.Fatalf("expected 2 token_usage_updated events in Turn 2 (assistant + result), got %d", len(t2Events))
@@ -1732,15 +1733,15 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var snaps []*agentsvc.TokenUsageSnapshot
+	var snaps []*agentproto.TokenUsageSnapshot
 	turnDone := make(chan struct{}, 2)
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-cl-compact",
 		ProviderInstanceID: "claude:default",
 		Cwd:                t.TempDir(),
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		Profile:            agentsvc.ExecutionProfile{Model: "claude-opus-4-6", ContextWindow: "1m"},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		Profile:            agentproto.ExecutionProfile{Model: "claude-opus-4-6", ContextWindow: "1m"},
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				mu.Lock()
@@ -1809,10 +1810,10 @@ func TestClaudeReopenedSessionProducesUniqueTurnIDs(t *testing.T) {
 			SessionID:            "sess-reopen-unique-turn",
 			ProviderInstanceID:   "claude:default",
 			Cwd:                  t.TempDir(),
-			RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+			RuntimeMode:          agentproto.RuntimeModeFullAccess,
 			ResumeNativeThreadID: resumeNativeID,
-			Profile:              agentsvc.ExecutionProfile{Model: "claude-opus-4-6"},
-			OnEvent: func(ev agentsvc.SessionEvent) {
+			Profile:              agentproto.ExecutionProfile{Model: "claude-opus-4-6"},
+			OnEvent: func(ev agentproto.SessionEvent) {
 				if ev.Type == "turn_completed" {
 					select {
 					case done <- struct{}{}:

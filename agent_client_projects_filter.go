@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -120,8 +120,8 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Project agentsvc.Project        `json:"project"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Project agentproto.Project        `json:"project"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, localServerID, "agent.project.add", map[string]any{
 			"name":      name,
@@ -179,7 +179,7 @@ func (a *app) agentRemoveProject(projectID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.project.remove", map[string]any{"project_id": projectID}, &out)
 		a.agentRunMain(func() {
@@ -208,7 +208,7 @@ func (a *app) agentSetProjectPinned(projectID string, pinned bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.project.pin", map[string]any{
 			"project_id": projectID,
@@ -230,7 +230,7 @@ func (a *app) agentToggleProjectPin(projectID string) {
 	}
 }
 
-func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.ProjectScript, done func(error)) {
+func (a *app) agentSetProjectScripts(projectID string, scripts []agentproto.ProjectScript, done func(error)) {
 	if projectID == "" {
 		if done != nil {
 			done(errors.New("project_id is required"))
@@ -243,7 +243,7 @@ func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.Projec
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.project.scripts.set", map[string]any{
 			"project_id": projectID,
@@ -274,7 +274,7 @@ func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.pin", map[string]any{
 			"session_id": sessionID,
@@ -303,7 +303,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 	sid, _ := splitServerEntityID(sessionID)
 	applyLocal := func() (found bool, prevSettled, prevPinned *int64, prevPinOrder string, prevUnread bool, prevAckedKey string) {
 		nowMs := time.Now().UnixMilli()
-		a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+		a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 			if !found {
 				found = true
 				prevSettled = s.SettledAt
@@ -338,7 +338,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.settle", map[string]any{
 			"session_id": sessionID,
@@ -350,7 +350,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 			}
 			if err != nil {
 				if found {
-					a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+					a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 						s.SettledAt = prevSettled
 						s.PinnedAt = prevPinned
 						s.PinOrderKey = prevPinOrder
@@ -388,7 +388,7 @@ func (a *app) agentMovePinnedSession(sessionID string, delta int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.pin_move", map[string]any{
 			"session_id": sessionID,
@@ -490,7 +490,7 @@ func (a *app) agentSingleMachineFilterID() string {
 	return ""
 }
 
-func agentSessionServerID(sess agentsvc.Session) string {
+func agentSessionServerID(sess agentproto.Session) string {
 	sid, _ := splitServerEntityID(sess.ID)
 	if sid == localServerID {
 		sid, _ = splitServerEntityID(sess.ProjectID)
@@ -498,7 +498,7 @@ func agentSessionServerID(sess agentsvc.Session) string {
 	return sid
 }
 
-func (a *app) agentIsSessionInScope(sess agentsvc.Session) bool {
+func (a *app) agentIsSessionInScope(sess agentproto.Session) bool {
 	sid := agentSessionServerID(sess)
 	if a.isRemoteHostConfirmedOffline(sid) {
 		return false
@@ -632,8 +632,8 @@ func (a *app) agentEnsureProjectRevealed(projectID string) {
 	delete(a.agent.collapsedProjects, projectID)
 }
 
-func (a *app) agentPinnedSessions(serverID string) []agentsvc.Session {
-	var list []agentsvc.Session
+func (a *app) agentPinnedSessions(serverID string) []agentproto.Session {
+	var list []agentproto.Session
 	for _, s := range a.agent.index.Sessions {
 		if s.PinnedAt == nil {
 			continue
@@ -642,7 +642,7 @@ func (a *app) agentPinnedSessions(serverID string) []agentsvc.Session {
 			list = append(list, s)
 		}
 	}
-	slices.SortStableFunc(list, agentsvc.ComparePinnedSessions)
+	slices.SortStableFunc(list, agentproto.ComparePinnedSessions)
 	return list
 }
 
@@ -657,9 +657,9 @@ func (a *app) agentPinnedSessionMoveBounds(sessionID string) (canUp, canDown boo
 	return false, false
 }
 
-func (a *app) agentFilteredProjects(query string) []agentsvc.Project {
+func (a *app) agentFilteredProjects(query string) []agentproto.Project {
 	q := strings.ToLower(strings.TrimSpace(query))
-	matches := func(proj agentsvc.Project) bool {
+	matches := func(proj agentproto.Project) bool {
 		if q == "" {
 			return true
 		}
@@ -669,16 +669,16 @@ func (a *app) agentFilteredProjects(query string) []agentsvc.Project {
 		}
 		return strings.Contains(strings.ToLower(a.projectDisplayName(a.msg(), proj)), q)
 	}
-	var out []agentsvc.Project
+	var out []agentproto.Project
 	for _, proj := range a.agentUserProjects() {
 		if matches(proj) {
 			out = append(out, proj)
 		}
 	}
-	virtualCreation := agentsvc.Project{
+	virtualCreation := agentproto.Project{
 		ID:   virtualCreationProjectID,
-		Name: agentsvc.CreationProjectName,
-		Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
+		Name: agentproto.CreationProjectName,
+		Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
 	if runtime.GOOS == "darwin" && !a.hasCreationProject() && matches(virtualCreation) {
 		out = append(out, virtualCreation)
@@ -686,7 +686,7 @@ func (a *app) agentFilteredProjects(query string) []agentsvc.Project {
 	return out
 }
 
-func (a *app) agentSessionMatchesQuery(sess agentsvc.Session, proj agentsvc.Project, q string) bool {
+func (a *app) agentSessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
 		return true
@@ -713,12 +713,12 @@ func (a *app) agentSessionMatchesQuery(sess agentsvc.Session, proj agentsvc.Proj
 	return false
 }
 
-func (a *app) agentMatchingSessions(query string) []agentsvc.Session {
+func (a *app) agentMatchingSessions(query string) []agentproto.Session {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil
 	}
-	var pinnedMatches, restMatches []agentsvc.Session
+	var pinnedMatches, restMatches []agentproto.Session
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsHiddenChild() {
 			continue
@@ -742,7 +742,7 @@ func (a *app) agentMatchingSessions(query string) []agentsvc.Session {
 			}
 		}
 	}
-	pinnedMatches = agentsvc.SortPinnedSessions(pinnedMatches)
+	pinnedMatches = agentproto.SortPinnedSessions(pinnedMatches)
 	return append(pinnedMatches, restMatches...)
 }
 
@@ -765,7 +765,7 @@ func isLocalAgentProjectID(projectID string) bool {
 	return sid == localServerID
 }
 
-func (a *app) firstLocalUserProject(inScope func(string) bool) (agentsvc.Project, bool) {
+func (a *app) firstLocalUserProject(inScope func(string) bool) (agentproto.Project, bool) {
 	userProjs := a.agentUserProjects()
 	for _, proj := range userProjs {
 		if isLocalAgentProjectID(proj.ID) && !proj.IsCreation() && (inScope == nil || inScope(proj.ID)) {
@@ -777,10 +777,10 @@ func (a *app) firstLocalUserProject(inScope func(string) bool) (agentsvc.Project
 			return proj, true
 		}
 	}
-	return agentsvc.Project{}, false
+	return agentproto.Project{}, false
 }
 
-func (a *app) agentDefaultProject() (agentsvc.Project, bool) {
+func (a *app) agentDefaultProject() (agentproto.Project, bool) {
 	if lastID := a.rememberedNewSessionProjectID(); lastID != "" {
 		if proj, ok := a.agentFindProject(lastID); ok {
 			return proj, true
@@ -792,7 +792,7 @@ func (a *app) agentDefaultProject() (agentsvc.Project, bool) {
 	if userProjs := a.agentUserProjects(); len(userProjs) > 0 {
 		return userProjs[0], true
 	}
-	return agentsvc.Project{}, false
+	return agentproto.Project{}, false
 }
 
 func (a *app) triggerShortcutNewSession() {
@@ -824,7 +824,7 @@ func (a *app) triggerShortcutNewSession() {
 	a.agentOpenProjectPicker("")
 }
 
-func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
+func (a *app) agentPreferredNewSessionProject() (agentproto.Project, bool) {
 	inScope := func(projectID string) bool {
 		sid, _ := splitServerEntityID(projectID)
 		return a.agentIsMachineInScope(sid) && a.agentIsProjectInScope(projectID)
@@ -838,7 +838,7 @@ func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
 		}
 	}
 
-	var activeTermProj agentsvc.Project
+	var activeTermProj agentproto.Project
 	var hasActiveTermProj bool
 	var activeChatBlk *UIBlock
 	if wl := a.ensureLayout(); wl != nil {
@@ -909,14 +909,14 @@ func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
 			return proj, true
 		}
 	}
-	return agentsvc.Project{}, false
+	return agentproto.Project{}, false
 }
 
-func (a *app) agentScopedFilterProjects() []agentsvc.Project {
+func (a *app) agentScopedFilterProjects() []agentproto.Project {
 	if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
 		return nil
 	}
-	var out []agentsvc.Project
+	var out []agentproto.Project
 	for _, proj := range a.agentUserProjects() {
 		if a.agent.sidebarSearch.projectFilterIDs[proj.ID] {
 			out = append(out, proj)

@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"path/filepath"
@@ -15,9 +16,9 @@ import (
 func setupSubagentTestService(
 	t *testing.T,
 	onSend func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error),
-) (*agentsvc.Service, agentsvc.Project, agentsvc.Session, *codexMockTransport, chan agentsvc.SessionEvent) {
+) (*agentsvc.Service, agentproto.Project, agentproto.Session, *codexMockTransport, chan agentproto.SessionEvent) {
 	t.Helper()
-	events := make(chan agentsvc.SessionEvent, 128)
+	events := make(chan agentproto.SessionEvent, 128)
 	var tr *codexMockTransport
 	tmp := t.TempDir()
 	tr = &codexMockTransport{
@@ -58,7 +59,7 @@ func setupSubagentTestService(
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:      filepath.Join(tmp, "state"),
 		ServerVersion: "0.156.0",
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			select {
 			case events <- ev:
 			default:
@@ -87,7 +88,7 @@ func setupSubagentTestService(
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, _, err = svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
+	parent, _, err = svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID("th-root")
 		st.Status = "running"
 	})
@@ -97,10 +98,10 @@ func setupSubagentTestService(
 	return svc, proj, parent, tr, events
 }
 
-func collectEventsUntil(events <-chan agentsvc.SessionEvent, wait time.Duration, stop func(agentsvc.SessionEvent) bool) []agentsvc.SessionEvent {
+func collectEventsUntil(events <-chan agentproto.SessionEvent, wait time.Duration, stop func(agentproto.SessionEvent) bool) []agentproto.SessionEvent {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
-	var out []agentsvc.SessionEvent
+	var out []agentproto.SessionEvent
 	for {
 		select {
 		case ev := <-events:
@@ -115,16 +116,16 @@ func collectEventsUntil(events <-chan agentsvc.SessionEvent, wait time.Duration,
 }
 
 func TestSubagentFormattingHelpers(t *testing.T) {
-	if got := agentsvc.FormatSubagentDisplayTitle("/root/shared_markup_entry", "", "", "th-1"); got != "Shared Markup Entry" {
+	if got := agentproto.FormatSubagentDisplayTitle("/root/shared_markup_entry", "", "", "th-1"); got != "Shared Markup Entry" {
 		t.Fatalf("unexpected title from agentPath: %q", got)
 	}
-	if got := agentsvc.FormatSubagentDisplayTitle("/root", "code_reviewer", "", "th-2"); got != "Code Reviewer" {
+	if got := agentproto.FormatSubagentDisplayTitle("/root", "code_reviewer", "", "th-2"); got != "Code Reviewer" {
 		t.Fatalf("unexpected title from role: %q", got)
 	}
-	if got := agentsvc.FormatSubagentDisplayTitle("/root", "", "/root", "thread_abcdef"); got != "Agent abcdef" {
+	if got := agentproto.FormatSubagentDisplayTitle("/root", "", "/root", "thread_abcdef"); got != "Agent abcdef" {
 		t.Fatalf("unexpected fallback title: %q", got)
 	}
-	preview := agentsvc.CleanSubagentResultPreview("## Summary\n- **Updated** `codex_ui.go` cleanly\n\nNext line here", 40)
+	preview := agentproto.CleanSubagentResultPreview("## Summary\n- **Updated** `codex_ui.go` cleanly\n\nNext line here", 40)
 	if !strings.HasPrefix(preview, "Summary Updated codex_ui.go") || !strings.HasSuffix(preview, "...") {
 		t.Fatalf("unexpected cleaned preview: %q", preview)
 	}
@@ -304,7 +305,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	if !ok || !childSess.IsSubagent() || childSess.Lineage.ParentSessionID != parent.ID {
 		t.Fatalf("expected stored hidden child session, got ok=%v sess=%+v", ok, childSess)
 	}
-	if childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != agentsvc.SubagentStatusCompleted {
+	if childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != agentproto.SubagentStatusCompleted {
 		t.Fatalf("expected settled-state guard to preserve completed, got %+v", childSess.ProviderSubagent)
 	}
 	if childSess.HasUnread {
@@ -317,12 +318,12 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	if _, _, err := svc.StartTurn(ctx, childSess.ID, "hello", "", ""); err == nil {
 		t.Fatal("expected provider-native StartTurn rejection")
 	}
-	if _, err := svc.EnqueueTurn(ctx, agentsvc.StartTurnOptions{SessionID: childSess.ID, Prompt: "hello"}); err == nil {
+	if _, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: childSess.ID, Prompt: "hello"}); err == nil {
 		t.Fatal("expected provider-native EnqueueTurn rejection")
 	}
 
 	parentItemStarted := 0
-	var lastParentSubagent agentsvc.SessionEvent
+	var lastParentSubagent agentproto.SessionEvent
 	var childCmdEvents int
 	for _, ev := range collected {
 		if ev.SessionID == parent.ID {
@@ -349,7 +350,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	if childCmdEvents == 0 {
 		t.Fatal("expected child command item to route to child session")
 	}
-	if lastParentSubagent.Item == nil || lastParentSubagent.Status != agentsvc.SubagentStatusCompleted {
+	if lastParentSubagent.Item == nil || lastParentSubagent.Status != agentproto.SubagentStatusCompleted {
 		t.Fatalf("expected completed subagent_updated on parent, got %+v", lastParentSubagent)
 	}
 }
@@ -412,7 +413,7 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 		reqDone <- resp
 	}()
 
-	var opened agentsvc.PendingRequest
+	var opened agentproto.PendingRequest
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		reqs := svc.PendingRequests(parent.ID)
@@ -430,17 +431,17 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 	}
 	// While pending, child subagent must reflect "waiting".
 	waitingSess, _, _ := svc.TestStore().FindSession(childSess.ID)
-	if waitingSess.ProviderSubagent == nil || waitingSess.ProviderSubagent.Status != agentsvc.SubagentStatusWaiting {
+	if waitingSess.ProviderSubagent == nil || waitingSess.ProviderSubagent.Status != agentproto.SubagentStatusWaiting {
 		t.Fatalf("expected child SubagentStatus=waiting, got %+v", waitingSess.ProviderSubagent)
 	}
 
 	// Answer approval -> child returns to running.
-	if err := svc.RespondRequest(ctx, parent.ID, opened.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(ctx, parent.ID, opened.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatal(err)
 	}
 	<-reqDone
 	resumedSess, _, _ := svc.TestStore().FindSession(childSess.ID)
-	if resumedSess.ProviderSubagent == nil || resumedSess.ProviderSubagent.Status != agentsvc.SubagentStatusRunning {
+	if resumedSess.ProviderSubagent == nil || resumedSess.ProviderSubagent.Status != agentproto.SubagentStatusRunning {
 		t.Fatalf("expected child SubagentStatus=running after approval, got %+v", resumedSess.ProviderSubagent)
 	}
 
@@ -492,20 +493,20 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	})
 	svc.TestSubagentsDisableParentWake(false)
 
-	parent, _, _ = svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
+	parent, _, _ = svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 	})
 	svc.TestClearActiveTurn(parent.ID)
 
-	child, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	child, _, _, err := svc.TestStore().UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-parent-done",
 		ThreadID:        "th-wake-child",
 		AgentPath:       "/root/wake_worker",
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusRunning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -558,10 +559,10 @@ func TestSubagentIdleParentWake(t *testing.T) {
 			},
 		},
 	})
-	evList := collectEventsUntil(events, 500*time.Millisecond, func(ev agentsvc.SessionEvent) bool {
+	evList := collectEventsUntil(events, 500*time.Millisecond, func(ev agentproto.SessionEvent) bool {
 		return ev.SessionID == parent.ID && ev.Type == "item_started" && ev.ItemID == "um-wake-1"
 	})
-	var startNotif *agentsvc.SessionEvent
+	var startNotif *agentproto.SessionEvent
 	for i := range evList {
 		if evList[i].SessionID == parent.ID && evList[i].Type == "item_started" && evList[i].ItemID == "um-wake-1" {
 			startNotif = &evList[i]
@@ -571,7 +572,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	if startNotif == nil || startNotif.Item == nil {
 		t.Fatalf("expected item_started event for wake item, got %+v", evList)
 	}
-	if startNotif.Item.Kind != agentsvc.TurnItemKindNotification || startNotif.Item.Source != agentsvc.TurnItemSourceSubagentWake || startNotif.Item.Status != agentsvc.SubagentStatusCompleted {
+	if startNotif.Item.Kind != agentproto.TurnItemKindNotification || startNotif.Item.Source != agentproto.TurnItemSourceSubagentWake || startNotif.Item.Status != agentproto.SubagentStatusCompleted {
 		t.Fatalf("expected notification turn item, got %+v", startNotif.Item)
 	}
 	if len(startNotif.Item.Subagents) != 1 || startNotif.Item.Subagents[0].SessionID != child.ID {

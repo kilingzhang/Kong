@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -43,10 +44,10 @@ func TestResourceProtectionDoesNotReplayDiagnosisAfterRestartOrSecondBreach(t *t
 				t.Fatal(err)
 			}
 			at := time.Now()
-			_, _, err = svc.TestStore().UpdateSession(a.ID, func(st *agentsvc.Session) {
-				st.BindProviderThread(agentsvc.DriverCodex, "codex:default", "", "original-native", at.UnixMilli())
-				st.ResourceProtection = &agentsvc.ResourceProtection{
-					ID: "existing-incident", Phase: agentsvc.ResourceProtectionDiagnosing, Engine: agentsvc.EngineCodex,
+			_, _, err = svc.TestStore().UpdateSession(a.ID, func(st *agentproto.Session) {
+				st.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "original-native", at.UnixMilli())
+				st.ResourceProtection = &agentproto.ResourceProtection{
+					ID: "existing-incident", Phase: agentproto.ResourceProtectionDiagnosing, Engine: agentproto.EngineCodex,
 					ThreadID: "original-native", DiagnosticTurnID: "diagnostic-turn",
 					Event: resourcediag.Exceedance{SessionID: a.ID, TurnID: "original-turn", At: at, CPUExceeded: true},
 				}
@@ -120,9 +121,9 @@ func TestResourceProtectionReconcilesLiveOriginalProcessAfterRestartAndManualRes
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err = svc.TestStore().UpdateSession(a.ID, func(st *agentsvc.Session) {
-				st.ResourceProtection = &agentsvc.ResourceProtection{
-					ID: "existing-incident", Phase: agentsvc.ResourceProtectionInterrupting, Engine: agentsvc.EngineCodex,
+			_, _, err = svc.TestStore().UpdateSession(a.ID, func(st *agentproto.Session) {
+				st.ResourceProtection = &agentproto.ResourceProtection{
+					ID: "existing-incident", Phase: agentproto.ResourceProtectionInterrupting, Engine: agentproto.EngineCodex,
 					Event: resourcediag.Exceedance{SessionID: a.ID, At: time.Now(), CPUExceeded: true, Processes: []resourcediag.Identity{identity}},
 				}
 			})
@@ -214,7 +215,7 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	newSession := func(name string) agentsvc.Session {
+	newSession := func(name string) agentproto.Session {
 		t.Helper()
 		sess, _, err := svc.CreateSession(proj.ID, name, "gpt-5.4", "medium")
 		if err != nil {
@@ -323,7 +324,7 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 		data, err := json.Marshal(response)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: data}, err
 	}
-	if _, _, err := svc.TestStore().UpdateSession(a.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(a.ID, func(st *agentproto.Session) {
 		st.UserSelection.AppendPrompt = "Original developer instructions"
 	}); err != nil {
 		t.Fatal(err)
@@ -332,7 +333,7 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(a.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(a.ID, func(st *agentproto.Session) {
 		st.UserSelection.AppendPrompt = ""
 	}); err != nil {
 		t.Fatal(err)
@@ -343,7 +344,7 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 	}
 	threadA, threadB := startA.ActiveNativeThreadID(), startB.ActiveNativeThreadID()
 	for _, msg := range []string{"queued one", "queued two"} {
-		if result, err := svc.EnqueueTurn(ctx, agentsvc.StartTurnOptions{SessionID: a.ID, Prompt: msg}); err != nil || result.Dispatched {
+		if result, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{SessionID: a.ID, Prompt: msg}); err != nil || result.Dispatched {
 			t.Fatalf("enqueue: %+v %v", result, err)
 		}
 	}
@@ -393,7 +394,7 @@ func TestResourceProtectionCodexUsesScopedRPCAndDiagnosesOriginalThread(t *testi
 		t.Fatal(err)
 	}
 	for _, prompt := range []string{"unstarted follow-up", "uncertain queued turn"} {
-		if err := svc.TestEnqueueSchedulerWakeTurn(a.ID, prompt, agentsvc.TurnOptions{}); err != nil {
+		if err := svc.TestEnqueueSchedulerWakeTurn(a.ID, prompt, agentproto.TurnOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}

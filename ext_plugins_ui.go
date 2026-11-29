@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
@@ -386,7 +386,7 @@ func (a *app) closeExtensionRightPanelTabs(pluginID string) {
 type extensionArtifactPreview struct {
 	anchorBlockID string
 	serverID      string
-	card          agentsvc.ArtifactCardMeta
+	card          agentproto.ArtifactCardMeta
 }
 
 func (p *extensionArtifactPreview) sameArtifact(other *extensionArtifactPreview) bool {
@@ -486,8 +486,8 @@ func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool
 	if !ok {
 		return false
 	}
-	card := agentsvc.ArtifactCardMeta{
-		PluginID: agentsvc.ArtideckPluginID,
+	card := agentproto.ArtifactCardMeta{
+		PluginID: agentproto.ArtideckPluginID,
 		Kind:     kind,
 		Slug:     slug,
 		Title:    kind + " / " + slug,
@@ -498,7 +498,7 @@ func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool
 	return true
 }
 
-func (a *app) extensionArtifactPreviewFor(anchorBlockID, serverID string, card agentsvc.ArtifactCardMeta) *extensionArtifactPreview {
+func (a *app) extensionArtifactPreviewFor(anchorBlockID, serverID string, card agentproto.ArtifactCardMeta) *extensionArtifactPreview {
 	block := a.ensureLayout().Blocks[anchorBlockID]
 	if serverID == "" {
 		serverID = a.blockWorkspaceServerID(block)
@@ -516,16 +516,16 @@ func (a *app) extensionArtifactPreviewFor(anchorBlockID, serverID string, card a
 	if card.ProjectRoot == "" && block != nil {
 		_, card.ProjectRoot, _, _ = a.agentBlockEffectiveServerAndRoot(block)
 	}
-	card.PluginID = agentsvc.CanonicalArtideckPluginID(strings.TrimSpace(card.PluginID))
+	card.PluginID = agentproto.CanonicalArtideckPluginID(strings.TrimSpace(card.PluginID))
 	if card.PluginID == "" {
-		card.PluginID = agentsvc.ArtideckPluginID
+		card.PluginID = agentproto.ArtideckPluginID
 	}
 	card.Kind = strings.ToLower(strings.TrimSpace(card.Kind))
 	card.Slug = strings.TrimSpace(card.Slug)
 	return &extensionArtifactPreview{anchorBlockID, normalizeServerID(serverID), card}
 }
 
-func (a *app) openExtensionArtifactPreview(anchorBlockID, serverID string, card agentsvc.ArtifactCardMeta) {
+func (a *app) openExtensionArtifactPreview(anchorBlockID, serverID string, card agentproto.ArtifactCardMeta) {
 	preview := a.extensionArtifactPreviewFor(anchorBlockID, serverID, card)
 	if a.isDesktopPlatform() {
 		a.loadExtensionArtifactPreview(preview, nil)

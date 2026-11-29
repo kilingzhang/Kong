@@ -1,11 +1,10 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // A thought item followed by a later step can never still be streaming: the
@@ -84,25 +83,25 @@ func TestAgentItemCompleteSettlesOvertakenThought(t *testing.T) {
 	logPath := enableAgentDiagForTest(t, a)
 	sv := a.agent.ensureSessionView("sess-overtaken")
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "turn_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken", TurnID: "turn-1",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "reasoning_text_delta", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "th1", Delta: "measuring the toolbar",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "cmd-1", Status: "command",
 	})
 	if th := sv.itemByID["th1"]; th == nil || th.Completed {
 		t.Fatalf("thought settled too early, item=%+v", th)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "cmd-1", Status: "command", DurationMs: 800,
 	})
@@ -138,18 +137,18 @@ func TestAgentThoughtCompletionRecordsArrival(t *testing.T) {
 	logPath := enableAgentDiagForTest(t, a)
 	a.agent.ensureSessionView("sess-thought-log")
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "turn_started", SessionID: "sess-thought-log", ThreadID: "thr-log", TurnID: "turn-1",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "reasoning_text_delta", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Delta: "reasoning",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought", DurationMs: 1200,
 	})

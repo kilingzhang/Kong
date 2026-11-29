@@ -7,13 +7,14 @@ import (
 	"encoding/base64"
 	"fmt"
 	"hash/fnv"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, string) {
+func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, turns []agentproto.HydrateTurn) ([]agentproto.HydrateTurn, string) {
 	out, active, _ := s.overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID, turns, 0, activeTurnID)
 	return out, active
 }
@@ -24,7 +25,7 @@ func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, tur
 // preActiveTurnID) and a turn boundary occurred concurrently (for example a turn
 // completed and cleared liveItems during disk load), it bounds the returned seq
 // to preLoadSeq so clients never skip concurrent completion events.
-func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID string, turns []HydrateTurn, preLoadSeq uint64, preActiveTurnID string) ([]HydrateTurn, string, uint64) {
+func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID string, turns []agentproto.HydrateTurn, preLoadSeq uint64, preActiveTurnID string) ([]agentproto.HydrateTurn, string, uint64) {
 	if sessionID == "" {
 		return turns, activeTurnID, preLoadSeq
 	}
@@ -40,11 +41,11 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 	if effActive == "" && streamActive != "" {
 		effActive = streamActive
 	}
-	plans := make(map[string]TurnItem, len(st.turnPlans))
+	plans := make(map[string]agentproto.TurnItem, len(st.turnPlans))
 	for tid, p := range st.turnPlans {
 		plans[tid] = cloneTurnItem(p)
 	}
-	var liveForActive []TurnItem
+	var liveForActive []agentproto.TurnItem
 	liveTurnStartMs := st.activeTurnStartMs
 	if effActive != "" {
 		prefix := effActive + "\x00"
@@ -88,7 +89,7 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 		}
 	}
 	if turnIdx < 0 {
-		turns = append(turns, HydrateTurn{
+		turns = append(turns, agentproto.HydrateTurn{
 			TurnID:      effActive,
 			Status:      "inProgress",
 			StartedAtMs: liveTurnStartMs,
@@ -102,7 +103,7 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 	return turns, effActive, resultSeq
 }
 
-func overlayTurnPlanItems(turns []HydrateTurn, plans map[string]TurnItem) {
+func overlayTurnPlanItems(turns []agentproto.HydrateTurn, plans map[string]agentproto.TurnItem) {
 	for i := range turns {
 		p, ok := plans[turns[i].TurnID]
 		if !ok || p.ID == "" {
@@ -122,7 +123,7 @@ func overlayTurnPlanItems(turns []HydrateTurn, plans map[string]TurnItem) {
 	}
 }
 
-func mergeLiveStreamTurnItems(ht *HydrateTurn, liveForActive []TurnItem) {
+func mergeLiveStreamTurnItems(ht *agentproto.HydrateTurn, liveForActive []agentproto.TurnItem) {
 	idxByID := make(map[string]int, len(ht.Items))
 	for i := range ht.Items {
 		if ht.Items[i].ID != "" {
@@ -169,7 +170,7 @@ func mergeLiveStreamTurnItems(ht *HydrateTurn, liveForActive []TurnItem) {
 	}
 }
 
-func mergeExistingLiveStreamItem(cur *TurnItem, live TurnItem, turnInProgress bool) {
+func mergeExistingLiveStreamItem(cur *agentproto.TurnItem, live agentproto.TurnItem, turnInProgress bool) {
 	if len(live.Text) > len(cur.Text) {
 		cur.Text = live.Text
 	}
@@ -183,10 +184,10 @@ func mergeExistingLiveStreamItem(cur *TurnItem, live TurnItem, turnInProgress bo
 		cur.Output = live.Output
 	}
 	if len(cur.Changes) == 0 && len(live.Changes) > 0 {
-		cur.Changes = append([]FileChangeMeta(nil), live.Changes...)
+		cur.Changes = append([]agentproto.FileChangeMeta(nil), live.Changes...)
 	}
 	if len(cur.Mentions) == 0 && len(live.Mentions) > 0 {
-		cur.Mentions = append([]MentionInput(nil), live.Mentions...)
+		cur.Mentions = append([]agentproto.MentionInput(nil), live.Mentions...)
 	}
 	if cur.Phase == "" && live.Phase != "" {
 		cur.Phase = live.Phase
@@ -196,7 +197,7 @@ func mergeExistingLiveStreamItem(cur *TurnItem, live TurnItem, turnInProgress bo
 	}
 	if cur.Kind == "subagent" {
 		if len(live.Subagents) > 0 {
-			cloned := make([]SubagentStateMeta, len(live.Subagents))
+			cloned := make([]agentproto.SubagentStateMeta, len(live.Subagents))
 			for i, sub := range live.Subagents {
 				sub.Workflow = sub.Workflow.Clone()
 				cloned[i] = sub
@@ -222,14 +223,14 @@ func mergeExistingLiveStreamItem(cur *TurnItem, live TurnItem, turnInProgress bo
 	}
 }
 
-func insertChecklistPlanItem(items []TurnItem, plan TurnItem) []TurnItem {
+func insertChecklistPlanItem(items []agentproto.TurnItem, plan agentproto.TurnItem) []agentproto.TurnItem {
 	// Place turn/plan/updated checklist before the trailing final assistant answer if one exists,
 	// so it never trails the final answer or breaks segment extraction.
 	insertAt := len(items)
 	if insertAt > 0 && items[insertAt-1].Kind == "assistant" && items[insertAt-1].Phase != "commentary" {
 		insertAt--
 	}
-	out := make([]TurnItem, 0, len(items)+1)
+	out := make([]agentproto.TurnItem, 0, len(items)+1)
 	out = append(out, items[:insertAt]...)
 	out = append(out, plan)
 	out = append(out, items[insertAt:]...)
@@ -252,10 +253,10 @@ func (s *Service) registerChildThread(parentThreadID, childThreadID string) {
 	s.subagents.subagentMu.Unlock()
 }
 
-func (s *Service) resolveSessionByThreadID(threadID string) (Session, Project, bool) {
+func (s *Service) resolveSessionByThreadID(threadID string) (agentproto.Session, agentproto.Project, bool) {
 	cur := strings.TrimSpace(threadID)
 	if cur == "" {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	if sess, proj, ok := s.store.FindSessionByThreadID(cur); ok {
 		return sess, proj, true
@@ -265,17 +266,17 @@ func (s *Service) resolveSessionByThreadID(threadID string) (Session, Project, b
 		parent := s.subagents.parentThreadByChild[cur]
 		s.subagents.subagentMu.RUnlock()
 		if parent == "" || parent == cur {
-			return Session{}, Project{}, false
+			return agentproto.Session{}, agentproto.Project{}, false
 		}
 		if sess, proj, ok := s.store.FindSessionByThreadID(parent); ok {
 			return sess, proj, true
 		}
 		cur = parent
 	}
-	return Session{}, Project{}, false
+	return agentproto.Session{}, agentproto.Project{}, false
 }
 
-func (s *Service) resolveTurnIDForThread(sess Session, rawThreadID, rawTurnID string) string {
+func (s *Service) resolveTurnIDForThread(sess agentproto.Session, rawThreadID, rawTurnID string) string {
 	if rawThreadID == "" || sess.HasNativeThreadID(rawThreadID) {
 		return rawTurnID
 	}
@@ -415,13 +416,13 @@ func (s *Service) storeSessionMedia(sessionID, source, itemID, ext string, data 
 }
 
 // ApplyImageGenHydrateMedia materializes an inline base64 image generation result into session media.
-func (s *Service) ApplyImageGenHydrateMedia(sessionID, itemID, rawResult string, ti *TurnItem) {
+func (s *Service) ApplyImageGenHydrateMedia(sessionID, itemID, rawResult string, ti *agentproto.TurnItem) {
 	if ti == nil || len(ti.Media) > 0 || rawResult == "" {
 		return
 	}
 	if saved, ok := s.materializeInlineImage(sessionID, "generated", itemID, rawResult); ok {
-		ti.Media = []MediaInput{{
-			Kind: MediaKindLocalImage,
+		ti.Media = []agentproto.MediaInput{{
+			Kind: agentproto.MediaKindLocalImage,
 			Path: saved,
 			Name: filepath.Base(saved),
 		}}
@@ -436,14 +437,14 @@ func (s *Service) ApplyImageGenHydrateMedia(sessionID, itemID, rawResult string,
 
 // --- Persisted Answered User-Input Records ---
 
-func cloneAnsweredInputRecord(r AnsweredInputRecord) AnsweredInputRecord {
+func cloneAnsweredInputRecord(r agentproto.AnsweredInputRecord) agentproto.AnsweredInputRecord {
 	cp := r
 	if len(r.Questions) > 0 {
-		cp.Questions = make([]PendingQuestion, len(r.Questions))
+		cp.Questions = make([]agentproto.PendingQuestion, len(r.Questions))
 		for i, q := range r.Questions {
 			qc := q
 			if len(q.Options) > 0 {
-				qc.Options = append([]PendingQuestionOption(nil), q.Options...)
+				qc.Options = append([]agentproto.PendingQuestionOption(nil), q.Options...)
 			}
 			cp.Questions[i] = qc
 		}
@@ -457,7 +458,7 @@ func cloneAnsweredInputRecord(r AnsweredInputRecord) AnsweredInputRecord {
 	return cp
 }
 
-func buildAnsweredInputRecord(req PendingRequest, decision RequestDecision, attribution string) AnsweredInputRecord {
+func buildAnsweredInputRecord(req agentproto.PendingRequest, decision agentproto.RequestDecision, attribution string) agentproto.AnsweredInputRecord {
 	secretByID := make(map[string]bool, len(req.Questions))
 	for _, q := range req.Questions {
 		if q.IsSecret {
@@ -482,7 +483,7 @@ func buildAnsweredInputRecord(req PendingRequest, decision RequestDecision, attr
 			masked[qid] = cp
 		}
 	}
-	rec := AnsweredInputRecord{
+	rec := agentproto.AnsweredInputRecord{
 		ID:                 req.ID,
 		TurnID:             req.TurnID,
 		ItemID:             req.ItemID,
@@ -494,15 +495,15 @@ func buildAnsweredInputRecord(req PendingRequest, decision RequestDecision, attr
 	return cloneAnsweredInputRecord(rec)
 }
 
-func buildAnsweredInputTurnItem(req PendingRequest, rec AnsweredInputRecord) TurnItem {
+func buildAnsweredInputTurnItem(req agentproto.PendingRequest, rec agentproto.AnsweredInputRecord) agentproto.TurnItem {
 	recCopy := cloneAnsweredInputRecord(rec)
 	startedAtMs := recCopy.AtMs
 	if req.CreatedAt > 0 {
 		startedAtMs = req.CreatedAt
 	}
-	return TurnItem{
-		ID:            AnsweredInputTurnItemID(recCopy.ID),
-		Kind:          TurnItemKindAnsweredInput,
+	return agentproto.TurnItem{
+		ID:            agentproto.AnsweredInputTurnItemID(recCopy.ID),
+		Kind:          agentproto.TurnItemKindAnsweredInput,
 		Status:        "completed",
 		StartedAtMs:   startedAtMs,
 		CompletedAtMs: recCopy.AtMs,
@@ -510,7 +511,7 @@ func buildAnsweredInputTurnItem(req PendingRequest, rec AnsweredInputRecord) Tur
 	}
 }
 
-func (s *Service) recordAnsweredInput(sessionID string, rec AnsweredInputRecord) {
+func (s *Service) recordAnsweredInput(sessionID string, rec agentproto.AnsweredInputRecord) {
 	if sessionID == "" || len(rec.Questions) == 0 {
 		return
 	}
@@ -518,7 +519,7 @@ func (s *Service) recordAnsweredInput(sessionID string, rec AnsweredInputRecord)
 	s.streams.itemMetaMu.Lock()
 	defer s.streams.itemMetaMu.Unlock()
 	if s.streams.answeredInputsBySess == nil {
-		s.streams.answeredInputsBySess = make(map[string][]AnsweredInputRecord)
+		s.streams.answeredInputsBySess = make(map[string][]agentproto.AnsweredInputRecord)
 	}
 	list := s.streams.answeredInputsBySess[sessionID]
 	replaced := false
@@ -532,13 +533,13 @@ func (s *Service) recordAnsweredInput(sessionID string, rec AnsweredInputRecord)
 	if !replaced {
 		list = append(list, cp)
 		if len(list) > maxAnsweredInputBySess {
-			list = append([]AnsweredInputRecord(nil), list[len(list)-maxAnsweredInputBySess:]...)
+			list = append([]agentproto.AnsweredInputRecord(nil), list[len(list)-maxAnsweredInputBySess:]...)
 		}
 	}
 	s.streams.answeredInputsBySess[sessionID] = list
 }
 
-func (s *Service) answeredInputsForSession(sessionID string) []AnsweredInputRecord {
+func (s *Service) answeredInputsForSession(sessionID string) []agentproto.AnsweredInputRecord {
 	if sessionID == "" {
 		return nil
 	}
@@ -548,7 +549,7 @@ func (s *Service) answeredInputsForSession(sessionID string) []AnsweredInputReco
 	if len(src) == 0 {
 		return nil
 	}
-	out := make([]AnsweredInputRecord, len(src))
+	out := make([]agentproto.AnsweredInputRecord, len(src))
 	for i, r := range src {
 		out[i] = cloneAnsweredInputRecord(r)
 	}

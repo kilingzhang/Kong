@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -48,7 +48,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 		})
 		return
 	}
-	if scope == agentsvc.EngineClaude && q == "" {
+	if scope == agentproto.EngineClaude && q == "" {
 		clSt, _ := a.claudeStatusForServer(popSID)
 		ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 			AlignItems(ui.Start).Children(func() {
@@ -69,9 +69,9 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					instBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.installExternalCLIBinaryAsync(agentsvc.EngineClaude)
+						a.installExternalCLIBinaryAsync(agentproto.EngineClaude)
 					})
-				} else if clSt.Installed && clSt.AuthStatus == agentsvc.ClaudeAuthStatusUnauthenticated {
+				} else if clSt.Installed && clSt.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
 					signBtn := ui.ButtonBase(c.Key("model-claude-signin-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
 						Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
@@ -81,7 +81,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					signBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.runClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineClaude}, 20*time.Second)
+						a.runClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
 					})
 				}
 				setBtn := ui.ButtonBase(c.Key("model-claude-settings-"+keyID)).
@@ -102,7 +102,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 		})
 		return
 	}
-	if scope == agentsvc.EngineAntigravity && q == "" {
+	if scope == agentproto.EngineAntigravity && q == "" {
 		agySt, _ := a.antigravityStatusForServer(popSID)
 		ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 			AlignItems(ui.Start).Children(func() {
@@ -123,7 +123,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					signBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.runAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentsvc.EngineAntigravity}, 20*time.Second)
+						a.runAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
 					})
 				}
 				setBtn := ui.ButtonBase(c.Key("model-agy-settings-"+keyID)).
@@ -144,8 +144,8 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 		})
 		return
 	}
-	if scope == agentsvc.EngineCodex && q == "" {
-		if inst, known := a.engineInstalledStatusForServer(popSID, agentsvc.EngineCodex); known && !inst {
+	if scope == agentproto.EngineCodex && q == "" {
+		if inst, known := a.engineInstalledStatusForServer(popSID, agentproto.EngineCodex); known && !inst {
 			ui.Column(c.Key("model-codex-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 				AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(12).TextColor(tones.Secondary)

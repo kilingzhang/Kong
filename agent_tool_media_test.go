@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/color"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentToolFileResultPreviews(t *testing.T) {
@@ -44,7 +43,7 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 			item := &agentRenderItem{ID: "media-result", TurnID: "turn-m2-1", Kind: tc.kind, Completed: true, Status: "completed"}
 			if tc.video {
 				item.ToolName = "render_video"
-				item.Media = []agentsvc.MediaInput{{Kind: agentsvc.MediaKindFile, Path: path, Name: tc.name}}
+				item.Media = []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: path, Name: tc.name}}
 			} else {
 				item.Command = "render-screenshot"
 				item.Output = path

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,29 +42,29 @@ func initTempRepoForSyncRestore(t *testing.T) string {
 
 func TestMidSessionWorktreeRebindUsesHandoff(t *testing.T) {
 	sw := NewProviderSwitchService()
-	sess := Session{
+	sess := agentproto.Session{
 		ID:          "sess-1",
-		RuntimeMode: RuntimeModeFullAccess,
-		UserSelection: ExecutionProfile{
-			ID:                 ProfileSlotInherit,
-			Driver:             DriverCodex,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		UserSelection: agentproto.ExecutionProfile{
+			ID:                 agentproto.ProfileSlotInherit,
+			Driver:             agentproto.DriverCodex,
 			ProviderInstanceID: "codex:default",
 			Model:              "gpt-5.4",
 		},
 	}
 	live := LiveSessionSnapshot{
 		Active:             true,
-		Driver:             DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		ProviderInstanceID: "codex:default",
 		NativeThreadID:     "thr-1",
 		Cwd:                "/tmp/repo-main",
-		RuntimeMode:        RuntimeModeFullAccess,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
 		Model:              "gpt-5.4",
 	}
 	dec := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     sess.UserSelection,
 		Cwd:         "/tmp/wt/repo-main/feat-1",
-		RuntimeMode: RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if dec.Kind != TransitionCreateWithHandoff {
 		t.Fatalf("mid-session cwd/worktree change must use TransitionCreateWithHandoff, got %q (%s)", dec.Kind, dec.Reason)
@@ -93,7 +94,7 @@ func TestBranchSyncAndMissingWorktreeRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess1, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess1, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:    proj.ID,
 		Title:        "S1",
 		WorktreePath: wtPath,
@@ -101,7 +102,7 @@ func TestBranchSyncAndMissingWorktreeRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession s1: %v", err)
 	}
-	sess2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess2, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:    proj.ID,
 		Title:        "S2",
 		WorktreePath: wtPath,

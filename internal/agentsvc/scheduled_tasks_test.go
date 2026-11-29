@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"testing"
@@ -19,8 +20,8 @@ func TestScheduledTaskScheduleMath(t *testing.T) {
 	base := time.Date(2026, 11, 23, 8, 30, 0, 0, loc) // Monday 08:30+08:00
 
 	// 1. Fixed time daily later today.
-	next := NextScheduledRunAt(ScheduledTaskSchedule{
-		Type:      ScheduleTypeFixedTime,
+	next := agentproto.NextScheduledRunAt(agentproto.ScheduledTaskSchedule{
+		Type:      agentproto.ScheduleTypeFixedTime,
 		TimeOfDay: "09:00",
 	}, base)
 	if next == nil {
@@ -33,8 +34,8 @@ func TestScheduledTaskScheduleMath(t *testing.T) {
 
 	// 2. Fixed time with weekdays skipping Tuesday (2) to Wednesday (3).
 	afterMorning := time.Date(2026, 11, 23, 10, 0, 0, 0, loc) // Monday 10:00
-	nextWed := NextScheduledRunAt(ScheduledTaskSchedule{
-		Type:      ScheduleTypeFixedTime,
+	nextWed := agentproto.NextScheduledRunAt(agentproto.ScheduledTaskSchedule{
+		Type:      agentproto.ScheduleTypeFixedTime,
 		TimeOfDay: "09:00",
 		Weekdays:  []int{3}, // Wednesday
 	}, afterMorning)
@@ -45,34 +46,34 @@ func TestScheduledTaskScheduleMath(t *testing.T) {
 
 	// 3. Missed fixed time grace window (10 minutes).
 	dueAt := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	if IsMissedFixedTimeRun(ScheduledTaskSchedule{Type: ScheduleTypeFixedTime}, dueAt, dueAt.Add(9*time.Minute)) {
+	if agentproto.IsMissedFixedTimeRun(agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime}, dueAt, dueAt.Add(9*time.Minute)) {
 		t.Fatal("9m delay should not be missed")
 	}
-	if !IsMissedFixedTimeRun(ScheduledTaskSchedule{Type: ScheduleTypeFixedTime}, dueAt, dueAt.Add(11*time.Minute)) {
+	if !agentproto.IsMissedFixedTimeRun(agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime}, dueAt, dueAt.Add(11*time.Minute)) {
 		t.Fatal("11m delay should be missed")
 	}
 
 	// 4. Interval respects minimum 60s.
-	nextInt := NextScheduledRunAt(ScheduledTaskSchedule{Type: ScheduleTypeInterval, EveryMs: 5_000}, base)
+	nextInt := agentproto.NextScheduledRunAt(agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: 5_000}, base)
 	if nextInt == nil || !nextInt.Equal(base.Add(time.Minute).UTC()) {
 		t.Fatalf("interval clamp = %v, want +60s", nextInt)
 	}
 
 	// 5. Once in past returns nil, once in future returns exact instant.
-	pastOnce := NextScheduledRunAt(ScheduledTaskSchedule{Type: ScheduleTypeOnce, RunAt: FormatScheduledISO(base.Add(-time.Minute))}, base)
+	pastOnce := agentproto.NextScheduledRunAt(agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeOnce, RunAt: agentproto.FormatScheduledISO(base.Add(-time.Minute))}, base)
 	if pastOnce != nil {
 		t.Fatalf("expected nil for past once schedule, got %v", pastOnce)
 	}
-	futureISO := FormatScheduledISO(base.Add(2 * time.Hour))
-	futureOnce := NextScheduledRunAt(ScheduledTaskSchedule{Type: ScheduleTypeOnce, RunAt: futureISO}, base)
+	futureISO := agentproto.FormatScheduledISO(base.Add(2 * time.Hour))
+	futureOnce := agentproto.NextScheduledRunAt(agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeOnce, RunAt: futureISO}, base)
 	if futureOnce == nil || !futureOnce.Equal(base.Add(2*time.Hour).UTC()) {
 		t.Fatalf("future once = %v, want %s", futureOnce, futureISO)
 	}
 
 	// 6. IsSameSchedule ignores padding/order differences.
-	if !IsSameSchedule(
-		ScheduledTaskSchedule{Type: ScheduleTypeFixedTime, TimeOfDay: "9:05", Weekdays: []int{5, 1, 3}},
-		ScheduledTaskSchedule{Type: ScheduleTypeFixedTime, TimeOfDay: "09:05", Weekdays: []int{1, 3, 5}},
+	if !agentproto.IsSameSchedule(
+		agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "9:05", Weekdays: []int{5, 1, 3}},
+		agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "09:05", Weekdays: []int{1, 3, 5}},
 	) {
 		t.Fatal("equivalent fixed_time schedules should match")
 	}
@@ -102,17 +103,17 @@ func TestWebhookTemplateFilteringSignatureAndRedaction(t *testing.T) {
 	}
 
 	// 2. Filters including [] wildcard.
-	filters := []ScheduledTaskWebhookFilter{
-		{Path: "headers.x-github-event", Op: WebhookFilterOpEquals, Value: "issues"},
-		{Path: "body.action", Op: WebhookFilterOpIn, Values: []string{"opened", "reopened"}},
-		{Path: "body.labels[].name", Op: WebhookFilterOpEquals, Value: "urgent"},
-		{Path: "body.labels[].name", Op: WebhookFilterOpNotEquals, Value: "wontfix"},
-		{Path: "body.issue.title", Op: WebhookFilterOpExists},
+	filters := []agentproto.ScheduledTaskWebhookFilter{
+		{Path: "headers.x-github-event", Op: agentproto.WebhookFilterOpEquals, Value: "issues"},
+		{Path: "body.action", Op: agentproto.WebhookFilterOpIn, Values: []string{"opened", "reopened"}},
+		{Path: "body.labels[].name", Op: agentproto.WebhookFilterOpEquals, Value: "urgent"},
+		{Path: "body.labels[].name", Op: agentproto.WebhookFilterOpNotEquals, Value: "wontfix"},
+		{Path: "body.issue.title", Op: agentproto.WebhookFilterOpExists},
 	}
 	if failed := FindFailedWebhookFilter(filters, req); failed != nil {
 		t.Fatalf("expected all filters to match, failed=%+v", failed)
 	}
-	failFilters := append(filters, ScheduledTaskWebhookFilter{Path: "body.labels[].name", Op: WebhookFilterOpNotEquals, Value: "bug"})
+	failFilters := append(filters, agentproto.ScheduledTaskWebhookFilter{Path: "body.labels[].name", Op: agentproto.WebhookFilterOpNotEquals, Value: "bug"})
 	if failed := FindFailedWebhookFilter(failFilters, req); failed == nil || failed.Index != 5 {
 		t.Fatalf("expected filter index 5 to fail, got %+v", failed)
 	}
@@ -138,7 +139,7 @@ func TestWebhookTemplateFilteringSignatureAndRedaction(t *testing.T) {
 	mac.Write([]byte(req.BodyText))
 	sigHex := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	req.Headers["x-hub-signature-256"] = sigHex
-	sigCfg := ScheduledTaskWebhookSignature{
+	sigCfg := agentproto.ScheduledTaskWebhookSignature{
 		Header:   "x-hub-signature-256",
 		Encoding: "hex",
 		Prefix:   "sha256=",
@@ -168,12 +169,12 @@ func TestScheduledTaskCRUDPersistenceRecoveryAndCascade(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	var changes []ScheduledTaskListResult
+	var changes []agentproto.ScheduledTaskListResult
 	var chMu sync.Mutex
 	svc, err := New(Options{
 		StateDir: stateDir,
 		Now:      nowFn,
-		OnScheduledTasksChanged: func(res ScheduledTaskListResult) {
+		OnScheduledTasksChanged: func(res agentproto.ScheduledTaskListResult) {
 			chMu.Lock()
 			changes = append(changes, res)
 			chMu.Unlock()
@@ -200,31 +201,31 @@ func TestScheduledTaskCRUDPersistenceRecoveryAndCascade(t *testing.T) {
 	svc.schedTasks.mu.Unlock()
 
 	// Create a bound recurring task.
-	task, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	task, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "Morning Check",
 		Prompt:     "Summarize open PRs",
 		Enabled:    true,
 		ProjectID:  proj.ID,
 		SessionID:  sess.ID,
-		ThreadMode: ScheduledThreadModeContinue,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type:    ScheduleTypeInterval,
+		ThreadMode: agentproto.ScheduledThreadModeContinue,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
 			EveryMs: 15 * 60_000,
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
-		RuntimeMode:       RuntimeModeFullAccess,
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+		RuntimeMode:       agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask: %v", err)
 	}
-	if task.NextRunAt == "" || task.SessionID != sess.ID || task.ThreadMode != ScheduledThreadModeContinue {
+	if task.NextRunAt == "" || task.SessionID != sess.ID || task.ThreadMode != agentproto.ScheduledThreadModeContinue {
 		t.Fatalf("unexpected created task: %+v", task)
 	}
 
 	// Non-schedule edit preserves next_run_at.
 	prevNext := task.NextRunAt
 	setTime(curTime.Add(3 * time.Minute))
-	edited, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	edited, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		ID:              task.ID,
 		RequireExisting: true,
 		Title:           "Morning Check v2",
@@ -232,13 +233,13 @@ func TestScheduledTaskCRUDPersistenceRecoveryAndCascade(t *testing.T) {
 		Enabled:         true,
 		ProjectID:       proj.ID,
 		SessionID:       sess.ID,
-		ThreadMode:      ScheduledThreadModeContinue,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type:    ScheduleTypeInterval,
+		ThreadMode:      agentproto.ScheduledThreadModeContinue,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
 			EveryMs: 15 * 60_000,
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
-		RuntimeMode:       RuntimeModeFullAccess,
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+		RuntimeMode:       agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask edit: %v", err)
@@ -249,8 +250,8 @@ func TestScheduledTaskCRUDPersistenceRecoveryAndCascade(t *testing.T) {
 
 	// Simulate crash leaving task in 'running' state, restart service, verify recovery.
 	svc.schedTasks.mu.Lock()
-	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = ScheduledRunStatusRunning
-	svc.schedTasks.tasks[task.ID].Task.LastRunAt = FormatScheduledISO(nowFn())
+	svc.schedTasks.tasks[task.ID].Task.LastRunStatus = agentproto.ScheduledRunStatusRunning
+	svc.schedTasks.tasks[task.ID].Task.LastRunAt = agentproto.FormatScheduledISO(nowFn())
 	if err := svc.saveScheduledTasksLocked(); err != nil {
 		t.Fatalf("saveScheduledTasksLocked: %v", err)
 	}
@@ -268,12 +269,12 @@ func TestScheduledTaskCRUDPersistenceRecoveryAndCascade(t *testing.T) {
 		t.Fatalf("expected 1 persisted task after restart, got %d", len(listed.Tasks))
 	}
 	got := listed.Tasks[0]
-	if got.LastRunStatus != ScheduledRunStatusFailed || !strings.Contains(got.LastRunError, "server restart") {
+	if got.LastRunStatus != agentproto.ScheduledRunStatusFailed || !strings.Contains(got.LastRunError, "server restart") {
 		t.Fatalf("expected crash recovery to mark failed, got status=%q err=%q", got.LastRunStatus, got.LastRunError)
 	}
 
 	// Pause -> zero timer.
-	paused, err := svc2.SetScheduledTaskEnabled(ScheduledTaskSetEnabledInput{ID: task.ID, Enabled: false})
+	paused, err := svc2.SetScheduledTaskEnabled(agentproto.ScheduledTaskSetEnabledInput{ID: task.ID, Enabled: false})
 	if err != nil {
 		t.Fatalf("SetScheduledTaskEnabled: %v", err)
 	}
@@ -315,17 +316,17 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	}
 
 	// 1. Fixed time task due at 09:00 UTC; advance clock to 09:20 UTC (> 10m grace) -> skipped as missed.
-	fixedTask, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	fixedTask, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "Daily 9am",
 		Prompt:     "Run daily audit",
 		Enabled:    true,
 		ProjectID:  proj.ID,
-		ThreadMode: ScheduledThreadModeNewThread,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type:      ScheduleTypeFixedTime,
+		ThreadMode: agentproto.ScheduledThreadModeNewThread,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:      agentproto.ScheduleTypeFixedTime,
 			TimeOfDay: "09:00",
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("Upsert fixed_time: %v", err)
@@ -333,13 +334,13 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	curTime = time.Date(2026, 11, 23, 9, 20, 0, 0, time.UTC)
 	svc.RunDueScheduledWork(context.Background())
 
-	var afterFixed ScheduledTask
+	var afterFixed agentproto.ScheduledTask
 	for _, item := range svc.ListScheduledTasks().Tasks {
 		if item.ID == fixedTask.ID {
 			afterFixed = item
 		}
 	}
-	if afterFixed.LastRunStatus != ScheduledRunStatusFailed || !strings.Contains(afterFixed.LastRunError, "Missed a scheduled run") {
+	if afterFixed.LastRunStatus != agentproto.ScheduledRunStatusFailed || !strings.Contains(afterFixed.LastRunError, "Missed a scheduled run") {
 		t.Fatalf("expected missed fixed_time error, got status=%q err=%q", afterFixed.LastRunStatus, afterFixed.LastRunError)
 	}
 	if afterFixed.RunCount != 0 {
@@ -351,18 +352,18 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	intTask, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	intTask, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "Interval Check",
 		Prompt:     "Ping",
 		Enabled:    true,
 		ProjectID:  proj.ID,
 		SessionID:  sess.ID,
-		ThreadMode: ScheduledThreadModeContinue,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type:    ScheduleTypeInterval,
+		ThreadMode: agentproto.ScheduledThreadModeContinue,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
 			EveryMs: 60_000,
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("Upsert interval: %v", err)
@@ -370,7 +371,7 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 
 	// Inject a held queued turn for intTask onto the idle session.
 	svc.queue.queueMu.Lock()
-	svc.queue.queuedBySession[sess.ID] = []QueuedTurn{{
+	svc.queue.queuedBySession[sess.ID] = []agentproto.QueuedTurn{{
 		ID:              "qt-held",
 		Prompt:          "Ping",
 		ScheduledTaskID: intTask.ID,
@@ -380,13 +381,13 @@ func TestScheduledTaskMissedFixedTimeAndHeldOccurrence(t *testing.T) {
 	curTime = curTime.Add(2 * time.Minute)
 	svc.RunDueScheduledWork(context.Background())
 
-	var afterInt ScheduledTask
+	var afterInt agentproto.ScheduledTask
 	for _, item := range svc.ListScheduledTasks().Tasks {
 		if item.ID == intTask.ID {
 			afterInt = item
 		}
 	}
-	if afterInt.LastRunStatus != ScheduledRunStatusFailed || afterInt.LastRunError != HeldScheduledOccurrenceError {
+	if afterInt.LastRunStatus != agentproto.ScheduledRunStatusFailed || afterInt.LastRunError != agentproto.HeldScheduledOccurrenceError {
 		t.Fatalf("expected held occurrence error, got status=%q err=%q", afterInt.LastRunStatus, afterInt.LastRunError)
 	}
 }
@@ -414,31 +415,31 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 	}
 
 	secret := "top-secret-key"
-	task, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	task, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:      "GitHub Issues Hook",
 		Prompt:     "Triage {{body.action}} #{{body.id}}",
 		Enabled:    true,
 		ProjectID:  proj.ID,
-		ThreadMode: ScheduledThreadModeNewThread,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type: ScheduleTypeWebhook,
-			Signature: &ScheduledTaskWebhookSignatureInput{
+		ThreadMode: agentproto.ScheduledThreadModeNewThread,
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type: agentproto.ScheduleTypeWebhook,
+			Signature: &agentproto.ScheduledTaskWebhookSignatureInput{
 				Header:   "x-hub-signature-256",
 				Encoding: "hex",
 				Prefix:   "sha256=",
 				Secret:   secret,
 			},
-			Dedupe: &ScheduledTaskWebhookDedupe{
+			Dedupe: &agentproto.ScheduledTaskWebhookDedupe{
 				ReplayKey:             "{{headers.x-delivery-id}}",
 				CoalesceKey:           "{{body.id}}",
 				CoalesceWindowSeconds: 60,
 			},
-			Filters: []ScheduledTaskWebhookFilter{
-				{Path: "body.action", Op: WebhookFilterOpEquals, Value: "opened"},
+			Filters: []agentproto.ScheduledTaskWebhookFilter{
+				{Path: "body.action", Op: agentproto.WebhookFilterOpEquals, Value: "opened"},
 			},
 			HasFilters: true,
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("Upsert webhook: %v", err)
@@ -494,7 +495,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: bodyFiltered,
 		},
 	})
-	if res.Tag != "accepted" || res.Outcome != WebhookOutcomeFiltered {
+	if res.Tag != "accepted" || res.Outcome != agentproto.WebhookOutcomeFiltered {
 		t.Fatalf("expected filtered, got %+v", res)
 	}
 
@@ -510,7 +511,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: body1,
 		},
 	})
-	if res1.Tag != "accepted" || res1.Outcome != WebhookOutcomeAccepted {
+	if res1.Tag != "accepted" || res1.Outcome != agentproto.WebhookOutcomeAccepted {
 		t.Fatalf("expected accepted, got %+v", res1)
 	}
 
@@ -526,7 +527,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: body1,
 		},
 	})
-	if resDup.Tag != "accepted" || resDup.Outcome != WebhookOutcomeDuplicate {
+	if resDup.Tag != "accepted" || resDup.Outcome != agentproto.WebhookOutcomeDuplicate {
 		t.Fatalf("expected duplicate, got %+v", resDup)
 	}
 
@@ -543,7 +544,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: body2,
 		},
 	})
-	if resCoal.Tag != "accepted" || resCoal.Outcome != WebhookOutcomeCoalesced {
+	if resCoal.Tag != "accepted" || resCoal.Outcome != agentproto.WebhookOutcomeCoalesced {
 		t.Fatalf("expected coalesced, got %+v", resCoal)
 	}
 
@@ -567,16 +568,16 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 	var filteredID, dupID string
 	for _, d := range delivList.Deliveries {
 		switch d.Outcome {
-		case WebhookOutcomeFiltered:
+		case agentproto.WebhookOutcomeFiltered:
 			filteredID = d.ID
-		case WebhookOutcomeDuplicate:
+		case agentproto.WebhookOutcomeDuplicate:
 			dupID = d.ID
 		}
 	}
 	if filteredID == "" || dupID == "" {
 		t.Fatalf("expected both filtered and duplicate deliveries in list: %+v", delivList.Deliveries)
 	}
-	delOne, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+	delOne, err := svc.DeleteScheduledTaskWebhookDeliveries(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:         task.ID,
 		DeliveryID: filteredID,
 	})
@@ -586,7 +587,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 	if _, err := svc.GetScheduledTaskWebhookDelivery(task.ID, filteredID); !errors.Is(err, ErrWebhookDeliveryNotFound) {
 		t.Fatalf("expected ErrWebhookDeliveryNotFound after single delete, got %v", err)
 	}
-	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:         task.ID,
 		DeliveryID: filteredID,
 	}); !errors.Is(err, ErrWebhookDeliveryNotFound) {
@@ -594,7 +595,7 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 	}
 
 	// Deleting duplicate (non-pending) record keeps replay key active for pending d-1.
-	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:          task.ID,
 		DeliveryIDs: []string{dupID},
 	}); err != nil {
@@ -611,12 +612,12 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: body1,
 		},
 	})
-	if resReplayStillBlocked.Outcome != WebhookOutcomeDuplicate {
+	if resReplayStillBlocked.Outcome != agentproto.WebhookOutcomeDuplicate {
 		t.Fatalf("expected d-1 replay key to remain active while owner pending, got %+v", resReplayStillBlocked)
 	}
 
 	// Deleting pending owner delivery cancels the coalescing window and releases its replay key.
-	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+	if _, err := svc.DeleteScheduledTaskWebhookDeliveries(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:         task.ID,
 		DeliveryID: res1.DeliveryID,
 	}); err != nil {
@@ -633,12 +634,12 @@ func TestWebhookDedupeCoalesceAndDeliveryLog(t *testing.T) {
 			BodyText: body1,
 		},
 	})
-	if resAfterPendingDelete.Outcome != WebhookOutcomeAccepted {
+	if resAfterPendingDelete.Outcome != agentproto.WebhookOutcomeAccepted {
 		t.Fatalf("expected d-1 accepted again after cancelling pending owner delivery, got %+v", resAfterPendingDelete)
 	}
 
 	// Clear all remaining deliveries.
-	clearRes, err := svc.DeleteScheduledTaskWebhookDeliveries(ScheduledTaskDeleteWebhookDeliveriesInput{
+	clearRes, err := svc.DeleteScheduledTaskWebhookDeliveries(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 		ID:  task.ID,
 		All: true,
 	})
@@ -703,11 +704,11 @@ func TestScheduledTaskMCPHandlersAndPrivilegeGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	fullSess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Full Access", "", "", RuntimeModeFullAccess)
+	fullSess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Full Access", "", "", agentproto.RuntimeModeFullAccess)
 	if err != nil {
 		t.Fatalf("CreateSession full: %v", err)
 	}
-	roSess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Read Only", "", "", RuntimeModeReadOnly)
+	roSess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Read Only", "", "", agentproto.RuntimeModeReadOnly)
 	if err != nil {
 		t.Fatalf("CreateSession ro: %v", err)
 	}
@@ -777,7 +778,7 @@ func TestScheduledSessionAutoSettleAfter24Hours(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	schedIdle, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	schedIdle, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Nightly Check",
 		ScheduledTaskID: "stask-nightly",
@@ -789,7 +790,7 @@ func TestScheduledSessionAutoSettleAfter24Hours(t *testing.T) {
 		t.Fatalf("expected ScheduledTaskID persisted, got %q", schedIdle.ScheduledTaskID)
 	}
 
-	schedPinned, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	schedPinned, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Pinned Scheduled",
 		ScheduledTaskID: "stask-nightly",
@@ -801,7 +802,7 @@ func TestScheduledSessionAutoSettleAfter24Hours(t *testing.T) {
 		t.Fatalf("SetSessionPinned: %v", err)
 	}
 
-	schedRunning, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	schedRunning, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Running Scheduled",
 		ScheduledTaskID: "stask-nightly",
@@ -809,7 +810,7 @@ func TestScheduledSessionAutoSettleAfter24Hours(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession schedRunning: %v", err)
 	}
-	_, _, _ = svc.store.UpdateSession(schedRunning.ID, func(st *Session) {
+	_, _, _ = svc.store.UpdateSession(schedRunning.ID, func(st *agentproto.Session) {
 		st.Status = "running"
 	})
 
@@ -843,7 +844,7 @@ func TestScheduledSessionAutoSettleAfter24Hours(t *testing.T) {
 	}
 
 	// Startup sweep test: create another scheduled session, close service, reopen 25h later.
-	schedRestart, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	schedRestart, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
 		Title:           "Restart Sweep",
 		ScheduledTaskID: "stask-nightly",
@@ -881,19 +882,19 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Root", "", "", RuntimeModeFullAccess)
+	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "Root", "", "", agentproto.RuntimeModeFullAccess)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
 	// 1. Create a task, update via HandleUpdateScheduledTaskMCP, then delete & verify update never resurrects.
-	task, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	task, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:             "CI Sweep",
 		Prompt:            "Check build",
 		Enabled:           true,
 		ProjectID:         proj.ID,
-		Schedule:          ScheduledTaskUpsertSchedule{Type: ScheduleTypeInterval, EveryMs: 120_000},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
+		Schedule:          agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: 120_000},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("UpsertScheduledTask: %v", err)
@@ -912,20 +913,20 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	}
 
 	// 2. Pausing a webhook task cancels pending coalesced deliveries and releases replay key.
-	whTask, err := svc.UpsertScheduledTask(context.Background(), ScheduledTaskUpsertInput{
+	whTask, err := svc.UpsertScheduledTask(context.Background(), agentproto.ScheduledTaskUpsertInput{
 		Title:     "Coalesce Hook",
 		Prompt:    "Handle {{body.id}}",
 		Enabled:   true,
 		ProjectID: proj.ID,
-		Schedule: ScheduledTaskUpsertSchedule{
-			Type: ScheduleTypeWebhook,
-			Dedupe: &ScheduledTaskWebhookDedupe{
+		Schedule: agentproto.ScheduledTaskUpsertSchedule{
+			Type: agentproto.ScheduleTypeWebhook,
+			Dedupe: &agentproto.ScheduledTaskWebhookDedupe{
 				ReplayKey:             "{{body.id}}",
 				CoalesceKey:           "{{body.group}}",
 				CoalesceWindowSeconds: 120,
 			},
 		},
-		WorkspaceStrategy: ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
 	})
 	if err != nil {
 		t.Fatalf("Upsert webhook task: %v", err)
@@ -946,20 +947,20 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	if err != nil || res1.Tag != "accepted" {
 		t.Fatalf("TriggerScheduledTaskWebhook: %+v err=%v", res1, err)
 	}
-	if _, err := svc.SetScheduledTaskEnabled(ScheduledTaskSetEnabledInput{ID: whTask.ID, Enabled: false}); err != nil {
+	if _, err := svc.SetScheduledTaskEnabled(agentproto.ScheduledTaskSetEnabledInput{ID: whTask.ID, Enabled: false}); err != nil {
 		t.Fatalf("pause webhook task: %v", err)
 	}
 	det, err := svc.GetScheduledTaskWebhookDelivery(whTask.ID, res1.DeliveryID)
 	if err != nil {
 		t.Fatalf("GetScheduledTaskWebhookDelivery: %v", err)
 	}
-	if det.Delivery.PendingWindow || det.Delivery.Outcome != WebhookOutcomeDispatchFailed {
+	if det.Delivery.PendingWindow || det.Delivery.Outcome != agentproto.WebhookOutcomeDispatchFailed {
 		t.Fatalf("expected paused pending window cancelled as dispatch_failed, got %+v", det.Delivery)
 	}
 
 	// 3. Fresh-context queued turn cannot be steered while session is running.
-	_, _, _ = svc.store.UpdateSession(sess.ID, func(st *Session) { st.Status = "running" })
-	enq, err := svc.EnqueueTurn(context.Background(), StartTurnOptions{
+	_, _, _ = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.Status = "running" })
+	enq, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID:       sess.ID,
 		Prompt:          "Fresh scheduled run",
 		ScheduledTaskID: whTask.ID,
@@ -982,13 +983,13 @@ func TestScheduledTaskUpdateMCPNoResurrectAttributionAndFreshSteerGuard(t *testi
 	}
 	defer func() { _ = svc2.Close() }()
 
-	hyd := HydrateResult{
+	hyd := agentproto.HydrateResult{
 		Session: sess,
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-42",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "Run check"},
 				},
 			},

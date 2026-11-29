@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -8,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/clientcache"
 )
 
@@ -135,7 +135,7 @@ func (a *app) currentServerInstanceIDFor(serverID string) string {
 	return ""
 }
 
-func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap agentsvc.IndexSnapshot) {
+func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap agentproto.IndexSnapshot) {
 	if a == nil || (snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0) {
 		return
 	}
@@ -161,7 +161,7 @@ func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap
 		if curStore == nil {
 			return
 		}
-		wire := agentsvc.ProjectIndexForWire(unqualifyAgentIndexForCache(sid, snap))
+		wire := agentproto.ProjectIndexForWire(unqualifyAgentIndexForCache(sid, snap))
 		wire.ArchivedSessions = nil
 		_ = curStore.SaveNodeIndex(clientcache.CachedNodeIndex{
 			NodeID:      sid,
@@ -174,20 +174,20 @@ func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap
 	a.gw.cache.mu.Unlock()
 }
 
-func unqualifyAgentIndexForCache(sid string, snap agentsvc.IndexSnapshot) agentsvc.IndexSnapshot {
+func unqualifyAgentIndexForCache(sid string, snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
 	if sid == localServerID {
 		return snap
 	}
 	out := snap
 	if len(snap.Projects) > 0 {
-		out.Projects = make([]agentsvc.Project, len(snap.Projects))
+		out.Projects = make([]agentproto.Project, len(snap.Projects))
 		for i, p := range snap.Projects {
 			_, p.ID = splitServerEntityID(p.ID)
 			out.Projects[i] = p
 		}
 	}
 	if len(snap.Sessions) > 0 {
-		out.Sessions = make([]agentsvc.Session, len(snap.Sessions))
+		out.Sessions = make([]agentproto.Session, len(snap.Sessions))
 		for i, s := range snap.Sessions {
 			_, s.ID = splitServerEntityID(s.ID)
 			_, s.ProjectID = splitServerEntityID(s.ProjectID)
@@ -278,7 +278,7 @@ func transientOverlayStatus(status string) bool {
 
 // stripTransientOverlaysFromTurnItem removes transient overlays from a TurnItem
 // copy that is about to be persisted or restored from disk.
-func stripTransientOverlaysFromTurnItem(it *agentsvc.TurnItem) {
+func stripTransientOverlaysFromTurnItem(it *agentproto.TurnItem) {
 	if it == nil || len(it.ExtensionOverlays) == 0 {
 		return
 	}
@@ -296,7 +296,7 @@ func stripTransientOverlaysFromTurnItem(it *agentsvc.TurnItem) {
 // sanitizeHydrateTransientOverlays drops transient overlays from a disk-cached
 // hydrate result and reports which turns must be re-fetched from the server so
 // their authoritative overlay state replaces the discarded progress marker.
-func sanitizeHydrateTransientOverlays(res agentsvc.HydrateResult) (agentsvc.HydrateResult, map[string]bool) {
+func sanitizeHydrateTransientOverlays(res agentproto.HydrateResult) (agentproto.HydrateResult, map[string]bool) {
 	var repair map[string]bool
 	for ti := range res.Turns {
 		turn := &res.Turns[ti]
@@ -397,8 +397,8 @@ func (a *app) deleteSessionFromClientCache(sessionID string) {
 	}
 }
 
-func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Session) agentsvc.HydrateResult {
-	var turns []agentsvc.HydrateTurn
+func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Session) agentproto.HydrateResult {
+	var turns []agentproto.HydrateTurn
 	byTurn := make(map[string]int)
 	for _, ri := range sv.items {
 		if ri == nil || ri.optimistic || strings.TrimSpace(ri.TurnID) == "" {
@@ -417,7 +417,7 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Sessio
 					status = "completed"
 				}
 			}
-			t := agentsvc.HydrateTurn{
+			t := agentproto.HydrateTurn{
 				TurnID:        ri.TurnID,
 				Status:        status,
 				StartedAtMs:   sv.disclosures.turnStartedAtMs[ri.TurnID],
@@ -438,7 +438,7 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Sessio
 		turns[idx].Items = append(turns[idx].Items, item)
 	}
 	hasEarlier := sv.truncated
-	return agentsvc.HydrateResult{
+	return agentproto.HydrateResult{
 		Session:         sess,
 		Turns:           turns,
 		Truncated:       sv.truncated,
@@ -454,19 +454,19 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentsvc.Sessio
 	}
 }
 
-func answeredInputsFromView(sv *agentSessionView) []agentsvc.AnsweredInputRecord {
+func answeredInputsFromView(sv *agentSessionView) []agentproto.AnsweredInputRecord {
 	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.AnsweredInputRecord, 0, len(sv.disclosures.answeredUserInputs))
+	out := make([]agentproto.AnsweredInputRecord, 0, len(sv.disclosures.answeredUserInputs))
 	for id, rec := range sv.disclosures.answeredUserInputs {
 		var atMs int64
 		if !rec.At.IsZero() {
 			atMs = rec.At.UnixMilli()
 		}
-		var qsCopy []agentsvc.PendingQuestion
+		var qsCopy []agentproto.PendingQuestion
 		if len(rec.Questions) > 0 {
-			qsCopy = make([]agentsvc.PendingQuestion, len(rec.Questions))
+			qsCopy = make([]agentproto.PendingQuestion, len(rec.Questions))
 			for i, q := range rec.Questions {
 				qCopy := q
 				if len(q.Options) > 0 {
@@ -482,7 +482,7 @@ func answeredInputsFromView(sv *agentSessionView) []agentsvc.AnsweredInputRecord
 				ansCopy[k] = slices.Clone(vals)
 			}
 		}
-		out = append(out, agentsvc.AnsweredInputRecord{
+		out = append(out, agentproto.AnsweredInputRecord{
 			ID:        id,
 			TurnID:    rec.TurnID,
 			ItemID:    rec.ItemID,
@@ -500,13 +500,13 @@ func answeredInputsFromView(sv *agentSessionView) []agentsvc.AnsweredInputRecord
 	return out
 }
 
-func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {
+func turnItemFromRenderItem(ri *agentRenderItem) agentproto.TurnItem {
 	var exitCode *int32
 	if ri.ExitCode != nil {
 		v := *ri.ExitCode
 		exitCode = &v
 	}
-	return agentsvc.TurnItem{
+	return agentproto.TurnItem{
 		ID:                  ri.ID,
 		Kind:                ri.Kind,
 		Phase:               ri.Phase,
@@ -519,8 +519,8 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {
 		Cwd:                 ri.Cwd,
 		Output:              ri.Output,
 		ExitCode:            exitCode,
-		Actions:             append([]agentsvc.CommandActionMeta(nil), ri.Actions...),
-		Changes:             append([]agentsvc.FileChangeMeta(nil), ri.Changes...),
+		Actions:             append([]agentproto.CommandActionMeta(nil), ri.Actions...),
+		Changes:             append([]agentproto.FileChangeMeta(nil), ri.Changes...),
 		ToolServer:          ri.ToolServer,
 		ToolName:            ri.ToolName,
 		Query:               ri.Query,
@@ -547,6 +547,6 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {
 		ArtifactCard:        ri.ArtifactCard.Clone(),
 		ExtensionEvent:      ri.ExtensionEvent.Clone(),
 		AnsweredInput:       cloneAgentAnsweredInputRecord(ri.AnsweredInput),
-		ExtensionOverlays:   agentsvc.CloneOverlayMap(ri.ExtensionOverlays),
+		ExtensionOverlays:   agentproto.CloneOverlayMap(ri.ExtensionOverlays),
 	}
 }

@@ -1,9 +1,8 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // agentAutoContinueRestartedSessions resumes top-level sessions that the server
@@ -36,9 +35,9 @@ func (a *app) agentAutoContinueRestartedSessions(serverID string) {
 	}
 }
 
-func (a *app) agentRestartContinueCandidates(serverID string, serverStartedAt time.Time) []agentsvc.Session {
+func (a *app) agentRestartContinueCandidates(serverID string, serverStartedAt time.Time) []agentproto.Session {
 	sid := normalizeServerID(serverID)
-	var out []agentsvc.Session
+	var out []agentproto.Session
 	for _, sess := range a.agent.index.Sessions {
 		ownerSID, _ := splitServerEntityID(sess.ID)
 		if ownerSID != sid {
@@ -52,7 +51,7 @@ func (a *app) agentRestartContinueCandidates(serverID string, serverStartedAt ti
 	return out
 }
 
-func agentSessionCanAutoContinueAfterRestart(sess agentsvc.Session, serverStartedAt time.Time) bool {
+func agentSessionCanAutoContinueAfterRestart(sess agentproto.Session, serverStartedAt time.Time) bool {
 	if sess.ResourcePaused() || sess.Status != "interrupted" || !sess.InterruptedByRestart {
 		return false
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
@@ -25,13 +26,13 @@ func ForkPlaceholderTitle(base string) string {
 }
 
 // ForkSession forks an existing session into a new session linked via Lineage.ForkedFromID.
-func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, proj, ok := s.store.FindSessionAny(strings.TrimSpace(opts.SessionID))
 	if !ok {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	if _, err := os.Stat(proj.RootPath); err != nil {
-		return Session{}, IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
 	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if fd, ok := drv.(SessionForkDriver); ok {
@@ -60,7 +61,7 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 		if effEffort == "" {
 			effEffort = sess.UserSelection.Effort
 		}
-		effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+		effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 		title := strings.TrimSpace(opts.Title)
 		titleAuto := title == ""
 		if titleAuto {
@@ -68,22 +69,22 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 		}
 		forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
 		if err != nil {
-			return Session{}, IndexSnapshot{}, err
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
 		s.notifyIndexChanged(snap)
 		return forked, s.withPendingCounts(snap), nil
 	}
-	return Session{}, IndexSnapshot{}, ErrUnsupportedCapability
+	return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrUnsupportedCapability
 }
 
 // RollbackSession rolls back a thread by numTurns turns and returns the rehydrated session snapshot.
-func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurns uint32) (HydrateResult, error) {
+func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurns uint32) (agentproto.HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
 	}
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return HydrateResult{}, ErrSessionNotFound
+		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
@@ -91,38 +92,38 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.rollbackAntigravitySession(ctx, sess, numTurns)
 	}
-	if sess.EffectiveEngine() == EngineClaude {
+	if sess.EffectiveEngine() == agentproto.EngineClaude {
 		return s.rollbackClaudeSession(ctx, sess, numTurns)
 	}
-	if sess.EffectiveEngine() == EngineFake {
+	if sess.EffectiveEngine() == agentproto.EngineFake {
 		return s.rollbackLocalHistorySession(ctx, sess, localHistoryNamespaceFake, numTurns)
 	}
 	if s.isGenericACPSession(sess) {
 		return s.rollbackACPSession(ctx, sess, numTurns)
 	}
 	if sess.ActiveNativeThreadID() == "" {
-		return HydrateResult{}, errors.New("session has no thread history to roll back")
+		return agentproto.HydrateResult{}, errors.New("session has no thread history to roll back")
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
-		return HydrateResult{}, ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
 	rb, ok := drv.(SessionRollbackDriver)
 	if !ok {
-		return HydrateResult{}, ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
 	return rb.RollbackSession(ctx, sess, proj, numTurns)
 }
 
 // RevertSession reverts thread history before beforeTurnID and returns the rehydrated snapshot.
-func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID string) (agentproto.HydrateResult, error) {
 	cleanTurn := strings.TrimSpace(beforeTurnID)
 	if cleanTurn == "" {
-		return HydrateResult{}, errors.New("before_turn_id is required")
+		return agentproto.HydrateResult{}, errors.New("before_turn_id is required")
 	}
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return HydrateResult{}, ErrSessionNotFound
+		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
@@ -130,31 +131,31 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.revertAntigravitySession(ctx, sess, cleanTurn)
 	}
-	if sess.EffectiveEngine() == EngineClaude {
+	if sess.EffectiveEngine() == agentproto.EngineClaude {
 		return s.revertClaudeSession(ctx, sess, cleanTurn)
 	}
-	if sess.EffectiveEngine() == EngineFake {
+	if sess.EffectiveEngine() == agentproto.EngineFake {
 		return s.revertLocalHistorySession(ctx, sess, localHistoryNamespaceFake, "Fake Agent", cleanTurn)
 	}
 	if s.isGenericACPSession(sess) {
 		return s.revertACPSession(ctx, sess, cleanTurn)
 	}
 	if sess.ActiveNativeThreadID() == "" {
-		return HydrateResult{}, errors.New("session has no thread history to revert")
+		return agentproto.HydrateResult{}, errors.New("session has no thread history to revert")
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
-		return HydrateResult{}, ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
 	rb, ok := drv.(SessionRollbackDriver)
 	if !ok {
-		return HydrateResult{}, ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
 	return rb.RevertSession(ctx, sess, proj, cleanTurn)
 }
 
 // FinishSessionRewind resets local runtime state after an upstream rewind and rehydrates the session.
-func (s *Service) FinishSessionRewind(ctx context.Context, sess Session, nextStatus string) (HydrateResult, error) {
+func (s *Service) FinishSessionRewind(ctx context.Context, sess agentproto.Session, nextStatus string) (agentproto.HydrateResult, error) {
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -164,7 +165,7 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess Session, nextSta
 	if nextStatus == "" {
 		nextStatus = "idle"
 	}
-	if _, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
+	if _, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
 		st.Status = nextStatus
 		st.TurnStartedAt = nil
 		st.LastError = ""
@@ -173,7 +174,7 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess Session, nextSta
 	}); err == nil {
 		s.notifyIndexChanged(snap)
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,
 		ThreadID:  sess.ActiveNativeThreadID(),
@@ -182,18 +183,18 @@ func (s *Service) FinishSessionRewind(ctx context.Context, sess Session, nextSta
 }
 
 // UnarchiveSession restores an archived session both locally and upstream.
-func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Session, IndexSnapshot, error) {
+func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
 		if _, _, err := s.UnarchiveSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
-			return Session{}, IndexSnapshot{}, err
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
 	}
 	if _, _, ok := s.store.FindSessionAny(sessionID); !ok {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	restored, snap, err := s.store.UnarchiveSession(sessionID)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if drv, ok := s.DriverForProfile(restored.UserSelection); ok && drv != nil {
 		if obs, ok := drv.(SessionLifecycleObserver); ok {
@@ -205,15 +206,15 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Sessi
 }
 
 // DeleteSession permanently deletes a session locally and invokes Thread.Delete upstream.
-func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSnapshot, error) {
+func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, error) {
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
 		if _, err := s.DeleteSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
-			return IndexSnapshot{}, err
+			return agentproto.IndexSnapshot{}, err
 		}
 	}
 	sess, _, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
-		return IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
@@ -237,7 +238,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 
 	_, snap, err := s.store.DeleteSession(sessionID)
 	if err != nil {
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	if strings.TrimSpace(sess.WorktreePath) != "" && !sess.IsHiddenChild() {
 		NewWorktreeCleanupService(s).OnSessionDeleted(ctx, sess)
@@ -252,17 +253,17 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	deletedACP := false
 	for _, eng := range engines {
 		switch {
-		case eng == EngineAntigravity:
+		case eng == agentproto.EngineAntigravity:
 			s.deleteAntigravitySessionHistory(sess)
-		case eng == EngineClaude:
+		case eng == agentproto.EngineClaude:
 			s.deleteLocalHistory(localHistoryNamespaceClaude, sess.ID)
 		case isNonAntigravityACPEngine(eng):
 			if !deletedACP {
 				deletedACP = true
 				s.deleteLocalHistory(localHistoryNamespaceACP, sess.ID)
 			}
-		case eng == EngineCodex:
-			if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		case eng == agentproto.EngineCodex:
+			if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 				if obs, ok := drv.(SessionLifecycleObserver); ok {
 					obs.OnSessionDeleted(ctx, sess)
 				}
@@ -280,8 +281,8 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 // Changing the engine itself is persisted immediately only when the session has not started yet
 // (no messages and no native provider thread); on started sessions, cross-engine switching is
 // deferred to the next turn so the live session and any open requests remain undisturbed.
-func (s *Service) SetSessionSelection(sessionID, engine, model, effort, serviceTier string) (Session, IndexSnapshot, error) {
-	return s.SetSessionSelectionFull(sessionID, SessionSelectionUpdate{
+func (s *Service) SetSessionSelection(sessionID, engine, model, effort, serviceTier string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	return s.SetSessionSelectionFull(sessionID, agentproto.SessionSelectionUpdate{
 		Engine:      engine,
 		Model:       model,
 		Effort:      effort,
@@ -291,13 +292,13 @@ func (s *Service) SetSessionSelection(sessionID, engine, model, effort, serviceT
 
 // SetSessionSelectionFull persists extended execution selection fields (including Claude
 // context window, always-thinking, ultracode, and provider instance ID) on a session.
-func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelectionUpdate) (Session, IndexSnapshot, error) {
+func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.SessionSelectionUpdate) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	var rejectErr error
-	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if st.IsProviderNativeSubagent() {
 			rejectErr = errors.New("provider-native subagents run on their own")
 			return false
@@ -305,14 +306,14 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelection
 		curEngine := st.EffectiveEngine()
 		wantEngine := curEngine
 		if strings.TrimSpace(upd.Engine) != "" {
-			wantEngine = NormalizeEngine(upd.Engine)
+			wantEngine = agentproto.NormalizeEngine(upd.Engine)
 		}
 		if wantEngine != curEngine {
 			if st.HasActiveWork() || st.MessageCount > 0 || len(st.ProviderThreads) > 0 {
 				rejectErr = errors.New("cross-engine switch on a started session applies on the next sent message")
 				return false
 			}
-			drv, inst := DriverAndInstanceForEngine(wantEngine)
+			drv, inst := agentproto.DriverAndInstanceForEngine(wantEngine)
 			st.UserSelection.Driver = drv
 			st.UserSelection.ProviderInstanceID = inst
 			st.UserSelection.ContextWindow = ""
@@ -367,10 +368,10 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelection
 		return changedAny
 	})
 	if rejectErr != nil {
-		return Session{}, IndexSnapshot{}, rejectErr
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, rejectErr
 	}
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if changed {
 		s.notifyIndexChanged(snap)
@@ -380,13 +381,13 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelection
 
 // SetSessionUnread marks or clears an active session's unread state.
 // Marking a settled session unread clears SettledAt while preserving UpdatedAt.
-func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, IndexSnapshot, error) {
+func (s *Service) SetSessionUnread(sessionID string, unread bool) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	if !unread {
-		sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+		sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 			return st.ClearUnread()
 		})
 		if err != nil {
-			return Session{}, IndexSnapshot{}, err
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
 		if changed {
 			s.notifyIndexChanged(snap)
@@ -396,7 +397,7 @@ func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, Inde
 
 	var rejectErr error
 	reopened := false
-	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if st.ArchivedAt != nil {
 			rejectErr = ErrSessionNotFound
 			return false
@@ -421,10 +422,10 @@ func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, Inde
 		return changedAny
 	})
 	if rejectErr != nil {
-		return Session{}, IndexSnapshot{}, rejectErr
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, rejectErr
 	}
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if reopened {
 		s.rescheduleAutoArchive()
@@ -439,14 +440,14 @@ func (s *Service) SetSessionUnread(sessionID string, unread bool) (Session, Inde
 }
 
 // MarkSessionRead clears unread status on a session when viewed.
-func (s *Service) MarkSessionRead(sessionID string) (Session, IndexSnapshot, error) {
+func (s *Service) MarkSessionRead(sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	return s.SetSessionUnread(sessionID, false)
 }
 
-func existingNativeThreadSet(snap IndexSnapshot, engine string) map[string]bool {
-	normEngine := NormalizeEngine(engine)
+func existingNativeThreadSet(snap agentproto.IndexSnapshot, engine string) map[string]bool {
+	normEngine := agentproto.NormalizeEngine(engine)
 	existing := make(map[string]bool)
-	record := func(sessions []Session) {
+	record := func(sessions []agentproto.Session) {
 		for _, sess := range sessions {
 			if sess.EffectiveEngine() != normEngine {
 				continue

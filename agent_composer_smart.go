@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -46,8 +46,8 @@ type agentComposerPopupItem struct {
 	subtitle      string
 	extBadge      string
 	indices       []int
-	fileHit       agentsvc.FuzzyFileHit
-	skill         agentsvc.SkillMeta
+	fileHit       agentproto.FuzzyFileHit
+	skill         agentproto.SkillMeta
 	slashID       agentSlashCmdID
 	providerSlash string
 }
@@ -165,7 +165,7 @@ func agentComposerFileIcon(path string) iconRef {
 
 func (a *app) agentCycleSandboxMode(tx locales.Messages, serverID, engine, cwd, current string) string {
 	opts, disabled := a.sandboxModesAndLimitsFor(tx, serverID, engine, cwd, current)
-	eff := agentsvc.NormalizeRuntimeMode(current)
+	eff := agentproto.NormalizeRuntimeMode(current)
 	curIdx := -1
 	for i, opt := range opts {
 		if opt.Value == eff {
@@ -295,7 +295,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			}
 		}
 		if !dup {
-			pv.mentions = append(pv.mentions, agentsvc.MentionInput{
+			pv.mentions = append(pv.mentions, agentproto.MentionInput{
 				Name: item.fileHit.Path,
 				Path: mentionPath,
 			})
@@ -314,7 +314,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			}
 		}
 		if !dup {
-			pv.selectedSkills = append(pv.selectedSkills, agentsvc.SkillInput{
+			pv.selectedSkills = append(pv.selectedSkills, agentproto.SkillInput{
 				Name: item.skill.Name,
 				Path: item.skill.Path,
 			})
@@ -445,7 +445,7 @@ type agentUnifiedComposerArgs struct {
 	tx            locales.Messages
 	blk           *UIBlock
 	pv            *agentPaneView
-	proj          agentsvc.Project
+	proj          agentproto.Project
 	effModel      string
 	shownEffort   string
 	effSandbox    string
@@ -465,7 +465,7 @@ type agentBottomContextStripArgs struct {
 	blk           *UIBlock
 	pv            *agentPaneView
 	sv            *agentSessionView
-	proj          agentsvc.Project
+	proj          agentproto.Project
 	effModel      string
 	shownEffort   string
 	effSandbox    string
@@ -480,7 +480,7 @@ type agentComposerTriggerPopupArgs struct {
 	tx          locales.Messages
 	blk         *UIBlock
 	pv          *agentPaneView
-	proj        agentsvc.Project
+	proj        agentproto.Project
 	effModel    string
 	shownEffort string
 	effSandbox  string

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
 
 	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
 		DisableHTTP: true,
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			sess, _, ok := svc.FindSessionAny(sessionID)
 			if !ok {
 				return nil, false
@@ -61,18 +62,18 @@ func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	parent, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	parent, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Parent Long ACP",
-		Engine:    agentsvc.EngineOpenCode,
+		Engine:    agentproto.EngineOpenCode,
 	})
 	if err != nil {
 		t.Fatalf("CreateSession parent: %v", err)
 	}
-	unrelated, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	unrelated, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Unrelated Session",
-		Engine:    agentsvc.EngineOpenCode,
+		Engine:    agentproto.EngineOpenCode,
 	})
 	if err != nil {
 		t.Fatalf("CreateSession unrelated: %v", err)
@@ -86,16 +87,16 @@ func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
 	// Persist 60 turns including a long multi-byte CJK + emoji command output that will be omitted from handoff.
 	emojiChunk := strings.Repeat("排查日志🚀测试✅", 600) // ~5400 runes, ~15 KB
 	exitZero := int32(0)
-	var turns []agentsvc.HydrateTurn
+	var turns []agentproto.HydrateTurn
 	for i := 1; i <= 60; i++ {
 		cmdOut := fmt.Sprintf("output-%d %s", i, strings.Repeat("x", 300))
 		if i == 15 {
 			cmdOut = "OMITTED_TARGET_HEAD " + emojiChunk + " OMITTED_TARGET_TAIL"
 		}
-		turns = append(turns, agentsvc.HydrateTurn{
+		turns = append(turns, agentproto.HydrateTurn{
 			TurnID: fmt.Sprintf("turn-%03d", i),
 			Status: "completed",
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: fmt.Sprintf("u-%03d", i), Kind: "user", Text: fmt.Sprintf("User turn %d", i), Status: "completed"},
 				{ID: fmt.Sprintf("c-%03d", i), Kind: "command", Command: fmt.Sprintf("inspect_%d", i), Output: cmdOut, ExitCode: &exitZero, Status: "completed"},
 				{ID: fmt.Sprintf("a-%03d", i), Kind: "assistant", Text: fmt.Sprintf("Assistant turn %d", i), Status: "completed"},
@@ -117,7 +118,7 @@ func TestKongThreadReadOmittedRecoveryRunePagingAndLineageAuth(t *testing.T) {
 	_ = db.Close()
 
 	// Fork parent (portable handoff fallback).
-	forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{
+	forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 		SessionID: parent.ID,
 		Title:     "Forked With Thread Read",
 	})

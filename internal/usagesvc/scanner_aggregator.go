@@ -3,6 +3,7 @@ package usagesvc
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,28 +15,28 @@ type aggregateConfig struct {
 	loc            *time.Location
 	sinceDay       string
 	untilDay       string
-	resolution     Resolution
+	resolution     kongproto.Resolution
 	sinceTimeMs    int64
 	untilTimeMs    int64
 	rates          RateTable
 	priceOverrides RateTable
 	modelAliases   map[string]string
-	modelFilter    *UsageModelFilter
+	modelFilter    *kongproto.UsageModelFilter
 }
 
 type bucketKey struct {
 	day       string
 	hourStart string
-	provider  ProviderKind
+	provider  kongproto.ProviderKind
 	model     string
 }
 
 type mutableBucket struct {
 	key              bucketKey
-	totals           TokenTotals
+	totals           kongproto.TokenTotals
 	costUSD          float64
 	cacheSavingsUSD  float64
-	categoryCost     *CategoryCost
+	categoryCost     *kongproto.CategoryCost
 	fastCostUSD      float64
 	ultrafastCostUSD float64
 	speedPremiumUSD  float64
@@ -172,17 +173,17 @@ func (a *aggregator) mapModel(rec UsageRecord) UsageRecord {
 	cp.Model = mapped
 	if _, hasRate := LookupRate(a.cfg.rates, mapped); hasRate {
 		cp.RateModel = ""
-	} else if cp.Provider == ProviderPi {
+	} else if cp.Provider == kongproto.ProviderPi {
 		if idx := strings.IndexByte(mapped, '/'); idx != -1 {
 			cp.RateModel = mapped[idx+1:]
 		}
-	} else if cp.Provider == ProviderAntigravity {
+	} else if cp.Provider == kongproto.ProviderAntigravity {
 		if rm := antigravityRateModel(mapped); rm != mapped {
 			cp.RateModel = rm
 		} else {
 			cp.RateModel = ""
 		}
-	} else if cp.Provider == ProviderCursor {
+	} else if cp.Provider == kongproto.ProviderCursor {
 		if rm := cursorRateModel(mapped); rm != mapped {
 			cp.RateModel = rm
 		} else {
@@ -194,13 +195,13 @@ func (a *aggregator) mapModel(rec UsageRecord) UsageRecord {
 	return cp
 }
 
-func keepsUsageRecord(filter *UsageModelFilter, provider ProviderKind, rawModel string) bool {
+func keepsUsageRecord(filter *kongproto.UsageModelFilter, provider kongproto.ProviderKind, rawModel string) bool {
 	if filter == nil {
 		return true
 	}
 	canonical := strings.ToLower(strings.TrimSpace(rawModel))
-	matches := func(sel UsageModelSelector) bool {
-		if sel.Provider != "" && ProviderKind(strings.TrimSpace(sel.Provider)) != provider {
+	matches := func(sel kongproto.UsageModelSelector) bool {
+		if sel.Provider != "" && kongproto.ProviderKind(strings.TrimSpace(sel.Provider)) != provider {
 			return false
 		}
 		return strings.ToLower(strings.TrimSpace(sel.Model)) == canonical
@@ -253,7 +254,7 @@ func smallestGrokCopy(held, copy UsageRecord) UsageRecord {
 }
 
 func (a *aggregator) bucketFor(rec UsageRecord) *mutableBucket {
-	if a.cfg.resolution == ResolutionHour {
+	if a.cfg.resolution == kongproto.ResolutionHour {
 		if rec.TimestampMs < a.cfg.sinceTimeMs || rec.TimestampMs >= a.cfg.untilTimeMs {
 			return nil
 		}
@@ -293,7 +294,7 @@ func (a *aggregator) add(input UsageRecord) bool {
 	if rec.DedupeKey != "" {
 		if held, ok := a.seen[rec.DedupeKey]; ok {
 			if held.bucket != nil {
-				if rec.Provider == ProviderGrok {
+				if rec.Provider == kongproto.ProviderGrok {
 					held.rec = smallestGrokCopy(held.rec, rec)
 				} else {
 					held.rec = mergeUsageCopies(held.rec, rec)
@@ -331,38 +332,38 @@ func (a *aggregator) accumulate(b *mutableBucket, rec UsageRecord) {
 		}
 	}
 	switch rec.Speed {
-	case SpeedFast:
+	case kongproto.SpeedFast:
 		b.fastCostUSD += priced.CostUSD
-	case SpeedUltrafast:
+	case kongproto.SpeedUltrafast:
 		b.ultrafastCostUSD += priced.CostUSD
 	}
 	b.speedPremiumUSD += priced.SpeedPremiumUSD
 	b.cacheSavingsUSD += CacheSavingsUSD(a.cfg.rates, rec, a.cfg.priceOverrides)
 	b.records++
-	if priced.CostSource == CostSourceUnpriced {
+	if priced.CostSource == kongproto.CostSourceUnpriced {
 		b.unpricedRecords++
 		b.unpricedTokens += rec.Totals.Total()
 	}
-	if priced.CostSource == CostSourceProviderReported {
+	if priced.CostSource == kongproto.CostSourceProviderReported {
 		b.providerReported++
 	}
 }
 
-func (a *aggregator) finish() []UsageBucket {
+func (a *aggregator) finish() []kongproto.UsageBucket {
 	for _, sc := range a.seen {
 		if sc.bucket != nil {
 			a.accumulate(sc.bucket, sc.rec)
 		}
 	}
-	out := make([]UsageBucket, 0, len(a.buckets))
+	out := make([]kongproto.UsageBucket, 0, len(a.buckets))
 	for _, b := range a.buckets {
-		cs := CostSourceModelPriced
+		cs := kongproto.CostSourceModelPriced
 		if b.records > 0 && b.unpricedRecords >= b.records {
-			cs = CostSourceUnpriced
+			cs = kongproto.CostSourceUnpriced
 		} else if b.providerReported > 0 {
-			cs = CostSourceProviderReported
+			cs = kongproto.CostSourceProviderReported
 		}
-		out = append(out, UsageBucket{
+		out = append(out, kongproto.UsageBucket{
 			Day:              b.key.day,
 			HourStart:        b.key.hourStart,
 			Provider:         b.key.provider,

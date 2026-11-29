@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strings"
@@ -11,9 +11,9 @@ import (
 
 type agentDeckUIState struct {
 	anim              agentDeckAnimState
-	snap              agentsvc.PendingRequest
+	snap              agentproto.PendingRequest
 	snapQueueLen      int
-	uiSnap            agentsvc.PendingRequest
+	uiSnap            agentproto.PendingRequest
 	uiSnapQueueLen    int
 	lastQReqID        string
 	lastQIdx          int
@@ -81,7 +81,7 @@ func getAgentDeckUIState(a *app, blockID string, create bool) *agentDeckUIState 
 // codexQuestionMultiSelect tells whether a question accepts more than one
 // option. The app-server schema has no such flag yet; the card lets the user
 // opt in, stored as an explicit override here.
-func agentQuestionMultiSelect(pv *agentPaneView, q agentsvc.PendingQuestion) bool {
+func agentQuestionMultiSelect(pv *agentPaneView, q agentproto.PendingQuestion) bool {
 	if pv != nil && pv.reqDeck.reqMultiSelect != nil {
 		if v, ok := pv.reqDeck.reqMultiSelect[q.ID]; ok {
 			return v
@@ -93,7 +93,7 @@ func agentQuestionMultiSelect(pv *agentPaneView, q agentsvc.PendingQuestion) boo
 // scheduleCodexQuestionAdvance moves a single-select card on 200ms after a
 // choice, keeping the selected answer. Multi-select and the last question
 // wait for Continue or Submit. Reduce Motion advances at once, with no timer.
-func (st *agentDeckUIState) scheduleAgentQuestionAdvance(c *ui.Context, pv *agentPaneView, req agentsvc.PendingRequest, qIdx int, disableMotion bool) {
+func (st *agentDeckUIState) scheduleAgentQuestionAdvance(c *ui.Context, pv *agentPaneView, req agentproto.PendingRequest, qIdx int, disableMotion bool) {
 	if st == nil || pv == nil || qIdx < 0 || qIdx >= len(req.Questions)-1 {
 		return
 	}
@@ -323,7 +323,7 @@ type agentReqRenderCtx struct {
 	Block         *UIBlock
 	Pane          *agentPaneView
 	Deck          *agentDeckUIState
-	Req           agentsvc.PendingRequest
+	Req           agentproto.PendingRequest
 	SessionID     string
 	Submitting    bool
 	DisableMotion bool
@@ -475,7 +475,7 @@ func agentReqPillBadge(c *ui.Context, bg, border, fg ui.Color, label string, tnu
 	})
 }
 
-func buildAgentUserInputAnswers(req agentsvc.PendingRequest, pv *agentPaneView) map[string][]string {
+func buildAgentUserInputAnswers(req agentproto.PendingRequest, pv *agentPaneView) map[string][]string {
 	answers := make(map[string][]string, len(req.Questions))
 	if pv == nil {
 		for _, q := range req.Questions {
@@ -524,7 +524,7 @@ func buildAgentUserInputAnswers(req agentsvc.PendingRequest, pv *agentPaneView) 
 // resolveCodexPendingRequestItemFallback populates missing v2 approval metadata
 // (such as fileChange Changes and commandExecution Command/Cwd) from the matching
 // turn item in sv when the server's requestApproval params omit them.
-func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.PendingRequest) agentsvc.PendingRequest {
+func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentproto.PendingRequest) agentproto.PendingRequest {
 	if sv == nil || req.ItemID == "" {
 		return req
 	}
@@ -541,9 +541,9 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 		return req
 	}
 	switch req.Kind {
-	case agentsvc.PendingRequestFileChange:
+	case agentproto.PendingRequestFileChange:
 		if len(req.Changes) == 0 && len(it.Changes) > 0 {
-			req.Changes = append([]agentsvc.FileChangeSummary(nil), it.Changes...)
+			req.Changes = append([]agentproto.FileChangeSummary(nil), it.Changes...)
 		} else if len(req.Changes) > 0 && len(it.Changes) > 0 {
 			needMerge := false
 			for _, ch := range req.Changes {
@@ -553,12 +553,12 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 				}
 			}
 			if needMerge {
-				merged := append([]agentsvc.FileChangeSummary(nil), req.Changes...)
+				merged := append([]agentproto.FileChangeSummary(nil), req.Changes...)
 				for i := range merged {
 					if merged[i].Diff != "" {
 						continue
 					}
-					var src *agentsvc.FileChangeSummary
+					var src *agentproto.FileChangeSummary
 					if i < len(it.Changes) && it.Changes[i].Path == merged[i].Path {
 						src = &it.Changes[i]
 					} else {
@@ -586,7 +586,7 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 				req.Changes = merged
 			}
 		}
-	case agentsvc.PendingRequestCommandExecution:
+	case agentproto.PendingRequestCommandExecution:
 		if strings.TrimSpace(req.Command) == "" && strings.TrimSpace(it.Command) != "" {
 			req.Command = it.Command
 		}
@@ -597,9 +597,9 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 	return req
 }
 
-func isDockedInteractiveRequest(req agentsvc.PendingRequest) bool {
-	return (req.Kind == agentsvc.PendingRequestUserInput && len(req.Questions) > 0) ||
-		req.Kind == agentsvc.PendingRequestMcpElicitation
+func isDockedInteractiveRequest(req agentproto.PendingRequest) bool {
+	return (req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0) ||
+		req.Kind == agentproto.PendingRequestMcpElicitation
 }
 
 // renderCodexPendingRequestDeck renders the interactive approval, user-input,
@@ -629,7 +629,7 @@ func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDec
 		st := getAgentDeckUIState(a, blk.ID, true)
 		if disableMotion || st.snap.ID == "" {
 			st.anim.seenClosed = true
-			st.snap = agentsvc.PendingRequest{}
+			st.snap = agentproto.PendingRequest{}
 			st.anim.animatingOut = false
 			st.anim.openPrimed = false
 			st.anim.lastH = 0
@@ -658,7 +658,7 @@ func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDec
 		if prog <= 0.005 {
 			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
 			st.anim.seenClosed = true
-			st.snap = agentsvc.PendingRequest{}
+			st.snap = agentproto.PendingRequest{}
 			st.anim.animatingOut = false
 			st.anim.openPrimed = false
 			st.anim.lastH = 0
@@ -679,7 +679,7 @@ func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDec
 		pv.reqDeck.reqSubmitting = a.agent.reqInFlight != nil && a.agent.reqInFlight[topReq.ID]
 		seedAgentMcpFormDefaults(topReq, pv)
 	}
-	if topReq.Kind == agentsvc.PendingRequestUserInput && len(topReq.Questions) > 0 {
+	if topReq.Kind == agentproto.PendingRequestUserInput && len(topReq.Questions) > 0 {
 		if pv.reqDeck.reqQuestionIdx < 0 {
 			pv.reqDeck.reqQuestionIdx = 0
 		} else if pv.reqDeck.reqQuestionIdx >= len(topReq.Questions) {
@@ -735,7 +735,7 @@ func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDec
 
 func (a *app) bindAgentPendingRequestShortcuts(
 	c *ui.Context, blk *UIBlock, pv *agentPaneView, st *agentDeckUIState,
-	req agentsvc.PendingRequest, deck ui.Element, closing bool,
+	req agentproto.PendingRequest, deck ui.Element, closing bool,
 ) {
 	if closing || !a.agentIsBlockFocused(blk.ID) {
 		return
@@ -757,10 +757,10 @@ func (a *app) bindAgentPendingRequestShortcuts(
 	}
 	declineAction := func() {
 		act := "decline"
-		if req.Kind == agentsvc.PendingRequestUserInput || (req.Kind == agentsvc.PendingRequestMcpElicitation && len(req.ElicitationFields) > 0) {
+		if req.Kind == agentproto.PendingRequestUserInput || (req.Kind == agentproto.PendingRequestMcpElicitation && len(req.ElicitationFields) > 0) {
 			act = "cancel"
 		}
-		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+		a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 			Action:             act,
 			HandlerAttribution: "user",
 		})
@@ -780,7 +780,7 @@ func (a *app) bindAgentPendingRequestShortcuts(
 	a.bindAgentUserInputOptionShortcuts(c, pv, st, req)
 }
 
-func agentQuestionSelectedIndex(pv *agentPaneView, q agentsvc.PendingQuestion) int {
+func agentQuestionSelectedIndex(pv *agentPaneView, q agentproto.PendingQuestion) int {
 	if pv == nil {
 		return -1
 	}

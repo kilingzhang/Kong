@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,7 +72,7 @@ func buildMockAntigravityTarGz(t *testing.T, exeName string, body []byte, extraE
 	return raw, hex.EncodeToString(sum[:])
 }
 
-func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) ProviderBinaryState {
+func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) agentproto.ProviderBinaryState {
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -84,7 +85,7 @@ func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) ProviderB
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for phase in %v, last=%+v", wantPhases, svc.AntigravityBinaryStatus(context.Background()))
-	return ProviderBinaryState{}
+	return agentproto.ProviderBinaryState{}
 }
 
 func TestParseOfficialAntigravityManifestValidation(t *testing.T) {
@@ -197,7 +198,7 @@ func TestAntigravitySingleCopyTakeoverShimAndFingerprintCache(t *testing.T) {
 	}
 
 	st := svc.AntigravityBinaryStatus(context.Background())
-	if !st.Installed || st.Source != BinarySourceSystem || st.InstalledVersion != "1.5.10" || st.ExecutablePath != agyPath {
+	if !st.Installed || st.Source != agentproto.BinarySourceSystem || st.InstalledVersion != "1.5.10" || st.ExecutablePath != agyPath {
 		t.Fatalf("expected direct takeover of PATH agy 1.5.10, got %+v", st)
 	}
 	if st.CanInstallManaged || st.CanRemoveManaged {
@@ -249,8 +250,8 @@ func TestAntigravitySingleCopyTakeoverShimAndFingerprintCache(t *testing.T) {
 	if _, err := svc2.StartAntigravityBinaryUpdate(context.Background()); err != nil {
 		t.Fatalf("StartAntigravityBinaryUpdate: %v", err)
 	}
-	updated := waitForAgyPhase(t, svc2, BinaryPhaseSucceeded, BinaryPhaseFailed)
-	if updated.Phase != BinaryPhaseSucceeded || updated.InstalledVersion != "1.5.11" || updated.ExecutablePath != agyPath {
+	updated := waitForAgyPhase(t, svc2, agentproto.BinaryPhaseSucceeded, agentproto.BinaryPhaseFailed)
+	if updated.Phase != agentproto.BinaryPhaseSucceeded || updated.InstalledVersion != "1.5.11" || updated.ExecutablePath != agyPath {
 		t.Fatalf("expected in-place update of %s to 1.5.11, got %+v", agyPath, updated)
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "tools", "antigravity")); !os.IsNotExist(statErr) {
@@ -284,7 +285,7 @@ exit 0
 	}
 	t.Setenv("PATH", shimsDir)
 	shimSt := svc2.AntigravityBinaryStatus(context.Background())
-	if !shimSt.Installed || shimSt.ExecutablePath != shimAgy || shimSt.Source != BinarySourceMise || shimSt.InstalledVersion != "1.5.12" {
+	if !shimSt.Installed || shimSt.ExecutablePath != shimAgy || shimSt.Source != agentproto.BinarySourceMise || shimSt.InstalledVersion != "1.5.12" {
 		t.Fatalf("expected shim symlink path %s preserved with Mise ownership, got %+v", shimAgy, shimSt)
 	}
 }
@@ -344,11 +345,11 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	}
 
 	// 1. Install managed 1.5.10.
-	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
+	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	st10 := waitForAgyPhase(t, svc, BinaryPhaseSucceeded, BinaryPhaseFailed)
-	if st10.Phase != BinaryPhaseSucceeded || !st10.Installed || st10.Source != BinarySourceManaged || st10.InstalledVersion != "1.5.10" || !st10.CanRemoveManaged {
+	st10 := waitForAgyPhase(t, svc, agentproto.BinaryPhaseSucceeded, agentproto.BinaryPhaseFailed)
+	if st10.Phase != agentproto.BinaryPhaseSucceeded || !st10.Installed || st10.Source != agentproto.BinarySourceManaged || st10.InstalledVersion != "1.5.10" || !st10.CanRemoveManaged {
 		t.Fatalf("expected managed 1.5.10 installed, got %+v", st10)
 	}
 
@@ -362,8 +363,8 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	if _, err := svc.StartAntigravityBinaryUpdate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	st11 := waitForAgyPhase(t, svc, BinaryPhaseSucceeded, BinaryPhaseFailed)
-	if st11.Phase != BinaryPhaseSucceeded || st11.InstalledVersion != "1.5.11" {
+	st11 := waitForAgyPhase(t, svc, agentproto.BinaryPhaseSucceeded, agentproto.BinaryPhaseFailed)
+	if st11.Phase != agentproto.BinaryPhaseSucceeded || st11.InstalledVersion != "1.5.11" {
 		t.Fatalf("expected managed 1.5.11 after update, got %+v", st11)
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "tools", "antigravity", "1.5.10")); !os.IsNotExist(err) {
@@ -376,8 +377,8 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	mu.Unlock()
 	_, _ = svc.CheckAntigravityBinaryUpdates(context.Background())
 	_, _ = svc.StartAntigravityBinaryUpdate(context.Background())
-	failedSt := waitForAgyPhase(t, svc, BinaryPhaseFailed, BinaryPhaseSucceeded)
-	if failedSt.Phase != BinaryPhaseFailed || failedSt.ErrorKind != "extract_failed" || failedSt.InstalledVersion != "1.5.11" {
+	failedSt := waitForAgyPhase(t, svc, agentproto.BinaryPhaseFailed, agentproto.BinaryPhaseSucceeded)
+	if failedSt.Phase != agentproto.BinaryPhaseFailed || failedSt.ErrorKind != "extract_failed" || failedSt.InstalledVersion != "1.5.11" {
 		t.Fatalf("expected extract_failed while preserving 1.5.11, got %+v", failedSt)
 	}
 
@@ -470,21 +471,21 @@ exit 1
 
 	// Default policy must be "check" with 1-hour interval.
 	initSt := svc.AntigravityBinaryStatus(context.Background())
-	if initSt.Config.UpdatePolicy != BinaryUpdatePolicyCheck || initSt.Config.CheckIntervalHours != 1 {
+	if initSt.Config.UpdatePolicy != agentproto.BinaryUpdatePolicyCheck || initSt.Config.CheckIntervalHours != 1 {
 		t.Fatalf("expected default UpdatePolicy=check CheckIntervalHours=1, got %+v", initSt.Config)
 	}
 
 	// Install 1.5.10 first, then bump feed to 1.5.11: scheduled "check" must detect 1.5.11 without overwriting 1.5.10.
-	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
+	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), agentproto.ProviderInstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	installDeadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(installDeadline) {
 		st := svc.AntigravityBinaryStatus(context.Background())
-		if st.Phase == BinaryPhaseFailed {
+		if st.Phase == agentproto.BinaryPhaseFailed {
 			t.Fatalf("install failed: %+v", st)
 		}
-		if st.Installed && st.InstalledVersion == "1.5.10" && (st.Phase == BinaryPhaseSucceeded || st.Phase == BinaryPhaseIdle) {
+		if st.Installed && st.InstalledVersion == "1.5.10" && (st.Phase == agentproto.BinaryPhaseSucceeded || st.Phase == agentproto.BinaryPhaseIdle) {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -514,10 +515,10 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureAntigravityBinary(context.Background(), ProviderBinaryConfig{
-		Mode:               BinaryModeAuto,
-		Channel:            BinaryChannelStable,
-		UpdatePolicy:       BinaryUpdatePolicyAuto,
+	if _, err := svc.ConfigureAntigravityBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:               agentproto.BinaryModeAuto,
+		Channel:            agentproto.BinaryChannelStable,
+		UpdatePolicy:       agentproto.BinaryUpdatePolicyAuto,
 		CheckIntervalHours: 2,
 	}); err != nil {
 		t.Fatal(err)
@@ -542,10 +543,10 @@ exit 1
 	}
 
 	// Switch to "manual" -> timer stops, bumping feed to 1.5.12 triggers 0 manifest hits.
-	if _, err := svc.ConfigureAntigravityBinary(context.Background(), ProviderBinaryConfig{
-		Mode:               BinaryModeAuto,
-		Channel:            BinaryChannelStable,
-		UpdatePolicy:       BinaryUpdatePolicyManual,
+	if _, err := svc.ConfigureAntigravityBinary(context.Background(), agentproto.ProviderBinaryConfig{
+		Mode:               agentproto.BinaryModeAuto,
+		Channel:            agentproto.BinaryChannelStable,
+		UpdatePolicy:       agentproto.BinaryUpdatePolicyManual,
 		CheckIntervalHours: 4,
 	}); err != nil {
 		t.Fatal(err)
@@ -568,7 +569,7 @@ exit 1
 	mu.Unlock()
 	_, _ = svc.CheckAntigravityBinaryUpdates(context.Background())
 	_, _ = svc.StartAntigravityBinaryUpdate(context.Background())
-	ipv6St := waitForAgyPhase(t, svc, BinaryPhaseFailed, BinaryPhaseSucceeded)
+	ipv6St := waitForAgyPhase(t, svc, agentproto.BinaryPhaseFailed, agentproto.BinaryPhaseSucceeded)
 	if ipv6St.ErrorKind != "ipv6_required" {
 		t.Fatalf("expected ErrorKind=ipv6_required, got %+v", ipv6St)
 	}
@@ -578,7 +579,7 @@ exit 1
 	mu.Unlock()
 	_, _ = svc.CheckAntigravityBinaryUpdates(context.Background())
 	_, _ = svc.StartAntigravityBinaryUpdate(context.Background())
-	pageSt := waitForAgyPhase(t, svc, BinaryPhaseFailed, BinaryPhaseSucceeded)
+	pageSt := waitForAgyPhase(t, svc, agentproto.BinaryPhaseFailed, agentproto.BinaryPhaseSucceeded)
 	if pageSt.ErrorKind != "large_page_kernel" {
 		t.Fatalf("expected ErrorKind=large_page_kernel, got %+v", pageSt)
 	}

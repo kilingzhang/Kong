@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"maps"
 	"slices"
 	"sort"
@@ -34,7 +35,7 @@ type guardWatermarkKey struct {
 }
 
 type sessionFailoverState struct {
-	origin    ExecutionProfile
+	origin    agentproto.ExecutionProfile
 	attempted map[string]bool
 }
 
@@ -117,7 +118,7 @@ func (hc *HookChainRunner) ResetSessionWatermarks(sessionID string) {
 // RunBeforeTurnStart invokes active modules sorted by Order() (Goal=10 -> Swarm=20 -> Orchestrator=30),
 // short-circuiting immediately when plan.AbortReason becomes non-empty.
 // Default single-model sessions (all three SessionSchedulers pointers nil) invoke zero hooks.
-func (hc *HookChainRunner) RunBeforeTurnStart(ctx context.Context, s *Session, plan *TurnPlan) error {
+func (hc *HookChainRunner) RunBeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *TurnPlan) error {
 	if allSchedulersNil(s) {
 		return nil
 	}
@@ -147,7 +148,7 @@ func (hc *HookChainRunner) RunBeforeTurnStart(ctx context.Context, s *Session, p
 // RunOnApprovalRequest synchronously evaluates tool/command approval gates across active modules.
 // User-input requests (req.IsUserInput == true, PendingRequestUserInput, AskUserQuestion) are NEVER blocked.
 // Short-circuits on the first ApprovalDeny or ApprovalAllow decision.
-func (hc *HookChainRunner) RunOnApprovalRequest(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error) {
+func (hc *HookChainRunner) RunOnApprovalRequest(ctx context.Context, s *agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
 	if isUserInputApprovalRequest(req) {
 		return ApprovalDecision{Action: ApprovalPassThrough}, nil
 	}
@@ -180,7 +181,7 @@ func (hc *HookChainRunner) RunOnApprovalRequest(ctx context.Context, s *Session,
 
 // RunOnStepObserved fans out a live StepEvent to all active modules in deterministic Order().
 // Default single-model sessions invoke zero hooks.
-func (hc *HookChainRunner) RunOnStepObserved(ctx context.Context, s *Session, step StepEvent) error {
+func (hc *HookChainRunner) RunOnStepObserved(ctx context.Context, s *agentproto.Session, step StepEvent) error {
 	if allSchedulersNil(s) {
 		return nil
 	}
@@ -211,7 +212,7 @@ type settledP3Candidate struct {
 }
 
 // RunOnTurnSettled evaluates the strict P1 FaultRecovery -> P2 IntraTurnPhase -> P3 StopGuard -> P4 IdleObserver cascade.
-func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error) {
+func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *agentproto.Session, outcome TurnOutcome) (SettledAction, error) {
 	if s == nil {
 		return SettledAction{Kind: SettledLetRest}, nil
 	}
@@ -269,7 +270,7 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 	}
 }
 
-func (hc *HookChainRunner) evaluateSettledP2AndDynamic(ctx context.Context, s *Session, outcome TurnOutcome, p2Mods, dynamicMods []SchedulerModule) (SettledAction, []settledP3Candidate, bool, error) {
+func (hc *HookChainRunner) evaluateSettledP2AndDynamic(ctx context.Context, s *agentproto.Session, outcome TurnOutcome, p2Mods, dynamicMods []SchedulerModule) (SettledAction, []settledP3Candidate, bool, error) {
 	// P2: IntraTurnPhase (Orchestrator plan <-> execute handoff).
 	// If any P2 module returns SettledContinueTurn, return immediately and SKIP P3 and P4.
 	for _, mod := range p2Mods {
@@ -328,7 +329,7 @@ func (hc *HookChainRunner) evaluateSettledP2AndDynamic(ctx context.Context, s *S
 	return SettledAction{}, dynamicP3, false, nil
 }
 
-func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *Session, outcome TurnOutcome, activeMods, p3Mods []SchedulerModule, dynamicP3 []settledP3Candidate) (SettledAction, *SettledAction, bool, error) {
+func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *agentproto.Session, outcome TurnOutcome, activeMods, p3Mods []SchedulerModule, dynamicP3 []settledP3Candidate) (SettledAction, *SettledAction, bool, error) {
 	// Populate SwarmHasPending from any active SwarmPendingInspector before P3 guards run
 	// so Goal Guard [32] sees live Swarm pending state (DeferredToSwarmWake).
 	if !outcome.SwarmHasPending {
@@ -402,7 +403,7 @@ func (hc *HookChainRunner) evaluateSettledP3Guards(ctx context.Context, s *Sessi
 	return SettledAction{}, deferredAction, false, nil
 }
 
-func (hc *HookChainRunner) runSettledP4IdleObservers(ctx context.Context, s *Session, outcome TurnOutcome, activeMods []SchedulerModule, deferredAction *SettledAction) (SettledAction, error) {
+func (hc *HookChainRunner) runSettledP4IdleObservers(ctx context.Context, s *agentproto.Session, outcome TurnOutcome, activeMods []SchedulerModule, deferredAction *SettledAction) (SettledAction, error) {
 	// P4: IdleObserver runs ONLY when P1..P3 let the turn rest (SettledLetRest or SettledDeferredToSwarm).
 	var idleErrs []error
 	for _, mod := range activeMods {
@@ -424,7 +425,7 @@ func (hc *HookChainRunner) runSettledP4IdleObservers(ctx context.Context, s *Ses
 	return SettledAction{Kind: SettledLetRest}, errors.Join(idleErrs...)
 }
 
-func (hc *HookChainRunner) tryFaultRecovery(s *Session, outcome TurnOutcome) (SettledAction, bool) {
+func (hc *HookChainRunner) tryFaultRecovery(s *agentproto.Session, outcome TurnOutcome) (SettledAction, bool) {
 	if hc.profiles == nil || s == nil {
 		return SettledAction{}, false
 	}
@@ -486,7 +487,7 @@ func (hc *HookChainRunner) tryFaultRecovery(s *Session, outcome TurnOutcome) (Se
 		outcome.TouchedFiles,
 		nil,
 	)
-	ev := SchedulerEventMeta{
+	ev := agentproto.SchedulerEventMeta{
 		Module:    "switch",
 		EventKind: "failover",
 		FromSlot:  currentID,
@@ -534,17 +535,17 @@ func (hc *HookChainRunner) claimGuardWatermark(sessionID, moduleID, guardKey str
 	return true
 }
 
-func allSchedulersNil(s *Session) bool {
+func allSchedulersNil(s *agentproto.Session) bool {
 	return s == nil || (s.Schedulers.Goal == nil && s.Schedulers.Orchestrator == nil && s.Schedulers.Swarm == nil)
 }
 
-func isModuleActiveForSession(s *Session, mod SchedulerModule) bool {
+func isModuleActiveForSession(s *agentproto.Session, mod SchedulerModule) bool {
 	if allSchedulersNil(s) || mod == nil {
 		return false
 	}
 	switch normalizeModuleID(mod.ID()) {
 	case "goal":
-		return s.Schedulers.Goal != nil && NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active"
+		return s.Schedulers.Goal != nil && agentproto.NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active"
 	case "orchestrator":
 		return s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 	case "swarm":
@@ -554,7 +555,7 @@ func isModuleActiveForSession(s *Session, mod SchedulerModule) bool {
 	}
 }
 
-func isModuleActiveForSettled(s *Session, mod SchedulerModule, outcome TurnOutcome) bool {
+func isModuleActiveForSettled(s *agentproto.Session, mod SchedulerModule, outcome TurnOutcome) bool {
 	if isModuleActiveForSession(s, mod) {
 		return true
 	}
@@ -566,7 +567,7 @@ func isModuleActiveForSettled(s *Session, mod SchedulerModule, outcome TurnOutco
 }
 
 func isUserInputApprovalRequest(req ApprovalRequest) bool {
-	if req.IsUserInput || req.Kind == PendingRequestUserInput {
+	if req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput {
 		return true
 	}
 	return strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -24,13 +24,13 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 	a.prefs.Interface.Material = 1
 
 	root := "/tmp/kong-git-changes-test-repo"
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:       "proj-diff-resize",
 		Name:     "Kong",
 		RootPath: root,
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
 	})
 	a.agent.sidebarSearch.selectedProjectID = proj.ID
 

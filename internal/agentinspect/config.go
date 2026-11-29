@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"kong/internal/creation"
 	"kong/internal/kongdb"
 	"kong/internal/redact"
+	"kong/internal/workshopslot"
 )
 
 type configSnapshot struct {
@@ -146,7 +146,7 @@ func ptrTrim(value *string) string {
 
 func loadConfigSnapshot(stateDir string) (configSnapshot, error) {
 	var snapshot configSnapshot
-	path := filepath.Join(creation.RootDir(stateDir), "config-meta.json")
+	path := filepath.Join(workshopslot.RootDir(stateDir), "config-meta.json")
 	if err := readJSONBounded(path, maxConfigBytes, &snapshot); err != nil {
 		if os.IsNotExist(err) {
 			return snapshot, fmt.Errorf("metadata snapshot not written yet; launch Kong once so it can publish it")

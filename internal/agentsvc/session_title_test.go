@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -41,7 +42,7 @@ func TestSanitizeGeneratedSessionTitle(t *testing.T) {
 	}
 }
 
-func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, *codexMockTransport, agentsvc.Project) {
+func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, *codexMockTransport, agentproto.Project) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -105,8 +106,8 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
-	sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	svc.ConfigureExperimental(agentproto.ExperimentalConfig{PromptSuggestions: true})
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "首句标题",
 		TitleAuto: true,
@@ -281,7 +282,7 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 	if _, _, err := svc.StartTurn(context.Background(), src.ID, "original request", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	forked, _, err := svc.ForkSession(context.Background(), agentsvc.ForkSessionOptions{SessionID: src.ID})
+	forked, _, err := svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{SessionID: src.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

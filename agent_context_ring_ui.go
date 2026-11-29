@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/pixelart"
 	"kong/locales"
 	"math"
@@ -662,7 +662,7 @@ func (a *app) renderAgentContextPopoverMainBody(
 
 }
 
-func renderAgentContextTelemetryStrip(c *ui.Context, args agentContextRingArgs, tu *agentsvc.TokenUsageSnapshot, sheet bool) {
+func renderAgentContextTelemetryStrip(c *ui.Context, args agentContextRingArgs, tu *agentproto.TokenUsageSnapshot, sheet bool) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	// Two-up recessed telemetry strip: Cache hit rate and tokens/s throughput.
 	cacheText, cacheLive, hasCache := agentContextCacheHitDisplay(tu)

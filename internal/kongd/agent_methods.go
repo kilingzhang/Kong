@@ -6,9 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
-	"kong/internal/termsvc"
 	"strings"
 	"time"
 )
@@ -87,7 +87,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		if !canManageDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "agent.experimental.configure requires a local owner or paired device.")
 		}
-		var in agentsvc.ExperimentalConfig
+		var in agentproto.ExperimentalConfig
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -106,7 +106,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		return marshalResp(s.agent.ArchivePolicy())
 
 	case "agent.archive_policy.configure":
-		var in agentsvc.ArchivePolicyConfig
+		var in agentproto.ArchivePolicyConfig
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -122,7 +122,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		return marshalResp(next)
 
 	case "agent.memory_citations.read":
-		var entries []agentsvc.MemoryCitationEntryMeta
+		var entries []agentproto.MemoryCitationEntryMeta
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &entries); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -142,7 +142,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		return marshalResp(snap)
 
 	case "agent.index.archived.list":
-		wire := agentsvc.ProjectIndexForWire(s.agent.Index())
+		wire := agentproto.ProjectIndexForWire(s.agent.Index())
 		return marshalResp(map[string]any{
 			"revision":          wire.Revision,
 			"archived_sessions": wire.ArchivedSessions,
@@ -185,7 +185,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			for _, sess := range snap.Sessions {
 				active[sess.ID] = struct{}{}
 			}
-			s.terms.CloseMatching(func(info termsvc.SessionInfo) bool {
+			s.terms.CloseMatching(func(info kongproto.SessionInfo) bool {
 				if info.AgentSessionID == "" {
 					return false
 				}
@@ -214,8 +214,8 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 
 	case "agent.project.scripts.set":
 		var in struct {
-			ProjectID string                   `json:"project_id"`
-			Scripts   []agentsvc.ProjectScript `json:"scripts"`
+			ProjectID string                     `json:"project_id"`
+			Scripts   []agentproto.ProjectScript `json:"scripts"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
@@ -234,23 +234,23 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 }
 
 type agentSessionInitialTurnPayload struct {
-	Prompt          string                     `json:"prompt"`
-	Engine          string                     `json:"engine"`
-	Model           string                     `json:"model"`
-	ReasoningEffort string                     `json:"reasoning_effort"`
-	RuntimeMode     string                     `json:"runtime_mode"`
-	ServiceTier     string                     `json:"service_tier"`
-	ContextWindow   string                     `json:"context_window"`
-	AlwaysThinking  *bool                      `json:"always_thinking"`
-	Ultracode       bool                       `json:"ultracode"`
-	ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override"`
-	Handoff         *agentsvc.HandoffBundle    `json:"handoff"`
-	Attachments     []string                   `json:"attachments"`
-	Media           []agentsvc.MediaInput      `json:"media"`
-	Skills          []agentsvc.SkillInput      `json:"skills"`
-	Mentions        []agentsvc.MentionInput    `json:"mentions"`
-	ExtraContext    string                     `json:"extra_context"`
-	SkipTranslation bool                       `json:"skip_translation,omitempty"`
+	Prompt          string                       `json:"prompt"`
+	Engine          string                       `json:"engine"`
+	Model           string                       `json:"model"`
+	ReasoningEffort string                       `json:"reasoning_effort"`
+	RuntimeMode     string                       `json:"runtime_mode"`
+	ServiceTier     string                       `json:"service_tier"`
+	ContextWindow   string                       `json:"context_window"`
+	AlwaysThinking  *bool                        `json:"always_thinking"`
+	Ultracode       bool                         `json:"ultracode"`
+	ProfileOverride *agentproto.ExecutionProfile `json:"profile_override"`
+	Handoff         *agentproto.HandoffBundle    `json:"handoff"`
+	Attachments     []string                     `json:"attachments"`
+	Media           []agentproto.MediaInput      `json:"media"`
+	Skills          []agentproto.SkillInput      `json:"skills"`
+	Mentions        []agentproto.MentionInput    `json:"mentions"`
+	ExtraContext    string                       `json:"extra_context"`
+	SkipTranslation bool                         `json:"skip_translation,omitempty"`
 }
 
 type agentSessionCreatePayload struct {
@@ -265,11 +265,11 @@ type agentSessionCreatePayload struct {
 	Ultracode         bool                            `json:"ultracode"`
 	RuntimeMode       string                          `json:"runtime_mode"`
 	Engine            string                          `json:"engine"`
-	UserSelection     *agentsvc.ExecutionProfile      `json:"user_selection"`
-	Lineage           *agentsvc.SessionLineage        `json:"lineage"`
+	UserSelection     *agentproto.ExecutionProfile    `json:"user_selection"`
+	Lineage           *agentproto.SessionLineage      `json:"lineage"`
 	Role              string                          `json:"role"`
 	WorktreeLeaseID   string                          `json:"worktree_lease_id"`
-	WorkspaceStrategy *agentsvc.WorkspaceStrategy     `json:"workspace_strategy"`
+	WorkspaceStrategy *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
 	Attach            bool                            `json:"attach"`
 	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
 }
@@ -279,7 +279,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
 	}
-	createOpts := agentsvc.CreateSessionOptions{
+	createOpts := agentproto.CreateSessionOptions{
 		ProjectID:       in.ProjectID,
 		Title:           in.Title,
 		TitleAuto:       in.AutoTitle,
@@ -297,7 +297,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 		WorktreeLeaseID: in.WorktreeLeaseID,
 	}
 	if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
-		launchOpts := agentsvc.LaunchSessionWithWorkspaceOptions{
+		launchOpts := agentproto.LaunchSessionWithWorkspaceOptions{
 			Create:   createOpts,
 			Strategy: *in.WorkspaceStrategy,
 		}
@@ -307,7 +307,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 				effEngine = strings.TrimSpace(in.Engine)
 			}
 			launchOpts.InitialPrompt = in.InitialTurn.Prompt
-			launchOpts.InitialTurnOpts = agentsvc.TurnOptions{
+			launchOpts.InitialTurnOpts = agentproto.TurnOptions{
 				Engine:          effEngine,
 				Model:           in.InitialTurn.Model,
 				ReasoningEffort: in.InitialTurn.ReasoningEffort,
@@ -348,7 +348,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 		if setupSnap := s.agent.WorktreeSetupSnapshot(sess.ID); setupSnap != nil {
 			resp["setup_snapshot"] = setupSnap
 		}
-		if in.InitialTurn != nil && in.WorkspaceStrategy.Type != agentsvc.WorkspaceStrategyWorktree {
+		if in.InitialTurn != nil && in.WorkspaceStrategy.Type != agentproto.WorkspaceStrategyWorktree {
 			resp["turn_started"] = true
 		}
 		return marshalResp(resp)
@@ -356,7 +356,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 	return s.handleAgentSessionDirectCreate(ctx, cc, in, createOpts)
 }
 
-func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *controlConn, in agentSessionCreatePayload, createOpts agentsvc.CreateSessionOptions) (json.RawMessage, *kongproto.APIError) {
+func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *controlConn, in agentSessionCreatePayload, createOpts agentproto.CreateSessionOptions) (json.RawMessage, *kongproto.APIError) {
 	sess, snap, err := s.agent.CreateSessionWithOptions(createOpts)
 	if err != nil {
 		return nil, mapAgentError(err)
@@ -391,7 +391,7 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 			rollbackEmptySession()
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
-		initTurnOpts := agentsvc.TurnOptions{
+		initTurnOpts := agentproto.TurnOptions{
 			Engine:          in.InitialTurn.Engine,
 			Model:           in.InitialTurn.Model,
 			ReasoningEffort: in.InitialTurn.ReasoningEffort,
@@ -577,7 +577,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 	}
 }
 
-func overlayStoreHasNewerThanKnown(overlays *OverlayStore, sessionID string, known []agentsvc.KnownTurnFingerprint) bool {
+func overlayStoreHasNewerThanKnown(overlays *OverlayStore, sessionID string, known []agentproto.KnownTurnFingerprint) bool {
 	if overlays == nil || len(known) == 0 {
 		return false
 	}
@@ -602,12 +602,12 @@ func overlayStoreHasNewerThanKnown(overlays *OverlayStore, sessionID string, kno
 func (s *Server) hydrateSessionWithOverlaysAndKnownTurns(
 	ctx context.Context,
 	sessionID string,
-	known []agentsvc.KnownTurnFingerprint,
-) (agentsvc.HydrateResult, error) {
+	known []agentproto.KnownTurnFingerprint,
+) (agentproto.HydrateResult, error) {
 	skipPaginatedPrefix := overlayStoreHasNewerThanKnown(s.overlays, sessionID, known)
-	var hydrateOverlays func([]agentsvc.HydrateTurn)
+	var hydrateOverlays func([]agentproto.HydrateTurn)
 	if s.overlays != nil {
-		hydrateOverlays = func(turns []agentsvc.HydrateTurn) {
+		hydrateOverlays = func(turns []agentproto.HydrateTurn) {
 			s.overlays.HydrateTurns(sessionID, turns)
 		}
 	}
@@ -618,11 +618,11 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 	switch method {
 	case "agent.session.attach":
 		var in struct {
-			SessionID   string                          `json:"session_id"`
-			Hydrate     bool                            `json:"hydrate"`
-			AfterSeq    *uint64                         `json:"after_seq"`
-			BatchReplay bool                            `json:"batch_replay"`
-			KnownTurns  []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
+			SessionID   string                            `json:"session_id"`
+			Hydrate     bool                              `json:"hydrate"`
+			AfterSeq    *uint64                           `json:"after_seq"`
+			BatchReplay bool                              `json:"batch_replay"`
+			KnownTurns  []agentproto.KnownTurnFingerprint `json:"known_turns,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
@@ -632,7 +632,7 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
 		}
 		if !in.Hydrate && !overlayStoreHasNewerThanKnown(s.overlays, in.SessionID, in.KnownTurns) {
-			var goalCopy *agentsvc.GoalState
+			var goalCopy *agentproto.GoalState
 			if sess.Schedulers.Goal != nil {
 				goalCopy = sess.Schedulers.Goal.Clone()
 			}
@@ -642,11 +642,11 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			if in.AfterSeq != nil {
 				replayed, lastSeq, ok := s.attachAndReplayAgentSession(cc, in.SessionID, *in.AfterSeq, in.BatchReplay)
 				if ok {
-					var respEvents []agentsvc.SessionEvent
+					var respEvents []agentproto.SessionEvent
 					if cc == nil || !in.BatchReplay {
 						respEvents = replayed
 					}
-					return marshalResp(agentsvc.HydrateResult{
+					return marshalResp(agentproto.HydrateResult{
 						Session:          sess,
 						Replayed:         true,
 						ReplayedEvents:   respEvents,
@@ -668,7 +668,7 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 				if cc != nil {
 					s.attachAgentSession(cc, in.SessionID)
 				}
-				return marshalResp(agentsvc.HydrateResult{
+				return marshalResp(agentproto.HydrateResult{
 					Session:          sess,
 					ActiveTurnID:     s.agent.ActiveTurnID(in.SessionID),
 					PendingRequests:  s.agent.PendingRequests(in.SessionID),
@@ -694,8 +694,8 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 
 	case "agent.session.refresh":
 		var in struct {
-			SessionID  string                          `json:"session_id"`
-			KnownTurns []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
+			SessionID  string                            `json:"session_id"`
+			KnownTurns []agentproto.KnownTurnFingerprint `json:"known_turns,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")

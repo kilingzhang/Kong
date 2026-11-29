@@ -4,10 +4,9 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 	"kong/internal/transport/meshconn"
 	"slices"
 	"strings"
@@ -49,8 +48,8 @@ type peerEntry struct {
 	caps                 peerCapabilityFlags
 	idx                  peerIndexSyncState
 	presence             peerPresenceState
-	terminals            []termsvc.SessionInfo
-	drafts               map[string]agentsvc.ComposerDraft
+	terminals            []kongproto.SessionInfo
+	drafts               map[string]agentproto.ComposerDraft
 	nodeConfig           *kongproto.NodeConfig
 	extensions           []kongrpc.ExtensionStatusInfo
 	proxyTransport       kongrpc.ClientTransportCache
@@ -88,7 +87,7 @@ type peerHub struct {
 	connRemoteSub    map[*controlConn]map[peerRemoteAttachKey]struct{}
 	remoteSubLastSeq map[peerRemoteAttachKey]uint64
 	nextObserverID   uint64
-	sessionObs       map[string]map[uint64]func(agentsvc.SessionEvent)
+	sessionObs       map[string]map[uint64]func(agentproto.SessionEvent)
 	broadcast        meshBroadcastState
 }
 
@@ -99,7 +98,7 @@ func newPeerHub(s *Server) *peerHub {
 		remoteSubs:       make(map[peerRemoteAttachKey]map[*controlConn]struct{}),
 		connRemoteSub:    make(map[*controlConn]map[peerRemoteAttachKey]struct{}),
 		remoteSubLastSeq: make(map[peerRemoteAttachKey]uint64),
-		sessionObs:       make(map[string]map[uint64]func(agentsvc.SessionEvent)),
+		sessionObs:       make(map[string]map[uint64]func(agentproto.SessionEvent)),
 	}
 }
 

@@ -1,18 +1,18 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
 // renderCodexForkContextBanner shows a "Forked from <source>" system line at
 // the top of a forked session's timeline. The source title is clickable and
 // takes the user back to the session this one was forked from.
-func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
+func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentproto.Session) {
 	sourceID := strings.TrimSpace(sess.Lineage.ForkedFromID)
 	if sourceID == "" {
 		return

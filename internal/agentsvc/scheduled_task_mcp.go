@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 )
 
@@ -15,10 +16,10 @@ import (
 var ErrScheduledTaskPermissionDenied = errors.New("scheduled task permission denied")
 
 func runtimeModeRank(mode string) int {
-	switch NormalizeRuntimeMode(mode) {
-	case RuntimeModeReadOnly:
+	switch agentproto.NormalizeRuntimeMode(mode) {
+	case agentproto.RuntimeModeReadOnly:
 		return 0
-	case RuntimeModeWorkspaceWrite:
+	case agentproto.RuntimeModeWorkspaceWrite:
 		return 1
 	default:
 		return 2 // RuntimeModeFullAccess
@@ -26,21 +27,21 @@ func runtimeModeRank(mode string) int {
 }
 
 type mcpScheduledTaskSummary struct {
-	ScheduledTaskID  string                `json:"scheduled_task_id"`
-	Title            string                `json:"title"`
-	Prompt           string                `json:"prompt"`
-	Enabled          bool                  `json:"enabled"`
-	ProjectID        string                `json:"project_id"`
-	BoundSessionID   string                `json:"bound_session_id,omitempty"`
-	ThreadMode       string                `json:"thread_mode"`
-	Schedule         ScheduledTaskSchedule `json:"schedule"`
-	NextRunAt        string                `json:"next_run_at,omitempty"`
-	LastRunStatus    string                `json:"last_run_status"`
-	WebhookURL       string                `json:"webhook_url,omitempty"`
-	WebhookSignature string                `json:"webhook_signature,omitempty"`
+	ScheduledTaskID  string                           `json:"scheduled_task_id"`
+	Title            string                           `json:"title"`
+	Prompt           string                           `json:"prompt"`
+	Enabled          bool                             `json:"enabled"`
+	ProjectID        string                           `json:"project_id"`
+	BoundSessionID   string                           `json:"bound_session_id,omitempty"`
+	ThreadMode       string                           `json:"thread_mode"`
+	Schedule         agentproto.ScheduledTaskSchedule `json:"schedule"`
+	NextRunAt        string                           `json:"next_run_at,omitempty"`
+	LastRunStatus    string                           `json:"last_run_status"`
+	WebhookURL       string                           `json:"webhook_url,omitempty"`
+	WebhookSignature string                           `json:"webhook_signature,omitempty"`
 }
 
-func summarizeScheduledTaskForMCP(task ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
+func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
 	out := mcpScheduledTaskSummary{
 		ScheduledTaskID: task.ID,
 		Title:           task.Title,
@@ -48,7 +49,7 @@ func summarizeScheduledTaskForMCP(task ScheduledTask, includeWebhookURL bool) mc
 		Enabled:         task.Enabled,
 		ProjectID:       task.ProjectID,
 		BoundSessionID:  task.SessionID,
-		ThreadMode:      EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
+		ThreadMode:      agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
 		Schedule:        task.Schedule,
 		NextRunAt:       task.NextRunAt,
 		LastRunStatus:   task.LastRunStatus,
@@ -70,7 +71,7 @@ func summarizeScheduledTaskForMCP(task ScheduledTask, includeWebhookURL bool) mc
 	return out
 }
 
-func (s *Service) checkScheduledTaskCallerLimits(caller Session, task ScheduledTask) error {
+func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task agentproto.ScheduledTask) error {
 	callerRank := runtimeModeRank(caller.RuntimeMode)
 	if runtimeModeRank(task.RuntimeMode) > callerRank {
 		return fmt.Errorf("%w: task runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, task.RuntimeMode, caller.RuntimeMode)
@@ -86,15 +87,15 @@ func (s *Service) checkScheduledTaskCallerLimits(caller Session, task ScheduledT
 }
 
 type scheduleTaskMCPInput struct {
-	ScheduledTaskID     string                       `json:"scheduled_task_id"`
-	ProjectID           string                       `json:"project_id"`
-	Title               string                       `json:"title"`
-	Prompt              string                       `json:"prompt"`
-	Enabled             *bool                        `json:"enabled"`
-	Schedule            *ScheduledTaskUpsertSchedule `json:"schedule"`
-	BindToCurrentThread *bool                        `json:"bind_to_current_thread"`
-	FreshSession        *bool                        `json:"fresh_session"`
-	ClientRequestID     string                       `json:"client_request_id"`
+	ScheduledTaskID     string                                  `json:"scheduled_task_id"`
+	ProjectID           string                                  `json:"project_id"`
+	Title               string                                  `json:"title"`
+	Prompt              string                                  `json:"prompt"`
+	Enabled             *bool                                   `json:"enabled"`
+	Schedule            *agentproto.ScheduledTaskUpsertSchedule `json:"schedule"`
+	BindToCurrentThread *bool                                   `json:"bind_to_current_thread"`
+	FreshSession        *bool                                   `json:"fresh_session"`
+	ClientRequestID     string                                  `json:"client_request_id"`
 }
 
 // HandleScheduleTaskMCP creates or partially updates a scheduled task on behalf of callerSessionID,
@@ -116,9 +117,9 @@ func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID str
 	return s.handleCreateScheduledTaskByMCP(ctx, caller, in)
 }
 
-func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller Session, tid string, in scheduleTaskMCPInput) (json.RawMessage, error) {
+func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller agentproto.Session, tid string, in scheduleTaskMCPInput) (json.RawMessage, error) {
 	listed := s.ListScheduledTasks()
-	var existing *ScheduledTask
+	var existing *agentproto.ScheduledTask
 	for i := range listed.Tasks {
 		if listed.Tasks[i].ID == tid {
 			cp := listed.Tasks[i].Clone()
@@ -146,23 +147,23 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller Ses
 			unbind = true
 		}
 	}
-	threadMode := EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
+	threadMode := agentproto.EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
 	if in.FreshSession != nil || in.BindToCurrentThread != nil {
-		wantFresh := threadMode == ScheduledThreadModeFreshSession
+		wantFresh := threadMode == agentproto.ScheduledThreadModeFreshSession
 		if in.FreshSession != nil {
 			wantFresh = *in.FreshSession
 		}
 		switch {
 		case wantFresh:
-			threadMode = ScheduledThreadModeFreshSession
+			threadMode = agentproto.ScheduledThreadModeFreshSession
 		case sessionID != "":
-			threadMode = ScheduledThreadModeContinue
+			threadMode = agentproto.ScheduledThreadModeContinue
 		default:
-			threadMode = ScheduledThreadModeNewThread
+			threadMode = agentproto.ScheduledThreadModeNewThread
 		}
 	}
 
-	sched := ScheduledTaskUpsertSchedule{
+	sched := agentproto.ScheduledTaskUpsertSchedule{
 		Type:                  existing.Schedule.Type,
 		EveryMs:               existing.Schedule.EveryMs,
 		TimeOfDay:             existing.Schedule.TimeOfDay,
@@ -173,7 +174,7 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller Ses
 		Filters:               existing.Schedule.Filters,
 	}
 	if existing.Schedule.Signature != nil {
-		sched.Signature = &ScheduledTaskWebhookSignatureInput{
+		sched.Signature = &agentproto.ScheduledTaskWebhookSignatureInput{
 			Header:   existing.Schedule.Signature.Header,
 			Encoding: existing.Schedule.Signature.Encoding,
 			Prefix:   existing.Schedule.Signature.Prefix,
@@ -196,7 +197,7 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller Ses
 		prompt = strings.TrimSpace(in.Prompt)
 	}
 
-	updated, err := s.UpsertScheduledTask(ctx, ScheduledTaskUpsertInput{
+	updated, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
 		ID:                existing.ID,
 		RequireExisting:   true,
 		Title:             title,
@@ -223,7 +224,7 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller Ses
 	return json.Marshal(summarizeScheduledTaskForMCP(updated, false))
 }
 
-func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Session, in scheduleTaskMCPInput) (json.RawMessage, error) {
+func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller agentproto.Session, in scheduleTaskMCPInput) (json.RawMessage, error) {
 	if strings.TrimSpace(in.Prompt) == "" || in.Schedule == nil {
 		return nil, errors.New("a new scheduled task needs prompt and schedule")
 	}
@@ -239,15 +240,15 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Ses
 		return nil, errors.New("bind_to_current_thread binds to this thread, which belongs to a different project")
 	}
 
-	threadMode := ScheduledThreadModeNewThread
+	threadMode := agentproto.ScheduledThreadModeNewThread
 	sessionID := ""
 	if in.FreshSession != nil && *in.FreshSession {
-		threadMode = ScheduledThreadModeFreshSession
+		threadMode = agentproto.ScheduledThreadModeFreshSession
 		if bindToCurrent {
 			sessionID = caller.ID
 		}
 	} else if bindToCurrent {
-		threadMode = ScheduledThreadModeContinue
+		threadMode = agentproto.ScheduledThreadModeContinue
 		sessionID = caller.ID
 	}
 
@@ -263,9 +264,9 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Ses
 		title = firstLine
 	}
 
-	ws := ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot}
+	ws := agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}
 	if !bindToCurrent {
-		ws = ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceWorktree, StartFromOrigin: true}
+		ws = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceWorktree, StartFromOrigin: true}
 	}
 	enabled := true
 	if in.Enabled != nil {
@@ -276,7 +277,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Ses
 		cmdID = caller.ID + ":" + reqID
 	}
 
-	created, err := s.UpsertScheduledTask(ctx, ScheduledTaskUpsertInput{
+	created, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
 		CommandID:         cmdID,
 		Title:             title,
 		Prompt:            strings.TrimSpace(in.Prompt),
@@ -290,7 +291,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Ses
 		Model:             caller.UserSelection.Model,
 		ReasoningEffort:   caller.UserSelection.Effort,
 		ServiceTier:       caller.UserSelection.ServiceTier,
-		RuntimeMode:       NormalizeRuntimeMode(caller.RuntimeMode),
+		RuntimeMode:       agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
 		CreatedBy:         "agent",
 		CreationSource:    "mcp",
 	})
@@ -298,7 +299,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller Ses
 		return nil, err
 	}
 	// Expose webhook_url only on creation and only if caller is not read-only.
-	mayExposeWebhookURL := runtimeModeRank(caller.RuntimeMode) > runtimeModeRank(RuntimeModeReadOnly)
+	mayExposeWebhookURL := runtimeModeRank(caller.RuntimeMode) > runtimeModeRank(agentproto.RuntimeModeReadOnly)
 	return json.Marshal(summarizeScheduledTaskForMCP(created, mayExposeWebhookURL))
 }
 
@@ -361,7 +362,7 @@ func (s *Service) HandleDeleteScheduledTaskMCP(ctx context.Context, callerSessio
 	}
 	tid := strings.TrimSpace(in.ScheduledTaskID)
 	listed := s.ListScheduledTasks()
-	var existing *ScheduledTask
+	var existing *agentproto.ScheduledTask
 	for i := range listed.Tasks {
 		if listed.Tasks[i].ID == tid {
 			cp := listed.Tasks[i].Clone()
@@ -387,7 +388,7 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
-	if runtimeModeRank(caller.RuntimeMode) <= runtimeModeRank(RuntimeModeReadOnly) {
+	if runtimeModeRank(caller.RuntimeMode) <= runtimeModeRank(agentproto.RuntimeModeReadOnly) {
 		return nil, fmt.Errorf("%w: run_scheduled_task_now requires workspace-write or full-access permissions", ErrScheduledTaskPermissionDenied)
 	}
 	var in struct {
@@ -405,7 +406,7 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 		return nil, errors.New("scheduled_task_id is required")
 	}
 	listed := s.ListScheduledTasks()
-	var existing *ScheduledTask
+	var existing *agentproto.ScheduledTask
 	for i := range listed.Tasks {
 		if listed.Tasks[i].ID == tid {
 			cp := listed.Tasks[i].Clone()

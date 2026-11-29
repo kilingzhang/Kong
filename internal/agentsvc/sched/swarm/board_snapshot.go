@@ -4,7 +4,7 @@ package swarm
 
 import (
 	"encoding/json"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"slices"
 	"sort"
 	"strings"
@@ -23,7 +23,7 @@ func (bs *BoardStore) HeadSeq(swarmID string) (int64, error) {
 }
 
 // ReadMessagesSince returns up to limit messages with seq > since in oldest-first order.
-func (bs *BoardStore) ReadMessagesSince(swarmID string, since int64, limit int) (msgs []agentsvc.SwarmBoardMessage, headSeq int64, hasMore bool, err error) {
+func (bs *BoardStore) ReadMessagesSince(swarmID string, since int64, limit int) (msgs []agentproto.SwarmBoardMessage, headSeq int64, hasMore bool, err error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
 		return nil, 0, false, err
@@ -53,7 +53,7 @@ func (bs *BoardStore) ReadMessagesSince(swarmID string, since int64, limit int) 
 }
 
 // ReadRecentMessages returns the most recent limit messages in oldest-first order.
-func (bs *BoardStore) ReadRecentMessages(swarmID string, limit int) (msgs []agentsvc.SwarmBoardMessage, headSeq int64, hasMore bool, err error) {
+func (bs *BoardStore) ReadRecentMessages(swarmID string, limit int) (msgs []agentproto.SwarmBoardMessage, headSeq int64, hasMore bool, err error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
 		return nil, 0, false, err
@@ -74,7 +74,7 @@ func (bs *BoardStore) ReadRecentMessages(swarmID string, limit int) (msgs []agen
 		start = len(sd.messages) - limit
 		hasMore = true
 	}
-	msgs = make([]agentsvc.SwarmBoardMessage, 0, len(sd.messages)-start)
+	msgs = make([]agentproto.SwarmBoardMessage, 0, len(sd.messages)-start)
 	for _, m := range sd.messages[start:] {
 		msgs = append(msgs, cloneMessage(m))
 	}
@@ -82,7 +82,7 @@ func (bs *BoardStore) ReadRecentMessages(swarmID string, limit int) (msgs []agen
 }
 
 // ReadMessagesBySeqs returns the exact messages matching seqs in ascending sequence order.
-func (bs *BoardStore) ReadMessagesBySeqs(swarmID string, seqs []int64) ([]agentsvc.SwarmBoardMessage, int64, error) {
+func (bs *BoardStore) ReadMessagesBySeqs(swarmID string, seqs []int64) ([]agentproto.SwarmBoardMessage, int64, error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
 		return nil, 0, err
@@ -97,7 +97,7 @@ func (bs *BoardStore) ReadMessagesBySeqs(swarmID string, seqs []int64) ([]agents
 	sd.mu.Lock()
 	defer sd.mu.Unlock()
 
-	var out []agentsvc.SwarmBoardMessage
+	var out []agentproto.SwarmBoardMessage
 	for _, m := range sd.messages {
 		if want[m.Seq] {
 			out = append(out, cloneMessage(m))
@@ -108,7 +108,7 @@ func (bs *BoardStore) ReadMessagesBySeqs(swarmID string, seqs []int64) ([]agents
 
 // UnreadMentionsFor returns unread messages with seq > afterSeq from other senders targeting member,
 // along with the maximum sequence number among them.
-func (bs *BoardStore) UnreadMentionsFor(swarmID string, member MemberRecord, afterSeq int64) ([]agentsvc.SwarmBoardMessage, int64, error) {
+func (bs *BoardStore) UnreadMentionsFor(swarmID string, member MemberRecord, afterSeq int64) ([]agentproto.SwarmBoardMessage, int64, error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
 		return nil, 0, err
@@ -119,8 +119,8 @@ func (bs *BoardStore) UnreadMentionsFor(swarmID string, member MemberRecord, aft
 	return unreadMentionsLocked(sd, member, afterSeq), sd.headSeq, nil
 }
 
-func unreadMentionsLocked(sd *swarmData, member MemberRecord, afterSeq int64) []agentsvc.SwarmBoardMessage {
-	var matched []agentsvc.SwarmBoardMessage
+func unreadMentionsLocked(sd *swarmData, member MemberRecord, afterSeq int64) []agentproto.SwarmBoardMessage {
+	var matched []agentproto.SwarmBoardMessage
 	for _, m := range sd.messages {
 		if m.Seq <= afterSeq {
 			continue
@@ -203,10 +203,10 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 			if MatchesMention(msg.Mentions, name, memberChannels[name], sd.plan) {
 				// Peer [done] broadcasts (e.g. "@all [done]") notify completion and must not reopen
 				// already-finished workers back to idle/pending work.
-				if !msg.Done || rec.Role == agentsvc.SessionRoleCoordinator {
+				if !msg.Done || rec.Role == agentproto.SessionRoleCoordinator {
 					lastAssignedSeq[name] = msg.Seq
 				}
-				if sender == agentsvc.SessionRoleCoordinator {
+				if sender == agentproto.SessionRoleCoordinator {
 					lastCoordReplyTo[name] = msg.Seq
 				}
 			}
@@ -220,7 +220,7 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 	}
 
 	waitingSet := make(map[string]bool)
-	snap.Members = make([]agentsvc.SwarmMemberStatus, 0, len(sd.members))
+	snap.Members = make([]agentproto.SwarmMemberStatus, 0, len(sd.members))
 
 	for _, rec := range sd.members {
 		name := strings.ToLower(rec.Name)
@@ -240,7 +240,7 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 			derived = StatusKilled
 		case rt.Found && (rt.Status == "running" || rt.PendingCount > 0):
 			derived = StatusWorking
-		case rec.Role == agentsvc.SessionRoleCoordinator:
+		case rec.Role == agentproto.SessionRoleCoordinator:
 			switch {
 			case rt.Found && rt.Status == "error":
 				derived = StatusNeedsYou
@@ -281,7 +281,7 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 			}
 		}
 
-		snap.Members = append(snap.Members, agentsvc.SwarmMemberStatus{
+		snap.Members = append(snap.Members, agentproto.SwarmMemberStatus{
 			Name:            rec.Name,
 			SessionID:       rec.SessionID,
 			Role:            rec.Role,
@@ -315,10 +315,10 @@ func (bs *BoardStore) ReadBoardDelta(
 	afterSeq int64,
 	maxBytes int,
 	runtimeLookup func(MemberRecord) MemberRuntimeState,
-) (agentsvc.SwarmBoardDelta, error) {
+) (agentproto.SwarmBoardDelta, error) {
 	sd, err := bs.getOrCreateSwarm(swarmID, false)
 	if err != nil {
-		return agentsvc.SwarmBoardDelta{}, err
+		return agentproto.SwarmBoardDelta{}, err
 	}
 	limit := maxBytes
 	if limit <= 0 || limit > MaxBoardDeltaBytes {
@@ -329,7 +329,7 @@ func (bs *BoardStore) ReadBoardDelta(
 	defer sd.mu.Unlock()
 
 	snap := deriveSnapshotLocked(sd, runtimeLookup)
-	delta := agentsvc.SwarmBoardDelta{
+	delta := agentproto.SwarmBoardDelta{
 		SwarmID:              sd.swarmID,
 		AfterSeq:             afterSeq,
 		LastSeq:              afterSeq,
@@ -340,7 +340,7 @@ func (bs *BoardStore) ReadBoardDelta(
 	}
 
 	// Collect all messages strictly newer than afterSeq.
-	var pending []agentsvc.SwarmBoardMessage
+	var pending []agentproto.SwarmBoardMessage
 	for _, m := range sd.messages {
 		if m.Seq > afterSeq {
 			pending = append(pending, cloneMessage(m))
@@ -397,18 +397,18 @@ func (bs *BoardStore) ReadBoardDelta(
 	return delta, nil
 }
 
-func fitSingleMessageToDelta(base agentsvc.SwarmBoardDelta, msg agentsvc.SwarmBoardMessage, hasMore bool, limit int) agentsvc.SwarmBoardDelta {
+func fitSingleMessageToDelta(base agentproto.SwarmBoardDelta, msg agentproto.SwarmBoardMessage, hasMore bool, limit int) agentproto.SwarmBoardDelta {
 	// Progressively shed optional metadata if base envelope alone exceeds limit (e.g. very small custom maxBytes).
-	tryFit := func(env agentsvc.SwarmBoardDelta) (agentsvc.SwarmBoardDelta, bool) {
+	tryFit := func(env agentproto.SwarmBoardDelta) (agentproto.SwarmBoardDelta, bool) {
 		cand := env
 		cand.LastSeq = msg.Seq
 		cand.HasMore = hasMore
 		emptyMsg := msg
 		emptyMsg.Text = ""
-		cand.Messages = []agentsvc.SwarmBoardMessage{emptyMsg}
+		cand.Messages = []agentproto.SwarmBoardMessage{emptyMsg}
 		emptySize, ok := marshaledSize(cand)
 		if !ok || emptySize > limit {
-			return agentsvc.SwarmBoardDelta{}, false
+			return agentproto.SwarmBoardDelta{}, false
 		}
 		// Binary search the maximum UTF-8 prefix of msg.Text that fits inside limit.
 		const suffix = "...[truncated]"
@@ -453,17 +453,17 @@ func fitSingleMessageToDelta(base agentsvc.SwarmBoardDelta, msg agentsvc.SwarmBo
 		return res
 	}
 	// Extreme minimal fallback if caller requested an impracticably tiny budget.
-	minMsg := agentsvc.SwarmBoardMessage{
+	minMsg := agentproto.SwarmBoardMessage{
 		Seq:    msg.Seq,
 		Sender: msg.Sender,
 	}
-	base.Messages = []agentsvc.SwarmBoardMessage{minMsg}
+	base.Messages = []agentproto.SwarmBoardMessage{minMsg}
 	base.LastSeq = msg.Seq
 	base.HasMore = hasMore
 	return base
 }
 
-func trimDeltaMetadataToBudget(delta *agentsvc.SwarmBoardDelta, limit int) {
+func trimDeltaMetadataToBudget(delta *agentproto.SwarmBoardDelta, limit int) {
 	if sz, ok := marshaledSize(*delta); ok && sz <= limit {
 		return
 	}
@@ -484,7 +484,7 @@ func trimDeltaMetadataToBudget(delta *agentsvc.SwarmBoardDelta, limit int) {
 	}
 }
 
-func truncateNeedsYouReasonToBudget(delta *agentsvc.SwarmBoardDelta, limit int) {
+func truncateNeedsYouReasonToBudget(delta *agentproto.SwarmBoardDelta, limit int) {
 	full := delta.NeedsYouReason
 	delta.NeedsYouReason = ""
 	if sz, ok := marshaledSize(*delta); !ok || sz > limit {
@@ -536,7 +536,7 @@ func truncateUTF8(s string, maxBytes int) string {
 	return s[:idx]
 }
 
-func clonePlan(p *agentsvc.SwarmPlan) *agentsvc.SwarmPlan {
+func clonePlan(p *agentproto.SwarmPlan) *agentproto.SwarmPlan {
 	if p == nil {
 		return nil
 	}
@@ -546,7 +546,7 @@ func clonePlan(p *agentsvc.SwarmPlan) *agentsvc.SwarmPlan {
 	return &cp
 }
 
-func cloneMessage(m agentsvc.SwarmBoardMessage) agentsvc.SwarmBoardMessage {
+func cloneMessage(m agentproto.SwarmBoardMessage) agentproto.SwarmBoardMessage {
 	m.Mentions = slices.Clone(m.Mentions)
 	return m
 }

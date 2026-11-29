@@ -5,7 +5,7 @@
 
 ## 1. Code Ownership
 
-- **Creation Workspace, Patch Stack & Gates**: [layout.go](../../internal/creation/layout.go), [patchstack.go](../../internal/creation/patchstack.go), [gates.go](../../internal/creation/gates.go), [promote.go](../../internal/creation/promote.go), [versions.go](../../internal/creation/versions.go)
+- **Creation Workspace, Patch Stack & Gates**: [layout.go](../../internal/workshopslot/layout.go), [patchstack.go](../../internal/creation/patchstack.go), [gates.go](../../internal/creation/gates.go), [promote.go](../../internal/workshopslot/promote.go), [versions.go](../../internal/creation/versions.go)
 - **Server Creation RPCs & Host Loader**: [creation_methods.go](../../internal/kongd/creation_methods.go), `cmd/kong-host`
 - **Creative Workshop UI**: [creation_client.go](../../creation_client.go), [creation_ui.go](../../creation_ui.go)
 - **Read-Only Inspection CLI (`kong inspect`)**: [store.go](../../internal/agentinspect/store.go), `internal/agentinspect`

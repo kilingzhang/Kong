@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -171,7 +171,7 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	deskBlk := &UIBlock{ID: "blk-desk", ServerID: "host-studio"}
-	deskSess := agentsvc.Session{ID: "sess-desk"}
+	deskSess := agentproto.Session{ID: "sess-desk"}
 	deskView := func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := uiColors(tTheme.Dark)
@@ -277,7 +277,7 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	mob.subsystems.cloudMesh.mu.Unlock()
 
 	mobBlk.ServerID = ""
-	mobSess := agentsvc.Session{ID: "sess-mob-1"}
+	mobSess := agentproto.Session{ID: "sess-mob-1"}
 	mobView := func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := uiColors(tTheme.Dark)

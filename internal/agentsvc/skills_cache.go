@@ -2,32 +2,35 @@
 
 package agentsvc
 
-import "sync"
+import (
+	"kong/internal/agentproto"
+	"sync"
+)
 
 // skillCatalogCache encapsulates per-(projectRoot, engine) skill catalog caching.
 type skillCatalogCache struct {
 	mu      sync.Mutex
-	entries map[string][]SkillMeta
+	entries map[string][]agentproto.SkillMeta
 }
 
-func (c *skillCatalogCache) Get(key string) ([]SkillMeta, bool) {
+func (c *skillCatalogCache) Get(key string) ([]agentproto.SkillMeta, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cached, ok := c.entries[key]
 	if !ok {
 		return nil, false
 	}
-	out := make([]SkillMeta, len(cached))
+	out := make([]agentproto.SkillMeta, len(cached))
 	copy(out, cached)
 	return out, true
 }
 
-func (c *skillCatalogCache) Put(key string, list []SkillMeta) {
+func (c *skillCatalogCache) Put(key string, list []agentproto.SkillMeta) {
 	c.mu.Lock()
 	if c.entries == nil {
-		c.entries = make(map[string][]SkillMeta)
+		c.entries = make(map[string][]agentproto.SkillMeta)
 	}
-	cp := make([]SkillMeta, len(list))
+	cp := make([]agentproto.SkillMeta, len(list))
 	copy(cp, list)
 	c.entries[key] = cp
 	c.mu.Unlock()

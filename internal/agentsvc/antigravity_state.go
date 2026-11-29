@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,7 +18,7 @@ func newAntigravityState(opts Options) antigravityState {
 		bin: antigravityBinaryState{
 			releaseFeedURL:       strings.TrimSpace(opts.AntigravityReleaseFeedURL),
 			onBinaryStateChanged: opts.OnAntigravityBinaryStateChanged,
-			phase:                BinaryPhaseIdle,
+			phase:                agentproto.BinaryPhaseIdle,
 			leases:               make(map[string]int),
 			probes:               binmgr.NewProbeCache(antigravityMaxPersistedProbes),
 		},
@@ -44,11 +45,11 @@ type antigravityState struct {
 
 type antigravityBinaryState struct {
 	releaseFeedURL       string
-	onBinaryStateChanged func(ProviderBinaryState)
+	onBinaryStateChanged func(agentproto.ProviderBinaryState)
 	mu                   sync.Mutex
-	cfg                  ProviderBinaryConfig
+	cfg                  agentproto.ProviderBinaryConfig
 	cachedLatest         string
-	cachedAsset          *AntigravityReleaseAsset
+	cachedAsset          *agentproto.AntigravityReleaseAsset
 	lastCheckedAt        int64
 	phase                string
 	operationID          string
@@ -68,12 +69,12 @@ type antigravityBinaryState struct {
 
 type antigravityAuthState struct {
 	persisted           persistedAntigravityAuth
-	state               AntigravityAuthState
+	state               agentproto.AntigravityAuthState
 	signedInMem         bool
 	loginFlow           *activeAntigravityLoginFlow
 	lastErr             string
 	lastStatusBroadcast string
-	onStatusChanged     func(AntigravityStatus)
+	onStatusChanged     func(agentproto.AntigravityStatus)
 }
 
 type antigravityClientRuntime struct {
@@ -90,9 +91,9 @@ type antigravityClientRuntime struct {
 	loadingSessions       map[string]int
 	finishing             map[string]chan struct{}
 	sessionApprovals      map[string]agySessionApprovalMemory
-	cachedModels          []ModelOption
+	cachedModels          []agentproto.ModelOption
 	slashCommands         []string
 	supportedRuntimeModes map[string][]string
-	connFactory           AntigravityConnFactory
-	mcpProvider           AntigravityMCPProvider
+	connFactory           agentproto.AntigravityConnFactory
+	mcpProvider           agentproto.AntigravityMCPProvider
 }

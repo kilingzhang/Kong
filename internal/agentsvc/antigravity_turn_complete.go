@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/redact"
 	"kong/internal/usagesvc"
 	"os"
@@ -201,7 +203,7 @@ func (s *Service) commitAntigravityTurnMetadata(ts *agyActiveTurnState, out agyC
 		}
 		ts.mu.Unlock()
 		if !hasModelOutput {
-			_, _, _ = s.store.UpdateSession(ts.sessionID, func(st *Session) {
+			_, _, _ = s.store.UpdateSession(ts.sessionID, func(st *agentproto.Session) {
 				if st.SideChat != nil && strings.TrimSpace(st.SideChat.ContextDigest) != "" {
 					st.SideChat.ContextDelivered = false
 				}
@@ -268,7 +270,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 
 	ts.mu.Lock()
-	finalItems := make([]TurnItem, len(ts.items))
+	finalItems := make([]agentproto.TurnItem, len(ts.items))
 	for i, it := range ts.items {
 		finalItems[i] = cloneTurnItem(it)
 	}
@@ -276,7 +278,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	ts.mu.Unlock()
 
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
-	var completedTurn HydrateTurn
+	var completedTurn agentproto.HydrateTurn
 	if persistTurn {
 		hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, ts.sessionID)
 		hist.ThreadID = ts.threadID
@@ -290,7 +292,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		if u := s.tokenUsageForSession(ts.sessionID); u != nil {
 			hist.TokenUsage = u
 		}
-		completedTurn = HydrateTurn{
+		completedTurn = agentproto.HydrateTurn{
 			TurnID: ts.turnID, Status: turnStatus, StartedAtMs: ts.startedAtMs,
 			CompletedAtMs: nowMs, DurationMs: elapsedMs, ErrorMessage: errMsg, Items: finalItems,
 		}
@@ -360,26 +362,26 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 	var verURL string
 	if inspectedOutcome != nil && errMsg != "" {
-		verURL = usagesvc.ValidateAntigravityVerificationURL(inspectedOutcome.VerificationURL)
+		verURL = kongproto.ValidateAntigravityVerificationURL(inspectedOutcome.VerificationURL)
 	}
 	if foundSess && !superseded && !out.restartInterrupted && sess.LastErrorActionURL != verURL {
-		if _, snap, uErr := s.store.UpdateSession(ts.sessionID, func(st *Session) {
+		if _, snap, uErr := s.store.UpdateSession(ts.sessionID, func(st *agentproto.Session) {
 			st.LastErrorActionURL = verURL
 		}); uErr == nil {
 			s.notifyIndexChanged(s.withPendingCounts(snap))
 		}
 	}
 
-	var eventTurnItems []TurnItem
+	var eventTurnItems []agentproto.TurnItem
 	if foundSess && len(finalItems) > 0 && persistTurn {
-		if trimmed, _ := trimHydrateTurnsToBudget(sess, "", []HydrateTurn{completedTurn}, 256*1024); len(trimmed) == 1 {
+		if trimmed, _ := trimHydrateTurnsToBudget(sess, "", []agentproto.HydrateTurn{completedTurn}, 256*1024); len(trimmed) == 1 {
 			eventTurnItems = trimmed[0].Items
 		}
 	}
 
 	bgState := s.backgroundTaskStateForSession(ts.sessionID)
 	willContinue := holdRunning || (preserveBackground && (bgState.count > 0 || bgState.wakeupPending))
-	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
+	s.emitResourceSessionEvent(agentproto.EngineAntigravity, agentproto.SessionEvent{
 		Type: "turn_completed", SessionID: ts.sessionID, ThreadID: ts.threadID, TurnID: ts.turnID,
 		Status: turnStatus, DurationMs: elapsedMs, CompletedAtMs: nowMs, Error: errMsg,
 		VerificationURL: verURL, WillContinue: willContinue,
@@ -411,7 +413,7 @@ type antigravityPostTurnArgs struct {
 	ts                   *agyActiveTurnState
 	promptStopReason     string
 	turnStatus           string
-	finalItems           []TurnItem
+	finalItems           []agentproto.TurnItem
 	agyOutcome           TurnOutcome
 	tr                   *activeTurnTracking
 	resourcePaused       bool
@@ -722,7 +724,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 	s.startOutOfTurnRuntime(sess.ID, turnID)
 	s.clearHeldTurnCompletion(sess.ID)
 
-	if _, snap, uErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
@@ -734,7 +736,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
 
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  tid,
@@ -753,7 +755,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 	return ts
 }
 
-func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, updated TurnItem) {
+func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, updated agentproto.TurnItem) {
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(turnID) == "" || strings.TrimSpace(updated.ID) == "" {
 		return
 	}

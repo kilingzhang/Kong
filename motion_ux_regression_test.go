@@ -1,12 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestMotionTokensModesAndDisableGate(t *testing.T) {
@@ -154,7 +153,7 @@ func TestDraftSlashCommandsFilterSessionOnlyAndDeduplicateOrc(t *testing.T) {
 
 func TestGitChangesErrorCardDoesNotFireRefreshDuringRender(t *testing.T) {
 	a := newApp()
-	a.agent.index.Projects = []agentsvc.Project{{ID: "proj-1", Name: "Repo", RootPath: "/tmp/repo"}}
+	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "Repo", RootPath: "/tmp/repo"}}
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
 	blk := wl.Blocks[win.FocusedBlockID]

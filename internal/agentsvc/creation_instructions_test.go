@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -87,19 +88,19 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
-	proj, sess, _, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, repoDir, "Creation Mode", false)
+	proj, sess, _, err := svc.EnsureCreationSession(agentproto.CreationProjectName, repoDir, "Creation Mode", false)
 	if err != nil {
 		t.Fatalf("EnsureCreationSession: %v", err)
 	}
-	if !proj.IsCreation() || !sess.IsCreation() || proj.Name != agentsvc.CreationProjectName {
-		t.Fatalf("expected IsCreation project (%q) & session, got proj=%+v sess=%+v", agentsvc.CreationProjectName, proj, sess)
+	if !proj.IsCreation() || !sess.IsCreation() || proj.Name != agentproto.CreationProjectName {
+		t.Fatalf("expected IsCreation project (%q) & session, got proj=%+v sess=%+v", agentproto.CreationProjectName, proj, sess)
 	}
-	if sess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
+	if sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("new Creation Mode session runtime mode = %q, want full access", sess.RuntimeMode)
 	}
 
 	// Reusing without createNew returns the exact same session.
-	_, sessAgain, _, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, repoDir, "Creation Mode", false)
+	_, sessAgain, _, err := svc.EnsureCreationSession(agentproto.CreationProjectName, repoDir, "Creation Mode", false)
 	if err != nil || sessAgain.ID != sess.ID {
 		t.Fatalf("expected session reuse, got %q vs %q (err=%v)", sessAgain.ID, sess.ID, err)
 	}

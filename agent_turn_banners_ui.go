@@ -2,15 +2,15 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/usagesvc"
 	"kong/locales"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
@@ -171,7 +171,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx loca
 	msg := tx.CodexStatusMissingBinary()
 	if active {
 		msg = msg + " · " + codexBinStatusSummary(tx, binSt)
-	} else if errMsg := codexBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentsvc.BinaryPhaseFailed {
+	} else if errMsg := codexBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
 	}
 
@@ -181,7 +181,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx loca
 		renderPillStatusGlyph(c, "missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
 		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
 
-		if binSt.Phase == agentsvc.BinaryPhaseDownloading || binSt.Phase == agentsvc.BinaryPhaseUpdating {
+		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).
 				Label(tx.CodexBinCancelAction()).
@@ -194,7 +194,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p uiPalette, tx loca
 		}
 
 		label := tx.CodexBinInstallAction()
-		if binSt.Phase == agentsvc.BinaryPhaseFailed || binSt.Phase == agentsvc.BinaryPhaseCancelled {
+		if binSt.Phase == agentproto.BinaryPhaseFailed || binSt.Phase == agentproto.BinaryPhaseCancelled {
 			label = tx.CodexBinRetryAction()
 		}
 		installBtn := ui.ButtonBase(c.Key("codex-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -342,7 +342,7 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p uiPa
 	disableMotion := a.pillMotionDisabled(c)
 	copied := agentItemCopyState(c, sv, "__turn_error__")
 	canRetry := a.agentCanRetryTurnError(blk, sessID, sv)
-	verURL := usagesvc.ValidateAntigravityVerificationURL(sv.turnErrorActionURL)
+	verURL := kongproto.ValidateAntigravityVerificationURL(sv.turnErrorActionURL)
 	blockID := ""
 	if blk != nil {
 		blockID = blk.ID
@@ -428,7 +428,7 @@ func (a *app) claudePoolCooldownResetAt(blk *UIBlock, pv *agentPaneView, now tim
 	if a == nil || blk == nil {
 		return time.Time{}, "", false
 	}
-	if a.effectivePaneEngine(blk, pv) != agentsvc.EngineClaude {
+	if a.effectivePaneEngine(blk, pv) != agentproto.EngineClaude {
 		return time.Time{}, "", false
 	}
 	sid := a.blockWorkspaceServerID(blk)
@@ -445,10 +445,10 @@ func (a *app) claudePoolCooldownResetAt(blk *UIBlock, pv *agentPaneView, now tim
 	_, _, _, instID := a.agentResolvePaneClaudeExtras(blk, pv)
 	instSlug := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(instID)), "claude:")
 
-	var allClaude []usagesvc.ProviderAccountLimits
-	var matchedClaude []usagesvc.ProviderAccountLimits
+	var allClaude []kongproto.ProviderAccountLimits
+	var matchedClaude []kongproto.ProviderAccountLimits
 	for _, acc := range snap.Accounts {
-		if acc.Driver != usagesvc.ProviderClaude {
+		if acc.Driver != kongproto.ProviderClaude {
 			continue
 		}
 		allClaude = append(allClaude, acc)
@@ -467,7 +467,7 @@ func (a *app) claudePoolCooldownResetAt(blk *UIBlock, pv *agentPaneView, now tim
 	if len(pool) == 0 {
 		return time.Time{}, "", false
 	}
-	raw := usagesvc.HubPoolResetAt(pool, effModel, now)
+	raw := kongproto.HubPoolResetAt(pool, effModel, now)
 	if raw == "" {
 		return time.Time{}, "", false
 	}

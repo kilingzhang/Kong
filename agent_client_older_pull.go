@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"strings"
 	"time"
@@ -38,7 +38,7 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		var res agentsvc.OlderTurnsResult
+		var res agentproto.OlderTurnsResult
 		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
 			"session_id":     sessionID,
 			"before_turn_id": before,
@@ -81,7 +81,7 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 
 // applyCodexOlderTurns prepends a fetched page to the rendered timeline and
 // keeps the visible scroll position anchored on the previously visible turns.
-func (a *app) applyAgentOlderTurns(sessionID string, res agentsvc.OlderTurnsResult) {
+func (a *app) applyAgentOlderTurns(sessionID string, res agentproto.OlderTurnsResult) {
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.olderPull.olderBusy = false
 	sv.olderPull.olderError = false
@@ -144,7 +144,7 @@ func (sv *agentSessionView) olderAutoDeferred() bool {
 	return sv != nil && sv.olderPull.olderDeferredActiveTurnID != "" && sv.activeTurnID != "" && sv.olderPull.olderDeferredActiveTurnID == sv.activeTurnID
 }
 
-func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentsvc.HydrateTurn) {
+func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn) {
 	if sv == nil || t.TurnID == "" {
 		return
 	}
@@ -171,7 +171,7 @@ func (sv *agentSessionView) setTurnOmittedFromHydrateTurn(t agentsvc.HydrateTurn
 	}
 }
 
-func agentHydrateHasEarlierTurns(res agentsvc.HydrateResult) bool {
+func agentHydrateHasEarlierTurns(res agentproto.HydrateResult) bool {
 	if res.HasEarlierTurns != nil {
 		return *res.HasEarlierTurns
 	}
@@ -229,7 +229,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		var res agentsvc.TurnItemsPageResult
+		var res agentproto.TurnItemsPageResult
 		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
 			"session_id":     sessionID,
 			"turn_id":        turnID,
@@ -272,7 +272,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 	}
 }
 
-func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, res agentsvc.TurnItemsPageResult) {
+func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, res agentproto.TurnItemsPageResult) {
 	sv := a.agent.ensureSessionView(sessionID)
 	sess, _ := a.agentFindSession(sessionID)
 	seen := make(map[string]bool, len(sv.items))
@@ -281,7 +281,7 @@ func (a *app) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, r
 			seen[existing.ID] = true
 		}
 	}
-	synthTurn := agentsvc.HydrateTurn{TurnID: turnID, Status: "completed"}
+	synthTurn := agentproto.HydrateTurn{TurnID: turnID, Status: "completed"}
 	added := make([]*agentRenderItem, 0, len(res.Items))
 	for _, it := range res.Items {
 		if it.ID != "" && seen[it.ID] {
@@ -409,7 +409,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		offset := 0
 		var pullErr error
 		for chunkIdx := 0; chunkIdx < maxChunks; chunkIdx++ {
-			var chunkRes agentsvc.ItemDetailChunkResult
+			var chunkRes agentproto.ItemDetailChunkResult
 			_, pullErr = a.callAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
 				"session_id": sessionID,
 				"turn_id":    effTurnID,
@@ -429,7 +429,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 			}
 			offset = chunkRes.NextOffset
 		}
-		var fullItem agentsvc.TurnItem
+		var fullItem agentproto.TurnItem
 		if pullErr == nil {
 			if len(rawBuf) == 0 {
 				pullErr = errors.New("empty item payload")
@@ -482,7 +482,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 	}
 }
 
-func applyPulledTurnItemDetail(dst *agentRenderItem, full agentsvc.TurnItem, sess agentsvc.Session) {
+func applyPulledTurnItemDetail(dst *agentRenderItem, full agentproto.TurnItem, sess agentproto.Session) {
 	if dst == nil {
 		return
 	}
@@ -500,7 +500,7 @@ func applyPulledTurnItemDetail(dst *agentRenderItem, full agentsvc.TurnItem, ses
 		dst.ThoughtText = full.ThoughtText
 	}
 	if full.Command != "" {
-		dst.Command = agentsvc.UnwrapShellCommand(full.Command)
+		dst.Command = agentproto.UnwrapShellCommand(full.Command)
 	}
 	if full.Cwd != "" {
 		dst.Cwd = full.Cwd
@@ -512,16 +512,16 @@ func applyPulledTurnItemDetail(dst *agentRenderItem, full agentsvc.TurnItem, ses
 		dst.Query = full.Query
 	}
 	if len(full.Actions) > 0 {
-		acts := append([]agentsvc.CommandActionMeta(nil), full.Actions...)
+		acts := append([]agentproto.CommandActionMeta(nil), full.Actions...)
 		for i := range acts {
 			if acts[i].Command != "" {
-				acts[i].Command = agentsvc.UnwrapShellCommand(acts[i].Command)
+				acts[i].Command = agentproto.UnwrapShellCommand(acts[i].Command)
 			}
 		}
 		dst.Actions = acts
 	}
 	if len(full.Changes) > 0 {
-		dst.Changes = append([]agentsvc.FileChangeMeta(nil), full.Changes...)
+		dst.Changes = append([]agentproto.FileChangeMeta(nil), full.Changes...)
 	}
 	if len(full.Attachments) > 0 {
 		dst.Attachments = cloneAgentStrings(full.Attachments)
@@ -588,24 +588,24 @@ func (a *app) markAgentPanesPrependAnchor(sessionID string) {
 	}
 }
 
-func cloneAgentCitations(c *agentsvc.MemoryCitationMeta) *agentsvc.MemoryCitationMeta {
+func cloneAgentCitations(c *agentproto.MemoryCitationMeta) *agentproto.MemoryCitationMeta {
 	if c == nil {
 		return nil
 	}
-	out := &agentsvc.MemoryCitationMeta{
+	out := &agentproto.MemoryCitationMeta{
 		ThreadIDs: append([]string(nil), c.ThreadIDs...),
 	}
 	if len(c.Entries) > 0 {
-		out.Entries = append([]agentsvc.MemoryCitationEntryMeta(nil), c.Entries...)
+		out.Entries = append([]agentproto.MemoryCitationEntryMeta(nil), c.Entries...)
 	}
 	return out
 }
 
-func cloneAgentSubagents(in []agentsvc.SubagentStateMeta) []agentsvc.SubagentStateMeta {
+func cloneAgentSubagents(in []agentproto.SubagentStateMeta) []agentproto.SubagentStateMeta {
 	if len(in) == 0 {
 		return nil
 	}
-	out := append([]agentsvc.SubagentStateMeta(nil), in...)
+	out := append([]agentproto.SubagentStateMeta(nil), in...)
 	for i := range out {
 		if out[i].Workflow != nil {
 			out[i].Workflow = out[i].Workflow.Clone()
@@ -614,7 +614,7 @@ func cloneAgentSubagents(in []agentsvc.SubagentStateMeta) []agentsvc.SubagentSta
 	return out
 }
 
-func agentResolveEventItemKind(sv *agentSessionView, ev agentsvc.SessionEvent) string {
+func agentResolveEventItemKind(sv *agentSessionView, ev agentproto.SessionEvent) string {
 	switch ev.Status {
 	case "", "running", "completed", "failed", "interrupted", "declined":
 		if ev.Item != nil && ev.Item.Kind != "" {
@@ -648,7 +648,7 @@ func agentShouldPreferIncomingText(cur, incoming string) bool {
 	return len(incoming) >= len(cur)
 }
 
-func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
+func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 	if dst == nil || src == nil {
 		return
 	}
@@ -662,7 +662,7 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 		dst.ProcessID = src.ProcessID
 	}
 	if src.Command != "" {
-		dst.Command = agentsvc.UnwrapShellCommand(src.Command)
+		dst.Command = agentproto.UnwrapShellCommand(src.Command)
 	}
 	if src.Cwd != "" {
 		dst.Cwd = src.Cwd
@@ -677,16 +677,16 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 		dst.ExitCode = &v
 	}
 	if len(src.Actions) > 0 {
-		acts := append([]agentsvc.CommandActionMeta(nil), src.Actions...)
+		acts := append([]agentproto.CommandActionMeta(nil), src.Actions...)
 		for i := range acts {
 			if acts[i].Command != "" {
-				acts[i].Command = agentsvc.UnwrapShellCommand(acts[i].Command)
+				acts[i].Command = agentproto.UnwrapShellCommand(acts[i].Command)
 			}
 		}
 		dst.Actions = acts
 	}
 	if len(src.Changes) > 0 {
-		dst.Changes = append([]agentsvc.FileChangeMeta(nil), src.Changes...)
+		dst.Changes = append([]agentproto.FileChangeMeta(nil), src.Changes...)
 	}
 	if src.ToolServer != "" {
 		dst.ToolServer = src.ToolServer
@@ -741,7 +741,7 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 	}
 	if len(src.ExtensionOverlays) > 0 {
 		if dst.ExtensionOverlays == nil {
-			dst.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(src.ExtensionOverlays))
+			dst.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(src.ExtensionOverlays))
 		}
 		for k, v := range src.ExtensionOverlays {
 			if v != nil {
@@ -824,10 +824,10 @@ func appendBoundedOutput(cur, delta string) string {
 	return combined[:headLen] + marker + combined[tailStart:]
 }
 
-func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
+func (a *app) applyAgentHydrateResult(res agentproto.HydrateResult) {
 	a.applyAgentHydrateResultWithOptions(res, false, false)
 }
 
-func (a *app) applyAgentHydrateResultWithMode(res agentsvc.HydrateResult, force bool) {
+func (a *app) applyAgentHydrateResultWithMode(res agentproto.HydrateResult, force bool) {
 	a.applyAgentHydrateResultWithOptions(res, force, false)
 }

@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,7 +38,7 @@ type claudeSkillRootSpec struct {
 }
 
 // DiscoverSkills scans Claude Code's skill & command directories for configDir and cwd.
-func DiscoverSkills(configDir, cwd string) []agentsvc.SkillMeta {
+func DiscoverSkills(configDir, cwd string) []agentproto.SkillMeta {
 	return DiscoverSkillsWithOptions(SkillDiscoveryOptions{
 		ConfigDir: configDir,
 		Cwd:       cwd,
@@ -47,7 +48,7 @@ func DiscoverSkills(configDir, cwd string) []agentsvc.SkillMeta {
 // DiscoverSkillsWithOptions performs full T3-Code-aligned skill discovery with precedence:
 // Managed -> User -> Project -> --add-dir -> Inline plugins (--plugin-dir / CLAUDE_CODE_PLUGIN_DIRS) ->
 // Installed plugins (installed_plugins.json) -> Synced plugins (plugins/synced).
-func DiscoverSkillsWithOptions(opts SkillDiscoveryOptions) []agentsvc.SkillMeta {
+func DiscoverSkillsWithOptions(opts SkillDiscoveryOptions) []agentproto.SkillMeta {
 	configDir := strings.TrimSpace(opts.ConfigDir)
 	cwd := strings.TrimSpace(opts.Cwd)
 	skillCfg := readClaudeSkillSettings(configDir, cwd)
@@ -109,7 +110,7 @@ func DiscoverSkillsWithOptions(opts SkillDiscoveryOptions) []agentsvc.SkillMeta 
 	}
 
 	seen := make(map[string]bool)
-	var out []agentsvc.SkillMeta
+	var out []agentproto.SkillMeta
 	for _, r := range roots {
 		scanClaudeSkillRoot(r, func(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool) {
 			if meta, ok := parseClaudeSkillEntry(filePath, defaultName, r, singleSkill, seen, skillCfg.skillOverrides); ok {
@@ -127,7 +128,7 @@ func DiscoverSkillsWithOptions(opts SkillDiscoveryOptions) []agentsvc.SkillMeta 
 	return out
 }
 
-func listDriverSkillsForInstance(svc *agentsvc.Service, providerInstanceID, cwd string) []agentsvc.SkillMeta {
+func listDriverSkillsForInstance(svc *agentsvc.Service, providerInstanceID, cwd string) []agentproto.SkillMeta {
 	cfg := svc.ClaudeConfigForInstance(providerInstanceID)
 	cfgDir := svc.ResolveClaudeConfigDirForInstance(providerInstanceID)
 	base := DiscoverSkillsWithOptions(SkillDiscoveryOptions{
@@ -192,14 +193,14 @@ func scanClaudeSkillRoot(r claudeSkillRootSpec, addSkill func(filePath, defaultN
 	}
 }
 
-func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool, seen map[string]bool, skillOverrides map[string]string) (agentsvc.SkillMeta, bool) {
+func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, singleSkill bool, seen map[string]bool, skillOverrides map[string]string) (agentproto.SkillMeta, bool) {
 	raw, err := os.ReadFile(filePath)
 	if err != nil {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 	fm := parseClaudeSkillFrontmatter(string(raw))
 	if fm.malformed {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 	// Match T3 Code ClaudeSkills.ts naming precedence:
 	// - singleSkill root (`<plugin>/SKILL.md`): frontmatter.name takes precedence over folder basename.
@@ -211,7 +212,7 @@ func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, 
 		baseName = agentsvc.FirstNonEmptyString(strings.TrimSpace(defaultName), strings.TrimSpace(fm.name))
 	}
 	if baseName == "" {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 	name := baseName
 	if r.namespace != "" {
@@ -223,19 +224,19 @@ func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, 
 	}
 	name = sanitizeClaudeSkillMentionName(name)
 	if name == "" || !claudeSkillMentionNameRE.MatchString(name) {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 
 	key := strings.ToLower(name)
 	if seen[key] {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 	// Mark seen BEFORE checking `user-invocable: false` or `skillOverrides == "off"` so higher-precedence
 	// definitions always shadow lower-precedence ones (matching T3 Code ClaudeSkills.ts).
 	seen[key] = true
 
 	if fm.userInvocableFalse {
-		return agentsvc.SkillMeta{}, false
+		return agentproto.SkillMeta{}, false
 	}
 
 	// Apply settings.json skillOverrides ONLY to non-plugin skills (`off` | `user-invocable-only` | `on` | `name-only`).
@@ -244,14 +245,14 @@ func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, 
 		if ov, ok := skillOverrides[name]; ok {
 			switch strings.ToLower(strings.TrimSpace(ov)) {
 			case "off":
-				return agentsvc.SkillMeta{}, false
+				return agentproto.SkillMeta{}, false
 			case "user-invocable-only":
 				userInvOnly = true
 			}
 		} else if ov, ok := skillOverrides[key]; ok {
 			switch strings.ToLower(strings.TrimSpace(ov)) {
 			case "off":
-				return agentsvc.SkillMeta{}, false
+				return agentproto.SkillMeta{}, false
 			case "user-invocable-only":
 				userInvOnly = true
 			}
@@ -261,7 +262,7 @@ func parseClaudeSkillEntry(filePath, defaultName string, r claudeSkillRootSpec, 
 	desc := strings.TrimSpace(fm.description)
 	shortDesc := agentsvc.TruncateUTF8Runes(desc, 120)
 	userInv := true
-	return agentsvc.SkillMeta{
+	return agentproto.SkillMeta{
 		Name:               name,
 		Description:        desc,
 		ShortDescription:   shortDesc,

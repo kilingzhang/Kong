@@ -1,12 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
-
-	"kong/internal/agentsvc"
 )
 
 const (
@@ -21,7 +20,7 @@ type agentResourceDiagnosis struct {
 	turnID, incidentID string
 }
 
-func currentAgentResourceDiagnosis(resource *agentsvc.ResourceProtection) agentResourceDiagnosis {
+func currentAgentResourceDiagnosis(resource *agentproto.ResourceProtection) agentResourceDiagnosis {
 	if resource == nil || resource.DiagnosticTurnID == "" || !resourceDiagnosticIncidentID(resource.ID) {
 		return agentResourceDiagnosis{}
 	}
@@ -72,7 +71,7 @@ func resourceDiagnosticCardIncident(item *agentRenderItem) agentResourceDiagnosi
 	// Settled resource cards target the diagnostic turn when one was started.
 	// The interrupted turn remains recorded in the original resource reading.
 	phase, ok := strings.CutPrefix(meta.EventKind, "resource_")
-	if !ok || (phase != agentsvc.ResourceProtectionPaused && phase != agentsvc.ResourceProtectionReleased) {
+	if !ok || (phase != agentproto.ResourceProtectionPaused && phase != agentproto.ResourceProtectionReleased) {
 		return agentResourceDiagnosis{}
 	}
 	id, ok := strings.CutSuffix(item.ID, "-"+phase)

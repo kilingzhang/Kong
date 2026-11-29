@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -68,14 +69,14 @@ type hubOperations struct {
 	origin        string
 	httpClient    *http.Client
 	run           RunFunc
-	platformAvail func(ctx context.Context, platform Platform) bool
+	platformAvail func(ctx context.Context, platform kongproto.Platform) bool
 }
 
 func NewHubOperations(
 	hostID, origin string,
 	httpClient *http.Client,
 	run RunFunc,
-	platformAvail func(ctx context.Context, platform Platform) bool,
+	platformAvail func(ctx context.Context, platform kongproto.Platform) bool,
 ) DeviceOperations {
 	if httpClient == nil {
 		httpClient = &http.Client{}
@@ -89,8 +90,8 @@ func NewHubOperations(
 	}
 }
 
-func vendorPrefix(platform Platform) string {
-	if platform == PlatformIOS {
+func vendorPrefix(platform kongproto.Platform) string {
+	if platform == kongproto.PlatformIOS {
 		return "/vendor/serve-sim"
 	}
 	return "/vendor/serve-emu"
@@ -175,7 +176,7 @@ func (h *hubOperations) postJSON(ctx context.Context, path string, body any, tim
 
 func (h *hubOperations) attachIOSStream(ctx context.Context, udid string) error {
 	var res hubActionPayload
-	return h.postJSON(ctx, vendorPrefix(PlatformIOS)+"/grid/api/start", map[string]string{"udid": udid}, hubBootTimeout, &res)
+	return h.postJSON(ctx, vendorPrefix(kongproto.PlatformIOS)+"/grid/api/start", map[string]string{"udid": udid}, hubBootTimeout, &res)
 }
 
 func (h *hubOperations) listADBDevices(ctx context.Context) ([]HostDevice, bool) {
@@ -235,7 +236,7 @@ func (h *hubOperations) listADBDevices(ctx context.Context) ([]HostDevice, bool)
 		out = append(out, HostDevice{
 			ID:       serial,
 			Name:     name,
-			Platform: PlatformAndroid,
+			Platform: kongproto.PlatformAndroid,
 			Version:  version,
 			Booted:   true,
 			Physical: !isEmulator,
@@ -248,8 +249,8 @@ func (h *hubOperations) List(ctx context.Context) (ListDevicesResult, error) {
 	var payload hubDeviceListPayload
 	if err := h.getJSON(ctx, "/api/devices", hubListTimeout, &payload); err != nil {
 		if ctx.Err() == nil && strings.Contains(err.Error(), "context deadline exceeded") {
-			var inc []Platform
-			for _, p := range []Platform{PlatformIOS, PlatformAndroid} {
+			var inc []kongproto.Platform
+			for _, p := range []kongproto.Platform{kongproto.PlatformIOS, kongproto.PlatformAndroid} {
 				if h.platformAvail != nil && h.platformAvail(ctx, p) {
 					inc = append(inc, p)
 				}
@@ -266,7 +267,7 @@ func (h *hubOperations) List(ctx context.Context) (ListDevicesResult, error) {
 	devices = append(devices, payload.Simulators...)
 	devices = append(devices, payload.Emulators...)
 
-	androidAvail := h.platformAvail != nil && h.platformAvail(ctx, PlatformAndroid)
+	androidAvail := h.platformAvail != nil && h.platformAvail(ctx, kongproto.PlatformAndroid)
 	var details []string
 	avdManagerFailed := false
 	simListFailed := false
@@ -316,7 +317,7 @@ func (h *hubOperations) List(ctx context.Context) (ListDevicesResult, error) {
 				}
 				exists := false
 				for _, d := range devices {
-					if d.Platform == PlatformAndroid && d.Name == name {
+					if d.Platform == kongproto.PlatformAndroid && d.Name == name {
 						exists = true
 						break
 					}
@@ -325,7 +326,7 @@ func (h *hubOperations) List(ctx context.Context) (ListDevicesResult, error) {
 					devices = append(devices, HostDevice{
 						ID:       name,
 						Name:     name,
-						Platform: PlatformAndroid,
+						Platform: kongproto.PlatformAndroid,
 						Version:  "Android",
 						Booted:   false,
 						Physical: false,
@@ -335,9 +336,9 @@ func (h *hubOperations) List(ctx context.Context) (ListDevicesResult, error) {
 		}
 	}
 
-	var incompletePlatforms []Platform
+	var incompletePlatforms []kongproto.Platform
 	if len(payload.Simulators) == 0 && simListFailed {
-		incompletePlatforms = append(incompletePlatforms, PlatformIOS)
+		incompletePlatforms = append(incompletePlatforms, kongproto.PlatformIOS)
 	}
 	return ListDevicesResult{
 		Devices:                    devices,
@@ -381,7 +382,7 @@ func (h *hubOperations) Boot(ctx context.Context, device HostDevice) (string, er
 		}
 		return "", fmt.Errorf("Device %s failed to boot: %s", device.ID, reason)
 	}
-	if device.Platform == PlatformIOS {
+	if device.Platform == kongproto.PlatformIOS {
 		if err := h.attachIOSStream(ctx, device.ID); err != nil {
 			return "", fmt.Errorf("attach iOS stream failed: %w", err)
 		}
@@ -396,13 +397,13 @@ func (h *hubOperations) Boot(ctx context.Context, device HostDevice) (string, er
 }
 
 func (h *hubOperations) Attach(ctx context.Context, device HostDevice) error {
-	if device.Platform != PlatformIOS {
+	if device.Platform != kongproto.PlatformIOS {
 		return nil
 	}
 	return h.attachIOSStream(ctx, device.ID)
 }
 
-func (h *hubOperations) Shutdown(ctx context.Context, deviceID string, platform Platform) error {
+func (h *hubOperations) Shutdown(ctx context.Context, deviceID string, platform kongproto.Platform) error {
 	postShutdown := func(path string, body map[string]string) error {
 		var res hubActionPayload
 		if err := h.postJSON(ctx, path, body, hubDefaultTimeout, &res); err != nil {
@@ -413,8 +414,8 @@ func (h *hubOperations) Shutdown(ctx context.Context, deviceID string, platform 
 		}
 		return nil
 	}
-	if platform == PlatformIOS {
-		err := postShutdown(vendorPrefix(PlatformIOS)+"/grid/api/shutdown", map[string]string{"udid": deviceID})
+	if platform == kongproto.PlatformIOS {
+		err := postShutdown(vendorPrefix(kongproto.PlatformIOS)+"/grid/api/shutdown", map[string]string{"udid": deviceID})
 		if err != nil {
 			listed, lErr := h.List(ctx)
 			if lErr == nil {
@@ -463,7 +464,7 @@ func (h *hubOperations) Screenshot(ctx context.Context, device HostDevice) ([]by
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if device.Platform == PlatformIOS && runsOnXcode26Runtime(device.Version) {
+		if device.Platform == kongproto.PlatformIOS && runsOnXcode26Runtime(device.Version) {
 			return h.defaultDisplayScreenshot(ctx, device.ID)
 		}
 		return nil, fmt.Errorf("device screenshot rejected (HTTP %d)", resp.StatusCode)

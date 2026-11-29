@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,10 +33,10 @@ func TestRemovalPlanForExternalCLIPackageManagers(t *testing.T) {
 
 	brewCand := extResolvedCandidate{
 		Valid:    true,
-		Source:   BinarySourceHomebrew,
+		Source:   agentproto.BinarySourceHomebrew,
 		RealPath: filepath.Join(home, "homebrew", "Caskroom", "codex", "0.170.0", "bin", "codex"),
 	}
-	brewPlan := removalPlanForExternalCLI(EngineCodex, brewCand, nil, brewBin)
+	brewPlan := removalPlanForExternalCLI(agentproto.EngineCodex, brewCand, nil, brewBin)
 	if brewPlan.Bin != brewBin {
 		t.Fatalf("homebrew removal bin = %q, want %q", brewPlan.Bin, brewBin)
 	}
@@ -49,12 +50,12 @@ func TestRemovalPlanForExternalCLIPackageManagers(t *testing.T) {
 	npmPrefix := filepath.Join(home, "npm-global")
 	npmCand := extResolvedCandidate{
 		Valid:      true,
-		Source:     BinarySourceNpm,
+		Source:     agentproto.BinarySourceNpm,
 		RealPath:   filepath.Join(npmPrefix, "lib", "node_modules", "@openai", "codex", "bin", "codex.js"),
 		NPMPackage: "@openai/codex",
 		UpdateBin:  npmBin,
 	}
-	npmPlan := removalPlanForExternalCLI(EngineCodex, npmCand, nil, "")
+	npmPlan := removalPlanForExternalCLI(agentproto.EngineCodex, npmCand, nil, "")
 	if npmPlan.Bin != npmBin {
 		t.Fatalf("npm removal bin = %q, want %q", npmPlan.Bin, npmBin)
 	}
@@ -68,9 +69,9 @@ func TestRemovalPlanForNativeClaudeKeepsConfiguration(t *testing.T) {
 	t.Setenv("HOME", home)
 	executable := filepath.Join(home, ".local", "bin", "claude")
 	realExecutable := filepath.Join(home, ".local", "share", "claude", "versions", "2.1.328", "claude")
-	plan := removalPlanForExternalCLI(EngineClaude, extResolvedCandidate{
+	plan := removalPlanForExternalCLI(agentproto.EngineClaude, extResolvedCandidate{
 		Valid:          true,
-		Source:         BinarySourceNative,
+		Source:         agentproto.BinarySourceNative,
 		ExecutablePath: executable,
 		RealPath:       realExecutable,
 	}, nil, "")
@@ -93,9 +94,9 @@ func TestRemovalPlanForNativeClaudeKeepsConfiguration(t *testing.T) {
 func TestExternalCLIRemovalRefusesPathsOutsideHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	plan := removalPlanForExternalCLI(EngineGrok, extResolvedCandidate{
+	plan := removalPlanForExternalCLI(agentproto.EngineGrok, extResolvedCandidate{
 		Valid:          true,
-		Source:         BinarySourceSystem,
+		Source:         agentproto.BinarySourceSystem,
 		ExecutablePath: "/usr/local/bin/grok",
 		RealPath:       "/usr/local/lib/grok",
 	}, nil, "")
@@ -105,9 +106,9 @@ func TestExternalCLIRemovalRefusesPathsOutsideHome(t *testing.T) {
 
 	inside := filepath.Join(home, ".local", "bin", "agy")
 	writeRemovalTestExecutable(t, inside, "#!/bin/sh\nexit 0\n")
-	plan = removalPlanForExternalCLI(EngineAntigravity, extResolvedCandidate{
+	plan = removalPlanForExternalCLI(agentproto.EngineAntigravity, extResolvedCandidate{
 		Valid:          true,
-		Source:         BinarySourceSystem,
+		Source:         agentproto.BinarySourceSystem,
 		ExecutablePath: inside,
 		RealPath:       inside,
 	}, nil, "")
@@ -179,11 +180,11 @@ func TestUninstallNativeClaudeAndReloadStatus(t *testing.T) {
 	}
 	defer svc.Close()
 
-	st, err := svc.ExternalCLIBinaryStatus(context.Background(), EngineClaude)
+	st, err := svc.ExternalCLIBinaryStatus(context.Background(), agentproto.EngineClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Installed || st.Source != BinarySourceNative || !st.CanRemove {
+	if !st.Installed || st.Source != agentproto.BinarySourceNative || !st.CanRemove {
 		t.Fatalf("unexpected Claude state before removal: %+v", st)
 	}
 	if !strings.Contains(st.RemoveCommand, ".local/share/claude/versions/2.1.328") {
@@ -195,11 +196,11 @@ func TestUninstallNativeClaudeAndReloadStatus(t *testing.T) {
 		}
 	}
 
-	final, err := svc.UninstallCLIRuntime(context.Background(), EngineClaude)
+	final, err := svc.UninstallCLIRuntime(context.Background(), agentproto.EngineClaude)
 	if err != nil {
 		t.Fatalf("UninstallCLIRuntime: %v", err)
 	}
-	if final.Installed || final.CanRemove || final.Phase != BinaryPhaseIdle {
+	if final.Installed || final.CanRemove || final.Phase != agentproto.BinaryPhaseIdle {
 		t.Fatalf("unexpected Claude state after removal: %+v", final)
 	}
 	if _, err := os.Stat(activeVersion); !os.IsNotExist(err) {
@@ -248,18 +249,18 @@ exit 0
 	defer svc.Close()
 
 	st := svc.ManagedProviderBinaryStatus(context.Background())
-	if !st.Installed || st.Source != BinarySourceHomebrew || !st.CanRemove {
+	if !st.Installed || st.Source != agentproto.BinarySourceHomebrew || !st.CanRemove {
 		t.Fatalf("unexpected Codex Homebrew state: %+v", st)
 	}
 	if st.RemoveCommand != "brew uninstall --cask codex" {
 		t.Fatalf("unexpected Codex removal command: %q", st.RemoveCommand)
 	}
 
-	final, err := svc.UninstallCLIRuntime(context.Background(), EngineCodex)
+	final, err := svc.UninstallCLIRuntime(context.Background(), agentproto.EngineCodex)
 	if err != nil {
 		t.Fatalf("UninstallCLIRuntime: %v", err)
 	}
-	if final.Installed || final.CanRemove || final.Phase != BinaryPhaseIdle {
+	if final.Installed || final.CanRemove || final.Phase != agentproto.BinaryPhaseIdle {
 		t.Fatalf("unexpected Codex state after removal: %+v", final)
 	}
 }
@@ -313,14 +314,14 @@ func TestExternalCLIUninstallIgnoresOtherEngineActiveTurns(t *testing.T) {
 		svc.turnRT.runtimeMu.Unlock()
 	}()
 
-	if got := svc.activeTurnCountForEngine(EngineCodex); got != 1 {
+	if got := svc.activeTurnCountForEngine(agentproto.EngineCodex); got != 1 {
 		t.Fatalf("Codex active turn count = %d, want 1", got)
 	}
-	if got := svc.activeTurnCountForEngine(EngineGrok); got != 0 {
+	if got := svc.activeTurnCountForEngine(agentproto.EngineGrok); got != 0 {
 		t.Fatalf("Grok active turn count = %d, want 0", got)
 	}
 
-	st, err := svc.ExternalCLIBinaryStatus(context.Background(), EngineGrok)
+	st, err := svc.ExternalCLIBinaryStatus(context.Background(), agentproto.EngineGrok)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,11 +329,11 @@ func TestExternalCLIUninstallIgnoresOtherEngineActiveTurns(t *testing.T) {
 		t.Fatalf("unexpected Grok state with an active Codex turn: %+v", st)
 	}
 
-	final, err := svc.UninstallCLIRuntime(context.Background(), EngineGrok)
+	final, err := svc.UninstallCLIRuntime(context.Background(), agentproto.EngineGrok)
 	if err != nil {
 		t.Fatalf("UninstallCLIRuntime: %v", err)
 	}
-	if final.Installed || final.CanRemove || final.Phase != BinaryPhaseIdle {
+	if final.Installed || final.CanRemove || final.Phase != agentproto.BinaryPhaseIdle {
 		t.Fatalf("unexpected Grok state after removal: %+v", final)
 	}
 	for _, path := range []string{executable, grokHomeBin, downloadPath} {

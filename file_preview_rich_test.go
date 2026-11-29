@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	unicodeenc "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -637,7 +637,7 @@ func TestFilePreviewCSVReloadsOnFileChange(t *testing.T) {
 	if err := os.WriteFile(csvPath, []byte("name,score\nAda,37\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.syncFilePreviewAfterFileChange(s1.ID, []agentsvc.FileChangeMeta{{Path: csvPath, Kind: "update"}}, true)
+	a.syncFilePreviewAfterFileChange(s1.ID, []agentproto.FileChangeMeta{{Path: csvPath, Kind: "update"}}, true)
 	tt.Frame()
 	if got := fp.csvCell(0, 1); got != "37" {
 		t.Fatalf("reloaded CSV score = %q, want 37", got)

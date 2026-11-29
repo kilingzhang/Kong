@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +52,7 @@ type WorktreeMCPHandoffResult struct {
 // and kong_worktree_handoff by default. Only ordinary local Git sessions NOT yet in a
 // worktree expose them; non-Git, sidechat/subagent, archived, and already-in-worktree
 // sessions expose 0 worktree MCP tools and incur 0 loopback HTTP overhead.
-func (s *Service) IsSessionEligibleForWorktreeMCP(sess *Session) bool {
+func (s *Service) IsSessionEligibleForWorktreeMCP(sess *agentproto.Session) bool {
 	if s == nil || sess == nil {
 		return false
 	}
@@ -216,7 +217,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 		ProjectID:         proj.ID,
 		ProjectRoot:       proj.RootPath,
 		SessionID:         sid,
-		Origin:            WorktreeOriginSession,
+		Origin:            agentproto.WorktreeOriginSession,
 		Branch:            branch,
 		BaseRef:           strings.TrimSpace(args.BaseRef),
 		StartFromOrigin:   args.StartFromOrigin,
@@ -230,7 +231,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	wtPath := lease.Path
 	wtLeaseID := lease.ID
 	wtBranch := lease.Branch
-	updated, _, err := s.UpdateSessionWorkspace(sid, SessionWorkspacePatch{
+	updated, _, err := s.UpdateSessionWorkspace(sid, agentproto.SessionWorkspacePatch{
 		WorktreePath:         &wtPath,
 		WorktreeLeaseID:      &wtLeaseID,
 		Branch:               &wtBranch,
@@ -272,7 +273,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 
 	// Update MCP gateway snapshot so kong_worktree_* tools hide in the new worktree session.
 	if gw := s.Gateway(); gw != nil {
-		if updater, ok := gw.(interface{ UpdateSessionSnapshot(*Session) }); ok {
+		if updater, ok := gw.(interface{ UpdateSessionSnapshot(*agentproto.Session) }); ok {
 			updater.UpdateSessionSnapshot(&updated)
 		}
 	}
@@ -291,7 +292,7 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 					time.Sleep(25 * time.Millisecond)
 				}
 			}
-			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, TurnOptions{})
+			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, agentproto.TurnOptions{})
 		}(sid, contPrompt)
 	}
 

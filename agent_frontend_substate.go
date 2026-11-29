@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/voice"
 	"sync"
@@ -11,12 +11,12 @@ import (
 
 type agentProviderStatusState struct {
 	catalog                  agentchat.ProviderCatalog
-	daemon                   agentsvc.DaemonStatus
+	daemon                   agentproto.DaemonStatus
 	daemonLoaded             bool
 	daemonLoading            bool
 	daemonUpdatedAt          time.Time
 	daemonErr                string
-	antigravity              agentsvc.AntigravityStatus
+	antigravity              agentproto.AntigravityStatus
 	antigravityLoaded        bool
 	antigravityLoading       bool
 	antigravityUpdatedAt     time.Time
@@ -124,7 +124,7 @@ type agentFrontendCaches struct {
 	gitBranchCache          map[string]*agentGitBranchEntry
 	gitSummaryCache         map[string]*agentGitSummaryEntry
 	imageThumbCache         map[string]*agentThumbEntry
-	skillsByProject         map[string][]agentsvc.SkillMeta
+	skillsByProject         map[string][]agentproto.SkillMeta
 	skillsLoading           map[string]bool
 	skillsCacheGen          map[string]uint64
 	runtimeModeLimits       map[string]*agentRuntimeModeLimitEntry
@@ -136,9 +136,9 @@ type agentFrontendCaches struct {
 }
 
 type agentWorktreeDraftState struct {
-	worktreeSetupBySession    map[string]*agentsvc.WorktreeSetupSnapshot
-	worktreeSettings          *agentsvc.WorktreeSettings
-	worktreeSettingsByServer  map[string]*agentsvc.WorktreeSettings
+	worktreeSetupBySession    map[string]*agentproto.WorktreeSetupSnapshot
+	worktreeSettings          *agentproto.WorktreeSettings
+	worktreeSettingsByServer  map[string]*agentproto.WorktreeSettings
 	lastWorktreeByProject     map[string]lastWorktreeChoice
 	worktreeActionHooks       *worktreeUIActionHooks
 	wtSettingsTargetServerID  string
@@ -161,12 +161,12 @@ type agentWorktreeCleanupState struct {
 	wtSettingsHydrated        bool
 	wtSettingsLoading         bool
 	wtCleanupBusy             bool
-	wtLastCleanupReport       *agentsvc.WorktreeCleanupReport
+	wtLastCleanupReport       *agentproto.WorktreeCleanupReport
 	selectedReposByProject    map[string][]string
 }
 
 type agentCodexBinUIState struct {
-	binary                agentsvc.ProviderBinaryState
+	binary                agentproto.ProviderBinaryState
 	binaryLoaded          bool
 	binaryLoading         bool
 	binaryReqBusy         bool
@@ -195,14 +195,14 @@ type agentAgyBinUIState struct {
 
 type agentExtCLIBinUIState struct {
 	extMoreExpanded           bool
-	extBinaries               map[string]agentsvc.ProviderBinaryState
+	extBinaries               map[string]agentproto.ProviderBinaryState
 	extBinaryLoaded           map[string]bool
 	extBinaryReqBusy          map[string]bool
-	extBinariesByServer       map[string]map[string]agentsvc.ProviderBinaryState
+	extBinariesByServer       map[string]map[string]agentproto.ProviderBinaryState
 	extBinariesServerLoaded   map[string]bool
 	extBinariesServerLoading  map[string]bool
 	extBinariesServerFailedAt map[string]time.Time
-	extModels                 map[string][]agentsvc.ModelOption
+	extModels                 map[string][]agentproto.ModelOption
 	extModelsLoaded           map[string]bool
 	extModelsLoading          map[string]bool
 	extModelsFailedAt         map[string]time.Time
@@ -216,7 +216,7 @@ type agentMediaOverlayState struct {
 	stopTaskConfirmAt     time.Time
 	imagePreview          agentImagePreview
 	imageEditor           agentImageEditor
-	imageEditorOriginals  map[string]agentsvc.MediaInput
+	imageEditorOriginals  map[string]agentproto.MediaInput
 	videoPreview          agentVideoPreview
 	voiceRecorderFactory  func() voice.Recorder
 	voice                 agentVoiceState

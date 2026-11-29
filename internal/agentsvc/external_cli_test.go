@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,14 +40,14 @@ func TestKongCLICommandLifecyclePathAndShadowSafety(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 
 	var evMu sync.Mutex
-	var events []KongCLICommandState
+	var events []agentproto.KongCLICommandState
 
 	svc, err := New(Options{
 		StateDir:                 stateDir,
 		PurePATHOnly:             true,
 		KongCLIHomeDir:           homeDir,
 		KongCLIBundledExecutable: bundledKong,
-		OnKongCLIStateChanged: func(st KongCLICommandState) {
+		OnKongCLIStateChanged: func(st agentproto.KongCLICommandState) {
 			evMu.Lock()
 			events = append(events, st)
 			evMu.Unlock()
@@ -680,7 +681,7 @@ chmod +x %q
 		ClaudeReleasesURL: srv.URL + "/claude",
 		NPMRegistryURL:    srv.URL + "/npm",
 		ExternalInstallCommands: map[string][]string{
-			EnginePi: {"/bin/sh", piInstaller},
+			agentproto.EnginePi: {"/bin/sh", piInstaller},
 		},
 	})
 	if err != nil {
@@ -688,10 +689,10 @@ chmod +x %q
 	}
 	defer svc.Close()
 
-	waitExt := func(driver string, pred func(ProviderBinaryState) bool) ProviderBinaryState {
+	waitExt := func(driver string, pred func(agentproto.ProviderBinaryState) bool) agentproto.ProviderBinaryState {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		var last ProviderBinaryState
+		var last agentproto.ProviderBinaryState
 		for time.Now().Before(deadline) {
 			st, err := svc.ExternalCLIBinaryStatus(context.Background(), driver)
 			if err != nil {
@@ -709,56 +710,56 @@ chmod +x %q
 
 	// Verify initial detection across all 4 drivers
 	all := svc.ExternalCLIRuntimesStatus(context.Background())
-	if !all[EngineClaude].Installed || all[EngineClaude].Source != BinarySourceNative || all[EngineClaude].InstalledVersion != "2.0.70" {
-		t.Fatalf("unexpected initial Claude state: %+v", all[EngineClaude])
+	if !all[agentproto.EngineClaude].Installed || all[agentproto.EngineClaude].Source != agentproto.BinarySourceNative || all[agentproto.EngineClaude].InstalledVersion != "2.0.70" {
+		t.Fatalf("unexpected initial Claude state: %+v", all[agentproto.EngineClaude])
 	}
-	if !all[EngineOpenCode].Installed || all[EngineOpenCode].Source != BinarySourceNative || all[EngineOpenCode].InstalledVersion != "1.2.10" {
-		t.Fatalf("unexpected initial OpenCode state: %+v", all[EngineOpenCode])
+	if !all[agentproto.EngineOpenCode].Installed || all[agentproto.EngineOpenCode].Source != agentproto.BinarySourceNative || all[agentproto.EngineOpenCode].InstalledVersion != "1.2.10" {
+		t.Fatalf("unexpected initial OpenCode state: %+v", all[agentproto.EngineOpenCode])
 	}
-	if !all[EngineGrok].Installed || all[EngineGrok].InstalledVersion != "0.1.8" {
-		t.Fatalf("unexpected initial Grok state: %+v", all[EngineGrok])
+	if !all[agentproto.EngineGrok].Installed || all[agentproto.EngineGrok].InstalledVersion != "0.1.8" {
+		t.Fatalf("unexpected initial Grok state: %+v", all[agentproto.EngineGrok])
 	}
-	if all[EnginePi].Installed || !all[EnginePi].CanInstallManaged {
-		t.Fatalf("expected Pi uninstalled & installable, got %+v", all[EnginePi])
+	if all[agentproto.EnginePi].Installed || !all[agentproto.EnginePi].CanInstallManaged {
+		t.Fatalf("expected Pi uninstalled & installable, got %+v", all[agentproto.EnginePi])
 	}
 
 	// Check & update Claude Code (2.0.70 -> 2.0.80)
-	chkClaude, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineClaude)
+	chkClaude, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), agentproto.EngineClaude)
 	if err != nil || !chkClaude.UpdateAvailable || chkClaude.LatestVersion != "2.0.80" || !chkClaude.CanUpdate {
 		t.Fatalf("CheckExternalCLIBinaryUpdates(claude): st=%+v err=%v", chkClaude, err)
 	}
-	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineClaude); err != nil {
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), agentproto.EngineClaude); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineClaude, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "2.0.80"
+	waitExt(agentproto.EngineClaude, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "2.0.80"
 	})
 
 	// Check & update OpenCode 1.x (1.2.10 -> 1.2.12 via opencode-ai feed & HOME preservation)
-	chkOC, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineOpenCode)
+	chkOC, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), agentproto.EngineOpenCode)
 	if err != nil || !chkOC.UpdateAvailable || chkOC.LatestVersion != "1.2.12" {
 		t.Fatalf("CheckExternalCLIBinaryUpdates(opencode): st=%+v err=%v", chkOC, err)
 	}
-	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineOpenCode); err != nil {
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), agentproto.EngineOpenCode); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineOpenCode, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "1.2.12"
+	waitExt(agentproto.EngineOpenCode, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "1.2.12"
 	})
 	if gotHome, _ := os.ReadFile(openCodeHomeLog); !sameBinaryPath(string(gotHome), homeDir) {
 		t.Fatalf("expected OpenCode upgrade HOME=%s, got %q", homeDir, string(gotHome))
 	}
 
 	// Check & update Grok (0.1.8 -> 0.1.9 with GROK_HOME and stripped npm_config_user_agent)
-	chkGrok, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineGrok)
+	chkGrok, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), agentproto.EngineGrok)
 	if err != nil || !chkGrok.UpdateAvailable || chkGrok.LatestVersion != "0.1.9" {
 		t.Fatalf("CheckExternalCLIBinaryUpdates(grok): st=%+v err=%v", chkGrok, err)
 	}
-	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineGrok); err != nil {
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), agentproto.EngineGrok); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineGrok, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.1.9"
+	waitExt(agentproto.EngineGrok, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.1.9"
 	})
 	realGrokHome := grokHome
 	if r, err := filepath.EvalSymlinks(grokHome); err == nil {
@@ -770,15 +771,15 @@ chmod +x %q
 	}
 
 	// Install Pi (0.52.0), then auto-update when idle (`UpdatePolicy == "auto"`) -> 0.53.0!
-	if _, err := svc.StartExternalCLIBinaryInstall(context.Background(), EnginePi); err != nil {
+	if _, err := svc.StartExternalCLIBinaryInstall(context.Background(), agentproto.EnginePi); err != nil {
 		t.Fatalf("StartExternalCLIBinaryInstall(pi): %v", err)
 	}
-	waitExt(EnginePi, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.Installed && st.InstalledVersion == "0.52.0"
+	waitExt(agentproto.EnginePi, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.Installed && st.InstalledVersion == "0.52.0"
 	})
-	_ = svc.ConfigureExternalCLISharedPolicy(context.Background(), BinaryUpdatePolicyAuto, 2)
+	_ = svc.ConfigureExternalCLISharedPolicy(context.Background(), agentproto.BinaryUpdatePolicyAuto, 2)
 	_ = svc.MaybeAutoCheckExternalCLIBinaries(context.Background(), true)
-	waitExt(EnginePi, func(st ProviderBinaryState) bool {
-		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.53.0" && !st.UpdateAvailable
+	waitExt(agentproto.EnginePi, func(st agentproto.ProviderBinaryState) bool {
+		return st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "0.53.0" && !st.UpdateAvailable
 	})
 }

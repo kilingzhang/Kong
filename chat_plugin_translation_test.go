@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -37,7 +37,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	gw.Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
-		return agentsvc.TurnItemOverlay{
+		return agentproto.TurnItemOverlay{
 			PluginID:     translationPluginID,
 			Kind:         "assistant_translation",
 			OriginalText: in.Text,
@@ -65,7 +65,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	// 1. Before-send is a pure pass-through on the client (server owns turn transform).
 	before, err := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
 		SessionID: "sess-1",
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Prompt:    "帮我修一下构建错误",
 	})
 	if err != nil || before.SentPrompt != "帮我修一下构建错误" || before.UserOverlay != nil {
@@ -103,7 +103,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	rawEv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-1",
 		ItemID:    "item-1",
-		Overlay: agentsvc.TurnItemOverlay{
+		Overlay: agentproto.TurnItemOverlay{
 			PluginID:     translationPluginID,
 			Kind:         "assistant_translation",
 			OriginalText: "Build succeeded.",
@@ -117,7 +117,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	}
 
 	// 4. Manual retranslate triggers plugin.translation.retranslate_item RPC.
-	a.requestItemTranslation("sess-1", agentsvc.EngineCodex, sv, sv.items[0], true)
+	a.requestItemTranslation("sess-1", agentproto.EngineCodex, sv, sv.items[0], true)
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if ov := sv.items[0].ExtensionOverlays[translationPluginID]; ov != nil && ov.Translated == "来自服务端的重新翻译" {
@@ -167,7 +167,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 			Text:      "I fixed the nil pointer dereference.",
 			Status:    "completed",
 			Completed: true,
-			ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 				translationPluginID: {
 					PluginID:   translationPluginID,
 					Kind:       "assistant_translation",
@@ -181,7 +181,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	sv.indexRenderItem(sv.items[1])
 
 	// 1. Retranslate returning {"queued": true} must pass Force=true and MUST NOT clear existing overlay.
-	a.requestItemTranslation("sess-align-1", agentsvc.EngineClaude, sv, sv.items[1], true)
+	a.requestItemTranslation("sess-align-1", agentproto.EngineClaude, sv, sv.items[1], true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && !gotForce {
 		time.Sleep(10 * time.Millisecond)
@@ -197,18 +197,18 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	// 2. Server-echoed English user item (shorter byte length than Chinese!) with hydrated user_translation
 	// overlay merges into the single optimistic user bubble without duplicating, keeping Chinese primary
 	// display text and English sent text.
-	applied := a.applyAgentUserEventItem(sv, agentsvc.SessionEvent{
+	applied := a.applyAgentUserEventItem(sv, agentproto.SessionEvent{
 		SessionID: "sess-align-1",
 		TurnID:    "turn-1",
 		ItemID:    "user-real-1",
 		Type:      "item_started",
 		Text:      "Fix nil ptr",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "user-real-1",
 			Kind:   "user",
 			Status: "completed",
 			Text:   "Fix nil ptr",
-			ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 				translationPluginID: {
 					PluginID:     translationPluginID,
 					Kind:         "user_translation",
@@ -252,7 +252,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	rawUserOv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-align-2",
 		ItemID:    "",
-		Overlay: agentsvc.TurnItemOverlay{
+		Overlay: agentproto.TurnItemOverlay{
 			PluginID:     translationPluginID,
 			Kind:         "user_translation",
 			Status:       "ready",
@@ -279,7 +279,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		Completed:  true,
 		optimistic: true,
 	}}
-	if !a.applyAgentUserEventItem(sv3, agentsvc.SessionEvent{
+	if !a.applyAgentUserEventItem(sv3, agentproto.SessionEvent{
 		SessionID: "sess-align-3",
 		TurnID:    "turn-3",
 		ItemID:    "user-real-3",
@@ -408,12 +408,12 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	sv.items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
 	item := sv.items[0]
 
-	ev := func(status, translated string, ts int64) agentsvc.SessionEvent {
-		return agentsvc.SessionEvent{
+	ev := func(status, translated string, ts int64) agentproto.SessionEvent {
+		return agentproto.SessionEvent{
 			SessionID: "sess-1",
 			ItemID:    "item-1",
-			Type:      agentsvc.SessionEventExtensionOverlay,
-			Overlay: &agentsvc.TurnItemOverlay{
+			Type:      agentproto.SessionEventExtensionOverlay,
+			Overlay: &agentproto.TurnItemOverlay{
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
 				Status:      status,
@@ -493,7 +493,7 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 		gotForce = in.Force
 		called = true
 		mu.Unlock()
-		return agentsvc.TurnItemOverlay{
+		return agentproto.TurnItemOverlay{
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
@@ -518,7 +518,7 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	sv.indexRenderItem(item)
 
 	// Simulate the hover Translate action (force=false) and verify it applies the cached overlay immediately.
-	a.requestItemTranslation("sess-hover-cache", agentsvc.EngineCodex, sv, item, false)
+	a.requestItemTranslation("sess-hover-cache", agentproto.EngineCodex, sv, item, false)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()

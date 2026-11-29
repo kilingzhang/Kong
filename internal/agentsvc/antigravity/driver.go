@@ -5,6 +5,7 @@ package antigravity
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 
@@ -72,7 +73,7 @@ func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConf
 		serverID:     strings.TrimSpace(cfg.ServerID),
 		nativeThread: strings.TrimSpace(cfg.ResumeNativeThreadID),
 		cwd:          strings.TrimSpace(cfg.Cwd),
-		runtimeMode:  agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode),
+		runtimeMode:  agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
 		model:        strings.TrimSpace(cfg.Profile.Model),
 		effort:       strings.TrimSpace(cfg.Profile.Effort),
 		mcpURL:       strings.TrimSpace(cfg.MCPEndpointURL),

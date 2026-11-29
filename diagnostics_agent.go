@@ -2,10 +2,9 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // Codex view diagnostics.
@@ -119,7 +118,7 @@ func diagAgentViewFields(sv *agentSessionView) map[string]any {
 
 // recordCodexHydrateDiag records what hydration returned and whether it shrank
 // the view. beforeItems is the item count captured before the result applied.
-func (a *app) recordAgentHydrateDiag(res agentsvc.HydrateResult, sv *agentSessionView, beforeItems int, preservedLocal bool) {
+func (a *app) recordAgentHydrateDiag(res agentproto.HydrateResult, sv *agentSessionView, beforeItems int, preservedLocal bool) {
 	if !a.agentDiagEnabled() {
 		return
 	}
@@ -157,7 +156,7 @@ func (a *app) recordAgentHydrateDiag(res agentsvc.HydrateResult, sv *agentSessio
 // recordCodexTurnCompletedDiag records what the client held for a turn when the
 // turn finished. A completed turn with items but no answer item is the exact
 // signature of the "Worked for Ns but nothing rendered" report.
-func (a *app) recordAgentTurnCompletedDiag(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) recordAgentTurnCompletedDiag(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if !a.agentDiagEnabled() {
 		return
 	}
@@ -190,7 +189,7 @@ func (a *app) recordAgentTurnCompletedDiag(sv *agentSessionView, ev agentsvc.Ses
 }
 
 // recordCodexAnswerItemDiag records each final assistant item the client commits.
-func (a *app) recordAgentAnswerItemDiag(sv *agentSessionView, ev agentsvc.SessionEvent, ri *agentRenderItem) {
+func (a *app) recordAgentAnswerItemDiag(sv *agentSessionView, ev agentproto.SessionEvent, ri *agentRenderItem) {
 	if !a.agentDiagEnabled() {
 		return
 	}
@@ -347,7 +346,7 @@ func diagAgentRunningToolEntries(sv *agentSessionView, now time.Time) []map[stri
 // starts a new step. Comparing these entries with the completion entry (or the
 // turn-end leftovers entry) later tells background sessions apart from lost
 // completion events.
-func (a *app) recordAgentRunningToolsDiag(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) recordAgentRunningToolsDiag(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if !a.agentDiagEnabled() || sv == nil {
 		return
 	}
@@ -399,7 +398,7 @@ func diagAgentRunningToolCount(sv *agentSessionView) int {
 // recordCodexThoughtCompletedDiag records one thought completion that reached
 // the client and whether its row was still running at that moment. Pairing this
 // with the server's item.completed log shows exactly where a completion is lost.
-func (a *app) recordAgentThoughtCompletedDiag(sv *agentSessionView, ev agentsvc.SessionEvent, ri *agentRenderItem, wasRunning bool) {
+func (a *app) recordAgentThoughtCompletedDiag(sv *agentSessionView, ev agentproto.SessionEvent, ri *agentRenderItem, wasRunning bool) {
 	if !a.agentDiagEnabled() || ri == nil {
 		return
 	}
@@ -418,7 +417,7 @@ func (a *app) recordAgentThoughtCompletedDiag(sv *agentSessionView, ev agentsvc.
 // recordCodexItemRestartedDiag records an item/started that arrived for an
 // already completed item. That inversion leaves the row running with no later
 // completion coming, so the record points at notification reordering.
-func (a *app) recordAgentItemRestartedDiag(sv *agentSessionView, ev agentsvc.SessionEvent, ri *agentRenderItem) {
+func (a *app) recordAgentItemRestartedDiag(sv *agentSessionView, ev agentproto.SessionEvent, ri *agentRenderItem) {
 	if !a.agentDiagEnabled() || ri == nil {
 		return
 	}
@@ -464,7 +463,7 @@ func (a *app) recordAgentOvertakenThoughtsDiag(sessionID, threadID string, settl
 // recordCodexSteerDiag records one mid-turn guidance message and how many tool
 // rows were still running when it arrived. The next model step entry shows
 // whether those rows stay running as background sessions.
-func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if !a.agentDiagEnabled() || sv == nil {
 		return
 	}
@@ -482,7 +481,7 @@ func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentsvc.SessionEven
 // its completion finally arrives. reported_ms is the wall time between the two
 // log entries; a small value means the completion was merely delayed, a large
 // one means the command ran on in the background.
-func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentsvc.SessionEvent, ri *agentRenderItem) {
+func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentproto.SessionEvent, ri *agentRenderItem) {
 	if !a.agentDiagEnabled() || sv == nil || ri == nil || len(sv.diagStaleTools) == 0 {
 		return
 	}
@@ -505,7 +504,7 @@ func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentsvc.Sessi
 
 // recordCodexTurnEndLeftoversDiag records reported rows that still lacked a
 // completion when the turn ended, then clears the tracking map.
-func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if !a.agentDiagEnabled() || sv == nil || len(sv.diagStaleTools) == 0 {
 		return
 	}

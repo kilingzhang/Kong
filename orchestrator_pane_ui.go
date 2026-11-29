@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -175,7 +175,7 @@ func (a *app) closeOrchestratorPaneBlock(blk *UIBlock) {
 func (a *app) orchestratorSlotProfileDetail(tx locales.Messages, slotID string) (modelLabel, effortLabel string) {
 	want := strings.ToLower(strings.TrimSpace(slotID))
 	if want == "" {
-		want = agentsvc.ProfileSlotPlanner
+		want = agentproto.ProfileSlotPlanner
 	}
 	for _, prof := range a.executionProfilesList() {
 		if strings.ToLower(strings.TrimSpace(prof.ID)) == want {
@@ -186,7 +186,7 @@ func (a *app) orchestratorSlotProfileDetail(tx locales.Messages, slotID string) 
 			return modelLabel, effortLabel
 		}
 	}
-	if want == agentsvc.ProfileSlotExecutor {
+	if want == agentproto.ProfileSlotExecutor {
 		return tx.SchedProfilesSlotExecutor(), ""
 	}
 	return tx.SchedProfilesSlotPlanner(), ""
@@ -288,7 +288,7 @@ func resourceMemoryLabel(n uint64) string {
 // resolveSchedulerEventCopy maps structured fixed-flow scheduler events (EventKind + ReasonCode +
 // counters) to localized UI strings, keeping concise business summaries (e.g. plan headline or
 // failure detail) while stripping internal LLM prompts and repetitive boilerplate.
-func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
+func resolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
 	title = strings.TrimSpace(fallbackTitle)
 	detail = strings.TrimSpace(fallbackDetail)
 	if meta != nil {
@@ -349,7 +349,7 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		// Legacy persisted events (emitted before ReasonCode existed) and Goal lifecycle events.
 		lowerTitle := strings.ToLower(title)
 		switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
-		case agentsvc.EventKindProviderSwitch:
+		case agentproto.EventKindProviderSwitch:
 			fromLabel := providerSwitchEngineDisplayLabel(tx, meta.FromPhase)
 			toLabel := providerSwitchEngineDisplayLabel(tx, meta.ToPhase)
 			swTitle := title
@@ -421,7 +421,7 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 	return title, detail
 }
 
-func orchestratorSessionStatusSummary(tx locales.Messages, sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) string {
+func orchestratorSessionStatusSummary(tx locales.Messages, sv *agentSessionView, sess agentproto.Session, orc *agentproto.OrchestratorState) string {
 	if orc == nil || !orc.Enabled {
 		return tx.SchedOrcInactiveNotice()
 	}
@@ -434,7 +434,7 @@ func orchestratorSessionStatusSummary(tx locales.Messages, sv *agentSessionView,
 	return orchestratorPhaseSummary(tx, orc)
 }
 
-func orchestratorPhaseSummary(tx locales.Messages, orc *agentsvc.OrchestratorState) string {
+func orchestratorPhaseSummary(tx locales.Messages, orc *agentproto.OrchestratorState) string {
 	if orc == nil || !orc.Enabled {
 		return tx.SchedOrcInactiveNotice()
 	}
@@ -567,8 +567,8 @@ type orchestratorPaneHeaderArgs struct {
 	p     uiPalette
 	blkID string
 	sv    *agentSessionView
-	sess  agentsvc.Session
-	orc   *agentsvc.OrchestratorState
+	sess  agentproto.Session
+	orc   *agentproto.OrchestratorState
 	st    *orchestratorPaneUIState
 }
 
@@ -595,7 +595,7 @@ func (a *app) renderOrchestratorDisabledCard(c *ui.Context, p uiPalette, blkID, 
 				ui.Text(c, tx.SchedOrcEnableAction()).FontSize(12).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
 			})
 			enableBtn.OnClick(func() {
-				a.triggerOrchestratorEnable(sessID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+				a.triggerOrchestratorEnable(sessID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 				c.Services().Invalidate()
 			})
 		})

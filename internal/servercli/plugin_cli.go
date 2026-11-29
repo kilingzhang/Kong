@@ -11,11 +11,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
@@ -213,7 +213,7 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	}
 
 	stdinBytes, _ := io.ReadAll(io.LimitReader(os.Stdin, 256<<10))
-	var ev agentsvc.DeliverExtensionEventInput
+	var ev agentproto.DeliverExtensionEventInput
 	if len(strings.TrimSpace(string(stdinBytes))) > 0 {
 		if err := json.Unmarshal(stdinBytes, &ev); err != nil {
 			ev.Body = strings.TrimSpace(string(stdinBytes))
@@ -252,7 +252,7 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	}
 	defer c.Close(ctx)
 
-	var out agentsvc.DeliverExtensionEventOutput
+	var out agentproto.DeliverExtensionEventOutput
 	_, err = c.Call(ctx, "plugin.deliver_event", kongrpc.PluginDeliverEventRPCInput{
 		PluginID: *pluginID,
 		Event:    ev,
@@ -262,7 +262,7 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 		return 1
 	}
 	if out.Unsubscribe || out.SessionClosed {
-		return agentsvc.ExitCodeExtensionUnsubscribe
+		return agentproto.ExitCodeExtensionUnsubscribe
 	}
 	enc, _ := json.Marshal(out)
 	fmt.Println(string(enc))
@@ -406,12 +406,12 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 		argv = strings.Fields(*rawArgs)
 	}
 	resolvedCwd, kind, slug := parseArtideckNotifyArgv(baseCwd, argv)
-	in := agentsvc.NotifyArtifactInput{
+	in := agentproto.NotifyArtifactInput{
 		PluginID:         *pluginID,
 		SessionID:        sessionID,
 		ProviderThreadID: providerThreadID,
 		ProjectRoot:      resolvedCwd,
-		Artifact: agentsvc.ArtifactCardMeta{
+		Artifact: agentproto.ArtifactCardMeta{
 			PluginID: *pluginID,
 			Kind:     kind,
 			Slug:     slug,

@@ -5,6 +5,8 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/usagesvc"
 	"os"
 	"path/filepath"
@@ -47,7 +49,7 @@ type codexWireRPCEvent struct {
 }
 
 type codexWireTurnState struct {
-	summary           CodexWireTurnSummary
+	summary           agentproto.CodexWireTurnSummary
 	startContextTok   int64
 	hasStartContext   bool
 	hasActivity       bool
@@ -103,8 +105,8 @@ type codexWireRolloutState struct {
 	tier200To272       codexWireTokenBucket
 	tierOver272        codexWireTokenBucket
 	modelOrder         []string
-	modelStats         map[string]*CodexWireModelStats
-	entries            []CodexWireTraceEntry
+	modelStats         map[string]*agentproto.CodexWireModelStats
+	entries            []agentproto.CodexWireTraceEntry
 	turns              []*codexWireTurnState
 	totalEntries       int
 }
@@ -400,16 +402,16 @@ func wireTraceCacheKey(threadID string, segments []string) string {
 
 // LoadCodexWireTrace returns an incremental or full low-level Codex wire & rollout inspection snapshot
 // across all chronological rollout segments for the thread, with per-model token, cache, and USD metrics.
-func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afterOffset int64, limit int) (CodexWireTraceSnapshot, error) {
+func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return CodexWireTraceSnapshot{}, ErrSessionNotFound
+		return agentproto.CodexWireTraceSnapshot{}, ErrSessionNotFound
 	}
 	sess, _, ok := s.store.FindSessionAny(sid)
 	if !ok {
-		return CodexWireTraceSnapshot{}, ErrSessionNotFound
+		return agentproto.CodexWireTraceSnapshot{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		return s.loadAntigravityWireTrace(ctx, sess, afterOffset, limit)
 	}
 	if limit <= 0 {
@@ -423,8 +425,8 @@ func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afte
 	segments := resolveCodexRolloutSegmentsFromDisk(threadID, sess.CreatedAt)
 
 	// If not found on disk yet, try thread/read on an already-running Codex process (never spawns a new one if idle).
-	if len(segments) == 0 && threadID != "" && sess.EffectiveEngine() == EngineCodex {
-		if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+	if len(segments) == 0 && threadID != "" && sess.EffectiveEngine() == agentproto.EngineCodex {
+		if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 			if rr, ok := drv.(RolloutPathResolver); ok && rr != nil {
 				rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				if rolloutPath, found := rr.ResolveThreadRolloutPath(rpcCtx, threadID); found && strings.TrimSpace(rolloutPath) != "" {
@@ -443,7 +445,7 @@ func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afte
 	if len(segments) > 0 {
 		latestPath = segments[len(segments)-1]
 	}
-	out := CodexWireTraceSnapshot{
+	out := agentproto.CodexWireTraceSnapshot{
 		SessionID:   sid,
 		ThreadID:    threadID,
 		RolloutPath: latestPath,
@@ -501,7 +503,7 @@ func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afte
 			currentModel:      strings.TrimSpace(sess.UserSelection.Model),
 			currentEffort:     strings.TrimSpace(sess.UserSelection.Effort),
 			pendingCompactIdx: -1,
-			modelStats:        make(map[string]*CodexWireModelStats),
+			modelStats:        make(map[string]*agentproto.CodexWireModelStats),
 		}
 		if len(wireTraceRolloutCache) >= 128 {
 			clear(wireTraceRolloutCache)
@@ -536,7 +538,7 @@ func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afte
 	out.CompactionCount = state.compactionCount
 	out.TotalEntries = state.totalEntries
 
-	models := make([]CodexWireModelStats, 0, len(state.modelOrder))
+	models := make([]agentproto.CodexWireModelStats, 0, len(state.modelOrder))
 	for _, m := range state.modelOrder {
 		if ms := state.modelStats[m]; ms != nil {
 			cp := *ms
@@ -603,7 +605,7 @@ func estimateSingleModelAcrossBuckets(rateTable usagesvc.RateTable, model string
 		if entry.b.uncached == 0 && entry.b.cached == 0 && entry.b.output == 0 {
 			continue
 		}
-		c, s, priced := usagesvc.EstimateTokensCost(rateTable, rateKey, usagesvc.TokenTotals{
+		c, s, priced := usagesvc.EstimateTokensCost(rateTable, rateKey, kongproto.TokenTotals{
 			UncachedInputTokens: entry.b.uncached,
 			CachedInputTokens:   entry.b.cached,
 			OutputTokens:        entry.b.output,
@@ -629,10 +631,10 @@ func normalizeWireModelDedupKey(model string) string {
 func buildCodexWireDiagnosticsAndEstimatesLocked(
 	rateTable usagesvc.RateTable,
 	state *codexWireRolloutState,
-	models []CodexWireModelStats,
+	models []agentproto.CodexWireModelStats,
 	actualTotalCost float64,
-) (CodexWireDiagnostics, []CodexWireSingleModelEstimate) {
-	var diag CodexWireDiagnostics
+) (agentproto.CodexWireDiagnostics, []agentproto.CodexWireSingleModelEstimate) {
+	var diag agentproto.CodexWireDiagnostics
 	diag.ModelSwitchCount = state.modelSwitchCount
 	diag.SwitchCacheDrops = state.switchCacheDrops
 	diag.LowCacheCallCount = state.lowCacheCalls
@@ -643,7 +645,7 @@ func buildCodexWireDiagnosticsAndEstimatesLocked(
 		tok := ms.InputTokens + ms.OutputTokens
 		totalTok += tok
 		totalCalls += ms.Calls
-		isPriced := ms.CostUSD > 0 || (ms.CostSource != "" && ms.CostSource != string(usagesvc.CostSourceUnpriced))
+		isPriced := ms.CostUSD > 0 || (ms.CostSource != "" && ms.CostSource != string(kongproto.CostSourceUnpriced))
 		if isPriced {
 			pricedTok += tok
 		} else {
@@ -690,7 +692,7 @@ func buildCodexWireDiagnosticsAndEstimatesLocked(
 	}
 
 	seen := make(map[string]bool, len(models))
-	estimates := make([]CodexWireSingleModelEstimate, 0, len(models))
+	estimates := make([]agentproto.CodexWireSingleModelEstimate, 0, len(models))
 	totalM := float64(totalTok) / 1_000_000.0
 
 	// Only project onto models that actually ran in this session (never unrelated benchmark models).
@@ -704,7 +706,7 @@ func buildCodexWireDiagnosticsAndEstimatesLocked(
 			continue
 		}
 		seen[key] = true
-		item := CodexWireSingleModelEstimate{
+		item := agentproto.CodexWireSingleModelEstimate{
 			Model:            ms.Model,
 			InSession:        true,
 			EstCostUSD:       estCost,

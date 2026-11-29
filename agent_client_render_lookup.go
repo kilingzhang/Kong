@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -269,8 +269,8 @@ func (s *agentFrontendState) ensurePaneView(blockID string) *agentPaneView {
 	return pv
 }
 
-func (a *app) agentUserProjects() []agentsvc.Project {
-	out := make([]agentsvc.Project, len(a.agent.index.Projects))
+func (a *app) agentUserProjects() []agentproto.Project {
+	out := make([]agentproto.Project, len(a.agent.index.Projects))
 	copy(out, a.agent.index.Projects)
 	return out
 }
@@ -327,9 +327,9 @@ func (a *app) ensureAgentLookupMaps() {
 	a.agent.statCaches.lookupProjLastID = pLast
 }
 
-func (a *app) agentFindProject(projectID string) (agentsvc.Project, bool) {
+func (a *app) agentFindProject(projectID string) (agentproto.Project, bool) {
 	if projectID == "" {
-		return agentsvc.Project{}, false
+		return agentproto.Project{}, false
 	}
 	a.ensureAgentLookupMaps()
 	if idx, ok := a.agent.statCaches.projectIdxByID[projectID]; ok && idx >= 0 && idx < len(a.agent.index.Projects) && a.agent.index.Projects[idx].ID == projectID {
@@ -340,12 +340,12 @@ func (a *app) agentFindProject(projectID string) (agentsvc.Project, bool) {
 			return p, true
 		}
 	}
-	return agentsvc.Project{}, false
+	return agentproto.Project{}, false
 }
 
-func (a *app) agentFindSession(sessionID string) (agentsvc.Session, bool) {
+func (a *app) agentFindSession(sessionID string) (agentproto.Session, bool) {
 	if sessionID == "" {
-		return agentsvc.Session{}, false
+		return agentproto.Session{}, false
 	}
 	a.ensureAgentLookupMaps()
 	if idx, ok := a.agent.statCaches.sessionIdxByID[sessionID]; ok && idx >= 0 && idx < len(a.agent.index.Sessions) && a.agent.index.Sessions[idx].ID == sessionID {
@@ -356,7 +356,7 @@ func (a *app) agentFindSession(sessionID string) (agentsvc.Session, bool) {
 			return s, true
 		}
 	}
-	return agentsvc.Session{}, false
+	return agentproto.Session{}, false
 }
 
 func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
@@ -366,7 +366,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 	nowMs := time.Now().UnixMilli()
 	visibleActive := a.isActiveSessionVisibleForAutoRead() && a.activeSidebarSessionID(nil) == sessionID
 	hasPendingBg := false
-	updateStatus := func(sessions []agentsvc.Session, track bool) {
+	updateStatus := func(sessions []agentproto.Session, track bool) {
 		for i := range sessions {
 			if sessions[i].ID != sessionID {
 				continue
@@ -430,11 +430,11 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 // mutateAgentIndexSession applies fn to the matching session across both the
 // merged agent index and the owning host's backing index snapshot so concurrent
 // rebuildMergedAgentIndex calls from other hosts cannot clobber local updates.
-func (a *app) mutateAgentIndexSession(sessionID string, fn func(s *agentsvc.Session) bool) bool {
+func (a *app) mutateAgentIndexSession(sessionID string, fn func(s *agentproto.Session) bool) bool {
 	if a == nil || sessionID == "" || fn == nil {
 		return false
 	}
-	update := func(sessions []agentsvc.Session) bool {
+	update := func(sessions []agentproto.Session) bool {
 		for i := range sessions {
 			if sessions[i].ID == sessionID {
 				return fn(&sessions[i])
@@ -458,7 +458,7 @@ func (a *app) mutateAgentIndexSession(sessionID string, fn func(s *agentsvc.Sess
 // owning host's backing index snapshot so a concurrent rebuildMergedAgentIndex
 // triggered by another host cannot clobber background task counts from turn_completed.
 func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeupPending bool) {
-	a.mutateAgentIndexSession(sessionID, func(s *agentsvc.Session) bool {
+	a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 		s.BackgroundTaskCount = count
 		s.BackgroundWakeupPending = wakeupPending
 		if (count > 0 || wakeupPending) && s.Status == "idle" {
@@ -477,20 +477,20 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 // reconcileAgentSessionRuntimeStatus aligns the merged and backing host index
 // entries with an authoritative attach/hydrate session snapshot so sidebar and
 // composer active-work indicators never stay stuck on stale running state.
-func equalAgentTurnStall(a, b *agentsvc.SessionStallState) bool {
+func equalAgentTurnStall(a, b *agentproto.SessionStallState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	return *a == *b
 }
 
-func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative agentsvc.Session) bool {
+func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative agentproto.Session) bool {
 	if sessionID == "" || authoritative.Status == "" {
 		return false
 	}
 	changed := false
 	wasActive := false
-	update := func(sessions []agentsvc.Session, track bool) {
+	update := func(sessions []agentproto.Session, track bool) {
 		for i := range sessions {
 			if sessions[i].ID != sessionID {
 				continue
@@ -581,11 +581,11 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 	return changed
 }
 
-func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch bool) {
+func (a *app) onAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch bool) {
 	a.reconcileAgentServerConnected(bootIndex, sameEpoch, true)
 }
 
-func (a *app) reconcileAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch, refreshRuntimes bool) {
+func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch, refreshRuntimes bool) {
 	a.recordLocalAgentIndex(bootIndex)
 	for _, sess := range bootIndex.Sessions {
 		if sess.HasActiveWork() {

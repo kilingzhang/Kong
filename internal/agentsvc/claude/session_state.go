@@ -4,6 +4,7 @@ package claude
 
 import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"sync"
 	"time"
@@ -107,16 +108,16 @@ type claudeUsageLedgerState struct {
 	steeredFallbackText string
 	modelLedger         protocol.ModelLedger
 	contextWindows      map[string]int64
-	lastTurnUsage       *agentsvc.TokenUsageSnapshot
+	lastTurnUsage       *agentproto.TokenUsageSnapshot
 	curMsgID            string
 	curMsgStepCounted   bool
 	curMsgUsage         *claudeStreamMessageUsage
-	lastStepUsage       *agentsvc.TokenUsageSnapshot
-	turnStepCum         agentsvc.TokenUsageSnapshot
+	lastStepUsage       *agentproto.TokenUsageSnapshot
+	turnStepCum         agentproto.TokenUsageSnapshot
 	compactionTokens    int64
 	hasCompactionTokens bool
 	promptCacheTTLMs    int64
-	cumUsage            agentsvc.TokenUsageSnapshot
+	cumUsage            agentproto.TokenUsageSnapshot
 	attachmentBudget    *protocol.AttachmentBudget
 	stepStartedAt       time.Time
 	stepMeasured        bool

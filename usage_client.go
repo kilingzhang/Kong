@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
-	"kong/internal/usagesvc"
 	"kong/locales"
 )
 
@@ -32,7 +31,7 @@ type usagePriceDraftRow struct {
 type usageState struct {
 	open                 bool
 	hostData             usageHostSnapshotsState
-	limits               map[string]usagesvc.LimitsSnapshot
+	limits               map[string]kongproto.LimitsSnapshot
 	refreshing           bool
 	scroll               ui.ScrollState
 	chartPlotHandle      ui.Handle
@@ -56,14 +55,14 @@ type usageHostSnapshotsState struct {
 	hostsMenuOpen     bool
 	providersMenuOpen bool
 	unpricedInfoOpen  bool
-	summaries         map[string]usagesvc.Summary
+	summaries         map[string]kongproto.Summary
 	summaryErr        map[string]string
 	summaryLoading    map[string]bool
 	limitsErr         map[string]string
 	limitsLoading     map[string]bool
 	limitsLastAutoAt  map[string]time.Time
 	limitsNow         time.Time
-	settingsByHost    map[string]usagesvc.UsageSettings
+	settingsByHost    map[string]kongproto.UsageSettings
 	hostIncompatible  map[string]bool
 	summaryGen        uint64
 	limitsGen         uint64
@@ -73,13 +72,13 @@ type usageHostSnapshotsState struct {
 	redeemStatus      string
 	redeemErr         string
 	redeemConfirmDesc string
-	redeemInput       usagesvc.ConsumeResetCreditInput
+	redeemInput       kongproto.ConsumeResetCreditInput
 	redeemHostID      string
 }
 
 type usageDialogsState struct {
 	modelDialogOpen         bool
-	activeModelProvider     usagesvc.ProviderKind
+	activeModelProvider     kongproto.ProviderKind
 	activeModelID           string
 	priceDialogOpen         bool
 	priceDialogInitialModel string
@@ -100,17 +99,17 @@ type usageDialogsState struct {
 
 func newUsageState() usageState {
 	return usageState{
-		limits:         make(map[string]usagesvc.LimitsSnapshot),
+		limits:         make(map[string]kongproto.LimitsSnapshot),
 		revealedEmails: make(map[string]bool),
 		chartHoverIdx:  -1,
 		hostData: usageHostSnapshotsState{
-			summaries:        make(map[string]usagesvc.Summary),
+			summaries:        make(map[string]kongproto.Summary),
 			summaryErr:       make(map[string]string),
 			summaryLoading:   make(map[string]bool),
 			limitsErr:        make(map[string]string),
 			limitsLoading:    make(map[string]bool),
 			limitsLastAutoAt: make(map[string]time.Time),
-			settingsByHost:   make(map[string]usagesvc.UsageSettings),
+			settingsByHost:   make(map[string]kongproto.UsageSettings),
 			hostIncompatible: make(map[string]bool),
 		},
 	}
@@ -256,21 +255,21 @@ func (a *app) selectUsageBreakdownTab(tab string) {
 	a.preferencesChanged()
 }
 
-func (a *app) usageHiddenProvidersSet() map[usagesvc.ProviderKind]bool {
+func (a *app) usageHiddenProvidersSet() map[kongproto.ProviderKind]bool {
 	if len(a.prefs.Usage.HiddenProviders) == 0 {
 		return nil
 	}
-	out := make(map[usagesvc.ProviderKind]bool, len(a.prefs.Usage.HiddenProviders))
+	out := make(map[kongproto.ProviderKind]bool, len(a.prefs.Usage.HiddenProviders))
 	for _, raw := range a.prefs.Usage.HiddenProviders {
-		out[usagesvc.ProviderKind(raw)] = true
+		out[kongproto.ProviderKind(raw)] = true
 	}
 	return out
 }
 
-func (a *app) toggleUsageProviderHidden(prov usagesvc.ProviderKind) {
+func (a *app) toggleUsageProviderHidden(prov kongproto.ProviderKind) {
 	hidden := a.usageHiddenProvidersSet()
 	if hidden == nil {
-		hidden = make(map[usagesvc.ProviderKind]bool)
+		hidden = make(map[kongproto.ProviderKind]bool)
 	}
 	if hidden[prov] {
 		delete(hidden, prov)
@@ -278,7 +277,7 @@ func (a *app) toggleUsageProviderHidden(prov usagesvc.ProviderKind) {
 		hidden[prov] = true
 	}
 	var next []string
-	for _, p := range usagesvc.AllProviders {
+	for _, p := range kongproto.AllProviders {
 		if hidden[p] {
 			next = append(next, string(p))
 		}
@@ -370,7 +369,7 @@ func (a *app) publishUsage(fn func()) {
 }
 
 func (a *app) fetchUsageSummaries(force bool) {
-	win := usagesvc.MakeWindow(a.prefs.Usage.WindowDays, time.Now(), nil)
+	win := kongproto.MakeWindow(a.prefs.Usage.WindowDays, time.Now(), nil)
 	winID := win.SinceDay + "|" + win.UntilDay + "|" + string(win.Resolution) + "|" + win.TimeZone
 	targetIDs := a.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
@@ -422,7 +421,7 @@ func (a *app) fetchUsageSummaries(force bool) {
 	for _, sid := range queued {
 		hostID := sid
 		run := func() {
-			var sum usagesvc.Summary
+			var sum kongproto.Summary
 			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			err := a.callUsageRPC(ctx, hostID, "usage.summary", in, &sum)
 			cancel()
@@ -502,7 +501,7 @@ func (a *app) fetchUsageLimits(force bool) {
 	for _, sid := range queued {
 		hostID := sid
 		run := func() {
-			var snap usagesvc.LimitsSnapshot
+			var snap kongproto.LimitsSnapshot
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			err := a.callUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
 			cancel()
@@ -539,7 +538,7 @@ func (a *app) fetchUsageLimits(force bool) {
 	}
 }
 
-func (a *app) applyUsageSettingsEvent(serverID string, settings usagesvc.UsageSettings) {
+func (a *app) applyUsageSettingsEvent(serverID string, settings kongproto.UsageSettings) {
 	sid := normalizeServerID(serverID)
 	a.usage.hostData.settingsByHost[sid] = settings.Clone()
 	if a.usage.open && a.prefs.Usage.Metric != "limits" {
@@ -548,10 +547,10 @@ func (a *app) applyUsageSettingsEvent(serverID string, settings usagesvc.UsageSe
 	}
 }
 
-func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderAccountLimits) {
+func (a *app) applyUsageRateLimitsEvent(serverID string, acct kongproto.ProviderAccountLimits) {
 	sid := normalizeServerID(serverID)
 	snap := a.usage.limits[sid]
-	mergePreservingMeta := func(prev, next usagesvc.ProviderAccountLimits) usagesvc.ProviderAccountLimits {
+	mergePreservingMeta := func(prev, next kongproto.ProviderAccountLimits) kongproto.ProviderAccountLimits {
 		if next.ResetCredits == nil {
 			next.ResetCredits = prev.ResetCredits
 		}
@@ -594,11 +593,11 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 			break
 		}
 	}
-	if !replaced && acct.Driver == usagesvc.ProviderCodex && acct.Email == "" && acct.AccountKey == "codex-default" {
+	if !replaced && acct.Driver == kongproto.ProviderCodex && acct.Email == "" && acct.AccountKey == "codex-default" {
 		agentIdx := -1
 		codexCount := 0
 		for i := range snap.Accounts {
-			if snap.Accounts[i].Driver == usagesvc.ProviderCodex {
+			if snap.Accounts[i].Driver == kongproto.ProviderCodex {
 				agentIdx = i
 				codexCount++
 			}
@@ -622,31 +621,31 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 	}
 }
 
-func (a *app) currentMergedUsage() (usagesvc.Window, usagesvc.MergedUsage, bool) {
-	win := usagesvc.MakeWindow(a.prefs.Usage.WindowDays, time.Now(), nil)
+func (a *app) currentMergedUsage() (kongproto.Window, kongproto.MergedUsage, bool) {
+	win := kongproto.MakeWindow(a.prefs.Usage.WindowDays, time.Now(), nil)
 	targetIDs := a.usageSelectedHostIDs()
-	envs := make([]usagesvc.EnvSummaryInput, 0, len(targetIDs))
+	envs := make([]kongproto.EnvSummaryInput, 0, len(targetIDs))
 	loading := false
 	for _, sid := range targetIDs {
 		if a.usage.hostData.summaryLoading[sid] {
 			loading = true
 		}
 		if sum, ok := a.usage.hostData.summaries[sid]; ok {
-			envs = append(envs, usagesvc.EnvSummaryInput{
+			envs = append(envs, kongproto.EnvSummaryInput{
 				ServerID:    sid,
 				ServerLabel: a.serverLabel(sid),
 				Summary:     sum,
 			})
 		}
 	}
-	merged := usagesvc.MergeSummaries(envs, a.usageHiddenProvidersSet())
+	merged := kongproto.MergeSummaries(envs, a.usageHiddenProvidersSet())
 	return win, merged, loading
 }
 
-func (a *app) currentLimitPools() ([]usagesvc.LimitPool, bool) {
+func (a *app) currentLimitPools() ([]kongproto.LimitPool, bool) {
 	targetIDs := a.usageSelectedHostIDs()
 	hidden := a.usageHiddenProvidersSet()
-	var accounts []usagesvc.HostLimitAccount
+	var accounts []kongproto.HostLimitAccount
 	loading := false
 	for _, sid := range targetIDs {
 		if a.usage.hostData.limitsLoading[sid] {
@@ -661,7 +660,7 @@ func (a *app) currentLimitPools() ([]usagesvc.LimitPool, bool) {
 			if hidden[acct.Driver] {
 				continue
 			}
-			accounts = append(accounts, usagesvc.HostLimitAccount{
+			accounts = append(accounts, kongproto.HostLimitAccount{
 				ServerID:    sid,
 				ServerLabel: label,
 				Account:     acct,
@@ -672,75 +671,75 @@ func (a *app) currentLimitPools() ([]usagesvc.LimitPool, bool) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return usagesvc.CollectLimitPools(accounts, now), loading
+	return kongproto.CollectLimitPools(accounts, now), loading
 }
 
-func usageProviderDisplayName(p usagesvc.ProviderKind) string {
+func usageProviderDisplayName(p kongproto.ProviderKind) string {
 	switch p {
-	case usagesvc.ProviderCodex:
+	case kongproto.ProviderCodex:
 		return "Codex"
-	case usagesvc.ProviderClaude:
+	case kongproto.ProviderClaude:
 		return "Claude Code"
-	case usagesvc.ProviderGrok:
+	case kongproto.ProviderGrok:
 		return "Grok Build"
-	case usagesvc.ProviderCursor:
+	case kongproto.ProviderCursor:
 		return "Cursor"
-	case usagesvc.ProviderOpenCode:
+	case kongproto.ProviderOpenCode:
 		return "OpenCode"
-	case usagesvc.ProviderAntigravity:
+	case kongproto.ProviderAntigravity:
 		return "Antigravity"
-	case usagesvc.ProviderPi:
+	case kongproto.ProviderPi:
 		return "Pi"
-	case usagesvc.ProviderMuse:
+	case kongproto.ProviderMuse:
 		return "Muse Code"
 	default:
 		return string(p)
 	}
 }
 
-func usageProviderIcon(p usagesvc.ProviderKind) iconRef {
+func usageProviderIcon(p kongproto.ProviderKind) iconRef {
 	switch p {
-	case usagesvc.ProviderCodex:
+	case kongproto.ProviderCodex:
 		return codexBrandIcon
-	case usagesvc.ProviderClaude:
+	case kongproto.ProviderClaude:
 		return claudeCodeBrandIcon
-	case usagesvc.ProviderGrok:
+	case kongproto.ProviderGrok:
 		return grokBrandIcon
-	case usagesvc.ProviderCursor:
+	case kongproto.ProviderCursor:
 		return cursorBrandIcon
-	case usagesvc.ProviderOpenCode:
+	case kongproto.ProviderOpenCode:
 		return openCodeBrandIcon
-	case usagesvc.ProviderAntigravity:
+	case kongproto.ProviderAntigravity:
 		return antigravityBrandIcon
-	case usagesvc.ProviderPi:
+	case kongproto.ProviderPi:
 		return piBrandIcon
-	case usagesvc.ProviderMuse:
+	case kongproto.ProviderMuse:
 		return museBrandIcon
 	default:
 		return codexBrandIcon
 	}
 }
 
-func usageProviderSeriesColor(t *ui.Theme, p uiPalette, prov usagesvc.ProviderKind) ui.Color {
+func usageProviderSeriesColor(t *ui.Theme, p uiPalette, prov kongproto.ProviderKind) ui.Color {
 	switch prov {
-	case usagesvc.ProviderCodex:
+	case kongproto.ProviderCodex:
 		return p.Text
-	case usagesvc.ProviderClaude:
+	case kongproto.ProviderClaude:
 		return ui.Hex("#d97757")
-	case usagesvc.ProviderGrok:
+	case kongproto.ProviderGrok:
 		if t != nil && t.Dark {
 			return ui.Hex("#a5b4fc")
 		}
 		return ui.Hex("#4f46e5")
-	case usagesvc.ProviderCursor:
+	case kongproto.ProviderCursor:
 		return ui.Hex("#8b8b8b")
-	case usagesvc.ProviderOpenCode:
+	case kongproto.ProviderOpenCode:
 		return ui.Hex("#5b9bbd")
-	case usagesvc.ProviderAntigravity:
+	case kongproto.ProviderAntigravity:
 		return ui.Hex("#8c7bd1")
-	case usagesvc.ProviderPi:
+	case kongproto.ProviderPi:
 		return ui.Hex("#4d9f8a")
-	case usagesvc.ProviderMuse:
+	case kongproto.ProviderMuse:
 		return ui.Hex("#0866ff")
 	default:
 		return p.Accent
@@ -806,5 +805,5 @@ func usageResetCountdownText(resetsAt string, now time.Time, tx locales.Messages
 	if rem < time.Minute {
 		return tx.UsageLimitsResetsSoon()
 	}
-	return tx.UsageLimitsResetsIn(usagesvc.FormatCompactDuration(rem))
+	return tx.UsageLimitsResetsIn(kongproto.FormatCompactDuration(rem))
 }

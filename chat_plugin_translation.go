@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -18,14 +18,14 @@ const translationPluginID = "translation"
 
 // translationAgentEngines lists Kong's supported coding-agent engines for the per-Agent settings matrix.
 var translationAgentEngines = []string{
-	agentsvc.EngineCodex,
-	agentsvc.EngineClaude,
-	agentsvc.EngineAntigravity,
-	agentsvc.EngineOpenCode,
-	agentsvc.EnginePi,
-	agentsvc.EngineGrok,
-	agentsvc.EngineKimi,
-	agentsvc.EngineCursor,
+	agentproto.EngineCodex,
+	agentproto.EngineClaude,
+	agentproto.EngineAntigravity,
+	agentproto.EngineOpenCode,
+	agentproto.EnginePi,
+	agentproto.EngineGrok,
+	agentproto.EngineKimi,
+	agentproto.EngineCursor,
 }
 
 // translationPluginRuntime holds ONLY pure UI transient state (settings form
@@ -129,7 +129,7 @@ type chatBeforeSendInput struct {
 
 type chatBeforeSendResult struct {
 	SentPrompt   string
-	UserOverlay  *agentsvc.TurnItemOverlay
+	UserOverlay  *agentproto.TurnItemOverlay
 	ExtraContext string
 }
 
@@ -207,7 +207,7 @@ func (a *app) translationEnabledFor(sessionID, engine string) bool {
 	if v, ok := lookupTranslationSessionOverride(a.prefs.Translation.SessionOverrides, sessionID); ok {
 		return v
 	}
-	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
+	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
 		if v, ok := a.prefs.Translation.AgentOverrides[eng]; ok {
 			return v
 		}
@@ -222,7 +222,7 @@ func (a *app) translationScopeSource(sessionID, engine string) string {
 	if _, ok := lookupTranslationSessionOverride(a.prefs.Translation.SessionOverrides, sessionID); ok {
 		return "session"
 	}
-	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
+	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
 		if _, ok := a.prefs.Translation.AgentOverrides[eng]; ok {
 			return "agent"
 		}
@@ -234,7 +234,7 @@ func (a *app) translationAgentEnabled(engine string) bool {
 	if a == nil {
 		return true
 	}
-	if eng := agentsvc.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
+	if eng := agentproto.NormalizeEngine(engine); eng != "" && len(a.prefs.Translation.AgentOverrides) > 0 {
 		if v, ok := a.prefs.Translation.AgentOverrides[eng]; ok {
 			return v
 		}
@@ -282,7 +282,7 @@ func (a *app) setTranslationAgentOverride(engine string, enabled bool) {
 	if a == nil {
 		return
 	}
-	eng := agentsvc.NormalizeEngine(engine)
+	eng := agentproto.NormalizeEngine(engine)
 	if eng == "" {
 		return
 	}
@@ -509,7 +509,7 @@ func (a *app) runChatBeforeSendTranslation(_ context.Context, in chatBeforeSendI
 // Server-hosted translation owns user overlay creation and persistence; we keep
 // only a lightweight UI lookup map so queued-turn edit / rollback / failed-turn
 // draft restore can recover the user's original prompt when translated.
-func (a *app) recordPendingUserTranslation(sessionID, blockID, sentPrompt string, ov *agentsvc.TurnItemOverlay, _ string) {
+func (a *app) recordPendingUserTranslation(sessionID, blockID, sentPrompt string, ov *agentproto.TurnItemOverlay, _ string) {
 	if a == nil || ov == nil {
 		return
 	}
@@ -531,14 +531,16 @@ func (a *app) recordPendingUserTranslation(sessionID, blockID, sentPrompt string
 	a.subsystems.translation.pendingUserOrig[sent] = orig
 	a.subsystems.translation.mu.Unlock()
 }
-func (a *app) consumePendingExtraContext(string, string) string                           { return "" }
-func (a *app) consumePendingUserOverlay(string, string, string) *agentsvc.TurnItemOverlay { return nil }
-func (a *app) userOverlayContentHash(*agentsvc.TurnItemOverlay, string) string            { return "" }
-func (a *app) attachAndPersistPendingUserOverlay(string, string, string, *agentRenderItem) *agentsvc.TurnItemOverlay {
+func (a *app) consumePendingExtraContext(string, string) string { return "" }
+func (a *app) consumePendingUserOverlay(string, string, string) *agentproto.TurnItemOverlay {
 	return nil
 }
-func (a *app) recordQueuedUserOverlay(string, string, *agentsvc.TurnItemOverlay) {}
-func (a *app) lookupQueuedUserOverlay(string, string) *agentsvc.TurnItemOverlay  { return nil }
+func (a *app) userOverlayContentHash(*agentproto.TurnItemOverlay, string) string { return "" }
+func (a *app) attachAndPersistPendingUserOverlay(string, string, string, *agentRenderItem) *agentproto.TurnItemOverlay {
+	return nil
+}
+func (a *app) recordQueuedUserOverlay(string, string, *agentproto.TurnItemOverlay) {}
+func (a *app) lookupQueuedUserOverlay(string, string) *agentproto.TurnItemOverlay  { return nil }
 func (a *app) userOriginalPromptForSent(sessionID, blockID, sentPrompt string) string {
 	if a == nil || sentPrompt == "" {
 		return sentPrompt
@@ -578,8 +580,8 @@ func (a *app) userOriginalPromptForSent(sessionID, blockID, sentPrompt string) s
 	}
 	return sentPrompt
 }
-func (a *app) bindRealUserItemOverlay(string, *agentRenderItem)                                {}
-func (a *app) persistTranslationOverlayAsync(string, string, string, agentsvc.TurnItemOverlay) {}
+func (a *app) bindRealUserItemOverlay(string, *agentRenderItem)                                  {}
+func (a *app) persistTranslationOverlayAsync(string, string, string, agentproto.TurnItemOverlay) {}
 func (a *app) observeCompletedTurnItemForTranslation(string, string, *agentSessionView, *agentRenderItem) {
 }
 
@@ -615,7 +617,7 @@ func (a *app) requestItemTranslation(sessionID, _ string, sv *agentSessionView, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var ov agentsvc.TurnItemOverlay
+		var ov agentproto.TurnItemOverlay
 		_, err := a.callNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 			SessionID: rawSessionID,
 			ItemID:    itemID,
@@ -637,7 +639,7 @@ func (a *app) requestItemTranslation(sessionID, _ string, sv *agentSessionView, 
 			for _, it := range curSV.items {
 				if it != nil && it.ID == itemID {
 					if it.ExtensionOverlays == nil {
-						it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+						it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 					}
 					cp := ov
 					it.ExtensionOverlays[translationPluginID] = &cp
@@ -681,7 +683,7 @@ func (a *app) stopItemTranslation(sessionID string, item *agentRenderItem) {
 	}()
 }
 
-func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.Overlay == nil {
 		return
 	}
@@ -755,7 +757,7 @@ func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentsvc.
 		return
 	}
 	if target.ExtensionOverlays == nil {
-		target.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+		target.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 	}
 	target.ExtensionOverlays[pid] = ev.Overlay.Clone()
 	sv.contentSeq++
@@ -770,7 +772,7 @@ type agentTranslationSelectionPopup struct {
 	anchor       ui.Rect
 	loading      bool
 	translation  string
-	phrases      []agentsvc.TranslationPhrase
+	phrases      []agentproto.TranslationPhrase
 	errText      string
 	copiedUntil  time.Time
 	cancel       context.CancelFunc

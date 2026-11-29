@@ -4,14 +4,13 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestResponsiveRenderArtifact(t *testing.T) {
@@ -33,10 +32,10 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.prefs.Interface.Scheme = 2
-		proj := agentsvc.Project{ID: "orbitkit", Name: "OrbitKit", RootPath: t.TempDir()}
-		sess := agentsvc.Session{ID: "orbit-thread", ProjectID: proj.ID, Title: "Scheduler retries", Status: "idle"}
+		proj := agentproto.Project{ID: "orbitkit", Name: "OrbitKit", RootPath: t.TempDir()}
+		sess := agentproto.Session{ID: "orbit-thread", ProjectID: proj.ID, Title: "Scheduler retries", Status: "idle"}
 		sess.SetActiveNativeThreadID("preview-thread")
-		a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{
+		a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{
 			sess,
 			{ID: "orbit-followup", ProjectID: proj.ID, Title: "Worker health checks", Status: "idle"},
 			{ID: "orbit-docs", ProjectID: proj.ID, Title: "Document the event stream", Status: "idle"},

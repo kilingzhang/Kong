@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 )
 
@@ -49,13 +49,13 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatalf("ResolveConfig: %v", err)
 	}
 	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
-		ClaudeProbe: func(_ context.Context, binPath, cfgDir string, _ []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
-			return agentsvc.ClaudeCapabilitiesProbe{
+		ClaudeProbe: func(_ context.Context, binPath, cfgDir string, _ []string) (agentproto.ClaudeCapabilitiesProbe, error) {
+			return agentproto.ClaudeCapabilitiesProbe{
 				Version:          "2.1.329",
 				SubscriptionType: "pro",
 				Email:            "rpc@example.com",
 				SlashCommands:    []string{"/compact", "/review"},
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{
 						ID:                     "claude-sonnet-4-6",
 						Model:                  "claude-sonnet-4-6",
@@ -105,13 +105,13 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		}
 		return res
 	}
-	decodeClaude := func(raw json.RawMessage, label string) agentsvc.ClaudeStatus {
+	decodeClaude := func(raw json.RawMessage, label string) agentproto.ClaudeStatus {
 		t.Helper()
-		var snap agentsvc.ProviderStatusSnapshot
+		var snap agentproto.ProviderStatusSnapshot
 		if err := json.Unmarshal(raw, &snap); err != nil {
 			t.Fatalf("unmarshal %s: %v", label, err)
 		}
-		st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.ClaudeStatus](snap)
+		st, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 		if !ok {
 			t.Fatalf("missing claude detail in %s: %+v", label, snap)
 		}
@@ -119,8 +119,8 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	}
 
 	// Point external Claude CLI binary at fakeBin.
-	_, err = srv.agent.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	_, err = srv.agent.ConfigureExternalCLIBinary(ctx, agentproto.EngineClaude, agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: fakeBin,
 	})
 	if err != nil {
@@ -129,7 +129,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 
 	// 1. provider.configure
 	cfgRaw := call("provider.configure", map[string]any{
-		"driver": agentsvc.EngineClaude,
+		"driver": agentproto.EngineClaude,
 		"config": map[string]any{"config_dir": claudeCfgDir},
 	})
 	cfgSt := decodeClaude(cfgRaw, "provider.configure")
@@ -138,21 +138,21 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	}
 
 	// 2. provider.refresh
-	refRaw := call("provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "force": true})
+	refRaw := call("provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": true})
 	refSt := decodeClaude(refRaw, "provider.refresh")
 	if !refSt.Installed || !refSt.Account.SignedIn || !strings.Contains(refSt.PlanLabel, "Pro") {
 		t.Fatalf("unexpected provider.refresh result: %+v", refSt)
 	}
 
 	// 3. provider.status returns cached status.
-	stRaw := call("provider.status", map[string]any{"driver": agentsvc.EngineClaude})
+	stRaw := call("provider.status", map[string]any{"driver": agentproto.EngineClaude})
 	st := decodeClaude(stRaw, "provider.status")
 	if len(st.Models) == 0 || st.Models[0].Model != "claude-sonnet-4-6" {
 		t.Fatalf("unexpected provider.status models: %+v", st.Models)
 	}
 
 	// 4. provider.refresh (refresh_models)
-	modRaw := call("provider.refresh", map[string]any{"driver": agentsvc.EngineClaude, "refresh_models": true})
+	modRaw := call("provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "refresh_models": true})
 	modSt := decodeClaude(modRaw, "provider.refresh(models)")
 	if len(modSt.Models) == 0 {
 		t.Fatalf("expected models from provider.refresh")
@@ -164,12 +164,12 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 	syncRaw := call("provider.external_sessions.sync", map[string]any{
-		"driver":     agentsvc.EngineClaude,
+		"driver":     agentproto.EngineClaude,
 		"project_id": proj.ID,
 	})
 	var syncRes struct {
-		Imported int                    `json:"imported"`
-		Index    agentsvc.IndexSnapshot `json:"index"`
+		Imported int                      `json:"imported"`
+		Index    agentproto.IndexSnapshot `json:"index"`
 	}
 	if err := json.Unmarshal(syncRaw, &syncRes); err != nil {
 		t.Fatalf("unmarshal sync_external: %v", err)
@@ -181,7 +181,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	// 6. Multi-instance RPCs (provider.instances.upsert / select / remove).
 	workDir := filepath.Join(t.TempDir(), "claude-work-rpc")
 	upRaw := call("provider.instances.upsert", map[string]any{
-		"driver": agentsvc.EngineClaude,
+		"driver": agentproto.EngineClaude,
 		"instance": map[string]any{
 			"name":       "Work",
 			"config_dir": workDir,
@@ -191,12 +191,12 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	if upSt.Config.ActiveInstanceID != "work" || len(upSt.Config.Instances) != 2 {
 		t.Fatalf("unexpected upsert result: %+v", upSt.Config)
 	}
-	selRaw := call("provider.instances.select", map[string]any{"driver": agentsvc.EngineClaude, "id": agentsvc.DefaultClaudeInstanceID})
+	selRaw := call("provider.instances.select", map[string]any{"driver": agentproto.EngineClaude, "id": agentproto.DefaultClaudeInstanceID})
 	selSt := decodeClaude(selRaw, "provider.instances.select")
-	if selSt.Config.ActiveInstanceID != agentsvc.DefaultClaudeInstanceID {
+	if selSt.Config.ActiveInstanceID != agentproto.DefaultClaudeInstanceID {
 		t.Fatalf("unexpected select result: %+v", selSt.Config)
 	}
-	remRaw := call("provider.instances.remove", map[string]any{"driver": agentsvc.EngineClaude, "id": "work"})
+	remRaw := call("provider.instances.remove", map[string]any{"driver": agentproto.EngineClaude, "id": "work"})
 	remSt := decodeClaude(remRaw, "provider.instances.remove")
 	if len(remSt.Config.Instances) != 1 {
 		t.Fatalf("unexpected remove result: %+v", remSt.Config)
@@ -225,14 +225,14 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 	limRaw := call("provider.runtime_mode_limits", map[string]any{
-		"driver": agentsvc.EngineClaude,
+		"driver": agentproto.EngineClaude,
 		"cwd":    limProjDir,
 	})
-	var limRes agentsvc.RuntimeModeLimitsResponse
+	var limRes agentproto.RuntimeModeLimitsResponse
 	if err := json.Unmarshal(limRaw, &limRes); err != nil {
 		t.Fatalf("unmarshal provider.runtime_mode_limits: %v", err)
 	}
-	if len(limRes.SupportedModes) != 4 || len(limRes.Limits) != 1 || limRes.Limits[0].Mode != agentsvc.RuntimeModeAuto || limRes.Limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+	if len(limRes.SupportedModes) != 4 || len(limRes.Limits) != 1 || limRes.Limits[0].Mode != agentproto.RuntimeModeAuto || limRes.Limits[0].Source != agentproto.RuntimeModeLimitProjectSettings {
 		t.Fatalf("unexpected provider.runtime_mode_limits response: %+v", limRes)
 	}
 }

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"runtime"
 	"strconv"
@@ -62,7 +63,7 @@ type sessionBackgroundState struct {
 	count          int
 	stalledSinceMs int64
 	wakeupPending  bool
-	stall          *SessionStallState
+	stall          *agentproto.SessionStallState
 }
 
 type agyDetachedToolRef struct {
@@ -80,8 +81,8 @@ type agyDetachedToolRef struct {
 	lastOutputAt   time.Time
 	extendedUntil  time.Time
 	stalledSinceMs int64
-	stallState     *SessionStallState
-	item           TurnItem
+	stallState     *agentproto.SessionStallState
+	item           agentproto.TurnItem
 	cachedEdit     *agyCachedEditDiff
 	tailCancel     context.CancelFunc
 	emitMu         sync.Mutex
@@ -130,7 +131,7 @@ func (m *agyLoadedSessionMeta) clearPendingWakeup() {
 }
 
 type agyCachedEditDiff struct {
-	changes   []FileChangeMeta
+	changes   []agentproto.FileChangeMeta
 	patchText string
 	omitted   bool
 }
@@ -152,7 +153,7 @@ type agyActiveTurnState struct {
 	startedAtMs            int64
 	preStepIdx             int64
 	dbPath                 string
-	items                  []TurnItem
+	items                  []agentproto.TurnItem
 	toolIdxByID            map[string]int
 	toolIsDaemonByID       map[string]bool
 	editPatchCache         map[string]agyCachedEditDiff
@@ -233,7 +234,7 @@ func isAntigravityModelStepKind(kind string) bool {
 	}
 }
 
-func hasAntigravityAsyncChildThreads(it TurnItem) bool {
+func hasAntigravityAsyncChildThreads(it agentproto.TurnItem) bool {
 	if it.Kind != "subagent" || len(it.Subagents) == 0 {
 		return false
 	}
@@ -245,8 +246,8 @@ func hasAntigravityAsyncChildThreads(it TurnItem) bool {
 	return false
 }
 
-func isAntigravityDetachableBackgroundItem(it TurnItem) bool {
-	if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != SubagentStatusWaiting {
+func isAntigravityDetachableBackgroundItem(it agentproto.TurnItem) bool {
+	if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != agentproto.SubagentStatusWaiting {
 		return false
 	}
 	if it.Kind == "subagent" {

@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +30,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
@@ -284,10 +284,10 @@ func TestIsolatedKongdDoesNotProbeHostClaude(t *testing.T) {
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
 
-	var status agentsvc.ProviderBinaryState
+	var status agentproto.ProviderBinaryState
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := cli.Call(ctx, "provider.binary.status", map[string]string{"driver": agentsvc.EngineClaude}, &status); err != nil {
+	if _, err := cli.Call(ctx, "provider.binary.status", map[string]string{"driver": agentproto.EngineClaude}, &status); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) || status.Installed {
@@ -801,7 +801,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	})
 	preview := &extensionArtifactPreview{
 		serverID: localServerID,
-		card:     agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
+		card:     agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
 	}
 	a.subsystems.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
 		{pluginID: "artideck", actionID: "home"}: {
@@ -867,7 +867,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	sessID := sess.ID
 	nowMs := tt.Now().UnixMilli()
 
-	artMeta := &agentsvc.ArtifactCardMeta{
+	artMeta := &agentproto.ArtifactCardMeta{
 		ID:           "art-artideck-artboard-arch-flow",
 		PluginID:     "artideck",
 		PluginName:   "Artideck",
@@ -883,7 +883,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		CreatedAtMs:  nowMs,
 		UpdatedAtMs:  nowMs,
 	}
-	evMeta := &agentsvc.ExtensionEventMeta{
+	evMeta := &agentproto.ExtensionEventMeta{
 		EventID:    "extevt-1",
 		PluginID:   "artideck",
 		PluginName: "Artideck",
@@ -919,7 +919,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		{
 			ID:           "art-item-1",
 			TurnID:       "turn-1",
-			Kind:         agentsvc.TurnItemKindExtensionArtifact,
+			Kind:         agentproto.TurnItemKindExtensionArtifact,
 			Text:         artMeta.Title,
 			Status:       "review_requested",
 			Completed:    true,
@@ -929,7 +929,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		{
 			ID:             "evt-item-1",
 			TurnID:         "turn-1",
-			Kind:           agentsvc.TurnItemKindExtensionEvent,
+			Kind:           agentproto.TurnItemKindExtensionEvent,
 			Text:           evMeta.Body,
 			Status:         "completed",
 			Completed:      true,
@@ -1005,7 +1005,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	updates := make(chan func(), 4)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 	anchor := a.ensureLayout().activeWindow().FocusedBlockID
-	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
+	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
 	for range 2 {
 		a.openExtensionArtifactPreview(anchor, localServerID, card)
 		select {
@@ -1048,13 +1048,13 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 	requests := make(chan kongrpc.PluginIssueViewTicketInput, 4)
 	var rejectTicket atomic.Bool
 	projectRoot := t.TempDir()
-	var projectResult struct{ Project agentsvc.Project }
+	var projectResult struct{ Project agentproto.Project }
 	if _, err := cli.Call(context.Background(), "agent.project.add", map[string]string{
 		"name": "Remote project", "root_path": projectRoot,
 	}, &projectResult); err != nil {
 		t.Fatal(err)
 	}
-	var sessionResult struct{ Session agentsvc.Session }
+	var sessionResult struct{ Session agentproto.Session }
 	if _, err := cli.Call(context.Background(), "agent.session.create", map[string]string{
 		"project_id": projectResult.Project.ID, "title": "Remote review", "engine": "codex",
 	}, &sessionResult); err != nil {
@@ -1092,7 +1092,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			proj.ID = qualifyServerEntityID(serverID, proj.ID)
 			sess.ID, sess.ProjectID = qualifyServerEntityID(serverID, sess.ID), proj.ID
 			sess.MessageCount = 1
-			a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+			a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 			tt := newTester(t, a)
 			if desktop {
 				tt.SetSize(1240, 780)
@@ -1196,12 +1196,12 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	localProjID := "proj-local"
 	remoteProjID := qualifyServerEntityID(remoteServer, "proj-remote")
 
-	a.agent.statCaches.skillsByProject[localProjID] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsByProject[localProjID] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
 	a.agent.statCaches.skillsLoading[localProjID] = true
-	a.agent.statCaches.skillsByProject[remoteProjID] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsByProject[remoteProjID] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
@@ -1257,7 +1257,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.server.client = cli
-	a.agent.statCaches.skillsByProject["proj-local"] = []agentsvc.SkillMeta{
+	a.agent.statCaches.skillsByProject["proj-local"] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}

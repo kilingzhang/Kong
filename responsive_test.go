@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -188,7 +189,7 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	sv.disclosures.expandedThoughts["t1"] = true
 	sv.disclosures.expandedTools["c1"] = true
 	sv.latestTurnID = "t1"
-	sv.promptSuggestion = &agentsvc.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
+	sv.promptSuggestion = &agentproto.PromptSuggestion{TurnID: "t1", Text: "Commit the fix"}
 	sv.contentSeq++
 	tx := a.msg()
 
@@ -355,7 +356,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.applyAgentIndex(snapshot)
 	sv := a.agent.ensureSessionView(sess.ID)
 	ctxWin := int64(128000)
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:           48200,
 		InputTokens:           41000,
 		CachedInputTokens:     22000,

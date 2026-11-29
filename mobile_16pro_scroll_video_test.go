@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +13,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
-func seed16ProLongContentApp(t *testing.T) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
+func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
 	t.Helper()
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
@@ -184,7 +184,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		// 2. Model & Effort Sheet: seed 16 models so it overflows well on 393x852!
 		a.agent.providerStat.daemon.Models = nil
 		for i := 1; i <= 16; i++ {
-			a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentsvc.ModelOption{
+			a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
 				ID:               fmt.Sprintf("gpt-5.%d-codex", i),
 				Model:            fmt.Sprintf("gpt-5.%d-codex", i),
 				DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 )
@@ -12,8 +13,8 @@ import (
 // Test shims exposed exclusively for external package agentsvc_test integration suites.
 
 const (
-	TestConversationContextSeparator     = conversationContextSeparator
-	TestSideChatFraming                  = sideChatFraming
+	TestConversationContextSeparator     = agentproto.ConversationContextSeparator
+	TestSideChatFraming                  = agentproto.SideChatFraming
 	TestSideChatContextMaxChars          = sideChatContextMaxChars
 	TestRolloutScanChunkSize             = rolloutScanChunkSize
 	TestMaxExtensionDeliveriesPerMinute  = maxExtensionDeliveriesPerMinute
@@ -26,10 +27,10 @@ const (
 
 var (
 	TestErrSideChatNeedsCompletedTurn     = errSideChatNeedsCompletedTurn
-	TestErrResourceTurnStartUnconfirmed   = errResourceTurnStartUnconfirmed
+	TestErrResourceTurnStartUnconfirmed   = agentproto.ErrResourceTurnStartUnconfirmed
 	TestCanonicalPathKeyForOS             = canonicalPathKeyForOS
 	TestEqualCleanPathsForOS              = equalCleanPathsForOS
-	TestMakeMergeBackPrefix               = makeMergeBackPrefix
+	TestMakeMergeBackPrefix               = agentproto.MakeMergeBackPrefix
 	TestMakeSideChatContext               = makeSideChatContext
 	TestCleanSessionMediaKey              = cleanSessionMediaKey
 	TestTrimHydrateResultToBudget         = trimHydrateResultToBudget
@@ -117,7 +118,7 @@ func (s *Service) TestPutManagedProviderSession(sessionID string, m *managedProv
 	s.providers.providerSessions[sessionID] = m
 	s.providers.providerMu.Unlock()
 }
-func (s *Service) TestWaitPendingRequest(ctx context.Context, req PendingRequest, def any, fn func(RequestDecision) (any, string, error)) (any, error) {
+func (s *Service) TestWaitPendingRequest(ctx context.Context, req agentproto.PendingRequest, def any, fn func(agentproto.RequestDecision) (any, string, error)) (any, error) {
 	return s.waitPendingRequest(ctx, req, def, fn)
 }
 func (s *Service) TestBeginTurnStart(sessionID, diagID string) *pendingTurnStart {
@@ -126,13 +127,13 @@ func (s *Service) TestBeginTurnStart(sessionID, diagID string) *pendingTurnStart
 func (s *Service) TestFinishTurnStart(sessionID string, pending *pendingTurnStart, turnID string) bool {
 	return s.finishTurnStart(sessionID, pending, turnID)
 }
-func (s *Service) TestHandleDriverSessionEvent(sessionID string, ev SessionEvent) {
+func (s *Service) TestHandleDriverSessionEvent(sessionID string, ev agentproto.SessionEvent) {
 	s.handleDriverSessionEvent(sessionID, ev)
 }
-func (s *Service) TestMaybeSamplePromptSuggestion(sess Session, threadID, turnID string) {
+func (s *Service) TestMaybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string) {
 	s.maybeSamplePromptSuggestion(sess, threadID, turnID)
 }
-func (s *Service) TestInjectStreamState(sessionID, turnID string, itemID string, it TurnItem) {
+func (s *Service) TestInjectStreamState(sessionID, turnID string, itemID string, it agentproto.TurnItem) {
 	s.streams.streamMu.Lock()
 	s.streams.streamBySession[sessionID] = &sessionStreamState{
 		activeTurnID: turnID,
@@ -149,7 +150,7 @@ func (s *Service) TestSaveLocalHistory(ns, sessionID string, h persistedSessionH
 func (s *Service) TestDrainNextQueuedTurn(sessionID string) {
 	s.drainNextQueuedTurn(sessionID)
 }
-func (s *Service) TestEnqueueSchedulerWakeTurn(sessionID, text string, opts TurnOptions) error {
+func (s *Service) TestEnqueueSchedulerWakeTurn(sessionID, text string, opts agentproto.TurnOptions) error {
 	return s.enqueueSchedulerWakeTurn(sessionID, text, opts)
 }
 func (s *Service) TestSetExtRateLimitExhausted(key string) {
@@ -184,8 +185,8 @@ func (s *Service) TestCompleteTurnRuntime(sessionID, turnID string) int64 {
 func (s *Service) TestMaybeRecycleDeferredDaemon() bool {
 	return s.maybeRecycleDeferredDaemon()
 }
-func ExportToTurnOptions(opts StartTurnOptions) TurnOptions {
-	return opts.toTurnOptions()
+func ExportToTurnOptions(opts agentproto.StartTurnOptions) agentproto.TurnOptions {
+	return opts.ToTurnOptions()
 }
 func ExportSetStoreNow(st *Store, nowFn func() time.Time) {
 	st.now = nowFn

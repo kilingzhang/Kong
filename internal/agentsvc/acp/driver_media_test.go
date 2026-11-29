@@ -4,6 +4,7 @@ package acp
 
 import (
 	"encoding/base64"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,11 +27,11 @@ func TestBuildACPPromptBlocksIncludesMediaAndAttachments(t *testing.T) {
 
 	req := agentsvc.ProviderTurnRequest{
 		Prompt: "Inspect these",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "ui.png"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "ui.png"},
 		},
 		Attachments: []string{imgPath, pdfPath},
-		Mentions:    []agentsvc.MentionInput{{Name: "report.pdf", Path: pdfPath}},
+		Mentions:    []agentproto.MentionInput{{Name: "report.pdf", Path: pdfPath}},
 	}
 
 	// With image capability enabled: image becomes inline base64 block, PDF becomes resource_link, no duplicates.

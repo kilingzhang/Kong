@@ -10,11 +10,10 @@ package clientcache
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
-
-	"kong/internal/agentsvc"
 )
 
 const (
@@ -27,23 +26,23 @@ const (
 // CachedNodeIndex holds one node's cached wire-projected AgentIndex and its
 // server identity/revision watermark for conditional bootstrap catch-up.
 type CachedNodeIndex struct {
-	NodeID      string                 `json:"node_id"`
-	InstanceID  string                 `json:"instance_id,omitempty"`
-	Revision    uint64                 `json:"revision"`
-	AgentIndex  agentsvc.IndexSnapshot `json:"agent_index"`
-	UpdatedAtMs int64                  `json:"updated_at_ms"`
+	NodeID      string                   `json:"node_id"`
+	InstanceID  string                   `json:"instance_id,omitempty"`
+	Revision    uint64                   `json:"revision"`
+	AgentIndex  agentproto.IndexSnapshot `json:"agent_index"`
+	UpdatedAtMs int64                    `json:"updated_at_ms"`
 }
 
 // CachedSessionHydrate holds one session's cached settled HydrateResult and
 // stream sequence cursor so reopening after restart renders immediately and
 // re-attaches incrementally via after_seq / known_turns.
 type CachedSessionHydrate struct {
-	SessionID   string                 `json:"session_id"`
-	ServerID    string                 `json:"server_id"`
-	InstanceID  string                 `json:"instance_id,omitempty"`
-	LastSeq     uint64                 `json:"last_seq"`
-	UpdatedAtMs int64                  `json:"updated_at_ms"`
-	Hydrate     agentsvc.HydrateResult `json:"hydrate"`
+	SessionID   string                   `json:"session_id"`
+	ServerID    string                   `json:"server_id"`
+	InstanceID  string                   `json:"instance_id,omitempty"`
+	LastSeq     uint64                   `json:"last_seq"`
+	UpdatedAtMs int64                    `json:"updated_at_ms"`
+	Hydrate     agentproto.HydrateResult `json:"hydrate"`
 }
 
 // Store persists disposable client mirror cache entries in a single SQLite file.

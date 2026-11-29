@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"math"
 	"strings"
@@ -111,7 +111,7 @@ func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
 				line = firstSingleLine(fb.Summary)
 				if line == "" {
 					p := strings.TrimSpace(fb.Plugin)
-					if p == "" || agentsvc.IsArtideckPluginID(p) {
+					if p == "" || agentproto.IsArtideckPluginID(p) {
 						line = "Artideck"
 					} else {
 						line = p

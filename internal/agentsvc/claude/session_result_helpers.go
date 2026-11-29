@@ -6,7 +6,7 @@ import (
 	"fmt"
 	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -161,14 +161,14 @@ func (s *Session) emitOpenCompactionResult(snap *claudeResultTurnSnapshot, isErr
 	if isError {
 		st = "failed"
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  snap.nativeID,
 		TurnID:    snap.turnID,
 		ItemID:    snap.openCompactID,
 		Status:    st,
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     snap.openCompactID,
 			Kind:   "compaction",
 			Status: st,
@@ -238,14 +238,14 @@ func (s *Session) maybeEmitFallbackResultAssistant(res *protocol.ResultFrame, sn
 	itemID := fmt.Sprintf("%s-assistant-%d", snap.turnID, s.stream.itemSeq)
 	s.mu.Unlock()
 	nowMs := time.Now().UnixMilli()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  snap.nativeID,
 		TurnID:    snap.turnID,
 		ItemID:    itemID,
 		Status:    "completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:            itemID,
 			Kind:          "assistant",
 			Text:          fb,
@@ -299,12 +299,12 @@ func (s *Session) finalizeClaudeResultUsage(res *protocol.ResultFrame, snap *cla
 
 		totalIn := inTok
 		totalOut := outTok
-		var otherUsage *agentsvc.TokenUsagePair
+		var otherUsage *agentproto.TokenUsagePair
 		if priorLedgerValid && ledgerDelta != nil {
 			combLedgerIn := priorLedgerUsage.InputTokens + ledgerDelta.InputTokens
 			combLedgerOut := priorLedgerUsage.OutputTokens + ledgerDelta.OutputTokens
 			if combLedgerIn > inTok || combLedgerOut > outTok {
-				otherUsage = &agentsvc.TokenUsagePair{
+				otherUsage = &agentproto.TokenUsagePair{
 					InputTokens:  max(0, combLedgerIn-inTok),
 					OutputTokens: max(0, combLedgerOut-outTok),
 				}
@@ -352,7 +352,7 @@ func (s *Session) finalizeClaudeResultUsage(res *protocol.ResultFrame, snap *cla
 	s.usage.curMsgUsage = nil
 	s.usage.lastStepUsage = nil
 	s.tasks.turnStepCount = 0
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.turnStepCum = agentproto.TokenUsageSnapshot{}
 	s.usage.compactionTokens = 0
 	s.usage.hasCompactionTokens = false
 	s.usage.stepStartedAt = time.Time{}
@@ -380,7 +380,7 @@ func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot
 		}
 	}
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.sessionID,
 		ThreadID:  snap.nativeID,
@@ -398,7 +398,7 @@ func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot
 				}
 			}
 			if len(texts) > 0 {
-				s.emitEvent(agentsvc.SessionEvent{
+				s.emitEvent(agentproto.SessionEvent{
 					Type:      "warning",
 					SessionID: s.sessionID,
 					ThreadID:  snap.nativeID,

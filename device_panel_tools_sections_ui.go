@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -19,14 +19,14 @@ type deviceToolsDrawerCtx struct {
 	sid        string
 	devKey     string
 	target     deviceTargetRef
-	detail     *devicesvc.DeviceDetail
-	fgApp      *devicesvc.ForegroundApp
+	detail     *kongproto.DeviceDetail
+	fgApp      *kongproto.ForegroundApp
 	st         *serverDeviceClientState
 	isIOS      bool
 	busy       bool
 }
 
-func (a *app) runDeviceDrawerAct(dc *deviceToolsDrawerCtx, in devicesvc.ActionInput) {
+func (a *app) runDeviceDrawerAct(dc *deviceToolsDrawerCtx, in kongproto.ActionInput) {
 	a.runDeviceActionAsync(dc.sid, dc.target.HostID, dc.target.DeviceID, in)
 }
 
@@ -72,10 +72,10 @@ func (a *app) renderDeviceToolsAppSection(c *ui.Context, dc *deviceToolsDrawerCt
 			}
 			ui.Row(c).Gap(6).Children(func() {
 				dc.pillBtn(c, "relaunch", tx.DevRelaunchApp(), false, busy, func() {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "relaunchApp", AppID: fgApp.ID})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "relaunchApp", AppID: fgApp.ID})
 				})
 				dc.pillBtn(c, "terminate", tx.DevTerminateApp(), false, busy, func() {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "terminateApp", AppID: fgApp.ID})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "terminateApp", AppID: fgApp.ID})
 				})
 			})
 		} else {
@@ -90,7 +90,7 @@ func (a *app) renderDeviceToolsAppSection(c *ui.Context, dc *deviceToolsDrawerCt
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
 			submitURL := func() {
 				if u := strings.TrimSpace(activeSurf.devMenus.DeviceURLDraft); u != "" {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "openUrl", URL: u})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "openUrl", URL: u})
 				}
 			}
 			inp.OnSubmit(submitURL)
@@ -105,7 +105,7 @@ func (a *app) renderDeviceToolsAppSection(c *ui.Context, dc *deviceToolsDrawerCt
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
 			submitApp := func() {
 				if id := strings.TrimSpace(activeSurf.devMenus.DeviceLaunchAppDraft); id != "" {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "launchApp", AppID: id})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "launchApp", AppID: id})
 				}
 			}
 			inp.OnSubmit(submitApp)
@@ -129,7 +129,7 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 		curTS := "default"
 		curLG := ""
 		curCF := "none"
-		var s devicesvc.DeviceSettings
+		var s kongproto.DeviceSettings
 		if detail != nil {
 			s = detail.Settings
 			curApp = s.Appearance
@@ -145,10 +145,10 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.DevAppearanceLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
 			dc.pillBtn(c, "app-light", tx.SchemeLight(), curApp == "light", busy, func() {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setAppearance", Value: "light"})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "light"})
 			})
 			dc.pillBtn(c, "app-dark", tx.SchemeDark(), curApp == "dark", busy, func() {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setAppearance", Value: "dark"})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "dark"})
 			})
 		})
 
@@ -163,7 +163,7 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 				} {
 					item := ts
 					dc.pillBtn(c, "ts-"+item.v, item.l, curTS == item.v, busy, func() {
-						a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setTextSize", Value: item.v})
+						a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setTextSize", Value: item.v})
 					})
 				}
 			})
@@ -173,10 +173,10 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.DevLiquidGlassLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
 				dc.pillBtn(c, "lg-clear", tx.DevLiquidGlassClear(), curLG == "clear", busy, func() {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setLiquidGlass", Value: "clear"})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "clear"})
 				})
 				dc.pillBtn(c, "lg-tinted", tx.DevLiquidGlassTinted(), curLG == "tinted", busy, func() {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setLiquidGlass", Value: "tinted"})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "tinted"})
 				})
 			})
 
@@ -192,26 +192,26 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 					} {
 						item := cf
 						dc.pillBtn(c, "cf-"+item.v, item.l, curCF == item.v, busy, func() {
-							a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setColorFilter", Value: item.v})
+							a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setColorFilter", Value: item.v})
 						})
 					}
 				})
 			})
 
 			dc.toggleRow(c, "reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
 			})
 			dc.toggleRow(c, "inc-contrast", tx.DevOptIncreaseContrast(), boolPtrVal(s.IncreaseContrast), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "increaseContrast", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "increaseContrast", BoolValue: &v})
 			})
 			dc.toggleRow(c, "red-transp", tx.DevOptReduceTransparency(), boolPtrVal(s.ReduceTransparency), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "reduceTransparency", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceTransparency", BoolValue: &v})
 			})
 			dc.toggleRow(c, "show-borders", tx.DevOptShowBorders(), boolPtrVal(s.ShowBorders), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "showBorders", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "showBorders", BoolValue: &v})
 			})
 			dc.toggleRow(c, "voiceover", tx.DevOptVoiceOver(), boolPtrVal(s.VoiceOver), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "voiceOver", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "voiceOver", BoolValue: &v})
 			})
 		} else {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -225,21 +225,21 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 					} {
 						item := orient
 						dc.pillBtn(c, "orient-"+item.v, item.l, false, busy, func() {
-							a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setOrientation", Value: item.v})
+							a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setOrientation", Value: item.v})
 						})
 					}
 				})
 			})
 
 			dc.toggleRow(c, "reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
 			})
 			netOn := true
 			if s.NetworkEnabled != nil {
 				netOn = *s.NetworkEnabled
 			}
 			dc.toggleRow(c, "network", tx.DevOptNetwork(), netOn, func(v bool) {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setToggle", Setting: "networkEnabled", BoolValue: &v})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "networkEnabled", BoolValue: &v})
 			})
 		}
 	})
@@ -284,7 +284,7 @@ func (a *app) renderDeviceToolsLocationSection(c *ui.Context, dc *deviceToolsDra
 				dc.pillBtn(c, "loc-"+item.key, item.label, false, busy, func() {
 					activeSurf.devMenus.DeviceLatDraft = strconv.FormatFloat(item.lat, 'f', 4, 64)
 					activeSurf.devMenus.DeviceLngDraft = strconv.FormatFloat(item.lng, 'f', 4, 64)
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setLocation", Latitude: item.lat, Longitude: item.lng})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: item.lat, Longitude: item.lng})
 				})
 			}
 		})
@@ -304,14 +304,14 @@ func (a *app) renderDeviceToolsLocationSection(c *ui.Context, dc *deviceToolsDra
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
 			dc.pillBtn(c, "loc-set", tx.DevSetLocation(), false, busy || !validLoc, func() {
 				if validLoc {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setLocation", Latitude: parsedLat, Longitude: parsedLng})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: parsedLat, Longitude: parsedLng})
 				}
 			})
 			if isIOS {
 				dc.pillBtn(c, "loc-clear", tx.DevClearLocation(), false, busy, func() {
 					activeSurf.devMenus.DeviceLatDraft = ""
 					activeSurf.devMenus.DeviceLngDraft = ""
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "clearLocation"})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "clearLocation"})
 				})
 			}
 		})
@@ -383,14 +383,14 @@ func (a *app) renderDeviceToolsPermissionsSection(c *ui.Context, dc *deviceTools
 		appID := strings.TrimSpace(activeSurf.devMenus.DevicePermAppDraft)
 		ui.Row(c).FillWidth().Gap(5).Children(func() {
 			dc.pillBtn(c, "pm-grant", tx.DevPermGrant(), false, busy || appID == "", func() {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "grant"})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "grant"})
 			})
 			dc.pillBtn(c, "pm-revoke", tx.DevPermRevoke(), false, busy || appID == "", func() {
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "revoke"})
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "revoke"})
 			})
 			if isIOS {
 				dc.pillBtn(c, "pm-reset", tx.DevPermReset(), false, busy || appID == "", func() {
-					a.runDeviceDrawerAct(dc, devicesvc.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "reset"})
+					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "reset"})
 				})
 			}
 		})
@@ -415,7 +415,7 @@ func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDraw
 					return
 				}
 				alert := strings.TrimSpace(activeSurf.devMenus.DevicePushDraft)
-				a.runDeviceDrawerAct(dc, devicesvc.ActionInput{
+				a.runDeviceDrawerAct(dc, kongproto.ActionInput{
 					Type:  "sendPush",
 					AppID: strings.TrimSpace(fgApp.ID),
 					Payload: map[string]any{

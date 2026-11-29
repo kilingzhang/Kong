@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"slices"
@@ -107,7 +107,7 @@ type schedTaskDeliveriesModalState struct {
 	deliveriesReqSeq          uint64
 	deliveriesErr             string
 	deliveriesActionErr       string
-	deliveries                []agentsvc.ScheduledTaskWebhookDeliverySummary
+	deliveries                []agentproto.ScheduledTaskWebhookDeliverySummary
 	deliveriesFilterOutcome   string
 	deliveriesFilterMethod    string
 	deliveriesQuery           string
@@ -116,7 +116,7 @@ type schedTaskDeliveriesModalState struct {
 	selectedDeliveryID        string
 	selectedDeliveryLoad      bool
 	selectedDeliveryErr       string
-	selectedDelivery          *agentsvc.ScheduledTaskWebhookDelivery
+	selectedDelivery          *agentproto.ScheduledTaskWebhookDelivery
 	deliveriesScroll          ui.ScrollState
 	deliveriesDetailScroll    ui.ScrollState
 }
@@ -146,11 +146,11 @@ func scheduledTaskWeekdayLabel(tx locales.Messages, day int) string {
 
 func scheduleModeIndex(scheduleType string) int {
 	switch scheduleType {
-	case agentsvc.ScheduleTypeOnce:
+	case agentproto.ScheduleTypeOnce:
 		return 1
-	case agentsvc.ScheduleTypeInterval:
+	case agentproto.ScheduleTypeInterval:
 		return 2
-	case agentsvc.ScheduleTypeWebhook:
+	case agentproto.ScheduleTypeWebhook:
 		return 3
 	default:
 		return 0
@@ -160,13 +160,13 @@ func scheduleModeIndex(scheduleType string) int {
 func scheduleTypeFromIndex(idx int) string {
 	switch idx {
 	case 1:
-		return agentsvc.ScheduleTypeOnce
+		return agentproto.ScheduleTypeOnce
 	case 2:
-		return agentsvc.ScheduleTypeInterval
+		return agentproto.ScheduleTypeInterval
 	case 3:
-		return agentsvc.ScheduleTypeWebhook
+		return agentproto.ScheduleTypeWebhook
 	default:
-		return agentsvc.ScheduleTypeFixedTime
+		return agentproto.ScheduleTypeFixedTime
 	}
 }
 
@@ -190,16 +190,16 @@ func scheduledTaskShortZone(tz string) string {
 	return tz
 }
 
-func formatScheduledTaskScheduleLabel(tx locales.Messages, sched agentsvc.ScheduledTaskSchedule, tz string) string {
+func formatScheduledTaskScheduleLabel(tx locales.Messages, sched agentproto.ScheduledTaskSchedule, tz string) string {
 	switch sched.Type {
-	case agentsvc.ScheduleTypeWebhook:
+	case agentproto.ScheduleTypeWebhook:
 		return tx.SchedTaskLabelOnWebhook()
-	case agentsvc.ScheduleTypeOnce:
-		if parsed, ok := agentsvc.ParseScheduledISO(sched.RunAt); ok {
+	case agentproto.ScheduleTypeOnce:
+		if parsed, ok := agentproto.ParseScheduledISO(sched.RunAt); ok {
 			return tx.SchedTaskLabelOnceFmt(parsed.Local().Format("2006-01-02 15:04"))
 		}
 		return tx.SchedTaskLabelOnceFmt(sched.RunAt)
-	case agentsvc.ScheduleTypeInterval:
+	case agentproto.ScheduleTypeInterval:
 		mins := float64(sched.EveryMs) / 60_000.0
 		if mins < 1 {
 			mins = 1
@@ -216,7 +216,7 @@ func formatScheduledTaskScheduleLabel(tx locales.Messages, sched agentsvc.Schedu
 		if shortZ := scheduledTaskShortZone(tz); shortZ != "" {
 			timeStr = timeStr + " " + shortZ
 		}
-		days := agentsvc.NormalizeWeekdays(sched.Weekdays)
+		days := agentproto.NormalizeWeekdays(sched.Weekdays)
 		if len(days) == 0 {
 			return tx.SchedTaskLabelDailyAtFmt(timeStr)
 		}
@@ -232,7 +232,7 @@ func formatScheduledTaskScheduleLabel(tx locales.Messages, sched agentsvc.Schedu
 }
 
 func formatScheduledRelativeTime(tx locales.Messages, isoStr string, now time.Time) string {
-	t, ok := agentsvc.ParseScheduledISO(isoStr)
+	t, ok := agentproto.ParseScheduledISO(isoStr)
 	if !ok {
 		return isoStr
 	}
@@ -258,9 +258,9 @@ func formatScheduledRelativeTime(tx locales.Messages, isoStr string, now time.Ti
 	return tx.SchedTaskRelativeAgo(unit)
 }
 
-func (a *app) projectsOnServer(serverID string) []agentsvc.Project {
+func (a *app) projectsOnServer(serverID string) []agentproto.Project {
 	sid := normalizeServerID(serverID)
-	out := make([]agentsvc.Project, 0, len(a.agent.index.Projects))
+	out := make([]agentproto.Project, 0, len(a.agent.index.Projects))
 	for _, proj := range a.agent.index.Projects {
 		if proj.IsCreation() || proj.ArchivedAt != nil {
 			continue
@@ -273,9 +273,9 @@ func (a *app) projectsOnServer(serverID string) []agentsvc.Project {
 	return out
 }
 
-func (a *app) destinationSessionsForProject(serverID, rawProjectID string) []agentsvc.Session {
+func (a *app) destinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
 	qualProjID := qualifyServerEntityID(serverID, rawProjectID)
-	out := make([]agentsvc.Session, 0)
+	out := make([]agentproto.Session, 0)
 	for _, sess := range a.agent.index.Sessions {
 		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
 			continue
@@ -308,20 +308,20 @@ func newDefaultScheduledTaskDraft(a *app, serverID string) scheduledTaskDraft {
 		weekdays:        map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true},
 		intervalMinutes: "15",
 		projectID:       rawProjID,
-		threadMode:      agentsvc.ScheduledThreadModeNewThread,
-		workspaceMode:   agentsvc.ScheduledWorkspaceWorktree,
+		threadMode:      agentproto.ScheduledThreadModeNewThread,
+		workspaceMode:   agentproto.ScheduledWorkspaceWorktree,
 		startFromOrigin: true,
-		engine:          agentsvc.EngineCodex,
-		runtimeMode:     agentsvc.RuntimeModeFullAccess,
+		engine:          agentproto.EngineCodex,
+		runtimeMode:     agentproto.RuntimeModeFullAccess,
 		sigHeader:       "x-hub-signature-256",
 		sigPrefix:       "sha256=",
 		sigEncoding:     "hex",
 	}
 }
 
-func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) scheduledTaskDraft {
+func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) scheduledTaskDraft {
 	weekdays := map[int]bool{}
-	normDays := agentsvc.NormalizeWeekdays(task.Schedule.Weekdays)
+	normDays := agentproto.NormalizeWeekdays(task.Schedule.Weekdays)
 	if len(normDays) == 0 {
 		for d := 0; d < 7; d++ {
 			weekdays[d] = true
@@ -337,7 +337,7 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 		timeOfDay = "09:00"
 	}
 	intervalMin := "15"
-	if task.Schedule.Type == agentsvc.ScheduleTypeInterval && task.Schedule.EveryMs > 0 {
+	if task.Schedule.Type == agentproto.ScheduleTypeInterval && task.Schedule.EveryMs > 0 {
 		m := float64(task.Schedule.EveryMs) / 60_000.0
 		if m < 1 {
 			m = 1
@@ -350,14 +350,14 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 	}
 	onceLocal := ""
 	savedOnceISO := ""
-	if task.Schedule.Type == agentsvc.ScheduleTypeOnce && task.Schedule.RunAt != "" {
+	if task.Schedule.Type == agentproto.ScheduleTypeOnce && task.Schedule.RunAt != "" {
 		savedOnceISO = task.Schedule.RunAt
-		if parsed, ok := agentsvc.ParseScheduledISO(task.Schedule.RunAt); ok {
+		if parsed, ok := agentproto.ParseScheduledISO(task.Schedule.RunAt); ok {
 			onceLocal = parsed.Local().Format("2006-01-02 15:04")
 		}
 	}
 
-	ws := agentsvc.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
+	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
 	d := scheduledTaskDraft{
 		editingID:         task.ID,
 		serverID:          normalizeServerID(serverID),
@@ -371,18 +371,18 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 		savedOnceRunAtISO: savedOnceISO,
 		intervalMinutes:   intervalMin,
 		projectID:         task.ProjectID,
-		threadMode:        agentsvc.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
+		threadMode:        agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
 		sessionID:         task.SessionID,
 		savedSessionID:    task.SessionID,
 		workspaceMode:     ws.Type,
 		baseRef:           ws.BaseRef,
 		startFromOrigin:   ws.StartFromOrigin,
 		checkoutPath:      ws.WorktreePath,
-		engine:            agentsvc.NormalizeEngine(task.Engine),
+		engine:            agentproto.NormalizeEngine(task.Engine),
 		model:             task.Model,
 		effort:            task.ReasoningEffort,
 		serviceTier:       strings.TrimSpace(task.ServiceTier),
-		runtimeMode:       agentsvc.NormalizeRuntimeMode(task.RuntimeMode),
+		runtimeMode:       agentproto.NormalizeRuntimeMode(task.RuntimeMode),
 		sigHeader:         "x-hub-signature-256",
 		sigPrefix:         "sha256=",
 		sigEncoding:       "hex",
@@ -392,7 +392,7 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 		d.webhookURL = task.Webhook.URL
 		d.hasExistingSig = task.Webhook.HasSecret
 	}
-	if task.Schedule.Type == agentsvc.ScheduleTypeWebhook {
+	if task.Schedule.Type == agentproto.ScheduleTypeWebhook {
 		if task.Schedule.Signature != nil {
 			d.sigEnabled = true
 			d.sigHeader = task.Schedule.Signature.Header
@@ -411,7 +411,7 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 		}
 		for _, f := range task.Schedule.Filters {
 			val := f.Value
-			if f.Op == agentsvc.WebhookFilterOpIn {
+			if f.Op == agentproto.WebhookFilterOpIn {
 				val = strings.Join(f.Values, ", ")
 			}
 			d.filters = append(d.filters, webhookFilterDraft{
@@ -469,7 +469,7 @@ func (a *app) openNewScheduledTaskEditor(serverID string) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) openEditScheduledTaskEditor(serverID string, task agentsvc.ScheduledTask) {
+func (a *app) openEditScheduledTaskEditor(serverID string, task agentproto.ScheduledTask) {
 	sid := normalizeServerID(serverID)
 	st := &a.settings.schedTasks
 	st.editorUI.draft = scheduledTaskToDraft(sid, task)
@@ -485,7 +485,7 @@ func (a *app) openEditScheduledTaskEditor(serverID string, task agentsvc.Schedul
 	a.invalidateAllWindows()
 }
 
-func (a *app) openScheduledTaskDeliveries(serverID string, task agentsvc.ScheduledTask) {
+func (a *app) openScheduledTaskDeliveries(serverID string, task agentproto.ScheduledTask) {
 	st := &a.settings.schedTasks
 	st.delivUI.deliveriesOpen = true
 	st.delivUI.deliveriesServerID = normalizeServerID(serverID)
@@ -524,7 +524,7 @@ func (a *app) refreshDeliveriesFromDialog() {
 	reqSeq := st.delivUI.deliveriesReqSeq
 	reqSID := st.delivUI.deliveriesServerID
 	reqTID := st.delivUI.deliveriesTaskID
-	a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(res agentsvc.ScheduledTaskListWebhookDeliveriesResult, err error) {
+	a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(res agentproto.ScheduledTaskListWebhookDeliveriesResult, err error) {
 		if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesReqSeq != reqSeq || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
 			return
 		}
@@ -607,7 +607,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 	firstSection := true
 	for _, sid := range serverIDs {
 		sState := a.scheduledTasksStateForServer(sid)
-		var filtered []agentsvc.ScheduledTask
+		var filtered []agentproto.ScheduledTask
 		for _, task := range sState.tasks {
 			if st.filterProjectID != "" {
 				qualProj := qualifyServerEntityID(sid, task.ProjectID)
@@ -658,14 +658,14 @@ func (a *app) renderScheduledTaskRow(
 	p uiPalette,
 	tx locales.Messages,
 	serverID string,
-	task agentsvc.ScheduledTask,
+	task agentproto.ScheduledTask,
 	timeZone string,
 	now time.Time,
 ) {
 	st := &a.settings.schedTasks
 	taskKey := serverID + ":" + task.ID
 	busy := st.busyTaskKeys[taskKey]
-	isWebhook := task.Schedule.Type == agentsvc.ScheduleTypeWebhook
+	isWebhook := task.Schedule.Type == agentproto.ScheduleTypeWebhook
 
 	row := ui.Row(c.Key("sched-task-row-"+taskKey)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Start)
 	row.Children(func() {
@@ -704,12 +704,12 @@ func (a *app) renderScheduledTaskRow(
 				ui.Text(c, schedText+" · "+stateText).FontSize(11.5).TextColor(p.Muted)
 
 				// Last run status badge.
-				if task.LastRunStatus != "" && task.LastRunStatus != agentsvc.ScheduledRunStatusNever {
+				if task.LastRunStatus != "" && task.LastRunStatus != agentproto.ScheduledRunStatusNever {
 					a.renderScheduledRunStatusBadge(c, p, tx, task.LastRunStatus)
 				}
 
 				// Bound thread link.
-				if task.SessionID != "" && agentsvc.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentsvc.ScheduledThreadModeNewThread {
+				if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
 					qualSessID := qualifyServerEntityID(serverID, task.SessionID)
 					linkLabel := tx.SchedTaskOpenThread()
 					if sess, ok := a.agentFindSessionAny(qualSessID); ok && strings.TrimSpace(sess.Title) != "" {
@@ -751,7 +751,7 @@ func (a *app) renderScheduledTaskRow(
 			sw.OnChange(func() {
 				next := enabledVal
 				st.busyTaskKeys[taskKey] = true
-				a.setScheduledTaskEnabledAsync(serverID, task.ID, next, func(_ agentsvc.ScheduledTask, err error) {
+				a.setScheduledTaskEnabledAsync(serverID, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
 					delete(st.busyTaskKeys, taskKey)
 					if err != nil {
 						a.scheduledTasksStateForServer(serverID).err = err.Error()
@@ -778,7 +778,7 @@ func (a *app) renderScheduledTaskRow(
 					Tooltip(tx.SchedTaskRunNowAction()).Disabled(busy)
 				runBtn.OnClick(func() {
 					st.busyTaskKeys[taskKey] = true
-					a.runScheduledTaskNowAsync(serverID, task.ID, func(_ agentsvc.ScheduledTaskRunNowResult, err error) {
+					a.runScheduledTaskNowAsync(serverID, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
 						delete(st.busyTaskKeys, taskKey)
 						if err != nil {
 							a.scheduledTasksStateForServer(serverID).err = err.Error()
@@ -807,15 +807,15 @@ func (a *app) renderScheduledRunStatusBadge(c *ui.Context, p uiPalette, tx local
 	var label string
 	var fg, bg ui.Color
 	switch status {
-	case agentsvc.ScheduledRunStatusRunning:
+	case agentproto.ScheduledRunStatusRunning:
 		label = tx.SchedTaskRunStatusRunning()
 		fg = p.Accent
 		bg = p.Accent.Alpha(.12)
-	case agentsvc.ScheduledRunStatusSucceeded:
+	case agentproto.ScheduledRunStatusSucceeded:
 		label = tx.SchedTaskRunStatusSucceeded()
 		fg = p.Success
 		bg = p.Success.Alpha(.13)
-	case agentsvc.ScheduledRunStatusFailed:
+	case agentproto.ScheduledRunStatusFailed:
 		label = tx.SchedTaskRunStatusFailed()
 		fg = p.Danger
 		bg = p.Danger.Alpha(.13)
@@ -823,7 +823,7 @@ func (a *app) renderScheduledRunStatusBadge(c *ui.Context, p uiPalette, tx local
 		return
 	}
 	ui.Row(c).Padding(1, 6).Radius(5).Gap(4).AlignItems(ui.Center).Background(bg).Shrink(0).Children(func() {
-		if status == agentsvc.ScheduledRunStatusRunning {
+		if status == agentproto.ScheduledRunStatusRunning {
 			renderPixelOrbitSpinner(c, 10, c.Theme().Dark, p, a.agentMotionDisabled(c))
 		}
 		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()

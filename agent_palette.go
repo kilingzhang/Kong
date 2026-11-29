@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"runtime"
@@ -95,7 +95,7 @@ type paletteBuildCtx struct {
 	tx            locales.Messages
 	wl            *workspaceLayout
 	activeBlkID   string
-	activeSess    agentsvc.Session
+	activeSess    agentproto.Session
 	q             string
 	ql            string
 	hasActiveSess bool
@@ -105,7 +105,7 @@ type paletteBuildCtx struct {
 func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]paletteSection, []paletteEntry) {
 	wl := a.ensureLayout()
 	activeBlkID := ""
-	var activeSess agentsvc.Session
+	var activeSess agentproto.Session
 	hasActiveSess := false
 	if win := wl.activeWindow(); win != nil {
 		activeBlkID = win.FocusedBlockID
@@ -438,7 +438,7 @@ func (a *app) collectQuickPaletteTerminals(pc paletteBuildCtx) []paletteEntry {
 				} else {
 					projName = sessTitle
 				}
-			} else if slices.ContainsFunc(a.agent.index.ArchivedSessions, func(sess agentsvc.Session) bool {
+			} else if slices.ContainsFunc(a.agent.index.ArchivedSessions, func(sess agentproto.Session) bool {
 				return sess.ID == blk.AgentSessionID
 			}) {
 				return
@@ -542,7 +542,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 	var sessions []paletteEntry
 	working, pinned, recents, scheduled, _, _ := a.agentSidebarShelfBucketsFull()
 	seenSess := make(map[string]bool, len(working)+len(pinned)+len(recents)+len(scheduled))
-	appendSession := func(sess agentsvc.Session) {
+	appendSession := func(sess agentproto.Session) {
 		if sess.SettledAt != nil || sess.ArchivedAt != nil || isUntouchedEmptySession(sess) || seenSess[sess.ID] {
 			return
 		}
@@ -586,7 +586,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 			},
 		})
 	}
-	for _, bucket := range [][]agentsvc.Session{working, pinned, recents, scheduled} {
+	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled} {
 		for _, sess := range bucket {
 			appendSession(sess)
 		}

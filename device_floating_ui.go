@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 )
 
 const (
@@ -211,7 +211,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p uiPal
 						rpDeviceIcon.standardView(c, p.Accent)
 						ui.Text(c, f.target.Name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 						plat := "iOS"
-						if f.target.Platform == devicesvc.PlatformAndroid {
+						if f.target.Platform == kongproto.PlatformAndroid {
 							plat = "Android"
 						}
 						ui.Text(c, plat).FontSize(11).TextColor(tones.Tertiary)

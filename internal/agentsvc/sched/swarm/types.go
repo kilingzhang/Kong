@@ -5,11 +5,10 @@ package swarm
 import (
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 // ModuleID is the canonical SchedulerModule identifier for the built-in Swarm scheduler.
@@ -124,19 +123,19 @@ func NormalizeArchetype(raw string) (string, error) {
 
 // MemberRecord persists static and lifecycle roster metadata for one Swarm member in members.json.
 type MemberRecord struct {
-	Name            string                    `json:"name"`
-	SessionID       string                    `json:"session_id"`
-	Role            string                    `json:"role"` // "coordinator" | "worker" | "verifier"
-	Archetype       string                    `json:"archetype,omitempty"`
-	Mode            string                    `json:"mode"` // "adaptive" | "strict"
-	Profile         agentsvc.ExecutionProfile `json:"profile"`
-	WorktreeLeaseID string                    `json:"worktree_lease_id,omitempty"`
-	SpawnedBy       string                    `json:"spawned_by,omitempty"`
-	Channels        []string                  `json:"channels,omitempty"`
-	Killed          bool                      `json:"killed,omitempty"`
-	OrcPromoted     bool                      `json:"orc_promoted,omitempty"`
-	CreatedAtMs     int64                     `json:"created_at_ms"`
-	UpdatedAtMs     int64                     `json:"updated_at_ms"`
+	Name            string                      `json:"name"`
+	SessionID       string                      `json:"session_id"`
+	Role            string                      `json:"role"` // "coordinator" | "worker" | "verifier"
+	Archetype       string                      `json:"archetype,omitempty"`
+	Mode            string                      `json:"mode"` // "adaptive" | "strict"
+	Profile         agentproto.ExecutionProfile `json:"profile"`
+	WorktreeLeaseID string                      `json:"worktree_lease_id,omitempty"`
+	SpawnedBy       string                      `json:"spawned_by,omitempty"`
+	Channels        []string                    `json:"channels,omitempty"`
+	Killed          bool                        `json:"killed,omitempty"`
+	OrcPromoted     bool                        `json:"orc_promoted,omitempty"`
+	CreatedAtMs     int64                       `json:"created_at_ms"`
+	UpdatedAtMs     int64                       `json:"updated_at_ms"`
 }
 
 // Clone returns a deep copy of MemberRecord.
@@ -163,20 +162,20 @@ type MemberRuntimeState struct {
 	PendingApprovalCount int
 	LastReadSeq          int64
 	LastError            string
-	Profile              *agentsvc.ExecutionProfile
+	Profile              *agentproto.ExecutionProfile
 	OrcEnabled           bool
 }
 
 // BoardSnapshot holds the live narrator-free state derived from plan.json, members.json, board.jsonl,
 // and optional live session runtime indicators.
 type BoardSnapshot struct {
-	SwarmID              string                       `json:"swarm_id"`
-	HeadSeq              int64                        `json:"head_seq"`
-	Plan                 *agentsvc.SwarmPlan          `json:"plan,omitempty"`
-	Members              []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
-	Screenshots          []ScreenshotEntry            `json:"screenshots,omitempty"`
-	NeedsYouReason       string                       `json:"needs_you_reason,omitempty"`
-	WaitingOnCoordinator []string                     `json:"waiting_on_coordinator,omitempty"`
+	SwarmID              string                         `json:"swarm_id"`
+	HeadSeq              int64                          `json:"head_seq"`
+	Plan                 *agentproto.SwarmPlan          `json:"plan,omitempty"`
+	Members              []agentproto.SwarmMemberStatus `json:"members,omitempty"`
+	Screenshots          []ScreenshotEntry              `json:"screenshots,omitempty"`
+	NeedsYouReason       string                         `json:"needs_you_reason,omitempty"`
+	WaitingOnCoordinator []string                       `json:"waiting_on_coordinator,omitempty"`
 }
 
 // StartOptions configures starting a new Swarm collaboration on a root Coordinator session.
@@ -184,42 +183,42 @@ type StartOptions struct {
 	SwarmID string
 	Goal    string
 	Mode    string // "adaptive" (default) | "strict"
-	Tasks   []agentsvc.SwarmTask
-	Threads []agentsvc.SwarmThreadMeta
+	Tasks   []agentproto.SwarmTask
+	Threads []agentproto.SwarmThreadMeta
 }
 
 // ManageArgs defines JSON arguments for the swarm_manage control tool.
 type ManageArgs struct {
-	Action    string              `json:"action"` // "add" | "status" | "models" | "model" | "kill" | "title" | "end" | "plan" | "mode"
-	Name      string              `json:"name,omitempty"`
-	Brief     string              `json:"brief,omitempty"`
-	Archetype string              `json:"archetype,omitempty"`
-	Mode      string              `json:"mode,omitempty"`      // "auto" | "adaptive" | "strict"
-	Workspace string              `json:"workspace,omitempty"` // "inherit" | "share" | "branch"
-	Profile   string              `json:"profile,omitempty"`
-	Model     string              `json:"model,omitempty"`
-	Effort    string              `json:"effort,omitempty"`
-	Author    string              `json:"author,omitempty"`
-	Fork      string              `json:"fork,omitempty"`
-	N         int                 `json:"n,omitempty"`
-	Tasks     []string            `json:"tasks,omitempty"`
-	Channels  []string            `json:"channels,omitempty"`
-	Title     string              `json:"title,omitempty"`
-	Plan      *agentsvc.SwarmPlan `json:"plan,omitempty"`
+	Action    string                `json:"action"` // "add" | "status" | "models" | "model" | "kill" | "title" | "end" | "plan" | "mode"
+	Name      string                `json:"name,omitempty"`
+	Brief     string                `json:"brief,omitempty"`
+	Archetype string                `json:"archetype,omitempty"`
+	Mode      string                `json:"mode,omitempty"`      // "auto" | "adaptive" | "strict"
+	Workspace string                `json:"workspace,omitempty"` // "inherit" | "share" | "branch"
+	Profile   string                `json:"profile,omitempty"`
+	Model     string                `json:"model,omitempty"`
+	Effort    string                `json:"effort,omitempty"`
+	Author    string                `json:"author,omitempty"`
+	Fork      string                `json:"fork,omitempty"`
+	N         int                   `json:"n,omitempty"`
+	Tasks     []string              `json:"tasks,omitempty"`
+	Channels  []string              `json:"channels,omitempty"`
+	Title     string                `json:"title,omitempty"`
+	Plan      *agentproto.SwarmPlan `json:"plan,omitempty"`
 }
 
 // ManageResult is the JSON payload returned by swarm_manage.
 type ManageResult struct {
-	Action  string                       `json:"action"`
-	SwarmID string                       `json:"swarm_id"`
-	Mode    string                       `json:"mode,omitempty"`
-	Title   string                       `json:"title,omitempty"`
-	Added   []agentsvc.SwarmMemberStatus `json:"added,omitempty"`
-	Member  *agentsvc.SwarmMemberStatus  `json:"member,omitempty"`
-	Members []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
-	Plan    *agentsvc.SwarmPlan          `json:"plan,omitempty"`
-	Seqs    []int64                      `json:"seqs,omitempty"`
-	Ended   bool                         `json:"ended,omitempty"`
+	Action  string                         `json:"action"`
+	SwarmID string                         `json:"swarm_id"`
+	Mode    string                         `json:"mode,omitempty"`
+	Title   string                         `json:"title,omitempty"`
+	Added   []agentproto.SwarmMemberStatus `json:"added,omitempty"`
+	Member  *agentproto.SwarmMemberStatus  `json:"member,omitempty"`
+	Members []agentproto.SwarmMemberStatus `json:"members,omitempty"`
+	Plan    *agentproto.SwarmPlan          `json:"plan,omitempty"`
+	Seqs    []int64                        `json:"seqs,omitempty"`
+	Ended   bool                           `json:"ended,omitempty"`
 }
 
 // PostMessageArgs defines JSON arguments for swarm_post_message.
@@ -229,8 +228,8 @@ type PostMessageArgs struct {
 
 // PostMessageResult is the JSON payload returned by swarm_post_message.
 type PostMessageResult struct {
-	Message agentsvc.SwarmBoardMessage `json:"message"`
-	Woken   []string                   `json:"woken,omitempty"`
+	Message agentproto.SwarmBoardMessage `json:"message"`
+	Woken   []string                     `json:"woken,omitempty"`
 }
 
 // ReadBoardArgs defines JSON arguments for swarm_read_board.
@@ -242,11 +241,11 @@ type ReadBoardArgs struct {
 
 // ReadBoardResult is the JSON payload returned by swarm_read_board.
 type ReadBoardResult struct {
-	SwarmID     string                       `json:"swarm_id"`
-	Messages    []agentsvc.SwarmBoardMessage `json:"messages"`
-	HeadSeq     int64                        `json:"head_seq"`
-	HasMore     bool                         `json:"has_more,omitempty"`
-	LastReadSeq int64                        `json:"last_read_seq"`
+	SwarmID     string                         `json:"swarm_id"`
+	Messages    []agentproto.SwarmBoardMessage `json:"messages"`
+	HeadSeq     int64                          `json:"head_seq"`
+	HasMore     bool                           `json:"has_more,omitempty"`
+	LastReadSeq int64                          `json:"last_read_seq"`
 }
 
 // WaitArgs defines JSON arguments for swarm_wait.
@@ -257,16 +256,16 @@ type WaitArgs struct {
 
 // WaitResult is the JSON payload returned by swarm_wait.
 type WaitResult struct {
-	SwarmID     string                       `json:"swarm_id"`
-	Parked      bool                         `json:"parked"`
-	HeadSeq     int64                        `json:"head_seq"`
-	LastReadSeq int64                        `json:"last_read_seq"`
-	Messages    []agentsvc.SwarmBoardMessage `json:"messages,omitempty"`
+	SwarmID     string                         `json:"swarm_id"`
+	Parked      bool                           `json:"parked"`
+	HeadSeq     int64                          `json:"head_seq"`
+	LastReadSeq int64                          `json:"last_read_seq"`
+	Messages    []agentproto.SwarmBoardMessage `json:"messages,omitempty"`
 }
 
 // ToolDescriptors returns the ToolDescriptor metadata for the four Swarm control tools.
-func ToolDescriptors() []agentsvc.ToolDescriptor {
-	return []agentsvc.ToolDescriptor{
+func ToolDescriptors() []agentproto.ToolDescriptor {
+	return []agentproto.ToolDescriptor{
 		{
 			Name:        ToolSwarmManage,
 			Description: "Manage Swarm collaboration members, archetypes, models, plan, mode, title, and lifecycle.",

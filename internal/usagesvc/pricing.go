@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/kongproto"
 	"math"
 	"net/http"
 	"os"
@@ -78,7 +79,7 @@ var unpriceableModels = map[string]bool{
 var contextTierInputKeyRe = regexp.MustCompile(`^input_cost_per_token_above_(\d{1,7})k_tokens(?:_priority|_ultrafast)?$`)
 
 // CreateOverrideRateTable converts user per-million-token overrides into a RateTable.
-func CreateOverrideRateTable(overrides map[string]ModelPriceOverride) RateTable {
+func CreateOverrideRateTable(overrides map[string]kongproto.ModelPriceOverride) RateTable {
 	if len(overrides) == 0 {
 		return nil
 	}
@@ -508,7 +509,7 @@ func IsUnlistedModel(table RateTable, model string) bool {
 	return !ok
 }
 
-func ratesAt(rate ModelRate, speed Speed, totals TokenTotals) TokenRates {
+func ratesAt(rate ModelRate, speed kongproto.Speed, totals kongproto.TokenTotals) TokenRates {
 	prompt := totals.UncachedInputTokens + totals.CachedInputTokens + totals.CacheCreationTokens
 	var tier *SpeedRates
 	for i := range rate.ContextTiers {
@@ -521,21 +522,21 @@ func ratesAt(rate ModelRate, speed Speed, totals TokenTotals) TokenRates {
 	if tier != nil {
 		base = tier.TokenRates
 	}
-	if speed == SpeedStandard {
+	if speed == kongproto.SpeedStandard {
 		return base
 	}
 	if tier != nil {
-		if speed == SpeedFast && tier.Fast != nil {
+		if speed == kongproto.SpeedFast && tier.Fast != nil {
 			return *tier.Fast
 		}
-		if speed == SpeedUltrafast && tier.Ultrafast != nil {
+		if speed == kongproto.SpeedUltrafast && tier.Ultrafast != nil {
 			return *tier.Ultrafast
 		}
 	}
-	if speed == SpeedFast && rate.Fast != nil {
+	if speed == kongproto.SpeedFast && rate.Fast != nil {
 		return *rate.Fast
 	}
-	if speed == SpeedUltrafast && rate.Ultrafast != nil {
+	if speed == kongproto.SpeedUltrafast && rate.Ultrafast != nil {
 		return *rate.Ultrafast
 	}
 	return base
@@ -544,15 +545,15 @@ func ratesAt(rate ModelRate, speed Speed, totals TokenTotals) TokenRates {
 // PricedUsage holds computed USD cost and channel breakdown for one usage record.
 type PricedUsage struct {
 	CostUSD         float64
-	CostSource      CostSource
-	CategoryCostUSD *CategoryCost
+	CostSource      kongproto.CostSource
+	CategoryCostUSD *kongproto.CategoryCost
 	SpeedPremiumUSD float64
 }
 
-func costByCategory(totals TokenTotals, cacheCreation1hTokens int64, rates TokenRates) CategoryCost {
+func costByCategory(totals kongproto.TokenTotals, cacheCreation1hTokens int64, rates TokenRates) kongproto.CategoryCost {
 	oneHour := min(max(0, cacheCreation1hTokens), max(0, totals.CacheCreationTokens))
 	fiveMin := max(0, totals.CacheCreationTokens) - oneHour
-	return CategoryCost{
+	return kongproto.CategoryCost{
 		Input:      float64(max(0, totals.UncachedInputTokens)) * rates.InputCostPerToken,
 		CacheRead:  float64(max(0, totals.CachedInputTokens)) * rates.CacheReadCostPerToken,
 		CacheWrite: float64(fiveMin)*rates.CacheCreationCostPerToken + float64(oneHour)*rates.CacheCreation1hCostPerToken,
@@ -596,33 +597,33 @@ func PriceRecord(table RateTable, rec UsageRecord, overrides RateTable) PricedUs
 	}
 	if !hasRate {
 		if reported != nil {
-			return PricedUsage{CostUSD: *reported, CostSource: CostSourceProviderReported}
+			return PricedUsage{CostUSD: *reported, CostSource: kongproto.CostSourceProviderReported}
 		}
-		return PricedUsage{CostSource: CostSourceUnpriced}
+		return PricedUsage{CostSource: kongproto.CostSourceUnpriced}
 	}
 
 	activeRates := ratesAt(rate, rec.Speed, rec.Totals)
 	listCat := costByCategory(rec.Totals, rec.CacheCreation1hTokens, activeRates)
 	listCostUSD := listCat.Sum()
 	if reported != nil && listCostUSD <= 0 {
-		return PricedUsage{CostUSD: *reported, CostSource: CostSourceProviderReported}
+		return PricedUsage{CostUSD: *reported, CostSource: kongproto.CostSourceProviderReported}
 	}
 
 	var premiumUSD float64
-	if rec.Speed != SpeedStandard {
-		stdCat := costByCategory(rec.Totals, rec.CacheCreation1hTokens, ratesAt(rate, SpeedStandard, rec.Totals))
+	if rec.Speed != kongproto.SpeedStandard {
+		stdCat := costByCategory(rec.Totals, rec.CacheCreation1hTokens, ratesAt(rate, kongproto.SpeedStandard, rec.Totals))
 		premiumUSD = listCostUSD - stdCat.Sum()
 	}
 
 	scale := 1.0
 	costUSD := listCostUSD
-	source := CostSourceModelPriced
+	source := kongproto.CostSourceModelPriced
 	if reported != nil {
 		costUSD = *reported
-		source = CostSourceProviderReported
+		source = kongproto.CostSourceProviderReported
 		scale = *reported / listCostUSD
 	}
-	cat := &CategoryCost{
+	cat := &kongproto.CategoryCost{
 		Input:      listCat.Input * scale,
 		CacheRead:  listCat.CacheRead * scale,
 		CacheWrite: listCat.CacheWrite * scale,
@@ -664,12 +665,12 @@ func CacheSavingsUSD(table RateTable, rec UsageRecord, overrides RateTable) floa
 // EstimateTokensCost evaluates USD cost and cache savings for aggregate token totals
 // at a representative per-call prompt size so long-context tiers apply accurately
 // without falsely triggering on cumulative multi-call token sums.
-func EstimateTokensCost(table RateTable, model string, totals TokenTotals, samplePromptTokens int64) (costUSD float64, cacheSavingsUSD float64, ok bool) {
+func EstimateTokensCost(table RateTable, model string, totals kongproto.TokenTotals, samplePromptTokens int64) (costUSD float64, cacheSavingsUSD float64, ok bool) {
 	rate, found := LookupRate(table, model)
 	if !found {
 		return 0, 0, false
 	}
-	activeRates := ratesAt(rate, SpeedStandard, TokenTotals{UncachedInputTokens: max(0, samplePromptTokens)})
+	activeRates := ratesAt(rate, kongproto.SpeedStandard, kongproto.TokenTotals{UncachedInputTokens: max(0, samplePromptTokens)})
 	costUSD = costByCategory(totals, 0, activeRates).Sum()
 	if totals.CachedInputTokens > 0 {
 		diff := activeRates.InputCostPerToken - activeRates.CacheReadCostPerToken
@@ -686,10 +687,10 @@ type diskRatesDocument struct {
 	Document  map[string]any `json:"document"`
 }
 
-func loadRatesFromDisk(path string) (RateTable, UsagePricing, time.Time, error) {
+func loadRatesFromDisk(path string) (RateTable, kongproto.UsagePricing, time.Time, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, UsagePricing{}, time.Time{}, err
+		return nil, kongproto.UsagePricing{}, time.Time{}, err
 	}
 	var envelope diskRatesDocument
 	if err := json.Unmarshal(raw, &envelope); err == nil && len(envelope.Document) > 0 {
@@ -704,7 +705,7 @@ func loadRatesFromDisk(path string) (RateTable, UsagePricing, time.Time, error) 
 				if src == "" {
 					src = "litellm"
 				}
-				return tbl, UsagePricing{
+				return tbl, kongproto.UsagePricing{
 					Status:      "cached",
 					Source:      src,
 					FetchedAt:   envelope.FetchedAt,
@@ -715,7 +716,7 @@ func loadRatesFromDisk(path string) (RateTable, UsagePricing, time.Time, error) 
 	}
 	tbl, err := ParseLiteLLMRateTable(raw)
 	if err != nil {
-		return nil, UsagePricing{}, time.Time{}, err
+		return nil, kongproto.UsagePricing{}, time.Time{}, err
 	}
 	info, _ := os.Stat(path)
 	var fetched time.Time
@@ -724,7 +725,7 @@ func loadRatesFromDisk(path string) (RateTable, UsagePricing, time.Time, error) 
 		fetched = info.ModTime().UTC()
 		fetchedStr = fetched.Format(time.RFC3339)
 	}
-	return tbl, UsagePricing{
+	return tbl, kongproto.UsagePricing{
 		Status:      "cached",
 		Source:      "litellm",
 		FetchedAt:   fetchedStr,

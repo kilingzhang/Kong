@@ -2,13 +2,13 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -139,7 +139,7 @@ func (a *app) swarmBoardJumpToSeq(sessionID string, seq int64) {
 
 // extractSwarmScreenshots parses both structured ScreenshotPath fields and
 // inline "Screenshot: <path> | <caption>" lines from board messages.
-func extractSwarmScreenshots(messages []agentsvc.SwarmBoardMessage) []swarmScreenshotEntry {
+func extractSwarmScreenshots(messages []agentproto.SwarmBoardMessage) []swarmScreenshotEntry {
 	var out []swarmScreenshotEntry
 	seen := make(map[string]bool)
 	add := func(seq int64, rawPath, caption string) {
@@ -190,7 +190,7 @@ func (a *app) triggerSwarmSetMode(sessionID, mode string) {
 	sv := a.agent.ensureSessionView(sessionID)
 	if sv.schedUI.swarmBoard != nil {
 		if sv.schedUI.swarmBoard.Plan == nil {
-			sv.schedUI.swarmBoard.Plan = &agentsvc.SwarmPlan{}
+			sv.schedUI.swarmBoard.Plan = &agentproto.SwarmPlan{}
 		}
 		sv.schedUI.swarmBoard.Plan.Mode = mode
 		sv.contentSeq++
@@ -233,10 +233,10 @@ func (a *app) triggerSwarmPost(sessionID, text string) {
 		return
 	}
 	nextSeq := sv.schedUI.swarmBoard.LastSeq + 1
-	a.applyAgentSwarmBoardDelta(sessionID, agentsvc.SwarmBoardDelta{
+	a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
 		SwarmID: sv.schedUI.swarmBoard.SwarmID,
 		LastSeq: nextSeq,
-		Messages: []agentsvc.SwarmBoardMessage{{
+		Messages: []agentproto.SwarmBoardMessage{{
 			Seq:         nextSeq,
 			SwarmID:     sv.schedUI.swarmBoard.SwarmID,
 			Sender:      "user",
@@ -267,7 +267,7 @@ func (a *app) triggerSwarmMemberKill(sessionID, name string) {
 
 func (a *app) triggerSwarmMemberModel(sessionID, name, profileID string) {
 	sv := a.agent.ensureSessionView(sessionID)
-	var picked agentsvc.ExecutionProfile
+	var picked agentproto.ExecutionProfile
 	for _, prof := range a.executionProfilesList() {
 		if prof.ID == profileID {
 			picked = prof

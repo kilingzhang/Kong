@@ -8,8 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"io"
-	"kong/internal/agentsvc"
-	"kong/internal/creation"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
@@ -28,7 +27,7 @@ func init() {
 }
 
 type creationFrontendState struct {
-	status                  creation.StatusSnapshot
+	status                  kongproto.StatusSnapshot
 	loaded                  bool
 	loading                 bool
 	statusReqSeq            uint64
@@ -115,7 +114,7 @@ func (a *app) ensureCreationState() *creationFrontendState {
 	return &a.creation
 }
 
-func (a *app) effectiveCreationStatus() creation.StatusSnapshot {
+func (a *app) effectiveCreationStatus() kongproto.StatusSnapshot {
 	a.drainCreationMain()
 	st := a.creation.status
 	meta := currentCreationBundleMeta(a)
@@ -175,7 +174,7 @@ func currentCreationBundleMeta(a *app) creationBundleMeta {
 		meta.ActiveSlot = strings.TrimSpace(a.subsystems.launchOpts.Slot)
 	}
 	if meta.ActiveSlot == "" {
-		meta.ActiveSlot = creation.SlotFactory
+		meta.ActiveSlot = kongproto.SlotFactory
 	}
 	if meta.CoreBuildID == "" {
 		meta.CoreBuildID = "factory"
@@ -367,7 +366,7 @@ func (a *app) openCreationPopoverOnFocusedPane() {
 }
 
 func (a *app) handleCreationEvent(raw json.RawMessage) {
-	var snap creation.StatusSnapshot
+	var snap kongproto.StatusSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return
 	}
@@ -423,7 +422,7 @@ func (a *app) refreshCreationStatus() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var snap creation.StatusSnapshot
+		var snap kongproto.StatusSnapshot
 		_, err := gw.CallNode(ctx, "", "creation.status", payload, &snap)
 		a.runOnCreationMain(func() {
 			if a.server.gen != gen || a.creation.statusReqSeq != reqSeq {
@@ -484,10 +483,10 @@ func (a *app) openCreationSession(createNew bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var out struct {
-			Project agentsvc.Project        `json:"project"`
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Project agentproto.Project        `json:"project"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+			Status  kongproto.StatusSnapshot  `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.open_session", payload, &out)
 		a.runOnCreationMain(func() {
@@ -567,8 +566,8 @@ func (a *app) callCreationSetupMethod(method string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Started bool                    `json:"started"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Started bool                     `json:"started"`
+			Status  kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", method, payload, &out)
 		a.runOnCreationMain(func() {
@@ -610,8 +609,8 @@ func (a *app) triggerCreationBuild(featureID, title string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Started bool                    `json:"started"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Started bool                     `json:"started"`
+			Status  kongproto.StatusSnapshot `json:"status"`
 		}
 		payload := map[string]any{}
 		if strings.TrimSpace(featureID) != "" {
@@ -650,9 +649,9 @@ func (a *app) toggleCreationFeature(featureID string, enabled bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Feature     creation.FeaturePatch   `json:"feature"`
-			AllDisabled bool                    `json:"all_disabled"`
-			Status      creation.StatusSnapshot `json:"status"`
+			Feature     kongproto.FeaturePatch   `json:"feature"`
+			AllDisabled bool                     `json:"all_disabled"`
+			Status      kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.feature.toggle", map[string]any{
 			"feature_id": featureID,
@@ -685,7 +684,7 @@ func (a *app) exportCreationPatch(featureID string, now time.Time, copyClipboard
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var res creation.ExportResult
+		var res kongproto.ExportResult
 		_, err := gw.CallNode(ctx, "", "creation.feature.export_patch", map[string]any{
 			"feature_id": featureID,
 		}, &res)

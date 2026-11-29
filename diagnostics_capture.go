@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"io"
-	"kong/internal/agentsvc"
-	"kong/internal/creation"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
+	"kong/internal/workshopslot"
 	"net/url"
 	"os"
 	"os/exec"
@@ -87,7 +87,7 @@ func (a *app) captureDiagWindowsSummary() ([]diagWindowSummary, map[string]*agen
 	return winSummaries, paneBySession
 }
 
-func (a *app) appendDiagSessionSummary(list *[]diagSessionSummary, s agentsvc.Session, archived bool, home string, projRoots []diagProjectRedaction) {
+func (a *app) appendDiagSessionSummary(list *[]diagSessionSummary, s agentproto.Session, archived bool, home string, projRoots []diagProjectRedaction) {
 	sum := diagSessionSummary{
 		SessionID:       s.ID,
 		ThreadID:        s.ActiveNativeThreadID(),
@@ -597,7 +597,7 @@ func (a *app) writeDiagnosticBundleZip(dstPath string, snap diagnosticAppSnapsho
 
 	if snap.StateDir != "" {
 		addRedactedFileIfPresent(zw, filepath.Join(snap.StateDir, "window-state.json"), "window-state.json", 512<<10, home, snap.ProjectRoots, now)
-		creationRoot := creation.RootDir(snap.StateDir)
+		creationRoot := workshopslot.RootDir(snap.StateDir)
 		addRedactedFileIfPresent(zw, filepath.Join(creationRoot, "active.json"), "creation/active.json", 64<<10, home, snap.ProjectRoots, now)
 		addRedactedFileIfPresent(zw, filepath.Join(creationRoot, "bundle_info.json"), "creation/bundle_info.json", 64<<10, home, snap.ProjectRoots, now)
 		addDiagnosticLogsToZip(zw, snap.StateDir, home, snap.ProjectRoots, now)

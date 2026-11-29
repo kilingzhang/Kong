@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"strings"
 	"sync"
@@ -60,16 +61,16 @@ func modelDisplayNameFromConfigOptions(opts []agyConfigOption, modelID string) s
 }
 
 type antigravityTurnStartRequest struct {
-	sess        Session
-	proj        Project
+	sess        agentproto.Session
+	proj        agentproto.Project
 	prompt      string
-	opts        TurnOptions
+	opts        agentproto.TurnOptions
 	mcpEndpoint string
 	mcpToken    string
 	toolsSig    string
 }
 
-func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnStartRequest) (Session, string, error) {
+func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnStartRequest) (agentproto.Session, string, error) {
 	sess, proj, prompt, opts := req.sess, req.proj, req.prompt, req.opts
 	mcpEndpoint, mcpToken, toolsSig := req.mcpEndpoint, req.mcpToken, req.toolsSig
 	trimmedPrompt := strings.TrimSpace(prompt)
@@ -77,28 +78,28 @@ func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnS
 	cleanSkills := normalizeSkillInputs(opts.Skills)
 	cleanMentions := normalizeMentionInputs(opts.Mentions)
 	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
-		return Session{}, "", errors.New("prompt must not be empty")
+		return agentproto.Session{}, "", errors.New("prompt must not be empty")
 	}
 
 	effModel := strings.TrimSpace(opts.Model)
-	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
+	if effModel == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		effModel = sess.UserSelection.Model
 	}
 	effEffort := strings.TrimSpace(opts.ReasoningEffort)
-	if effEffort == "" && sess.EffectiveEngine() == EngineAntigravity {
+	if effEffort == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		effEffort = sess.UserSelection.Effort
 	}
-	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	persistedRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 	effRuntime := persistedRuntime
-	if strings.TrimSpace(opts.runtimeModeOverride) != "" {
-		effRuntime = NormalizeRuntimeMode(opts.runtimeModeOverride)
+	if strings.TrimSpace(opts.RuntimeModeOverride) != "" {
+		effRuntime = agentproto.NormalizeRuntimeMode(opts.RuntimeModeOverride)
 	}
-	wantSkipPermissions := effRuntime == RuntimeModeFullAccess && allSchedulersNil(&sess)
+	wantSkipPermissions := effRuntime == agentproto.RuntimeModeFullAccess && allSchedulersNil(&sess)
 
 	client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, wantSkipPermissions)
 	if err != nil {
 		s.recordAntigravityStartError(sess.ID, err)
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 
 	sess = s.ensureAntigravitySideChatSeed(ctx, sess)
@@ -106,15 +107,15 @@ func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnS
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	prevThreadID := sess.NativeThreadIDForEngine(EngineAntigravity)
+	prevThreadID := sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, antigravitySessionSetupParams{
 		client: client, sess: sess, proj: proj, wantModel: effModel, wantEffort: effEffort, wantRuntimeMode: effRuntime,
-		mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.resourceDiagnosticID != "",
+		mcpEndpoint: mcpEndpoint, mcpToken: mcpToken, toolsSig: toolsSig, requireOriginal: opts.ResourceDiagnosticID != "",
 	})
 	cancel()
 	if err != nil {
 		s.recordAntigravityStartError(sess.ID, err)
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 	if mcpEndpoint != "" && mcpToken != "" {
 		s.recordSharedMCPAttachment(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)
@@ -140,15 +141,15 @@ func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnS
 		cleanMentions:    cleanMentions,
 	})
 	if err != nil {
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 
 	turnID := newID("turn")
 	nowMs := time.Now().UnixMilli()
 	turnStartedAt := s.resolveTurnStartedAt(sess.ID, opts.IsSchedulerTurn, nowMs)
-	pending := s.beginTurnStart(sess.ID, opts.resourceDiagnosticID)
+	pending := s.beginTurnStart(sess.ID, opts.ResourceDiagnosticID)
 	if pending == nil {
-		return Session{}, "", ErrResourcePaused
+		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
 
 	updated, err := s.commitAntigravityTurnSession(sess.ID, pending, agyTurnSessionCommit{
@@ -169,7 +170,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, req antigravityTurnS
 		deliverContext:       prep.deliverContext,
 	})
 	if err != nil {
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 
 	wantImmediateInterrupt := s.finishTurnStart(sess.ID, pending, turnID)
@@ -228,7 +229,7 @@ func newAntigravityPromptCancelFunc(
 	}
 }
 
-func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess Session, ts *agyActiveTurnState, opts StartTurnOptions) (Session, string, error) {
+func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess agentproto.Session, ts *agyActiveTurnState, opts agentproto.StartTurnOptions) (agentproto.Session, string, error) {
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
@@ -236,7 +237,7 @@ func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess S
 	cleanMentions := normalizeMentionInputs(opts.Mentions)
 	trimmedPrompt := strings.TrimSpace(opts.Prompt)
 	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
-		return Session{}, "", errors.New("prompt must not be empty")
+		return agentproto.Session{}, "", errors.New("prompt must not be empty")
 	}
 	providerPrompt := opts.Prompt
 	if !isNativeSlashCommandPrompt(opts.Prompt) {
@@ -259,18 +260,18 @@ func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess S
 		modelDisplayName: activeModelName,
 	})
 	if err != nil {
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 
 	nowMs := time.Now().UnixMilli()
-	userItem := TurnItem{
+	userItem := agentproto.TurnItem{
 		ID:          newID("user"),
 		Kind:        "user",
 		Text:        truncateUTF8Bytes(opts.Prompt, maxHydrateItemTextBytes),
 		Attachments: append([]string(nil), cleanAttachments...),
-		Media:       append([]MediaInput(nil), cleanMedia...),
-		Skills:      append([]SkillInput(nil), cleanSkills...),
-		Mentions:    append([]MentionInput(nil), cleanMentions...),
+		Media:       append([]agentproto.MediaInput(nil), cleanMedia...),
+		Skills:      append([]agentproto.SkillInput(nil), cleanSkills...),
+		Mentions:    append([]agentproto.MentionInput(nil), cleanMentions...),
 		StartedAtMs: nowMs,
 		Status:      "completed",
 	}
@@ -297,7 +298,7 @@ func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess S
 	ts.touchActivity()
 
 	userCopy := cloneTurnItem(userItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,
@@ -308,7 +309,7 @@ func (s *Service) steerAntigravityTurnNonDestructive(ctx context.Context, sess S
 		Item:      &userCopy,
 	})
 	userDoneCopy := cloneTurnItem(userItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,

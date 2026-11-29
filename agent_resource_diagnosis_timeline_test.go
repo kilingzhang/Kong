@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 )
 
@@ -40,14 +40,14 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	const legacyPrompt = "Kong paused the previous work at 2026-11-24T09:00:00Z because this session exceeded its resource limit: CPU 180.0% (limit 75.0%; 100% = one logical core). The original conversation has been reopened for diagnosis only. Do not repeat the interrupted command, make changes, or resume ordinary work. Inspect existing history and evidence to identify the resource use, what operations and side effects already happened, and a corrected next step. If evidence is incomplete or any side effect is uncertain, request human review. Explain your findings, then end with exactly one verdict line:\n" + testResourceSafeVerdict + "\n" + testResourceReviewVerdict
 	const findings = "执行已停止，没有写入文件。"
 	const rawAnswer = findings + "\n\n" + testResourceSafeVerdict
-	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{Session: sess, Turns: []agentsvc.HydrateTurn{
-		{TurnID: "original", Status: "interrupted", Items: []agentsvc.TurnItem{
+	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{Session: sess, Turns: []agentproto.HydrateTurn{
+		{TurnID: "original", Status: "interrupted", Items: []agentproto.TurnItem{
 			{ID: "human", Kind: "user", Text: "检查这个会话的资源用量", Status: "completed"},
 			{ID: testResourceDiagnosticID + "-pending", Kind: "scheduler_event", Status: "completed",
-				SchedulerEvent: &agentsvc.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_pending", TargetTurnID: "original",
+				SchedulerEvent: &agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_pending", TargetTurnID: "original",
 					ResourceUsage: &resourcediag.Exceedance{TurnID: "original", CPUExceeded: true, CPUPercent: 180, Limits: resourcediag.Limits{CPUPercent: 75}}}},
 		}},
-		{TurnID: "diagnosis", Status: "completed", Items: []agentsvc.TurnItem{
+		{TurnID: "diagnosis", Status: "completed", Items: []agentproto.TurnItem{
 			{ID: "request", Kind: "user", Text: legacyPrompt, Status: "completed"},
 			{ID: "diagnostic-answer", Kind: "assistant", Phase: "final_answer", Text: rawAnswer, Status: "completed"},
 		}},
@@ -80,7 +80,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	a := &app{agent: newAgentFrontendState(), prefs: defaultPreferences()}
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.agent.index.Sessions = []agentsvc.Session{{ID: sessionID, ResourceProtection: &agentsvc.ResourceProtection{
+	a.agent.index.Sessions = []agentproto.Session{{ID: sessionID, ResourceProtection: &agentproto.ResourceProtection{
 		ID: testResourceDiagnosticID, DiagnosticTurnID: "diagnosis",
 	}}}
 	sv := a.agent.ensureSessionView(sessionID)
@@ -100,7 +100,7 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	// Linked Chinese diagnostic answer strips the verdict line and naturally needs no en->zh translation.
 	diagnosticZH := &agentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
 	sv.items = []*agentRenderItem{diagnosticZH}
-	a.observeCompletedTurnItemForTranslation(sessionID, agentsvc.EngineCodex, sv, diagnosticZH)
+	a.observeCompletedTurnItemForTranslation(sessionID, agentproto.EngineCodex, sv, diagnosticZH)
 	if len(a.subsystems.translation.inFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
 		t.Fatal("Chinese diagnostic reply should not trigger en->zh translation or mutate stored text")
 	}
@@ -111,8 +111,8 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 	const prompt = "KONG_RESOURCE_DIAGNOSTIC_REQUEST " + testResourceDiagnosticID + "\nDiagnose only.\n" + testResourceSafeVerdict + "\n" + testResourceReviewVerdict
 	const findings = "无法确认是否写入，需要人工复核。"
 	a := &app{agent: newAgentFrontendState()}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", Type: "item_completed", ItemID: "request", Text: prompt,
-		Item: &agentsvc.TurnItem{Kind: "user", Text: prompt}})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", Type: "item_completed", ItemID: "request", Text: prompt,
+		Item: &agentproto.TurnItem{Kind: "user", Text: prompt}})
 	sv := a.agent.sessions[sessionID]
 	assertAnswer := func(want string) {
 		t.Helper()
@@ -129,12 +129,12 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 		t.Fatal("diagnostic answer missing from display turns")
 	}
 	for _, delta := range []string{findings + "\nKONG_RES", "OURCE_DIAGNOSIS " + testResourceDiagnosticID, " needs_review"} {
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "agent_delta", Phase: "final_answer", Delta: delta})
+		a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "agent_delta", Phase: "final_answer", Delta: delta})
 		assertAnswer(findings)
 	}
 	const rawAnswer = findings + "\n" + testResourceReviewVerdict
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "item_completed", Phase: "final_answer", Text: rawAnswer,
-		Item: &agentsvc.TurnItem{Kind: "assistant", Status: "completed"}})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "item_completed", Phase: "final_answer", Text: rawAnswer,
+		Item: &agentproto.TurnItem{Kind: "assistant", Status: "completed"}})
 	assertAnswer(findings)
 	if got := sv.lookupRenderItem("diagnosis", "answer").Text; got != rawAnswer {
 		t.Fatalf("streamed history was modified: %q", got)
@@ -151,7 +151,7 @@ func TestSessionResourceDiagnosticPreservesUnrelatedText(t *testing.T) {
 	}
 	const findings = "请人工复核。"
 	card := &agentRenderItem{ID: testResourceDiagnosticID + "-paused", Kind: "scheduler_event", TurnID: "diagnosis",
-		SchedulerEvent: &agentsvc.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", TargetTurnID: "diagnosis",
+		SchedulerEvent: &agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", TargetTurnID: "diagnosis",
 			ResourceUsage: &resourcediag.Exceedance{TurnID: "original"}}}
 	for _, tc := range []struct{ name, text, want string }{
 		{"terminal line", findings + "\n" + testResourceReviewVerdict, findings},

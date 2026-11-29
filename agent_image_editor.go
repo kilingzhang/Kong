@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"image"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/imageeditor"
 	"kong/locales"
 	"os"
@@ -118,7 +118,7 @@ type agentImageEditTarget struct {
 	blockID       string
 	mediaIdx      int
 	serverID      string
-	media         agentsvc.MediaInput
+	media         agentproto.MediaInput
 	feedbackAttID string
 }
 
@@ -406,7 +406,7 @@ func (st *agentImageEditor) deleteSelectedText() bool {
 	return true
 }
 
-func (a *app) readImageEditorSourceBytes(serverID string, m agentsvc.MediaInput) ([]byte, string, error) {
+func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInput) ([]byte, string, error) {
 	src := agentMediaItemSource(m)
 	if src == "" {
 		return nil, "", errors.New("empty image source")
@@ -497,7 +497,7 @@ func (a *app) openImageEditorWithLoader(target agentImageEditTarget, label strin
 	}()
 }
 
-func (a *app) openImageEditorForComposer(blockID string, mediaIdx int, m agentsvc.MediaInput, label string) {
+func (a *app) openImageEditorForComposer(blockID string, mediaIdx int, m agentproto.MediaInput, label string) {
 	if a == nil || blockID == "" {
 		return
 	}
@@ -676,7 +676,7 @@ func (a *app) agentReplaceMediaImage(
 	}
 	// Remember original media source in memory for potential future reference.
 	if a.agent.mediaModals.imageEditorOriginals == nil {
-		a.agent.mediaModals.imageEditorOriginals = make(map[string]agentsvc.MediaInput)
+		a.agent.mediaModals.imageEditorOriginals = make(map[string]agentproto.MediaInput)
 	}
 	orig := prev
 	if prev.Path != "" {
@@ -686,8 +686,8 @@ func (a *app) agentReplaceMediaImage(
 	}
 	a.agent.mediaModals.imageEditorOriginals[savedPath] = orig
 
-	pv.media[idx] = agentsvc.MediaInput{
-		Kind:     agentsvc.MediaKindLocalImage,
+	pv.media[idx] = agentproto.MediaInput{
+		Kind:     agentproto.MediaKindLocalImage,
 		Path:     savedPath,
 		Name:     displayName,
 		MimeType: "image/png",

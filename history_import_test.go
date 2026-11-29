@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,10 +155,10 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 		t.Fatalf("unexpected import result: completed=%v imported=%d",
 			a.historyImport.completed, a.historyImport.imported)
 	}
-	if !slices.ContainsFunc(a.agent.index.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
+	if !slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
 		t.Fatalf("expected thr-pick-1 to be imported into sessions: %+v", a.agent.index.Sessions)
 	}
-	if slices.ContainsFunc(a.agent.index.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
+	if slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
 		t.Fatalf("expected unselected thr-skip-2 not to be imported: %+v", a.agent.index.Sessions)
 	}
 	if len(a.historyImport.selected) != 0 {
@@ -193,7 +194,7 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 		loadedProjectID: proj.ID,
 		loadedGen:       a.serverGenFor(localServerID),
 		selected:        map[string]bool{},
-		candidates: []agentsvc.ExternalThreadCandidate{
+		candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser", Model: "gpt-5.4"},
 			{ThreadID: "thr-2", Title: "Fix login bug", Model: "gpt-5.4", AlreadyImported: true},
 			{ThreadID: "thr-3", Title: "Add parser tests", Model: "gpt-5.4", Archived: true},
@@ -234,13 +235,13 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 func TestHistoryImportProjectOptionsSkipSystemProjects(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	creation := agentsvc.Project{
+	creation := agentproto.Project{
 		ID:   "proj-self",
-		Name: agentsvc.CreationProjectName,
-		Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
+		Name: agentproto.CreationProjectName,
+		Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
 	archivedAt := int64(1)
-	a.agent.index.Projects = []agentsvc.Project{
+	a.agent.index.Projects = []agentproto.Project{
 		{ID: "proj-a", Name: "Alpha"},
 		creation,
 		{ID: "proj-old", Name: "Old", ArchivedAt: &archivedAt},
@@ -275,7 +276,7 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 		loadedProjectID: proj.ID,
 		loadedGen:       a.serverGenFor(localServerID),
 		selected:        map[string]bool{"thr-1": true},
-		candidates: []agentsvc.ExternalThreadCandidate{
+		candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser for streaming tokens", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(18*time.Minute/time.Millisecond)},
 			{ThreadID: "thr-2", Title: "Fix sidebar keyboard navigation", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(3*time.Hour/time.Millisecond), AlreadyImported: true},
 			{ThreadID: "thr-3", Title: "Investigate worktree cleanup race", Model: "gpt-5.3-codex", UpdatedAtMs: nowMs - int64(26*time.Hour/time.Millisecond), Archived: true},
@@ -343,17 +344,17 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	defer a.shutdownRemoteHub()
 
 	fg := newFakeGateway("host:local")
-	newProj := agentsvc.Project{ID: "proj-new", Name: "DeepFace", RootPath: `F:\DeepFace`, CreatedAt: 200, UpdatedAt: 200}
+	newProj := agentproto.Project{ID: "proj-new", Name: "DeepFace", RootPath: `F:\DeepFace`, CreatedAt: 200, UpdatedAt: 200}
 	fg.Handle("agent.project.add", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		// Simulate server stripping "index" under FeatureOmitMutationIndex.
 		return map[string]any{"project": newProj}, nil
 	})
 	a.setTestGateway(fg)
 
-	existingProj := agentsvc.Project{ID: "proj-old", Name: "Old", RootPath: `C:\Users\dev`, CreatedAt: 100, UpdatedAt: 100}
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+	existingProj := agentproto.Project{ID: "proj-old", Name: "Old", RootPath: `C:\Users\dev`, CreatedAt: 100, UpdatedAt: 100}
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 5,
-		Projects: []agentsvc.Project{existingProj},
+		Projects: []agentproto.Project{existingProj},
 	})
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 
@@ -373,11 +374,11 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	}
 
 	// Arriving agent_index_delta must still apply cleanly without a revision mismatch.
-	deltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+	deltaRaw, _ := json.Marshal(agentproto.IndexDelta{
 		BaseRevision:     5,
 		Revision:         6,
 		ProjectsReplaced: true,
-		Projects:         []agentsvc.Project{existingProj, newProj},
+		Projects:         []agentproto.Project{existingProj, newProj},
 	})
 	if !a.handleAgentServerEvent("agent_index_delta", deltaRaw) {
 		t.Fatal("expected delayed agent_index_delta to apply cleanly after omitted-index add")
@@ -404,15 +405,15 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 			record:     kongproto.HostRecord{ID: sid, Label: "kong-build-pc"},
 			connected:  true,
 			gen:        1,
-			agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{Revision: 10, Projects: []agentsvc.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
+			agentIndex: qualifyAgentIndex(sid, agentproto.IndexSnapshot{Revision: 10, Projects: []agentproto.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
 		},
 	}
 
-	deltaRaw, _ := json.Marshal(agentsvc.IndexDelta{
+	deltaRaw, _ := json.Marshal(agentproto.IndexDelta{
 		BaseRevision:     10,
 		Revision:         11,
 		ProjectsReplaced: true,
-		Projects: []agentsvc.Project{
+		Projects: []agentproto.Project{
 			{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`},
 			{ID: "proj-2", Name: "DeepFace", RootPath: `F:\DeepFace`},
 		},

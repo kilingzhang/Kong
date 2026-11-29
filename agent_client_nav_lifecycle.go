@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/locales"
 	"math"
@@ -260,7 +260,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 	}
 }
 
-func isUntouchedEmptySession(s agentsvc.Session) bool {
+func isUntouchedEmptySession(s agentproto.Session) bool {
 	return strings.TrimSpace(s.ActiveNativeThreadID()) == "" &&
 		strings.TrimSpace(s.Title) == "" &&
 		(s.Status == "" || s.Status == "idle") &&
@@ -368,7 +368,7 @@ func (a *app) agentRenameSession(sessionID, title string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.rename", map[string]any{
 			"session_id": sessionID,
@@ -392,16 +392,16 @@ const agentTitleRegenToastID = "codex-title-regen"
 
 // handleCodexTitleEvent reports the outcome of a title regeneration the user
 // asked for, so a failure or a no-op does not look like nothing happened.
-func (a *app) handleAgentTitleEvent(ev agentsvc.TitleEvent) {
+func (a *app) handleAgentTitleEvent(ev agentproto.TitleEvent) {
 	apply := func() {
-		if ev.Kind != agentsvc.TitleEventSingle {
+		if ev.Kind != agentproto.TitleEventSingle {
 			return
 		}
 		a.closeToastID(agentTitleRegenToastID)
 		switch ev.Status {
-		case agentsvc.TitleStatusFailed:
+		case agentproto.TitleStatusFailed:
 			a.queueToast("error", a.msg().NotifStatusError(), ev.Error)
-		case agentsvc.TitleStatusUnchanged:
+		case agentproto.TitleStatusUnchanged:
 			a.queueToast("info", a.msg().AgentTitleUnchangedToast(), "")
 		}
 	}
@@ -414,7 +414,7 @@ func (a *app) handleAgentTitleEvent(ev agentsvc.TitleEvent) {
 
 // codexTitleRegenBlockedReason says why Regenerate Title cannot run right now;
 // an empty reason means the action is available.
-func agentTitleRegenBlockedReason(tx locales.Messages, sess agentsvc.Session, turnRunning bool) string {
+func agentTitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
 	switch {
 	case sess.TitlePending:
 		return tx.AgentTitleRegenBlockedPending()
@@ -443,7 +443,7 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.regenerate_title", map[string]any{
 			"session_id": sessionID,
@@ -472,7 +472,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.archive", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -504,9 +504,9 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 	var pv *agentPaneView
 	var pendingDraft string
 	var pendingAtts []string
-	var pendingMedia []agentsvc.MediaInput
-	var pendingSkills []agentsvc.SkillInput
-	var pendingMentions []agentsvc.MentionInput
+	var pendingMedia []agentproto.MediaInput
+	var pendingSkills []agentproto.SkillInput
+	var pendingMentions []agentproto.MentionInput
 	var pendingOrch string
 	if blockID != "" {
 		pv = a.agent.ensurePaneView(blockID)
@@ -593,14 +593,14 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 		}
 		a.applyBoundAtomicTurnStart(sv, pv, req, startedTurnID)
 	} else if pendingOrch == orchestrationIDOrchestrator {
-		sv.orchestrator = &agentsvc.OrchestratorState{
+		sv.orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        "plan",
-			PlannerSlot:  agentsvc.ProfileSlotPlanner,
-			ExecutorSlot: agentsvc.ProfileSlotExecutor,
+			PlannerSlot:  agentproto.ProfileSlotPlanner,
+			ExecutorSlot: agentproto.ProfileSlotExecutor,
 		}
 		if a.hasAttachedServerForSession(sess.ID) {
-			a.agentOrchestratorEnable(sess.ID, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor, func(_ AgentOrchestratorStatusResult, _ error) {
+			a.agentOrchestratorEnable(sess.ID, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, func(_ AgentOrchestratorStatusResult, _ error) {
 				startTurn()
 			})
 		} else {
@@ -683,7 +683,7 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 			for _, it := range sv.items {
 				if it != nil && it.Kind == "user" && !it.optimistic && strings.TrimSpace(it.Text) == strings.TrimSpace(req.Prompt) {
 					if it.ExtensionOverlays == nil {
-						it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+						it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 					}
 					it.ExtensionOverlays[translationPluginID] = uOv.Clone()
 					boundID = it.ID
@@ -732,7 +732,7 @@ func claudeSettledBgTaskStopIDs(sv *agentSessionView) []string {
 			continue
 		}
 		for _, sm := range it.Subagents {
-			if agentsvc.IsSubagentActiveStatus(sm.Status) && strings.HasPrefix(sm.SubagentID, "claude:") {
+			if agentproto.IsSubagentActiveStatus(sm.Status) && strings.HasPrefix(sm.SubagentID, "claude:") {
 				addID(strings.TrimPrefix(sm.SubagentID, "claude:"))
 			}
 		}

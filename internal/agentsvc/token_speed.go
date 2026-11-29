@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"math"
 	"strings"
 	"time"
@@ -224,7 +225,7 @@ func (s *Service) recordSessionOutputSpeedLocked(sessionID, model string, output
 	return rate, tr.model, measured
 }
 
-func (s *Service) retainSessionSpeedLocked(sessionID, model string, prev TokenUsageSnapshot, hasPrev bool) (float64, string) {
+func (s *Service) retainSessionSpeedLocked(sessionID, model string, prev agentproto.TokenUsageSnapshot, hasPrev bool) (float64, string) {
 	clean := normalizeSpeedModel(model)
 	if sessionID == "" {
 		if hasPrev && prev.TokensPerSecond > 0 && (clean == "" || prev.SpeedModel == "" || strings.EqualFold(clean, prev.SpeedModel)) {
@@ -263,7 +264,7 @@ func resolveSpeedModel(sessionModel string, rootModels []string) string {
 	return normalizeSpeedModel(sessionModel)
 }
 
-func isDuplicateTokenUsageCounters(prev, next TokenUsageSnapshot) bool {
+func isDuplicateTokenUsageCounters(prev, next agentproto.TokenUsageSnapshot) bool {
 	return prev.TotalTokens == next.TotalTokens &&
 		prev.OutputTokens == next.OutputTokens &&
 		prev.LastOutputTokens == next.LastOutputTokens &&
@@ -271,7 +272,7 @@ func isDuplicateTokenUsageCounters(prev, next TokenUsageSnapshot) bool {
 		prev.LastTurnTotalTokens == next.LastTurnTotalTokens
 }
 
-func (s *Service) applyDriverTokenUsageUpdate(sessionID string, ev SessionEvent) SessionEvent {
+func (s *Service) applyDriverTokenUsageUpdate(sessionID string, ev agentproto.SessionEvent) agentproto.SessionEvent {
 	if ev.TokenUsage == nil {
 		return ev
 	}
@@ -298,7 +299,7 @@ func (s *Service) applyDriverTokenUsageUpdate(sessionID string, ev SessionEvent)
 		delete(s.tokens.speedBySession, sessionID)
 		nextUsed := s.notePreCompactionFromUsageLocked(sessionID, hasPrev, prev, incoming)
 		if s.tokens.tokenUsageBySession == nil {
-			s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+			s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 		}
 		s.tokens.tokenUsageBySession[sessionID] = incoming
 		s.tokens.tokenMu.Unlock()
@@ -348,7 +349,7 @@ func (s *Service) applyDriverTokenUsageUpdate(sessionID string, ev SessionEvent)
 	}
 	nextUsed := s.notePreCompactionFromUsageLocked(sessionID, hasPrev, prev, incoming)
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	s.tokens.tokenUsageBySession[sessionID] = incoming
 	s.tokens.tokenMu.Unlock()

@@ -4,6 +4,7 @@ package acp
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,18 +59,18 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 
 	var (
 		mu        sync.Mutex
-		events    []agentsvc.SessionEvent
+		events    []agentproto.SessionEvent
 		steps     []agentsvc.StepEvent
 		approvals []agentsvc.ApprovalRequest
 	)
-	turnDone := make(chan agentsvc.SessionEvent, 8)
+	turnDone := make(chan agentproto.SessionEvent, 8)
 
 	cfg := agentsvc.ProviderSessionConfig{
 		SessionID:          "sess-acp-replay-" + scenario,
 		ProviderInstanceID: "acp:" + tr.Start.Backend,
 		Cwd:                "/tmp/acp-replay-" + scenario,
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -82,23 +83,23 @@ func runACPDriverReplayFixture(t *testing.T, scenario, fixturePath string) {
 			steps = append(steps, st)
 			mu.Unlock()
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			mu.Lock()
 			approvals = append(approvals, req)
 			mu.Unlock()
 			if req.ToolName == "Elicitation" {
-				return agentsvc.RequestDecision{
+				return agentproto.RequestDecision{
 					Action:  "accept",
 					Answers: map[string][]string{"env": {"staging"}},
 				}, nil
 			}
 			if req.IsUserInput {
-				return agentsvc.RequestDecision{
+				return agentproto.RequestDecision{
 					Action:  "answered",
 					Answers: map[string][]string{"target": {"staging"}},
 				}, nil
 			}
-			return agentsvc.RequestDecision{Action: "allow"}, nil
+			return agentproto.RequestDecision{Action: "allow"}, nil
 		},
 	}
 	if scenario == "session_resume_and_load_fallback" {
@@ -179,7 +180,7 @@ func promptsForScenario(seg replay.Segment) []string {
 	return out
 }
 
-func assertACPDriverScenario(t *testing.T, scenario string, drv *Driver, sess *Session, forkedID string, events []agentsvc.SessionEvent, steps []agentsvc.StepEvent, approvals []agentsvc.ApprovalRequest) {
+func assertACPDriverScenario(t *testing.T, scenario string, drv *Driver, sess *Session, forkedID string, events []agentproto.SessionEvent, steps []agentsvc.StepEvent, approvals []agentsvc.ApprovalRequest) {
 	t.Helper()
 	switch scenario {
 	case "simple":
@@ -216,11 +217,11 @@ func assertACPDriverScenario(t *testing.T, scenario string, drv *Driver, sess *S
 			t.Fatalf("missing tool steps: execFail=%v editOK=%v", sawExecFail, sawEditOK)
 		}
 	case "permission_allow_and_user_input":
-		if len(approvals) != 2 || approvals[0].Kind != agentsvc.PendingRequestCommandExecution || !approvals[1].IsUserInput {
+		if len(approvals) != 2 || approvals[0].Kind != agentproto.PendingRequestCommandExecution || !approvals[1].IsUserInput {
 			t.Fatalf("unexpected permissions captured: %+v", approvals)
 		}
 	case "elicitation_form":
-		if len(approvals) != 1 || approvals[0].ToolName != "Elicitation" || approvals[0].Kind != agentsvc.PendingRequestUserInput {
+		if len(approvals) != 1 || approvals[0].ToolName != "Elicitation" || approvals[0].Kind != agentproto.PendingRequestUserInput {
 			t.Fatalf("unexpected elicitation approval: %+v", approvals)
 		}
 	case "plan_and_slash_commands":

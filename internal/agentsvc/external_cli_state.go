@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ type extCLIRuntimeState struct {
 	npmRegistryURL    string
 	claudeReleasesURL string
 	installCmds       map[string][]string
-	onStateChanged    func(ProviderBinaryState)
+	onStateChanged    func(agentproto.ProviderBinaryState)
 	mu                sync.Mutex
 	runtimes          map[string]*extCLIRuntimeEntry
 	updatePolicy      string
@@ -53,7 +54,7 @@ type kongCLIState struct {
 	mu            sync.Mutex
 	homeDir       string
 	bundledExe    string
-	onStateChange func(KongCLICommandState)
+	onStateChange func(agentproto.KongCLICommandState)
 	lastBroadcast string
 	errKind       string
 	errPath       string

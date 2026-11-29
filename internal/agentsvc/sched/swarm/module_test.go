@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestModuleIdentityAndDefaultSingleModelNoOp(t *testing.T) {
 		t.Fatalf("Order() = %d, want %d", mod.Order(), agentsvc.OrderSwarm)
 	}
 
-	root := host.AddRootSession("sess-default", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	root := host.AddRootSession("sess-default", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	plan := &agentsvc.TurnPlan{}
 	if err := mod.BeforeTurnStart(context.Background(), &root, plan); err != nil {
 		t.Fatalf("BeforeTurnStart: %v", err)
@@ -58,14 +59,14 @@ func TestCoordinatorPassthroughAndEndCollaborationRestore(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	// Pre-enable Orchestrator on Coordinator before starting Swarm.
-	_, err := host.UpdateSession(coord.ID, func(s *agentsvc.Session) {
-		s.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+	_, err := host.UpdateSession(coord.ID, func(s *agentproto.Session) {
+		s.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        "execute",
-			PlannerSlot:  agentsvc.ProfileSlotPlanner,
-			ExecutorSlot: agentsvc.ProfileSlotExecutor,
+			PlannerSlot:  agentproto.ProfileSlotPlanner,
+			ExecutorSlot: agentproto.ProfileSlotExecutor,
 			ActivePlan:   "keep this active plan",
 		}
 	})
@@ -87,7 +88,7 @@ func TestCoordinatorPassthroughAndEndCollaborationRestore(t *testing.T) {
 	}
 
 	// BeforeTurnStart must resolve planner slot directly into TurnPlan.ProfileOverride and inject unread context.
-	_, _ = mod.Board().AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+	_, _ = mod.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 		Sender: "system",
 		Text:   "board initialized",
 	}, false)
@@ -95,7 +96,7 @@ func TestCoordinatorPassthroughAndEndCollaborationRestore(t *testing.T) {
 	if err := mod.BeforeTurnStart(ctx, &coordLive, plan); err != nil {
 		t.Fatalf("BeforeTurnStart: %v", err)
 	}
-	if plan.ProfileOverride == nil || plan.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+	if plan.ProfileOverride == nil || plan.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 		t.Fatalf("expected ProfileOverride to resolve planner slot, got %+v", plan.ProfileOverride)
 	}
 	if len(plan.AppendContext) == 0 || !strings.Contains(plan.AppendContext[0], "Deliver Wave 1") || !strings.Contains(plan.AppendContext[0], "board initialized") {
@@ -156,7 +157,7 @@ func TestAdaptiveFourArchetypesAndPreferHeteroAuthor(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{
 		Goal: "Adaptive archetypes test",
 		Mode: ModeAdaptive,
@@ -172,7 +173,7 @@ func TestAdaptiveFourArchetypesAndPreferHeteroAuthor(t *testing.T) {
 		t.Fatalf("add research: %v", err)
 	}
 	scoutSess, _, _ := host.FindSession(resResearch.Added[0].SessionID)
-	if scoutSess.UserSelection.ID != agentsvc.ProfileSlotResearcher {
+	if scoutSess.UserSelection.ID != agentproto.ProfileSlotResearcher {
 		t.Fatalf("research profile = %q, want researcher", scoutSess.UserSelection.ID)
 	}
 	if scoutSess.WorktreeLeaseID != "" {
@@ -190,7 +191,7 @@ func TestAdaptiveFourArchetypesAndPreferHeteroAuthor(t *testing.T) {
 		t.Fatalf("add scoped_edit: %v", err)
 	}
 	editSess, _, _ := host.FindSession(resEdit.Added[0].SessionID)
-	if editSess.UserSelection.ID != agentsvc.ProfileSlotExecutor {
+	if editSess.UserSelection.ID != agentproto.ProfileSlotExecutor {
 		t.Fatalf("scoped_edit profile = %q, want executor", editSess.UserSelection.ID)
 	}
 	if editSess.WorktreeLeaseID == "" {
@@ -229,11 +230,11 @@ func TestAdaptiveFourArchetypesAndPreferHeteroAuthor(t *testing.T) {
 		t.Fatalf("add verifier-1: %v", err)
 	}
 	ver1Sess, _, _ := host.FindSession(resVer1.Added[0].SessionID)
-	if agentsvc.VendorFamily(ver1Sess.UserSelection) == agentsvc.VendorFamily(editSess.UserSelection) {
+	if agentproto.VendorFamily(ver1Sess.UserSelection) == agentproto.VendorFamily(editSess.UserSelection) {
 		t.Fatalf("expected hetero verifier vendor != author vendor (%s), got %s",
-			agentsvc.VendorFamily(editSess.UserSelection), agentsvc.VendorFamily(ver1Sess.UserSelection))
+			agentproto.VendorFamily(editSess.UserSelection), agentproto.VendorFamily(ver1Sess.UserSelection))
 	}
-	if ver1Sess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
+	if ver1Sess.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("expected verifier to inherit full-access RuntimeMode, got %q", ver1Sess.RuntimeMode)
 	}
 	if ver1Sess.WorktreeLeaseID != "" {
@@ -252,9 +253,9 @@ func TestAdaptiveFourArchetypesAndPreferHeteroAuthor(t *testing.T) {
 		t.Fatalf("add verifier-2: %v", err)
 	}
 	ver2Sess, _, _ := host.FindSession(resVer2.Added[0].SessionID)
-	if agentsvc.VendorFamily(ver2Sess.UserSelection) == agentsvc.VendorFamily(complexSess.UserSelection) {
+	if agentproto.VendorFamily(ver2Sess.UserSelection) == agentproto.VendorFamily(complexSess.UserSelection) {
 		t.Fatalf("expected PreferHeteroAuthor to switch verifier away from claude author, got %s",
-			agentsvc.VendorFamily(ver2Sess.UserSelection))
+			agentproto.VendorFamily(ver2Sess.UserSelection))
 	}
 }
 
@@ -263,7 +264,7 @@ func TestStrictModeSingleProfileNoOrchestratorNoHotPromotion(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coordProf := agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "high", "")
+	coordProf := agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "high", "")
 	coord := host.AddRootSession("sess-coord", coordProf)
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{
 		Goal: "Strict mode run",
@@ -298,7 +299,7 @@ func TestStrictModeSingleProfileNoOrchestratorNoHotPromotion(t *testing.T) {
 
 	// Verify 2+ verification failures on scoped_edit in Strict mode NEVER trigger hot promotion.
 	members, _ := mod.Board().Members(host.sessions[coord.ID].Schedulers.Swarm.SwarmID)
-	var editSess agentsvc.Session
+	var editSess agentproto.Session
 	for _, m := range members {
 		if m.Name == "e1" {
 			editSess, _, _ = host.FindSession(m.SessionID)
@@ -327,7 +328,7 @@ func TestScopedEditTwoFailureInMemoryHotPromotion(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	swarmID, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Hot promotion test", Mode: ModeAdaptive})
 	if err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
@@ -423,7 +424,7 @@ func TestParkGuardIdempotencyAndUnreadMentions(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "ParkGuard test"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -445,7 +446,7 @@ func TestParkGuardIdempotencyAndUnreadMentions(t *testing.T) {
 	}
 
 	// Mark worker-1 running while Coordinator posts #2 @worker-1.
-	_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "running" })
+	_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "running" })
 	postRes, err := mod.HandlePostMessage(ctx, coord.ID, PostMessageArgs{Text: "@worker-1 check edge case"})
 	if err != nil {
 		t.Fatalf("HandlePostMessage: %v", err)
@@ -508,7 +509,7 @@ func TestHasPendingWorkForGoalGuardDeferredToSwarmWake(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Goal + Swarm zero-token sleep"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -534,14 +535,14 @@ func TestHasPendingWorkForGoalGuardDeferredToSwarmWake(t *testing.T) {
 	// Worker reads brief and runs -> HasPendingWork=true.
 	wSess, _, _ := host.FindSession(wID)
 	_ = mod.BeforeTurnStart(ctx, &wSess, &agentsvc.TurnPlan{})
-	_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "running" })
+	_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "running" })
 	if !mod.HasPendingWork(&coordLive) {
 		t.Fatal("expected HasPendingWork=true while worker is running")
 	}
 
 	// Worker escalates to coordinator and goes idle -> HasPendingWork=false (Coordinator should wake!).
 	_, _ = mod.HandlePostMessage(ctx, wID, PostMessageArgs{Text: "@coordinator blocked on API schema"})
-	_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "idle" })
+	_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "idle" })
 	if mod.HasPendingWork(&coordLive) {
 		t.Fatal("expected HasPendingWork=false when worker escalated to coordinator and went idle")
 	}
@@ -556,7 +557,7 @@ func TestHasPendingWorkForGoalGuardDeferredToSwarmWake(t *testing.T) {
 	wSess, _, _ = host.FindSession(wID)
 	_ = mod.BeforeTurnStart(ctx, &wSess, &agentsvc.TurnPlan{})
 	_, _ = mod.HandlePostMessage(ctx, wID, PostMessageArgs{Text: "@coordinator [done] feature implemented and tested"})
-	_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "idle" })
+	_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "idle" })
 	if mod.HasPendingWork(&coordLive) {
 		t.Fatal("expected HasPendingWork=false once all workers posted [done]")
 	}
@@ -568,7 +569,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 	t.Run("wakes_missed_mention_and_is_idempotent", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		swarmID, _ := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Deadlock wake test"})
 		res, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{
 			Action: "add", Name: "worker-1", Archetype: ArchetypeResearch, Brief: "investigate",
@@ -578,7 +579,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 		_ = mod.BeforeTurnStart(ctx, &wSess, &agentsvc.TurnPlan{})
 
 		// Inject a missed mention directly into board (simulating dropped doorbell).
-		_, _ = mod.Board().AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+		_, _ = mod.Board().AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 			Sender: "coordinator",
 			Text:   "@worker-1 missed follow-up",
 		}, false)
@@ -601,7 +602,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 	t.Run("wakes_coordinator_when_workers_done_without_mention", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		_, _ = mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Unmentioned done test"})
 		res, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{
 			Action: "add", Name: "worker-1", Archetype: ArchetypeResearch, Brief: "check",
@@ -625,7 +626,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 	t.Run("emits_needs_you_on_crashed_sibling_zero_llm_tokens", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		swarmID, _ := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Crash alert test"})
 		res, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{
 			Action: "add", Name: "worker-1", Archetype: ArchetypeScopedEdit, Brief: "edit",
@@ -637,7 +638,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 		_ = mod.BeforeTurnStart(ctx, &coordLive, &agentsvc.TurnPlan{})
 
 		// Worker crashes with error while Coordinator is idle without [done].
-		_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) {
+		_, _ = host.UpdateSession(wID, func(s *agentproto.Session) {
 			s.Status = "error"
 			s.LastError = "process OOM killed"
 		})
@@ -670,7 +671,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 	t.Run("silent_deadlock_emits_needs_you_and_active_or_done_swarms_noop", func(t *testing.T) {
 		host := newMockSchedulerHost(t.TempDir())
 		mod := New(host)
-		coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+		coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 		swarmID, _ := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Silent stall test"})
 		res, _ := mod.HandleManage(ctx, coord.ID, ManageArgs{
 			Action: "add", Name: "worker-1", Archetype: ArchetypeResearch, Brief: "check",
@@ -682,7 +683,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 		_ = mod.BeforeTurnStart(ctx, &coordLive, &agentsvc.TurnPlan{})
 
 		// While worker-1 is running, P4 must do nothing.
-		_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "running" })
+		_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "running" })
 		host.ClearWakes()
 		_ = mod.OnSessionIdle(ctx, &coordLive, agentsvc.TurnOutcome{Status: "completed"})
 		if len(host.EventsFor(coord.ID)) > 1 { // only swarm_started
@@ -690,7 +691,7 @@ func TestP4ZeroTokenDeadlockDetector(t *testing.T) {
 		}
 
 		// Both idle, all messages read, neither posted [done] -> silent deadlock -> Needs you!
-		_, _ = host.UpdateSession(wID, func(s *agentsvc.Session) { s.Status = "idle" })
+		_, _ = host.UpdateSession(wID, func(s *agentproto.Session) { s.Status = "idle" })
 		_ = mod.OnSessionIdle(ctx, &coordLive, agentsvc.TurnOutcome{Status: "completed"})
 		snap, _ := mod.DeriveSnapshot(swarmID)
 		if !strings.Contains(snap.NeedsYouReason, "deadlock") {
@@ -724,16 +725,16 @@ func TestToolDescriptorsReadSeqsAndMidSwarmOrchestratorDisable(t *testing.T) {
 	ctx := context.Background()
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
-	_, _ = host.UpdateSession(coord.ID, func(s *agentsvc.Session) {
-		s.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "plan"}
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	_, _ = host.UpdateSession(coord.ID, func(s *agentproto.Session) {
+		s.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan"}
 	})
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Mid-swarm toggle test"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
 
 	// User disables Orchestrator mid-swarm -> BeforeTurnStart clears passthrough and EndCollaboration respects it.
-	_, _ = host.UpdateSession(coord.ID, func(s *agentsvc.Session) {
+	_, _ = host.UpdateSession(coord.ID, func(s *agentproto.Session) {
 		s.Schedulers.Orchestrator = nil
 	})
 	coordLive, _, _ := host.FindSession(coord.ID)
@@ -772,12 +773,12 @@ func TestStrictOwnershipAndCapabilityDenied(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	outsider := host.AddRootSession("sess-outsider", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	outsider := host.AddRootSession("sess-outsider", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.HandleToolCall(ctx, outsider.ID, ToolSwarmReadBoard, json.RawMessage(`{}`)); !errors.Is(err, ErrCapabilityDenied) {
 		t.Fatalf("expected outsider read_board capability_denied, got %v", err)
 	}
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{Goal: "Ownership test"}); err != nil {
 		t.Fatalf("StartCollaboration: %v", err)
 	}
@@ -817,7 +818,7 @@ func TestStrictOwnershipAndCapabilityDenied(t *testing.T) {
 		{"model_coordinator", ManageArgs{Action: "model", Name: "coordinator", Model: "gpt-5.4"}},
 		{"title_worker", ManageArgs{Action: "title", Title: "hijacked"}},
 		{"end_worker", ManageArgs{Action: "end"}},
-		{"plan_worker", ManageArgs{Action: "plan", Plan: &agentsvc.SwarmPlan{Goal: "hijack"}}},
+		{"plan_worker", ManageArgs{Action: "plan", Plan: &agentproto.SwarmPlan{Goal: "hijack"}}},
 		{"mode_worker", ManageArgs{Action: "mode", Mode: ModeStrict}},
 	}
 	for _, tc := range deniedCases {
@@ -861,10 +862,10 @@ func TestDoorbellWakeupsPrefixAllChannelAndWait(t *testing.T) {
 	host := newMockSchedulerHost(t.TempDir())
 	mod := New(host)
 
-	coord := host.AddRootSession("sess-coord", agentsvc.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
+	coord := host.AddRootSession("sess-coord", agentproto.NewUserSelectionProfile("codex", "gpt-5.3-codex", "medium", ""))
 	if _, err := mod.StartCollaboration(ctx, coord.ID, StartOptions{
 		Goal: "Mention routing test",
-		Threads: []agentsvc.SwarmThreadMeta{
+		Threads: []agentproto.SwarmThreadMeta{
 			{Name: "backend", Description: "Go daemon work"},
 		},
 	}); err != nil {

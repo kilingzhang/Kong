@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"math"
 	"os"
@@ -465,9 +466,9 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	resumeR := requireButtonByAccessOrText(t, tt, tx.AgentGoalResumeAction())
 	tt.ClickAt(resumeR.X+resumeR.W/2, resumeR.Y+resumeR.H/2)
 	waitGoalCond(func() bool {
-		return sv.goal != nil && agentsvc.NormalizeThreadGoalStatus(sv.goal.Status) == "active"
+		return sv.goal != nil && agentproto.NormalizeThreadGoalStatus(sv.goal.Status) == "active"
 	})
-	if sv.goal == nil || agentsvc.NormalizeThreadGoalStatus(sv.goal.Status) != "active" {
+	if sv.goal == nil || agentproto.NormalizeThreadGoalStatus(sv.goal.Status) != "active" {
 		t.Fatalf("expected Resume to activate the goal, got %+v", sv.goal)
 	}
 	completeTurnAndSettle(sv.activeTurnID, 100)
@@ -841,7 +842,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	items = append(items,
 		&agentRenderItem{ID: "th-1", TurnID: "t-b1", Kind: "thought", ThoughtSummary: "Checking diff first", Status: "completed", Completed: true},
 		&agentRenderItem{ID: "rev-en", TurnID: "t-b1", Kind: "review_entered", Text: "Inspecting changed packages", Status: "completed", Completed: true},
-		&agentRenderItem{ID: "img-1", TurnID: "t-b1", Kind: "image_gen", Query: genImgPath, Text: "Clay icon prism", Media: []agentsvc.MediaInput{{Kind: agentsvc.MediaKindLocalImage, Path: genImgPath, Name: "generated-clay.png"}}, Status: "completed", Completed: true},
+		&agentRenderItem{ID: "img-1", TurnID: "t-b1", Kind: "image_gen", Query: genImgPath, Text: "Clay icon prism", Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: genImgPath, Name: "generated-clay.png"}}, Status: "completed", Completed: true},
 		&agentRenderItem{ID: "hk-1", TurnID: "t-b1", Kind: "hook_prompt", Query: "run-42", Text: "Pre-flight check passed", Status: "completed", Completed: true},
 		&agentRenderItem{ID: "slp-1", TurnID: "t-b1", Kind: "sleep", Query: "2000", DurationMs: 2000, Status: "completed", Completed: true},
 		&agentRenderItem{ID: "fco-1", TurnID: "t-b1", Kind: "tool_output", ToolServer: "mcp", ToolName: "fetchDoc", Output: "Doc result summary", Status: "completed", Completed: true},
@@ -852,7 +853,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	sv.items = items
 	sv.warnings = []string{"Sandbox token warning"}
 	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
-	sv.goal = &agentsvc.GoalState{Objective: "Maintain zero idle redraws"}
+	sv.goal = &agentproto.GoalState{Objective: "Maintain zero idle redraws"}
 	sv.status = "running"
 	sv.activeTurnID = "t-b1"
 	sv.contentSeq++
@@ -1090,13 +1091,13 @@ func TestAgentBatch1RenderArtifacts(t *testing.T) {
 
 	a.applyAgentIndex(h.svc.Index())
 	sv.turnDiff = "--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n func main() {\n+\tlog.Println(\"ok\")\n }\n"
-	sv.goal = &agentsvc.GoalState{Objective: "Wire 100% of codex-sdk-go Batch 1"}
+	sv.goal = &agentproto.GoalState{Objective: "Wire 100% of codex-sdk-go Batch 1"}
 	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
 	sv.warnings = []string{"Guardian flagged unverified URL"}
 	sv.items = []*agentRenderItem{
 		{ID: "u-r", TurnID: "t-r", Kind: "user", Text: "Run code review & show diff", Status: "completed", Completed: true},
 		{ID: "rev-r", TurnID: "t-r", Kind: "review_entered", Text: "Analyzing uncommitted edits", Status: "completed", Completed: true},
-		{ID: "img-r", TurnID: "t-r", Kind: "image_gen", Query: genImgPath, Text: "Architectural diagram", Media: []agentsvc.MediaInput{{Kind: agentsvc.MediaKindLocalImage, Path: genImgPath, Name: "shot-img.png"}}, Status: "completed", Completed: true},
+		{ID: "img-r", TurnID: "t-r", Kind: "image_gen", Query: genImgPath, Text: "Architectural diagram", Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: genImgPath, Name: "shot-img.png"}}, Status: "completed", Completed: true},
 		{ID: "a-r", TurnID: "t-r", Kind: "assistant", Text: "Review ready. Header Diff shows the full patch.", Status: "completed", Completed: true},
 	}
 	sv.disclosures.expandedTools["img-r"] = true
@@ -1402,16 +1403,16 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	a.applyServerState(boot.State)
 	a.applyAgentIndex(boot.AgentIndex)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: mockCodexBin}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: mockCodexBin}
 
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projResp.Project.ID, "title": "Rollback Session"}, &sessResp); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
@@ -1442,7 +1443,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	}
 
 	drain()
-	var latestIdx agentsvc.IndexSnapshot
+	var latestIdx agentproto.IndexSnapshot
 	if _, err := cl.Call(ctx, "agent.index.list", nil, &latestIdx); err != nil {
 		t.Fatalf("agent.index.list: %v", err)
 	}

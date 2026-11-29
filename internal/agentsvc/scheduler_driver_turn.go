@@ -6,29 +6,30 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
 type providerDriverTurnInput struct {
 	drv                 ProviderDriver
-	sess                Session
-	proj                Project
+	sess                agentproto.Session
+	proj                agentproto.Project
 	cwd                 string
 	prompt              string
-	opts                TurnOptions
+	opts                agentproto.TurnOptions
 	plan                TurnPlan
 	decision            TransitionDecision
-	effProfile          ExecutionProfile
+	effProfile          agentproto.ExecutionProfile
 	effRuntime          string
-	handoff             *HandoffBundle
+	handoff             *agentproto.HandoffBundle
 	mcpEndpoint         string
 	mcpToken            string
-	visibleTools        []ToolDescriptor
+	visibleTools        []agentproto.ToolDescriptor
 	isScheduledOverride bool
 }
 
-func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (Session, string, error) {
+func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(in.opts.Attachments, in.opts.Media)
 	cleanSkills := normalizeSkillInputs(in.opts.Skills)
@@ -82,7 +83,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 		media:          cleanMedia,
 		skills:         cleanSkills,
 		mentions:       cleanMentions,
-		isSubagentWake: in.opts.subagentWake != nil,
+		isSubagentWake: in.opts.SubagentWake != nil,
 	})
 }
 
@@ -90,10 +91,10 @@ func (s *Service) handleSynchronousStartError(
 	ctx context.Context,
 	sessionID string,
 	prompt string,
-	effProfile ExecutionProfile,
+	effProfile agentproto.ExecutionProfile,
 	isSchedulerTurn bool,
 	startErr error,
-) (Session, string, error) {
+) (agentproto.Session, string, error) {
 	isRL, isTrans := classifyFaultError(startErr.Error())
 	if (isRL || isTrans) && s.HookChain() != nil {
 		if latest, _, ok := s.store.FindSession(sessionID); ok {
@@ -108,14 +109,14 @@ func (s *Service) handleSynchronousStartError(
 				IsRateLimited:    isRL,
 				IsTransientFault: isTrans,
 			}
-			sessCopy := cloneSession(latest)
+			sessCopy := agentproto.CloneSession(latest)
 			action, hcErr := s.HookChain().RunOnTurnSettled(ctx, &sessCopy, outcome)
 			if hcErr == nil && action.Kind == SettledRetryWithFailover && action.ProfileOverride != nil {
 				if s.incSchedulerLoopCount(sessionID) <= s.maxSchedulerContinuations() {
 					if action.TimelineEvent != nil {
 						s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
 					}
-					nextOpts := TurnOptions{
+					nextOpts := agentproto.TurnOptions{
 						RuntimeMode:     latest.RuntimeMode,
 						ProfileOverride: action.ProfileOverride,
 						Handoff:         action.Handoff,
@@ -134,7 +135,7 @@ func (s *Service) handleSynchronousStartError(
 	}
 
 	s.clearTurnCycleStartedAt(sessionID)
-	failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
+	failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Status = "error"
 		st.TurnStartedAt = nil
 		st.LastError = startErr.Error()
@@ -147,7 +148,7 @@ func (s *Service) handleSynchronousStartError(
 	return failed, "", startErr
 }
 
-func (s *Service) beginTurnTracking(sessionID, prompt string, profile ExecutionProfile, isSchedulerTurn bool, diagnosisIDs ...string) {
+func (s *Service) beginTurnTracking(sessionID, prompt string, profile agentproto.ExecutionProfile, isSchedulerTurn bool, diagnosisIDs ...string) {
 	s.sched.schedMu.Lock()
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
@@ -189,17 +190,17 @@ func (s *Service) setTurnTrackingID(sessionID, turnID string) {
 func (s *Service) setTurnTrackingUserInput(
 	sessionID string,
 	attachments []string,
-	media []MediaInput,
-	skills []SkillInput,
-	mentions []MentionInput,
+	media []agentproto.MediaInput,
+	skills []agentproto.SkillInput,
+	mentions []agentproto.MentionInput,
 	startedAtMs int64,
 ) {
 	s.sched.schedMu.Lock()
 	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
 		tr.attachments = append([]string(nil), attachments...)
-		tr.media = append([]MediaInput(nil), media...)
-		tr.skills = append([]SkillInput(nil), skills...)
-		tr.mentions = append([]MentionInput(nil), mentions...)
+		tr.media = append([]agentproto.MediaInput(nil), media...)
+		tr.skills = append([]agentproto.SkillInput(nil), skills...)
+		tr.mentions = append([]agentproto.MentionInput(nil), mentions...)
 		if startedAtMs > 0 {
 			tr.startedAtMs = startedAtMs
 		}
@@ -207,7 +208,7 @@ func (s *Service) setTurnTrackingUserInput(
 	s.sched.schedMu.Unlock()
 }
 
-func (s *Service) appendTurnTrackingSteer(sessionID string, item TurnItem) {
+func (s *Service) appendTurnTrackingSteer(sessionID string, item agentproto.TurnItem) {
 	s.sched.schedMu.Lock()
 	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
 		tr.steeredUsers = append(tr.steeredUsers, cloneTurnItem(item))
@@ -279,8 +280,8 @@ func (s *Service) sessionHasDelegatedWake(sessionID string) bool {
 
 // evaluateSchedulerApproval runs HookChain.RunOnApprovalRequest synchronously before enqueueing pendingReqs.
 // Interactive user-input requests (AskUserQuestion / PendingRequestUserInput / IsUserInput) are NEVER blocked.
-func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess Session, req ApprovalRequest) (ApprovalDecision, error) {
-	if req.IsUserInput || req.Kind == PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion") {
+func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess agentproto.Session, req ApprovalRequest) (ApprovalDecision, error) {
+	if req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion") {
 		return ApprovalDecision{Action: ApprovalPassThrough}, nil
 	}
 	if allSchedulersNil(&sess) {
@@ -290,14 +291,14 @@ func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess Session, r
 	if hc == nil {
 		return ApprovalDecision{Action: ApprovalPassThrough}, nil
 	}
-	sessCopy := cloneSession(sess)
+	sessCopy := agentproto.CloneSession(sess)
 	return hc.RunOnApprovalRequest(ctx, &sessCopy, req)
 }
 
-func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, req ApprovalRequest) (RequestDecision, error) {
+func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, req ApprovalRequest) (agentproto.RequestDecision, error) {
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return RequestDecision{Action: "decline"}, nil
+		return agentproto.RequestDecision{Action: "decline"}, nil
 	}
 	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
 		extBridge.NotifyApprovalRequest(ExtensionApprovalInput{
@@ -310,21 +311,21 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		})
 	}
 
-	isUserInput := req.IsUserInput || req.Kind == PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
+	isUserInput := req.IsUserInput || req.Kind == agentproto.PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
 	if !isUserInput {
 		dec, err := s.evaluateSchedulerApproval(ctx, sess, req)
 		if err != nil {
-			return RequestDecision{Action: "decline"}, err
+			return agentproto.RequestDecision{Action: "decline"}, err
 		}
 		switch dec.Action {
 		case ApprovalDeny:
-			return RequestDecision{
+			return agentproto.RequestDecision{
 				Action:             "decline",
 				HandlerAttribution: dec.HandledBy,
 				Answers:            map[string][]string{"reason": {dec.Reason}},
 			}, nil
 		case ApprovalAllow:
-			return RequestDecision{
+			return agentproto.RequestDecision{
 				Action:             "accept",
 				HandlerAttribution: dec.HandledBy,
 			}, nil
@@ -333,27 +334,27 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 			// Kong's own control MCP tools (goal_complete, orc_*, swarm_*, kong_thread_read)
 			// are already gated by ctrlmcp lock-held capability policy and HookChain; never
 			// block autonomous runs with a user permission modal in workspace-write/default mode.
-			return RequestDecision{Action: "accept"}, nil
+			return agentproto.RequestDecision{Action: "accept"}, nil
 		}
 		// Check the live provider session's effective RuntimeMode (not just sess.RuntimeMode) so a
 		// restricted planner phase (`plan.RuntimeModeOverride = "read-only"`) on a full-access session
 		// is never silently auto-approved.
-		effRuntimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
+		effRuntimeMode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		if livePS := s.activeProviderSession(sess.ID); livePS != nil && strings.TrimSpace(livePS.RuntimeMode()) != "" {
-			effRuntimeMode = NormalizeRuntimeMode(livePS.RuntimeMode())
+			effRuntimeMode = agentproto.NormalizeRuntimeMode(livePS.RuntimeMode())
 		}
-		if effRuntimeMode == RuntimeModeFullAccess && !req.BypassOverride {
-			return RequestDecision{Action: "accept"}, nil
+		if effRuntimeMode == agentproto.RuntimeModeFullAccess && !req.BypassOverride {
+			return agentproto.RequestDecision{Action: "accept"}, nil
 		}
 	}
 
 	kind := req.Kind
 	if isUserInput {
-		kind = PendingRequestUserInput
+		kind = agentproto.PendingRequestUserInput
 	} else if kind == "" {
-		kind = PendingRequestDynamicToolCall
+		kind = agentproto.PendingRequestDynamicToolCall
 	}
-	pendingReq := PendingRequest{
+	pendingReq := agentproto.PendingRequest{
 		ID:                req.RequestID,
 		Kind:              kind,
 		SessionID:         sess.ID,
@@ -371,7 +372,7 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	if isUserInput && len(req.Arguments) > 0 {
 		pendingReq.Questions = parseApprovalUserQuestions(req.Arguments)
 	}
-	if kind == PendingRequestMcpElicitation && len(req.Arguments) > 0 {
+	if kind == agentproto.PendingRequestMcpElicitation && len(req.Arguments) > 0 {
 		var elic struct {
 			ServerName      string          `json:"serverName"`
 			MCPServerName   string          `json:"mcp_server_name"`
@@ -396,9 +397,9 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		}
 	}
 	if len(req.Changes) > 0 {
-		pendingReq.Changes = append([]FileChangeMeta(nil), req.Changes...)
+		pendingReq.Changes = append([]agentproto.FileChangeMeta(nil), req.Changes...)
 	}
-	if kind == PendingRequestFileChange && len(req.Arguments) > 0 {
+	if kind == agentproto.PendingRequestFileChange && len(req.Arguments) > 0 {
 		var fc struct {
 			FilePath     string `json:"file_path"`
 			Path         string `json:"path"`
@@ -411,12 +412,12 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 				if strings.EqualFold(req.ToolName, "Write") {
 					changeKind = "add"
 				}
-				pendingReq.Changes = []FileChangeMeta{{Path: target, Kind: changeKind}}
+				pendingReq.Changes = []agentproto.FileChangeMeta{{Path: target, Kind: changeKind}}
 			}
 		}
 	}
-	defaultResp := RequestDecision{Action: "cancel"}
-	rawResp, err := s.waitPendingRequest(ctx, pendingReq, defaultResp, func(decision RequestDecision) (any, string, error) {
+	defaultResp := agentproto.RequestDecision{Action: "cancel"}
+	rawResp, err := s.waitPendingRequest(ctx, pendingReq, defaultResp, func(decision agentproto.RequestDecision) (any, string, error) {
 		outcome := strings.TrimSpace(decision.Action)
 		if isUserInput {
 			switch strings.ToLower(outcome) {
@@ -431,13 +432,13 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	if err != nil {
 		return defaultResp, err
 	}
-	if dec, ok := rawResp.(RequestDecision); ok {
+	if dec, ok := rawResp.(agentproto.RequestDecision); ok {
 		return dec, nil
 	}
 	return defaultResp, nil
 }
 
-func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
+func parseApprovalUserQuestions(raw json.RawMessage) []agentproto.PendingQuestion {
 	var parsed struct {
 		Questions []struct {
 			ID          string `json:"id"`
@@ -454,7 +455,7 @@ func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
 	if json.Unmarshal(raw, &parsed) != nil || len(parsed.Questions) == 0 {
 		return nil
 	}
-	out := make([]PendingQuestion, 0, len(parsed.Questions))
+	out := make([]agentproto.PendingQuestion, 0, len(parsed.Questions))
 	for i, q := range parsed.Questions {
 		questionText := strings.TrimSpace(q.Question)
 		id := strings.TrimSpace(q.ID)
@@ -470,19 +471,19 @@ func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
 		if header == "" {
 			header = fmt.Sprintf("Question %d", i+1)
 		}
-		opts := make([]PendingQuestionOption, 0, len(q.Options))
+		opts := make([]agentproto.PendingQuestionOption, 0, len(q.Options))
 		for _, o := range q.Options {
 			desc := o.Description
 			if strings.TrimSpace(desc) == "" {
 				desc = o.Label
 			}
-			opts = append(opts, PendingQuestionOption{
+			opts = append(opts, agentproto.PendingQuestionOption{
 				Label:       o.Label,
 				Description: desc,
 				Preview:     o.Preview,
 			})
 		}
-		out = append(out, PendingQuestion{
+		out = append(out, agentproto.PendingQuestion{
 			ID:            id,
 			Header:        header,
 			Question:      questionText,
@@ -500,7 +501,7 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 		return
 	}
 	if step.Kind == StepKindCommand && step.ExitCode != nil {
-		s.RecordSessionCommand(sid, CommandSummary{
+		s.RecordSessionCommand(sid, agentproto.CommandSummary{
 			Command:    strings.TrimSpace(step.Command),
 			Cwd:        strings.TrimSpace(step.Cwd),
 			ExitCode:   int(*step.ExitCode),
@@ -516,7 +517,7 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 			}
 		}
 		if len(files) > 0 {
-			s.RecordSessionCommand(sid, CommandSummary{}, files...)
+			s.RecordSessionCommand(sid, agentproto.CommandSummary{}, files...)
 		}
 	}
 	if step.TokensDelta > 0 || step.TotalTokens > 0 {
@@ -552,6 +553,6 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 	if hc == nil {
 		return
 	}
-	sessCopy := cloneSession(sess)
+	sessCopy := agentproto.CloneSession(sess)
 	_ = hc.RunOnStepObserved(ctx, &sessCopy, step)
 }

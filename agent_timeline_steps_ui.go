@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"slices"
@@ -363,9 +363,9 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 	effSandbox := pv.pickerUI.sandboxOverride
 	if effSandbox == "" {
 		if sess.RuntimeMode != "" {
-			effSandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
+			effSandbox = agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			effSandbox = agentsvc.RuntimeModeFullAccess
+			effSandbox = agentproto.RuntimeModeFullAccess
 		}
 	}
 	proj, hasProj := a.agentFindProject(sess.ProjectID)
@@ -468,7 +468,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 
 // renderAgentBackgroundTasksBanner keeps finite background commands running
 // after a turn settled visible above the composer with a one-click stop action.
-func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentsvc.Session) {
+func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentproto.Session) {
 	statusColors := sidebarSessionStatusColors(t.Dark)
 	stalled := sess.BackgroundTaskStalledSinceMs > 0
 	bgColor := p.InfoContainer.Alpha(0.72)
@@ -506,7 +506,7 @@ func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiP
 	})
 }
 
-func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentsvc.Session) {
+func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentproto.Session) {
 	if !c.WindowHidden() {
 		c.After(time.Minute)
 	}
@@ -542,22 +542,22 @@ func (a *app) renderAgentBannerActionButton(c *ui.Context, p uiPalette, key, lab
 	}
 }
 
-func formatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentsvc.SessionStallState) string {
+func formatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentproto.SessionStallState) string {
 	if st == nil || st.SinceMs <= 0 {
 		return ""
 	}
 	silentFor := max(time.Minute, now.Sub(time.UnixMilli(st.SinceMs)))
 	dur := formatSidebarDuration(tx, silentFor)
 	switch st.Kind {
-	case agentsvc.StallKindSingleCoreSpin:
+	case agentproto.StallKindSingleCoreSpin:
 		if st.ProcessName != "" && st.ProcessPID > 0 {
 			return tx.AgentTurnStallSingleCoreSpin(st.ProcessName, strconv.Itoa(st.ProcessPID), int(math.Round(st.CPUPercent)), dur)
 		}
-	case agentsvc.StallKindIdleProcess:
+	case agentproto.StallKindIdleProcess:
 		if st.ProcessName != "" && st.ProcessPID > 0 {
 			return tx.AgentTurnStallIdleProcess(st.ProcessName, strconv.Itoa(st.ProcessPID), dur)
 		}
-	case agentsvc.StallKindChannelSilent:
+	case agentproto.StallKindChannelSilent:
 		return tx.AgentTurnStallChannelSilent(dur)
 	}
 	if cmd := strings.TrimSpace(st.Command); cmd != "" {

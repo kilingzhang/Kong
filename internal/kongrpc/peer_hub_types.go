@@ -1,9 +1,8 @@
 package kongrpc
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"kong/internal/termsvc"
 	"kong/internal/transport/meshconn"
 )
 
@@ -13,44 +12,44 @@ import (
 //
 //archlint:allow ARCH-STATE flat JSON-RPC wire summary payload
 type MeshNodeSummary struct {
-	ID                   string                            `json:"id"`
-	HostID               string                            `json:"host_id,omitempty"`
-	InstanceID           string                            `json:"instance_id,omitempty"`
-	Label                string                            `json:"label"`
-	IsIngress            bool                              `json:"is_ingress,omitempty"`
-	IsLocalMachine       bool                              `json:"is_local_machine,omitempty"`
-	Online               bool                              `json:"online"`
-	Connecting           bool                              `json:"connecting,omitempty"`
-	Direct               bool                              `json:"direct,omitempty"`
-	ActiveRoute          string                            `json:"active_route,omitempty"`
-	ActiveEndpoint       string                            `json:"active_endpoint,omitempty"`
-	IrohPathKind         string                            `json:"iroh_path_kind,omitempty"`
-	RTTMs                int                               `json:"rtt_ms,omitempty"`
-	DisconnectCount      int                               `json:"disconnect_count,omitempty"`
-	LastDisconnectReason string                            `json:"last_disconnect_reason,omitempty"`
-	PresenceState        kongproto.NodePresenceState       `json:"presence_state,omitempty"`
-	PresenceReason       string                            `json:"presence_reason,omitempty"`
-	LastSeenAtMs         int64                             `json:"last_seen_at_ms,omitempty"`
-	Dormant              bool                              `json:"dormant,omitempty"`
-	AuthFailed           bool                              `json:"auth_failed,omitempty"`
-	AuthError            string                            `json:"auth_error,omitempty"`
-	LastError            string                            `json:"last_error,omitempty"`
-	ChannelStatuses      []meshconn.ChannelStatus          `json:"channel_statuses,omitempty"`
-	Endpoints            []string                          `json:"endpoints,omitempty"`
-	TLSFingerprint       string                            `json:"tls_fingerprint,omitempty"`
-	IrohRelayURL         string                            `json:"iroh_relay_url,omitempty"`
-	IrohDirectAddrs      []string                          `json:"iroh_direct_addrs,omitempty"`
-	Capabilities         *kongproto.NodeCapabilities       `json:"capabilities,omitempty"`
-	NodeCard             *kongproto.NodeCard               `json:"node_card,omitempty"`
-	TranslateReady       bool                              `json:"translate_ready,omitempty"`
-	AllowMeshBorrow      bool                              `json:"allow_mesh_borrow,omitempty"`
-	AgentIndex           agentsvc.IndexSnapshot            `json:"agent_index"`
-	AgentIndexUnchanged  bool                              `json:"agent_index_unchanged,omitempty"`
-	AgentIndexDeltas     []agentsvc.IndexDelta             `json:"agent_index_deltas,omitempty"`
-	Terminals            []termsvc.SessionInfo             `json:"terminals,omitempty"`
-	Drafts               map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
-	NodeConfig           *kongproto.NodeConfig             `json:"node_config,omitempty"`
-	Extensions           []ExtensionStatusInfo             `json:"extensions,omitempty"`
+	ID                   string                              `json:"id"`
+	HostID               string                              `json:"host_id,omitempty"`
+	InstanceID           string                              `json:"instance_id,omitempty"`
+	Label                string                              `json:"label"`
+	IsIngress            bool                                `json:"is_ingress,omitempty"`
+	IsLocalMachine       bool                                `json:"is_local_machine,omitempty"`
+	Online               bool                                `json:"online"`
+	Connecting           bool                                `json:"connecting,omitempty"`
+	Direct               bool                                `json:"direct,omitempty"`
+	ActiveRoute          string                              `json:"active_route,omitempty"`
+	ActiveEndpoint       string                              `json:"active_endpoint,omitempty"`
+	IrohPathKind         string                              `json:"iroh_path_kind,omitempty"`
+	RTTMs                int                                 `json:"rtt_ms,omitempty"`
+	DisconnectCount      int                                 `json:"disconnect_count,omitempty"`
+	LastDisconnectReason string                              `json:"last_disconnect_reason,omitempty"`
+	PresenceState        kongproto.NodePresenceState         `json:"presence_state,omitempty"`
+	PresenceReason       string                              `json:"presence_reason,omitempty"`
+	LastSeenAtMs         int64                               `json:"last_seen_at_ms,omitempty"`
+	Dormant              bool                                `json:"dormant,omitempty"`
+	AuthFailed           bool                                `json:"auth_failed,omitempty"`
+	AuthError            string                              `json:"auth_error,omitempty"`
+	LastError            string                              `json:"last_error,omitempty"`
+	ChannelStatuses      []meshconn.ChannelStatus            `json:"channel_statuses,omitempty"`
+	Endpoints            []string                            `json:"endpoints,omitempty"`
+	TLSFingerprint       string                              `json:"tls_fingerprint,omitempty"`
+	IrohRelayURL         string                              `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs      []string                            `json:"iroh_direct_addrs,omitempty"`
+	Capabilities         *kongproto.NodeCapabilities         `json:"capabilities,omitempty"`
+	NodeCard             *kongproto.NodeCard                 `json:"node_card,omitempty"`
+	TranslateReady       bool                                `json:"translate_ready,omitempty"`
+	AllowMeshBorrow      bool                                `json:"allow_mesh_borrow,omitempty"`
+	AgentIndex           agentproto.IndexSnapshot            `json:"agent_index"`
+	AgentIndexUnchanged  bool                                `json:"agent_index_unchanged,omitempty"`
+	AgentIndexDeltas     []agentproto.IndexDelta             `json:"agent_index_deltas,omitempty"`
+	Terminals            []kongproto.SessionInfo             `json:"terminals,omitempty"`
+	Drafts               map[string]agentproto.ComposerDraft `json:"drafts,omitempty"`
+	NodeConfig           *kongproto.NodeConfig               `json:"node_config,omitempty"`
+	Extensions           []ExtensionStatusInfo               `json:"extensions,omitempty"`
 }
 
 // MeshNodesListInput configures mesh.nodes.list. When StatusOnly is true, heavy

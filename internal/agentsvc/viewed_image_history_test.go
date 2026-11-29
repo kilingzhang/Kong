@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -102,13 +103,13 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.SetActiveNativeThreadID(threadID)
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	check := func(t *testing.T, got []agentsvc.HydrateTurn, response any) {
+	check := func(t *testing.T, got []agentproto.HydrateTurn, response any) {
 		t.Helper()
 		if len(got) == 0 || got[0].TurnID != "older" || len(got[0].Items) != 3 {
 			t.Fatalf("unexpected history: %+v", got)
@@ -118,7 +119,7 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 			t.Fatalf("missing restored image: %+v", item)
 		}
 		media := item.Media[0]
-		if media.Kind != agentsvc.MediaKindLocalImage || media.Name != "screenshot.png" || media.URL != "" ||
+		if media.Kind != agentproto.MediaKindLocalImage || media.Name != "screenshot.png" || media.URL != "" ||
 			filepath.Dir(media.Path) != filepath.Join(stateDir, "pasted-images", agentsvc.TestCleanSessionMediaKey(sess.ID)) {
 			t.Fatalf("unexpected image media: %+v", media)
 		}

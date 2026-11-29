@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/applecloud"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -133,7 +133,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 	// 2. Single-hop cross-node RPC routing (to B and C via A) + live node-attributed event fan-out.
 	var putOutB DraftPutOutput
 	if _, err := mobileCli.CallNode(ctx, "host:node-b", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:on-b", SessionID: "on-b", Draft: "typed on iphone for B"},
+		Draft: agentproto.ComposerDraft{Key: "sess:on-b", SessionID: "on-b", Draft: "typed on iphone for B"},
 	}, &putOutB); err != nil {
 		t.Fatalf("1-hop draft.put to B: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 
 	var putOutC DraftPutOutput
 	if _, err := mobileCli.CallNode(ctx, "host:node-c", "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{Key: "sess:on-c", SessionID: "on-c", Draft: "1-hop draft to linux C"},
+		Draft: agentproto.ComposerDraft{Key: "sess:on-c", SessionID: "on-c", Draft: "1-hop draft to linux C"},
 	}, &putOutC); err != nil {
 		t.Fatalf("1-hop draft.put to C: %v", err)
 	}
@@ -355,14 +355,14 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	}
 
 	// 2. Live agent_session_event emitted on B must arrive at cliA attributed to host:node-b.
-	srvB.emitAgentSessionEvent(agentsvc.SessionEvent{
+	srvB.emitAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessB.ID,
 		Seq:       1,
 		Type:      "turn_started",
 		TurnID:    "turn-live-1",
 	})
 	liveEv := waitForNodeEvent(t, eventsA, "host:node-b", "agent_session_event")
-	var gotSE agentsvc.SessionEvent
+	var gotSE agentproto.SessionEvent
 	if err := json.Unmarshal(liveEv.Data, &gotSE); err != nil {
 		t.Fatalf("unmarshal forwarded agent_session_event: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	}
 
 	// 3. agent_session_events_batch (JSON array of SessionEvent) must also be forwarded cleanly.
-	batchPayload, err := json.Marshal([]agentsvc.SessionEvent{
+	batchPayload, err := json.Marshal([]agentproto.SessionEvent{
 		{SessionID: sessB.ID, Seq: 2, Type: "item_delta", TurnID: "turn-live-1", Delta: "hello"},
 		{SessionID: sessB.ID, Seq: 3, Type: "turn_completed", TurnID: "turn-live-1"},
 	})
@@ -384,7 +384,7 @@ func TestPeerHubForwardsRemoteAgentSessionEventsAndBatchReplay(t *testing.T) {
 	}
 	srvB.agentSubState.agentSubMu.RUnlock()
 	batchEv := waitForNodeEvent(t, eventsA, "host:node-b", "agent_session_events_batch")
-	var gotBatch []agentsvc.SessionEvent
+	var gotBatch []agentproto.SessionEvent
 	if err := json.Unmarshal(batchEv.Data, &gotBatch); err != nil {
 		t.Fatalf("unmarshal forwarded agent_session_events_batch: %v", err)
 	}
@@ -943,8 +943,8 @@ checkConditionalBootstrapAndArchive:
 
 	// On-demand agent.index.archived.list routed 1-hop to B returns the archived session.
 	var archOut struct {
-		Revision         uint64             `json:"revision"`
-		ArchivedSessions []agentsvc.Session `json:"archived_sessions"`
+		Revision         uint64               `json:"revision"`
+		ArchivedSessions []agentproto.Session `json:"archived_sessions"`
 	}
 	if _, err := cliA.CallNode(ctx, peerID, "agent.index.archived.list", nil, &archOut); err != nil {
 		t.Fatalf("1-hop agent.index.archived.list to B: %v", err)
@@ -1043,8 +1043,8 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 	// Forwarded mutation from a legacy delta client without FeatureOmitMutationIndex
 	// must preserve "index" in the response from B.
 	var legacyOut struct {
-		Project agentsvc.Project        `json:"project"`
-		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+		Project agentproto.Project        `json:"project"`
+		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
 	if _, err := cliLegacyDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
 		"name":      "ForwardedLegacy",
@@ -1059,8 +1059,8 @@ func TestPeerHubForwardedMutationIndexStripping(t *testing.T) {
 	// Forwarded mutation from an opt-in client (FeatureOmitMutationIndex) must omit "index"
 	// from B's reply while A forwards B's incremental agent_index_delta event.
 	var slimOut struct {
-		Project agentsvc.Project        `json:"project"`
-		Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+		Project agentproto.Project        `json:"project"`
+		Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 	}
 	if _, err := cliSlimDelta.CallNode(ctx, peerID, "agent.project.add", map[string]any{
 		"name":      "ForwardedSlim",

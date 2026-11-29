@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"os/exec"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/mobilevoice"
 )
 
@@ -343,7 +343,7 @@ func (r *mobileVideoRecorder) close() {
 	r.t.Logf("Recorded %s (%d frames, %.1fs)", r.outPath, r.frames, float64(r.frames)/30.0)
 }
 
-func seedRichMobileApp(t *testing.T, lang string) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
+func seedRichMobileApp(t *testing.T, lang string) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
 	t.Helper()
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = lang
@@ -725,14 +725,14 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		a.compactNavA.phoneOnSessionList = false
 		a.switchBlockSession(blk, sess.ID)
 		rec.hold(12)
-		sv.pendingRequests = []agentsvc.PendingRequest{{
+		sv.pendingRequests = []agentproto.PendingRequest{{
 			ID:   "req-q1",
-			Kind: agentsvc.PendingRequestUserInput,
-			Questions: []agentsvc.PendingQuestion{{
+			Kind: agentproto.PendingRequestUserInput,
+			Questions: []agentproto.PendingQuestion{{
 				ID:       "q-mobile",
 				Header:   "Mobile Layout",
 				Question: "Which mobile composer behavior do you prefer while reading long threads?",
-				Options: []agentsvc.PendingQuestionOption{
+				Options: []agentproto.PendingQuestionOption{
 					{Label: "(Recommended) Compact resting capsule", Description: "Auto-collapses toolbar until focused"},
 					{Label: "Always expanded card", Description: "Keeps attachment and voice controls visible"},
 				},
@@ -741,9 +741,9 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		sv.contentSeq++
 		rec.hold(26)
 
-		sv.pendingRequests = []agentsvc.PendingRequest{{
+		sv.pendingRequests = []agentproto.PendingRequest{{
 			ID:      "req-cmd1",
-			Kind:    agentsvc.PendingRequestCommandExecution,
+			Kind:    agentproto.PendingRequestCommandExecution,
 			Command: "./script/test.sh . && ./script/build-creation-bundle.sh --out build/darwin-arm64/Kong.app",
 			Cwd:     "/Users/dev/Kong",
 		}}
@@ -772,7 +772,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 	})
 }
 
-func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView, *agentRenderItem) {
+func seedLongStreamingMobileApp(t *testing.T, lang string) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView, *agentRenderItem) {
 	t.Helper()
 	a, _, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = lang
@@ -945,7 +945,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 			pv.compFocus.composerFocused, pv.creating.pinnedBottom, pv.composerH, pv.scroll.Y, pv.scroll.MaxY)
 
 		// Phase 5: Queue 2 multi-line follow-ups while streaming, then type a 3rd multi-line draft!
-		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-1", Prompt: "Follow-up #1: After finishing the analysis, add focused regression tests for TrackScroll auto-follow and keyboard focus stability."},
 			{ID: "q-2", Prompt: "Follow-up #2: Double-check iPhone SE (375x667) and landscape safe areas in both Dark and Light mode."},
 		}
@@ -1020,7 +1020,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
 		streamTick(22)
 
-		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-zh-1", Prompt: "追问 1：补齐移动端无障碍标签与触摸热区回归测试，确保所有按钮至少 44pt。"},
 			{ID: "q-zh-2", Prompt: "追问 2：检查深色与浅色模式下排队摘要条和跳转胶囊的对比度。"},
 		}
@@ -1060,7 +1060,7 @@ func TestRecordMobileStreamingInputVideos(t *testing.T) {
 		pv := a.agent.ensurePaneView(blk.ID)
 		pv.compFocus.composerFocused = true
 		rec.animateIME(175, 8)
-		sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+		sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 			{ID: "q-land-1", Prompt: "Follow-up #1: Verify short landscape keyboard budget while streaming."},
 		}
 		pv.draft = "Drafting a follow-up in landscape mode\nwhile streaming output continues above\nand a queued turn is waiting."

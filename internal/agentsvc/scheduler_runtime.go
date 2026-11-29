@@ -42,19 +42,19 @@ type managedProviderSession struct {
 }
 
 type selectionSwitchingSession interface {
-	SwitchSelectionInSession(ctx context.Context, profile ExecutionProfile, runtimeMode string) error
+	SwitchSelectionInSession(ctx context.Context, profile agentproto.ExecutionProfile, runtimeMode string) error
 }
 
 type activeTurnTracking struct {
 	turnID               string
 	prompt               string
 	attachments          []string
-	media                []MediaInput
-	skills               []SkillInput
-	mentions             []MentionInput
+	media                []agentproto.MediaInput
+	skills               []agentproto.SkillInput
+	mentions             []agentproto.MentionInput
 	startedAtMs          int64
-	steeredUsers         []TurnItem
-	activeProfile        ExecutionProfile
+	steeredUsers         []agentproto.TurnItem
+	activeProfile        agentproto.ExecutionProfile
 	isSchedulerTurn      bool
 	isSubagentWake       bool
 	resourceDiagnosticID string
@@ -157,7 +157,7 @@ func (s *Service) ActiveProfileRegistry() *ProfileRegistry {
 }
 
 // SendTurn starts a turn on sessionID with explicit TurnOptions (SchedulerHost convenience wrapper).
-func (s *Service) SendTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+func (s *Service) SendTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
 	return s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
 }
 
@@ -178,32 +178,32 @@ func (s *Service) NotifyToolsChanged(sessionID string) {
 }
 
 // EmitGoalState broadcasts a thread_goal_updated or thread_goal_cleared event for UI synchronization.
-func (s *Service) EmitGoalState(sessionID string, goal *GoalState) {
+func (s *Service) EmitGoalState(sessionID string, goal *agentproto.GoalState) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return
 	}
 	if goal == nil {
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "thread_goal_cleared",
 			SessionID: sess.ID,
 			ThreadID:  sess.ActiveNativeThreadID(),
 		})
 		return
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_goal_updated",
 		SessionID: sess.ID,
 		ThreadID:  sess.ActiveNativeThreadID(),
-		Goal:      cloneGoal(goal),
+		Goal:      agentproto.CloneGoal(goal),
 	})
 }
 
 func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
 	now := time.Now()
 	paused := false
-	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		if st.Schedulers.Goal != nil && NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		if st.Schedulers.Goal != nil && agentproto.NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
 			st.Schedulers.Goal.Status = "paused"
 			st.Schedulers.Goal.UpdatedAt = now.Unix()
 			paused = true
@@ -215,7 +215,7 @@ func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	s.NotifyToolsChanged(sessionID)
 	s.EmitGoalState(sessionID, updated.Schedulers.Goal)
-	s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+	s.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 		Module:      "goal",
 		EventKind:   "goal_paused",
 		Title:       title,
@@ -224,7 +224,7 @@ func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
 	})
 }
 
-func (s *Service) resolveSessionCwd(sess Session, proj Project) string {
+func (s *Service) resolveSessionCwd(sess agentproto.Session, proj agentproto.Project) string {
 	if leaseID := strings.TrimSpace(sess.WorktreeLeaseID); leaseID != "" {
 		if wt := s.Worktrees(); wt != nil {
 			if lease, ok := wt.Get(leaseID); ok && strings.TrimSpace(lease.Path) != "" {
@@ -265,7 +265,7 @@ func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt st
 }
 
 // startTurnWithScheduling is the unified multi-engine, scheduler-aware entry point for StartTurnWithOptions.
-func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
 	// Inline @file mentions already appear in prompt text; only external payloads
@@ -288,7 +288,7 @@ func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt
 					nextOpts := opts
 					nextOpts.IsSchedulerTurn = true
 					if strings.TrimSpace(cmdRes.TitleSeed) != "" {
-						nextOpts.titleSeed = strings.TrimSpace(cmdRes.TitleSeed)
+						nextOpts.FallbackTitleSeed = strings.TrimSpace(cmdRes.TitleSeed)
 					}
 					return s.executeScheduledOrDirectTurn(ctx, sessionID, cmdRes.StartPrompt, nextOpts)
 				}
@@ -296,7 +296,7 @@ func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt
 			}
 		} else {
 			// Legacy Codex /goal fallback when no external scheduler slash handlers are attached.
-			command := ParseGoalCommand(prompt, hasNonText)
+			command := agentproto.ParseGoalCommand(prompt, hasNonText)
 			if command != nil {
 				return s.startGoalCommand(ctx, sessionID, *command, opts)
 			}
@@ -491,7 +491,7 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 		s.checkpointBackgroundWork(false)
 	}
 	nowMs := time.Now().UnixMilli()
-	if _, snap, err := s.store.UpdateSession(cfg.sessionID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(cfg.sessionID, func(st *agentproto.Session) {
 		if holdRunning {
 			st.Status = "running"
 			if st.TurnStartedAt == nil {
@@ -702,7 +702,7 @@ func (s *Service) flushDeferredBackgroundUnread(sessionID string) bool {
 		return false
 	}
 	nowMs := time.Now().UnixMilli()
-	_, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+	_, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if st.ArchivedAt != nil || st.SettledAt != nil || st.IsHiddenChild() || st.Status != "idle" {
 			return false
 		}
@@ -738,9 +738,9 @@ func (s *Service) sessionTurnEpoch(sessionID string) uint64 {
 	return epoch
 }
 
-func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
-	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
-		return Session{}, "", ErrResourcePaused
+func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
+	if !s.resourceTurnAllowed(sessionID, opts.ResourceDiagnosticID) {
+		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
 	epoch := s.markTurnSlotActive(sessionID)
 	return s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, prompt, opts, epoch)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"math"
 	"math/big"
 	"sort"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"kong/internal/client/gateway"
@@ -237,7 +237,7 @@ func (a *app) renderResourceProtectionBudget(c *ui.Context, p uiPalette, host st
 func (a *app) resourceProtectionScopeOptions(tx locales.Messages, host string, policy resourceProtectionPolicy) []selectOption {
 	options := []selectOption{{Label: tx.ResourceProtectionSettingsDefault()}}
 	seen := make(map[string]bool)
-	addSessions := func(sessions []agentsvc.Session, onlyOverrides bool) {
+	addSessions := func(sessions []agentproto.Session, onlyOverrides bool) {
 		for _, session := range sessions {
 			owner, id := splitServerEntityID(session.ID)
 			_, overridden := policy.Sessions[id]

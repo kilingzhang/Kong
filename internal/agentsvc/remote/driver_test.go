@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"sync"
 	"testing"
 	"time"
@@ -21,14 +22,14 @@ type recordedRPCCall struct {
 type fakeControlClient struct {
 	mu      sync.Mutex
 	calls   []recordedRPCCall
-	subs    map[string]func(agentsvc.SessionEvent)
+	subs    map[string]func(agentproto.SessionEvent)
 	closed  bool
 	respond chan map[string]any
 }
 
 func newFakeControlClient() *fakeControlClient {
 	return &fakeControlClient{
-		subs:    make(map[string]func(agentsvc.SessionEvent)),
+		subs:    make(map[string]func(agentproto.SessionEvent)),
 		respond: make(chan map[string]any, 4),
 	}
 }
@@ -47,20 +48,20 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 	switch method {
 	case "agent.project.add":
 		resp = map[string]any{
-			"project": agentsvc.Project{ID: "rproj-1", Name: "repo", RootPath: "/srv/repo"},
+			"project": agentproto.Project{ID: "rproj-1", Name: "repo", RootPath: "/srv/repo"},
 		}
 	case "agent.session.create":
 		resp = map[string]any{
-			"session": agentsvc.Session{ID: "rsess-101", ProjectID: "rproj-1"},
+			"session": agentproto.Session{ID: "rsess-101", ProjectID: "rproj-1"},
 		}
 	case "agent.session.attach":
-		resp = agentsvc.HydrateResult{
-			Session:  agentsvc.Session{ID: "rsess-101"},
+		resp = agentproto.HydrateResult{
+			Session:  agentproto.Session{ID: "rsess-101"},
 			TurnDiff: "--- a/init.go\n+++ b/init.go\n",
 		}
 	case "agent.session.fork":
 		resp = map[string]any{
-			"session": agentsvc.Session{ID: "rsess-fork-202"},
+			"session": agentproto.Session{ID: "rsess-fork-202"},
 		}
 	case "agent.turn.start":
 		resp = map[string]any{"turn_id": "rturn-1"}
@@ -72,15 +73,15 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 		f.respond <- paramMap
 		resp = map[string]any{"ok": true}
 	case "provider.status":
-		resp = agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{
+		resp = agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{
 			Running: true,
-			Models: []agentsvc.ModelOption{
+			Models: []agentproto.ModelOption{
 				{ID: "gpt-5.4", Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true},
 			},
 		})
 	case "agent.skills.list":
 		resp = map[string]any{
-			"skills": []agentsvc.SkillMeta{
+			"skills": []agentproto.SkillMeta{
 				{Name: "deploy-check", Description: "Verify remote build", Path: "/srv/repo/.agents/skills/deploy-check/SKILL.md", Enabled: true},
 			},
 		}
@@ -98,7 +99,7 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 	return nil
 }
 
-func (f *fakeControlClient) SubscribeSessionEvents(remoteSessionID string, handler func(agentsvc.SessionEvent)) func() {
+func (f *fakeControlClient) SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) func() {
 	f.mu.Lock()
 	f.subs[remoteSessionID] = handler
 	f.mu.Unlock()
@@ -109,7 +110,7 @@ func (f *fakeControlClient) SubscribeSessionEvents(remoteSessionID string, handl
 	}
 }
 
-func (f *fakeControlClient) emit(remoteSessionID string, ev agentsvc.SessionEvent) {
+func (f *fakeControlClient) emit(remoteSessionID string, ev agentproto.SessionEvent) {
 	f.mu.Lock()
 	h := f.subs[remoteSessionID]
 	f.mu.Unlock()
@@ -144,7 +145,7 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var steps []agentsvc.StepEvent
 
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
@@ -152,14 +153,14 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		ProviderInstanceID: "codex:default",
 		ServerID:           "host:linux-gpu",
 		Cwd:                "/srv/repo",
-		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
-		Profile: agentsvc.ExecutionProfile{
-			Driver:   agentsvc.DriverCodex,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
+		Profile: agentproto.ExecutionProfile{
+			Driver:   agentproto.DriverCodex,
 			ServerID: "host:linux-gpu",
 			Model:    "gpt-5.4",
 			Effort:   "high",
 		},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -169,8 +170,8 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 			steps = append(steps, st)
 			mu.Unlock()
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
-			return agentsvc.RequestDecision{
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
+			return agentproto.RequestDecision{
 				Action:  "allow",
 				Answers: map[string][]string{"q1": {"confirmed"}},
 			}, nil
@@ -199,19 +200,19 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	}
 
 	// Stream structured timeline events, unified diff, file changes, token usage, and an interactive question!
-	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "agent_delta",
 		SessionID: "rsess-101",
 		TurnID:    "rturn-1",
 		Delta:     "Benchmarking...",
 	})
 	exitZero := int32(0)
-	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "rsess-101",
 		TurnID:    "rturn-1",
 		ItemID:    "cmd-1",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:       "cmd-1",
 			Kind:     "command",
 			Command:  "go test ./...",
@@ -219,28 +220,28 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 			Output:   "PASS",
 		},
 	})
-	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "turn_diff_updated",
 		SessionID: "rsess-101",
 		TurnID:    "rturn-1",
 		Text:      "--- a/gpu.go\n+++ b/gpu.go\n@@ -1 +1 @@\n-old\n+new\n",
 	})
-	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: "rsess-101",
 		TurnID:    "rturn-1",
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:         420,
 			LastTurnTotalTokens: 120,
 		},
 	})
-	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: "rsess-101",
 		TurnID:    "rturn-1",
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:       "req-remote-7",
-			Kind:     agentsvc.PendingRequestUserInput,
+			Kind:     agentproto.PendingRequestUserInput,
 			ToolName: "AskUserQuestion",
 		},
 	})

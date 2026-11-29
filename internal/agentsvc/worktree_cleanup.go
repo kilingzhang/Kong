@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,9 +43,9 @@ func (w *WorktreeCleanupService) ScheduleNextCleanup() {
 	var earliestDue time.Time
 
 	w.svc.store.mu.RLock()
-	sessions := make([]Session, len(w.svc.store.sessions))
+	sessions := make([]agentproto.Session, len(w.svc.store.sessions))
 	for i := range w.svc.store.sessions {
-		sessions[i] = cloneSession(w.svc.store.sessions[i])
+		sessions[i] = agentproto.CloneSession(w.svc.store.sessions[i])
 	}
 	w.svc.store.mu.RUnlock()
 
@@ -98,7 +99,7 @@ func (w *WorktreeCleanupService) ScheduleNextCleanup() {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			cleaner := NewWorktreeCleanupService(svc)
-			cleaner.RunNow(ctx, WorktreeCleanupRunOptions{})
+			cleaner.RunNow(ctx, agentproto.WorktreeCleanupRunOptions{})
 			cancel()
 			cleaner.ScheduleNextCleanup()
 		})
@@ -158,12 +159,12 @@ func ShouldKeepWorktreeForDirtyRule(ctx context.Context, wtPath, keepWhen string
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tier := NormalizeWorktreeKeepWhen(keepWhen)
+	tier := agentproto.NormalizeWorktreeKeepWhen(keepWhen)
 	var args []string
 	switch tier {
-	case WorktreeKeepAnyLocalFiles:
+	case agentproto.WorktreeKeepAnyLocalFiles:
 		args = []string{"status", "--porcelain", "--untracked-files=normal", "--ignored", "--", ".", ":(exclude)node_modules", ":(exclude)**/node_modules"}
-	case WorktreeKeepTrackedChanges:
+	case agentproto.WorktreeKeepTrackedChanges:
 		args = []string{"status", "--porcelain", "--untracked-files=no"}
 	default:
 		args = []string{"status", "--porcelain", "--untracked-files=normal"}
@@ -201,8 +202,8 @@ func (w *WorktreeCleanupService) ActiveOccupantSessionIDs(worktreePath string, e
 
 // OnSessionArchived runs the worktreeOnDelete (last-thread-archived) cleanup rule after a session
 // is archived when no other active session occupies the same worktree.
-func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived Session) WorktreeCleanupReport {
-	var report WorktreeCleanupReport
+func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived agentproto.Session) agentproto.WorktreeCleanupReport {
+	var report agentproto.WorktreeCleanupReport
 	wtPath := strings.TrimSpace(archived.WorktreePath)
 	if w == nil || w.svc == nil || wtPath == "" || archived.IsHiddenChild() {
 		return report
@@ -215,7 +216,7 @@ func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived
 		return report
 	}
 	if len(w.ActiveOccupantSessionIDs(wtPath, true)) > 0 {
-		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+		report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
 			Path:      wtPath,
 			ProjectID: archived.ProjectID,
 			Branch:    archived.Branch,
@@ -224,7 +225,7 @@ func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived
 		return report
 	}
 	if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, wtPath, resolved.Cleanup.WorktreeKeepWhen); keep {
-		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+		report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
 			Path:      wtPath,
 			ProjectID: archived.ProjectID,
 			Branch:    archived.Branch,
@@ -240,7 +241,7 @@ func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived
 		report.Errors = append(report.Errors, err.Error())
 		return report
 	}
-	report.Removed = append(report.Removed, WorktreeCleanupEntry{
+	report.Removed = append(report.Removed, agentproto.WorktreeCleanupEntry{
 		Path:      wtPath,
 		ProjectID: archived.ProjectID,
 		Branch:    archived.Branch,
@@ -251,8 +252,8 @@ func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived
 
 // OnSessionDeleted runs the worktreeOnDelete rule after a session is permanently deleted
 // (fallback if the worktree was kept on archive or not yet removed).
-func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted Session) WorktreeCleanupReport {
-	var report WorktreeCleanupReport
+func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted agentproto.Session) agentproto.WorktreeCleanupReport {
+	var report agentproto.WorktreeCleanupReport
 	if w == nil || w.svc == nil || strings.TrimSpace(deleted.WorktreePath) == "" {
 		return report
 	}
@@ -261,7 +262,7 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted S
 		return report
 	}
 	if len(w.OccupantSessionIDs(deleted.WorktreePath, true)) > 0 {
-		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+		report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
 			Path:      deleted.WorktreePath,
 			ProjectID: deleted.ProjectID,
 			Branch:    deleted.Branch,
@@ -270,7 +271,7 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted S
 		return report
 	}
 	if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, deleted.WorktreePath, resolved.Cleanup.WorktreeKeepWhen); keep {
-		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+		report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{
 			Path:      deleted.WorktreePath,
 			ProjectID: deleted.ProjectID,
 			Branch:    deleted.Branch,
@@ -286,7 +287,7 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted S
 		report.Errors = append(report.Errors, err.Error())
 		return report
 	}
-	report.Removed = append(report.Removed, WorktreeCleanupEntry{
+	report.Removed = append(report.Removed, agentproto.WorktreeCleanupEntry{
 		Path:      deleted.WorktreePath,
 		ProjectID: deleted.ProjectID,
 		Branch:    deleted.Branch,
@@ -297,8 +298,8 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted S
 
 // OnPRMerged opportunistically cleans up a worktree whose PR is observed as MERGED
 // when worktreeOnMerge is enabled for projectID.
-func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, branch string) WorktreeCleanupReport {
-	var report WorktreeCleanupReport
+func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, branch string) agentproto.WorktreeCleanupReport {
+	var report agentproto.WorktreeCleanupReport
 	if w == nil || w.svc == nil || strings.TrimSpace(branch) == "" {
 		return report
 	}
@@ -327,11 +328,11 @@ func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, bran
 
 	for _, wtPath := range targets {
 		if _, busy := w.svc.HasActiveTurnInCheckout(wtPath); busy {
-			report.Kept = append(report.Kept, WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "active_turn"})
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "active_turn"})
 			continue
 		}
 		if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, wtPath, resolved.Cleanup.WorktreeKeepWhen); keep {
-			report.Kept = append(report.Kept, WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "dirty:" + reason})
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "dirty:" + reason})
 			continue
 		}
 		if err := w.RemoveWorktree(ctx, wtPath, proj.RootPath, true); err != nil {
@@ -339,19 +340,19 @@ func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, bran
 			continue
 		}
 		w.clearSessionsBoundToWorktree(wtPath)
-		report.Removed = append(report.Removed, WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "on_merge"})
+		report.Removed = append(report.Removed, agentproto.WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "on_merge"})
 	}
 	return report
 }
 
 // RunNow executes a cleanup sweep using persisted global/per-project WorktreeSettings.
-func (w *WorktreeCleanupService) RunNow(ctx context.Context, opts WorktreeCleanupRunOptions) WorktreeCleanupReport {
+func (w *WorktreeCleanupService) RunNow(ctx context.Context, opts agentproto.WorktreeCleanupRunOptions) agentproto.WorktreeCleanupReport {
 	return w.RunWithRules(ctx, opts)
 }
 
 // RunWithRules executes a cleanup sweep across all worktree-bound sessions (active + archived).
-func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts WorktreeCleanupRunOptions) WorktreeCleanupReport {
-	var report WorktreeCleanupReport
+func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts agentproto.WorktreeCleanupRunOptions) agentproto.WorktreeCleanupReport {
+	var report agentproto.WorktreeCleanupReport
 	if w == nil || w.svc == nil {
 		return report
 	}
@@ -365,7 +366,7 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 		projectID string
 		projRoot  string
 		branch    string
-		sessions  []Session
+		sessions  []agentproto.Session
 	}
 	groups := make(map[string]*wtGroup)
 
@@ -392,7 +393,7 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 			}
 			groups[norm] = g
 		}
-		g.sessions = append(g.sessions, cloneSession(sess))
+		g.sessions = append(g.sessions, agentproto.CloneSession(sess))
 	}
 	w.svc.store.mu.RUnlock()
 
@@ -414,7 +415,7 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 			rules = *opts.OverrideRules
 		}
 		if _, busy := w.svc.HasActiveTurnInCheckout(g.path); busy {
-			report.Kept = append(report.Kept, WorktreeCleanupEntry{Path: g.path, ProjectID: g.projectID, Branch: g.branch, Reason: "active_turn"})
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: g.path, ProjectID: g.projectID, Branch: g.branch, Reason: "active_turn"})
 			continue
 		}
 
@@ -423,7 +424,7 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 			continue
 		}
 		if keep, dirtyReason := ShouldKeepWorktreeForDirtyRule(ctx, g.path, rules.WorktreeKeepWhen); keep {
-			report.Kept = append(report.Kept, WorktreeCleanupEntry{Path: g.path, ProjectID: g.projectID, Branch: g.branch, Reason: "dirty:" + dirtyReason})
+			report.Kept = append(report.Kept, agentproto.WorktreeCleanupEntry{Path: g.path, ProjectID: g.projectID, Branch: g.branch, Reason: "dirty:" + dirtyReason})
 			continue
 		}
 		if !opts.DryRun {
@@ -435,7 +436,7 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 			}
 			w.clearSessionsBoundToWorktree(g.path)
 		}
-		report.Removed = append(report.Removed, WorktreeCleanupEntry{
+		report.Removed = append(report.Removed, agentproto.WorktreeCleanupEntry{
 			Path:      g.path,
 			ProjectID: g.projectID,
 			Branch:    g.branch,
@@ -452,7 +453,7 @@ func (w *WorktreeCleanupService) clearSessionsBoundToWorktree(wtPath string) {
 	}
 	empty := ""
 	for _, sess := range w.svc.store.ListSessionsByWorktreePath(wtPath, true) {
-		_, _, _ = w.svc.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+		_, _, _ = w.svc.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
 			WorktreePath:    &empty,
 			WorktreeLeaseID: &empty,
 			TaskFolderRoot:  &empty,
@@ -460,7 +461,7 @@ func (w *WorktreeCleanupService) clearSessionsBoundToWorktree(wtPath string) {
 	}
 }
 
-func evaluateCleanupTriggers(ctx context.Context, now time.Time, wtPath, projRoot, branch string, sessions []Session, rules WorktreeCleanupRules) string {
+func evaluateCleanupTriggers(ctx context.Context, now time.Time, wtPath, projRoot, branch string, sessions []agentproto.Session, rules agentproto.WorktreeCleanupRules) string {
 	// 1. worktreeSettledAfterDays (0 days allowed; honors LastSettledAt across auto-archived sessions!)
 	if rules.WorktreeSettledAfterDays != nil && *rules.WorktreeSettledAfterDays >= 0 && len(sessions) > 0 {
 		allSettled := true

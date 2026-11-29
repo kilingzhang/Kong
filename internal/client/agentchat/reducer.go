@@ -1,19 +1,18 @@
 package agentchat
 
 import (
+	"kong/internal/agentproto"
 	"sort"
 	"strconv"
 	"strings"
-
-	"kong/internal/agentsvc"
 )
 
 // CountPendingApprovals counts pending requests that require explicit approval
 // (excluding interactive user_input questionnaires).
-func CountPendingApprovals(reqs []agentsvc.PendingRequest) int {
+func CountPendingApprovals(reqs []agentproto.PendingRequest) int {
 	n := 0
 	for _, r := range reqs {
-		if r.Kind != agentsvc.PendingRequestUserInput {
+		if r.Kind != agentproto.PendingRequestUserInput {
 			n++
 		}
 	}
@@ -22,7 +21,7 @@ func CountPendingApprovals(reqs []agentsvc.PendingRequest) int {
 
 // SortPendingRequests orders pending requests deterministically by creation
 // timestamp, breaking ties by request ID.
-func SortPendingRequests(reqs []agentsvc.PendingRequest) {
+func SortPendingRequests(reqs []agentproto.PendingRequest) {
 	sort.SliceStable(reqs, func(i, j int) bool {
 		if reqs[i].CreatedAt != reqs[j].CreatedAt {
 			return reqs[i].CreatedAt < reqs[j].CreatedAt
@@ -52,12 +51,12 @@ func NormalizeGoalUserPromptDisplay(text string) string {
 
 // PruneMentions keeps only mentions still referenced in prompt (or all mentions
 // when prompt is empty) and deduplicates by (path, name).
-func PruneMentions(prompt string, mentions []agentsvc.MentionInput) []agentsvc.MentionInput {
+func PruneMentions(prompt string, mentions []agentproto.MentionInput) []agentproto.MentionInput {
 	if len(mentions) == 0 {
 		return nil
 	}
 	promptEmpty := strings.TrimSpace(prompt) == ""
-	out := make([]agentsvc.MentionInput, 0, len(mentions))
+	out := make([]agentproto.MentionInput, 0, len(mentions))
 	seen := make(map[string]struct{}, len(mentions))
 	for _, m := range mentions {
 		name := strings.TrimSpace(m.Name)
@@ -76,7 +75,7 @@ func PruneMentions(prompt string, mentions []agentsvc.MentionInput) []agentsvc.M
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, agentsvc.MentionInput{Name: name, Path: mpath})
+		out = append(out, agentproto.MentionInput{Name: name, Path: mpath})
 	}
 	if len(out) == 0 {
 		return nil
@@ -85,11 +84,11 @@ func PruneMentions(prompt string, mentions []agentsvc.MentionInput) []agentsvc.M
 }
 
 // CleanSkills trims and deduplicates selected skills by (path, name).
-func CleanSkills(skills []agentsvc.SkillInput) []agentsvc.SkillInput {
+func CleanSkills(skills []agentproto.SkillInput) []agentproto.SkillInput {
 	if len(skills) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.SkillInput, 0, len(skills))
+	out := make([]agentproto.SkillInput, 0, len(skills))
 	seen := make(map[string]struct{}, len(skills))
 	for _, sk := range skills {
 		name := strings.TrimSpace(sk.Name)
@@ -102,7 +101,7 @@ func CleanSkills(skills []agentsvc.SkillInput) []agentsvc.SkillInput {
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, agentsvc.SkillInput{Name: name, Path: skPath})
+		out = append(out, agentproto.SkillInput{Name: name, Path: skPath})
 	}
 	if len(out) == 0 {
 		return nil

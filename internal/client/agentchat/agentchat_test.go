@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -23,8 +22,8 @@ func (s *stubGateway) CallNode(_ context.Context, nodeID, method string, params 
 	s.calls = append(s.calls, nodeID+":"+method+":"+string(raw))
 	switch method {
 	case "agent.session.attach":
-		if ptr, ok := out.(*agentsvc.HydrateResult); ok {
-			*ptr = agentsvc.HydrateResult{ActiveTurnID: "t-0"}
+		if ptr, ok := out.(*agentproto.HydrateResult); ok {
+			*ptr = agentproto.HydrateResult{ActiveTurnID: "t-0"}
 		}
 	case "agent.turn.start":
 		if ptr, ok := out.(*StartTurnResult); ok {
@@ -55,25 +54,25 @@ func TestProviderCatalogCapabilitiesAndOverrides(t *testing.T) {
 		t.Fatal("expected codex default capabilities before snapshot")
 	}
 
-	cat.ApplyStatusSnapshot("self", agentsvc.ProviderStatusSnapshot{
+	cat.ApplyStatusSnapshot("self", agentproto.ProviderStatusSnapshot{
 		Driver:          agentproto.EngineFake,
 		HasCapabilities: true,
 		Capabilities: agentproto.ProviderCapabilities{
 			SupportsManualCompact: true,
 			SupportsFastMode:      false,
 		},
-		Models: []agentsvc.ModelOption{{
+		Models: []agentproto.ModelOption{{
 			ID:           "fake-1",
 			Model:        "fake-1",
 			DisplayName:  "Fake 1",
 			IsDefault:    true,
 			ServiceTiers: []string{"fast"},
 		}},
-		SlashCommands: []agentsvc.ProviderSlashCommand{{
+		SlashCommands: []agentproto.ProviderSlashCommand{{
 			Name:        "demo-all",
 			Description: "Inspect all components",
 		}},
-		SupportedRuntimeModes: []string{agentsvc.RuntimeModeFullAccess, agentsvc.RuntimeModeAuto},
+		SupportedRuntimeModes: []string{agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeAuto},
 	})
 
 	caps := cat.Capabilities("", agentproto.EngineFake)
@@ -83,7 +82,7 @@ func TestProviderCatalogCapabilitiesAndOverrides(t *testing.T) {
 	if cmds := cat.SlashCommands("local", agentproto.EngineFake); len(cmds) != 1 || cmds[0].Name != "demo-all" {
 		t.Fatalf("expected cloned SlashCommands from ProviderCatalog, got %+v", cmds)
 	}
-	if modes := cat.SupportedRuntimeModes("local", agentproto.EngineFake); len(modes) != 2 || modes[1] != agentsvc.RuntimeModeAuto {
+	if modes := cat.SupportedRuntimeModes("local", agentproto.EngineFake); len(modes) != 2 || modes[1] != agentproto.RuntimeModeAuto {
 		t.Fatalf("expected cloned SupportedRuntimeModes from ProviderCatalog, got %+v", modes)
 	}
 	if cat.SupportsFast("local", agentproto.EngineFake, "fake-1") {
@@ -113,7 +112,7 @@ func TestGatewayPortDispatch(t *testing.T) {
 	if err != nil || res.TurnID != "t-1" {
 		t.Fatalf("StartTurn = (%+v, %v)", res, err)
 	}
-	if err := port.RespondRequest(context.Background(), "host:remote-1", "s1", "req-1", agentsvc.RequestDecision{Action: "accept"}); err != nil {
+	if err := port.RespondRequest(context.Background(), "host:remote-1", "s1", "req-1", agentproto.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatalf("RespondRequest: %v", err)
 	}
 	if err := port.StopTask(context.Background(), "host:remote-1", agentproto.EngineFake, "@host:remote-1/s1", "bg-1"); err != nil {

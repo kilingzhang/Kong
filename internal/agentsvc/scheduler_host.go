@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -17,11 +18,11 @@ const (
 )
 
 type persistedSchedulerEvent struct {
-	ID            string             `json:"id"`
-	TurnID        string             `json:"turn_id,omitempty"`
-	Meta          SchedulerEventMeta `json:"meta"`
-	Item          *TurnItem          `json:"item,omitempty"`
-	ExtensionWake string             `json:"extension_wake,omitempty"`
+	ID            string                        `json:"id"`
+	TurnID        string                        `json:"turn_id,omitempty"`
+	Meta          agentproto.SchedulerEventMeta `json:"meta"`
+	Item          *agentproto.TurnItem          `json:"item,omitempty"`
+	ExtensionWake string                        `json:"extension_wake,omitempty"`
 }
 
 var (
@@ -40,7 +41,7 @@ func (s *Service) SwitchService() *ProviderSwitchService {
 }
 
 // Profiles lists the 5 built-in semantic slots plus sorted custom ExecutionProfiles.
-func (s *Service) Profiles() []ExecutionProfile {
+func (s *Service) Profiles() []agentproto.ExecutionProfile {
 	if s.profiles == nil {
 		return DefaultBuiltInProfiles()
 	}
@@ -48,17 +49,17 @@ func (s *Service) Profiles() []ExecutionProfile {
 }
 
 // UpsertProfile updates or inserts an ExecutionProfile and persists custom/overridden entries in Store.
-func (s *Service) UpsertProfile(profile ExecutionProfile) (ExecutionProfile, IndexSnapshot, error) {
+func (s *Service) UpsertProfile(profile agentproto.ExecutionProfile) (agentproto.ExecutionProfile, agentproto.IndexSnapshot, error) {
 	if s.profiles == nil {
 		s.profiles = NewProfileRegistry()
 	}
 	updated, err := s.profiles.Upsert(profile)
 	if err != nil {
-		return ExecutionProfile{}, IndexSnapshot{}, err
+		return agentproto.ExecutionProfile{}, agentproto.IndexSnapshot{}, err
 	}
 	snap, err := s.store.SetProfiles(s.profiles.List())
 	if err != nil {
-		return ExecutionProfile{}, IndexSnapshot{}, err
+		return agentproto.ExecutionProfile{}, agentproto.IndexSnapshot{}, err
 	}
 	snap = s.withPendingCounts(snap)
 	s.notifyIndexChanged(snap)
@@ -66,16 +67,16 @@ func (s *Service) UpsertProfile(profile ExecutionProfile) (ExecutionProfile, Ind
 }
 
 // DeleteProfile deletes a custom ExecutionProfile or resets a built-in slot back to its default.
-func (s *Service) DeleteProfile(id string) (IndexSnapshot, error) {
+func (s *Service) DeleteProfile(id string) (agentproto.IndexSnapshot, error) {
 	if s.profiles == nil {
 		s.profiles = NewProfileRegistry()
 	}
 	if err := s.profiles.Delete(id); err != nil {
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	snap, err := s.store.SetProfiles(s.profiles.List())
 	if err != nil {
-		return IndexSnapshot{}, err
+		return agentproto.IndexSnapshot{}, err
 	}
 	snap = s.withPendingCounts(snap)
 	s.notifyIndexChanged(snap)
@@ -141,27 +142,27 @@ func (s *Service) SetWorktrees(mgr WorktreeManager) {
 }
 
 // FindSessionAny looks up an active or archived session whose project is active.
-func (s *Service) FindSessionAny(sessionID string) (Session, Project, bool) {
+func (s *Service) FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	return s.store.FindSessionAny(sessionID)
 }
 
 // ChildSessions returns cloned direct child sessions owned by parentSessionID.
-func (s *Service) ChildSessions(parentSessionID string) []Session {
+func (s *Service) ChildSessions(parentSessionID string) []agentproto.Session {
 	return s.store.ChildSessions(parentSessionID)
 }
 
 // UpdateSession mutates an active session atomically and broadcasts the updated index snapshot.
-func (s *Service) UpdateSession(sessionID string, fn func(*Session)) (Session, error) {
+func (s *Service) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	sess, snap, err := s.store.UpdateSession(sessionID, fn)
 	if err != nil {
-		return Session{}, err
+		return agentproto.Session{}, err
 	}
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return sess, nil
 }
 
 // ResolveProfile resolves slotOrID against parent.UserSelection and optional producing author profile.
-func (s *Service) ResolveProfile(slotOrID string, parent Session, author *ExecutionProfile) (ExecutionProfile, error) {
+func (s *Service) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	if s.profiles == nil {
 		s.profiles = NewProfileRegistry()
 	}
@@ -169,27 +170,27 @@ func (s *Service) ResolveProfile(slotOrID string, parent Session, author *Execut
 }
 
 // SpawnChildSession creates and persists an isolated Swarm worker or verifier child session.
-func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (Session, error) {
+func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionOptions) (agentproto.Session, error) {
 	parent, _, ok := s.store.FindSession(opts.ParentSessionID)
 	if !ok {
-		return Session{}, ErrSessionNotFound
+		return agentproto.Session{}, ErrSessionNotFound
 	}
 	if strings.TrimSpace(opts.Profile.ID) == "" && strings.TrimSpace(opts.Profile.Driver) == "" {
-		resolved, err := s.ResolveProfile(ProfileSlotInherit, parent, nil)
+		resolved, err := s.ResolveProfile(agentproto.ProfileSlotInherit, parent, nil)
 		if err == nil {
 			opts.Profile = resolved
 		}
 	}
 	child, snap, err := s.store.CreateSwarmChildSession(parent, opts)
 	if err != nil {
-		return Session{}, err
+		return agentproto.Session{}, err
 	}
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return child, nil
 }
 
 // WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
-func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *ExecutionProfile, handoff *HandoffBundle) error {
+func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -198,12 +199,12 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 		return ErrSessionNotFound
 	}
 	if sess.ResourcePaused() {
-		return ErrResourcePaused
+		return agentproto.ErrResourcePaused
 	}
 	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
 	// and bind it to the Service lifecycle instead.
 	wakeCtx := s.serviceRunCtx()
-	opts := TurnOptions{
+	opts := agentproto.TurnOptions{
 		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
 	}
@@ -279,7 +280,7 @@ func (s *Service) CloseChildSession(ctx context.Context, sessionID string, delet
 }
 
 // RecordSessionCommand records a bounded CommandSummary and optional touched file paths for HandoffBundle assembly.
-func (s *Service) RecordSessionCommand(sessionID string, cmd CommandSummary, touchedFiles ...string) {
+func (s *Service) RecordSessionCommand(sessionID string, cmd agentproto.CommandSummary, touchedFiles ...string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -306,7 +307,7 @@ func (s *Service) RecordSessionCommand(sessionID string, cmd CommandSummary, tou
 }
 
 // SessionDiffAndCommands returns the latest unified diff, bounded recent command summaries, and touched files for sessionID.
-func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []CommandSummary, touchedFiles []string) {
+func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, recent []agentproto.CommandSummary, touchedFiles []string) {
 	s.turnRT.runtimeMu.Lock()
 	unifiedDiff = CapUTF8BytesHead(s.turnRT.turnDiffBySession[sessionID], MaxHandoffUnifiedDiffBytes)
 	for key, changes := range s.turnRT.liveFileChanges {
@@ -347,7 +348,7 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 				if it.ExitCode != nil {
 					code = int(*it.ExitCode)
 				}
-				recent = append(recent, CommandSummary{
+				recent = append(recent, agentproto.CommandSummary{
 					Command:    it.Command,
 					ExitCode:   code,
 					StderrTail: CapUTF8BytesTail(it.Output, MaxHandoffCommandTailBytes),
@@ -367,11 +368,11 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 
 // EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
 // and persists it per session so Goal/Orchestrator/Swarm milestone cards survive app & daemon restarts.
-func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
+func (s *Service) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	s.emitSchedulerEvent(sessionID, newID("sched"), ev)
 }
 
-func (s *Service) emitSchedulerEvent(sessionID, itemID string, ev SchedulerEventMeta) {
+func (s *Service) emitSchedulerEvent(sessionID, itemID string, ev agentproto.SchedulerEventMeta) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -390,7 +391,7 @@ func (s *Service) emitSchedulerEvent(sessionID, itemID string, ev SchedulerEvent
 	if !s.recordPersistedSchedulerEvent(sessionID, rec) {
 		return
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		SessionID:      sessionID,
 		TurnID:         cp.TargetTurnID,
 		ItemID:         itemID,
@@ -402,9 +403,9 @@ func (s *Service) emitSchedulerEvent(sessionID, itemID string, ev SchedulerEvent
 	})
 }
 
-func schedulerTimelineItem(rec persistedSchedulerEvent) TurnItem {
+func schedulerTimelineItem(rec persistedSchedulerEvent) agentproto.TurnItem {
 	cp := rec.Meta
-	return TurnItem{
+	return agentproto.TurnItem{
 		ID:             rec.ID,
 		Kind:           "scheduler_event",
 		Phase:          cp.ToPhase,
@@ -523,14 +524,14 @@ func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records [
 	return nil
 }
 
-func newPersistedExtensionItem(turnID string, item TurnItem) persistedSchedulerEvent {
+func newPersistedExtensionItem(turnID string, item agentproto.TurnItem) persistedSchedulerEvent {
 	cp := item
 	cp.ArtifactCard = item.ArtifactCard.Clone()
 	cp.ExtensionEvent = item.ExtensionEvent.Clone()
 	return persistedSchedulerEvent{
 		ID:     cp.ID,
 		TurnID: turnID,
-		Meta: SchedulerEventMeta{
+		Meta: agentproto.SchedulerEventMeta{
 			Module:       "extension",
 			EventKind:    cp.Kind,
 			Title:        cp.Text,
@@ -604,12 +605,12 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
 // (Goal lifecycle, Orchestrator handoffs, Swarm alerts) into hydrated turns in
 // chronological order, skipping any event IDs already present from live overlay.
-func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []HydrateTurn) []HydrateTurn {
+func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	records := s.loadPersistedSchedulerEvents(sessionID)
 	if len(records) == 0 {
 		return turns
 	}
-	latestArtifacts := make(map[string]*TurnItem)
+	latestArtifacts := make(map[string]*agentproto.TurnItem)
 	for _, rec := range records {
 		if rec.Item == nil || rec.Item.ArtifactCard == nil {
 			continue
@@ -649,12 +650,12 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 		targetIdx := findSchedulerEventTargetTurn(out, rec)
 		if targetIdx < 0 {
 			turnID := firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID, "sched-"+rec.ID)
-			out = append(out, HydrateTurn{
+			out = append(out, agentproto.HydrateTurn{
 				TurnID:        turnID,
 				Status:        "completed",
 				StartedAtMs:   ti.StartedAtMs,
 				CompletedAtMs: ti.CompletedAtMs,
-				Items:         []TurnItem{ti},
+				Items:         []agentproto.TurnItem{ti},
 			})
 			continue
 		}
@@ -663,7 +664,7 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 	return out
 }
 
-func findSchedulerEventTargetTurn(turns []HydrateTurn, rec persistedSchedulerEvent) int {
+func findSchedulerEventTargetTurn(turns []agentproto.HydrateTurn, rec persistedSchedulerEvent) int {
 	if len(turns) == 0 {
 		return -1
 	}
@@ -714,10 +715,10 @@ func findSchedulerEventTargetTurn(turns []HydrateTurn, rec persistedSchedulerEve
 	return len(turns) - 1
 }
 
-func insertSchedulerEventItemChronological(turn HydrateTurn, ti TurnItem) []TurnItem {
-	items := append([]TurnItem(nil), turn.Items...)
+func insertSchedulerEventItemChronological(turn agentproto.HydrateTurn, ti agentproto.TurnItem) []agentproto.TurnItem {
+	items := append([]agentproto.TurnItem(nil), turn.Items...)
 	if len(items) == 0 {
-		return []TurnItem{ti}
+		return []agentproto.TurnItem{ti}
 	}
 	// Never insert ahead of the turn's leading user message(s).
 	insertFloor := 0
@@ -769,14 +770,14 @@ func insertSchedulerEventItemChronological(turn HydrateTurn, ti TurnItem) []Turn
 	return append(items, ti)
 }
 
-func insertTurnItemAt(items []TurnItem, idx int, ti TurnItem) []TurnItem {
+func insertTurnItemAt(items []agentproto.TurnItem, idx int, ti agentproto.TurnItem) []agentproto.TurnItem {
 	if idx < 0 {
 		idx = 0
 	}
 	if idx >= len(items) {
 		return append(items, ti)
 	}
-	out := make([]TurnItem, 0, len(items)+1)
+	out := make([]agentproto.TurnItem, 0, len(items)+1)
 	out = append(out, items[:idx]...)
 	out = append(out, ti)
 	out = append(out, items[idx:]...)
@@ -784,12 +785,12 @@ func insertTurnItemAt(items []TurnItem, idx int, ti TurnItem) []TurnItem {
 }
 
 // EmitSwarmBoardDelta broadcasts a bounded cursor-paged SwarmBoardDelta frame to session subscribers.
-func (s *Service) EmitSwarmBoardDelta(sessionID string, delta SwarmBoardDelta) {
+func (s *Service) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	cp := delta
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		SessionID:  sessionID,
 		Type:       "swarm_board_delta",
 		SwarmDelta: &cp,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -110,7 +111,7 @@ type codexRolloutCredits struct {
 	Balance    string `json:"balance"`
 }
 
-func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
+func (s *Service) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLimits {
 	codexHome := s.getenv("CODEX_HOME")
 	if codexHome == "" {
 		if s.homeDir == "" {
@@ -187,7 +188,7 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 			if rl.LimitID != "" && rl.LimitID != "codex" {
 				continue
 			}
-			var windows []LimitWindow
+			var windows []kongproto.LimitWindow
 			addWin := func(id string, w *codexRolloutRateWindow, defMins int64) {
 				if w == nil {
 					return
@@ -196,24 +197,24 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				if mins <= 0 {
 					mins = defMins
 				}
-				kind := LimitWindowSession
+				kind := kongproto.LimitWindowSession
 				label := "Session"
 				if mins >= 30*24*60 {
-					kind = LimitWindowMonthly
+					kind = kongproto.LimitWindowMonthly
 					label = "Monthly"
 				} else if mins >= 7*24*60 {
-					kind = LimitWindowWeekly
+					kind = kongproto.LimitWindowWeekly
 					label = "Weekly"
 				}
 				var resetsAt string
 				if w.ResetsAt > 0 {
 					resetsAt = time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339)
 				}
-				windows = append(windows, LimitWindow{
+				windows = append(windows, kongproto.LimitWindow{
 					ID:                 id,
 					Kind:               kind,
 					Label:              label,
-					UsedPercent:        ClampPercent(w.UsedPercent),
+					UsedPercent:        kongproto.ClampPercent(w.UsedPercent),
 					WindowDurationMins: mins,
 					ResetsAt:           resetsAt,
 				})
@@ -225,11 +226,11 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				if rl.IndividualLimit.ResetsAt > 0 {
 					resetsAt = time.Unix(rl.IndividualLimit.ResetsAt, 0).UTC().Format(time.RFC3339)
 				}
-				windows = append(windows, LimitWindow{
+				windows = append(windows, kongproto.LimitWindow{
 					ID:          "individual",
-					Kind:        LimitWindowMonthly,
+					Kind:        kongproto.LimitWindowMonthly,
 					Label:       "Monthly credit limit",
-					UsedPercent: ClampPercent(100.0 - rl.IndividualLimit.RemainingPercent),
+					UsedPercent: kongproto.ClampPercent(100.0 - rl.IndividualLimit.RemainingPercent),
 					ResetsAt:    resetsAt,
 				})
 			}
@@ -249,17 +250,17 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 			if key == "" {
 				key = "codex-default"
 			}
-			var credits *AccountCredits
+			var credits *kongproto.AccountCredits
 			if rl.Credits != nil {
-				credits = &AccountCredits{
+				credits = &kongproto.AccountCredits{
 					HasCredits: rl.Credits.HasCredits,
 					Unlimited:  rl.Credits.Unlimited,
-					Balance:    NormalizeCreditsBalance(rl.Credits.Balance),
+					Balance:    kongproto.NormalizeCreditsBalance(rl.Credits.Balance),
 				}
 			}
 			checkedAt := parseRolloutTimestamp(row.Timestamp, fi.mtime, s.now())
-			return []ProviderAccountLimits{{
-				Driver:      ProviderCodex,
+			return []kongproto.ProviderAccountLimits{{
+				Driver:      kongproto.ProviderCodex,
 				AccountKey:  key,
 				Email:       email,
 				WorkspaceID: accountID,
@@ -290,18 +291,18 @@ func parseRolloutTimestamp(raw string, mtime, fallback time.Time) time.Time {
 	return fallback.UTC()
 }
 
-func isFreshCodexRolloutFallback(acc ProviderAccountLimits, now time.Time) bool {
-	if len(acc.Windows) == 0 && !HasDisplayableCredits(acc.Credits) {
+func isFreshCodexRolloutFallback(acc kongproto.ProviderAccountLimits, now time.Time) bool {
+	if len(acc.Windows) == 0 && !kongproto.HasDisplayableCredits(acc.Credits) {
 		return false
 	}
-	checkedMs := parseTimeMs(acc.CheckedAt)
+	checkedMs := kongproto.ParseTimeMs(acc.CheckedAt)
 	nowMs := now.UnixMilli()
 	const maxAgeMs = int64(24 * time.Hour / time.Millisecond)
 	recent := checkedMs > 0 && nowMs-checkedMs <= maxAgeMs
 
 	hasAnyReset := false
 	for _, w := range acc.Windows {
-		if rMs := parseTimeMs(w.ResetsAt); rMs > 0 {
+		if rMs := kongproto.ParseTimeMs(w.ResetsAt); rMs > 0 {
 			hasAnyReset = true
 			if rMs > nowMs {
 				return true
@@ -311,10 +312,10 @@ func isFreshCodexRolloutFallback(acc ProviderAccountLimits, now time.Time) bool 
 	if !hasAnyReset && len(acc.Windows) > 0 && recent {
 		return true
 	}
-	return HasDisplayableCredits(acc.Credits) && recent
+	return kongproto.HasDisplayableCredits(acc.Credits) && recent
 }
 
-func codexFallbackIdentityMatches(failed, fb ProviderAccountLimits) bool {
+func codexFallbackIdentityMatches(failed, fb kongproto.ProviderAccountLimits) bool {
 	if failed.Email != "" && fb.Email != "" && !strings.EqualFold(strings.TrimSpace(failed.Email), strings.TrimSpace(fb.Email)) {
 		return false
 	}
@@ -324,13 +325,13 @@ func codexFallbackIdentityMatches(failed, fb ProviderAccountLimits) bool {
 	return true
 }
 
-func applyCodexRolloutFallback(accounts, fallback []ProviderAccountLimits, now time.Time) []ProviderAccountLimits {
+func applyCodexRolloutFallback(accounts, fallback []kongproto.ProviderAccountLimits, now time.Time) []kongproto.ProviderAccountLimits {
 	if len(accounts) == 0 || len(fallback) == 0 {
 		return accounts
 	}
-	var usable *ProviderAccountLimits
+	var usable *kongproto.ProviderAccountLimits
 	for i := range fallback {
-		if fallback[i].Driver == ProviderCodex && isFreshCodexRolloutFallback(fallback[i], now) {
+		if fallback[i].Driver == kongproto.ProviderCodex && isFreshCodexRolloutFallback(fallback[i], now) {
 			cp := fallback[i]
 			usable = &cp
 			break
@@ -339,15 +340,15 @@ func applyCodexRolloutFallback(accounts, fallback []ProviderAccountLimits, now t
 	if usable == nil {
 		return accounts
 	}
-	out := append([]ProviderAccountLimits(nil), accounts...)
+	out := append([]kongproto.ProviderAccountLimits(nil), accounts...)
 	for i, acc := range out {
-		if acc.Driver != ProviderCodex {
+		if acc.Driver != kongproto.ProviderCodex {
 			continue
 		}
 		if acc.UnavailableReason != "probeFailed" && acc.UnavailableReason != "unavailable" {
 			continue
 		}
-		if len(acc.Windows) > 0 || HasDisplayableCredits(acc.Credits) {
+		if len(acc.Windows) > 0 || kongproto.HasDisplayableCredits(acc.Credits) {
 			continue
 		}
 		if !codexFallbackIdentityMatches(acc, *usable) {

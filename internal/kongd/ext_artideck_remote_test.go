@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 )
 
@@ -35,8 +35,8 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	worktree := t.TempDir()
-	session, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
-		ProjectID: project.ID, Engine: agentsvc.EngineCodex, WorktreePath: worktree,
+	session, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: project.ID, Engine: agentproto.EngineCodex, WorktreePath: worktree,
 	})
 	if err != nil {
 		t.Fatal(err)

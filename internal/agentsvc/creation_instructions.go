@@ -4,15 +4,16 @@ package agentsvc
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"kong/internal/creation"
+	"kong/internal/workshopslot"
 )
 
-func (s *Service) composeCodexDeveloperInstructions(sess Session, proj Project, plan TurnPlan, effProfile ExecutionProfile) (string, bool) {
+func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, proj agentproto.Project, plan TurnPlan, effProfile agentproto.ExecutionProfile) (string, bool) {
 	var parts []string
 	if sess.IsCreation() {
 		if base := strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))); base != "" {
@@ -43,7 +44,7 @@ func BuildCreationDeveloperInstructions(stateDir, repoDir, helpersDir string) st
 	if helpersDir != "" {
 		helpersNote = filepath.Join(helpersDir, "kong") + " creation verify-and-build --state-dir " + stateDir + " --helpers-dir " + helpersDir
 	}
-	rootDir := creation.RootDir(stateDir)
+	rootDir := workshopslot.RootDir(stateDir)
 	inspectBin := "kong"
 	if helpersDir != "" {
 		inspectBin = filepath.Join(helpersDir, "kong")
@@ -72,7 +73,7 @@ Workspace:
 - State directory: %s
 
 Strict safety & architecture boundaries:
-1. NEVER create, edit, or delete protected files: cmd/kong-host/, cmd/kong/, internal/creation/, internal/notices/, internal/applecloud/, internal/windowchrome/, */swift/*, *_native.go, mygo.json, go.mod, go.sum, vendor/, build/, script/build-creation-bundle.sh, or paths escaping the workspace.
+1. NEVER create, edit, or delete protected files: cmd/kong-host/, cmd/kong/, internal/creation/, internal/workshopslot/, internal/notices/, internal/applecloud/, internal/windowchrome/, */swift/*, *_native.go, mygo.json, go.mod, go.sum, vendor/, build/, script/build-creation-bundle.sh, or paths escaping the workspace.
 2. Multi-language (i18n) invariant: every user-facing UI string change MUST synchronously update both locales/en.json and locales/zh-Hans.json with identical key names, key order, and placeholders. If adding shortcuts, also add them to resources/ui/shortcuts-actions.json and add shortcutAction_<id_with_underscores> keys. NEVER hand-edit locales/catalog_gen.go (verification gates regenerate it).
 3. UI & animation invariants: respect Animation Style: Off / Reduce Motion (a.codexMotionDisabled(c)) and never overwrite ScrollState.Y unconditionally while a container is scrolling. Keep background probes event-driven with zero idle polling.
 4. Keep edits focused, clean, and cohesive so they stay self-contained within a single FeaturePatch and export cleanly as an upstream .patch.

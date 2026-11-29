@@ -2,6 +2,7 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 
@@ -9,22 +10,22 @@ import (
 )
 
 func TestTrimHydrateResultForKnownTurns(t *testing.T) {
-	mkTurn := func(id, status string, n int) HydrateTurn {
-		items := make([]TurnItem, n)
+	mkTurn := func(id, status string, n int) agentproto.HydrateTurn {
+		items := make([]agentproto.TurnItem, n)
 		for i := range items {
-			items[i] = TurnItem{ID: id + "-it", Kind: "assistant", Text: "ok"}
+			items[i] = agentproto.TurnItem{ID: id + "-it", Kind: "assistant", Text: "ok"}
 		}
-		return HydrateTurn{TurnID: id, Status: status, Items: items}
+		return agentproto.HydrateTurn{TurnID: id, Status: status, Items: items}
 	}
 
 	t.Run("all settled turns match returns empty delta", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				mkTurn("t1", "completed", 3),
 				mkTurn("t2", "completed", 5),
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t0", Status: "completed", ItemCount: 2},
 			{TurnID: "t1", Status: "completed", ItemCount: 3},
 			{TurnID: "t2", Status: "completed", ItemCount: 5},
@@ -36,14 +37,14 @@ func TestTrimHydrateResultForKnownTurns(t *testing.T) {
 	})
 
 	t.Run("new trailing turn returns only delta turn", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				mkTurn("t1", "completed", 3),
 				mkTurn("t2", "completed", 5),
 				mkTurn("t3", "inProgress", 2),
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 3},
 			{TurnID: "t2", Status: "completed", ItemCount: 5},
 		}
@@ -54,12 +55,12 @@ func TestTrimHydrateResultForKnownTurns(t *testing.T) {
 	})
 
 	t.Run("rollback detected falls back to full authoritative turns", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				mkTurn("t1", "completed", 3),
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 3},
 			{TurnID: "t2", Status: "completed", ItemCount: 4},
 		}
@@ -70,13 +71,13 @@ func TestTrimHydrateResultForKnownTurns(t *testing.T) {
 	})
 
 	t.Run("inProgress turn is never skipped even with same item count", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				mkTurn("t1", "completed", 3),
 				mkTurn("t2", "inProgress", 2),
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 3},
 			{TurnID: "t2", Status: "inProgress", ItemCount: 2},
 		}
@@ -101,8 +102,8 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	agyDoc := persistedSessionHistory{
 		SessionID: "sess-agy-1",
 		ThreadID:  "thr-1",
-		Turns: []HydrateTurn{
-			{TurnID: "t1", Status: "completed", Items: []TurnItem{{ID: "i1", Kind: "assistant", Text: "v1"}}},
+		Turns: []agentproto.HydrateTurn{
+			{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{{ID: "i1", Kind: "assistant", Text: "v1"}}},
 		},
 	}
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, "sess-agy-1", agyDoc)
@@ -135,8 +136,8 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	clDoc := persistedSessionHistory{
 		SessionID: "sess-cl-1",
 		ThreadID:  "cl-thr-1",
-		Turns: []HydrateTurn{
-			{TurnID: "ct1", Status: "completed", Items: []TurnItem{{ID: "ci1", Kind: "assistant", Text: "cl-v1"}}},
+		Turns: []agentproto.HydrateTurn{
+			{TurnID: "ct1", Status: "completed", Items: []agentproto.TurnItem{{ID: "ci1", Kind: "assistant", Text: "cl-v1"}}},
 		},
 	}
 	svc.saveLocalHistory(localHistoryNamespaceClaude, "sess-cl-1", clDoc)
@@ -163,16 +164,16 @@ func TestTrimHydrateResultForKnownTurnsActiveAndOverlay(t *testing.T) {
 	ov100 := int64(100)
 
 	t.Run("settled turn with active running item is not trimmed", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "t1",
 					Status: "completed",
-					Items:  []TurnItem{{ID: "cmd-bg", Kind: "command", Status: "running"}},
+					Items:  []agentproto.TurnItem{{ID: "cmd-bg", Kind: "command", Status: "running"}},
 				},
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
 		}
 		TrimHydrateResultForKnownTurns(&res, known)
@@ -182,21 +183,21 @@ func TestTrimHydrateResultForKnownTurnsActiveAndOverlay(t *testing.T) {
 	})
 
 	t.Run("settled turn with active subagent is not trimmed", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "t1",
 					Status: "completed",
-					Items: []TurnItem{{
+					Items: []agentproto.TurnItem{{
 						ID:        "sub-1",
 						Kind:      "subagent",
-						Status:    SubagentStatusCompleted,
-						Subagents: []SubagentStateMeta{{SubagentID: "c1", Status: SubagentStatusRunning}},
+						Status:    agentproto.SubagentStatusCompleted,
+						Subagents: []agentproto.SubagentStateMeta{{SubagentID: "c1", Status: agentproto.SubagentStatusRunning}},
 					}},
 				},
 			},
 		}
-		known := []KnownTurnFingerprint{
+		known := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
 		}
 		TrimHydrateResultForKnownTurns(&res, known)
@@ -206,23 +207,23 @@ func TestTrimHydrateResultForKnownTurnsActiveAndOverlay(t *testing.T) {
 	})
 
 	t.Run("offline overlay update breaks prefix match while matching version trims cleanly", func(t *testing.T) {
-		res := HydrateResult{
-			Turns: []HydrateTurn{
+		res := agentproto.HydrateResult{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "t1",
 					Status: "completed",
-					Items: []TurnItem{{
+					Items: []agentproto.TurnItem{{
 						ID:     "a1",
 						Kind:   "assistant",
 						Status: "completed",
-						ExtensionOverlays: map[string]*TurnItemOverlay{
+						ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 							"translation": {PluginID: "translation", Status: "ready", Translated: "你好", UpdatedAtMs: 100},
 						},
 					}},
 				},
 			},
 		}
-		staleKnown := []KnownTurnFingerprint{
+		staleKnown := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov0},
 		}
 		TrimHydrateResultForKnownTurns(&res, staleKnown)
@@ -230,7 +231,7 @@ func TestTrimHydrateResultForKnownTurnsActiveAndOverlay(t *testing.T) {
 			t.Fatalf("expected stale overlay_version=0 not to trim ready overlay, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
 		}
 
-		freshKnown := []KnownTurnFingerprint{
+		freshKnown := []agentproto.KnownTurnFingerprint{
 			{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov100},
 		}
 		TrimHydrateResultForKnownTurns(&res, freshKnown)
@@ -252,7 +253,7 @@ func TestStoreBumpRuntimeRevisionSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, snap1, err := st.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "s1"})
+	_, snap1, err := st.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "s1"})
 	if err != nil {
 		t.Fatal(err)
 	}

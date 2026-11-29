@@ -1,13 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
@@ -23,7 +22,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 	a.applyAgentIndex(snap)
 	tt.Frame()
 
-	for _, sess := range []agentsvc.Session{env.s2, env.s3} {
+	for _, sess := range []agentproto.Session{env.s2, env.s3} {
 		row, ok := findSidebarButton(tt, sess.Title)
 		if !ok {
 			t.Fatalf("missing session row %q", sess.Title)
@@ -76,7 +75,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 			}
 		}
 		defaultModel := a.msg().AgentModelDefault()
-		engineLabel := a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex)
+		engineLabel := a.engineDisplayLabel(a.msg(), agentproto.EngineCodex)
 		if _, ok := findInPopup(tt, ui.RoleText, defaultModel+" · "+engineLabel); ok {
 			t.Fatalf("preview for %q should show the engine mark without repeating its name", sess.Title)
 		}

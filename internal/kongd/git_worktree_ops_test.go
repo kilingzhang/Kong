@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -86,7 +86,7 @@ func TestSharedCheckoutGuardBlocksBusyCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Busy Session",
 	})

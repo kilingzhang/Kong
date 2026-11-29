@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -21,9 +21,9 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 	background := &agentRenderItem{ID: "bg", Kind: "command", Command: "echo background", Status: "running", Background: true}
 	liveTool := &agentRenderItem{ID: "live-cmd", Kind: "command", Command: "echo live", Status: "running", Completed: false}
 	workers := []*agentRenderItem{
-		{ID: "done", Kind: "subagent", Subagents: []agentsvc.SubagentStateMeta{{Title: "已完成的子代理", Status: agentsvc.SubagentStatusCompleted}}},
-		{ID: "error", Kind: "subagent", Subagents: []agentsvc.SubagentStateMeta{{Title: "失败的子代理", Status: agentsvc.SubagentStatusFailed}}},
-		{ID: "live", Kind: "subagent", Subagents: []agentsvc.SubagentStateMeta{{Title: "运行中的子代理", Status: agentsvc.SubagentStatusRunning}}},
+		{ID: "done", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "已完成的子代理", Status: agentproto.SubagentStatusCompleted}}},
+		{ID: "error", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "失败的子代理", Status: agentproto.SubagentStatusFailed}}},
+		{ID: "live", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "运行中的子代理", Status: agentproto.SubagentStatusRunning}}},
 	}
 	const textX = 32
 	tt := ui.NewTester(func(c *ui.Context) {

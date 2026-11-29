@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,11 +18,11 @@ type requestReply struct {
 }
 
 type pendingRequestEntry struct {
-	req        PendingRequest
+	req        agentproto.PendingRequest
 	replyCh    chan requestReply
 	cancelCh   chan struct{}
 	cancelOnce sync.Once
-	resolve    func(RequestDecision) (any, string, error)
+	resolve    func(agentproto.RequestDecision) (any, string, error)
 }
 
 func (e *pendingRequestEntry) cancel() {
@@ -34,9 +35,9 @@ type trackedItemMeta struct {
 	status              string
 	phase               string
 	attachments         []string
-	media               []MediaInput
-	skills              []SkillInput
-	mentions            []MentionInput
+	media               []agentproto.MediaInput
+	skills              []agentproto.SkillInput
+	mentions            []agentproto.MentionInput
 	approvalOutcome     string
 	handlerAttribution  string
 	compactedFromTokens int64
@@ -49,9 +50,9 @@ type steeredTurnMarker struct {
 	clientID    string
 	prompt      string
 	attachments []string
-	media       []MediaInput
-	skills      []SkillInput
-	mentions    []MentionInput
+	media       []agentproto.MediaInput
+	skills      []agentproto.SkillInput
+	mentions    []agentproto.MentionInput
 }
 
 var requestSeq atomic.Uint64
@@ -71,12 +72,12 @@ func normalizeHandlerAttribution(raw string) string {
 	}
 }
 
-func clonePendingRequest(r PendingRequest) PendingRequest {
-	return ClonePendingRequest(r)
+func clonePendingRequest(r agentproto.PendingRequest) agentproto.PendingRequest {
+	return agentproto.ClonePendingRequest(r)
 }
 
-func cloneTokenUsage(u *TokenUsageSnapshot) *TokenUsageSnapshot {
-	return CloneTokenUsage(u)
+func cloneTokenUsage(u *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
+	return agentproto.CloneTokenUsage(u)
 }
 
 type sessionPendingCounts struct {
@@ -97,7 +98,7 @@ func (s *Service) pendingCountsBySession() map[string]sessionPendingCounts {
 		}
 		count := counts[entry.req.SessionID]
 		count.total++
-		if entry.req.Kind != PendingRequestUserInput {
+		if entry.req.Kind != agentproto.PendingRequestUserInput {
 			count.approvals++
 		}
 		counts[entry.req.SessionID] = count
@@ -120,7 +121,7 @@ func (s *Service) pendingCountForSession(sessionID string) int {
 	return count
 }
 
-func (s *Service) applySessionBackgroundState(sess *Session, state sessionBackgroundState) {
+func (s *Service) applySessionBackgroundState(sess *agentproto.Session, state sessionBackgroundState) {
 	if sess == nil {
 		return
 	}
@@ -134,7 +135,7 @@ func (s *Service) applySessionBackgroundState(sess *Session, state sessionBackgr
 	if activeStall := s.stallMonitor.snapshot(sess.ID); activeStall != nil {
 		sess.TurnStall = activeStall
 	} else if state.count > 0 && state.stall != nil {
-		sess.TurnStall = cloneSessionStallState(state.stall)
+		sess.TurnStall = agentproto.CloneSessionStallState(state.stall)
 	} else {
 		sess.TurnStall = nil
 	}
@@ -153,7 +154,7 @@ func (s *Service) applySessionBackgroundState(sess *Session, state sessionBackgr
 	}
 }
 
-func (s *Service) withPendingCounts(snap IndexSnapshot) IndexSnapshot {
+func (s *Service) withPendingCounts(snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
 	counts := s.pendingCountsBySession()
 	bgStates := s.backgroundTaskStatesBySession()
 	for i := range snap.Sessions {
@@ -166,13 +167,13 @@ func (s *Service) withPendingCounts(snap IndexSnapshot) IndexSnapshot {
 }
 
 // PendingRequests returns a snapshot of currently active blocking requests for sessionID.
-func (s *Service) PendingRequests(sessionID string) []PendingRequest {
+func (s *Service) PendingRequests(sessionID string) []agentproto.PendingRequest {
 	s.reqs.reqMu.Lock()
 	defer s.reqs.reqMu.Unlock()
 	if len(s.reqs.pendingReqs) == 0 {
 		return nil
 	}
-	out := make([]PendingRequest, 0, len(s.reqs.pendingReqs))
+	out := make([]agentproto.PendingRequest, 0, len(s.reqs.pendingReqs))
 	for _, entry := range s.reqs.pendingReqs {
 		if sessionID == "" || entry.req.SessionID == sessionID {
 			out = append(out, clonePendingRequest(entry.req))
@@ -189,9 +190,9 @@ func (s *Service) PendingRequests(sessionID string) []PendingRequest {
 
 func (s *Service) waitPendingRequest(
 	ctx context.Context,
-	req PendingRequest,
+	req agentproto.PendingRequest,
 	defaultResp any,
-	resolve func(RequestDecision) (any, string, error),
+	resolve func(agentproto.RequestDecision) (any, string, error),
 ) (any, error) {
 	if s.closed.Load() {
 		return defaultResp, nil
@@ -234,7 +235,7 @@ func (s *Service) waitPendingRequest(
 		defer s.setSubagentWaitingState(waitingSubagentID, false)
 	}
 	openedCopy := clonePendingRequest(entry.req)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: openedCopy.SessionID,
 		ThreadID:  openedCopy.ThreadID,
@@ -270,10 +271,10 @@ func (s *Service) waitPendingRequest(
 					s.refreshSessionAwaitingInput(req.SubagentSessionID)
 				}
 			}
-			if req.ItemID != "" && req.Kind != PendingRequestMcpElicitation {
+			if req.ItemID != "" && req.Kind != agentproto.PendingRequestMcpElicitation {
 				s.recordItemApproval(req.SessionID, req.ItemID, "cancelled", "")
 			}
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:        "request_resolved",
 				SessionID:   req.SessionID,
 				ThreadID:    req.ThreadID,
@@ -296,11 +297,11 @@ func (s *Service) waitPendingRequest(
 }
 
 // RespondRequest submits the user or dispatcher decision for an open PendingRequest.
-func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID string, decision RequestDecision) error {
+func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID string, decision agentproto.RequestDecision) error {
 	_ = ctx
 	reqID := strings.TrimSpace(requestID)
 	if reqID == "" {
-		return ErrRequestNotFound
+		return agentproto.ErrRequestNotFound
 	}
 	sessID := strings.TrimSpace(sessionID)
 
@@ -308,7 +309,7 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	entry, ok := s.reqs.pendingReqs[reqID]
 	if !ok || (sessID != "" && entry.req.SessionID != sessID) {
 		s.reqs.reqMu.Unlock()
-		return ErrRequestNotFound
+		return agentproto.ErrRequestNotFound
 	}
 	wireResp, outcome, err := entry.resolve(decision)
 	if err != nil {
@@ -325,13 +326,13 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
 		s.refreshSessionAwaitingInput(req.SubagentSessionID)
 	}
-	if req.Kind == PendingRequestUserInput && outcome == "answered" {
+	if req.Kind == agentproto.PendingRequestUserInput && outcome == "answered" {
 		s.recordAndEmitAnsweredInput(req, decision, attr)
 	}
-	if req.ItemID != "" && req.Kind != PendingRequestMcpElicitation {
+	if req.ItemID != "" && req.Kind != agentproto.PendingRequestMcpElicitation {
 		s.recordItemApproval(firstNonEmptyString(req.SubagentSessionID, req.SessionID), req.ItemID, outcome, attr)
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:               "request_resolved",
 		SessionID:          req.SessionID,
 		ThreadID:           req.ThreadID,
@@ -349,7 +350,7 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	return nil
 }
 
-func (s *Service) recordAndEmitAnsweredInput(req PendingRequest, decision RequestDecision, attr string) {
+func (s *Service) recordAndEmitAnsweredInput(req agentproto.PendingRequest, decision agentproto.RequestDecision, attr string) {
 	if req.TurnID == "" && req.SessionID != "" {
 		req.TurnID = s.activeTurn(req.SessionID)
 	}
@@ -361,7 +362,7 @@ func (s *Service) recordAndEmitAnsweredInput(req PendingRequest, decision Reques
 	answeredItem := buildAnsweredInputTurnItem(req, rec)
 	s.appendAntigravityAnsweredInputItem(req, answeredItem)
 	itemCopy := cloneTurnItem(answeredItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: req.SessionID,
 		ThreadID:  req.ThreadID,
@@ -372,7 +373,7 @@ func (s *Service) recordAndEmitAnsweredInput(req PendingRequest, decision Reques
 	})
 }
 
-func (s *Service) appendAntigravityAnsweredInputItem(req PendingRequest, item TurnItem) {
+func (s *Service) appendAntigravityAnsweredInputItem(req agentproto.PendingRequest, item agentproto.TurnItem) {
 	s.agy.rt.mu.Lock()
 	var ts *agyActiveTurnState
 	if req.ThreadID != "" {
@@ -391,7 +392,7 @@ func (s *Service) appendAntigravityAnsweredInputItem(req PendingRequest, item Tu
 		return
 	}
 
-	var preClose *SessionEvent
+	var preClose *agentproto.SessionEvent
 	ts.mu.Lock()
 	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 		preClose = &ev
@@ -421,7 +422,7 @@ func (s *Service) cancelPendingRequestsForSession(sessionID, outcome string) {
 	if sessionID == "" {
 		return
 	}
-	s.cancelPendingWhere(outcome, false, func(r PendingRequest) bool {
+	s.cancelPendingWhere(outcome, false, func(r agentproto.PendingRequest) bool {
 		return r.SessionID == sessionID || r.SubagentSessionID == sessionID
 	})
 }
@@ -430,7 +431,7 @@ func (s *Service) cancelPendingRequestsForTurn(sessionID, turnID, outcome string
 	if sessionID == "" || turnID == "" {
 		return
 	}
-	s.cancelPendingWhere(outcome, false, func(r PendingRequest) bool {
+	s.cancelPendingWhere(outcome, false, func(r agentproto.PendingRequest) bool {
 		return r.SessionID == sessionID && r.TurnID == turnID
 	})
 }
@@ -439,10 +440,10 @@ func (s *Service) cancelAllPendingRequests(outcome string) {
 	// Service shutdown closes agent sessions without recording a user decision.
 	// Preserve AwaitingInput on disk so restart recovery does not auto-continue
 	// a session that was waiting for approval or input when the process exited.
-	s.cancelPendingWhere(outcome, true, func(PendingRequest) bool { return true })
+	s.cancelPendingWhere(outcome, true, func(agentproto.PendingRequest) bool { return true })
 }
 
-func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool, pred func(PendingRequest) bool) {
+func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool, pred func(agentproto.PendingRequest) bool) {
 	if outcome == "" {
 		outcome = "cancelled"
 	}
@@ -473,10 +474,10 @@ func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool,
 		}
 	}
 	for _, entry := range cancelled {
-		if entry.req.ItemID != "" && entry.req.Kind != PendingRequestMcpElicitation {
+		if entry.req.ItemID != "" && entry.req.Kind != agentproto.PendingRequestMcpElicitation {
 			s.recordItemApproval(firstNonEmptyString(entry.req.SubagentSessionID, entry.req.SessionID), entry.req.ItemID, outcome, "")
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:        "request_resolved",
 			SessionID:   entry.req.SessionID,
 			ThreadID:    entry.req.ThreadID,
@@ -499,7 +500,7 @@ func (s *Service) setSessionAwaitingInput(sessionID string, awaiting bool) {
 	if !ok || sess.AwaitingInput == awaiting {
 		return
 	}
-	_, _, _ = s.store.UpdateSession(sid, func(st *Session) {
+	_, _, _ = s.store.UpdateSession(sid, func(st *agentproto.Session) {
 		st.AwaitingInput = awaiting
 	})
 }

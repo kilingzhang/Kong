@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ type SelectedHistory struct {
 type HandoffBudgetInput struct {
 	TokenCap             int
 	UserText             string
-	Media                []MediaInput
+	Media                []agentproto.MediaInput
 	Attachments          []string
 	UsedTokens           int
 	MaxTokens            int
@@ -91,7 +92,7 @@ func jsonByteLength(v any) int {
 
 // AttachmentTokenAllowance estimates conservative token occupancy for turn media & file attachments
 // (matching T3 Code attachmentTokenAllowance: 8192 for images, 4096 for other attachments).
-func AttachmentTokenAllowance(media []MediaInput, attachments []string) int {
+func AttachmentTokenAllowance(media []agentproto.MediaInput, attachments []string) int {
 	total := 0
 	seenPaths := make(map[string]struct{}, len(media))
 	for _, m := range media {
@@ -122,7 +123,7 @@ func AttachmentTokenAllowance(media []MediaInput, attachments []string) int {
 	return total
 }
 
-func isImageMediaInput(m MediaInput) bool {
+func isImageMediaInput(m agentproto.MediaInput) bool {
 	kind := strings.ToLower(strings.TrimSpace(m.Kind))
 	if kind == "image" || kind == "localimage" || kind == "local_image" {
 		return true
@@ -187,7 +188,7 @@ func ComputeHandoffBudget(in HandoffBudgetInput) int {
 
 // HistoricalMessagesFromTurns converts Kong HydrateTurns into structured intact HistoricalMessages,
 // mirroring T3 Code's historicalMessage(). Reasoning/thought items are omitted.
-func HistoricalMessagesFromTurns(sessionID string, turns []HydrateTurn) []HistoricalMessage {
+func HistoricalMessagesFromTurns(sessionID string, turns []agentproto.HydrateTurn) []HistoricalMessage {
 	var out []HistoricalMessage
 	for turnIdx, turn := range turns {
 		turnID := strings.TrimSpace(turn.TurnID)
@@ -206,13 +207,13 @@ func HistoricalMessagesFromTurns(sessionID string, turns []HydrateTurn) []Histor
 	return out
 }
 
-func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int, item TurnItem) (HistoricalMessage, bool) {
+func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int, item agentproto.TurnItem) (HistoricalMessage, bool) {
 	role := "assistant"
 	var text string
 	switch item.Kind {
 	case "user":
 		role = "user"
-		text = strings.TrimSpace(stripPortableContextHandoffPrefix(StripHandoffContext(item.Text)))
+		text = strings.TrimSpace(agentproto.StripPortableContextHandoffPrefix(agentproto.StripHandoffContext(item.Text)))
 	case "assistant", "commentary":
 		text = strings.TrimSpace(item.Text)
 	case "command":
@@ -530,7 +531,7 @@ func SelectHistory(
 func BuildPortableHistoryHandoff(
 	strategy string,
 	sourceSessionID string,
-	turns []HydrateTurn,
+	turns []agentproto.HydrateTurn,
 	budgetIn HandoffBudgetInput,
 ) string {
 	messages := HistoricalMessagesFromTurns(sourceSessionID, turns)

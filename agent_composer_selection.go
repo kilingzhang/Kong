@@ -1,10 +1,9 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
-
-	"kong/internal/agentsvc"
 )
 
 // syncDraftComposerSelection restores the new project's engine, model, and
@@ -114,10 +113,10 @@ func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
 		return p == s
 	}
 	normEngine := func(e string) string {
-		if strings.TrimSpace(e) == "" || agentsvc.NormalizeEngine(e) == agentsvc.EngineCodex {
+		if strings.TrimSpace(e) == "" || agentproto.NormalizeEngine(e) == agentproto.EngineCodex {
 			return ""
 		}
-		return agentsvc.NormalizeEngine(e)
+		return agentproto.NormalizeEngine(e)
 	}
 	if !matches(normEngine(pane.Engine), normEngine(stored.Engine)) ||
 		!matches(pane.Model, stored.Model) ||
@@ -159,8 +158,8 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	sid, _ := splitServerEntityID(projectID)
 	engine := ""
 	if strings.TrimSpace(sel.Engine) != "" {
-		engine = agentsvc.NormalizeEngine(sel.Engine)
-		if engine == agentsvc.EngineCodex {
+		engine = agentproto.NormalizeEngine(sel.Engine)
+		if engine == agentproto.EngineCodex {
 			engine = ""
 		}
 	}
@@ -176,7 +175,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	var ctxWindow, providerInstanceID string
 	var alwaysThinking *bool
 	var ultracode *bool
-	if engine != "" && engine != agentsvc.EngineCodex {
+	if engine != "" && engine != agentproto.EngineCodex {
 		engineModels := a.modelsForEngine(sid, engine)
 		if len(engineModels) == 0 {
 			// Preserve remembered selection before catalog loads or while signed out,
@@ -193,7 +192,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 				providerInstanceID = strings.TrimSpace(sel.ProviderInstanceID)
 			}
 		} else {
-			var modOpt agentsvc.ModelOption
+			var modOpt agentproto.ModelOption
 			hasMod := false
 			if sel.Model != "" {
 				if opt, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
@@ -277,7 +276,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		if engine == "" {
 			engine = sessEngine
 		}
-		if agentsvc.NormalizeEngine(engine) == sessEngine {
+		if agentproto.NormalizeEngine(engine) == sessEngine {
 			if model == "" {
 				model = sess.UserSelection.Model
 			}
@@ -335,10 +334,10 @@ func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 		return model
 	}
 	sid := normalizeServerID(serverID)
-	if len(a.modelsForEngine(sid, agentsvc.EngineCodex)) == 0 {
+	if len(a.modelsForEngine(sid, agentproto.EngineCodex)) == 0 {
 		return model
 	}
-	if _, ok := a.modelOptionForEngine(sid, agentsvc.EngineCodex, model); ok {
+	if _, ok := a.modelOptionForEngine(sid, agentproto.EngineCodex, model); ok {
 		return model
 	}
 	return ""
@@ -350,10 +349,10 @@ func (a *app) agentValidComposerEffortForServer(serverID, model, effort string) 
 		return effort
 	}
 	sid := normalizeServerID(serverID)
-	if len(a.modelsForEngine(sid, agentsvc.EngineCodex)) == 0 {
+	if len(a.modelsForEngine(sid, agentproto.EngineCodex)) == 0 {
 		return effort
 	}
-	for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, agentsvc.EngineCodex, model) {
+	for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, agentproto.EngineCodex, model) {
 		if opt.Value == effort {
 			return effort
 		}

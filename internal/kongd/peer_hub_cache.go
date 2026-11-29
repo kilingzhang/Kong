@@ -3,10 +3,10 @@
 package kongd
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -19,7 +19,7 @@ const (
 // peerIndexSyncState groups a peerEntry's cached AgentIndex, delta history ring,
 // epoch identity, resync guard, and debounced kong.db persistence timer.
 type peerIndexSyncState struct {
-	agentIndex     agentsvc.IndexSnapshot
+	agentIndex     agentproto.IndexSnapshot
 	hasIndex       bool
 	resyncingIndex bool
 	deltaRing      indexDeltaRing
@@ -28,11 +28,11 @@ type peerIndexSyncState struct {
 }
 
 type persistedPeerIndexCache struct {
-	HostID     string                 `json:"host_id,omitempty"`
-	Label      string                 `json:"label,omitempty"`
-	InstanceID string                 `json:"instance_id,omitempty"`
-	AgentIndex agentsvc.IndexSnapshot `json:"agent_index"`
-	SavedAtMs  int64                  `json:"saved_at_ms"`
+	HostID     string                   `json:"host_id,omitempty"`
+	Label      string                   `json:"label,omitempty"`
+	InstanceID string                   `json:"instance_id,omitempty"`
+	AgentIndex agentproto.IndexSnapshot `json:"agent_index"`
+	SavedAtMs  int64                    `json:"saved_at_ms"`
 }
 
 func peerIndexCacheKey(recordID string) string {
@@ -59,7 +59,7 @@ func (p *peerEntry) applyBootstrapIndexLocked(boot kongrpc.BootstrapOutput) (nee
 	case len(boot.AgentIndexDeltas) > 0 && p.idx.hasIndex:
 		cur := p.idx.agentIndex
 		for _, d := range boot.AgentIndexDeltas {
-			next, ok := agentsvc.ApplyIndexDelta(cur, d)
+			next, ok := agentproto.ApplyIndexDelta(cur, d)
 			if !ok {
 				if !p.idx.resyncingIndex {
 					p.idx.resyncingIndex = true
@@ -187,7 +187,7 @@ func (h *peerHub) flushPeerIndexCache(p *peerEntry) {
 		return
 	}
 	key := peerIndexCacheKey(p.record.ID)
-	snap := agentsvc.ProjectIndexForWire(p.idx.agentIndex)
+	snap := agentproto.ProjectIndexForWire(p.idx.agentIndex)
 	snap.ArchivedSessions = nil
 	doc := persistedPeerIndexCache{
 		HostID:     p.hostID,

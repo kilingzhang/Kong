@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongrpc"
 	"kong/locales"
@@ -97,7 +97,7 @@ type paneTriggerSearchState struct {
 	composerTriggerQuery string
 	composerTriggerIdx   int
 	composerTriggerShown string
-	fileHits             []agentsvc.FuzzyFileHit
+	fileHits             []agentproto.FuzzyFileHit
 	fileSearchLoading    bool
 	fileSearchSeq        uint64
 	pendingTextReplace   *agentPendingReplace

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,17 +19,21 @@ import (
 
 type stallTestDriver struct {
 	name        string
-	onStart     func(turnID string, emit func(SessionEvent))
-	onInterrupt func(turnID string, emit func(SessionEvent))
+	onStart     func(turnID string, emit func(agentproto.SessionEvent))
+	onInterrupt func(turnID string, emit func(agentproto.SessionEvent))
 }
 
 func (d *stallTestDriver) Name() string { return d.name }
 func (d *stallTestDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
 	return &stallTestSession{cfg: cfg, drv: d}, nil
 }
-func (d *stallTestDriver) ListModels(context.Context, string) ([]ModelOption, error) { return nil, nil }
-func (d *stallTestDriver) ListSkills(context.Context, string) ([]SkillMeta, error)   { return nil, nil }
-func (d *stallTestDriver) Close() error                                              { return nil }
+func (d *stallTestDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	return nil, nil
+}
+func (d *stallTestDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
+	return nil, nil
+}
+func (d *stallTestDriver) Close() error { return nil }
 
 type stallTestSession struct {
 	cfg     ProviderSessionConfig
@@ -88,7 +93,7 @@ func configureFastStallMonitor(svc *Service, check, highWarn, highTimeout, genWa
 	svc.stallMonitor.mu.Unlock()
 }
 
-func waitForSessionIndex(t *testing.T, svc *Service, sessionID string, timeout time.Duration, pred func(Session) bool) Session {
+func waitForSessionIndex(t *testing.T, svc *Service, sessionID string, timeout time.Duration, pred func(agentproto.Session) bool) agentproto.Session {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -105,7 +110,7 @@ func waitForSessionIndex(t *testing.T, svc *Service, sessionID string, timeout t
 		}
 	}
 	t.Fatalf("session %s not found in index", sessionID)
-	return Session{}
+	return agentproto.Session{}
 }
 
 func TestTurnStallMonitorGenericDriverWarnSnoozeAndAutoStop(t *testing.T) {
@@ -114,33 +119,33 @@ func TestTurnStallMonitorGenericDriverWarnSnoozeAndAutoStop(t *testing.T) {
 
 	var (
 		emitMu       sync.Mutex
-		emitFn       func(SessionEvent)
+		emitFn       func(agentproto.SessionEvent)
 		activeTurnID atomic.Value
 		interrupted  atomic.Int32
 	)
 	drv := &stallTestDriver{
-		name: DriverClaude,
-		onStart: func(turnID string, emit func(SessionEvent)) {
+		name: agentproto.DriverClaude,
+		onStart: func(turnID string, emit func(agentproto.SessionEvent)) {
 			activeTurnID.Store(turnID)
 			emitMu.Lock()
 			emitFn = emit
 			emitMu.Unlock()
-			emit(SessionEvent{Type: "turn_started", TurnID: turnID, Status: "inProgress"})
-			emit(SessionEvent{
+			emit(agentproto.SessionEvent{Type: "turn_started", TurnID: turnID, Status: "inProgress"})
+			emit(agentproto.SessionEvent{
 				Type:   "item_started",
 				TurnID: turnID,
-				Item:   &TurnItem{ID: "cmd-1", Kind: "command", Command: "python3 parse.py", Status: "running"},
+				Item:   &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Command: "python3 parse.py", Status: "running"},
 			})
 		},
-		onInterrupt: func(turnID string, emit func(SessionEvent)) {
+		onInterrupt: func(turnID string, emit func(agentproto.SessionEvent)) {
 			interrupted.Add(1)
-			emit(SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "interrupted"})
+			emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "interrupted"})
 		},
 	}
 
 	svc, err := New(Options{
 		StateDir: t.TempDir(),
-		Drivers:  map[string]ProviderDriver{DriverClaude: drv},
+		Drivers:  map[string]ProviderDriver{agentproto.DriverClaude: drv},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,16 +161,16 @@ func TestTurnStallMonitorGenericDriverWarnSnoozeAndAutoStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Title:     "Claude Stall",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run long task", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run long task", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !svc.stallMonitor.isRunning() {
@@ -178,30 +183,30 @@ func TestTurnStallMonitorGenericDriverWarnSnoozeAndAutoStop(t *testing.T) {
 	emit := emitFn
 	emitMu.Unlock()
 	if emit != nil {
-		emit(SessionEvent{Type: "token_usage_updated", TurnID: activeTurnID.Load().(string), TokenUsage: &TokenUsageSnapshot{TotalTokens: 100}})
+		emit(agentproto.SessionEvent{Type: "token_usage_updated", TurnID: activeTurnID.Load().(string), TokenUsage: &agentproto.TokenUsageSnapshot{TotalTokens: 100}})
 	}
 
-	warned := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s Session) bool {
-		return s.TurnStall != nil && s.TurnStall.Kind == StallKindSilentOutput
+	warned := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
+		return s.TurnStall != nil && s.TurnStall.Kind == agentproto.StallKindSilentOutput
 	})
 	if warned.TurnStall.Command != "python3 parse.py" {
 		t.Fatalf("expected active command in TurnStall, got %+v", warned.TurnStall)
 	}
 
 	// Real progress delta clears TurnStall.
-	emit(SessionEvent{Type: "command_output_delta", TurnID: activeTurnID.Load().(string), ItemID: "cmd-1", Delta: "line 2\n"})
-	waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s Session) bool {
+	emit(agentproto.SessionEvent{Type: "command_output_delta", TurnID: activeTurnID.Load().(string), ItemID: "cmd-1", Delta: "line 2\n"})
+	waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall == nil
 	})
 
 	// Wait for warning again, then test ExtendTurnStall snooze clears it past normal timeout.
-	waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s Session) bool {
+	waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall != nil
 	})
 	if err := svc.ExtendTurnStall(sess.ID, 2*time.Minute); err != nil {
 		t.Fatalf("ExtendTurnStall: %v", err)
 	}
-	snoozed := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s Session) bool {
+	snoozed := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall == nil
 	})
 	if snoozed.Status != "running" {
@@ -220,7 +225,7 @@ func TestTurnStallMonitorGenericDriverWarnSnoozeAndAutoStop(t *testing.T) {
 	}
 	svc.stallMonitor.mu.Unlock()
 
-	stopped := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s Session) bool {
+	stopped := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s agentproto.Session) bool {
 		return s.Status == "error" && s.TurnStall == nil
 	})
 	if interrupted.Load() != 1 || !strings.Contains(stopped.LastError, "auto-stopped") {
@@ -245,23 +250,23 @@ func TestTurnStallMonitorResourceActivityFusion(t *testing.T) {
 		acts  = make(map[string]resourcediag.SessionActivity)
 	)
 	drv := &stallTestDriver{
-		name: DriverCodex,
-		onStart: func(turnID string, emit func(SessionEvent)) {
-			emit(SessionEvent{Type: "turn_started", TurnID: turnID, Status: "inProgress"})
-			emit(SessionEvent{
+		name: agentproto.DriverCodex,
+		onStart: func(turnID string, emit func(agentproto.SessionEvent)) {
+			emit(agentproto.SessionEvent{Type: "turn_started", TurnID: turnID, Status: "inProgress"})
+			emit(agentproto.SessionEvent{
 				Type:   "item_started",
 				TurnID: turnID,
-				Item:   &TurnItem{ID: "cmd-spin", Kind: "command", Command: "python3 migrate.py", Status: "running"},
+				Item:   &agentproto.TurnItem{ID: "cmd-spin", Kind: "command", Command: "python3 migrate.py", Status: "running"},
 			})
 		},
-		onInterrupt: func(turnID string, emit func(SessionEvent)) {
-			emit(SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "interrupted"})
+		onInterrupt: func(turnID string, emit func(agentproto.SessionEvent)) {
+			emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "interrupted"})
 		},
 	}
 
 	svc, err := New(Options{
 		StateDir: t.TempDir(),
-		Drivers:  map[string]ProviderDriver{DriverCodex: drv},
+		Drivers:  map[string]ProviderDriver{agentproto.DriverCodex: drv},
 		SessionResourceActivity: func(sid string) (resourcediag.SessionActivity, bool) {
 			actMu.Lock()
 			defer actMu.Unlock()
@@ -281,11 +286,11 @@ func TestTurnStallMonitorResourceActivityFusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessSpin, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineCodex, Title: "Spin"})
+	sessSpin, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex, Title: "Spin"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessIdle, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineCodex, Title: "IdleProc"})
+	sessIdle, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineCodex, Title: "IdleProc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,29 +314,29 @@ func TestTurnStallMonitorResourceActivityFusion(t *testing.T) {
 	}
 	actMu.Unlock()
 
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessSpin.ID, "spin", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessSpin.ID, "spin", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(ctx, sessIdle.ID, "idle", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessIdle.ID, "idle", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
-	spinWarn := waitForSessionIndex(t, svc, sessSpin.ID, 2*time.Second, func(s Session) bool {
+	spinWarn := waitForSessionIndex(t, svc, sessSpin.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall != nil
 	})
-	if spinWarn.TurnStall.Kind != StallKindSingleCoreSpin || spinWarn.TurnStall.ProcessName != "python3.12" || spinWarn.TurnStall.CPUPercent != 100 {
+	if spinWarn.TurnStall.Kind != agentproto.StallKindSingleCoreSpin || spinWarn.TurnStall.ProcessName != "python3.12" || spinWarn.TurnStall.CPUPercent != 100 {
 		t.Fatalf("expected early single_core_spin warning, got %+v", spinWarn.TurnStall)
 	}
 
-	idleWarn := waitForSessionIndex(t, svc, sessIdle.ID, 2*time.Second, func(s Session) bool {
+	idleWarn := waitForSessionIndex(t, svc, sessIdle.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall != nil
 	})
-	if idleWarn.TurnStall.Kind != StallKindIdleProcess || idleWarn.TurnStall.ProcessName != "curl" {
+	if idleWarn.TurnStall.Kind != agentproto.StallKindIdleProcess || idleWarn.TurnStall.ProcessName != "curl" {
 		t.Fatalf("expected early idle_process warning, got %+v", idleWarn.TurnStall)
 	}
 
 	// Both high-conf sessions should auto-stop before generalTimeout (500ms).
-	spinDone := waitForSessionIndex(t, svc, sessSpin.ID, 2*time.Second, func(s Session) bool {
+	spinDone := waitForSessionIndex(t, svc, sessSpin.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.Status == "error"
 	})
 	if !strings.Contains(spinDone.LastError, "python3.12") || !strings.Contains(spinDone.LastError, "possible loop") {
@@ -382,12 +387,12 @@ func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Engine: agentproto.EngineAntigravity})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Ensure ts.dbPath is non-empty so probe queries inspectAntigravityBackgroundTaskLogsFn.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run migration", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run migration", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -421,14 +426,14 @@ func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.
 	}
 
 	// Now freeze task-4097.log -> even though session/prompt is still open, TurnStall warns and auto-stops!
-	warned := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s Session) bool {
+	warned := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall != nil
 	})
 	if warned.TurnStall.Command == "" {
 		t.Fatalf("expected active command in Antigravity in-turn TurnStall, got %+v", warned.TurnStall)
 	}
 
-	stopped := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s Session) bool {
+	stopped := waitForSessionIndex(t, svc, sess.ID, 3*time.Second, func(s agentproto.Session) bool {
 		return s.Status == "error"
 	})
 	if !strings.Contains(stopped.LastError, "auto-stopped") {

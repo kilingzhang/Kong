@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,7 +19,7 @@ import (
 )
 
 type providerDirSpec struct {
-	provider ProviderKind
+	provider kongproto.ProviderKind
 	homePath string
 	scanDir  string
 	fileName string // optional exact basename filter (e.g. "updates.jsonl")
@@ -36,7 +37,7 @@ func (s *Service) providerDirs() []providerDirSpec {
 		codexHome = s.expandPath(codexHome)
 	}
 	specs = append(specs, providerDirSpec{
-		provider: ProviderCodex,
+		provider: kongproto.ProviderCodex,
 		homePath: codexHome,
 		scanDir:  filepath.Join(codexHome, "sessions"),
 		ext:      ".jsonl",
@@ -61,7 +62,7 @@ func (s *Service) providerDirs() []providerDirSpec {
 		}
 		seenClaudeHomes[clean] = true
 		specs = append(specs, providerDirSpec{
-			provider: ProviderClaude,
+			provider: kongproto.ProviderClaude,
 			homePath: clean,
 			scanDir:  filepath.Join(clean, "projects"),
 			ext:      ".jsonl",
@@ -82,7 +83,7 @@ func (s *Service) providerDirs() []providerDirSpec {
 		grokHome = s.expandPath(grokHome)
 	}
 	specs = append(specs, providerDirSpec{
-		provider: ProviderGrok,
+		provider: kongproto.ProviderGrok,
 		homePath: grokHome,
 		scanDir:  filepath.Join(grokHome, "sessions"),
 		fileName: "updates.jsonl",
@@ -111,7 +112,7 @@ func (s *Service) providerDirs() []providerDirSpec {
 		piSessions = filepath.Join(piAgentDir, "sessions")
 	}
 	specs = append(specs, providerDirSpec{
-		provider: ProviderPi,
+		provider: kongproto.ProviderPi,
 		homePath: filepath.Dir(piSessions),
 		scanDir:  piSessions,
 		ext:      ".jsonl",
@@ -140,7 +141,7 @@ func (s *Service) providerDirs() []providerDirSpec {
 			}
 		}
 		specs = append(specs, providerDirSpec{
-			provider: ProviderMuse,
+			provider: kongproto.ProviderMuse,
 			homePath: museHome,
 			scanDir:  filepath.Join(museHome, "sessions"),
 			fileName: "session.jsonl",
@@ -157,16 +158,16 @@ type transcriptFileCandidate struct {
 	mtimeNano int64
 }
 
-func collectProviderFiles(spec providerDirSpec, sinceMs int64) (candidates []transcriptFileCandidate, volumeID string, status SourceStatus, msg string) {
+func collectProviderFiles(spec providerDirSpec, sinceMs int64) (candidates []transcriptFileCandidate, volumeID string, status kongproto.SourceStatus, msg string) {
 	info, err := os.Stat(spec.scanDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, "", SourceStatusMissing, ""
+			return nil, "", kongproto.SourceStatusMissing, ""
 		}
-		return nil, "", SourceStatusFailed, err.Error()
+		return nil, "", kongproto.SourceStatusFailed, err.Error()
 	}
 	if !info.IsDir() {
-		return nil, "", SourceStatusMissing, ""
+		return nil, "", kongproto.SourceStatusMissing, ""
 	}
 	volumeID = statVolumeID(spec.scanDir, info)
 
@@ -209,9 +210,9 @@ func collectProviderFiles(spec providerDirSpec, sinceMs int64) (candidates []tra
 	})
 	if walkErr != nil {
 		msg = walkErr.Error()
-		status = SourceStatusPartial
+		status = kongproto.SourceStatusPartial
 	} else {
-		status = SourceStatusOK
+		status = kongproto.SourceStatusOK
 	}
 	sort.Slice(rawFiles, func(i, j int) bool {
 		return rawFiles[i].path < rawFiles[j].path
@@ -227,13 +228,13 @@ func collectProviderFiles(spec providerDirSpec, sinceMs int64) (candidates []tra
 	return candidates, volumeID, status, msg
 }
 
-func scanKey(in SummaryInput, st UsageSettings) string {
+func scanKey(in kongproto.SummaryInput, st kongproto.UsageSettings) string {
 	b, _ := json.Marshal([]any{in.SinceDay, in.UntilDay, in.TimeZone, in.Resolution, in.SinceTime, in.UntilTime, in.ModelFilter, st.RetentionDays, st.PriceOverrides, st.ModelAliases, st.ModelFilter})
 	return string(b)
 }
 
 // GetSummary scans/reads usage transcripts for the requested window and returns host buckets.
-func (s *Service) GetSummary(ctx context.Context, in SummaryInput) (Summary, error) {
+func (s *Service) GetSummary(ctx context.Context, in kongproto.SummaryInput) (kongproto.Summary, error) {
 	if in.ForceRefresh {
 		_, _ = s.RefreshRates(ctx)
 	} else {
@@ -250,7 +251,7 @@ func (s *Service) GetSummary(ctx context.Context, in SummaryInput) (Summary, err
 			case <-flight.done:
 				return flight.res, flight.err
 			case <-ctx.Done():
-				return Summary{}, ctx.Err()
+				return kongproto.Summary{}, ctx.Err()
 			}
 		}
 	}
@@ -272,32 +273,32 @@ func (s *Service) GetSummary(ctx context.Context, in SummaryInput) (Summary, err
 	return res, err
 }
 
-func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings UsageSettings) (Summary, error) {
+func (s *Service) computeSummary(ctx context.Context, in kongproto.SummaryInput, settings kongproto.UsageSettings) (kongproto.Summary, error) {
 	if err := ctx.Err(); err != nil {
-		return Summary{}, err
+		return kongproto.Summary{}, err
 	}
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return Summary{}, err
+		return kongproto.Summary{}, err
 	}
 	scanCtx, cancelScan := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancelScan()
 
 	startedAt := s.now()
-	loc, tzName := ResolveLocation(in.TimeZone)
+	loc, tzName := kongproto.ResolveLocation(in.TimeZone)
 
 	resMode := in.Resolution
 	if resMode == "" {
-		resMode = ResolutionDay
+		resMode = kongproto.ResolutionDay
 	}
 	var sinceTimeMs, untilTimeMs int64
 	var windowStartMs int64
-	if resMode == ResolutionHour {
+	if resMode == kongproto.ResolutionHour {
 		t1, err1 := time.Parse(time.RFC3339, in.SinceTime)
 		t2, err2 := time.Parse(time.RFC3339, in.UntilTime)
 		if err1 != nil || err2 != nil || !t2.After(t1) {
-			w := MakeWindow(1, startedAt, loc)
+			w := kongproto.MakeWindow(1, startedAt, loc)
 			t1, t2 = w.SinceTime, w.UntilTime
 			in.SinceDay, in.UntilDay = w.SinceDay, w.UntilDay
 		}
@@ -327,7 +328,7 @@ func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings 
 	}
 
 	specs := s.providerDirs()
-	sources := make([]UsageSource, 0, len(specs))
+	sources := make([]kongproto.UsageSource, 0, len(specs))
 	agg := newAggregator(aggregateConfig{
 		loc:            loc,
 		sinceDay:       in.SinceDay,
@@ -378,16 +379,16 @@ func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings 
 		s.FlushCache()
 	}
 	if err := ctx.Err(); err != nil {
-		return Summary{}, err
+		return kongproto.Summary{}, err
 	}
 	if err := scanCtx.Err(); err != nil {
-		return Summary{}, err
+		return kongproto.Summary{}, err
 	}
 
 	buckets := agg.finish()
 	elapsedMs := s.now().Sub(startedAt).Milliseconds()
-	return Summary{
-		ContractVersion: ContractVersion,
+	return kongproto.Summary{
+		ContractVersion: kongproto.ContractVersion,
 		ReadAt:          s.now().UTC().Format(time.RFC3339Nano),
 		TimeZone:        tzName,
 		SinceDay:        in.SinceDay,
@@ -406,14 +407,14 @@ func (s *Service) computeSummary(ctx context.Context, in SummaryInput, settings 
 type transcriptScanJob struct {
 	idx      int
 	cand     transcriptFileCandidate
-	provider ProviderKind
+	provider kongproto.ProviderKind
 	prev     *cachedTranscriptFile
 }
 
 type transcriptScanOutput struct {
 	idx      int
 	path     string
-	provider ProviderKind
+	provider kongproto.ProviderKind
 	size     int64
 	mtime    int64
 	res      transcriptReadOutput
@@ -428,10 +429,10 @@ type summaryProviderScanInput struct {
 	retentionCutoffMs int64
 }
 
-func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryProviderScanInput) UsageSource {
+func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryProviderScanInput) kongproto.UsageSource {
 	cands, volID, status, statusMsg := collectProviderFiles(spec, in.mtimeSinceMs)
-	src := UsageSource{
-		Fingerprint: SourceFingerprint{
+	src := kongproto.UsageSource{
+		Fingerprint: kongproto.SourceFingerprint{
 			HostID:           s.hostID,
 			Provider:         spec.provider,
 			ResolvedHomePath: spec.homePath,
@@ -440,7 +441,7 @@ func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryP
 		Status:  status,
 		Message: statusMsg,
 	}
-	if status == SourceStatusMissing || status == SourceStatusFailed {
+	if status == kongproto.SourceStatusMissing || status == kongproto.SourceStatusFailed {
 		return src
 	}
 
@@ -497,7 +498,7 @@ func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryP
 	providerSessions := make(map[string]struct{})
 	feedRecords := func(recs []UsageRecord) {
 		for _, rec := range recs {
-			if s.tierResolver != nil && rec.Provider == ProviderCodex && rec.Speed == "" && rec.UnresolvedServiceTierTurnID != "" {
+			if s.tierResolver != nil && rec.Provider == kongproto.ProviderCodex && rec.Speed == "" && rec.UnresolvedServiceTierTurnID != "" {
 				if sp := s.tierResolver(rec.SessionID, rec.UnresolvedServiceTierTurnID, rec.Model); sp != "" {
 					rec.Speed = sp
 				}
@@ -524,8 +525,8 @@ func (s *Service) scanProviderTranscriptSource(spec providerDirSpec, in summaryP
 		feedRecords(entry.TailRecords)
 	}
 	src.DistinctSessions = len(providerSessions)
-	if src.SkippedFiles > 0 && src.Status == SourceStatusOK {
-		src.Status = SourceStatusPartial
+	if src.SkippedFiles > 0 && src.Status == kongproto.SourceStatusOK {
+		src.Status = kongproto.SourceStatusPartial
 	}
 	return src
 }
@@ -589,7 +590,7 @@ func (s *Service) commitScannedTranscriptOutputs(outputs []transcriptScanOutput,
 			combined = out.res.records
 		}
 		combined = compactUsageRecords(combined)
-		if s.tierResolver != nil && out.provider == ProviderCodex {
+		if s.tierResolver != nil && out.provider == kongproto.ProviderCodex {
 			for k := range combined {
 				if combined[k].UnresolvedServiceTierTurnID != "" {
 					sp := s.tierResolver(combined[k].SessionID, combined[k].UnresolvedServiceTierTurnID, combined[k].Model)
@@ -627,18 +628,18 @@ func (s *Service) commitScannedTranscriptOutputs(outputs []transcriptScanOutput,
 }
 
 // Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
-func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
+func (s *Service) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
 	now := s.now().UTC().Format(time.RFC3339Nano)
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	var (
-		codexAccounts    []ProviderAccountLimits
-		claudeAccounts   []ProviderAccountLimits
-		cursorAccounts   []ProviderAccountLimits
-		grokAccounts     []ProviderAccountLimits
-		openCodeAccounts []ProviderAccountLimits
-		hubAccounts      []ProviderAccountLimits
+		codexAccounts    []kongproto.ProviderAccountLimits
+		claudeAccounts   []kongproto.ProviderAccountLimits
+		cursorAccounts   []kongproto.ProviderAccountLimits
+		grokAccounts     []kongproto.ProviderAccountLimits
+		openCodeAccounts []kongproto.ProviderAccountLimits
+		hubAccounts      []kongproto.ProviderAccountLimits
 		hubErrors        []string
 	)
 	var wg sync.WaitGroup
@@ -650,9 +651,9 @@ func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
 			codexAccounts = s.limitsProvider(probeCtx, refresh)
 			needsFallback := false
 			for _, acc := range codexAccounts {
-				if acc.Driver == ProviderCodex &&
+				if acc.Driver == kongproto.ProviderCodex &&
 					(acc.UnavailableReason == "probeFailed" || acc.UnavailableReason == "unavailable") &&
-					len(acc.Windows) == 0 && !HasDisplayableCredits(acc.Credits) {
+					len(acc.Windows) == 0 && !kongproto.HasDisplayableCredits(acc.Credits) {
 					needsFallback = true
 					break
 				}
@@ -686,8 +687,8 @@ func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
 	}()
 	wg.Wait()
 
-	var accounts []ProviderAccountLimits
-	for _, list := range [][]ProviderAccountLimits{
+	var accounts []kongproto.ProviderAccountLimits
+	for _, list := range [][]kongproto.ProviderAccountLimits{
 		codexAccounts, claudeAccounts, grokAccounts, cursorAccounts, openCodeAccounts, hubAccounts,
 	} {
 		for _, a := range list {
@@ -696,7 +697,7 @@ func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
 			}
 		}
 	}
-	return LimitsSnapshot{
+	return kongproto.LimitsSnapshot{
 		HostID:       s.hostID,
 		ReadAt:       now,
 		Accounts:     accounts,
@@ -705,7 +706,7 @@ func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
 }
 
 // ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
-func (s *Service) ConsumeResetCredit(ctx context.Context, in ConsumeResetCreditInput) (ConsumeResetCreditResult, error) {
+func (s *Service) ConsumeResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
 	s.quotas.redeemMu.Lock()
 	defer s.quotas.redeemMu.Unlock()
 
@@ -719,18 +720,18 @@ func (s *Service) ConsumeResetCredit(ctx context.Context, in ConsumeResetCreditI
 		reqID = hex.EncodeToString(b[:])
 	}
 	switch in.Driver {
-	case ProviderCodex:
+	case kongproto.ProviderCodex:
 		if s.codexRedeemFunc == nil {
-			return ConsumeResetCreditResult{}, errors.New("Codex reset credit redemption is unavailable.")
+			return kongproto.ConsumeResetCreditResult{}, errors.New("Codex reset credit redemption is unavailable.")
 		}
 		outcome, err := s.codexRedeemFunc(ctx, reqID)
 		if err != nil {
-			return ConsumeResetCreditResult{}, err
+			return kongproto.ConsumeResetCreditResult{}, err
 		}
-		return ConsumeResetCreditResult{Outcome: outcome}, nil
-	case ProviderClaude:
+		return kongproto.ConsumeResetCreditResult{Outcome: outcome}, nil
+	case kongproto.ProviderClaude:
 		return s.consumeClaudeResetCredit(ctx, in.CreditID, reqID)
 	default:
-		return ConsumeResetCreditResult{}, fmt.Errorf("reset credits are not supported for %s", in.Driver)
+		return kongproto.ConsumeResetCreditResult{}, fmt.Errorf("reset credits are not supported for %s", in.Driver)
 	}
 }

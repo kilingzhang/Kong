@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,13 +112,13 @@ func TestWorktreeMcpDefaultExposurePolicy(t *testing.T) {
 		t.Fatalf("AddProject plain: %v", err)
 	}
 
-	localGitSess, _, _ := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: gitProj.ID, Title: "Local Git"})
-	inWtSess, _, _ := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: gitProj.ID, Title: "In WT", WorktreePath: "/tmp/some-wt"})
-	nonGitSess, _, _ := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: nonGitProj.ID, Title: "Non Git"})
-	sidechatSess, _, _ := svc.CreateSessionWithOptions(CreateSessionOptions{
+	localGitSess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: gitProj.ID, Title: "Local Git"})
+	inWtSess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: gitProj.ID, Title: "In WT", WorktreePath: "/tmp/some-wt"})
+	nonGitSess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: nonGitProj.ID, Title: "Non Git"})
+	sidechatSess, _, _ := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: gitProj.ID,
 		Title:     "Sidechat",
-		Lineage:   &SessionLineage{Kind: LineageKindSideChatFleeting, ParentSessionID: localGitSess.ID},
+		Lineage:   &agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: localGitSess.ID},
 	})
 
 	if !svc.IsSessionEligibleForWorktreeMCP(&localGitSess) {
@@ -150,7 +151,7 @@ func TestWorktreeMcpStatusAndHandoffFlow(t *testing.T) {
 	defer svc.Close()
 
 	contCh := make(chan string, 1)
-	svc.wt.worktreeTurnDispatcher = func(_ context.Context, sessionID, prompt string, _ TurnOptions) error {
+	svc.wt.worktreeTurnDispatcher = func(_ context.Context, sessionID, prompt string, _ agentproto.TurnOptions) error {
 		contCh <- sessionID + "::" + prompt
 		return nil
 	}
@@ -159,7 +160,7 @@ func TestWorktreeMcpStatusAndHandoffFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "Handoff Demo"})
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Handoff Demo"})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}

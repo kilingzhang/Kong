@@ -5,6 +5,7 @@ package antigravity
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -33,8 +34,8 @@ func TestDriverLifecycleAndSessionDefaults(t *testing.T) {
 	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-agy-1",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeAuto,
-		Profile: agentsvc.ExecutionProfile{
+		RuntimeMode: agentproto.RuntimeModeAuto,
+		Profile: agentproto.ExecutionProfile{
 			Model:  "gemini-2.5-pro",
 			Effort: "high",
 		},
@@ -42,7 +43,7 @@ func TestDriverLifecycleAndSessionDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
-	if ps.Driver() != agentsvc.DriverACP || ps.ProviderInstanceID() != "acp:antigravity" || !ps.Alive() {
+	if ps.Driver() != agentproto.DriverACP || ps.ProviderInstanceID() != "acp:antigravity" || !ps.Alive() {
 		t.Fatalf("unexpected session defaults: driver=%q inst=%q alive=%t", ps.Driver(), ps.ProviderInstanceID(), ps.Alive())
 	}
 	if err := ps.SwitchModelInSession(context.Background(), "gemini-2.5-flash", "low", ""); err != nil {
@@ -59,7 +60,7 @@ func TestDriverLifecycleAndSessionDefaults(t *testing.T) {
 	}
 
 	limits, err := drv.RuntimeModeLimits(context.Background(), "", "/tmp")
-	if err != nil || limits.Driver != agentsvc.EngineAntigravity || len(limits.SupportedModes) == 0 {
+	if err != nil || limits.Driver != agentproto.EngineAntigravity || len(limits.SupportedModes) == 0 {
 		t.Fatalf("unexpected RuntimeModeLimits: %+v err=%v", limits, err)
 	}
 

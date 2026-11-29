@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -140,7 +141,7 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 	itemID := "acp-compaction:" + firstNonEmptyString(compactionID, ts.turnID)
 
 	ts.mu.Lock()
-	var preClose *SessionEvent
+	var preClose *agentproto.SessionEvent
 	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 		preClose = &ev
 	}
@@ -152,9 +153,9 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 		}
 	}
 	isNew := idx < 0
-	var ti TurnItem
+	var ti agentproto.TurnItem
 	if isNew {
-		ti = TurnItem{
+		ti = agentproto.TurnItem{
 			ID:          itemID,
 			Kind:        "compaction",
 			Status:      "running",
@@ -209,7 +210,7 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 	cp := cloneTurnItem(ti)
 	settled := cp.Status == "completed" || cp.Status == "failed"
 	if isNew || (!settled && delta != "") {
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
@@ -222,7 +223,7 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 	}
 	if settled {
 		cpDone := cloneTurnItem(ti)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
@@ -291,7 +292,7 @@ func (s *Service) applyAntigravityPlanEntries(ts *agyActiveTurnState, entries []
 	planStatus := "completed"
 
 	ts.mu.Lock()
-	var preClose *SessionEvent
+	var preClose *agentproto.SessionEvent
 	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 		preClose = &ev
 	}
@@ -302,7 +303,7 @@ func (s *Service) applyAntigravityPlanEntries(ts *agyActiveTurnState, entries []
 			break
 		}
 	}
-	ti := TurnItem{
+	ti := agentproto.TurnItem{
 		ID:     planID,
 		Kind:   "plan",
 		Source: "checklist",
@@ -321,7 +322,7 @@ func (s *Service) applyAntigravityPlanEntries(ts *agyActiveTurnState, entries []
 		s.emitEvent(*preClose)
 	}
 	cp := cloneTurnItem(ti)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_plan_updated",
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,
@@ -350,18 +351,18 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	}
 
 	ts.mu.Lock()
-	var preClose *SessionEvent
+	var preClose *agentproto.SessionEvent
 	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 		preClose = &ev
 	}
 
 	idx, exists := ts.toolIdxByID[u.ToolCallID]
-	var prev TurnItem
+	var prev agentproto.TurnItem
 	if exists && idx >= 0 && idx < len(ts.items) {
 		prev = ts.items[idx]
 	} else {
 		s.markThoughtStarted(ts.sessionID, ts.turnID, u.ToolCallID)
-		prev = TurnItem{
+		prev = agentproto.TurnItem{
 			ID:          u.ToolCallID,
 			Kind:        "command",
 			Status:      "running",
@@ -434,7 +435,7 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 
 	if cumDiffAll != "" {
 		if capped, changed := s.setSessionTurnDiff(ts.sessionID, cumDiffAll); changed {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "turn_diff_updated",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,
@@ -466,7 +467,7 @@ func sanitizeAntigravityToolUpdatePayload(u *agyRawToolUpdate) {
 	}
 }
 
-func (s *Service) reconcileAntigravityLiveSubagentUpdate(ts *agyActiveTurnState, idx int, merged *TurnItem, settled *bool) {
+func (s *Service) reconcileAntigravityLiveSubagentUpdate(ts *agyActiveTurnState, idx int, merged *agentproto.TurnItem, settled *bool) {
 	if merged.Kind == "subagent" && merged.Status == "completed" && !hasAntigravityAsyncChildThreads(*merged) && ts.dbPath != "" {
 		// Real agy 1.5+ ACP tool_call_update for Run invoke_subagent omits rawOutput/content
 		// and reports status="completed" immediately after launching the async child conversation.
@@ -510,20 +511,20 @@ func (s *Service) reconcileAntigravityLiveSubagentUpdate(ts *agyActiveTurnState,
 	}
 }
 
-func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, cp TurnItem, exists, settled bool) {
+func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, cp agentproto.TurnItem, exists, settled bool) {
 	if !exists {
-		s.recordResourceSessionEvent(EngineAntigravity, SessionEvent{
+		s.recordResourceSessionEvent(agentproto.EngineAntigravity, agentproto.SessionEvent{
 			Type: "item_started", SessionID: ts.sessionID, TurnID: ts.turnID, Item: &cp,
 		})
 	}
 	if settled {
-		s.recordResourceSessionEvent(EngineAntigravity, SessionEvent{
+		s.recordResourceSessionEvent(agentproto.EngineAntigravity, agentproto.SessionEvent{
 			Type: "item_completed", SessionID: ts.sessionID, TurnID: ts.turnID, Item: &cp,
 		})
 	}
 	switch {
 	case cp.Kind == "subagent":
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  ts.sessionID,
 			ThreadID:   ts.threadID,
@@ -535,7 +536,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 			Item:       &cp,
 		})
 	case !exists:
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "item_started",
 			SessionID:  ts.sessionID,
 			ThreadID:   ts.threadID,
@@ -548,7 +549,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 		})
 		if settled {
 			cpDone := cloneTurnItem(cp)
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "item_completed",
 				SessionID:  ts.sessionID,
 				ThreadID:   ts.threadID,
@@ -564,7 +565,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 		if cp.Kind == "file_change" {
 			s.deleteLiveFileChanges(ts.sessionID, ts.turnID, cp.ID)
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "item_completed",
 			SessionID:  ts.sessionID,
 			ThreadID:   ts.threadID,
@@ -577,7 +578,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 		})
 	default:
 		if cp.Kind == "file_change" {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "file_change_updated",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,
@@ -586,7 +587,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 				Item:      &cp,
 			})
 		} else if cp.Kind == "command" && len(cp.Output) > len(prev.Output) && strings.HasPrefix(cp.Output, prev.Output) {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "command_output_delta",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,
@@ -595,7 +596,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 				Delta:     cp.Output[len(prev.Output):],
 			})
 		} else if cp.Kind == "mcp_tool" && cp.Text != "" && cp.Text != prev.Text {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "mcp_progress",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,
@@ -604,7 +605,7 @@ func (s *Service) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, 
 				Text:      cp.Text,
 			})
 		} else {
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "item_started",
 				SessionID: ts.sessionID,
 				ThreadID:  ts.threadID,

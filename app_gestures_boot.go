@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
-	"kong/internal/creation"
 	"kong/internal/daemonctl"
+	"kong/internal/workshopslot"
 	"log"
 	"math"
 	"os"
@@ -307,7 +307,7 @@ func (a *app) clearCreationBootSentinel() {
 	if err != nil || cfg.StateDir == "" {
 		return
 	}
-	_ = os.Remove(creation.BootSentinelPath(cfg.StateDir))
+	_ = os.Remove(workshopslot.BootSentinelPath(cfg.StateDir))
 }
 
 func (a *app) writeCanaryReportAndQuit() {

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/creation"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -15,7 +15,7 @@ type creationWorkshopViewCtx struct {
 	tx               locales.Messages
 	surf             agentSurfaceSpec
 	tones            agentTones
-	st               creation.StatusSnapshot
+	st               kongproto.StatusSnapshot
 	se               *creationFrontendState
 	now              time.Time
 	activeItemsCount int
@@ -61,8 +61,8 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 				saveSlot := ""
 				switch {
 				case st.PendingReady:
-					saveSlot = creation.SlotPending
-				case st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory && st.ActiveVersionID == "":
+					saveSlot = kongproto.SlotPending
+				case st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && st.ActiveVersionID == "":
 					saveSlot = st.ActiveSlot
 				}
 				if saveSlot != "" && !se.modals.savingCurrentOpen {
@@ -85,7 +85,7 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 						Disabled(vc.busy).
 						OnClick(func() { a.applyPendingCreationBuild() })
 				}
-				if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 					settingsButton(c, "timeline-revert-btn", p, tx.CreationRevertFactory()).
 						Disabled(a.creation.applying).
 						OnClick(func() { a.revertToFactoryBuild() })
@@ -93,7 +93,7 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 				if st.RepoReady && (st.WorkingVersionID != "" || st.WorktreeDirty) {
 					settingsButton(c, "timeline-dev-factory-btn", p, tx.CreationDevelopFromFactory()).
 						Disabled(vc.busy).
-						OnClick(func() { a.developFromCreationVersion(creation.SlotFactory) })
+						OnClick(func() { a.developFromCreationVersion(kongproto.SlotFactory) })
 				}
 			})
 			if se.modals.savingCurrentOpen {
@@ -174,7 +174,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 					})
 
 					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						if fp.Status == creation.FeatureStatusNeedsAdaptation {
+						if fp.Status == kongproto.FeatureStatusNeedsAdaptation {
 							settingsPrimaryButton(c, "creation-adapt-"+fp.ID, p, tx.CreationAdaptWithAI()).
 								OnClick(func() {
 									a.adaptCreationMigration(fp.ID, false)
@@ -201,7 +201,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 
 						enabledVal := fp.Enabled
 						settingsSwitchKeyed(c.Key("creation-toggle-"+fp.ID), &enabledVal).Label(fp.Title).
-							Disabled(fp.Status == creation.FeatureStatusUpstreamed).
+							Disabled(fp.Status == kongproto.FeatureStatusUpstreamed).
 							OnChange(func() {
 								a.toggleCreationFeature(fp.ID, enabledVal)
 							})
@@ -216,9 +216,9 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 	}
 }
 
-func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopViewCtx, v creation.SavedVersion) {
+func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopViewCtx, v kongproto.SavedVersion) {
 	t, p, card, tx, st, se := vc.t, vc.p, vc.card, vc.tx, vc.st, vc.se
-	isActive := st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory && v.ID == st.ActiveVersionID
+	isActive := st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && v.ID == st.ActiveVersionID
 	isWorking := v.ID == st.WorkingVersionID
 	canDevelop := !isWorking || st.WorktreeDirty
 	expanded := se.expandedVersionIDs[v.ID]
@@ -348,7 +348,7 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorkshopViewCtx) {
 	p, card, tx, st := vc.p, vc.card, vc.tx, vc.st
 	settingsHeading(c, p, tx.CreationSavedVersionsTitle())
-	vanillaActive := st.ActiveSlot == "" || st.ActiveSlot == creation.SlotFactory
+	vanillaActive := st.ActiveSlot == "" || st.ActiveSlot == kongproto.SlotFactory
 	settingsCard(c, card, func() {
 		ui.Column(c.Key("creation-ver-vanilla")).FillWidth().Padding(10, 0).Gap(6).MinWidth(0).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -374,7 +374,7 @@ func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorksho
 					if st.RepoReady && (st.WorkingVersionID != "" || st.WorktreeDirty) {
 						settingsButton(c, "timeline-vanilla-dev", p, tx.CreationDevelopFromFactory()).
 							Disabled(vc.busy).
-							OnClick(func() { a.developFromCreationVersion(creation.SlotFactory) })
+							OnClick(func() { a.developFromCreationVersion(kongproto.SlotFactory) })
 					}
 				})
 			})

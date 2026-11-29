@@ -2,17 +2,17 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
-func (a *app) resolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentsvc.IndexSnapshot {
+func (a *app) resolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentproto.IndexSnapshot {
 	if boot.AgentIndexUnchanged {
 		a.gw.mu.RLock()
 		cached := a.gw.localAgentIndex
@@ -26,7 +26,7 @@ func (a *app) resolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentsvc.
 		appliedAll := cur.Revision > 0
 		if appliedAll {
 			for _, d := range boot.AgentIndexDeltas {
-				next, ok := agentsvc.ApplyIndexDelta(cur, d)
+				next, ok := agentproto.ApplyIndexDelta(cur, d)
 				if !ok {
 					appliedAll = false
 					break
@@ -87,8 +87,8 @@ func (a *app) ensureArchivedSessionsLoadedAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Revision         uint64             `json:"revision"`
-			ArchivedSessions []agentsvc.Session `json:"archived_sessions"`
+			Revision         uint64               `json:"revision"`
+			ArchivedSessions []agentproto.Session `json:"archived_sessions"`
 		}
 		_, err := a.callServerNode(ctx, sid, "agent.index.archived.list", nil, &out)
 		a.postHubUIUpdate(func() {
@@ -108,7 +108,7 @@ func (a *app) ensureArchivedSessionsLoadedAsync(serverID string) {
 				a.gw.localAgentIndex.ArchivedSessions = out.ArchivedSessions
 			} else {
 				st := a.ensureGatewayNodeLocked(sid)
-				qualified := make([]agentsvc.Session, len(out.ArchivedSessions))
+				qualified := make([]agentproto.Session, len(out.ArchivedSessions))
 				for i, s := range out.ArchivedSessions {
 					qualified[i] = qualifyAgentSessionStruct(sid, s)
 				}
@@ -124,7 +124,7 @@ func (a *app) ensureArchivedSessionsLoadedAsync(serverID string) {
 type archivedThreadGroup struct {
 	key      string
 	name     string
-	sessions []agentsvc.Session
+	sessions []agentproto.Session
 }
 
 type archiveSettingsCacheState struct {
@@ -137,18 +137,18 @@ type archiveSettingsCacheState struct {
 	query          string
 	locale         string
 	targetServerID string
-	all            []agentsvc.Session
-	filtered       []agentsvc.Session
+	all            []agentproto.Session
+	filtered       []agentproto.Session
 	groups         []archivedThreadGroup
 }
 
 // archiveSettingsSessions lists every archived thread the settings page can
 // act on. Side chats and subagents stay inside their archived parent.
-func (a *app) archiveSettingsSessions() []agentsvc.Session {
+func (a *app) archiveSettingsSessions() []agentproto.Session {
 	target := a.effectiveSettingsTarget()
 	filterRemote := target != localServerID
 	filterLocal := target == localServerID && a.hasRemoteHosts()
-	out := make([]agentsvc.Session, 0, len(a.agent.index.ArchivedSessions))
+	out := make([]agentproto.Session, 0, len(a.agent.index.ArchivedSessions))
 	for _, sess := range a.agent.index.ArchivedSessions {
 		if sess.IsHiddenChild() {
 			continue
@@ -174,7 +174,7 @@ func (a *app) archiveSettingsSessions() []agentsvc.Session {
 	return out
 }
 
-func archivedSessionTime(sess agentsvc.Session) int64 {
+func archivedSessionTime(sess agentproto.Session) int64 {
 	if sess.ArchivedAt != nil {
 		return *sess.ArchivedAt
 	}
@@ -182,15 +182,15 @@ func archivedSessionTime(sess agentsvc.Session) int64 {
 }
 
 func (a *app) archiveSettingsFilteredSessions(
-	sessions []agentsvc.Session,
+	sessions []agentproto.Session,
 	query string,
 	tx locales.Messages,
-) []agentsvc.Session {
+) []agentproto.Session {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return sessions
 	}
-	out := make([]agentsvc.Session, 0, len(sessions))
+	out := make([]agentproto.Session, 0, len(sessions))
 	for _, sess := range sessions {
 		projectName := ""
 		projectRoot := ""
@@ -223,7 +223,7 @@ func (a *app) archiveSettingsFilteredSessions(
 }
 
 func (a *app) archiveSettingsGroups(
-	sessions []agentsvc.Session,
+	sessions []agentproto.Session,
 	tx locales.Messages,
 ) []archivedThreadGroup {
 	groups := make([]archivedThreadGroup, 0, 4)
@@ -249,7 +249,7 @@ func (a *app) archiveSettingsGroups(
 }
 
 func archiveSettingsSelectedIDs(
-	sessions []agentsvc.Session,
+	sessions []agentproto.Session,
 	selected map[string]bool,
 ) []string {
 	out := make([]string, 0, len(selected))
@@ -325,7 +325,7 @@ func (a *app) archiveSettingsSubpage(c *ui.Context, p uiPalette, card ui.Color) 
 	}
 }
 
-func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, query string) (all, filtered []agentsvc.Session, groups []archivedThreadGroup) {
+func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, query string) (all, filtered []agentproto.Session, groups []archivedThreadGroup) {
 	arch := a.agent.index.ArchivedSessions
 	firstID, lastID := "", ""
 	if len(arch) > 0 {
@@ -367,18 +367,18 @@ func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, que
 }
 
 func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messages) {
-	curVal := agentsvc.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
+	curVal := agentproto.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
 	a.prefs.Archive.AutoArchiveSettledAfter = curVal
 	options := []selectOption{
-		{Value: agentsvc.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
-		{Value: agentsvc.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
-		{Value: agentsvc.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
-		{Value: agentsvc.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
+		{Value: agentproto.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
+		{Value: agentproto.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
+		{Value: agentproto.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
+		{Value: agentproto.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
 	}
 	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
 		settingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
 			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
-			a.prefs.Archive.AutoArchiveSettledAfter = agentsvc.NormalizeAutoArchiveSettledAfter(curVal)
+			a.prefs.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(curVal)
 			a.preferencesChanged()
 			a.syncAgentArchivePolicySettings()
 		})
@@ -389,7 +389,7 @@ func (a *app) archiveSettingsActions(
 	c *ui.Context,
 	p uiPalette,
 	tx locales.Messages,
-	visible []agentsvc.Session,
+	visible []agentproto.Session,
 ) {
 	s := &a.settings
 	selected := archiveSettingsSelectedIDs(visible, s.archiveFilter.archiveSelected)
@@ -497,7 +497,7 @@ func (a *app) archiveSettingsRow(
 	c *ui.Context,
 	p uiPalette,
 	tx locales.Messages,
-	sess agentsvc.Session,
+	sess agentproto.Session,
 ) {
 	s := &a.settings
 	title := strings.TrimSpace(sess.Title)
@@ -577,7 +577,7 @@ func (a *app) archiveSettingsRow(
 	})
 }
 
-func (a *app) archiveSettingsMeta(c *ui.Context, tx locales.Messages, sess agentsvc.Session) string {
+func (a *app) archiveSettingsMeta(c *ui.Context, tx locales.Messages, sess agentproto.Session) string {
 	archived := formatSidebarRelativeAge(tx, c.Now(), archivedSessionTime(sess))
 	meta := tx.ArchiveRowArchived(archived)
 	if sess.CreatedAt > 0 {

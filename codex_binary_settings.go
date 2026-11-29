@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"os"
 	"strings"
@@ -20,33 +20,33 @@ func (a *app) runOnCodexBinaryMain(fn func()) {
 
 func codexBinaryPhaseActive(phase string) bool {
 	switch phase {
-	case agentsvc.BinaryPhaseChecking,
-		agentsvc.BinaryPhaseDownloading,
-		agentsvc.BinaryPhaseExtracting,
-		agentsvc.BinaryPhaseVerifying,
-		agentsvc.BinaryPhaseUpdating,
-		agentsvc.BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseChecking,
+		agentproto.BinaryPhaseDownloading,
+		agentproto.BinaryPhaseExtracting,
+		agentproto.BinaryPhaseVerifying,
+		agentproto.BinaryPhaseUpdating,
+		agentproto.BinaryPhaseRemoving:
 		return true
 	default:
 		return false
 	}
 }
 
-func (a *app) currentCodexBinaryState() agentsvc.ProviderBinaryState {
+func (a *app) currentCodexBinaryState() agentproto.ProviderBinaryState {
 	if a.agent.binCodex.binaryLoaded {
 		return a.agent.binCodex.binary
 	}
 	mode := a.prefs.Integrations.AgentMode
 	if mode == "" {
-		mode = agentsvc.BinaryModeAuto
+		mode = agentproto.BinaryModeAuto
 	}
 	ch := a.prefs.Integrations.AgentChannel
 	if ch == "" {
-		ch = agentsvc.BinaryChannelStable
+		ch = agentproto.BinaryChannelStable
 	}
-	return agentsvc.ProviderBinaryState{
-		Driver: agentsvc.EngineCodex,
-		Config: agentsvc.ProviderBinaryConfig{
+	return agentproto.ProviderBinaryState{
+		Driver: agentproto.EngineCodex,
+		Config: agentproto.ProviderBinaryConfig{
 			Mode:               mode,
 			CustomBinaryPath:   a.prefs.Integrations.CodexBinaryPath,
 			Channel:            ch,
@@ -54,11 +54,11 @@ func (a *app) currentCodexBinaryState() agentsvc.ProviderBinaryState {
 			UpdatePolicy:       a.prefs.Integrations.RuntimeUpdatePolicy,
 			CheckIntervalHours: a.prefs.Integrations.RuntimeCheckIntervalHours,
 		},
-		Phase: agentsvc.BinaryPhaseIdle,
+		Phase: agentproto.BinaryPhaseIdle,
 	}
 }
 
-func (a *app) applyCodexBinaryState(st agentsvc.ProviderBinaryState) {
+func (a *app) applyCodexBinaryState(st agentproto.ProviderBinaryState) {
 	prev := a.agent.binCodex.binary
 	wasLoaded := a.agent.binCodex.binaryLoaded
 
@@ -67,7 +67,7 @@ func (a *app) applyCodexBinaryState(st agentsvc.ProviderBinaryState) {
 	if st.Config.Mode != "" {
 		a.agent.binCodex.binaryModeDraft = st.Config.Mode
 	} else if a.agent.binCodex.binaryModeDraft == "" {
-		a.agent.binCodex.binaryModeDraft = agentsvc.BinaryModeAuto
+		a.agent.binCodex.binaryModeDraft = agentproto.BinaryModeAuto
 	}
 	if !a.agent.binCodex.binaryPathDirty {
 		a.agent.binCodex.binaryCustomPathDraft = st.Config.CustomBinaryPath
@@ -96,7 +96,7 @@ func (a *app) applyCodexBinaryState(st agentsvc.ProviderBinaryState) {
 		a.preferencesChanged()
 	}
 
-	if wasLoaded && ((st.Phase == agentsvc.BinaryPhaseSucceeded && prev.Phase != agentsvc.BinaryPhaseSucceeded) ||
+	if wasLoaded && ((st.Phase == agentproto.BinaryPhaseSucceeded && prev.Phase != agentproto.BinaryPhaseSucceeded) ||
 		(prev.RestartRequired && !st.RestartRequired) ||
 		st.ExecutablePath != prev.ExecutablePath ||
 		st.InstalledVersion != prev.InstalledVersion) {
@@ -113,8 +113,8 @@ func (a *app) refreshCodexBinaryStatusAsync() {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var st agentsvc.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st)
+		var st agentproto.ProviderBinaryState
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -128,7 +128,7 @@ func (a *app) refreshCodexBinaryStatusAsync() {
 	})
 }
 
-func shouldApplyBinaryRPCState(cur, incoming agentsvc.ProviderBinaryState) bool {
+func shouldApplyBinaryRPCState(cur, incoming agentproto.ProviderBinaryState) bool {
 	if incoming.Driver == "" {
 		return false
 	}
@@ -149,13 +149,13 @@ func (a *app) runCodexBinaryRPC(method string, payload any, timeout time.Duratio
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var st agentsvc.ProviderBinaryState
+		var st agentproto.ProviderBinaryState
 		_, err := a.callServerNode(ctx, localServerID, method, payload, &st)
-		var refreshed agentsvc.ProviderBinaryState
+		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -183,7 +183,7 @@ func (a *app) runCodexBinaryRPC(method string, payload any, timeout time.Duratio
 	})
 }
 
-func (a *app) configureCodexBinaryConfig(cfg agentsvc.ProviderBinaryConfig) {
+func (a *app) configureCodexBinaryConfig(cfg agentproto.ProviderBinaryConfig) {
 	a.agent.binCodex.binaryModeDraft = cfg.Mode
 	a.agent.binCodex.binaryCustomPathDraft = cfg.CustomBinaryPath
 	a.agent.binCodex.binaryPathDirty = false
@@ -203,19 +203,19 @@ func (a *app) configureCodexBinaryConfig(cfg agentsvc.ProviderBinaryConfig) {
 	a.preferencesChanged()
 	a.syncLocalIntegrationsNodeConfig()
 
-	a.runCodexBinaryRPC("provider.binary.configure", map[string]any{"driver": agentsvc.EngineCodex, "config": cfg}, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": cfg}, 10*time.Second)
 }
 
 func (a *app) installCodexBinaryAsync(reinstall bool) {
-	a.runCodexBinaryRPC("provider.binary.install", map[string]any{"driver": agentsvc.EngineCodex, "reinstall": reinstall}, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.install", map[string]any{"driver": agentproto.EngineCodex, "reinstall": reinstall}, 10*time.Second)
 }
 
 func (a *app) cancelCodexBinaryInstallAsync() {
-	a.runCodexBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentsvc.EngineCodex, "operation_id": a.agent.binCodex.binary.OperationID}, 10*time.Second)
+	a.runCodexBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentproto.EngineCodex, "operation_id": a.agent.binCodex.binary.OperationID}, 10*time.Second)
 }
 
 func (a *app) confirmCodexBinaryUninstall() {
-	var st agentsvc.ProviderBinaryState
+	var st agentproto.ProviderBinaryState
 	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
 		if r := a.remoteDeviceSettings(previewSID); r != nil {
 			st = r.codexAgyBins.codexBinary
@@ -223,29 +223,29 @@ func (a *app) confirmCodexBinaryUninstall() {
 	} else {
 		st = a.currentCodexBinaryState()
 	}
-	if st.CanRemove && st.Source != agentsvc.BinarySourceManaged {
-		a.confirmExternalCLIUninstall(agentsvc.EngineCodex)
+	if st.CanRemove && st.Source != agentproto.BinarySourceManaged {
+		a.confirmExternalCLIUninstall(agentproto.EngineCodex)
 		return
 	}
 	a.agent.binCodex.binaryConfirmOpen = true
 	a.invalidateAllWindows()
 }
 
-func (a *app) currentAntigravityBinaryState() agentsvc.ProviderBinaryState {
+func (a *app) currentAntigravityBinaryState() agentproto.ProviderBinaryState {
 	if a.agent.binExtA.agyBinaryLoaded {
 		return a.agent.agyBinary
 	}
 	mode := a.prefs.Integrations.AntigravityMode
 	if mode == "" {
-		mode = agentsvc.BinaryModeAuto
+		mode = agentproto.BinaryModeAuto
 	}
 	ch := a.prefs.Integrations.AntigravityChannel
 	if ch == "" {
-		ch = agentsvc.BinaryChannelStable
+		ch = agentproto.BinaryChannelStable
 	}
-	return agentsvc.ProviderBinaryState{
-		Driver: agentsvc.EngineAntigravity,
-		Config: agentsvc.ProviderBinaryConfig{
+	return agentproto.ProviderBinaryState{
+		Driver: agentproto.EngineAntigravity,
+		Config: agentproto.ProviderBinaryConfig{
 			Mode:               mode,
 			CustomBinaryPath:   a.prefs.Integrations.AntigravityBinaryPath,
 			Channel:            ch,
@@ -253,11 +253,11 @@ func (a *app) currentAntigravityBinaryState() agentsvc.ProviderBinaryState {
 			UpdatePolicy:       a.prefs.Integrations.RuntimeUpdatePolicy,
 			CheckIntervalHours: a.prefs.Integrations.RuntimeCheckIntervalHours,
 		},
-		Phase: agentsvc.BinaryPhaseIdle,
+		Phase: agentproto.BinaryPhaseIdle,
 	}
 }
 
-func (a *app) applyAntigravityBinaryState(st agentsvc.ProviderBinaryState) {
+func (a *app) applyAntigravityBinaryState(st agentproto.ProviderBinaryState) {
 	a.agent.agyBinary = st
 	a.agent.binExtA.agyBinaryLoaded = true
 	a.agent.providerStat.antigravity.Installed = st.Installed
@@ -288,8 +288,8 @@ func (a *app) refreshAntigravityBinaryStatusAsync() {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var st agentsvc.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &st)
+		var st agentproto.ProviderBinaryState
+		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
 				return
@@ -313,13 +313,13 @@ func (a *app) runAntigravityBinaryRPC(method string, payload any, timeout time.D
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var st agentsvc.ProviderBinaryState
+		var st agentproto.ProviderBinaryState
 		_, err := a.callServerNode(ctx, localServerID, method, payload, &st)
-		var refreshed agentsvc.ProviderBinaryState
+		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
@@ -372,7 +372,7 @@ func (a *app) syncLocalIntegrationsNodeConfig() {
 	a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
 }
 
-func (a *app) configureAntigravityBinaryConfig(cfg agentsvc.ProviderBinaryConfig) {
+func (a *app) configureAntigravityBinaryConfig(cfg agentproto.ProviderBinaryConfig) {
 	a.prefs.Integrations.AntigravityMode = cfg.Mode
 	a.prefs.Integrations.AntigravityBinaryPath = cfg.CustomBinaryPath
 	if cfg.Channel != "" {
@@ -388,14 +388,14 @@ func (a *app) configureAntigravityBinaryConfig(cfg agentsvc.ProviderBinaryConfig
 	a.preferencesChanged()
 	a.syncLocalIntegrationsNodeConfig()
 
-	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentsvc.EngineAntigravity, "config": cfg}, 10*time.Second)
+	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": cfg}, 10*time.Second)
 }
 
 func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []selectOption {
 	return []selectOption{
-		{Value: agentsvc.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
-		{Value: agentsvc.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
-		{Value: agentsvc.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},
+		{Value: agentproto.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
+		{Value: agentproto.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
+		{Value: agentproto.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},
 	}
 }
 
@@ -407,15 +407,15 @@ func (a *app) cliRuntimeUpdatePreferencesChanged() {
 	ip := a.prefs.Integrations
 	agentMode := ip.AgentMode
 	if agentMode == "" {
-		agentMode = agentsvc.BinaryModeAuto
+		agentMode = agentproto.BinaryModeAuto
 	}
 	agentCh := ip.AgentChannel
 	if agentCh == "" {
-		agentCh = agentsvc.BinaryChannelStable
+		agentCh = agentproto.BinaryChannelStable
 	}
 	a.runCodexBinaryRPC("provider.binary.configure", map[string]any{
-		"driver": agentsvc.EngineCodex,
-		"config": agentsvc.ProviderBinaryConfig{
+		"driver": agentproto.EngineCodex,
+		"config": agentproto.ProviderBinaryConfig{
 			Mode:               agentMode,
 			CustomBinaryPath:   ip.CodexBinaryPath,
 			Channel:            agentCh,
@@ -427,15 +427,15 @@ func (a *app) cliRuntimeUpdatePreferencesChanged() {
 
 	agyMode := ip.AntigravityMode
 	if agyMode == "" {
-		agyMode = agentsvc.BinaryModeAuto
+		agyMode = agentproto.BinaryModeAuto
 	}
 	agyCh := ip.AntigravityChannel
 	if agyCh == "" {
-		agyCh = agentsvc.BinaryChannelStable
+		agyCh = agentproto.BinaryChannelStable
 	}
 	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{
-		"driver": agentsvc.EngineAntigravity,
-		"config": agentsvc.ProviderBinaryConfig{
+		"driver": agentproto.EngineAntigravity,
+		"config": agentproto.ProviderBinaryConfig{
 			Mode:               agyMode,
 			CustomBinaryPath:   ip.AntigravityBinaryPath,
 			Channel:            agyCh,
@@ -473,12 +473,12 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 	}
 	if sid == localServerID {
 		a.prefs.Integrations.normalize()
-		if a.prefs.Integrations.RuntimeUpdatePolicy == agentsvc.BinaryUpdatePolicyManual {
+		if a.prefs.Integrations.RuntimeUpdatePolicy == agentproto.BinaryUpdatePolicyManual {
 			return
 		}
 	} else {
 		nc, _ := a.nodeConfigFor(sid)
-		if nc.Integrations.RuntimeUpdatePolicy == agentsvc.BinaryUpdatePolicyManual {
+		if nc.Integrations.RuntimeUpdatePolicy == agentproto.BinaryUpdatePolicyManual {
 			return
 		}
 	}
@@ -490,10 +490,10 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var allMap map[string]agentsvc.ProviderBinaryState
+		var allMap map[string]agentproto.ProviderBinaryState
 		_, allErr := a.callServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
-		cSt, hasC := allMap[agentsvc.EngineCodex]
-		gSt, hasG := allMap[agentsvc.EngineAntigravity]
+		cSt, hasC := allMap[agentproto.EngineCodex]
+		gSt, hasG := allMap[agentproto.EngineAntigravity]
 		cErr, gErr, extErr := allErr, allErr, allErr
 		if !hasC && cErr == nil {
 			cErr = errors.New("missing codex auto_check")
@@ -537,7 +537,7 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 				if extErr == nil && len(extMap) > 0 {
 					a.ensureExtCLIMaps()
 					if a.agent.binExtB.extBinariesByServer[sid] == nil {
-						a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentsvc.ProviderBinaryState)
+						a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
 					}
 					for drv, bin := range extMap {
 						if shouldApplyBinaryRPCState(a.agent.binExtB.extBinariesByServer[sid][drv], bin) {

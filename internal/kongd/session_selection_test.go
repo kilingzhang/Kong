@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,10 +19,10 @@ import (
 )
 
 func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "codex reply: "+req.Prompt, "")
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "claude reply: "+req.Prompt, "")
 	})
 
@@ -29,11 +30,11 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 
 	// 1. Create empty Codex session and verify agent.session.set_selection works in place.
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineCodex,
+		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.4",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create session: %v", apiErr)
@@ -41,11 +42,11 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 	sessID := createResp.Session.ID
 
 	var selResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.set_selection", map[string]any{
 		"session_id":       sessID,
-		"engine":           agentsvc.EngineCodex,
+		"engine":           agentproto.EngineCodex,
 		"model":            "gpt-5.4-mini",
 		"reasoning_effort": "high",
 	}, &selResp); apiErr != nil {
@@ -86,7 +87,7 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 		return ok && cur.Status == "idle" && len(realTurns(codexDrv)) == 1
 	})
 	cur, _, _ := srv.agent.FindSession(sessID)
-	codexNativeID := cur.NativeThreadIDForEngine(agentsvc.EngineCodex)
+	codexNativeID := cur.NativeThreadIDForEngine(agentproto.EngineCodex)
 	if codexNativeID == "" {
 		t.Fatalf("expected codex native thread bound, got %+v", cur.ProviderThreads)
 	}
@@ -95,7 +96,7 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     "second turn on claude",
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 	}, nil); apiErr != nil {
 		t.Fatalf("turn 2: %v", apiErr)
 	}
@@ -111,7 +112,7 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     "third turn back on codex",
-		"engine":     agentsvc.EngineCodex,
+		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.4",
 	}, nil); apiErr != nil {
 		t.Fatalf("turn 3: %v", apiErr)
@@ -148,7 +149,7 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     "fourth turn back on claude",
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 	}, nil); apiErr != nil {
 		t.Fatalf("turn 4: %v", apiErr)
 	}
@@ -161,7 +162,7 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 		t.Fatalf("expected returning to Claude pt-2 to preserve exact [kong_thread_read] tool schema, got %+v", claudeOpens)
 	}
 	cur, _, _ = srv.agent.FindSession(sessID)
-	if cur.ID != sessID || cur.EffectiveEngine() != agentsvc.EngineClaude || len(cur.ProviderThreads) != 2 {
+	if cur.ID != sessID || cur.EffectiveEngine() != agentproto.EngineClaude || len(cur.ProviderThreads) != 2 {
 		t.Fatalf("expected same session with 2 provider threads on Claude, got id=%q eng=%q threads=%+v", cur.ID, cur.EffectiveEngine(), cur.ProviderThreads)
 	}
 	if cur.ProviderThreads[0].ThreadReadToolAttached || !cur.ProviderThreads[1].ThreadReadToolAttached {
@@ -181,21 +182,21 @@ func TestSessionSelectionRPCAndRoundTripCrossEngineSwitch(t *testing.T) {
 }
 
 func TestCrossEngineSwitchDefersHandoffPastSlashCommandAndEmitsNotice(t *testing.T) {
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "codex reply: "+req.Prompt, "")
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		ps.CompleteTurn(turnID, "completed", "claude reply: "+req.Prompt, "")
 	})
 
 	srv, projID, _ := newTestSchedulingServer(t, codexDrv, claudeDrv, nil)
 
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineCodex,
+		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.4",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create session: %v", apiErr)
@@ -220,7 +221,7 @@ func TestCrossEngineSwitchDefersHandoffPastSlashCommandAndEmitsNotice(t *testing
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     "/compact",
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 		"model":      "claude-sonnet-4-6",
 	}, nil); apiErr != nil {
 		t.Fatalf("turn 2 slash switch: %v", apiErr)
@@ -234,7 +235,7 @@ func TestCrossEngineSwitchDefersHandoffPastSlashCommandAndEmitsNotice(t *testing
 		t.Fatalf("expected Handoff deferred past native slash command, got %+v", claudeTurns[0].Handoff)
 	}
 	cur, _, _ := srv.agent.FindSession(sessID)
-	if cur.PendingHandoff == nil || cur.PendingHandoff.ToEngine != agentsvc.EngineClaude {
+	if cur.PendingHandoff == nil || cur.PendingHandoff.ToEngine != agentproto.EngineClaude {
 		t.Fatalf("expected PendingHandoff recorded for deferred slash handoff, got %+v", cur.PendingHandoff)
 	}
 
@@ -242,7 +243,7 @@ func TestCrossEngineSwitchDefersHandoffPastSlashCommandAndEmitsNotice(t *testing
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sessID,
 		"prompt":     "Now implement verifyToken",
-		"engine":     agentsvc.EngineClaude,
+		"engine":     agentproto.EngineClaude,
 		"model":      "claude-sonnet-4-6",
 	}, nil); apiErr != nil {
 		t.Fatalf("turn 3 regular follow-up: %v", apiErr)
@@ -268,8 +269,8 @@ func TestCrossEngineSwitchDefersHandoffPastSlashCommandAndEmitsNotice(t *testing
 	foundSwitchCard := false
 	for _, trn := range hyd.Turns {
 		for _, it := range trn.Items {
-			if it.Kind == "scheduler_event" && it.SchedulerEvent != nil && it.SchedulerEvent.EventKind == agentsvc.EventKindProviderSwitch {
-				if it.SchedulerEvent.FromPhase == agentsvc.EngineCodex && it.SchedulerEvent.ToPhase == agentsvc.EngineClaude {
+			if it.Kind == "scheduler_event" && it.SchedulerEvent != nil && it.SchedulerEvent.EventKind == agentproto.EventKindProviderSwitch {
+				if it.SchedulerEvent.FromPhase == agentproto.EngineCodex && it.SchedulerEvent.ToPhase == agentproto.EngineClaude {
 					foundSwitchCard = true
 				}
 			}
@@ -318,7 +319,7 @@ func TestOrchestratorCrossEngineToolSchemaInvariantAcrossCycles(t *testing.T) {
 		return names, nil
 	}
 
-	codexDrv := newScriptedMockDriver(agentsvc.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	codexDrv := newScriptedMockDriver(agentproto.DriverCodex, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		n := plannerTurnNum.Add(1)
 		names, _ := fetchTools(ps)
 		mu.Lock()
@@ -342,7 +343,7 @@ func TestOrchestratorCrossEngineToolSchemaInvariantAcrossCycles(t *testing.T) {
 			ps.CompleteTurn(turnID, "completed", "done", "")
 		}
 	})
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentproto.DriverClaude, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		n := executorTurnNum.Add(1)
 		names, _ := fetchTools(ps)
 		mu.Lock()
@@ -362,17 +363,17 @@ func TestOrchestratorCrossEngineToolSchemaInvariantAcrossCycles(t *testing.T) {
 	})
 
 	srv, projID, _ := newTestSchedulingServer(t, codexDrv, claudeDrv, nil)
-	if _, _, err := srv.agent.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotPlanner,
-		Driver:             agentsvc.DriverCodex,
+	if _, _, err := srv.agent.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
+		Driver:             agentproto.DriverCodex,
 		ProviderInstanceID: "codex:default",
 		Model:              "gpt-5.4",
 	}); err != nil {
 		t.Fatalf("upsert planner profile: %v", err)
 	}
-	if _, _, err := srv.agent.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotExecutor,
-		Driver:             agentsvc.DriverClaude,
+	if _, _, err := srv.agent.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
+		Driver:             agentproto.DriverClaude,
 		ProviderInstanceID: "claude:default",
 		Model:              "claude-sonnet-4-6",
 	}); err != nil {
@@ -380,11 +381,11 @@ func TestOrchestratorCrossEngineToolSchemaInvariantAcrossCycles(t *testing.T) {
 	}
 
 	var createResp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
 		"project_id": projID,
-		"engine":     agentsvc.EngineCodex,
+		"engine":     agentproto.EngineCodex,
 		"model":      "gpt-5.4",
 	}, &createResp); apiErr != nil {
 		t.Fatalf("create session: %v", apiErr)
@@ -393,8 +394,8 @@ func TestOrchestratorCrossEngineToolSchemaInvariantAcrossCycles(t *testing.T) {
 
 	if apiErr := callRPCJSON(t, srv, "agent.orchestrator.enable", map[string]any{
 		"session_id":    sessID,
-		"planner_slot":  agentsvc.ProfileSlotPlanner,
-		"executor_slot": agentsvc.ProfileSlotExecutor,
+		"planner_slot":  agentproto.ProfileSlotPlanner,
+		"executor_slot": agentproto.ProfileSlotExecutor,
 	}, nil); apiErr != nil {
 		t.Fatalf("enable orchestrator: %v", apiErr)
 	}

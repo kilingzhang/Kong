@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"sort"
 	"strings"
@@ -36,8 +36,8 @@ type devicePanelArgs struct {
 	surfID     string
 	threadID   string
 	target     deviceTargetRef
-	detail     *devicesvc.DeviceDetail
-	fgApp      *devicesvc.ForegroundApp
+	detail     *kongproto.DeviceDetail
+	fgApp      *kongproto.ForegroundApp
 	st         *serverDeviceClientState
 	key        string
 	title      string
@@ -93,7 +93,7 @@ func (a *app) renderRightPanelDeviceSurface(c *ui.Context, dc rightPanelDeviceSu
 		rpID: rpID, rp: rp, activeSurf: activeSurf, ownerChat: ownerChat,
 		sid: sid, surfID: activeSurf.ID, threadID: threadID, st: st,
 	}
-	if st.loaded && (!st.state.OnboardingCompleted || st.state.HostStatus == devicesvc.HostStatusDisabled) {
+	if st.loaded && (!st.state.OnboardingCompleted || st.state.HostStatus == kongproto.HostStatusDisabled) {
 		a.renderDeviceSetupWizard(c, args)
 		return
 	}
@@ -123,7 +123,7 @@ func (a *app) renderDeviceWizardStep0(c *ui.Context, args devicePanelArgs) {
 			Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
 		sw.OnChange(func() {
 			v := swVal
-			a.configureDeviceAsync(sid, "hub", devicesvc.ConfigureInput{Enabled: &v}, nil)
+			a.configureDeviceAsync(sid, "hub", kongproto.ConfigureInput{Enabled: &v}, nil)
 		})
 	})
 
@@ -131,7 +131,7 @@ func (a *app) renderDeviceWizardStep0(c *ui.Context, args devicePanelArgs) {
 
 	localPlatformsUnavailable := false
 	for _, h := range st.state.Hosts {
-		if h.Kind != devicesvc.HostKindLocal {
+		if h.Kind != kongproto.HostKindLocal {
 			continue
 		}
 		anyLocal := false
@@ -148,15 +148,15 @@ func (a *app) renderDeviceWizardStep0(c *ui.Context, args devicePanelArgs) {
 	if args.hubEnabled && localPlatformsUnavailable {
 		ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
 		ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-		iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
-		andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
+		iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformIOS)
+		andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
 		a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "step0-ios", title: tx.DevGroupIOS(), available: iosAvail, reason: iosReason})
 		a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "step0-android", title: tx.DevGroupAndroid(), available: andAvail, reason: andReason})
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			chkBtn := settingsButton(c, "dev-wiz-recheck-step0-"+activeSurf.ID, p, tx.DevCheckAgain()).
 				Disabled(st.pendingOp == "list")
 			chkBtn.OnClick(func() {
-				a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+				a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 			})
 			if st.pendingOp == "list" {
 				renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
@@ -170,8 +170,8 @@ func (a *app) renderDeviceWizardStep1(c *ui.Context, args devicePanelArgs) {
 	ui.Text(c, tx.DevSetupSimulatorsTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 	ui.Text(c, tx.DevSetupSimulatorsDesc()).FontSize(12).TextColor(tones.Secondary)
 
-	iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformIOS)
-	andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
+	iosAvail, iosReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformIOS)
+	andAvail, andReason := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
 
 	a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "ios", title: tx.DevGroupIOS(), available: iosAvail, reason: iosReason})
 	a.renderDevicePlatformCard(c, devicePanelArgs{p: p, tones: tones, surf: surf, tx: tx, key: "android", title: tx.DevGroupAndroid(), available: andAvail, reason: andReason})
@@ -184,7 +184,7 @@ func (a *app) renderDeviceWizardStep1(c *ui.Context, args devicePanelArgs) {
 		chkBtn := settingsButton(c, "dev-wiz-recheck-"+activeSurf.ID, p, tx.DevCheckAgain()).
 			Disabled(st.pendingOp == "list")
 		chkBtn.OnClick(func() {
-			a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+			a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 		})
 		if st.pendingOp == "list" {
 			renderPixelOrbitSpinner(c, 13, t.Dark, p, a.agentMotionDisabled(c))
@@ -209,7 +209,7 @@ func (a *app) renderDeviceWizardStep2(c *ui.Context, args devicePanelArgs) {
 			Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !args.hubEnabled)
 		sw.OnChange(func() {
 			v := agVal
-			a.configureDeviceAsync(sid, "agent", devicesvc.ConfigureInput{AgentAccessEnabled: &v}, nil)
+			a.configureDeviceAsync(sid, "agent", kongproto.ConfigureInput{AgentAccessEnabled: &v}, nil)
 		})
 	})
 
@@ -231,7 +231,7 @@ func (a *app) renderDeviceSetupWizard(c *ui.Context, args devicePanelArgs) {
 	if st.wizardStep < 0 || st.wizardStep > 2 {
 		st.wizardStep = 0
 	}
-	hubEnabled := st.state.HostStatus != devicesvc.HostStatusDisabled
+	hubEnabled := st.state.HostStatus != kongproto.HostStatusDisabled
 	hubReady, hubBusy := deviceHubReadiness(st.state)
 	args.hubEnabled, args.hubReady, args.hubBusy = hubEnabled, hubReady, hubBusy
 	stepLabels := []string{tx.DevStepHub(), tx.DevStepSimulators(), tx.DevStepAgent()}
@@ -307,7 +307,7 @@ func (a *app) renderDeviceSetupWizard(c *ui.Context, args devicePanelArgs) {
 						nextBtn.OnClick(func() {
 							st.wizardStep++
 							if st.wizardStep == 1 {
-								a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+								a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 							}
 							a.invalidateAllWindows()
 						})
@@ -316,9 +316,9 @@ func (a *app) renderDeviceSetupWizard(c *ui.Context, args devicePanelArgs) {
 							Disabled(st.pendingOp == "complete" || st.pendingOp == "agent" || !hubEnabled)
 						doneBtn.OnClick(func() {
 							done := true
-							a.configureDeviceAsync(sid, "complete", devicesvc.ConfigureInput{OnboardingCompleted: &done}, func(ok bool) {
+							a.configureDeviceAsync(sid, "complete", kongproto.ConfigureInput{OnboardingCompleted: &done}, func(ok bool) {
 								if ok {
-									a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+									a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 								}
 							})
 						})
@@ -337,7 +337,7 @@ func (a *app) renderDeviceWizardHubStatus(c *ui.Context, args devicePanelArgs) {
 	if args.hubBusy || st.pendingOp == "hub" {
 		detail := strings.TrimSpace(st.state.HostStatusDetail)
 		if detail == "" {
-			if st.state.HostStatus == devicesvc.HostStatusInstalling {
+			if st.state.HostStatus == kongproto.HostStatusInstalling {
 				detail = tx.DevStatusInstalling()
 			} else {
 				detail = tx.DevStatusStarting()
@@ -356,7 +356,7 @@ func (a *app) renderDeviceWizardHubStatus(c *ui.Context, args devicePanelArgs) {
 		})
 		return
 	}
-	if st.state.HostStatus == devicesvc.HostStatusFailed {
+	if st.state.HostStatus == kongproto.HostStatusFailed {
 		ui.Column(c).FillWidth().Padding(10).Radius(8).Gap(8).Background(p.DangerContainer).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				statusErrorIcon.standardView(c, p.DangerOnContainer).Shrink(0)
@@ -367,7 +367,7 @@ func (a *app) renderDeviceWizardHubStatus(c *ui.Context, args devicePanelArgs) {
 			}
 			retryBtn := settingsButton(c, "dev-wiz-hub-retry-"+surfID, p, tx.DevRetry())
 			retryBtn.OnClick(func() {
-				a.refreshDeviceListAsync(sid, devicesvc.ListInput{RetryHostID: devicesvc.LocalHostID})
+				a.refreshDeviceListAsync(sid, kongproto.ListInput{RetryHostID: kongproto.LocalHostID})
 			})
 		})
 	}
@@ -375,7 +375,7 @@ func (a *app) renderDeviceWizardHubStatus(c *ui.Context, args devicePanelArgs) {
 
 func (a *app) renderDeviceHostUpdatesBanner(c *ui.Context, args devicePanelArgs) {
 	t, p, tones, surf, tx, surfID, sid, st := args.t, args.p, args.tones, args.surf, args.tx, args.surfID, args.sid, args.st
-	if st.state.HostStatus == devicesvc.HostStatusDisabled {
+	if st.state.HostStatus == kongproto.HostStatusDisabled {
 		return
 	}
 	for _, h := range st.state.Hosts {
@@ -383,21 +383,21 @@ func (a *app) renderDeviceHostUpdatesBanner(c *ui.Context, args devicePanelArgs)
 		if !ok {
 			continue
 		}
-		if hs.Status != devicesvc.HostStatusInstalling && hs.Status != devicesvc.HostStatusStarting && hs.Status != devicesvc.HostStatusFailed {
+		if hs.Status != kongproto.HostStatusInstalling && hs.Status != kongproto.HostStatusStarting && hs.Status != kongproto.HostStatusFailed {
 			continue
 		}
 		hostID := h.ID
 		hostLbl := strings.TrimSpace(h.Label)
-		if hostID == devicesvc.LocalHostID || hostLbl == "" {
+		if hostID == kongproto.LocalHostID || hostLbl == "" {
 			hostLbl = tx.DevHostLocal()
 		}
-		failed := hs.Status == devicesvc.HostStatusFailed
+		failed := hs.Status == kongproto.HostStatusFailed
 		detail := strings.TrimSpace(hs.Detail)
 		if detail == "" {
 			switch hs.Status {
-			case devicesvc.HostStatusInstalling:
+			case kongproto.HostStatusInstalling:
 				detail = tx.DevHostToolsInstalling()
-			case devicesvc.HostStatusStarting:
+			case kongproto.HostStatusStarting:
 				detail = tx.DevHostToolsStarting()
 			default:
 				detail = tx.DevHostStartFailed()
@@ -435,7 +435,7 @@ func (a *app) renderDeviceHostUpdatesBanner(c *ui.Context, args devicePanelArgs)
 				retBtn := settingsButton(c, "dev-hostupd-retry-"+surfID+"-"+hostID, p, lbl).
 					Disabled(st.pendingOp == "list")
 				retBtn.OnClick(func() {
-					a.refreshDeviceListAsync(sid, devicesvc.ListInput{RetryHostID: hostID})
+					a.refreshDeviceListAsync(sid, kongproto.ListInput{RetryHostID: hostID})
 				})
 			}
 		})
@@ -467,7 +467,7 @@ func (a *app) renderDevicePlatformCard(c *ui.Context, args devicePanelArgs) {
 	})
 }
 
-func aggregatePlatformAvailability(hosts []devicesvc.HostSummary, platform devicesvc.Platform) (bool, string) {
+func aggregatePlatformAvailability(hosts []kongproto.HostSummary, platform kongproto.Platform) (bool, string) {
 	var firstReason string
 	for _, h := range hosts {
 		for _, pa := range h.Platforms {
@@ -498,7 +498,7 @@ func (a *app) renderDevicePickerWarnings(c *ui.Context, args devicePanelArgs, ho
 		detail := hs.Detail
 		var names []string
 		for _, pl := range inc {
-			if pl == devicesvc.PlatformIOS {
+			if pl == kongproto.PlatformIOS {
 				names = append(names, "iOS")
 			} else {
 				names = append(names, "Android")
@@ -531,7 +531,7 @@ func (a *app) renderDevicePickerWarnings(c *ui.Context, args devicePanelArgs, ho
 					ui.Text(c, tx.DevRetry()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 				})
 				retBtn.OnClick(func() {
-					a.refreshDeviceListAsync(sid, devicesvc.ListInput{RetryHostID: hostID})
+					a.refreshDeviceListAsync(sid, kongproto.ListInput{RetryHostID: hostID})
 				})
 				disBtn := ui.ButtonBase(c.Key("dev-warn-dismiss-"+hostID)).Size(20, 20).Radius(5).Center().
 					Label(tx.DevDismiss())
@@ -571,7 +571,7 @@ func (a *app) renderDevicePickerWarnings(c *ui.Context, args devicePanelArgs, ho
 }
 
 func (a *app) renderDevicePickerGroup(
-	c *ui.Context, args devicePanelArgs, hostLabelByID map[string]string, groupKey, title string, list []devicesvc.DeviceSummary,
+	c *ui.Context, args devicePanelArgs, hostLabelByID map[string]string, groupKey, title string, list []kongproto.DeviceSummary,
 ) {
 	if len(list) == 0 {
 		return
@@ -666,7 +666,7 @@ func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
 			}
 		})
 		refBtn.OnClick(func() {
-			a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+			a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 		})
 	})
 	if surf.HeaderHairline.A > 0 {
@@ -676,7 +676,7 @@ func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
 	hostLabelByID := make(map[string]string, len(st.state.Hosts))
 	for _, h := range st.state.Hosts {
 		lbl := strings.TrimSpace(h.Label)
-		if h.ID == devicesvc.LocalHostID || lbl == "" {
+		if h.ID == kongproto.LocalHostID || lbl == "" {
 			lbl = tx.DevHostLocal()
 		}
 		hostLabelByID[h.ID] = lbl
@@ -688,15 +688,15 @@ func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
 			a.renderDeviceHostUpdatesBanner(c, args)
 			a.renderDevicePickerWarnings(c, args, hostLabelByID)
 
-			var iosDevs, andDevs []devicesvc.DeviceSummary
+			var iosDevs, andDevs []kongproto.DeviceSummary
 			for _, d := range st.state.Devices {
-				if d.Platform == devicesvc.PlatformIOS {
+				if d.Platform == kongproto.PlatformIOS {
 					iosDevs = append(iosDevs, d)
 				} else {
 					andDevs = append(andDevs, d)
 				}
 			}
-			sortDeviceGroup := func(list []devicesvc.DeviceSummary) {
+			sortDeviceGroup := func(list []kongproto.DeviceSummary) {
 				sort.Slice(list, func(i, j int) bool {
 					if list[i].Booted != list[j].Booted {
 						return list[i].Booted
@@ -710,7 +710,7 @@ func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
 			a.renderDevicePickerGroup(c, args, hostLabelByID, "ios", tx.DevGroupIOS(), iosDevs)
 			a.renderDevicePickerGroup(c, args, hostLabelByID, "android", tx.DevGroupAndroid(), andDevs)
 
-			andAvail, _ := aggregatePlatformAvailability(st.state.Hosts, devicesvc.PlatformAndroid)
+			andAvail, _ := aggregatePlatformAvailability(st.state.Hosts, kongproto.PlatformAndroid)
 			if andAvail && len(andDevs) == 0 && len(iosDevs) > 0 {
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(surf.SegmentTrackBg.Alpha(0.45)).Children(func() {
 					ui.Text(c, tx.DevNoAndroidAVDHint()).FontSize(11.5).TextColor(tones.Secondary)
@@ -726,7 +726,7 @@ func (a *app) renderDevicePicker(c *ui.Context, args devicePanelArgs) {
 						ref := settingsPrimaryButton(c, "dev-empty-refresh-"+activeSurf.ID, p, tx.DevRefreshDevices()).
 							Disabled(st.pendingOp == "list")
 						ref.OnClick(func() {
-							a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+							a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 						})
 						set := settingsButton(c, "dev-empty-settings-"+activeSurf.ID, p, tx.DevOpenSettings())
 						set.OnClick(func() {
@@ -783,7 +783,7 @@ func (a *app) renderDeviceWorkspace(c *ui.Context, args devicePanelArgs) {
 						rpDeviceIcon.standardView(c, p.Accent)
 						ui.Text(c, target.Name).FontSize(14).FontWeight(600).TextColor(p.Text)
 						platLbl := "iOS"
-						if target.Platform == devicesvc.PlatformAndroid {
+						if target.Platform == kongproto.PlatformAndroid {
 							platLbl = "Android"
 						}
 						modeLbl := tx.DevView3D()

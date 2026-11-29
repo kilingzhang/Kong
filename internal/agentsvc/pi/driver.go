@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
@@ -32,9 +33,9 @@ type Options struct {
 	// TransportFactory overrides subprocess spawning in unit tests.
 	TransportFactory TransportFactory
 	// ModelCatalogProvider optionally overrides model listing.
-	ModelCatalogProvider func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
+	ModelCatalogProvider func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
 	// SkillCatalogProvider optionally supplies discovered skills.
-	SkillCatalogProvider func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	SkillCatalogProvider func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	// IdleTimeout overrides the idle subprocess reaping timeout (default 30m, matching T3 Code).
 	IdleTimeout time.Duration
 }
@@ -47,14 +48,14 @@ type Driver struct {
 	exePath      string
 	resolveExe   func(ctx context.Context) string
 	factory      TransportFactory
-	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
-	skillCatalog func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
+	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	idleTimeout  time.Duration
 
 	mu                   sync.RWMutex
 	closed               bool
 	sessions             map[*Session]struct{}
-	discoveredModel      []agentsvc.ModelOption
+	discoveredModel      []agentproto.ModelOption
 	modelProviderBy      map[string]string // modelId -> provider
 	modelContextWindowBy map[string]int64  // modelId / provider/modelId -> contextWindow
 }
@@ -81,7 +82,7 @@ func NewDriver(opts Options) *Driver {
 
 // Name returns `"pi"`.
 func (d *Driver) Name() string {
-	return agentsvc.DriverPi
+	return agentproto.DriverPi
 }
 
 func (d *Driver) resolveExecutable(ctx context.Context) string {
@@ -118,7 +119,7 @@ type piModelEntry struct {
 	ContextWindow int      `json:"contextWindow"`
 }
 
-func parsePiModelsData(raw json.RawMessage) ([]agentsvc.ModelOption, map[string]string, map[string]int64) {
+func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[string]string, map[string]int64) {
 	if len(raw) == 0 {
 		return nil, nil, nil
 	}
@@ -134,7 +135,7 @@ func parsePiModelsData(raw json.RawMessage) ([]agentsvc.ModelOption, map[string]
 	if len(entries) == 0 {
 		return nil, nil, nil
 	}
-	out := make([]agentsvc.ModelOption, 0, len(entries))
+	out := make([]agentproto.ModelOption, 0, len(entries))
 	provMap := make(map[string]string, len(entries))
 	ctxWinMap := make(map[string]int64, len(entries))
 	seen := make(map[string]bool, len(entries))
@@ -176,7 +177,7 @@ func parsePiModelsData(raw json.RawMessage) ([]agentsvc.ModelOption, map[string]
 		if len(modalities) == 0 {
 			modalities = []string{"text"}
 		}
-		out = append(out, agentsvc.ModelOption{
+		out = append(out, agentproto.ModelOption{
 			ID:                     slug,
 			Model:                  slug,
 			DisplayName:            display,
@@ -188,11 +189,11 @@ func parsePiModelsData(raw json.RawMessage) ([]agentsvc.ModelOption, map[string]
 	return out, provMap, ctxWinMap
 }
 
-func (d *Driver) cacheModels(models []agentsvc.ModelOption, provMap map[string]string, ctxWinMap map[string]int64) {
+func (d *Driver) cacheModels(models []agentproto.ModelOption, provMap map[string]string, ctxWinMap map[string]int64) {
 	if len(models) == 0 {
 		return
 	}
-	cp := make([]agentsvc.ModelOption, len(models))
+	cp := make([]agentproto.ModelOption, len(models))
 	copy(cp, models)
 	d.mu.Lock()
 	d.discoveredModel = cp
@@ -268,7 +269,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		providerInstanceID:    instID,
 		serverID:              strings.TrimSpace(cfg.ServerID),
 		cwd:                   strings.TrimSpace(cfg.Cwd),
-		runtimeMode:           agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode),
+		runtimeMode:           agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
 		model:                 strings.TrimSpace(cfg.Profile.Model),
 		effort:                strings.TrimSpace(cfg.Profile.Effort),
 		defaultDevInstr:       strings.TrimSpace(cfg.DeveloperInstructions),
@@ -360,13 +361,13 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 }
 
 // ListModels returns discovered Pi models (probing `pi --mode rpc --no-session` once if uncached).
-func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error) {
 	if d.modelCatalog != nil {
 		return d.modelCatalog(ctx, providerInstanceID)
 	}
 	d.mu.RLock()
 	if len(d.discoveredModel) > 0 {
-		out := make([]agentsvc.ModelOption, len(d.discoveredModel))
+		out := make([]agentproto.ModelOption, len(d.discoveredModel))
 		copy(out, d.discoveredModel)
 		d.mu.RUnlock()
 		return out, nil
@@ -408,7 +409,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 }
 
 // ListSkills returns skills from an injected catalog provider or ErrUnsupportedCapability.
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	if d.skillCatalog != nil {
 		return d.skillCatalog(ctx, cwd)
 	}
@@ -455,9 +456,9 @@ type Session struct {
 	runtimeMode           string
 	defaultDevInstr       string
 	delegatedTaskWillWake func() bool
-	onEvent               func(agentsvc.SessionEvent)
+	onEvent               func(agentproto.SessionEvent)
 	onStep                func(agentsvc.StepEvent)
-	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 
 	itemSeq atomic.Int64
 
@@ -476,11 +477,11 @@ type Session struct {
 	openStreamText        strings.Builder
 	openStreamStart       int64
 	inFlightTools         map[string]inFlightPiTool
-	cumUsage              agentsvc.TokenUsageSnapshot
+	cumUsage              agentproto.TokenUsageSnapshot
 	turnStepUsageRecorded bool
 }
 
-func (s *Session) Driver() string { return agentsvc.DriverPi }
+func (s *Session) Driver() string { return agentproto.DriverPi }
 
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 
@@ -514,7 +515,7 @@ func (s *Session) Alive() bool {
 	return s.alive
 }
 
-func (s *Session) emitEvent(ev agentsvc.SessionEvent) {
+func (s *Session) emitEvent(ev agentproto.SessionEvent) {
 	if s.onEvent != nil {
 		s.onEvent(ev)
 	}
@@ -681,8 +682,8 @@ func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 	}
 	for _, m := range req.Media {
 		lowerMime := strings.ToLower(strings.TrimSpace(m.MimeType))
-		isImg := m.Kind == agentsvc.MediaKindLocalImage ||
-			strings.EqualFold(m.Kind, agentsvc.MediaKindImage) ||
+		isImg := m.Kind == agentproto.MediaKindLocalImage ||
+			strings.EqualFold(m.Kind, agentproto.MediaKindImage) ||
 			strings.HasPrefix(lowerMime, "image/") ||
 			inferPiImageMimeType(m.Path, "") != ""
 		if isImg {
@@ -734,7 +735,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		_ = s.SwitchModelInSession(ctx, "", e, "")
 	}
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,

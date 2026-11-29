@@ -2,13 +2,12 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentInlineAskAutoAdvance(t *testing.T) {
@@ -36,17 +35,17 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy."},
 	}
-	sv.pendingRequests = []agentsvc.PendingRequest{{
+	sv.pendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-auto",
 		SessionID: sess.ID,
 		TurnID:    "t1",
-		Kind:      agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{
 			{
 				ID:       "q1",
 				Header:   "Target",
 				Question: "Select environment",
-				Options: []agentsvc.PendingQuestionOption{
+				Options: []agentproto.PendingQuestionOption{
 					{Label: "Staging"},
 					{Label: "Prod"},
 				},
@@ -124,13 +123,13 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 }
 
 func TestAgentUserInputMultiSelectAnswers(t *testing.T) {
-	req := agentsvc.PendingRequest{
-		Kind: agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{{
+	req := agentproto.PendingRequest{
+		Kind: agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{
 			ID:            "q1",
 			Question:      "Which environments?",
 			IsMultiSelect: true,
-			Options: []agentsvc.PendingQuestionOption{
+			Options: []agentproto.PendingQuestionOption{
 				{Label: "Staging"},
 				{Label: "Prod"},
 			},

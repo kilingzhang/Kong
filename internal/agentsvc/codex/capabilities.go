@@ -17,88 +17,88 @@ import (
 
 // Capabilities declares Codex runtime capabilities so core session orchestration never switches on engine names.
 func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
-	return agentproto.DefaultCapabilitiesForEngine(agentsvc.EngineCodex)
+	return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineCodex)
 }
 
-func (d *Driver) Status(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Status(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	if opts.Cached {
-		return agentsvc.BuildCodexProviderStatusSnapshot(d.svc.CachedStatus(ctx)), nil
+		return agentproto.BuildCodexProviderStatusSnapshot(d.svc.CachedStatus(ctx)), nil
 	}
-	return agentsvc.BuildCodexProviderStatusSnapshot(d.svc.Status(ctx)), nil
+	return agentproto.BuildCodexProviderStatusSnapshot(d.svc.Status(ctx)), nil
 }
 
-func (d *Driver) RefreshStatus(ctx context.Context, _ agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) RefreshStatus(ctx context.Context, _ agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
-	return agentsvc.BuildCodexProviderStatusSnapshot(d.svc.Status(ctx)), nil
+	return agentproto.BuildCodexProviderStatusSnapshot(d.svc.Status(ctx)), nil
 }
 
-func (d *Driver) Configure(_ context.Context, _ json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
-	return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+func (d *Driver) Configure(_ context.Context, _ json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
+	return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *Driver) BinaryStatus(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) BinaryStatus(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.ManagedProviderBinaryStatus(ctx), nil
 }
 
-func (d *Driver) ConfigureBinary(ctx context.Context, cfg agentsvc.ProviderBinaryConfig) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) ConfigureBinary(ctx context.Context, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.ConfigureManagedProviderBinary(ctx, cfg)
 }
 
-func (d *Driver) CheckBinaryUpdates(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) CheckBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.CheckManagedProviderBinaryUpdates(ctx)
 }
 
-func (d *Driver) AutoCheckBinary(ctx context.Context, force bool) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) AutoCheckBinary(ctx context.Context, force bool) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.MaybeAutoCheckManagedProviderBinary(ctx, force)
 }
 
-func (d *Driver) StartBinaryInstall(ctx context.Context, opts agentsvc.ProviderInstallOptions) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) StartBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.StartManagedProviderBinaryInstall(ctx, opts)
 }
 
-func (d *Driver) StartBinaryUpdate(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) StartBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.StartManagedProviderBinaryUpdate(ctx)
 }
 
-func (d *Driver) CancelBinaryOp(ctx context.Context, operationID string) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) CancelBinaryOp(ctx context.Context, operationID string) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.CancelManagedProviderBinaryInstall(ctx, operationID)
 }
 
-func (d *Driver) UninstallBinary(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *Driver) UninstallBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.UninstallCLIRuntime(ctx, agentsvc.EngineCodex)
+	return d.svc.UninstallCLIRuntime(ctx, agentproto.EngineCodex)
 }
 
 // InterruptSession interrupts an active turn for sess across both parent and native subagent descendants.
-func (d *Driver) InterruptSession(ctx context.Context, sess agentsvc.Session) error {
+func (d *Driver) InterruptSession(ctx context.Context, sess agentproto.Session) error {
 	if d.svc == nil {
 		if reg := d.resolveSessionByIDOrThread(sess.ID, sess.ActiveNativeThreadID()); reg != nil {
 			return reg.InterruptTurn(ctx, "")

@@ -7,17 +7,17 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
 func usageCursorWindowDetails(
-	prov usagesvc.ProviderKind,
-	w usagesvc.PoolWindow,
+	prov kongproto.ProviderKind,
+	w kongproto.PoolWindow,
 	winCount int,
 	tx locales.Messages,
 ) (string, string) {
-	if prov == usagesvc.ProviderCursor {
+	if prov == kongproto.ProviderCursor {
 		switch w.ID {
 		case "totalPercentUsed":
 			if winCount == 1 {
@@ -33,7 +33,7 @@ func usageCursorWindowDetails(
 	return usageWindowTitle(w, tx), ""
 }
 
-func usageWindowTitle(w usagesvc.PoolWindow, tx locales.Messages) string {
+func usageWindowTitle(w kongproto.PoolWindow, tx locales.Messages) string {
 	switch w.ID {
 	case "autoPercentUsed":
 		return tx.UsageLimitsCursorModels()
@@ -44,13 +44,13 @@ func usageWindowTitle(w usagesvc.PoolWindow, tx locales.Messages) string {
 	case "monthly:individual":
 		return tx.UsageLimitsWindowCredit()
 	}
-	if w.Label != "" && (w.Kind == usagesvc.LimitWindowOther || strings.Contains(w.Label, "·")) {
+	if w.Label != "" && (w.Kind == kongproto.LimitWindowOther || strings.Contains(w.Label, "·")) {
 		return w.Label
 	}
 	switch w.Kind {
-	case usagesvc.LimitWindowWeekly:
+	case kongproto.LimitWindowWeekly:
 		return tx.UsageLimitsWindowWeekly()
-	case usagesvc.LimitWindowMonthly:
+	case kongproto.LimitWindowMonthly:
 		if w.Label == "Monthly credit limit" {
 			return tx.UsageLimitsWindowCredit()
 		}
@@ -60,11 +60,11 @@ func usageWindowTitle(w usagesvc.PoolWindow, tx locales.Messages) string {
 	}
 }
 
-func usagePaceTextAndColor(pace usagesvc.PaceInfo, p uiPalette, tx locales.Messages) (string, ui.Color) {
+func usagePaceTextAndColor(pace kongproto.PaceInfo, p uiPalette, tx locales.Messages) (string, ui.Color) {
 	switch pace.Direction {
-	case usagesvc.PaceAhead:
+	case kongproto.PaceAhead:
 		return tx.UsageLimitsPaceAhead(), p.Warning
-	case usagesvc.PaceUnder:
+	case kongproto.PaceUnder:
 		return tx.UsageLimitsPaceUnder(), p.Success
 	default:
 		return tx.UsageLimitsPaceOn(), p.Muted
@@ -117,8 +117,8 @@ type usagePoolRenderCtx struct {
 	t       *ui.Theme
 	p       uiPalette
 	tx      locales.Messages
-	prov    usagesvc.ProviderKind
-	win     usagesvc.PoolWindow
+	prov    kongproto.ProviderKind
+	win     kongproto.PoolWindow
 	now     time.Time
 	compact bool
 }
@@ -222,7 +222,7 @@ func (a *app) renderUsageLimitsSection(
 				if acct.UnavailableReason == "apiKey" {
 					onlyAPIKey = true
 				}
-				if acct.Driver == usagesvc.ProviderAntigravity && acct.UnavailableReason == "authUnavailable" {
+				if acct.Driver == kongproto.ProviderAntigravity && acct.UnavailableReason == "authUnavailable" {
 					antigravityAuthUnavailable = true
 				}
 			}
@@ -351,7 +351,7 @@ func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCoun
 					if rt, err := time.Parse(time.RFC3339, win.NextRefillAt); err == nil {
 						rem := rt.Sub(now)
 						if rem > 0 {
-							refillTxt := tx.UsageLimitsNextRefill(fmt.Sprintf("%d", win.NextRefillPct), usagesvc.FormatCompactDuration(rem))
+							refillTxt := tx.UsageLimitsNextRefill(fmt.Sprintf("%d", win.NextRefillPct), kongproto.FormatCompactDuration(rem))
 							ui.Text(c, refillTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 						}
 					}
@@ -383,7 +383,7 @@ func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCoun
 	})
 }
 
-func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlpha, animRemFrac float32, seg usagesvc.PoolSegment, paceLineCol ui.Color) {
+func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlpha, animRemFrac float32, seg kongproto.PoolSegment, paceLineCol ui.Color) {
 	if r.W <= 2 || r.H <= 2 {
 		return
 	}
@@ -446,19 +446,19 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlph
 	}
 }
 
-func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
+func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
 	p, now := pc.p, pc.now
 	nameText := seg.ServerLabel
 	if seg.Email != "" {
 		if a.usage.revealedEmails[seg.Email] {
 			nameText = seg.Email
 		} else {
-			nameText = usagesvc.MaskEmail(seg.Email)
+			nameText = kongproto.MaskEmail(seg.Email)
 		}
 	}
 	renderBadges := func() {
 		if creditsBadgeTxt != "" {
-			bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
+			bg, fg := usageCreditsBadgeColors(p, kongproto.IsDepletedCredits(seg.Credits))
 			ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
 				ui.Text(c, creditsBadgeTxt).
 					FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
@@ -473,7 +473,7 @@ func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRende
 		if seg.ResetsAt != "" {
 			if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
 				rem := rt.Sub(now)
-				durTxt := usagesvc.FormatCompactDuration(rem)
+				durTxt := kongproto.FormatCompactDuration(rem)
 				if rem <= 0 {
 					durTxt = "0m"
 				}
@@ -506,7 +506,7 @@ func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRende
 	})
 }
 
-func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string) {
+func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string) {
 	t, p, tx, prov, win, now := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now
 	specs := a.agentSurfaces(t, p)
 	phonePopoverOrSheet(c, btn, phonePopoverSheetOpts{key: "usage-limit-sheet-" + segKey, open: &a.usage.limitPopoverOpen, title: usageWindowTitle(win, tx),
@@ -529,7 +529,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 				})
 			}
 			if seg.Email != "" {
-				shownEmail := usagesvc.MaskEmail(seg.Email)
+				shownEmail := kongproto.MaskEmail(seg.Email)
 				if a.usage.revealedEmails[seg.Email] {
 					shownEmail = seg.Email
 				}
@@ -574,8 +574,8 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 				paceTxt, _ := usagePaceTextAndColor(seg.Pace, p, tx)
 				detailRow(tx.UsageLimitsEvenPaceLabel(), fmt.Sprintf("%d%% · %s", seg.Pace.PaceRemainingPercent, paceTxt))
 			}
-			if usagesvc.HasDisplayableCredits(seg.Credits) {
-				val := usagesvc.FormatCreditsBalance(seg.Credits.Balance)
+			if kongproto.HasDisplayableCredits(seg.Credits) {
+				val := kongproto.FormatCreditsBalance(seg.Credits.Balance)
 				if seg.Credits.Unlimited {
 					val = tx.UsageLimitsCreditsUnlimited()
 				}
@@ -631,7 +631,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 	})
 }
 
-func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usagesvc.PoolSegment, segKey string, multi bool) {
+func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string, multi bool) {
 	t, p, tx, prov := pc.t, pc.p, pc.tx, pc.prov
 	if seg.ZeroSpendCap {
 		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
@@ -642,7 +642,7 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usages
 	}
 
 	barColor := usageProviderSeriesColor(t, p, prov)
-	if prov == usagesvc.ProviderCodex {
+	if prov == kongproto.ProviderCodex {
 		barColor = p.Accent
 	}
 	fillAlpha := float32(0.24)
@@ -654,13 +654,13 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg usages
 	}
 
 	var creditsBadgeTxt string
-	if usagesvc.HasDisplayableCredits(seg.Credits) {
+	if kongproto.HasDisplayableCredits(seg.Credits) {
 		if seg.Credits.Unlimited {
 			creditsBadgeTxt = tx.UsageLimitsCreditsUnlimitedBadge()
 		} else if multi {
-			creditsBadgeTxt = tx.UsageLimitsCreditsBadgeCompact(usagesvc.FormatCreditsBalance(seg.Credits.Balance))
+			creditsBadgeTxt = tx.UsageLimitsCreditsBadgeCompact(kongproto.FormatCreditsBalance(seg.Credits.Balance))
 		} else {
-			creditsBadgeTxt = tx.UsageLimitsCreditsBadge(usagesvc.FormatCreditsBalance(seg.Credits.Balance))
+			creditsBadgeTxt = tx.UsageLimitsCreditsBadge(kongproto.FormatCreditsBalance(seg.Credits.Balance))
 		}
 	}
 	labelParts := []string{}

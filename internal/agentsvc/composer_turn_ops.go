@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,7 +18,7 @@ const crossEngineSteerStopTimeout = 8 * time.Second
 
 // SteerTurn injects a steering message into an active turn, switches engines when
 // opts.Engine differs from the running engine, or falls back to starting a new turn.
-func (s *Service) SteerTurn(ctx context.Context, opts StartTurnOptions) (Session, string, error) {
+func (s *Service) SteerTurn(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.Session, string, error) {
 	sess, turnID, _, err := s.SteerTurnDetailed(ctx, opts)
 	return sess, turnID, err
 }
@@ -25,23 +26,23 @@ func (s *Service) SteerTurn(ctx context.Context, opts StartTurnOptions) (Session
 // SteerTurnDetailed injects a steering message into an active turn (steered == true),
 // interrupts and hands off to opts.Engine when steering across engines (steered == false),
 // or falls back to starting a new turn when idle (steered == false).
-func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) (Session, string, bool, error) {
+func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
 	trimmedPrompt := strings.TrimSpace(opts.Prompt)
 	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
 	cleanMentions := normalizeMentionInputs(opts.Mentions)
 	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
-		return Session{}, "", false, errors.New("prompt must not be empty")
+		return agentproto.Session{}, "", false, errors.New("prompt must not be empty")
 	}
 
 	sess, _, ok := s.store.FindSession(opts.SessionID)
 	if !ok {
-		return Session{}, "", false, ErrSessionNotFound
+		return agentproto.Session{}, "", false, ErrSessionNotFound
 	}
 	if sess.ResourcePaused() {
-		return sess, "", false, ErrResourcePaused
+		return sess, "", false, agentproto.ErrResourcePaused
 	}
-	if targetEngine := strings.TrimSpace(opts.Engine); targetEngine != "" && NormalizeEngine(targetEngine) != sess.EffectiveEngine() {
+	if targetEngine := strings.TrimSpace(opts.Engine); targetEngine != "" && agentproto.NormalizeEngine(targetEngine) != sess.EffectiveEngine() {
 		return s.steerCrossEngineTurn(ctx, sess, opts)
 	}
 	if sess.Status == "running" {
@@ -53,7 +54,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	}
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
 		if psErr != nil {
-			return Session{}, "", false, psErr
+			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
 			s.resetSchedulerLoopCount(sess.ID)
@@ -61,21 +62,21 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 		}
 		return psSess, psTurnID, psSteered, nil
 	}
-	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.ToTurnOptions())
 	return startedSess, startedTurn, false, err
 }
 
-func (s *Service) steerCrossEngineTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
+func (s *Service) steerCrossEngineTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if s.liveProviderSessionHasBackgroundTasks(sess.ID) {
-		return Session{}, "", false, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+		return agentproto.Session{}, "", false, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}
 
 	handoff, ok := s.beginCrossEngineSteerHandoff(sess.ID)
 	if !ok {
-		return Session{}, "", false, errors.New("cross-engine steer already in progress")
+		return agentproto.Session{}, "", false, errors.New("cross-engine steer already in progress")
 	}
 	started := false
 	defer func() {
@@ -87,10 +88,10 @@ func (s *Service) steerCrossEngineTurn(ctx context.Context, sess Session, opts S
 
 	latest, _, found := s.store.FindSession(sess.ID)
 	if !found {
-		return Session{}, "", false, ErrSessionNotFound
+		return agentproto.Session{}, "", false, ErrSessionNotFound
 	}
 	if latest.ResourcePaused() {
-		return latest, "", false, ErrResourcePaused
+		return latest, "", false, agentproto.ErrResourcePaused
 	}
 
 	wasBackendBusy := s.hasActiveTurnOrWorkForSession(sess.ID)
@@ -99,12 +100,12 @@ func (s *Service) steerCrossEngineTurn(ctx context.Context, sess Session, opts S
 		if wasBackendBusy {
 			if waitErr := s.waitForCrossEngineSteerSettle(ctx, sess.ID, handoff); waitErr != nil {
 				if intrErr != nil {
-					return Session{}, "", false, errors.Join(intrErr, waitErr)
+					return agentproto.Session{}, "", false, errors.Join(intrErr, waitErr)
 				}
-				return Session{}, "", false, waitErr
+				return agentproto.Session{}, "", false, waitErr
 			}
 		} else if intrErr != nil && ctx.Err() != nil {
-			return Session{}, "", false, intrErr
+			return agentproto.Session{}, "", false, intrErr
 		}
 	}
 
@@ -113,9 +114,9 @@ func (s *Service) steerCrossEngineTurn(ctx context.Context, sess Session, opts S
 	// dips to 0 and idle server-restart monitors cannot interrupt the switch.
 	s.markCrossEngineSteerLaunching(sess.ID, handoff)
 
-	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.ToTurnOptions())
 	if err != nil {
-		return Session{}, "", false, err
+		return agentproto.Session{}, "", false, err
 	}
 	started = true
 	s.NotifyUserInterjection(sess.ID, opts.Prompt)
@@ -173,7 +174,7 @@ func (s *Service) endProjectFileSearch(projectID string, seq uint64) {
 }
 
 // SearchFiles searches files in projectID via Codex fuzzy file search, with shallow empty-query fallback.
-func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limit int) ([]FuzzyFileHit, error) {
+func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limit int) ([]agentproto.FuzzyFileHit, error) {
 	proj, ok := s.store.FindProject(projectID)
 	if !ok {
 		return nil, ErrProjectNotFound
@@ -189,8 +190,8 @@ func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limi
 	_, seq := s.beginProjectFileSearch(proj.ID, cancel)
 	defer s.endProjectFileSearch(proj.ID, seq)
 
-	var hits []FuzzyFileHit
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+	var hits []agentproto.FuzzyFileHit
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if ws, ok := drv.(WorkspaceFileSearcher); ok && ws != nil {
 			res, err := ws.SearchFiles(searchCtx, []string{proj.RootPath}, query, limit)
 			if err != nil {
@@ -211,14 +212,14 @@ func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limi
 		hits = listShallowWorkspaceFiles(proj.RootPath, limit)
 	}
 	if hits == nil {
-		return []FuzzyFileHit{}, nil
+		return []agentproto.FuzzyFileHit{}, nil
 	}
 	return hits, nil
 }
 
-func listShallowWorkspaceFiles(rootPath string, limit int) []FuzzyFileHit {
+func listShallowWorkspaceFiles(rootPath string, limit int) []agentproto.FuzzyFileHit {
 	if limit <= 0 || rootPath == "" {
-		return []FuzzyFileHit{}
+		return []agentproto.FuzzyFileHit{}
 	}
 	type dirFrame struct {
 		rel   string
@@ -226,7 +227,7 @@ func listShallowWorkspaceFiles(rootPath string, limit int) []FuzzyFileHit {
 	}
 	queue := []dirFrame{{rel: "", depth: 0}}
 	visitedDirs := 0
-	hits := make([]FuzzyFileHit, 0, limit)
+	hits := make([]agentproto.FuzzyFileHit, 0, limit)
 
 	for len(queue) > 0 && len(hits) < limit && visitedDirs < shallowWalkMaxVisited {
 		frame := queue[0]
@@ -267,7 +268,7 @@ func listShallowWorkspaceFiles(rootPath string, limit int) []FuzzyFileHit {
 			if frame.rel != "" {
 				relPath = filepath.ToSlash(filepath.Join(frame.rel, name))
 			}
-			hits = append(hits, FuzzyFileHit{
+			hits = append(hits, agentproto.FuzzyFileHit{
 				Root:     rootPath,
 				Path:     relPath,
 				FileName: name,
@@ -280,20 +281,20 @@ func listShallowWorkspaceFiles(rootPath string, limit int) []FuzzyFileHit {
 
 // ListSkills returns merged skills scoped to projectID across engines (legacy union view),
 // backed by a per-project cache unless forceReload is true.
-func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload bool) ([]SkillMeta, error) {
+func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload bool) ([]agentproto.SkillMeta, error) {
 	return s.ListSkillsForEngine(ctx, projectID, "", forceReload)
 }
 
 // ListSkillsForEngine returns skills actually available to `engine` in `projectID`
 // (or the legacy cross-engine union when `engine == ""`), backed by a cache keyed by `(rootPath, engine)`.
-func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine string, forceReload bool) ([]SkillMeta, error) {
+func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine string, forceReload bool) ([]agentproto.SkillMeta, error) {
 	proj, ok := s.store.FindProject(projectID)
 	if !ok {
 		return nil, ErrProjectNotFound
 	}
 	normEng := ""
 	if strings.TrimSpace(engine) != "" {
-		normEng = NormalizeEngine(engine)
+		normEng = agentproto.NormalizeEngine(engine)
 	}
 	cacheKey := filepath.Clean(proj.RootPath)
 	if normEng != "" {
@@ -305,14 +306,14 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		}
 	}
 
-	storeAndReturn := func(list []SkillMeta) ([]SkillMeta, error) {
+	storeAndReturn := func(list []agentproto.SkillMeta) ([]agentproto.SkillMeta, error) {
 		s.skills.Put(cacheKey, list)
 		return list, nil
 	}
 
 	if normEng != "" {
-		if normEng == EngineCodex && forceReload {
-			if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if normEng == agentproto.EngineCodex && forceReload {
+			if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 				if rp, ok := drv.(SkillsReloadProvider); ok && rp != nil {
 					skills, err := rp.ListProjectSkillsReload(ctx, proj.RootPath, true)
 					if err != nil {
@@ -329,7 +330,7 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		return storeAndReturn(skills)
 	}
 
-	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+	if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
 		if rp, ok := drv.(SkillsReloadProvider); ok && rp != nil {
 			skills, err := rp.ListUnionProjectSkills(ctx, proj, forceReload)
 			if err != nil {
@@ -386,7 +387,7 @@ func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 				s.clearPreCompactionTokens(sess.ID)
 				return fmt.Errorf("compact session: %w", err)
 			}
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "compacted",
 				SessionID: sess.ID,
 				ThreadID:  managed.ps.NativeThreadID(),

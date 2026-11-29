@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"slices"
 	"sort"
 	"strings"
@@ -12,9 +13,9 @@ import (
 )
 
 // SetScheduledTaskEnabled pauses or enables a scheduled task.
-func (s *Service) SetScheduledTaskEnabled(input ScheduledTaskSetEnabledInput) (ScheduledTask, error) {
+func (s *Service) SetScheduledTaskEnabled(input agentproto.ScheduledTaskSetEnabledInput) (agentproto.ScheduledTask, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTask{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTask{}, errors.New("scheduled task service unavailable")
 	}
 	id := strings.TrimSpace(input.ID)
 	m := s.schedTasks
@@ -22,7 +23,7 @@ func (s *Service) SetScheduledTaskEnabled(input ScheduledTaskSetEnabledInput) (S
 	rec, ok := m.tasks[id]
 	if !ok {
 		m.mu.Unlock()
-		return ScheduledTask{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTask{}, ErrScheduledTaskNotFound
 	}
 	if rec.Task.Enabled == input.Enabled {
 		out := s.decorateTaskLocked(rec)
@@ -30,18 +31,18 @@ func (s *Service) SetScheduledTaskEnabled(input ScheduledTaskSetEnabledInput) (S
 		return out, nil
 	}
 	now := s.currentTime()
-	if input.Enabled && rec.Task.Schedule.Type == ScheduleTypeOnce {
-		if NextScheduledRunAt(rec.Task.Schedule, now) == nil {
+	if input.Enabled && rec.Task.Schedule.Type == agentproto.ScheduleTypeOnce {
+		if agentproto.NextScheduledRunAt(rec.Task.Schedule, now) == nil {
 			m.mu.Unlock()
-			return ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
+			return agentproto.ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
 		}
 	}
 	prev := rec.Task.Clone()
 	rec.Task.Enabled = input.Enabled
-	rec.Task.UpdatedAt = FormatScheduledISO(now)
+	rec.Task.UpdatedAt = agentproto.FormatScheduledISO(now)
 	if input.Enabled {
-		if next := NextScheduledRunAt(rec.Task.Schedule, now); next != nil {
-			rec.Task.NextRunAt = FormatScheduledISO(*next)
+		if next := agentproto.NextScheduledRunAt(rec.Task.Schedule, now); next != nil {
+			rec.Task.NextRunAt = agentproto.FormatScheduledISO(*next)
 		} else {
 			rec.Task.NextRunAt = ""
 		}
@@ -56,7 +57,7 @@ func (s *Service) SetScheduledTaskEnabled(input ScheduledTaskSetEnabledInput) (S
 			m.releaseReplayKeyLocked(deliveryID)
 			for i := range m.deliveries[id] {
 				if m.deliveries[id][i].ID == deliveryID {
-					m.deliveries[id][i].Outcome = WebhookOutcomeDispatchFailed
+					m.deliveries[id][i].Outcome = agentproto.WebhookOutcomeDispatchFailed
 					m.deliveries[id][i].Error = "The task was paused before this delivery ran."
 					break
 				}
@@ -66,7 +67,7 @@ func (s *Service) SetScheduledTaskEnabled(input ScheduledTaskSetEnabledInput) (S
 	if err := s.saveScheduledTasksLocked(); err != nil {
 		rec.Task = prev
 		m.mu.Unlock()
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 	out := s.decorateTaskLocked(rec)
 	m.mu.Unlock()
@@ -167,35 +168,35 @@ func (s *Service) DeleteScheduledTasksForProject(projectID string) {
 }
 
 // RotateScheduledTaskWebhookToken replaces a webhook task's secret URL token.
-func (s *Service) RotateScheduledTaskWebhookToken(id string) (ScheduledTask, error) {
+func (s *Service) RotateScheduledTaskWebhookToken(id string) (agentproto.ScheduledTask, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTask{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTask{}, errors.New("scheduled task service unavailable")
 	}
 	id = strings.TrimSpace(id)
 	tok, err := generateSecureToken(32)
 	if err != nil {
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 	m := s.schedTasks
 	m.mu.Lock()
 	rec, ok := m.tasks[id]
 	if !ok {
 		m.mu.Unlock()
-		return ScheduledTask{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTask{}, ErrScheduledTaskNotFound
 	}
-	if rec.Task.Schedule.Type != ScheduleTypeWebhook {
+	if rec.Task.Schedule.Type != agentproto.ScheduleTypeWebhook {
 		m.mu.Unlock()
-		return ScheduledTask{}, errors.New("only webhook tasks have a URL token")
+		return agentproto.ScheduledTask{}, errors.New("only webhook tasks have a URL token")
 	}
 	prevTok := rec.WebhookToken
 	prevUpd := rec.Task.UpdatedAt
 	rec.WebhookToken = tok
-	rec.Task.UpdatedAt = FormatScheduledISO(s.currentTime())
+	rec.Task.UpdatedAt = agentproto.FormatScheduledISO(s.currentTime())
 	if err := s.saveScheduledTasksLocked(); err != nil {
 		rec.WebhookToken = prevTok
 		rec.Task.UpdatedAt = prevUpd
 		m.mu.Unlock()
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 	out := s.decorateTaskLocked(rec)
 	m.mu.Unlock()
@@ -205,9 +206,9 @@ func (s *Service) RotateScheduledTaskWebhookToken(id string) (ScheduledTask, err
 }
 
 // RunScheduledTaskNow immediately dispatches a non-webhook task.
-func (s *Service) RunScheduledTaskNow(ctx context.Context, id string) (ScheduledTaskRunNowResult, error) {
+func (s *Service) RunScheduledTaskNow(ctx context.Context, id string) (agentproto.ScheduledTaskRunNowResult, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTaskRunNowResult{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTaskRunNowResult{}, errors.New("scheduled task service unavailable")
 	}
 	id = strings.TrimSpace(id)
 	m := s.schedTasks
@@ -215,41 +216,41 @@ func (s *Service) RunScheduledTaskNow(ctx context.Context, id string) (Scheduled
 	rec, ok := m.tasks[id]
 	if !ok {
 		m.mu.Unlock()
-		return ScheduledTaskRunNowResult{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTaskRunNowResult{}, ErrScheduledTaskNotFound
 	}
 	task := s.decorateTaskLocked(rec)
 	m.mu.Unlock()
 
-	if task.Schedule.Type == ScheduleTypeWebhook {
-		return ScheduledTaskRunNowResult{}, errors.New("webhook tasks run when their URL receives a request")
+	if task.Schedule.Type == agentproto.ScheduleTypeWebhook {
+		return agentproto.ScheduledTaskRunNowResult{}, errors.New("webhook tasks run when their URL receives a request")
 	}
 	updated, sessionID, err := s.executeScheduledTask(ctx, task, "manual", "")
 	if err != nil {
-		return ScheduledTaskRunNowResult{}, err
+		return agentproto.ScheduledTaskRunNowResult{}, err
 	}
-	return ScheduledTaskRunNowResult{
+	return agentproto.ScheduledTaskRunNowResult{
 		Task:      updated,
 		SessionID: sessionID,
 	}, nil
 }
 
 // ListScheduledTaskWebhookDeliveries lists recent webhook delivery summaries for taskID.
-func (s *Service) ListScheduledTaskWebhookDeliveries(taskID string) (ScheduledTaskListWebhookDeliveriesResult, error) {
+func (s *Service) ListScheduledTaskWebhookDeliveries(taskID string) (agentproto.ScheduledTaskListWebhookDeliveriesResult, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTaskListWebhookDeliveriesResult{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTaskListWebhookDeliveriesResult{}, errors.New("scheduled task service unavailable")
 	}
 	taskID = strings.TrimSpace(taskID)
 	m := s.schedTasks
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.tasks[taskID]; !ok {
-		return ScheduledTaskListWebhookDeliveriesResult{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTaskListWebhookDeliveriesResult{}, ErrScheduledTaskNotFound
 	}
 	list := m.deliveries[taskID]
-	out := make([]ScheduledTaskWebhookDeliverySummary, 0, len(list))
+	out := make([]agentproto.ScheduledTaskWebhookDeliverySummary, 0, len(list))
 	for _, d := range list {
 		sum := d.ScheduledTaskWebhookDeliverySummary
-		if p, ok := m.pending[d.ID]; ok && (p.State == "pending" || p.State == "dispatching") && sum.Outcome == WebhookOutcomeAccepted {
+		if p, ok := m.pending[d.ID]; ok && (p.State == "pending" || p.State == "dispatching") && sum.Outcome == agentproto.WebhookOutcomeAccepted {
 			sum.PendingWindow = true
 		} else {
 			sum.PendingWindow = false
@@ -257,13 +258,13 @@ func (s *Service) ListScheduledTaskWebhookDeliveries(taskID string) (ScheduledTa
 		sum.MissingFields = slices.Clone(sum.MissingFields)
 		out = append(out, sum)
 	}
-	return ScheduledTaskListWebhookDeliveriesResult{Deliveries: out}, nil
+	return agentproto.ScheduledTaskListWebhookDeliveriesResult{Deliveries: out}, nil
 }
 
 // GetScheduledTaskWebhookDelivery returns the full detail record for one webhook delivery.
-func (s *Service) GetScheduledTaskWebhookDelivery(taskID, deliveryID string) (ScheduledTaskGetWebhookDeliveryResult, error) {
+func (s *Service) GetScheduledTaskWebhookDelivery(taskID, deliveryID string) (agentproto.ScheduledTaskGetWebhookDeliveryResult, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTaskGetWebhookDeliveryResult{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTaskGetWebhookDeliveryResult{}, errors.New("scheduled task service unavailable")
 	}
 	taskID = strings.TrimSpace(taskID)
 	deliveryID = strings.TrimSpace(deliveryID)
@@ -273,7 +274,7 @@ func (s *Service) GetScheduledTaskWebhookDelivery(taskID, deliveryID string) (Sc
 	for _, d := range m.deliveries[taskID] {
 		if d.ID == deliveryID {
 			cp := d
-			if p, ok := m.pending[d.ID]; ok && (p.State == "pending" || p.State == "dispatching") && cp.Outcome == WebhookOutcomeAccepted {
+			if p, ok := m.pending[d.ID]; ok && (p.State == "pending" || p.State == "dispatching") && cp.Outcome == agentproto.WebhookOutcomeAccepted {
 				cp.PendingWindow = true
 			} else {
 				cp.PendingWindow = false
@@ -285,20 +286,20 @@ func (s *Service) GetScheduledTaskWebhookDelivery(taskID, deliveryID string) (Sc
 					cp.Headers[k] = v
 				}
 			}
-			return ScheduledTaskGetWebhookDeliveryResult{Delivery: cp}, nil
+			return agentproto.ScheduledTaskGetWebhookDeliveryResult{Delivery: cp}, nil
 		}
 	}
-	return ScheduledTaskGetWebhookDeliveryResult{}, ErrWebhookDeliveryNotFound
+	return agentproto.ScheduledTaskGetWebhookDeliveryResult{}, ErrWebhookDeliveryNotFound
 }
 
 // DeleteScheduledTaskWebhookDeliveries deletes matching or all webhook delivery records for taskID.
-func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDeleteWebhookDeliveriesInput) (ScheduledTaskDeleteWebhookDeliveriesResult, error) {
+func (s *Service) DeleteScheduledTaskWebhookDeliveries(input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput) (agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("scheduled task service unavailable")
 	}
 	taskID := strings.TrimSpace(input.ID)
 	if taskID == "" {
-		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("id is required")
+		return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("id is required")
 	}
 	singleID := strings.TrimSpace(input.DeliveryID)
 	targets := make(map[string]bool, len(input.DeliveryIDs)+1)
@@ -311,18 +312,18 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 		}
 	}
 	if !input.All && len(targets) == 0 {
-		return ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("delivery_id, delivery_ids, or all is required")
+		return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, errors.New("delivery_id, delivery_ids, or all is required")
 	}
 
 	m := s.schedTasks
 	m.mu.Lock()
 	if _, ok := m.tasks[taskID]; !ok {
 		m.mu.Unlock()
-		return ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrScheduledTaskNotFound
 	}
 
 	list := m.deliveries[taskID]
-	var prevDeliveries []ScheduledTaskWebhookDelivery
+	var prevDeliveries []agentproto.ScheduledTaskWebhookDelivery
 	var prevPending map[string]*persistedWebhookPending
 	var prevReplay []persistedWebhookReplayKey
 	snapshotForRollback := func() {
@@ -368,7 +369,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 			}
 		}
 	} else {
-		kept := make([]ScheduledTaskWebhookDelivery, 0, len(list))
+		kept := make([]agentproto.ScheduledTaskWebhookDelivery, 0, len(list))
 		for _, d := range list {
 			if targets[d.ID] {
 				snapshotForRollback()
@@ -380,7 +381,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 		}
 		if deleted == 0 && len(input.DeliveryIDs) == 0 && singleID != "" {
 			m.mu.Unlock()
-			return ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrWebhookDeliveryNotFound
+			return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, ErrWebhookDeliveryNotFound
 		}
 		if deleted > 0 {
 			if len(kept) == 0 {
@@ -399,7 +400,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 				m.replayKeys = prevReplay
 			}
 			m.mu.Unlock()
-			return ScheduledTaskDeleteWebhookDeliveriesResult{}, err
+			return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, err
 		}
 	}
 	remaining := len(m.deliveries[taskID])
@@ -408,7 +409,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 	if cancelledPending {
 		s.rescheduleScheduledTasks()
 	}
-	return ScheduledTaskDeleteWebhookDeliveriesResult{
+	return agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{
 		DeletedCount: deleted,
 		Remaining:    remaining,
 	}, nil
@@ -420,7 +421,7 @@ func (s *Service) DeleteScheduledTaskWebhookDeliveries(input ScheduledTaskDelete
 // unsettled scheduled-task session automatically transitions to Settled.
 const ScheduledSessionAutoSettleAfter = 24 * time.Hour
 
-func isAutoSettleScheduledCandidate(sess Session) bool {
+func isAutoSettleScheduledCandidate(sess agentproto.Session) bool {
 	if strings.TrimSpace(sess.ScheduledTaskID) == "" {
 		return false
 	}
@@ -535,10 +536,10 @@ func (s *Service) rescheduleScheduledTasks() {
 	}
 	for _, rec := range m.tasks {
 		t := rec.Task
-		if !t.Enabled || t.NextRunAt == "" || t.LastRunStatus == ScheduledRunStatusRunning {
+		if !t.Enabled || t.NextRunAt == "" || t.LastRunStatus == agentproto.ScheduledRunStatusRunning {
 			continue
 		}
-		if parsed, ok := ParseScheduledISO(t.NextRunAt); ok {
+		if parsed, ok := agentproto.ParseScheduledISO(t.NextRunAt); ok {
 			ms := parsed.UnixMilli()
 			if earliestMs == 0 || ms < earliestMs {
 				earliestMs = ms
@@ -608,16 +609,16 @@ func (s *Service) runDueScheduledWork(ctx context.Context) {
 		return
 	}
 	type dueEntry struct {
-		task  ScheduledTask
+		task  agentproto.ScheduledTask
 		dueAt time.Time
 	}
 	var dueTasks []dueEntry
 	for _, rec := range m.tasks {
 		t := rec.Task
-		if !t.Enabled || t.NextRunAt == "" || t.LastRunStatus == ScheduledRunStatusRunning {
+		if !t.Enabled || t.NextRunAt == "" || t.LastRunStatus == agentproto.ScheduledRunStatusRunning {
 			continue
 		}
-		if dueAt, ok := ParseScheduledISO(t.NextRunAt); ok && !dueAt.After(now) {
+		if dueAt, ok := agentproto.ParseScheduledISO(t.NextRunAt); ok && !dueAt.After(now) {
 			dueTasks = append(dueTasks, dueEntry{
 				task:  s.decorateTaskLocked(rec),
 				dueAt: dueAt,
@@ -649,7 +650,7 @@ func (s *Service) runDueScheduledWork(ctx context.Context) {
 		if s.isClosed() {
 			break
 		}
-		if IsMissedFixedTimeRun(entry.task.Schedule, entry.dueAt, now) {
+		if agentproto.IsMissedFixedTimeRun(entry.task.Schedule, entry.dueAt, now) {
 			s.rescheduleMissedTask(entry.task, now, "Missed a scheduled run because the server was not running at that time.")
 			continue
 		}
@@ -672,7 +673,7 @@ func (s *Service) runDueScheduledWork(ctx context.Context) {
 	s.rescheduleScheduledTasks()
 }
 
-func (s *Service) rescheduleMissedTask(task ScheduledTask, now time.Time, runErr string) {
+func (s *Service) rescheduleMissedTask(task agentproto.ScheduledTask, now time.Time, runErr string) {
 	m := s.schedTasks
 	m.mu.Lock()
 	rec, ok := m.tasks[task.ID]
@@ -680,10 +681,10 @@ func (s *Service) rescheduleMissedTask(task ScheduledTask, now time.Time, runErr
 		m.mu.Unlock()
 		return
 	}
-	rec.Task.UpdatedAt = FormatScheduledISO(now)
+	rec.Task.UpdatedAt = agentproto.FormatScheduledISO(now)
 	if rec.Task.Enabled {
-		if next := NextScheduledRunAt(rec.Task.Schedule, now); next != nil {
-			rec.Task.NextRunAt = FormatScheduledISO(*next)
+		if next := agentproto.NextScheduledRunAt(rec.Task.Schedule, now); next != nil {
+			rec.Task.NextRunAt = agentproto.FormatScheduledISO(*next)
 		} else {
 			rec.Task.NextRunAt = ""
 		}
@@ -691,7 +692,7 @@ func (s *Service) rescheduleMissedTask(task ScheduledTask, now time.Time, runErr
 		rec.Task.NextRunAt = ""
 	}
 	if runErr != "" && rec.Task.LastRunStatus == task.LastRunStatus && rec.Task.LastRunError == task.LastRunError {
-		rec.Task.LastRunStatus = ScheduledRunStatusFailed
+		rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
 		rec.Task.LastRunError = runErr
 	}
 	_ = s.saveScheduledTasksLocked()

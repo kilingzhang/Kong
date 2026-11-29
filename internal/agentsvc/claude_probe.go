@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"maps"
 	"net/url"
 	"os"
@@ -277,7 +278,7 @@ func ProbeClaudeWorkspaceSnapshot(
 	binaryPath, configDir, cwd string,
 	baseEnv []string,
 	configuredEnv map[string]string,
-) (ClaudeCapabilitiesProbe, error) {
+) (agentproto.ClaudeCapabilitiesProbe, error) {
 	return probeClaudeCapabilitiesWithOptions(ctx, binaryPath, configDir, cwd, baseEnv, configuredEnv, nil)
 }
 
@@ -326,36 +327,36 @@ func probeClaudeCapabilitiesWithOptions(
 	baseEnv []string,
 	configuredEnv map[string]string,
 	pluginDirs []string,
-) (ClaudeCapabilitiesProbe, error) {
+) (agentproto.ClaudeCapabilitiesProbe, error) {
 	bin := strings.TrimSpace(binaryPath)
 	if bin == "" {
-		return ClaudeCapabilitiesProbe{}, errors.New("claude binary path is empty")
+		return agentproto.ClaudeCapabilitiesProbe{}, errors.New("claude binary path is empty")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, claudeProbeTimeout)
 	defer cancel()
 
 	proc, err := startClaudeProbeProcess(probeCtx, bin, configDir, probeCwd, baseEnv, configuredEnv, pluginDirs)
 	if err != nil {
-		return ClaudeCapabilitiesProbe{}, err
+		return agentproto.ClaudeCapabilitiesProbe{}, err
 	}
 
 	initReq := `{"type":"control_request","request_id":"kong-probe-init","request":{"subtype":"initialize"}}` + "\n"
 	if _, err := io.WriteString(proc.stdin, initReq); err != nil {
 		proc.cleanup(0)
-		return ClaudeCapabilitiesProbe{}, err
+		return agentproto.ClaudeCapabilitiesProbe{}, err
 	}
 
 	out, gotInit, err := collectClaudeProbeResponses(probeCtx, proc.stdin, proc.stdout)
 	if err != nil {
 		proc.cleanup(0)
-		return ClaudeCapabilitiesProbe{}, err
+		return agentproto.ClaudeCapabilitiesProbe{}, err
 	}
 	if !gotInit {
 		proc.cleanup(0)
 		if probeCtx.Err() != nil {
-			return ClaudeCapabilitiesProbe{}, probeCtx.Err()
+			return agentproto.ClaudeCapabilitiesProbe{}, probeCtx.Err()
 		}
-		return ClaudeCapabilitiesProbe{}, errors.New("claude capability probe ended before initialize completed")
+		return agentproto.ClaudeCapabilitiesProbe{}, errors.New("claude capability probe ended before initialize completed")
 	}
 
 	// Match T3 Code ClaudeProvider: when gateway model discovery is enabled with a custom endpoint,
@@ -454,7 +455,7 @@ func startClaudeProbeProcess(
 	}, nil
 }
 
-func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdout io.Reader) (ClaudeCapabilitiesProbe, bool, error) {
+func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdout io.Reader) (agentproto.ClaudeCapabilitiesProbe, bool, error) {
 	// Read stdout on a goroutine so a 4s sub-request deadline for get_settings/get_usage can stop
 	// waiting WITHOUT killing the CLI process before gatewayGrace runs (matching T3 Code ClaudeProvider:553-612).
 	respCh := make(chan claudeProbeControlResponse, 16)
@@ -480,7 +481,7 @@ func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdo
 	}()
 
 	var (
-		out         ClaudeCapabilitiesProbe
+		out         agentproto.ClaudeCapabilitiesProbe
 		gotInit     bool
 		gotSettings bool
 		gotUsage    bool
@@ -503,7 +504,7 @@ func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdo
 					if errMsg == "" {
 						errMsg = "claude initialize probe failed"
 					}
-					return ClaudeCapabilitiesProbe{}, false, errors.New(errMsg)
+					return agentproto.ClaudeCapabilitiesProbe{}, false, errors.New(errMsg)
 				}
 				gotInit = true
 				parseClaudeInitProbeResponse(msg.Response.Response, &out)
@@ -547,7 +548,7 @@ func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdo
 	return out, gotInit, nil
 }
 
-func populateClaudeProbeFooterMetadata(out *ClaudeCapabilitiesProbe, configDir, effCwd, effectiveBaseURL string) {
+func populateClaudeProbeFooterMetadata(out *agentproto.ClaudeCapabilitiesProbe, configDir, effCwd, effectiveBaseURL string) {
 	out.WorkspaceID = readClaudeOrgIDFromConfig(configDir)
 	out.ProbeCwd = effCwd
 	out.SettingsFingerprint = claudeModelSettingsFingerprint(configDir, effCwd)
@@ -597,7 +598,7 @@ type claudeInitProbeCommand struct {
 	ArgumentHint string `json:"argumentHint"`
 }
 
-func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesProbe) {
+func parseClaudeInitProbeResponse(raw json.RawMessage, out *agentproto.ClaudeCapabilitiesProbe) {
 	var init struct {
 		Version       string `json:"claude_code_version"`
 		FastModeState string `json:"fast_mode_state"`
@@ -628,7 +629,7 @@ func parseClaudeInitProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesPr
 	mergeClaudeInitSlashCommands(init.Commands, out)
 }
 
-func parseClaudeInitModels(models []claudeInitProbeModel, out *ClaudeCapabilitiesProbe) {
+func parseClaudeInitModels(models []claudeInitProbeModel, out *agentproto.ClaudeCapabilitiesProbe) {
 	defaultResolved := ""
 	for _, m := range models {
 		if strings.TrimSpace(m.Value) == "default" {
@@ -637,8 +638,8 @@ func parseClaudeInitModels(models []claudeInitProbeModel, out *ClaudeCapabilitie
 		}
 	}
 
-	builtInBySlug := make(map[string]ModelOption)
-	for _, bm := range BuiltInClaudeModels() {
+	builtInBySlug := make(map[string]agentproto.ModelOption)
+	for _, bm := range agentproto.BuiltInClaudeModels() {
 		builtInBySlug[strings.ToLower(bm.Model)] = bm
 	}
 
@@ -684,7 +685,7 @@ func parseClaudeInitModels(models []claudeInitProbeModel, out *ClaudeCapabilitie
 	}
 }
 
-func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved string) ModelOption {
+func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved string) agentproto.ModelOption {
 	display := strings.TrimSpace(m.DisplayName)
 	if display == "" {
 		display = slug
@@ -711,9 +712,9 @@ func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved st
 	}
 	tiers := []string{"standard"}
 	lowSlug := strings.ToLower(slug)
-	bm, hasBuiltIn := ResolveClaudeCatalogModel(BuiltInClaudeModels(), slug)
+	bm, hasBuiltIn := agentproto.ResolveClaudeCatalogModel(agentproto.BuiltInClaudeModels(), slug)
 	if !hasBuiltIn && strings.TrimSpace(m.ResolvedModel) != "" {
-		bm, hasBuiltIn = ResolveClaudeCatalogModel(BuiltInClaudeModels(), m.ResolvedModel)
+		bm, hasBuiltIn = agentproto.ResolveClaudeCatalogModel(agentproto.BuiltInClaudeModels(), m.ResolvedModel)
 	}
 	supportsFast := false
 	if m.SupportsFastMode != nil {
@@ -747,7 +748,7 @@ func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved st
 		}
 	}
 
-	opt := ModelOption{
+	opt := agentproto.ModelOption{
 		ID:                     slug,
 		Model:                  slug,
 		DisplayName:            display,
@@ -786,11 +787,11 @@ func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved st
 	return opt
 }
 
-func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *ClaudeCapabilitiesProbe) {
+func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *agentproto.ClaudeCapabilitiesProbe) {
 	// Merge slash commands preserving richer CLI descriptions/hints (including for `compact`) and inject `/usage-limits`.
 	cmdIndex := map[string]int{"compact": 0}
 	out.SlashCommands = []string{"compact"}
-	out.SlashCommandDetails = []ClaudeSlashCommand{{Name: "compact", Description: "Summarize conversation history to free context"}}
+	out.SlashCommandDetails = []agentproto.ClaudeSlashCommand{{Name: "compact", Description: "Summarize conversation history to free context"}}
 	for _, cmd := range commands {
 		name := strings.TrimLeft(strings.TrimSpace(cmd.Name), "/")
 		if name == "" {
@@ -810,7 +811,7 @@ func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *Claude
 		}
 		cmdIndex[low] = len(out.SlashCommandDetails)
 		out.SlashCommands = append(out.SlashCommands, name)
-		out.SlashCommandDetails = append(out.SlashCommandDetails, ClaudeSlashCommand{
+		out.SlashCommandDetails = append(out.SlashCommandDetails, agentproto.ClaudeSlashCommand{
 			Name:         name,
 			Description:  desc,
 			ArgumentHint: hint,
@@ -818,7 +819,7 @@ func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *Claude
 	}
 	if _, exists := cmdIndex["usage-limits"]; !exists {
 		out.SlashCommands = append(out.SlashCommands, "usage-limits")
-		out.SlashCommandDetails = append(out.SlashCommandDetails, ClaudeSlashCommand{
+		out.SlashCommandDetails = append(out.SlashCommandDetails, agentproto.ClaudeSlashCommand{
 			Name:        "usage-limits",
 			Description: "Inspect Claude usage quota and reset times",
 		})

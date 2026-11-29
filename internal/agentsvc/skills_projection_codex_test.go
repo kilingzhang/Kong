@@ -5,6 +5,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,17 +138,17 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 	}
 
 	// Verify AntigravityDriver is registered and resolved by DriverForProfile.
-	agyDrv, ok := svc.DriverForProfile(agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"})
+	agyDrv, ok := svc.DriverForProfile(agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"})
 	if !ok || agyDrv == nil || agyDrv.Name() != agentsvc.DriverAntigravity {
 		t.Fatalf("expected AntigravityDriver for acp:antigravity profile, got (%v, %v)", agyDrv, ok)
 	}
 
 	// Antigravity engine sees gemini-only + shared-agents, NOT claude-only.
-	agySkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentsvc.EngineAntigravity, true)
+	agySkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentproto.EngineAntigravity, true)
 	if err != nil {
 		t.Fatalf("ListSkillsForEngine(antigravity): %v", err)
 	}
-	hasSkill := func(list []agentsvc.SkillMeta, name string) bool {
+	hasSkill := func(list []agentproto.SkillMeta, name string) bool {
 		for _, sk := range list {
 			if sk.Name == name {
 				return true
@@ -160,7 +161,7 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 	}
 
 	// Without a registered Claude driver, L1 falls back to universal .agents/skills.
-	bareClaudeSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentsvc.EngineClaude, true)
+	bareClaudeSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentproto.EngineClaude, true)
 	if err != nil {
 		t.Fatalf("ListSkillsForEngine(claude, bare): %v", err)
 	}
@@ -170,14 +171,14 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 
 	// With a registered Claude driver, Claude engine sees claude-only + shared-agents, NOT gemini-only.
 	svc.RegisterDriver(&stubClaudeSkillDriver{svc: svc})
-	clSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentsvc.EngineClaude, true)
+	clSkills, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentproto.EngineClaude, true)
 	if err != nil {
 		t.Fatalf("ListSkillsForEngine(claude): %v", err)
 	}
 	if !hasSkill(clSkills, "claude-only") || !hasSkill(clSkills, "shared-agents") || hasSkill(clSkills, "gemini-only") {
 		t.Fatalf("unexpected Claude scoped skills: %+v", clSkills)
 	}
-	agyCached, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentsvc.EngineAntigravity, false)
+	agyCached, err := svc.ListSkillsForEngine(context.Background(), proj.ID, agentproto.EngineAntigravity, false)
 	if err != nil {
 		t.Fatalf("ListSkillsForEngine(antigravity, cached): %v", err)
 	}
@@ -209,18 +210,18 @@ type stubClaudeSkillDriver struct {
 	svc *agentsvc.Service
 }
 
-func (d *stubClaudeSkillDriver) Name() string { return agentsvc.DriverClaude }
+func (d *stubClaudeSkillDriver) Name() string { return agentproto.DriverClaude }
 
 func (d *stubClaudeSkillDriver) OpenSession(context.Context, agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *stubClaudeSkillDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+func (d *stubClaudeSkillDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *stubClaudeSkillDriver) ListSkills(_ context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
-	out := []agentsvc.SkillMeta{{
+func (d *stubClaudeSkillDriver) ListSkills(_ context.Context, cwd string) ([]agentproto.SkillMeta, error) {
+	out := []agentproto.SkillMeta{{
 		Name:        "claude-only",
 		Description: "Claude native skill",
 		Scope:       "user",

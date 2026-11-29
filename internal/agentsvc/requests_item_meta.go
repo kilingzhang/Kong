@@ -7,12 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
 )
 
-func (s *Service) recordTokenUsageSnapshot(threadID string, snap TokenUsageSnapshot) {
+func (s *Service) recordTokenUsageSnapshot(threadID string, snap agentproto.TokenUsageSnapshot) {
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)
 	if !ok {
 		return
@@ -43,14 +44,14 @@ func (s *Service) recordTokenUsageSnapshot(threadID string, snap TokenUsageSnaps
 		snap.TokensPerSecond, snap.SpeedModel = s.retainSessionSpeedLocked(sess.ID, model, prev, hasPrev)
 	}
 	if s.tokens.tokenUsageBySession == nil {
-		s.tokens.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		s.tokens.tokenUsageBySession = make(map[string]agentproto.TokenUsageSnapshot)
 	}
 	s.tokens.tokenUsageBySession[sess.ID] = snap
 	s.tokens.tokenMu.Unlock()
 	s.fillPendingCompactionToTokens(sess.ID, nextUsed)
 
 	evSnap := cloneTokenUsage(&snap)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  sess.ID,
 		ThreadID:   threadID,
@@ -82,7 +83,7 @@ type rolloutTokenBreakdown struct {
 	TotalTokens           int64 `json:"total_tokens"`
 }
 
-func parseRolloutTokenCountLine(line []byte) *TokenUsageSnapshot {
+func parseRolloutTokenCountLine(line []byte) *agentproto.TokenUsageSnapshot {
 	if len(line) == 0 || !bytes.Contains(line, []byte(`"token_count"`)) {
 		return nil
 	}
@@ -104,7 +105,7 @@ func parseRolloutTokenCountLine(line []byte) *TokenUsageSnapshot {
 		return nil
 	}
 	info := env.Payload.Info
-	snap := TokenUsageSnapshot{
+	snap := agentproto.TokenUsageSnapshot{
 		TotalTokens:               info.Total.TotalTokens,
 		InputTokens:               info.Total.InputTokens,
 		CachedInputTokens:         info.Total.CachedInputTokens,
@@ -127,7 +128,7 @@ func parseRolloutTokenCountLine(line []byte) *TokenUsageSnapshot {
 // rollout file. The rollout carries no per-token stream timestamps, so output
 // rate cannot be reconstructed from it; callers leave TokensPerSecond unset
 // rather than dividing output by turn wall time, which includes input prefill.
-func readRolloutLatestTokenUsage(rolloutPath string) *TokenUsageSnapshot {
+func readRolloutLatestTokenUsage(rolloutPath string) *agentproto.TokenUsageSnapshot {
 	rolloutPath = strings.TrimSpace(rolloutPath)
 	if rolloutPath == "" {
 		return nil
@@ -227,7 +228,7 @@ func (s *Service) hydrateTokenUsageFromRollout(sessionID, rolloutPath string) {
 	s.tokens.tokenMu.Unlock()
 }
 
-func (s *Service) tokenUsageForSession(sessionID string) *TokenUsageSnapshot {
+func (s *Service) tokenUsageForSession(sessionID string) *agentproto.TokenUsageSnapshot {
 	if sessionID == "" {
 		return nil
 	}
@@ -272,9 +273,9 @@ func (s *Service) recordSteeredTurnItem(sessionID string, marker steeredTurnMark
 		byItem[marker.clientID] = trackedItemMeta{
 			phase:       "steer",
 			attachments: append([]string(nil), marker.attachments...),
-			media:       append([]MediaInput(nil), marker.media...),
-			skills:      append([]SkillInput(nil), marker.skills...),
-			mentions:    append([]MentionInput(nil), marker.mentions...),
+			media:       append([]agentproto.MediaInput(nil), marker.media...),
+			skills:      append([]agentproto.SkillInput(nil), marker.skills...),
+			mentions:    append([]agentproto.MentionInput(nil), marker.mentions...),
 		}
 	}
 	s.streams.steeredMarkers[sessionID] = append(s.streams.steeredMarkers[sessionID], marker)
@@ -317,7 +318,7 @@ func (s *Service) updateSteeredTurnItemTurnID(sessionID, clientID, turnID string
 	}
 }
 
-func mediaMatchesRef(a, b MediaInput) bool {
+func mediaMatchesRef(a, b agentproto.MediaInput) bool {
 	if a.Path != "" && b.Path != "" && a.Path == b.Path {
 		return true
 	}
@@ -333,7 +334,7 @@ func mediaMatchesRef(a, b MediaInput) bool {
 	return false
 }
 
-func mediaSliceHasOverlap(a, b []MediaInput) bool {
+func mediaSliceHasOverlap(a, b []agentproto.MediaInput) bool {
 	for _, x := range a {
 		for _, y := range b {
 			if mediaMatchesRef(x, y) {
@@ -344,14 +345,14 @@ func mediaSliceHasOverlap(a, b []MediaInput) bool {
 	return false
 }
 
-func mergeTrackedMedia(dst, tracked []MediaInput) []MediaInput {
+func mergeTrackedMedia(dst, tracked []agentproto.MediaInput) []agentproto.MediaInput {
 	if len(tracked) == 0 {
 		return dst
 	}
 	if len(dst) == 0 {
-		return append([]MediaInput(nil), tracked...)
+		return append([]agentproto.MediaInput(nil), tracked...)
 	}
-	out := make([]MediaInput, len(dst))
+	out := make([]agentproto.MediaInput, len(dst))
 	copy(out, dst)
 	for i := range out {
 		for _, t := range tracked {
@@ -376,7 +377,7 @@ func mergeTrackedMedia(dst, tracked []MediaInput) []MediaInput {
 	return out
 }
 
-func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *TurnItem) {
+func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *agentproto.TurnItem) {
 	if sessionID == "" || ti == nil {
 		return
 	}
@@ -407,10 +408,10 @@ func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *T
 					ti.Media = mergeTrackedMedia(ti.Media, meta.media)
 				}
 				if len(meta.skills) > 0 && len(ti.Skills) == 0 {
-					ti.Skills = append([]SkillInput(nil), meta.skills...)
+					ti.Skills = append([]agentproto.SkillInput(nil), meta.skills...)
 				}
 				if len(meta.mentions) > 0 && len(ti.Mentions) == 0 {
-					ti.Mentions = append([]MentionInput(nil), meta.mentions...)
+					ti.Mentions = append([]agentproto.MentionInput(nil), meta.mentions...)
 				}
 				if meta.approvalOutcome != "" {
 					ti.ApprovalOutcome = meta.approvalOutcome
@@ -445,10 +446,10 @@ func (s *Service) applyTrackedItemMeta(sessionID, turnID, clientID string, ti *T
 					ti.Media = mergeTrackedMedia(ti.Media, m.media)
 				}
 				if len(m.skills) > 0 && len(ti.Skills) == 0 {
-					ti.Skills = append([]SkillInput(nil), m.skills...)
+					ti.Skills = append([]agentproto.SkillInput(nil), m.skills...)
 				}
 				if len(m.mentions) > 0 && len(ti.Mentions) == 0 {
-					ti.Mentions = append([]MentionInput(nil), m.mentions...)
+					ti.Mentions = append([]agentproto.MentionInput(nil), m.mentions...)
 				}
 				break
 			}
@@ -490,7 +491,7 @@ func (s *Service) isSteeredClientID(sessionID, clientID string) bool {
 	return false
 }
 
-func (s *Service) overlayHydratedTurnMetaByClientID(sessionID string, clientIDByItemID map[string]string, turns []HydrateTurn) {
+func (s *Service) overlayHydratedTurnMetaByClientID(sessionID string, clientIDByItemID map[string]string, turns []agentproto.HydrateTurn) {
 	if sessionID == "" || len(turns) == 0 {
 		return
 	}

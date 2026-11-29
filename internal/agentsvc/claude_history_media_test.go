@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,7 @@ func TestReadClaudeTranscriptTurnsRestoresAttachedImageMedia(t *testing.T) {
 	if len(item.Media) != 1 {
 		t.Fatalf("expected attached image media to be restored, got %+v", item.Media)
 	}
-	if item.Media[0].Kind != MediaKindLocalImage || item.Media[0].Path != imagePath {
+	if item.Media[0].Kind != agentproto.MediaKindLocalImage || item.Media[0].Path != imagePath {
 		t.Fatalf("unexpected restored media: %+v", item.Media[0])
 	}
 }

@@ -5,6 +5,7 @@ package kongd
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -32,9 +32,9 @@ func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	session, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: project.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)

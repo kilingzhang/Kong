@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/kongdb"
 	"os"
 	"path/filepath"
@@ -48,9 +49,9 @@ var (
 )
 
 type persistedScheduledTaskRecord struct {
-	Task          ScheduledTask `json:"task"`
-	WebhookToken  string        `json:"webhook_token,omitempty"`
-	WebhookSecret string        `json:"webhook_secret,omitempty"`
+	Task          agentproto.ScheduledTask `json:"task"`
+	WebhookToken  string                   `json:"webhook_token,omitempty"`
+	WebhookSecret string                   `json:"webhook_secret,omitempty"`
 }
 
 type persistedWebhookReplayKey struct {
@@ -61,14 +62,14 @@ type persistedWebhookReplayKey struct {
 }
 
 type persistedWebhookPending struct {
-	DeliveryID  string         `json:"delivery_id"`
-	TaskID      string         `json:"task_id"`
-	CoalesceKey string         `json:"coalesce_key"`
-	DueAtMs     int64          `json:"due_at_ms"`
-	State       string         `json:"state"` // "pending" | "dispatching" | "running"
-	TaskSnap    ScheduledTask  `json:"task_snap"`
-	Request     WebhookRequest `json:"request"`
-	DeliveryIDs []string       `json:"delivery_ids"`
+	DeliveryID  string                   `json:"delivery_id"`
+	TaskID      string                   `json:"task_id"`
+	CoalesceKey string                   `json:"coalesce_key"`
+	DueAtMs     int64                    `json:"due_at_ms"`
+	State       string                   `json:"state"` // "pending" | "dispatching" | "running"
+	TaskSnap    agentproto.ScheduledTask `json:"task_snap"`
+	Request     WebhookRequest           `json:"request"`
+	DeliveryIDs []string                 `json:"delivery_ids"`
 }
 
 type persistedScheduledTurnAttribution struct {
@@ -97,7 +98,7 @@ type trackedScheduledTurn struct {
 type scheduledTaskManager struct {
 	mu                  sync.Mutex
 	tasks               map[string]*persistedScheduledTaskRecord
-	deliveries          map[string][]ScheduledTaskWebhookDelivery
+	deliveries          map[string][]agentproto.ScheduledTaskWebhookDelivery
 	replayKeys          []persistedWebhookReplayKey
 	pending             map[string]*persistedWebhookPending
 	turnAttributions    map[string]persistedScheduledTurnAttribution // key: sessionID + "\x00" + turnID
@@ -120,7 +121,7 @@ type scheduledTaskManager struct {
 func newScheduledTaskManager() *scheduledTaskManager {
 	return &scheduledTaskManager{
 		tasks:               make(map[string]*persistedScheduledTaskRecord),
-		deliveries:          make(map[string][]ScheduledTaskWebhookDelivery),
+		deliveries:          make(map[string][]agentproto.ScheduledTaskWebhookDelivery),
 		pending:             make(map[string]*persistedWebhookPending),
 		turnAttributions:    make(map[string]persistedScheduledTurnAttribution),
 		activeRuns:          make(map[string]bool),
@@ -148,19 +149,19 @@ func (s *Service) webhookBaseURL() string {
 	return ""
 }
 
-func (s *Service) decorateTaskLocked(rec *persistedScheduledTaskRecord) ScheduledTask {
+func (s *Service) decorateTaskLocked(rec *persistedScheduledTaskRecord) agentproto.ScheduledTask {
 	t := rec.Task.Clone()
-	t.ThreadMode = EffectiveScheduledTaskThreadMode(t.ThreadMode, t.SessionID)
-	t.RuntimeMode = NormalizeRuntimeMode(t.RuntimeMode)
-	t.WorkspaceStrategy = NormalizeScheduledTaskWorkspaceStrategy(t.WorkspaceStrategy)
-	if t.Schedule.Type == ScheduleTypeWebhook && rec.WebhookToken != "" {
+	t.ThreadMode = agentproto.EffectiveScheduledTaskThreadMode(t.ThreadMode, t.SessionID)
+	t.RuntimeMode = agentproto.NormalizeRuntimeMode(t.RuntimeMode)
+	t.WorkspaceStrategy = agentproto.NormalizeScheduledTaskWorkspaceStrategy(t.WorkspaceStrategy)
+	if t.Schedule.Type == agentproto.ScheduleTypeWebhook && rec.WebhookToken != "" {
 		path := fmt.Sprintf("%s/%s/%s", scheduledTaskWebhookRoutePrefix, t.ID, rec.WebhookToken)
 		base := s.webhookBaseURL()
 		fullURL := ""
 		if base != "" {
 			fullURL = base + path
 		}
-		t.Webhook = &ScheduledTaskWebhookEndpoint{
+		t.Webhook = &agentproto.ScheduledTaskWebhookEndpoint{
 			Path:      path,
 			URL:       fullURL,
 			HasSecret: rec.WebhookSecret != "",
@@ -172,10 +173,10 @@ func (s *Service) decorateTaskLocked(rec *persistedScheduledTaskRecord) Schedule
 }
 
 type scheduledTasksMetaDoc struct {
-	Deliveries       map[string][]ScheduledTaskWebhookDelivery `json:"deliveries,omitempty"`
-	ReplayKeys       []persistedWebhookReplayKey               `json:"replay_keys,omitempty"`
-	Pending          []persistedWebhookPending                 `json:"pending,omitempty"`
-	TurnAttributions []persistedScheduledTurnAttribution       `json:"turn_attributions,omitempty"`
+	Deliveries       map[string][]agentproto.ScheduledTaskWebhookDelivery `json:"deliveries,omitempty"`
+	ReplayKeys       []persistedWebhookReplayKey                          `json:"replay_keys,omitempty"`
+	Pending          []persistedWebhookPending                            `json:"pending,omitempty"`
+	TurnAttributions []persistedScheduledTurnAttribution                  `json:"turn_attributions,omitempty"`
 }
 
 func (s *Service) initScheduledTasks() {
@@ -187,21 +188,21 @@ func (s *Service) initScheduledTasks() {
 		rows, metaJSON, err := s.db.LoadScheduledTasksState()
 		if err == nil {
 			now := s.currentTime()
-			nowISO := FormatScheduledISO(now)
+			nowISO := agentproto.FormatScheduledISO(now)
 			for _, row := range rows {
 				var rec persistedScheduledTaskRecord
 				if json.Unmarshal([]byte(row.DataJSON), &rec) != nil || strings.TrimSpace(rec.Task.ID) == "" {
 					continue
 				}
-				rec.Task.ThreadMode = EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, rec.Task.SessionID)
-				rec.Task.RuntimeMode = NormalizeRuntimeMode(rec.Task.RuntimeMode)
-				rec.Task.WorkspaceStrategy = NormalizeScheduledTaskWorkspaceStrategy(rec.Task.WorkspaceStrategy)
+				rec.Task.ThreadMode = agentproto.EffectiveScheduledTaskThreadMode(rec.Task.ThreadMode, rec.Task.SessionID)
+				rec.Task.RuntimeMode = agentproto.NormalizeRuntimeMode(rec.Task.RuntimeMode)
+				rec.Task.WorkspaceStrategy = agentproto.NormalizeScheduledTaskWorkspaceStrategy(rec.Task.WorkspaceStrategy)
 				if rec.Task.LastRunStatus == "" {
-					rec.Task.LastRunStatus = ScheduledRunStatusNever
+					rec.Task.LastRunStatus = agentproto.ScheduledRunStatusNever
 				}
 				// Crash recovery: reset stuck 'running' rows so the scheduler does not skip them forever.
-				if rec.Task.LastRunStatus == ScheduledRunStatusRunning {
-					rec.Task.LastRunStatus = ScheduledRunStatusFailed
+				if rec.Task.LastRunStatus == agentproto.ScheduledRunStatusRunning {
+					rec.Task.LastRunStatus = agentproto.ScheduledRunStatusFailed
 					rec.Task.LastRunError = "Run was interrupted by a server restart."
 					rec.Task.UpdatedAt = nowISO
 					rec.Task.RunCount++
@@ -270,18 +271,18 @@ func (s *Service) closeScheduledTasksManager() {
 	m.wg.Wait()
 }
 
-func nextRunAfterInterrupted(task ScheduledTask, now time.Time) string {
+func nextRunAfterInterrupted(task agentproto.ScheduledTask, now time.Time) string {
 	if !task.Enabled {
 		return ""
 	}
 	from := now
-	if task.Schedule.Type == ScheduleTypeOnce && task.LastRunAt != "" {
-		if started, ok := ParseScheduledISO(task.LastRunAt); ok {
+	if task.Schedule.Type == agentproto.ScheduleTypeOnce && task.LastRunAt != "" {
+		if started, ok := agentproto.ParseScheduledISO(task.LastRunAt); ok {
 			from = started
 		}
 	}
-	if next := NextScheduledRunAt(task.Schedule, from); next != nil {
-		return FormatScheduledISO(*next)
+	if next := agentproto.NextScheduledRunAt(task.Schedule, from); next != nil {
+		return agentproto.FormatScheduledISO(*next)
 	}
 	return ""
 }
@@ -311,7 +312,7 @@ func (s *Service) saveScheduledTasksLocked() error {
 			return err
 		}
 		updMs := nowMs
-		if ts, ok := ParseScheduledISO(rec.Task.UpdatedAt); ok {
+		if ts, ok := agentproto.ParseScheduledISO(rec.Task.UpdatedAt); ok {
 			updMs = ts.UnixMilli()
 		}
 		rows = append(rows, kongdb.ScheduledTaskRow{
@@ -355,9 +356,9 @@ func (s *Service) saveScheduledTasksLocked() error {
 	return s.db.SaveScheduledTasksState(rows, metaJSON, nowMs)
 }
 
-func (s *Service) listScheduledTasksLocked() ScheduledTaskListResult {
+func (s *Service) listScheduledTasksLocked() agentproto.ScheduledTaskListResult {
 	m := s.schedTasks
-	tasks := make([]ScheduledTask, 0, len(m.tasks))
+	tasks := make([]agentproto.ScheduledTask, 0, len(m.tasks))
 	for _, rec := range m.tasks {
 		tasks = append(tasks, s.decorateTaskLocked(rec))
 	}
@@ -368,9 +369,9 @@ func (s *Service) listScheduledTasksLocked() ScheduledTaskListResult {
 		}
 		return tasks[i].ID < tasks[j].ID
 	})
-	return ScheduledTaskListResult{
+	return agentproto.ScheduledTaskListResult{
 		Tasks:    tasks,
-		TimeZone: ServerLocalTimeZoneName(),
+		TimeZone: agentproto.ServerLocalTimeZoneName(),
 	}
 }
 
@@ -399,9 +400,9 @@ func (s *Service) notifyScheduledTasksChanged() {
 }
 
 // ListScheduledTasks returns all scheduled tasks along with the server's time zone.
-func (s *Service) ListScheduledTasks() ScheduledTaskListResult {
+func (s *Service) ListScheduledTasks() agentproto.ScheduledTaskListResult {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTaskListResult{TimeZone: ServerLocalTimeZoneName()}
+		return agentproto.ScheduledTaskListResult{TimeZone: agentproto.ServerLocalTimeZoneName()}
 	}
 	m := s.schedTasks
 	m.mu.Lock()
@@ -441,24 +442,24 @@ func (s *Service) isNonGitOrSystemProject(projectID string) bool {
 }
 
 // UpsertScheduledTask creates or updates a scheduled task and persists it atomically.
-func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUpsertInput) (ScheduledTask, error) {
+func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.ScheduledTaskUpsertInput) (agentproto.ScheduledTask, error) {
 	if s == nil || s.schedTasks == nil {
-		return ScheduledTask{}, errors.New("scheduled task service unavailable")
+		return agentproto.ScheduledTask{}, errors.New("scheduled task service unavailable")
 	}
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
-		return ScheduledTask{}, errors.New("task title is required")
+		return agentproto.ScheduledTask{}, errors.New("task title is required")
 	}
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" {
-		return ScheduledTask{}, errors.New("task prompt is required")
+		return agentproto.ScheduledTask{}, errors.New("task prompt is required")
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
 	if projectID == "" {
-		return ScheduledTask{}, errors.New("project_id is required")
+		return agentproto.ScheduledTask{}, errors.New("project_id is required")
 	}
 	if _, ok := s.store.FindProject(projectID); !ok {
-		return ScheduledTask{}, ErrProjectNotFound
+		return agentproto.ScheduledTask{}, ErrProjectNotFound
 	}
 
 	now := s.currentTime()
@@ -479,7 +480,7 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input ScheduledTaskUp
 		input:     input,
 	})
 	if err != nil {
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 
 	s.notifyScheduledTasksChanged()
@@ -495,65 +496,65 @@ type scheduledTaskBuildOpts struct {
 	sessionID  string
 	nowISO     string
 	nextRunISO string
-	schedule   ScheduledTaskSchedule
-	ws         ScheduledTaskWorkspaceStrategy
-	input      ScheduledTaskUpsertInput
-	existing   *ScheduledTask
+	schedule   agentproto.ScheduledTaskSchedule
+	ws         agentproto.ScheduledTaskWorkspaceStrategy
+	input      agentproto.ScheduledTaskUpsertInput
+	existing   *agentproto.ScheduledTask
 }
 
-func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTaskBuildOpts) (ScheduledTask, error) {
+func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTaskBuildOpts) (agentproto.ScheduledTask, error) {
 	m := s.schedTasks
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	existingRec := m.tasks[opts.taskID]
-	var existing *ScheduledTask
+	var existing *agentproto.ScheduledTask
 	if existingRec != nil {
 		cp := existingRec.Task.Clone()
 		existing = &cp
 	}
 	if opts.input.RequireExisting && existing == nil {
-		return ScheduledTask{}, ErrScheduledTaskNotFound
+		return agentproto.ScheduledTask{}, ErrScheduledTaskNotFound
 	}
 
 	threadMode, sessionID, err := s.resolveScheduledTaskUpsertBindingLocked(opts.projectID, opts.input, existing)
 	if err != nil {
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 
 	// Validate and normalize schedule.
 	schedule, webhookToken, webhookSecret, err := buildScheduleForUpsert(opts.input.Schedule, existingRec)
 	if err != nil {
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 
-	scheduleUnchanged := existing != nil && existing.Enabled == opts.input.Enabled && IsSameSchedule(existing.Schedule, schedule)
-	if !scheduleUnchanged && opts.input.Enabled && schedule.Type == ScheduleTypeOnce {
-		if NextScheduledRunAt(schedule, now) == nil {
-			return ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
+	scheduleUnchanged := existing != nil && existing.Enabled == opts.input.Enabled && agentproto.IsSameSchedule(existing.Schedule, schedule)
+	if !scheduleUnchanged && opts.input.Enabled && schedule.Type == agentproto.ScheduleTypeOnce {
+		if agentproto.NextScheduledRunAt(schedule, now) == nil {
+			return agentproto.ScheduledTask{}, errors.New("the run time has passed; pick a time in the future")
 		}
 	}
 
-	ws := NormalizeScheduledTaskWorkspaceStrategy(opts.input.WorkspaceStrategy)
-	if ws.Type == ScheduledWorkspaceWorktree && s.isNonGitOrSystemProject(opts.projectID) {
-		ws = ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot}
+	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(opts.input.WorkspaceStrategy)
+	if ws.Type == agentproto.ScheduledWorkspaceWorktree && s.isNonGitOrSystemProject(opts.projectID) {
+		ws = agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot}
 	}
-	if ws.Type == ScheduledWorkspaceExistingWorktree && strings.TrimSpace(ws.WorktreePath) == "" {
-		return ScheduledTask{}, errors.New("checkout path is required for existing_worktree workspace strategy")
+	if ws.Type == agentproto.ScheduledWorkspaceExistingWorktree && strings.TrimSpace(ws.WorktreePath) == "" {
+		return agentproto.ScheduledTask{}, errors.New("checkout path is required for existing_worktree workspace strategy")
 	}
 
 	var nextRunISO string
 	if scheduleUnchanged {
 		nextRunISO = existing.NextRunAt
 	} else if opts.input.Enabled {
-		if next := NextScheduledRunAt(schedule, now); next != nil {
-			nextRunISO = FormatScheduledISO(*next)
+		if next := agentproto.NextScheduledRunAt(schedule, now); next != nil {
+			nextRunISO = agentproto.FormatScheduledISO(*next)
 		}
 	}
 
 	opts.threadMode = threadMode
 	opts.sessionID = sessionID
-	opts.nowISO = FormatScheduledISO(now)
+	opts.nowISO = agentproto.FormatScheduledISO(now)
 	opts.nextRunISO = nextRunISO
 	opts.schedule = schedule
 	opts.ws = ws
@@ -572,24 +573,24 @@ func (s *Service) applyScheduledTaskUpsertLocked(now time.Time, opts scheduledTa
 		} else {
 			delete(m.tasks, opts.taskID)
 		}
-		return ScheduledTask{}, err
+		return agentproto.ScheduledTask{}, err
 	}
 	return s.decorateTaskLocked(rec), nil
 }
 
-func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, input ScheduledTaskUpsertInput, existing *ScheduledTask) (string, string, error) {
+func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, input agentproto.ScheduledTaskUpsertInput, existing *agentproto.ScheduledTask) (string, string, error) {
 	// Resolve thread mode and bound session.
 	threadMode := strings.TrimSpace(input.ThreadMode)
 	if threadMode == "" {
 		if existing != nil {
-			threadMode = EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
+			threadMode = agentproto.EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
 		} else if strings.TrimSpace(input.SessionID) != "" {
-			threadMode = ScheduledThreadModeContinue
+			threadMode = agentproto.ScheduledThreadModeContinue
 		} else {
-			threadMode = ScheduledThreadModeNewThread
+			threadMode = agentproto.ScheduledThreadModeNewThread
 		}
 	}
-	if threadMode != ScheduledThreadModeNewThread && threadMode != ScheduledThreadModeContinue && threadMode != ScheduledThreadModeFreshSession {
+	if threadMode != agentproto.ScheduledThreadModeNewThread && threadMode != agentproto.ScheduledThreadModeContinue && threadMode != agentproto.ScheduledThreadModeFreshSession {
 		return "", "", fmt.Errorf("invalid thread_mode %q", threadMode)
 	}
 
@@ -599,7 +600,7 @@ func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, inpu
 	}
 	movedOffSession := existing != nil && existing.ProjectID != projectID && keptSessionID == existing.SessionID
 	sessionID := keptSessionID
-	if threadMode == ScheduledThreadModeNewThread || movedOffSession {
+	if threadMode == agentproto.ScheduledThreadModeNewThread || movedOffSession {
 		sessionID = ""
 	}
 	if sessionID != "" && (existing == nil || sessionID != existing.SessionID) {
@@ -614,7 +615,7 @@ func (s *Service) resolveScheduledTaskUpsertBindingLocked(projectID string, inpu
 	return threadMode, sessionID, nil
 }
 
-func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) ScheduledTask {
+func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.ScheduledTask {
 	createdBy := strings.TrimSpace(opts.input.CreatedBy)
 	if opts.existing != nil && opts.existing.CreatedBy != "" {
 		createdBy = opts.existing.CreatedBy
@@ -630,7 +631,7 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) ScheduledTask {
 		}
 	}
 
-	task := ScheduledTask{
+	task := agentproto.ScheduledTask{
 		ID:                opts.taskID,
 		Title:             opts.title,
 		Prompt:            opts.prompt,
@@ -644,13 +645,13 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) ScheduledTask {
 		Model:             strings.TrimSpace(opts.input.Model),
 		ReasoningEffort:   strings.TrimSpace(opts.input.ReasoningEffort),
 		ServiceTier:       strings.TrimSpace(opts.input.ServiceTier),
-		RuntimeMode:       NormalizeRuntimeMode(opts.input.RuntimeMode),
+		RuntimeMode:       agentproto.NormalizeRuntimeMode(opts.input.RuntimeMode),
 		CreatedBy:         createdBy,
 		CreationSource:    creationSource,
 		CreatedAt:         opts.nowISO,
 		UpdatedAt:         opts.nowISO,
 		NextRunAt:         opts.nextRunISO,
-		LastRunStatus:     ScheduledRunStatusNever,
+		LastRunStatus:     agentproto.ScheduledRunStatusNever,
 	}
 	if opts.existing != nil {
 		task.CreatedAt = opts.existing.CreatedAt
@@ -665,39 +666,39 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) ScheduledTask {
 	return task
 }
 
-func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedScheduledTaskRecord) (ScheduledTaskSchedule, string, string, error) {
+func buildScheduleForUpsert(in agentproto.ScheduledTaskUpsertSchedule, existing *persistedScheduledTaskRecord) (agentproto.ScheduledTaskSchedule, string, string, error) {
 	switch strings.TrimSpace(in.Type) {
-	case ScheduleTypeInterval:
-		if in.EveryMs < MinScheduledTaskIntervalMs {
-			return ScheduledTaskSchedule{}, "", "", fmt.Errorf("interval must be at least %d ms (1 minute)", MinScheduledTaskIntervalMs)
+	case agentproto.ScheduleTypeInterval:
+		if in.EveryMs < agentproto.MinScheduledTaskIntervalMs {
+			return agentproto.ScheduledTaskSchedule{}, "", "", fmt.Errorf("interval must be at least %d ms (1 minute)", agentproto.MinScheduledTaskIntervalMs)
 		}
-		return ScheduledTaskSchedule{
-			Type:    ScheduleTypeInterval,
+		return agentproto.ScheduledTaskSchedule{
+			Type:    agentproto.ScheduleTypeInterval,
 			EveryMs: in.EveryMs,
 		}, "", "", nil
 
-	case ScheduleTypeFixedTime:
-		h, min, ok := ParseTimeOfDay(in.TimeOfDay)
+	case agentproto.ScheduleTypeFixedTime:
+		h, min, ok := agentproto.ParseTimeOfDay(in.TimeOfDay)
 		if !ok {
-			return ScheduledTaskSchedule{}, "", "", errors.New("time_of_day must be HH:MM")
+			return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("time_of_day must be HH:MM")
 		}
-		return ScheduledTaskSchedule{
-			Type:      ScheduleTypeFixedTime,
-			TimeOfDay: FormatTimeOfDay(h, min),
-			Weekdays:  NormalizeWeekdays(in.Weekdays),
+		return agentproto.ScheduledTaskSchedule{
+			Type:      agentproto.ScheduleTypeFixedTime,
+			TimeOfDay: agentproto.FormatTimeOfDay(h, min),
+			Weekdays:  agentproto.NormalizeWeekdays(in.Weekdays),
 		}, "", "", nil
 
-	case ScheduleTypeOnce:
-		parsed, ok := ParseScheduledISO(in.RunAt)
+	case agentproto.ScheduleTypeOnce:
+		parsed, ok := agentproto.ParseScheduledISO(in.RunAt)
 		if !ok {
-			return ScheduledTaskSchedule{}, "", "", errors.New("run_at must be a valid RFC3339 date-time with timezone offset")
+			return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("run_at must be a valid RFC3339 date-time with timezone offset")
 		}
-		return ScheduledTaskSchedule{
-			Type:  ScheduleTypeOnce,
-			RunAt: FormatScheduledISO(parsed),
+		return agentproto.ScheduledTaskSchedule{
+			Type:  agentproto.ScheduleTypeOnce,
+			RunAt: agentproto.FormatScheduledISO(parsed),
 		}, "", "", nil
 
-	case ScheduleTypeWebhook:
+	case agentproto.ScheduleTypeWebhook:
 		token := ""
 		if existing != nil && existing.WebhookToken != "" {
 			token = existing.WebhookToken
@@ -705,11 +706,11 @@ func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedS
 			var err error
 			token, err = generateSecureToken(32)
 			if err != nil {
-				return ScheduledTaskSchedule{}, "", "", err
+				return agentproto.ScheduledTaskSchedule{}, "", "", err
 			}
 		}
 
-		var sigOut *ScheduledTaskWebhookSignature
+		var sigOut *agentproto.ScheduledTaskWebhookSignature
 		secret := ""
 		if in.ClearSignature || in.Signature == nil {
 			sigOut = nil
@@ -717,14 +718,14 @@ func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedS
 		} else {
 			header := strings.ToLower(strings.TrimSpace(in.Signature.Header))
 			if header == "" {
-				return ScheduledTaskSchedule{}, "", "", errors.New("webhook signature header is required")
+				return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("webhook signature header is required")
 			}
 			enc := strings.ToLower(strings.TrimSpace(in.Signature.Encoding))
 			if enc == "" {
 				enc = "hex"
 			}
 			if enc != "hex" && enc != "base64" {
-				return ScheduledTaskSchedule{}, "", "", errors.New("webhook signature encoding must be hex or base64")
+				return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("webhook signature encoding must be hex or base64")
 			}
 			providedSecret := strings.TrimSpace(in.Signature.Secret)
 			if providedSecret != "" {
@@ -733,9 +734,9 @@ func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedS
 				secret = existing.WebhookSecret
 			}
 			if secret == "" {
-				return ScheduledTaskSchedule{}, "", "", errors.New("a webhook signature check needs a signing secret")
+				return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("a webhook signature check needs a signing secret")
 			}
-			sigOut = &ScheduledTaskWebhookSignature{
+			sigOut = &agentproto.ScheduledTaskWebhookSignature{
 				Header:   header,
 				Encoding: enc,
 				Prefix:   in.Signature.Prefix,
@@ -745,59 +746,59 @@ func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedS
 		var maxAge *int
 		if in.MaxDeliveryAgeMinutes != nil {
 			v := *in.MaxDeliveryAgeMinutes
-			if v < 1 || v > MaxWebhookDeliveryAgeMinutes {
-				return ScheduledTaskSchedule{}, "", "", fmt.Errorf("max_delivery_age_minutes must be between 1 and %d", MaxWebhookDeliveryAgeMinutes)
+			if v < 1 || v > agentproto.MaxWebhookDeliveryAgeMinutes {
+				return agentproto.ScheduledTaskSchedule{}, "", "", fmt.Errorf("max_delivery_age_minutes must be between 1 and %d", agentproto.MaxWebhookDeliveryAgeMinutes)
 			}
 			maxAge = &v
 		}
 
-		var dedupe *ScheduledTaskWebhookDedupe
+		var dedupe *agentproto.ScheduledTaskWebhookDedupe
 		if in.Dedupe != nil {
 			rk := strings.TrimSpace(in.Dedupe.ReplayKey)
 			ck := strings.TrimSpace(in.Dedupe.CoalesceKey)
 			win := in.Dedupe.CoalesceWindowSeconds
-			if rk != "" && !IsWebhookDedupeTemplate(rk) {
-				return ScheduledTaskSchedule{}, "", "", errors.New("replay_key must contain a valid request placeholder")
+			if rk != "" && !agentproto.IsWebhookDedupeTemplate(rk) {
+				return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("replay_key must contain a valid request placeholder")
 			}
-			if ck != "" && !IsWebhookDedupeTemplate(ck) {
-				return ScheduledTaskSchedule{}, "", "", errors.New("coalesce_key must contain a valid request placeholder")
+			if ck != "" && !agentproto.IsWebhookDedupeTemplate(ck) {
+				return agentproto.ScheduledTaskSchedule{}, "", "", errors.New("coalesce_key must contain a valid request placeholder")
 			}
-			if win != 0 && (win < MinWebhookCoalesceWindowSeconds || win > MaxWebhookCoalesceWindowSeconds) {
-				return ScheduledTaskSchedule{}, "", "", fmt.Errorf("coalesce_window_seconds must be between %d and %d", MinWebhookCoalesceWindowSeconds, MaxWebhookCoalesceWindowSeconds)
+			if win != 0 && (win < agentproto.MinWebhookCoalesceWindowSeconds || win > agentproto.MaxWebhookCoalesceWindowSeconds) {
+				return agentproto.ScheduledTaskSchedule{}, "", "", fmt.Errorf("coalesce_window_seconds must be between %d and %d", agentproto.MinWebhookCoalesceWindowSeconds, agentproto.MaxWebhookCoalesceWindowSeconds)
 			}
 			if rk != "" || ck != "" {
 				if ck != "" && win == 0 {
-					win = DefaultWebhookCoalesceWindowSeconds
+					win = agentproto.DefaultWebhookCoalesceWindowSeconds
 				}
-				dedupe = &ScheduledTaskWebhookDedupe{
+				dedupe = &agentproto.ScheduledTaskWebhookDedupe{
 					ReplayKey:             rk,
 					CoalesceKey:           ck,
 					CoalesceWindowSeconds: win,
 				}
 			}
-		} else if existing != nil && existing.Task.Schedule.Type == ScheduleTypeWebhook && existing.Task.Schedule.Dedupe != nil {
+		} else if existing != nil && existing.Task.Schedule.Type == agentproto.ScheduleTypeWebhook && existing.Task.Schedule.Dedupe != nil {
 			d := *existing.Task.Schedule.Dedupe
 			dedupe = &d
 		}
 
-		var filters []ScheduledTaskWebhookFilter
+		var filters []agentproto.ScheduledTaskWebhookFilter
 		rawFilters := in.Filters
-		if !in.HasFilters && len(rawFilters) == 0 && existing != nil && existing.Task.Schedule.Type == ScheduleTypeWebhook {
+		if !in.HasFilters && len(rawFilters) == 0 && existing != nil && existing.Task.Schedule.Type == agentproto.ScheduleTypeWebhook {
 			rawFilters = existing.Task.Schedule.Filters
 		}
-		if len(rawFilters) > MaxWebhookFilters {
-			return ScheduledTaskSchedule{}, "", "", fmt.Errorf("at most %d webhook filters are allowed", MaxWebhookFilters)
+		if len(rawFilters) > agentproto.MaxWebhookFilters {
+			return agentproto.ScheduledTaskSchedule{}, "", "", fmt.Errorf("at most %d webhook filters are allowed", agentproto.MaxWebhookFilters)
 		}
 		for _, f := range rawFilters {
 			f.Path = strings.TrimSpace(f.Path)
-			if err := ValidateWebhookFilter(f); err != nil {
-				return ScheduledTaskSchedule{}, "", "", err
+			if err := agentproto.ValidateWebhookFilter(f); err != nil {
+				return agentproto.ScheduledTaskSchedule{}, "", "", err
 			}
 			filters = append(filters, f)
 		}
 
-		return ScheduledTaskSchedule{
-			Type:                  ScheduleTypeWebhook,
+		return agentproto.ScheduledTaskSchedule{
+			Type:                  agentproto.ScheduleTypeWebhook,
 			Signature:             sigOut,
 			MaxDeliveryAgeMinutes: maxAge,
 			Dedupe:                dedupe,
@@ -805,6 +806,6 @@ func buildScheduleForUpsert(in ScheduledTaskUpsertSchedule, existing *persistedS
 		}, token, secret, nil
 
 	default:
-		return ScheduledTaskSchedule{}, "", "", fmt.Errorf("unsupported schedule type %q", in.Type)
+		return agentproto.ScheduledTaskSchedule{}, "", "", fmt.Errorf("unsupported schedule type %q", in.Type)
 	}
 }

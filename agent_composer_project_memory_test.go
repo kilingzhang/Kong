@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -19,10 +19,10 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gpt-6.1-sol", DisplayName: "GPT-6.1-Sol", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "o4-mini", DisplayName: "o4-mini", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -102,7 +102,7 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	click(t, tt, a.msg().AgentSandboxFullAccess())
 	tt.Frame()
 	chooseOption(a.msg().AgentSandboxReadOnly())
-	if pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected read-only sandbox, got %q", pv.pickerUI.sandboxOverride)
 	}
 
@@ -122,7 +122,7 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projB.ID {
 		t.Fatalf("expected composer bound to project B %q, got %q", projB.ID, pv.composerSelProject)
 	}
-	if pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("project B must not inherit project A selection: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Low"); !ok {
@@ -143,7 +143,7 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projA.ID {
 		t.Fatalf("expected composer bound back to project A, got %q", pv.composerSelProject)
 	}
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected project A selection restored, got model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
@@ -208,10 +208,10 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "DeepSeek V4.1 Flash 1017 · CodeMaker", IsDefault: true, DefaultReasoningEffort: "xhigh", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
 		},
 	}
@@ -273,20 +273,20 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 
-	remoteSnap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	remoteSnap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "proj-sampledata", Name: "sampledata", RootPath: "/srv/sampledata"},
 		},
-		Sessions: []agentsvc.Session{
+		Sessions: []agentproto.Session{
 			{ID: "sess-remote", ProjectID: "proj-sampledata", Title: "Remote Work", Status: "running"},
 		},
 	}
-	localSnap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	localSnap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "proj-kong", Name: "Kong", RootPath: "/Users/dev/Kong"},
 			{ID: "proj-mygo", Name: "mygo-kong", RootPath: "/Users/dev/mygo-kong"},
 		},
-		Sessions: []agentsvc.Session{
+		Sessions: []agentproto.Session{
 			{ID: "sess-local", ProjectID: "proj-kong", Title: "Local Work"},
 		},
 	}
@@ -353,7 +353,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	}
 
 	// 5. If the remembered project disappears, New Session falls back to a local project.
-	b.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{})
+	b.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{})
 	b.triggerShortcutNewSession()
 	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
 	if proj, ok := b.agentPaneProject(blkB); !ok || proj.ID != "proj-kong" {

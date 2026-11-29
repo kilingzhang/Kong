@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/client/agentchat"
 	"kong/locales"
 
@@ -117,7 +117,7 @@ var (
 	}
 )
 
-func cloneThreadGoal(g *agentsvc.GoalState) *agentsvc.GoalState {
+func cloneThreadGoal(g *agentproto.GoalState) *agentproto.GoalState {
 	return g.Clone()
 }
 
@@ -135,7 +135,7 @@ func (a *app) agentSessionVisible(sessionID string) bool {
 	return false
 }
 
-func (a *app) agentFindSessionAny(sessionID string) (agentsvc.Session, bool) {
+func (a *app) agentFindSessionAny(sessionID string) (agentproto.Session, bool) {
 	if s, ok := a.agentFindSession(sessionID); ok {
 		return s, true
 	}
@@ -144,7 +144,7 @@ func (a *app) agentFindSessionAny(sessionID string) (agentsvc.Session, bool) {
 			return s, true
 		}
 	}
-	return agentsvc.Session{}, false
+	return agentproto.Session{}, false
 }
 
 func (a *app) agentBlockProjectRoot(blockID, sessionID string) string {
@@ -174,7 +174,7 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 	}
 	sid, _ := splitServerEntityID(sessionID)
 	gen := a.serverGenFor(sid)
-	var knownTurns []agentsvc.KnownTurnFingerprint
+	var knownTurns []agentproto.KnownTurnFingerprint
 	if !resetBeforeApply {
 		knownTurns = buildKnownTurnFingerprints(a.agent.ensureSessionView(sessionID))
 	}
@@ -209,11 +209,11 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	opts := agentsvc.ForkSessionOptions{
+	opts := agentproto.ForkSessionOptions{
 		SessionID:  sessionID,
 		LastTurnID: cleanTurn,
 	}
-	applyForked := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+	applyForked := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.finishAgentPendingOp(opKey)
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
@@ -229,8 +229,8 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), agentForkOpTimeout)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.fork", opts, &out)
 		a.agentRunMain(func() {
@@ -277,7 +277,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	applyHyd := func(hyd agentsvc.HydrateResult) {
+	applyHyd := func(hyd agentproto.HydrateResult) {
 		a.finishAgentPendingOp(opKey)
 		a.agentPrepareRehydrateReset(sessionID)
 		a.applyAgentHydrateResult(hyd)
@@ -289,7 +289,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
-		var hyd agentsvc.HydrateResult
+		var hyd agentproto.HydrateResult
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.rollback", map[string]any{
 			"session_id": sessionID,
 			"num_turns":  numTurns,
@@ -337,7 +337,7 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
-		var hyd agentsvc.HydrateResult
+		var hyd agentproto.HydrateResult
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.revert", map[string]any{
 			"session_id":     sessionID,
 			"before_turn_id": cleanTurn,
@@ -395,7 +395,7 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.unarchive", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -453,7 +453,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			}
 		}
 	}
-	applyDeleted := func(snap *agentsvc.IndexSnapshot) {
+	applyDeleted := func(snap *agentproto.IndexSnapshot) {
 		var deletedBlocks []string
 		if wl := a.ensureLayout(); wl != nil {
 			for id, blk := range wl.Blocks {
@@ -495,7 +495,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.delete", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
@@ -532,7 +532,7 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 	if !ok || !sess.HasUnread {
 		return
 	}
-	mark := func(sessions []agentsvc.Session) {
+	mark := func(sessions []agentproto.Session) {
 		for i := range sessions {
 			if sessions[i].ID == sessionID {
 				sessions[i].ClearUnread()
@@ -555,7 +555,7 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.mark_read", map[string]any{
 			"session_id": sessionID,
@@ -590,7 +590,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		prevAckedKey string
 		prevSettled  *int64
 	)
-	applyOne := func(sessions []agentsvc.Session, recordPrev bool) {
+	applyOne := func(sessions []agentproto.Session, recordPrev bool) {
 		for i := range sessions {
 			if sessions[i].ID != sessionID {
 				continue
@@ -638,7 +638,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
-			Index *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.unread", map[string]any{
 			"session_id": sessionID,
@@ -651,7 +651,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 			if err != nil {
 				a.agent.sidebarShelves.keepActiveUnreadSessionID = prevKeepActiveUnread
 				if found {
-					restore := func(sessions []agentsvc.Session) {
+					restore := func(sessions []agentproto.Session) {
 						for i := range sessions {
 							if sessions[i].ID != sessionID {
 								continue
@@ -688,7 +688,7 @@ func (a *app) agentToggleSessionUnread(sessionID string) {
 	}
 }
 
-func (a *app) agentStartReview(sessionID string, opts agentsvc.ReviewStartOptions, onDone func(error)) {
+func (a *app) agentStartReview(sessionID string, opts agentproto.ReviewStartOptions, onDone func(error)) {
 	if sessionID == "" {
 		return
 	}
@@ -747,10 +747,10 @@ func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Mes
 // only the local copy brings the notice back on the next hydrate or turn.
 func (a *app) agentDismissAgentWarning(sessionID, message string) {
 	if sv := a.agent.sessions[sessionID]; sv != nil {
-		key := agentsvc.SessionWarningKey(message)
+		key := agentproto.SessionWarningKey(message)
 		kept := make([]string, 0, len(sv.warnings))
 		for _, existing := range sv.warnings {
-			if agentsvc.SessionWarningKey(existing) != key {
+			if agentproto.SessionWarningKey(existing) != key {
 				kept = append(kept, existing)
 			}
 		}

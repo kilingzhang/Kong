@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
@@ -19,7 +19,7 @@ func (a *app) mobileDevicesSummaryRow(c *ui.Context, p uiPalette) {
 	a.ensureDeviceStateLoaded(previewSID, false)
 	st := a.ensureDeviceUIState(previewSID)
 
-	hubEnabled := st.state.HostStatus != devicesvc.HostStatusDisabled
+	hubEnabled := st.state.HostStatus != kongproto.HostStatusDisabled
 	summary := tx.ToolsMobileDevicesSummaryOff()
 	if hubEnabled {
 		summary = tx.ToolsMobileDevicesSummaryOn()
@@ -35,10 +35,10 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 	a.ensureDeviceStateLoaded(previewSID, false)
 	st := a.ensureDeviceUIState(previewSID)
 
-	hubEnabled := st.state.HostStatus != devicesvc.HostStatusDisabled
-	var localHost *devicesvc.HostSummary
+	hubEnabled := st.state.HostStatus != kongproto.HostStatusDisabled
+	var localHost *kongproto.HostSummary
 	for i := range st.state.Hosts {
-		if st.state.Hosts[i].ID == devicesvc.LocalHostID {
+		if st.state.Hosts[i].ID == kongproto.LocalHostID {
 			localHost = &st.state.Hosts[i]
 			break
 		}
@@ -56,14 +56,14 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 				Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
 			sw.OnChange(func() {
 				v := hubVal
-				a.configureDeviceAsync(previewSID, "hub", devicesvc.ConfigureInput{Enabled: &v}, nil)
+				a.configureDeviceAsync(previewSID, "hub", kongproto.ConfigureInput{Enabled: &v}, nil)
 			})
 		})
 
 		if hubEnabled || (localHost != nil && localHost.Tools != nil) {
 			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
 				p: p, tx: tx, serverID: previewSID, toolKey: "hub", pkgName: "expo-device-hub",
-				tv: func() *devicesvc.ToolVersion {
+				tv: func() *kongproto.ToolVersion {
 					if localHost != nil && localHost.Tools != nil {
 						tv := localHost.Tools.Hub
 						return &tv
@@ -81,14 +81,14 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p uiPalette, card ui.Color
 				Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !hubEnabled)
 			sw.OnChange(func() {
 				v := agVal
-				a.configureDeviceAsync(previewSID, "agent", devicesvc.ConfigureInput{AgentAccessEnabled: &v}, nil)
+				a.configureDeviceAsync(previewSID, "agent", kongproto.ConfigureInput{AgentAccessEnabled: &v}, nil)
 			})
 		})
 
 		if st.state.AgentAccessEnabled || (localHost != nil && localHost.Tools != nil) {
 			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
 				p: p, tx: tx, serverID: previewSID, toolKey: "agent", pkgName: "agent-device",
-				tv: func() *devicesvc.ToolVersion {
+				tv: func() *kongproto.ToolVersion {
 					if localHost != nil && localHost.Tools != nil {
 						tv := localHost.Tools.Agent
 						return &tv
@@ -114,9 +114,9 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 	a.ensureDeviceStateLoaded(previewSID, false)
 	st := a.ensureDeviceUIState(previewSID)
 
-	var localHost *devicesvc.HostSummary
+	var localHost *kongproto.HostSummary
 	for i := range st.state.Hosts {
-		if st.state.Hosts[i].ID == devicesvc.LocalHostID {
+		if st.state.Hosts[i].ID == kongproto.LocalHostID {
 			localHost = &st.state.Hosts[i]
 			break
 		}
@@ -148,7 +148,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 				chk := settingsButton(c, "dev-set-check-vers-"+previewSID, p, tx.DevCheckVersions()).
 					Disabled(st.pendingOp == "check" || st.pendingOp == "list")
 				chk.OnClick(func() {
-					a.refreshDeviceListAsync(previewSID, devicesvc.ListInput{InspectOnly: true})
+					a.refreshDeviceListAsync(previewSID, kongproto.ListInput{InspectOnly: true})
 				})
 			}
 		})
@@ -192,7 +192,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p uiPalette, card ui.Col
 					})
 					rmBtn := settingsDangerButton(c, "dev-ssh-rm-"+h.ID, p, tx.DevRemove()).Disabled(st.sshSaveBusy)
 					rmBtn.OnClick(func() {
-						var next []devicesvc.SSHHostConfig
+						var next []kongproto.SSHHostConfig
 						for _, cur := range st.state.SSHHosts {
 							if cur.ID != h.ID {
 								next = append(next, cur)
@@ -273,7 +273,7 @@ func (a *app) renderDeviceSSHEditorForm(c *ui.Context, p uiPalette, tx locales.M
 				if id == "" {
 					id = fmt.Sprintf("ssh-%d", time.Now().UnixNano())
 				}
-				entry := devicesvc.SSHHostConfig{
+				entry := kongproto.SSHHostConfig{
 					Kind:         "ssh",
 					ID:           id,
 					Label:        label,
@@ -281,7 +281,7 @@ func (a *app) renderDeviceSSHEditorForm(c *ui.Context, p uiPalette, tx locales.M
 					IdentityFile: strings.TrimSpace(st.sshDraftIdentity),
 					Port:         port,
 				}
-				next := make([]devicesvc.SSHHostConfig, 0, len(st.state.SSHHosts)+1)
+				next := make([]kongproto.SSHHostConfig, 0, len(st.state.SSHHosts)+1)
 				replaced := false
 				for _, cur := range st.state.SSHHosts {
 					if cur.ID == id {
@@ -307,7 +307,7 @@ type deviceToolVerSubrowOpts struct {
 	serverID string
 	toolKey  string
 	pkgName  string
-	tv       *devicesvc.ToolVersion
+	tv       *kongproto.ToolVersion
 	st       *serverDeviceClientState
 }
 
@@ -343,20 +343,20 @@ func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrow
 			}
 			updBtn := settingsButton(c, "dev-upd-"+toolKey+"-"+serverID, p, lbl).Disabled(updating)
 			updBtn.OnClick(func() {
-				a.refreshDeviceListAsync(serverID, devicesvc.ListInput{UpdateTool: toolKey})
+				a.refreshDeviceListAsync(serverID, kongproto.ListInput{UpdateTool: toolKey})
 			})
 		}
 	})
 }
 
-func formatHostPlatformsSummary(tx locales.Messages, platforms []devicesvc.PlatformAvailability) string {
+func formatHostPlatformsSummary(tx locales.Messages, platforms []kongproto.PlatformAvailability) string {
 	if len(platforms) == 0 {
 		return tx.DevHostLocalDesc()
 	}
 	var parts []string
 	for _, pa := range platforms {
 		name := "iOS"
-		if pa.Platform == devicesvc.PlatformAndroid {
+		if pa.Platform == kongproto.PlatformAndroid {
 			name = "Android"
 		}
 		if pa.Available {
@@ -368,7 +368,7 @@ func formatHostPlatformsSummary(tx locales.Messages, platforms []devicesvc.Platf
 	return strings.Join(parts, " · ")
 }
 
-func (a *app) testDeviceSSHHostAsync(serverID string, cfg devicesvc.SSHHostConfig) {
+func (a *app) testDeviceSSHHostAsync(serverID string, cfg kongproto.SSHHostConfig) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if !a.hasControlBackendFor(sid) {
@@ -381,7 +381,7 @@ func (a *app) testDeviceSSHHostAsync(serverID string, cfg devicesvc.SSHHostConfi
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		var summary devicesvc.HostSummary
+		var summary kongproto.HostSummary
 		_, err := a.callServerNode(ctx, sid, "device.ssh_hosts.test", cfg, &summary)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
@@ -399,7 +399,7 @@ func (a *app) testDeviceSSHHostAsync(serverID string, cfg devicesvc.SSHHostConfi
 	}()
 }
 
-func (a *app) saveDeviceSSHHostsAsync(serverID string, hosts []devicesvc.SSHHostConfig) {
+func (a *app) saveDeviceSSHHostsAsync(serverID string, hosts []kongproto.SSHHostConfig) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if !a.hasControlBackendFor(sid) {
@@ -410,8 +410,8 @@ func (a *app) saveDeviceSSHHostsAsync(serverID string, hosts []devicesvc.SSHHost
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var snap devicesvc.ServiceState
-		_, err := a.callServerNode(ctx, sid, "device.ssh_hosts.save", devicesvc.SaveSSHHostsInput{Hosts: hosts}, &snap)
+		var snap kongproto.ServiceState
+		_, err := a.callServerNode(ctx, sid, "device.ssh_hosts.save", kongproto.SaveSSHHostsInput{Hosts: hosts}, &snap)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
 			cur.sshSaveBusy = false

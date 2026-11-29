@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 )
 
@@ -64,9 +64,9 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	a.gw.hosts = []kongproto.HostRecord{{ID: remoteHost, Label: "kong-game"}}
 	a.gw.nodes = map[string]*meshNodeState{
 		remoteHost: {
-			agentIndex: qualifyAgentIndex(remoteHost, agentsvc.IndexSnapshot{
+			agentIndex: qualifyAgentIndex(remoteHost, agentproto.IndexSnapshot{
 				Revision: 1,
-				Sessions: []agentsvc.Session{
+				Sessions: []agentproto.Session{
 					{ID: "sess-r1", Status: "running"},
 					{ID: "sess-r2", Status: "running"},
 				},
@@ -83,9 +83,9 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 		ServerDomain: "domain-old",
 		ActiveTurns:  1,
 	})
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 10,
-		Sessions: []agentsvc.Session{
+		Sessions: []agentproto.Session{
 			{ID: "sess-local-1", Status: "running"},
 		},
 	})
@@ -120,10 +120,10 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	}
 
 	// Local session completes via live agent_index_delta while both remote sessions keep running.
-	deltaRaw, err := json.Marshal(agentsvc.IndexDelta{
+	deltaRaw, err := json.Marshal(agentproto.IndexDelta{
 		BaseRevision: 10,
 		Revision:     11,
-		UpsertedSessions: []agentsvc.Session{
+		UpsertedSessions: []agentproto.Session{
 			{ID: "sess-local-1", Status: "idle"},
 		},
 	})
@@ -163,7 +163,7 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 	a.agent.indexLoaded = true
 
 	// Only a remote session is active; local device is idle.
-	a.agent.index.Sessions = []agentsvc.Session{
+	a.agent.index.Sessions = []agentproto.Session{
 		{ID: qualifyServerEntityID("host:peer-remote", "sess-r1"), Status: "running"},
 	}
 

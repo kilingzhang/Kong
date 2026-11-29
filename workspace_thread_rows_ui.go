@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
@@ -256,7 +256,7 @@ type resolvedScriptChoice struct {
 	Command    string
 	Icon       string
 	Source     string // "" for saved project scripts, "t3.json" / "package.json" for file-discovered
-	Configured *agentsvc.ProjectScript
+	Configured *agentproto.ProjectScript
 }
 
 func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtrlArgs) {
@@ -272,7 +272,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 			ID:         sc.ID,
 			Name:       sc.Name,
 			Command:    sc.Command,
-			Icon:       agentsvc.NormalizeProjectScriptIcon(sc.Icon),
+			Icon:       agentproto.NormalizeProjectScriptIcon(sc.Icon),
 			Configured: &scCopy,
 		})
 	}
@@ -284,7 +284,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 			ID:      "file:" + fs.Source + ":" + fs.Name,
 			Name:    fs.Name,
 			Command: fs.Command,
-			Icon:    agentsvc.NormalizeProjectScriptIcon(fs.Icon),
+			Icon:    agentproto.NormalizeProjectScriptIcon(fs.Icon),
 			Source:  fs.Source,
 		})
 	}
@@ -334,7 +334,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 		runBtn.OnClick(func() {
 			dismissTransientThreadDetails(pv)
 			a.setPreferredProjectScriptID(proj.ID, primary.ID)
-			a.runProjectScriptInWorkspaceTerminal(blk.ID, agentsvc.ProjectScript{
+			a.runProjectScriptInWorkspaceTerminal(blk.ID, agentproto.ProjectScript{
 				ID:      primary.ID,
 				Name:    primary.Name,
 				Command: primary.Command,
@@ -391,7 +391,7 @@ func (a *app) renderThreadDetailsScriptsRow(c *ui.Context, args threadDetailsCtr
 						playRow.OnClick(func() {
 							pv.closeAllTDMenus()
 							a.setPreferredProjectScriptID(proj.ID, sc.ID)
-							a.runProjectScriptInWorkspaceTerminal(blk.ID, agentsvc.ProjectScript{
+							a.runProjectScriptInWorkspaceTerminal(blk.ID, agentproto.ProjectScript{
 								ID:      sc.ID,
 								Name:    sc.Name,
 								Command: sc.Command,

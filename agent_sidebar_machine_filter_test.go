@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
@@ -27,13 +27,13 @@ func TestSidebarMachineFilter(t *testing.T) {
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	a.recordLocalAgentIndex(a.agent.index)
 	marker := int64(1)
-	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: env.proj1.ID, Name: env.proj1.Name, RootPath: "/srv/alpha"},
 			{ID: "tools", Name: "Build Tools", RootPath: "/srv/tools"},
 		},
-		Sessions: []agentsvc.Session{
-			{ID: "remote-pinned", ProjectID: env.proj1.ID, Title: "Remote Pinned", UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"}, PinnedAt: &marker},
+		Sessions: []agentproto.Session{
+			{ID: "remote-pinned", ProjectID: env.proj1.ID, Title: "Remote Pinned", UserSelection: agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"}, PinnedAt: &marker},
 			{ID: "remote-running", ProjectID: env.proj1.ID, Title: "Remote Running", Status: "running"},
 			{ID: "remote-settled", ProjectID: env.proj1.ID, Title: "Remote Settled", SettledAt: &marker},
 			{ID: "remote-recent", ProjectID: "tools", Title: "Remote Recent"},
@@ -114,7 +114,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, combined); !ok {
 		t.Fatal("expected the active machine and project to be available on the sidebar chip")
 	}
-	engineLabel := a.engineDisplayLabel(m, agentsvc.EngineAntigravity)
+	engineLabel := a.engineDisplayLabel(m, agentproto.EngineAntigravity)
 	row, ok := tt.AccessByRole(ui.RoleButton, "Remote Pinned")
 	if !ok || row.Description != engineLabel {
 		t.Fatalf("expected the session row to announce %q, got %q", engineLabel, row.Description)
@@ -257,11 +257,11 @@ func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
 	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	a.recordLocalAgentIndex(a.agent.index)
-	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "portal", Name: "mini-app-shell", RootPath: "/srv/mini-app-shell"},
 		},
-		Sessions: []agentsvc.Session{
+		Sessions: []agentproto.Session{
 			{ID: "remote-kong-prefix", ProjectID: "portal", Branch: "develop", Title: "MCP 实现会话接管"},
 		},
 	})
@@ -297,7 +297,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	marker := nowMs
 	seedHost := func(id, label, sessID, title string, pinned, running, settled bool) kongproto.HostRecord {
 		rec := kongproto.HostRecord{ID: id, Label: label}
-		sess := agentsvc.Session{
+		sess := agentproto.Session{
 			ID:        sessID,
 			ProjectID: "proj-" + id,
 			Title:     title,
@@ -313,10 +313,10 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 		if settled {
 			sess.SettledAt = &marker
 		}
-		a.recordServerAgentIndex(id, agentsvc.IndexSnapshot{
+		a.recordServerAgentIndex(id, agentproto.IndexSnapshot{
 			Revision: 1,
-			Projects: []agentsvc.Project{{ID: "proj-" + id, Name: "Repo " + label, RootPath: "/srv/" + id}},
-			Sessions: []agentsvc.Session{sess},
+			Projects: []agentproto.Project{{ID: "proj-" + id, Name: "Repo " + label, RootPath: "/srv/" + id}},
+			Sessions: []agentproto.Session{sess},
 		})
 		return rec
 	}

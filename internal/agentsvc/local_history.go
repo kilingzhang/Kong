@@ -4,14 +4,15 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-func shouldEmitVisibleProviderUserItem(prompt string, attachments []string, media []MediaInput, skills []SkillInput, mentions []MentionInput, sess Session) (string, bool) {
+func shouldEmitVisibleProviderUserItem(prompt string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, sess agentproto.Session) (string, bool) {
 	raw := strings.TrimSpace(prompt)
-	cleaned := StripConversationContext(prompt, sess)
+	cleaned := agentproto.StripConversationContext(prompt, sess)
 	if strings.HasPrefix(raw, schedulerContextOpenTag) &&
 		strings.TrimSpace(cleaned) == "" &&
 		len(media) == 0 &&
@@ -33,26 +34,26 @@ func shouldEmitVisibleProviderUserItem(prompt string, attachments []string, medi
 type providerUserItemInput struct {
 	sessionID      string
 	ps             ProviderSession
-	sess           Session
+	sess           agentproto.Session
 	turnID         string
 	threadID       string
 	prompt         string
 	attachments    []string
-	media          []MediaInput
-	skills         []SkillInput
-	mentions       []MentionInput
+	media          []agentproto.MediaInput
+	skills         []agentproto.SkillInput
+	mentions       []agentproto.MentionInput
 	startedAtMs    int64
 	phase          string
 	isSubagentWake bool
 }
 
-func buildTrackedProviderUserItem(in providerUserItemInput) (TurnItem, bool) {
+func buildTrackedProviderUserItem(in providerUserItemInput) (agentproto.TurnItem, bool) {
 	turnID, sess, prompt := in.turnID, in.sess, in.prompt
 	attachments, media, skills, mentions := in.attachments, in.media, in.skills, in.mentions
 	startedAtMs, phase := in.startedAtMs, in.phase
 	cleaned, ok := shouldEmitVisibleProviderUserItem(prompt, attachments, media, skills, mentions, sess)
 	if !ok {
-		return TurnItem{}, false
+		return agentproto.TurnItem{}, false
 	}
 	if startedAtMs <= 0 {
 		startedAtMs = time.Now().UnixMilli()
@@ -63,15 +64,15 @@ func buildTrackedProviderUserItem(in providerUserItemInput) (TurnItem, bool) {
 	} else if strings.TrimSpace(turnID) == "" {
 		itemID = newID("user")
 	}
-	return TurnItem{
+	return agentproto.TurnItem{
 		ID:          itemID,
 		Kind:        "user",
 		Phase:       phase,
 		Text:        truncateUTF8Bytes(cleaned, maxHydrateItemTextBytes),
 		Attachments: append([]string(nil), attachments...),
-		Media:       append([]MediaInput(nil), media...),
-		Skills:      append([]SkillInput(nil), skills...),
-		Mentions:    append([]MentionInput(nil), mentions...),
+		Media:       append([]agentproto.MediaInput(nil), media...),
+		Skills:      append([]agentproto.SkillInput(nil), skills...),
+		Mentions:    append([]agentproto.MentionInput(nil), mentions...),
 		StartedAtMs: startedAtMs,
 		Status:      "completed",
 	}, true
@@ -106,10 +107,10 @@ func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
 		return
 	}
 	drv := strings.TrimSpace(ps.Driver())
-	if strings.EqualFold(drv, DriverRemote) {
+	if strings.EqualFold(drv, agentproto.DriverRemote) {
 		return
 	}
-	if in.isSubagentWake && strings.EqualFold(drv, DriverCodex) {
+	if in.isSubagentWake && strings.EqualFold(drv, agentproto.DriverCodex) {
 		return
 	}
 	if s.activeTurn(sessionID) != turnID || s.hasLiveUserItemForTurn(sessionID, turnID, "") {
@@ -121,7 +122,7 @@ func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
 		return
 	}
 	itemCopy := cloneTurnItem(userItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessionID,
 		ThreadID:  threadID,
@@ -135,14 +136,14 @@ func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
 
 func (s *Service) buildCompletedProviderTurnSnapshot(
 	sessionID string,
-	sess Session,
-	ev SessionEvent,
+	sess agentproto.Session,
+	ev agentproto.SessionEvent,
 	tr *activeTurnTracking,
-) (*HydrateTurn, bool) {
+) (*agentproto.HydrateTurn, bool) {
 	turnID := strings.TrimSpace(ev.TurnID)
 	liveTurns, _ := s.overlayLiveStreamOnHydrate(sessionID, turnID, nil)
 
-	var completedTurn *HydrateTurn
+	var completedTurn *agentproto.HydrateTurn
 	for i := range liveTurns {
 		if turnID == "" || liveTurns[i].TurnID == turnID {
 			cp := cloneTurnForBudget(liveTurns[i])
@@ -151,11 +152,11 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		}
 	}
 	if completedTurn == nil && len(ev.TurnItems) > 0 {
-		items := make([]TurnItem, len(ev.TurnItems))
+		items := make([]agentproto.TurnItem, len(ev.TurnItems))
 		for i, it := range ev.TurnItems {
 			items[i] = cloneTurnItem(it)
 		}
-		completedTurn = &HydrateTurn{
+		completedTurn = &agentproto.HydrateTurn{
 			TurnID: firstNonEmptyString(turnID, newID("turn")),
 			Status: firstNonEmptyString(ev.Status, "completed"),
 			Items:  items,
@@ -165,11 +166,11 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 	var (
 		trackedPrompt      string
 		trackedAttachments []string
-		trackedMedia       []MediaInput
-		trackedSkills      []SkillInput
-		trackedMentions    []MentionInput
+		trackedMedia       []agentproto.MediaInput
+		trackedSkills      []agentproto.SkillInput
+		trackedMentions    []agentproto.MentionInput
 		trackedStartMs     int64
-		trackedSteers      []TurnItem
+		trackedSteers      []agentproto.TurnItem
 	)
 	if tr != nil {
 		trackedPrompt = tr.prompt
@@ -195,7 +196,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		return nil, false
 	}
 	if completedTurn == nil {
-		completedTurn = &HydrateTurn{
+		completedTurn = &agentproto.HydrateTurn{
 			TurnID:      firstNonEmptyString(turnID, newID("turn")),
 			Status:      firstNonEmptyString(ev.Status, "completed"),
 			StartedAtMs: trackedStartMs,
@@ -227,7 +228,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		if it.Kind != "user" {
 			continue
 		}
-		it.Text = StripConversationContext(it.Text, sess)
+		it.Text = agentproto.StripConversationContext(it.Text, sess)
 		if it.Phase != "steer" && !hasPrimaryUser {
 			hasPrimaryUser = true
 			if hasTrackedUser {
@@ -238,13 +239,13 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 					it.Attachments = append([]string(nil), trackedUser.Attachments...)
 				}
 				if len(it.Media) == 0 && len(trackedUser.Media) > 0 {
-					it.Media = append([]MediaInput(nil), trackedUser.Media...)
+					it.Media = append([]agentproto.MediaInput(nil), trackedUser.Media...)
 				}
 				if len(it.Skills) == 0 && len(trackedUser.Skills) > 0 {
-					it.Skills = append([]SkillInput(nil), trackedUser.Skills...)
+					it.Skills = append([]agentproto.SkillInput(nil), trackedUser.Skills...)
 				}
 				if len(it.Mentions) == 0 && len(trackedUser.Mentions) > 0 {
-					it.Mentions = append([]MentionInput(nil), trackedUser.Mentions...)
+					it.Mentions = append([]agentproto.MentionInput(nil), trackedUser.Mentions...)
 				}
 			}
 		}
@@ -254,7 +255,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 		if trackedUser.StartedAtMs <= 0 {
 			trackedUser.StartedAtMs = completedTurn.StartedAtMs
 		}
-		completedTurn.Items = append([]TurnItem{trackedUser}, completedTurn.Items...)
+		completedTurn.Items = append([]agentproto.TurnItem{trackedUser}, completedTurn.Items...)
 		existingIDs[trackedUser.ID] = true
 	}
 	for _, st := range trackedSteers {
@@ -272,7 +273,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 // persistProviderTurnSnapshot writes a completed turn from any ProviderSession-backed engine
 // (Claude, generic ACP backends, Pi) into local SQLite session history. Must be called BEFORE
 // emitEvent(turn_completed) clears the in-memory live stream items for the turn.
-func (s *Service) persistProviderTurnSnapshot(sessionID string, sess Session, ev SessionEvent, tr *activeTurnTracking) {
+func (s *Service) persistProviderTurnSnapshot(sessionID string, sess agentproto.Session, ev agentproto.SessionEvent, tr *activeTurnTracking) {
 	ns, ok := s.localHistoryNamespaceForSession(sess)
 	if !ok || ns == localHistoryNamespaceAntigravity {
 		return
@@ -284,7 +285,7 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess Session, ev
 	doc := s.loadLocalHistory(ns, sessionID)
 	nativeThreadID := sess.ActiveNativeThreadID()
 	if ns == localHistoryNamespaceClaude {
-		nativeThreadID = sess.NativeThreadIDForEngine(EngineClaude)
+		nativeThreadID = sess.NativeThreadIDForEngine(agentproto.EngineClaude)
 	}
 	if tid := firstNonEmptyString(nativeThreadID, strings.TrimSpace(ev.ThreadID)); tid != "" {
 		doc.ThreadID = tid
@@ -302,7 +303,7 @@ func (s *Service) persistProviderTurnSnapshot(sessionID string, sess Session, ev
 	s.saveLocalHistory(ns, sessionID, doc)
 }
 
-func upsertPersistedTurn(turns []HydrateTurn, completed HydrateTurn) []HydrateTurn {
+func upsertPersistedTurn(turns []agentproto.HydrateTurn, completed agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	cp := cloneTurnForBudget(completed)
 	for i, t := range turns {
 		if t.TurnID == cp.TurnID {
@@ -313,7 +314,7 @@ func upsertPersistedTurn(turns []HydrateTurn, completed HydrateTurn) []HydrateTu
 	return append(turns, cp)
 }
 
-func userItemResourcePaths(it TurnItem) []string {
+func userItemResourcePaths(it agentproto.TurnItem) []string {
 	if len(it.Media) == 0 && len(it.Attachments) == 0 {
 		return nil
 	}
@@ -339,7 +340,7 @@ func userItemResourcePaths(it TurnItem) []string {
 	return out
 }
 
-func userItemsShareResourceInput(a, b TurnItem) bool {
+func userItemsShareResourceInput(a, b agentproto.TurnItem) bool {
 	pa := userItemResourcePaths(a)
 	pb := userItemResourcePaths(b)
 	if len(pa) == 0 && len(pb) == 0 {
@@ -360,14 +361,14 @@ func userItemsShareResourceInput(a, b TurnItem) bool {
 	return false
 }
 
-func (s *Service) loadLocalHistorySnapshot(namespace string, sess Session, engine string) HistorySnapshot {
+func (s *Service) loadLocalHistorySnapshot(namespace string, sess agentproto.Session, engine string) HistorySnapshot {
 	hist := s.loadLocalHistory(namespace, sess.ID)
 	nativeID := sess.ActiveNativeThreadID()
 	if strings.TrimSpace(engine) != "" {
 		nativeID = sess.NativeThreadIDForEngine(engine)
 	}
 	effThreadID := firstNonEmptyString(nativeID, hist.ThreadID)
-	turns := make([]HydrateTurn, len(hist.Turns))
+	turns := make([]agentproto.HydrateTurn, len(hist.Turns))
 	for i, t := range hist.Turns {
 		turns[i] = cloneTurnForBudget(t)
 	}
@@ -379,7 +380,7 @@ func (s *Service) loadLocalHistorySnapshot(namespace string, sess Session, engin
 	}
 }
 
-func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespace string) (HydrateResult, error) {
+func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Session, namespace string) (agentproto.HydrateResult, error) {
 	if namespace == localHistoryNamespaceAntigravity {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
@@ -390,9 +391,9 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 	engine := ""
 	switch namespace {
 	case localHistoryNamespaceClaude:
-		engine = EngineClaude
+		engine = agentproto.EngineClaude
 	case localHistoryNamespaceFake:
-		engine = EngineFake
+		engine = agentproto.EngineFake
 	}
 	snap := s.loadLocalHistorySnapshot(namespace, sess, engine)
 	turns := snap.Turns
@@ -408,7 +409,7 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 	}
 
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
-	res := HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:         sess,
 		Turns:           turns,
 		ActiveTurnID:    activeTurnID,
@@ -417,7 +418,7 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 		QueuedTurns:     s.QueuedTurns(sess.ID),
 		TokenUsage:      usage,
 		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), snap.TurnDiff),
-		Goal:            cloneGoal(sess.Schedulers.Goal),
+		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         snapSeq,
 	}
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
@@ -428,24 +429,24 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 // loadLocalPersistedTurns loads persisted turns through the unified HistoryProvider contract
 // for locally persisted engines (Antigravity, Claude, and generic ACP / Pi). Codex returns
 // handled=false and continues using paginated Thread RPCs when needed.
-func (s *Service) loadLocalPersistedTurns(sess Session) (turns []HydrateTurn, threadID string, handled bool) {
+func (s *Service) loadLocalPersistedTurns(sess agentproto.Session) (turns []agentproto.HydrateTurn, threadID string, handled bool) {
 	if _, ok := s.localHistoryNamespaceForSession(sess); !ok {
 		return nil, sess.ActiveNativeThreadID(), false
 	}
-	snap, ok, err := s.loadPersistedHistory(context.Background(), sess, Project{}, HistoryLoadOptions{})
+	snap, ok, err := s.loadPersistedHistory(context.Background(), sess, agentproto.Project{}, HistoryLoadOptions{})
 	if err != nil || !ok {
 		return nil, sess.ActiveNativeThreadID(), false
 	}
 	return snap.Turns, snap.ThreadID, true
 }
 
-func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget int) (OlderTurnsResult, bool) {
+func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, bool) {
 	allTurns, effThreadID, handled := s.loadLocalPersistedTurns(sess)
 	if !handled {
-		return OlderTurnsResult{}, false
+		return agentproto.OlderTurnsResult{}, false
 	}
 	if strings.TrimSpace(beforeTurnID) == "" {
-		return OlderTurnsResult{}, true
+		return agentproto.OlderTurnsResult{}, true
 	}
 	if budget <= 0 {
 		budget = olderTurnsBudgetBytes
@@ -462,11 +463,11 @@ func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget 
 		}
 	}
 	if idx <= 0 {
-		return OlderTurnsResult{}, true
+		return agentproto.OlderTurnsResult{}, true
 	}
 	olderAll := allTurns[:idx]
 	start := max(0, len(olderAll)-olderTurnsTargetTurns)
-	slice := make([]HydrateTurn, len(olderAll[start:]))
+	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
 		slice[i] = cloneTurnForBudget(t)
 	}
@@ -474,9 +475,9 @@ func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget 
 		s.overlayAntigravityDetachedToolOutputs(effThreadID, slice)
 	}
 	stripConversationContextFromTurns(slice, sess)
-	res := HydrateResult{Turns: slice}
+	res := agentproto.HydrateResult{Turns: slice}
 	trimHydrateResultToBudget(&res, budget)
-	return OlderTurnsResult{
+	return agentproto.OlderTurnsResult{
 		Turns:   res.Turns,
 		HasMore: len(res.Turns) < len(olderAll),
 	}, true
@@ -485,7 +486,7 @@ func (s *Service) loadOlderLocalTurns(sess Session, beforeTurnID string, budget 
 // extractInlineTranscriptAttachments recovers media/file attachments from flattened
 // transcript text produced by Antigravity or Claude fallback paths (e.g. "[Image: /abs/path]",
 // "[Audio: /abs/path]", "[File: /abs/path]", or "Attached files:\n- ...").
-func extractInlineTranscriptAttachments(text string) (string, []MediaInput) {
+func extractInlineTranscriptAttachments(text string) (string, []agentproto.MediaInput) {
 	cleaned, media := parseClaudeAttachedFilesPrompt(text)
 	lines := strings.Split(cleaned, "\n")
 	kept := make([]string, 0, len(lines))
@@ -505,9 +506,9 @@ func extractInlineTranscriptAttachments(text string) (string, []MediaInput) {
 			prefix string
 			kind   string
 		}{
-			{"[Image:", MediaKindLocalImage},
-			{"[Audio:", MediaKindLocalAudio},
-			{"[File:", MediaKindFile},
+			{"[Image:", agentproto.MediaKindLocalImage},
+			{"[Audio:", agentproto.MediaKindLocalAudio},
+			{"[File:", agentproto.MediaKindFile},
 		} {
 			if strings.HasPrefix(trimmed, spec.prefix) && strings.HasSuffix(trimmed, "]") {
 				cand := strings.TrimSpace(trimmed[len(spec.prefix) : len(trimmed)-1])
@@ -521,7 +522,7 @@ func extractInlineTranscriptAttachments(text string) (string, []MediaInput) {
 		if path != "" {
 			if !seen[path] {
 				seen[path] = true
-				media = append(media, MediaInput{
+				media = append(media, agentproto.MediaInput{
 					Kind: kind,
 					Path: path,
 					Name: filepath.Base(path),

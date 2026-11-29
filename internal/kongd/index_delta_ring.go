@@ -1,9 +1,8 @@
 package kongd
 
 import (
+	"kong/internal/agentproto"
 	"slices"
-
-	"kong/internal/agentsvc"
 )
 
 const indexDeltaRingCapacity = 128
@@ -13,7 +12,7 @@ const indexDeltaRingCapacity = 128
 // catch up incrementally inside server.bootstrap instead of downloading a full
 // snapshot.
 type indexDeltaRing struct {
-	entries   []agentsvc.IndexDelta
+	entries   []agentproto.IndexDelta
 	latestRev uint64
 }
 
@@ -34,7 +33,7 @@ func (r *indexDeltaRing) advanceNoOp(rev uint64) {
 	}
 }
 
-func (r *indexDeltaRing) record(delta agentsvc.IndexDelta) {
+func (r *indexDeltaRing) record(delta agentproto.IndexDelta) {
 	if r == nil || delta.Revision == 0 {
 		return
 	}
@@ -56,7 +55,7 @@ func (r *indexDeltaRing) record(delta agentsvc.IndexDelta) {
 // bytes (unchanged == true) or by replaying buffered deltas (ok == true).
 // When omitArchived is true, archived session mutations are stripped from the
 // returned deltas.
-func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool) (deltas []agentsvc.IndexDelta, unchanged bool, ok bool) {
+func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool) (deltas []agentproto.IndexDelta, unchanged bool, ok bool) {
 	if knownRev == 0 || currentRev == 0 {
 		return nil, false, false
 	}
@@ -87,7 +86,7 @@ func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool)
 		// revisions happened since).
 		last := r.entries[len(r.entries)-1]
 		if knownRev >= last.Revision && r.latestRev >= currentRev {
-			return []agentsvc.IndexDelta{{
+			return []agentproto.IndexDelta{{
 				BaseRevision:    knownRev,
 				BaseMaxRevision: knownRev,
 				Revision:        currentRev,
@@ -101,7 +100,7 @@ func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool)
 	if last.Revision < currentRev && r.latestRev < currentRev {
 		return nil, false, false
 	}
-	out := make([]agentsvc.IndexDelta, 0, len(r.entries)-start+1)
+	out := make([]agentproto.IndexDelta, 0, len(r.entries)-start+1)
 	for _, e := range r.entries[start:] {
 		cp := cloneIndexDeltaForWire(e, omitArchived)
 		out = append(out, cp)
@@ -114,7 +113,7 @@ func (r *indexDeltaRing) catchUp(knownRev, currentRev uint64, omitArchived bool)
 	return out, false, true
 }
 
-func cloneIndexDeltaForWire(in agentsvc.IndexDelta, omitArchived bool) agentsvc.IndexDelta {
+func cloneIndexDeltaForWire(in agentproto.IndexDelta, omitArchived bool) agentproto.IndexDelta {
 	out := in
 	if len(in.Projects) > 0 {
 		out.Projects = slices.Clone(in.Projects)

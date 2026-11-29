@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -296,7 +297,7 @@ func TestBuildLaunchSpecMergesSettingsUltracodeFableAndToolSearch(t *testing.T) 
 		Ultracode:      true,
 		CustomModels:   []string{"fable"},
 		LaunchArgs:     `--settings "` + userSettings + `" --plugin-dir ./my-plugin`,
-		RuntimeMode:    agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:    agentproto.RuntimeModeFullAccess,
 	})
 	settingsCount := 0
 	var settingsRaw, modelVal string
@@ -331,7 +332,7 @@ func TestBuildLaunchSpecMergesSettingsUltracodeFableAndToolSearch(t *testing.T) 
 		Cwd:            tmpDir,
 		Model:          "claude-opus-4-6",
 		ContextWindow:  "1m",
-		RuntimeMode:    agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:    agentproto.RuntimeModeFullAccess,
 	})
 	opus46Model := ""
 	for i := 0; i < len(specOpus46.Args); i++ {
@@ -346,7 +347,7 @@ func TestBuildLaunchSpecMergesSettingsUltracodeFableAndToolSearch(t *testing.T) 
 
 func TestSteerAbortSegmentCommandLifecycleAndSubagentFilter(t *testing.T) {
 	var mu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var unreadReqs []agentsvc.ProviderTurnRequest
 
 	fp := newAlignmentFakeProc()
@@ -365,8 +366,8 @@ func TestSteerAbortSegmentCommandLifecycleAndSubagentFilter(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-align-1",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -503,10 +504,10 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-align-2",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			if req.ToolName == "AskUserQuestion" {
-				return agentsvc.RequestDecision{
+				return agentproto.RequestDecision{
 					Action:  "answered",
 					Answers: map[string][]string{"Which port?": {"8080"}},
 				}, nil
@@ -514,7 +515,7 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 			seenBypassOverride = req.BypassOverride
 			seenSuppressAlways = req.SuppressAlwaysAllowRule
 			seenDecisionReason = req.DecisionReason
-			return agentsvc.RequestDecision{Action: "accept"}, nil
+			return agentproto.RequestDecision{Action: "accept"}, nil
 		},
 	})
 	if err != nil {
@@ -615,7 +616,7 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 	fp := newAlignmentFakeProc()
 	var (
 		mu             sync.Mutex
-		events         []agentsvc.SessionEvent
+		events         []agentproto.SessionEvent
 		neverCalledFor string
 	)
 	drv := NewDriver(Options{
@@ -634,23 +635,23 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 		SessionID:          "sess-wire-1",
 		ProviderInstanceID: "claude:work",
 		Cwd:                t.TempDir(),
-		RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
+		RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
 		ResumeAtTurnID:     "uuid-rewind-1",
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
-			if req.Kind == agentsvc.PendingRequestUserInput {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
+			if req.Kind == agentproto.PendingRequestUserInput {
 				if qs := protocol.ParseAskUserQuestions(req.Arguments); len(qs) > 0 {
-					return agentsvc.RequestDecision{
+					return agentproto.RequestDecision{
 						Action:  "answered",
 						Answers: map[string][]string{qs[0].ID: {"Never ask again"}},
 					}, nil
 				}
 			}
-			return agentsvc.RequestDecision{Action: "accept"}, nil
+			return agentproto.RequestDecision{Action: "accept"}, nil
 		},
 	})
 	if err != nil {
@@ -732,7 +733,7 @@ func TestStopTaskResolvesToolUseIDToTaskID(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-stop-subagent",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if err != nil {
 		t.Fatalf("OpenSession failed: %v", err)
@@ -793,7 +794,7 @@ func TestFinalizeResultFrameBenignTerminalReasonDoesNotFailTurn(t *testing.T) {
 	fp := newAlignmentFakeProc()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -805,8 +806,8 @@ func TestFinalizeResultFrameBenignTerminalReasonDoesNotFailTurn(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-benign-tr",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -837,7 +838,7 @@ func TestFinalizeResultFrameBenignTerminalReasonDoesNotFailTurn(t *testing.T) {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			mu.Lock()
-			var got *agentsvc.SessionEvent
+			var got *agentproto.SessionEvent
 			for i := range events {
 				if events[i].Type == "turn_completed" && events[i].TurnID == turnID {
 					cp := events[i]
@@ -869,7 +870,7 @@ func TestUsageIterationsAndAdvisorContextMeasurement(t *testing.T) {
 	fp := newAlignmentFakeProc()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -881,8 +882,8 @@ func TestUsageIterationsAndAdvisorContextMeasurement(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-iterations",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -990,7 +991,7 @@ func TestUsageIterationsAndAdvisorContextMeasurement(t *testing.T) {
 func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 	var statusMu sync.Mutex
 	linearStatus := "needs-auth"
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var evMu sync.Mutex
 
 	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
@@ -1090,7 +1091,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 
 	ctx := context.Background()
 	cwd := t.TempDir()
-	onEv := func(ev agentsvc.SessionEvent) {
+	onEv := func(ev agentproto.SessionEvent) {
 		evMu.Lock()
 		events = append(events, ev)
 		evMu.Unlock()
@@ -1101,7 +1102,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 		SessionID:            "s1",
 		ResumeNativeThreadID: "mcp-dedup-thread",
 		Cwd:                  cwd,
-		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:          agentproto.RuntimeModeFullAccess,
 		ProviderInstanceID:   "claude:default",
 		OnEvent:              onEv,
 	})
@@ -1119,7 +1120,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 		SessionID:            "s2",
 		ResumeNativeThreadID: "mcp-dedup-thread",
 		Cwd:                  cwd,
-		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:          agentproto.RuntimeModeFullAccess,
 		ProviderInstanceID:   "claude:default",
 		OnEvent:              onEv,
 	})
@@ -1143,7 +1144,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 		SessionID:            "s3",
 		ResumeNativeThreadID: "mcp-dedup-thread",
 		Cwd:                  cwd,
-		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:          agentproto.RuntimeModeFullAccess,
 		ProviderInstanceID:   "claude:default",
 		OnEvent:              onEv,
 	})
@@ -1164,7 +1165,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 		SessionID:            "s4",
 		ResumeNativeThreadID: "mcp-dedup-thread",
 		Cwd:                  cwd,
-		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:          agentproto.RuntimeModeFullAccess,
 		ProviderInstanceID:   "claude:default",
 		OnEvent:              onEv,
 	})
@@ -1204,7 +1205,7 @@ func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
 	fp := newAlignmentFakeProc()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath:   "/fake/claude",
@@ -1217,8 +1218,8 @@ func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
 		SessionID:            "sess-sub-all",
 		ResumeNativeThreadID: nativeSID,
 		Cwd:                  cwd,
-		RuntimeMode:          agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode:          agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1334,7 +1335,7 @@ func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	var forkFinal, fgFinal, bgFinal *agentsvc.SubagentStateMeta
+	var forkFinal, fgFinal, bgFinal *agentproto.SubagentStateMeta
 	var bgTurns []string
 	for _, ev := range events {
 		if ev.Type != "subagent_updated" || ev.Item == nil || len(ev.Item.Subagents) == 0 {
@@ -1387,7 +1388,7 @@ func TestInterruptTurnStopsSettledBackgroundTasks(t *testing.T) {
 	}
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -1398,8 +1399,8 @@ func TestInterruptTurnStopsSettledBackgroundTasks(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-bg-stop",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1483,7 +1484,7 @@ func TestInterruptTurnStopsSettledBackgroundTasks(t *testing.T) {
 	}
 	var (
 		mu2     sync.Mutex
-		events2 []agentsvc.SessionEvent
+		events2 []agentproto.SessionEvent
 	)
 	drv2 := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -1494,8 +1495,8 @@ func TestInterruptTurnStopsSettledBackgroundTasks(t *testing.T) {
 	ps2, err := drv2.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-bg-stop-fallback",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu2.Lock()
 			events2 = append(events2, ev)
 			mu2.Unlock()
@@ -1558,14 +1559,14 @@ func TestClaudeResultMismatchedUserMessageUUIDIgnoredRegardlessOfNumTurns(t *tes
 	defer d.Close()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	ctx := context.Background()
 	ps, err := d.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-result-uuid-guard",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1659,15 +1660,15 @@ func TestClaude51StreamedThinkingPromotionDoesNotDuplicateThought(t *testing.T) 
 	defer d.Close()
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	ctx := context.Background()
 	ps, err := d.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-claude51-dedup",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		Profile:     agentsvc.ExecutionProfile{Model: "claude-opus-5-5"},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		Profile:     agentproto.ExecutionProfile{Model: "claude-opus-5-5"},
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()

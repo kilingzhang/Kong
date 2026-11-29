@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
@@ -137,7 +137,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.SessionID = "locale-session"
 
-	card := agentsvc.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
+	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
 	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
 	inlinePage := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
 	a.navigateRightPanelBrowser(inlinePage.surface, "http://127.0.0.1:41001/document/spec")

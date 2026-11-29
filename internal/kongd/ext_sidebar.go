@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -52,7 +52,7 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrp
 	if in.ProjectRoot != "" || in.SessionID != "" || in.RouteKind != "" || in.Subpath != "" {
 		return empty, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
 	}
-	id := agentsvc.CanonicalArtideckPluginID(in.PluginID)
+	id := agentproto.CanonicalArtideckPluginID(in.PluginID)
 	if id == "artideck" {
 		m.nodeProbe.lifecycleMu.Lock()
 		defer m.nodeProbe.lifecycleMu.Unlock()

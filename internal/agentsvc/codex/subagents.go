@@ -6,6 +6,7 @@ package codex
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func (d *Driver) handleParentSubagentWireItem(sess agentsvc.Session, threadID, turnID string, raw protocol.ThreadItem) bool {
+func (d *Driver) handleParentSubagentWireItem(sess agentproto.Session, threadID, turnID string, raw protocol.ThreadItem) bool {
 	if raw == nil || d.svc == nil {
 		return false
 	}
@@ -34,12 +35,12 @@ func (d *Driver) handleParentSubagentWireItem(sess agentsvc.Session, threadID, t
 		createMissing := false
 		switch it.Kind {
 		case protocol.SubAgentActivityKindStarted:
-			subStatus = agentsvc.SubagentStatusRunning
+			subStatus = agentproto.SubagentStatusRunning
 			createMissing = true
 		case protocol.SubAgentActivityKindCompleted:
-			subStatus = agentsvc.SubagentStatusCompleted
+			subStatus = agentproto.SubagentStatusCompleted
 		case protocol.SubAgentActivityKindInterrupted:
-			subStatus = agentsvc.SubagentStatusInterrupted
+			subStatus = agentproto.SubagentStatusInterrupted
 		}
 		model := strings.TrimSpace(derefStr(it.Model))
 		effort := ""
@@ -92,21 +93,21 @@ func (d *Driver) handleParentSubagentWireItem(sess agentsvc.Session, threadID, t
 			} else if isSpawn {
 				switch it.Status {
 				case protocol.CollabAgentToolCallStatusFailed:
-					subStatus = agentsvc.SubagentStatusFailed
+					subStatus = agentproto.SubagentStatusFailed
 				case protocol.CollabAgentToolCallStatusInterrupted:
-					subStatus = agentsvc.SubagentStatusInterrupted
+					subStatus = agentproto.SubagentStatusInterrupted
 				default:
-					subStatus = agentsvc.SubagentStatusSpawning
+					subStatus = agentproto.SubagentStatusSpawning
 				}
 			} else {
 				switch it.Tool {
 				case protocol.CollabAgentToolCloseAgent:
-					if it.Status == protocol.CollabAgentToolCallStatusCompleted && existingStatus != "" && !agentsvc.IsSubagentSettledStatus(existingStatus) {
-						subStatus = agentsvc.SubagentStatusInterrupted
+					if it.Status == protocol.CollabAgentToolCallStatusCompleted && existingStatus != "" && !agentproto.IsSubagentSettledStatus(existingStatus) {
+						subStatus = agentproto.SubagentStatusInterrupted
 					}
 				case protocol.CollabAgentToolInterruptAgent:
 					if it.Status == protocol.CollabAgentToolCallStatusCompleted {
-						subStatus = agentsvc.SubagentStatusInterrupted
+						subStatus = agentproto.SubagentStatusInterrupted
 					}
 				}
 			}
@@ -115,7 +116,7 @@ func (d *Driver) handleParentSubagentWireItem(sess agentsvc.Session, threadID, t
 				resultMsg = strings.TrimSpace(*state.Message)
 			}
 			completedMs := derefInt64Ptr(it.CompletedAtMs)
-			if !agentsvc.IsSubagentSettledStatus(subStatus) {
+			if !agentproto.IsSubagentSettledStatus(subStatus) {
 				completedMs = 0
 			}
 			d.registerChildThread(senderTID, childTID)
@@ -145,11 +146,11 @@ func (d *Driver) handleParentSubagentWireItem(sess agentsvc.Session, threadID, t
 func subagentStatusFromThreadStatus(ts protocol.ThreadStatus) string {
 	switch ts.(type) {
 	case *protocol.ThreadStatusActive, protocol.ThreadStatusActive:
-		return agentsvc.SubagentStatusRunning
+		return agentproto.SubagentStatusRunning
 	case *protocol.ThreadStatusSystemError, protocol.ThreadStatusSystemError:
-		return agentsvc.SubagentStatusFailed
+		return agentproto.SubagentStatusFailed
 	default:
-		return agentsvc.SubagentStatusCompleted
+		return agentproto.SubagentStatusCompleted
 	}
 }
 
@@ -345,20 +346,20 @@ func collectCollabChildIDs(it *protocol.CollabAgentToolCallThreadItem, parentThr
 func mapCollabAgentStatusToSubagent(st protocol.CollabAgentStatus, currentStatus string) string {
 	switch st {
 	case protocol.CollabAgentStatusPendingInit:
-		return agentsvc.SubagentStatusSpawning
+		return agentproto.SubagentStatusSpawning
 	case protocol.CollabAgentStatusRunning:
-		return agentsvc.SubagentStatusRunning
+		return agentproto.SubagentStatusRunning
 	case protocol.CollabAgentStatusCompleted:
-		return agentsvc.SubagentStatusCompleted
+		return agentproto.SubagentStatusCompleted
 	case protocol.CollabAgentStatusInterrupted:
-		return agentsvc.SubagentStatusInterrupted
+		return agentproto.SubagentStatusInterrupted
 	case protocol.CollabAgentStatusErrored, protocol.CollabAgentStatusNotFound:
-		return agentsvc.SubagentStatusFailed
+		return agentproto.SubagentStatusFailed
 	case protocol.CollabAgentStatusShutdown:
-		if currentStatus == agentsvc.SubagentStatusCompleted || currentStatus == agentsvc.SubagentStatusFailed {
+		if currentStatus == agentproto.SubagentStatusCompleted || currentStatus == agentproto.SubagentStatusFailed {
 			return currentStatus
 		}
-		return agentsvc.SubagentStatusInterrupted
+		return agentproto.SubagentStatusInterrupted
 	default:
 		return ""
 	}

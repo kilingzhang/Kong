@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -112,7 +113,7 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "first", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "first", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	starts, resumes := capture.snapshot()
@@ -141,7 +142,7 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	}
 
 	// A second turn with the same tool env reuses the loaded thread.
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "second", agentsvc.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "second", agentproto.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	starts, resumes = capture.snapshot()

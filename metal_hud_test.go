@@ -2,14 +2,14 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
-	"kong/internal/creation"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 )
 
@@ -396,7 +396,7 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "侧聊"})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "侧聊"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
 	a := newApp()
 	a.agent.stateDir = t.TempDir()
 	a.prefs.Developer.MetalHUD = true
-	if err := a.switchCreationSlot(creation.SlotA, "build-hud", "test", false); err != nil {
+	if err := a.switchCreationSlot(kongproto.SlotA, "build-hud", "test", false); err != nil {
 		t.Fatal(err)
 	}
 	if plan == nil {

@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 )
@@ -12,13 +13,13 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 	svc := &Service{
 		drafts: newDraftStoreWithDB(nil, func() time.Time { return now }),
 	}
-	var events []DraftEvent
-	svc.callbacks.onDraftChanged = func(ev DraftEvent) {
+	var events []agentproto.DraftEvent
+	svc.callbacks.onDraftChanged = func(ev agentproto.DraftEvent) {
 		events = append(events, ev)
 	}
 
 	// Newer write succeeds and broadcasts.
-	saved, changed, err := svc.PutDraft(ComposerDraft{
+	saved, changed, err := svc.PutDraft(agentproto.ComposerDraft{
 		Key:         "sess:s1",
 		SessionID:   "s1",
 		Draft:       "hello world",
@@ -29,7 +30,7 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 	}
 
 	// Out-of-order stale write with smaller UpdatedAtMs must be ignored without broadcasting.
-	staleRes, staleChanged, err := svc.PutDraft(ComposerDraft{
+	staleRes, staleChanged, err := svc.PutDraft(agentproto.ComposerDraft{
 		Key:         "sess:s1",
 		SessionID:   "s1",
 		Draft:       "hello",
@@ -43,7 +44,7 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 	}
 
 	// Whitespace-only draft is preserved rather than deleted so typing a space does not clear the composer.
-	wsRes, wsChanged, err := svc.PutDraft(ComposerDraft{
+	wsRes, wsChanged, err := svc.PutDraft(agentproto.ComposerDraft{
 		Key:         "sess:s2",
 		SessionID:   "s2",
 		Draft:       " ",
@@ -57,7 +58,7 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 	}
 
 	// Truly empty draft still deletes the entry.
-	_, delChanged, err := svc.PutDraft(ComposerDraft{
+	_, delChanged, err := svc.PutDraft(agentproto.ComposerDraft{
 		Key:         "sess:s2",
 		SessionID:   "s2",
 		Draft:       "",

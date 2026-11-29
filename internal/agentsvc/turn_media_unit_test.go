@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,27 +13,27 @@ import (
 
 func TestTurnMediaHelpersAndBudgetTrimUnit(t *testing.T) {
 	for _, imgPath := range []string{"a.png", "b.JPG", " c.jpeg ", "d.gif", "e.webp", "f.bmp", "g.tif", "h.TIFF"} {
-		if !IsImageAttachmentExt(imgPath) {
+		if !agentproto.IsImageAttachmentExt(imgPath) {
 			t.Fatalf("expected IsImageAttachmentExt(%q) == true", imgPath)
 		}
 	}
 	for _, nonImg := range []string{"vector.svg", "clip.mp3", "doc.pdf", "main.go", ""} {
-		if IsImageAttachmentExt(nonImg) {
+		if agentproto.IsImageAttachmentExt(nonImg) {
 			t.Fatalf("expected IsImageAttachmentExt(%q) == false", nonImg)
 		}
 	}
 	for _, audPath := range []string{"a.wav", "b.MP3", "c.m4a", "d.aac", "e.ogg", "f.oga", "g.flac", "h.webm", "i.opus", "j.mpga", "k.mpeg"} {
-		if !IsAudioAttachmentExt(audPath) {
+		if !agentproto.IsAudioAttachmentExt(audPath) {
 			t.Fatalf("expected IsAudioAttachmentExt(%q) == true", audPath)
 		}
 	}
 	for _, nonAud := range []string{"photo.png", "vector.svg", "notes.txt", ""} {
-		if IsAudioAttachmentExt(nonAud) {
+		if agentproto.IsAudioAttachmentExt(nonAud) {
 			t.Fatalf("expected IsAudioAttachmentExt(%q) == false", nonAud)
 		}
 	}
 
-	rawMedia := []MediaInput{
+	rawMedia := []agentproto.MediaInput{
 		{Path: "/tmp/dir/../shot.png", Detail: " HIGH ", Name: "Screenshot"},
 		{URL: "https://cdn.example.com/pic.png?w=800", Detail: "low"},
 		{FileID: "file-img-1", Detail: "invalid"},
@@ -58,27 +59,27 @@ func TestTurnMediaHelpersAndBudgetTrimUnit(t *testing.T) {
 	}
 
 	hugeDataURI := "data:image/png;base64," + strings.Repeat("A", 600*1024)
-	budgetTurns := []HydrateTurn{
+	budgetTurns := []agentproto.HydrateTurn{
 		{
 			TurnID: "t-budget",
 			Status: "completed",
-			Items: []TurnItem{
+			Items: []agentproto.TurnItem{
 				{
 					ID:          "u-huge",
 					Kind:        "user",
 					Text:        "check images",
 					Attachments: []string{"/tmp/photo.png"},
-					Media: []MediaInput{
-						{Kind: MediaKindLocalImage, Path: "/tmp/photo.png", Detail: ImageDetailHigh},
-						{Kind: MediaKindImage, URL: "https://example.com/normal.png", Detail: ImageDetailLow},
-						{Kind: MediaKindImage, FileID: "file-keep"},
-						{Kind: MediaKindImage, URL: hugeDataURI},
+					Media: []agentproto.MediaInput{
+						{Kind: agentproto.MediaKindLocalImage, Path: "/tmp/photo.png", Detail: agentproto.ImageDetailHigh},
+						{Kind: agentproto.MediaKindImage, URL: "https://example.com/normal.png", Detail: agentproto.ImageDetailLow},
+						{Kind: agentproto.MediaKindImage, FileID: "file-keep"},
+						{Kind: agentproto.MediaKindImage, URL: hugeDataURI},
 					},
 				},
 			},
 		},
 	}
-	trimmed, wasTrunc := trimHydrateTurnsToBudget(Session{ID: "sess-1"}, "", budgetTurns, 8*1024)
+	trimmed, wasTrunc := trimHydrateTurnsToBudget(agentproto.Session{ID: "sess-1"}, "", budgetTurns, 8*1024)
 	if !wasTrunc || len(trimmed) != 1 || len(trimmed[0].Items[0].Media) != 4 {
 		t.Fatalf("unexpected trimmed budget turns: trunc=%v turns=%+v", wasTrunc, trimmed)
 	}

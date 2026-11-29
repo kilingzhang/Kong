@@ -18,8 +18,8 @@ import (
 type fakeAgentServiceHarness struct {
 	sdk     *fakeagent.Client
 	svc     *agentsvc.Service
-	idxCh   chan agentsvc.IndexSnapshot
-	evtCh   chan agentsvc.SessionEvent
+	idxCh   chan agentproto.IndexSnapshot
+	evtCh   chan agentproto.SessionEvent
 	repoDir string
 }
 
@@ -42,9 +42,9 @@ func newFakeAgentServiceHarness(t *testing.T, cfg fakeagent.ClientConfig) *fakeA
 	}
 	if len(cfg.SupportedRuntimeModes) == 0 {
 		cfg.SupportedRuntimeModes = []string{
-			agentsvc.RuntimeModeFullAccess,
-			agentsvc.RuntimeModeWorkspaceWrite,
-			agentsvc.RuntimeModeReadOnly,
+			agentproto.RuntimeModeFullAccess,
+			agentproto.RuntimeModeWorkspaceWrite,
+			agentproto.RuntimeModeReadOnly,
 		}
 	}
 
@@ -55,14 +55,14 @@ func newFakeAgentServiceHarness(t *testing.T, cfg fakeagent.ClientConfig) *fakeA
 	}
 
 	sdk := fakeagent.NewClient(cfg)
-	idxCh := make(chan agentsvc.IndexSnapshot, 32)
-	evtCh := make(chan agentsvc.SessionEvent, 128)
+	idxCh := make(chan agentproto.IndexSnapshot, 32)
+	evtCh := make(chan agentproto.SessionEvent, 128)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
+		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			idxCh <- snap
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evtCh <- ev
 		},
 	})
@@ -86,14 +86,14 @@ func newFakeAgentServiceHarness(t *testing.T, cfg fakeagent.ClientConfig) *fakeA
 func (h *fakeAgentServiceHarness) bindApp(t *testing.T, a *app) {
 	t.Helper()
 	a.setTestAgentService(h.svc)
-	if st, err := h.svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentsvc.ProviderStatusOptions{}); err == nil {
+	if st, err := h.svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {
 		a.applyProviderStatusSnapshot(localServerID, st)
 	}
 }
 
-func (h *fakeAgentServiceHarness) createSession(t *testing.T, projectID, title, model, effort string) (agentsvc.Session, agentsvc.IndexSnapshot) {
+func (h *fakeAgentServiceHarness) createSession(t *testing.T, projectID, title, model, effort string) (agentproto.Session, agentproto.IndexSnapshot) {
 	t.Helper()
-	sess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Engine:          agentproto.EngineFake,
@@ -106,8 +106,8 @@ func (h *fakeAgentServiceHarness) createSession(t *testing.T, projectID, title, 
 	return sess, snap
 }
 
-func (h *fakeAgentServiceHarness) pump(a *app, tt *testpreview.Tester) []agentsvc.SessionEvent {
-	var seen []agentsvc.SessionEvent
+func (h *fakeAgentServiceHarness) pump(a *app, tt *testpreview.Tester) []agentproto.SessionEvent {
+	var seen []agentproto.SessionEvent
 	for {
 		select {
 		case snap := <-h.idxCh:

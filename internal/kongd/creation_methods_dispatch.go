@@ -6,9 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/creation"
 	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,11 +17,11 @@ import (
 	"time"
 )
 
-func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (creation.StatusSnapshot, *kongproto.APIError) {
+func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (kongproto.StatusSnapshot, *kongproto.APIError) {
 	s.creation.mu.Lock()
 	if s.creation.buildRunning {
 		s.creation.mu.Unlock()
-		return creation.StatusSnapshot{}, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "a creation build is already in progress")
+		return kongproto.StatusSnapshot{}, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "a creation build is already in progress")
 	}
 	b := s.loadBundleInfoLocked()
 	bCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -105,7 +106,7 @@ func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPk
 					if sess, _, ok := s.findCreationSession(); ok {
 						trimmed := strings.TrimSpace(sess.Title)
 						switch trimmed {
-						case "", "创造模式", "Creation Mode", agentsvc.CreationProjectName:
+						case "", "创造模式", "Creation Mode", agentproto.CreationProjectName:
 						default:
 							recTitle = trimmed
 						}
@@ -226,7 +227,7 @@ func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.Raw
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
 	title := strings.TrimSpace(in.Title)
-	proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), title, in.New || in.CreateNew)
+	proj, sess, idx, err := s.agent.EnsureCreationSession(agentproto.CreationProjectName, workshopslot.RepoDir(s.cfg.StateDir), title, in.New || in.CreateNew)
 	if err != nil {
 		return nil, mapAgentError(err)
 	}
@@ -334,7 +335,7 @@ func (s *Server) handleCreationToolchainSetup(payload json.RawMessage) (json.Raw
 	s.creation.install.toolchainCancel = cancel
 	b := s.loadBundleInfoLocked()
 	needSource := false
-	if _, err := os.Stat(filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")); err != nil {
+	if _, err := os.Stat(filepath.Join(workshopslot.RepoDir(s.cfg.StateDir), "go.mod")); err != nil {
 		needSource = true
 	} else if curSnap := s.buildCreationStatusLocked(); curSnap.SourceUpdateNeeded {
 		needSource = true
@@ -444,12 +445,12 @@ func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawM
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
-	_ = os.RemoveAll(creation.SlotDir(s.cfg.StateDir, creation.SlotPending))
+	_ = os.RemoveAll(workshopslot.SlotDir(s.cfg.StateDir, kongproto.SlotPending))
 	s.refreshWorktreeDirty()
 	snap := s.maybeBroadcastCreationChanged()
 	allDisabled := true
 	for _, item := range snap.Features {
-		if item.Enabled && item.Status == creation.FeatureStatusActive {
+		if item.Enabled && item.Status == kongproto.FeatureStatusActive {
 			allDisabled = false
 			break
 		}
@@ -475,7 +476,7 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid creation.version.save payload")
 		}
 	}
-	saved, err := creation.SaveVersion(s.cfg.StateDir, creation.SaveVersionRequest{
+	saved, err := workshopslot.SaveVersion(s.cfg.StateDir, kongproto.SaveVersionRequest{
 		Name:          in.Name,
 		Description:   in.Description,
 		SourceSlot:    in.SourceSlot,
@@ -486,10 +487,10 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
-	if activeState, aErr := creation.ReadActiveSlotState(s.cfg.StateDir); aErr == nil &&
-		(activeState.ActiveSlot == creation.SlotA || activeState.ActiveSlot == creation.SlotB) &&
+	if activeState, aErr := workshopslot.ReadActiveSlotState(s.cfg.StateDir); aErr == nil &&
+		(activeState.ActiveSlot == kongproto.SlotA || activeState.ActiveSlot == kongproto.SlotB) &&
 		(in.SourceSlot == activeState.ActiveSlot || (saved.BuildID != "" && activeState.BuildID == saved.BuildID)) {
-		_ = creation.SetActiveSlotWithVersion(s.cfg.StateDir, activeState.ActiveSlot, activeState.Reason, activeState.BuildID, saved.ID)
+		_ = workshopslot.SetActiveSlotWithVersion(s.cfg.StateDir, activeState.ActiveSlot, activeState.Reason, activeState.BuildID, saved.ID)
 	}
 	snap := s.maybeBroadcastCreationChanged()
 	return marshalResp(map[string]any{
@@ -506,7 +507,7 @@ func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawM
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.Name) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "version_id and name are required")
 	}
-	v, err := creation.RenameSavedVersion(s.cfg.StateDir, in.VersionID, in.Name)
+	v, err := workshopslot.RenameSavedVersion(s.cfg.StateDir, in.VersionID, in.Name)
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
@@ -524,7 +525,7 @@ func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawM
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "version_id is required")
 	}
-	if err := creation.DeleteSavedVersion(s.cfg.StateDir, in.VersionID); err != nil {
+	if err := workshopslot.DeleteSavedVersion(s.cfg.StateDir, in.VersionID); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
 	s.refreshWorktreeDirty()
@@ -553,7 +554,7 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 	if running {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch workspace version while a build is in progress")
 	}
-	if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
+	if _, err := workshopslot.LoadActiveBaseline(s.cfg.StateDir); err != nil {
 		if _, bErr := s.ensureCreationRepoOpenReady(ctx); bErr != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, bErr.Error())
 		}
@@ -568,12 +569,12 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 	s.creation.buildProgress = 0
 	s.creation.mu.Unlock()
 
-	var proj *agentsvc.Project
-	var sess *agentsvc.Session
-	var idx *agentsvc.IndexSnapshot
+	var proj *agentproto.Project
+	var sess *agentproto.Session
+	var idx *agentproto.IndexSnapshot
 	if in.OpenSession && s.agent != nil {
 		title := strings.TrimSpace(in.Title)
-		p, ss, ix, sErr := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), title, false)
+		p, ss, ix, sErr := s.agent.EnsureCreationSession(agentproto.CreationProjectName, workshopslot.RepoDir(s.cfg.StateDir), title, false)
 		if sErr != nil {
 			return nil, mapAgentError(sErr)
 		}
@@ -630,7 +631,7 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 			"status":            snap,
 		})
 	}
-	if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
+	if _, err := workshopslot.LoadActiveBaseline(s.cfg.StateDir); err != nil {
 		if _, bErr := s.ensureCreationRepoBootstrapped(ctx); bErr != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, bErr.Error())
 		}
@@ -679,8 +680,8 @@ func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "feature_id is required")
 	}
-	var fp creation.FeaturePatch
-	if err := creation.ReadJSONFile(creation.FeaturePath(s.cfg.StateDir, strings.TrimSpace(in.FeatureID)), &fp); err != nil {
+	var fp kongproto.FeaturePatch
+	if err := workshopslot.ReadJSONFile(workshopslot.FeaturePath(s.cfg.StateDir, strings.TrimSpace(in.FeatureID)), &fp); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("feature %q not found", in.FeatureID))
 	}
 	if s.agent == nil {
@@ -689,7 +690,7 @@ func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.
 	if _, err := s.ensureCreationRepoBootstrapped(ctx); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	}
-	proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), agentsvc.CreationProjectName, false)
+	proj, sess, idx, err := s.agent.EnsureCreationSession(agentproto.CreationProjectName, workshopslot.RepoDir(s.cfg.StateDir), agentproto.CreationProjectName, false)
 	if err != nil {
 		return nil, mapAgentError(err)
 	}
@@ -708,12 +709,12 @@ func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.
 	})
 }
 
-func (s *Server) findCreationSession() (agentsvc.Session, agentsvc.Project, bool) {
+func (s *Server) findCreationSession() (agentproto.Session, agentproto.Project, bool) {
 	if s.agent == nil {
-		return agentsvc.Session{}, agentsvc.Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	idx := s.agent.Index()
-	projMap := make(map[string]agentsvc.Project, len(idx.Projects))
+	projMap := make(map[string]agentproto.Project, len(idx.Projects))
 	for _, p := range idx.Projects {
 		projMap[p.ID] = p
 	}
@@ -722,5 +723,5 @@ func (s *Server) findCreationSession() (agentsvc.Session, agentsvc.Project, bool
 			return sess, projMap[sess.ProjectID], true
 		}
 	}
-	return agentsvc.Session{}, agentsvc.Project{}, false
+	return agentproto.Session{}, agentproto.Project{}, false
 }

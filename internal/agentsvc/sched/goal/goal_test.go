@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"sync"
@@ -31,13 +32,13 @@ func newMockGateway() *mockGateway {
 	}
 }
 
-func (g *mockGateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+func (g *mockGateway) AttachSession(sess *agentproto.Session) (string, string, error) {
 	return "http://127.0.0.1:0/mcp", "tok", nil
 }
 func (g *mockGateway) RevokeSession(sessionID string) {}
-func (g *mockGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
+func (g *mockGateway) VisibleTools(sess *agentproto.Session) []agentproto.ToolDescriptor {
 	if ExposeGoalComplete(sess) {
-		return []agentsvc.ToolDescriptor{ToolDescriptor()}
+		return []agentproto.ToolDescriptor{ToolDescriptor()}
 	}
 	return nil
 }
@@ -85,46 +86,46 @@ func (g *mockGateway) clearCount(sessionID string) int {
 
 type mockHost struct {
 	mu          sync.Mutex
-	sessions    map[string]agentsvc.Session
+	sessions    map[string]agentproto.Session
 	profiles    *agentsvc.ProfileRegistry
 	gw          *mockGateway
-	events      map[string][]agentsvc.SchedulerEventMeta
-	goalUpdates map[string][]*agentsvc.GoalState
+	events      map[string][]agentproto.SchedulerEventMeta
+	goalUpdates map[string][]*agentproto.GoalState
 	diff        map[string]string
-	cmds        map[string][]agentsvc.CommandSummary
+	cmds        map[string][]agentproto.CommandSummary
 	touched     map[string][]string
 }
 
 func newMockHost() *mockHost {
 	return &mockHost{
-		sessions:    make(map[string]agentsvc.Session),
+		sessions:    make(map[string]agentproto.Session),
 		profiles:    agentsvc.NewProfileRegistry(),
 		gw:          newMockGateway(),
-		events:      make(map[string][]agentsvc.SchedulerEventMeta),
-		goalUpdates: make(map[string][]*agentsvc.GoalState),
+		events:      make(map[string][]agentproto.SchedulerEventMeta),
+		goalUpdates: make(map[string][]*agentproto.GoalState),
 		diff:        make(map[string]string),
-		cmds:        make(map[string][]agentsvc.CommandSummary),
+		cmds:        make(map[string][]agentproto.CommandSummary),
 		touched:     make(map[string][]string),
 	}
 }
 
-func (h *mockHost) EmitGoalState(sessionID string, g *agentsvc.GoalState) {
+func (h *mockHost) EmitGoalState(sessionID string, g *agentproto.GoalState) {
 	h.mu.Lock()
 	h.goalUpdates[sessionID] = append(h.goalUpdates[sessionID], g.Clone())
 	h.mu.Unlock()
 }
 
-func (h *mockHost) goalUpdatesFor(sessionID string) []*agentsvc.GoalState {
+func (h *mockHost) goalUpdatesFor(sessionID string) []*agentproto.GoalState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	out := make([]*agentsvc.GoalState, len(h.goalUpdates[sessionID]))
+	out := make([]*agentproto.GoalState, len(h.goalUpdates[sessionID]))
 	for i, g := range h.goalUpdates[sessionID] {
 		out[i] = g.Clone()
 	}
 	return out
 }
 
-func cloneSession(s agentsvc.Session) agentsvc.Session {
+func cloneSession(s agentproto.Session) agentproto.Session {
 	cp := s
 	cp.UserSelection = s.UserSelection.Clone()
 	cp.SideChat = s.SideChat.Clone()
@@ -134,44 +135,44 @@ func cloneSession(s agentsvc.Session) agentsvc.Session {
 	return cp
 }
 
-func (h *mockHost) putSession(s agentsvc.Session) {
+func (h *mockHost) putSession(s agentproto.Session) {
 	h.mu.Lock()
 	h.sessions[s.ID] = cloneSession(s)
 	h.mu.Unlock()
 }
 
-func (h *mockHost) getSession(id string) agentsvc.Session {
+func (h *mockHost) getSession(id string) agentproto.Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return cloneSession(h.sessions[id])
 }
 
-func (h *mockHost) eventsFor(id string) []agentsvc.SchedulerEventMeta {
+func (h *mockHost) eventsFor(id string) []agentproto.SchedulerEventMeta {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.events[id])
 }
 
 func (h *mockHost) StateDir() string { return "/tmp/mock-goal-state" }
-func (h *mockHost) FindSession(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockHost) FindSession(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
-	return cloneSession(s), agentsvc.Project{ID: s.ProjectID, RootPath: "/repo"}, true
+	return cloneSession(s), agentproto.Project{ID: s.ProjectID, RootPath: "/repo"}, true
 }
-func (h *mockHost) FindSessionAny(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+func (h *mockHost) FindSessionAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	return h.FindSession(sessionID)
 }
-func (h *mockHost) ChildSessions(parentSessionID string) []agentsvc.Session { return nil }
-func (h *mockHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (agentsvc.Session, error) {
+func (h *mockHost) ChildSessions(parentSessionID string) []agentproto.Session { return nil }
+func (h *mockHost) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, ok := h.sessions[sessionID]
 	if !ok {
-		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+		return agentproto.Session{}, agentsvc.ErrSessionNotFound
 	}
 	cp := cloneSession(s)
 	if fn != nil {
@@ -180,39 +181,39 @@ func (h *mockHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (
 	h.sessions[sessionID] = cloneSession(cp)
 	return cloneSession(cp), nil
 }
-func (h *mockHost) ResolveProfile(slotOrID string, parent agentsvc.Session, author *agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, error) {
+func (h *mockHost) ResolveProfile(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	return h.profiles.Resolve(slotOrID, parent, author)
 }
-func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentsvc.Session, error) {
-	return agentsvc.Session{}, errors.New("unused")
+func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentproto.Session, error) {
+	return agentproto.Session{}, errors.New("unused")
 }
-func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentproto.ExecutionProfile, handoff *agentproto.HandoffBundle) error {
 	return nil
 }
 func (h *mockHost) InterruptSession(ctx context.Context, sessionID string) error { return nil }
 func (h *mockHost) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	return nil
 }
-func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentsvc.CommandSummary, []string) {
+func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentproto.CommandSummary, []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.diff[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.touched[sessionID])
 }
-func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentsvc.SchedulerEventMeta) {
+func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentproto.SchedulerEventMeta) {
 	h.mu.Lock()
 	h.events[sessionID] = append(h.events[sessionID], ev)
 	h.mu.Unlock()
 }
-func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {}
-func (h *mockHost) Gateway() agentsvc.MCPGateway                                         { return h.gw }
-func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                  { return nil }
+func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {}
+func (h *mockHost) Gateway() agentsvc.MCPGateway                                           { return h.gw }
+func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                    { return nil }
 
 type mockSwarmInspector struct {
 	mu      sync.Mutex
 	pending map[string]bool
 }
 
-func (i *mockSwarmInspector) HasPendingWork(s *agentsvc.Session) bool {
+func (i *mockSwarmInspector) HasPendingWork(s *agentproto.Session) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if s == nil {
@@ -230,13 +231,13 @@ func (i *mockSwarmInspector) setPending(sessionID string, v bool) {
 	i.mu.Unlock()
 }
 
-func newRootSession(id string) agentsvc.Session {
-	return agentsvc.Session{
+func newRootSession(id string) agentproto.Session {
+	return agentproto.Session{
 		ID:            id,
 		ProjectID:     "proj-1",
-		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
-		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineClaude, "claude-sonnet-4-6", "medium", ""),
-		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Lineage:       agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		UserSelection: agentproto.NewUserSelectionProfile(agentproto.EngineClaude, "claude-sonnet-4-6", "medium", ""),
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		Status:        "idle",
 	}
 }
@@ -299,7 +300,7 @@ func TestParseCommand(t *testing.T) {
 		{name: "zero turns fails", prompt: "/goal set fix --max-turns 0", wantErr: true},
 		{name: "negative minutes fails", prompt: "/goal set fix --minutes -5", wantErr: true},
 		{name: "missing flag value fails", prompt: "/goal set fix --max-tokens", wantErr: true},
-		{name: "over 4000 runes fails", prompt: "/goal set " + strings.Repeat("界", agentsvc.MaxThreadGoalObjectiveRunes+1), wantErr: true},
+		{name: "over 4000 runes fails", prompt: "/goal set " + strings.Repeat("界", agentproto.MaxThreadGoalObjectiveRunes+1), wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -342,9 +343,9 @@ func TestGoalCommandLifecycleAndEngines(t *testing.T) {
 	}
 
 	// Verify all engines (Claude, Codex, ACP) share the exact same /goal controller.
-	for _, eng := range []string{agentsvc.EngineClaude, agentsvc.EngineCodex, agentsvc.EngineKimi} {
+	for _, eng := range []string{agentproto.EngineClaude, agentproto.EngineCodex, agentproto.EngineKimi} {
 		sess := newRootSession("sess-" + eng)
-		sess.UserSelection = agentsvc.NewUserSelectionProfile(eng, "model-x", "high", "")
+		sess.UserSelection = agentproto.NewUserSelectionProfile(eng, "model-x", "high", "")
 		host.putSession(sess)
 
 		cmd, err := ParseCommand("/goal set Pass all unit tests --max-turns 4 --max-tokens 50k --minutes 30", false)
@@ -398,9 +399,9 @@ func TestGoalCommandLifecycleAndEngines(t *testing.T) {
 	}
 
 	// Child session cannot set a goal.
-	child := agentsvc.Session{
+	child := agentproto.Session{
 		ID:      "child-1",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSwarmChild, ParentSessionID: "sess-claude", SwarmID: "sw-1", Role: "worker"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "sess-claude", SwarmID: "sw-1", Role: "worker"},
 	}
 	host.putSession(child)
 	if _, err := mod.SetGoal(ctx, child.ID, SetOptions{Objective: "illegal"}); !errors.Is(err, ErrCapabilityDenied) {
@@ -442,7 +443,7 @@ func TestBeforeTurnStartBudgetsAndGoalContract(t *testing.T) {
 		host := newMockHost()
 		mod := New(host, WithClock(clock))
 		sess := newRootSession("s-turns")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTurns: 2, UsedTurns: 2}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj", MaxTurns: 2, UsedTurns: 2}
 		host.putSession(sess)
 
 		plan := &agentsvc.TurnPlan{}
@@ -465,7 +466,7 @@ func TestBeforeTurnStartBudgetsAndGoalContract(t *testing.T) {
 		host := newMockHost()
 		mod := New(host, WithClock(clock))
 		sess := newRootSession("s-tokens")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 5000}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 5000}
 		host.putSession(sess)
 
 		// Stream delta and cumulative TotalTokens on the same turn without double counting.
@@ -515,8 +516,8 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		mod := New(host, WithClock(func() time.Time { return now }), WithSwarmPendingInspector(insp))
 
 		sess := newRootSession("s-swarm")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Ship swarm"}
-		sess.Schedulers.Swarm = &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship swarm"}
+		sess.Schedulers.Swarm = &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
 		host.putSession(sess)
 
 		// Case 1: outcome.SwarmHasPending == true
@@ -554,12 +555,12 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		mod := New(host, WithClock(func() time.Time { return now }))
 
 		sess := newRootSession("s-orc")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Build parser", UsedTurns: 1}
-		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Build parser", UsedTurns: 1}
+		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        "execute",
-			PlannerSlot:  agentsvc.ProfileSlotPlanner,
-			ExecutorSlot: agentsvc.ProfileSlotExecutor,
+			PlannerSlot:  agentproto.ProfileSlotPlanner,
+			ExecutorSlot: agentproto.ProfileSlotExecutor,
 		}
 		host.putSession(sess)
 		host.diff[sess.ID] = "diff --git a/parser.go b/parser.go\n+func Parse() {}\n"
@@ -572,7 +573,7 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		if act.Kind != agentsvc.SettledContinueTurn || act.Tier != agentsvc.TierStopGuard || act.GuardPriority != agentsvc.GuardPriorityGoal {
 			t.Fatalf("unexpected settled action: %+v", act)
 		}
-		if act.ProfileOverride == nil || act.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+		if act.ProfileOverride == nil || act.ProfileOverride.ID != agentproto.ProfileSlotPlanner {
 			t.Fatalf("expected planner profile override, got %+v", act.ProfileOverride)
 		}
 		if act.Handoff == nil || act.Handoff.Kind != "exec_to_review" || !strings.Contains(act.Handoff.UnifiedDiff, "parser.go") {
@@ -591,7 +592,7 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		mod := New(host, WithClock(func() time.Time { return now }))
 
 		sess := newRootSession("s-wm")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "No infinite loop", UsedTurns: 1}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "No infinite loop", UsedTurns: 1}
 		host.putSession(sess)
 
 		act1, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed"})
@@ -618,11 +619,11 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		host := newMockHost()
 		mod := New(host)
 
-		child := agentsvc.Session{
+		child := agentproto.Session{
 			ID:      "worker-1",
-			Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSwarmChild, ParentSessionID: "root-1"},
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal: &agentsvc.GoalState{Status: StatusActive, Objective: "Should ignore"},
+			Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "root-1"},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: StatusActive, Objective: "Should ignore"},
 			},
 		}
 		host.putSession(child)
@@ -632,7 +633,7 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		}
 
 		root := newRootSession("root-1")
-		root.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Done"}
+		root.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Done"}
 		host.putSession(root)
 		act, err = mod.OnTurnSettled(ctx, &root, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", GoalCompleted: true})
 		if err != nil || act.Kind != agentsvc.SettledLetRest {
@@ -649,8 +650,8 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 
 	// 1. Root session in Orchestrator execute phase -> capability_denied & hidden.
 	execSess := newRootSession("s-exec")
-	execSess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Ship feature"}
-	execSess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+	execSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship feature"}
+	execSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
 	host.putSession(execSess)
 
 	if ExposeGoalComplete(&execSess) {
@@ -670,11 +671,11 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 	}
 
 	// 2. Non-root Swarm worker -> capability_denied & hidden.
-	worker := agentsvc.Session{
+	worker := agentproto.Session{
 		ID:      "s-worker",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSwarmChild, ParentSessionID: "s-exec", SwarmID: "sw-1", Role: "worker"},
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal: &agentsvc.GoalState{Status: StatusActive, Objective: "Should not complete"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, ParentSessionID: "s-exec", SwarmID: "sw-1", Role: "worker"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: StatusActive, Objective: "Should not complete"},
 		},
 	}
 	host.putSession(worker)
@@ -687,8 +688,8 @@ func TestGoalCompleteToolValidationAndAuthorization(t *testing.T) {
 
 	// 3. Missing summary or evidence -> validation error.
 	reviewSess := newRootSession("s-review")
-	reviewSess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Ship feature", UsedTurns: 3, UsedTokens: 12000}
-	reviewSess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "plan_review"}
+	reviewSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship feature", UsedTurns: 3, UsedTokens: 12000}
+	reviewSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "plan_review"}
 	host.putSession(reviewSess)
 
 	if !ExposeGoalComplete(&reviewSess) {
@@ -789,10 +790,10 @@ func TestGoalEdgeCasesInterruptedFailedPostTurnBudgetAndErrors(t *testing.T) {
 	host.putSession(sess)
 
 	// Pause / Resume on session with no goal -> ErrNoGoal.
-	if _, err := mod.PauseGoal(ctx, sess.ID, ""); !errors.Is(err, agentsvc.ErrNoGoal) {
+	if _, err := mod.PauseGoal(ctx, sess.ID, ""); !errors.Is(err, agentproto.ErrNoGoal) {
 		t.Fatalf("expected ErrNoGoal on PauseGoal, got %v", err)
 	}
-	if _, err := mod.ResumeGoal(ctx, sess.ID, BudgetOverrides{}); !errors.Is(err, agentsvc.ErrNoGoal) {
+	if _, err := mod.ResumeGoal(ctx, sess.ID, BudgetOverrides{}); !errors.Is(err, agentproto.ErrNoGoal) {
 		t.Fatalf("expected ErrNoGoal on ResumeGoal, got %v", err)
 	}
 
@@ -829,8 +830,8 @@ func TestGoalEdgeCasesInterruptedFailedPostTurnBudgetAndErrors(t *testing.T) {
 
 	// Same TurnID after Goal Guard flips Orchestrator execute->plan_review must not fire twice.
 	orcSess := newRootSession("s-orc-wm")
-	orcSess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Dedup", UsedTurns: 1}
-	orcSess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+	orcSess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Dedup", UsedTurns: 1}
+	orcSess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
 	host.putSession(orcSess)
 	actFirst, err := mod.OnTurnSettled(ctx, &orcSess, agentsvc.TurnOutcome{TurnID: "turn-same", Status: "completed"})
 	if err != nil || actFirst.Kind != agentsvc.SettledContinueTurn {
@@ -849,7 +850,7 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		host := newMockHost()
 		mod := New(host)
 		sess := newRootSession("s-tok-dedup")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 5000}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 5000}
 		host.putSession(sess)
 
 		_ = mod.OnStepObserved(ctx, &sess, agentsvc.StepEvent{TurnID: "t1", Kind: agentsvc.StepKindTokenUsage, TokensDelta: 2000})
@@ -865,8 +866,8 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		insp := &mockSwarmInspector{}
 		mod := New(host, WithSwarmPendingInspector(insp))
 		sess := newRootSession("s-reconcile-idem")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 3000, UsedTurns: 1}
-		sess.Schedulers.Swarm = &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 3000, UsedTurns: 1}
+		sess.Schedulers.Swarm = &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
 		host.putSession(sess)
 
 		// 1st settle on t1 defers to Swarm; reconciles 2000 tokens and 10s once.
@@ -899,8 +900,8 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		host := newMockHost()
 		mod := New(host)
 		sess := newRootSession("s-norm-exec")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj"}
-		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: " Execute "}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Obj"}
+		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: " Execute "}
 		host.putSession(sess)
 
 		if ExposeGoalComplete(&sess) {
@@ -999,12 +1000,12 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		host := newMockHost()
 		mod := New(host)
 		sess := newRootSession("s-mcp-approval")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Verify MCP approval"}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Verify MCP approval"}
 		host.putSession(sess)
 
 		for _, name := range []string{"goal_complete", "mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_3eb8732a_goal_complete"} {
 			dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
-				Kind:     agentsvc.PendingRequestDynamicToolCall,
+				Kind:     agentproto.PendingRequestDynamicToolCall,
 				ToolName: name,
 			})
 			if err != nil || dec.Action != agentsvc.ApprovalAllow {
@@ -1013,10 +1014,10 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		}
 
 		// During Orchestrator execute phase, MCP-prefixed goal_complete MUST be denied too.
-		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
 		for _, name := range []string{"mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_3eb8732a_goal_complete"} {
 			dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
-				Kind:     agentsvc.PendingRequestDynamicToolCall,
+				Kind:     agentproto.PendingRequestDynamicToolCall,
 				ToolName: name,
 			})
 			if err != nil || dec.Action != agentsvc.ApprovalDeny {
@@ -1153,8 +1154,8 @@ func TestGoalTransientFailureAutoContinueAndCap(t *testing.T) {
 		host := newMockHost()
 		mod := New(host, WithClock(func() time.Time { return now }))
 		sess := newRootSession("s-orc-transient")
-		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Execute cleanly", UsedTurns: 1}
-		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Execute cleanly", UsedTurns: 1}
+		sess.Schedulers.Orchestrator = &agentproto.OrchestratorState{Enabled: true, Phase: "execute"}
 		host.putSession(sess)
 
 		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{

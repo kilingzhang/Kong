@@ -3,6 +3,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -17,13 +18,13 @@ type promptSuggestionTestEnv struct {
 	tr       *codexMockTransport
 	stateDir string
 	repoDir  string
-	eventsCh chan agentsvc.SessionEvent
+	eventsCh chan agentproto.SessionEvent
 }
 
 func newPromptSuggestionTestEnv(
 	t *testing.T,
 	serverVersion string,
-	onEvent func(agentsvc.SessionEvent),
+	onEvent func(agentproto.SessionEvent),
 	handler func(repoDir string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error),
 ) promptSuggestionTestEnv {
 	t.Helper()
@@ -41,10 +42,10 @@ func newPromptSuggestionTestEnv(
 	}
 	m2BaseTransportHandlers(repoDir, tr, extra)
 
-	var eventsCh chan agentsvc.SessionEvent
+	var eventsCh chan agentproto.SessionEvent
 	if onEvent == nil {
-		eventsCh = make(chan agentsvc.SessionEvent, 32)
-		onEvent = func(ev agentsvc.SessionEvent) {
+		eventsCh = make(chan agentproto.SessionEvent, 32)
+		onEvent = func(ev agentproto.SessionEvent) {
 			eventsCh <- ev
 		}
 	}
@@ -149,7 +150,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		})
 		svc, tr, tmp, repoDir, eventsCh := env.svc, env.tr, env.stateDir, env.repoDir, env.eventsCh
 
-		st := svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
+		st := svc.ConfigureExperimental(agentproto.ExperimentalConfig{PromptSuggestions: true})
 		if !st.Config.PromptSuggestions || !st.SupportsPromptSuggestion {
 			t.Fatalf("unexpected experimental status: %+v", st)
 		}
@@ -170,7 +171,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
 
-		ev := batch1SessionEventWait(t, eventsCh, func(ev agentsvc.SessionEvent) bool {
+		ev := batch1SessionEventWait(t, eventsCh, func(ev agentproto.SessionEvent) bool {
 			return ev.Type == "prompt_suggestion"
 		})
 		if ev.TurnID != "turn-m2-1" || ev.Text != "Run go test ./... and inspect failures" {
@@ -226,7 +227,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		})
 		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
-		st := svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
+		st := svc.ConfigureExperimental(agentproto.ExperimentalConfig{PromptSuggestions: true})
 		if st.SupportsPromptSuggestion {
 			t.Fatalf("expected SupportsPromptSuggestion=false for 0.164.0")
 		}
@@ -271,7 +272,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
 		svc.SetPromptSuggestionsEnabled(true)
-		proj, _, err := svc.TestStore().EnsureCreationProject(agentsvc.CreationProjectName, repoDir)
+		proj, _, err := svc.TestStore().EnsureCreationProject(agentproto.CreationProjectName, repoDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +409,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			},
 		})
 
-		ev := batch1SessionEventWait(t, eventsCh, func(ev agentsvc.SessionEvent) bool {
+		ev := batch1SessionEventWait(t, eventsCh, func(ev agentproto.SessionEvent) bool {
 			return ev.Type == "prompt_suggestion"
 		})
 		if ev.TurnID != "turn-m2-1" || ev.Text != "Commit the changes and open a PR" {
@@ -418,8 +419,8 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 
 	t.Run("driver prompt_suggestion before and after turn completion persists for hydrate and attach", func(t *testing.T) {
 		var mu sync.Mutex
-		var events []agentsvc.SessionEvent
-		env := newPromptSuggestionTestEnv(t, "0.169.0", func(ev agentsvc.SessionEvent) {
+		var events []agentproto.SessionEvent
+		env := newPromptSuggestionTestEnv(t, "0.169.0", func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -431,10 +432,10 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Claude Session",
-			Engine:    agentsvc.EngineClaude,
+			Engine:    agentproto.EngineClaude,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -443,11 +444,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		// 1. Driver emits prompt_suggestion BEFORE turn_completed while activeTurnBySession is set.
 		p := svc.TestBeginTurnStart(sess.ID, "")
 		svc.TestFinishTurnStart(sess.ID, p, "claude-turn-1")
-		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 			Type:   "turn_started",
 			TurnID: "claude-turn-1",
 		})
-		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 			Type:   "prompt_suggestion",
 			TurnID: "claude-turn-1",
 			Text:   "Run focused Claude tests",
@@ -461,7 +462,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 		mu.Unlock()
 
-		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 			Type:   "turn_completed",
 			TurnID: "claude-turn-1",
 			Status: "completed",
@@ -513,7 +514,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 
 		// 2. Driver emits updated prompt_suggestion AFTER turn_completed while idle.
-		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 			Type:   "prompt_suggestion",
 			TurnID: "claude-turn-1",
 			Text:   "Inspect git diff",

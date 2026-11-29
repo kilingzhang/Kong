@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -15,10 +15,10 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	a.motion = int(motionOff)
 	tx := locales.In("en")
 
-	proj := agentsvc.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
-	sess := agentsvc.Session{ID: "s1", ProjectID: "p1", Status: "running", Branch: "main"}
-	a.agent.index.Projects = []agentsvc.Project{proj}
-	a.agent.index.Sessions = []agentsvc.Session{sess}
+	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
+	sess := agentproto.Session{ID: "s1", ProjectID: "p1", Status: "running", Branch: "main"}
+	a.agent.index.Projects = []agentproto.Project{proj}
+	a.agent.index.Sessions = []agentproto.Session{sess}
 
 	var (
 		prCheckoutRef string
@@ -95,7 +95,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 5. Sidebar worktree display helper returns worktree dir basename/branch label.
-	lbl := sidebarSessionWorktreeLabel(agentsvc.Session{
+	lbl := sidebarSessionWorktreeLabel(agentproto.Session{
 		WorktreePath: "/tmp/wt/kong/feat-abc-1234",
 		Branch:       "feat/abc",
 	})
@@ -109,11 +109,11 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	a.motion = int(motionOff)
 	tx := locales.In("en")
 
-	proj := agentsvc.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
-	sess1 := agentsvc.Session{ID: "s1", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
-	sess2 := agentsvc.Session{ID: "s2", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
-	a.agent.index.Projects = []agentsvc.Project{proj}
-	a.agent.index.Sessions = []agentsvc.Session{sess1, sess2}
+	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
+	sess1 := agentproto.Session{ID: "s1", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
+	sess2 := agentproto.Session{ID: "s2", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
+	a.agent.index.Projects = []agentproto.Project{proj}
+	a.agent.index.Sessions = []agentproto.Session{sess1, sess2}
 
 	var deletedSession string
 	var removedWorktree string
@@ -136,8 +136,8 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	}
 
 	// 2. Last occupant + worktreeOnDelete=true: skips modal (backend auto-cleans).
-	a.agent.index.Sessions = []agentsvc.Session{sess1}
-	settings := agentsvc.DefaultWorktreeSettings()
+	a.agent.index.Sessions = []agentproto.Session{sess1}
+	settings := agentproto.DefaultWorktreeSettings()
 	settings.Cleanup.WorktreeOnDelete = true
 	a.agent.wtPrefsA.worktreeSettings = &settings
 	deletedSession = ""

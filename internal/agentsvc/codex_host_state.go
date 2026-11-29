@@ -5,6 +5,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sync"
 	"time"
 )
@@ -70,11 +71,11 @@ func newCodexHostState(opts Options, configuredVer string) codexHostState {
 
 type codexBinaryState struct {
 	releaseFeedURL string
-	onStateChanged func(ProviderBinaryState)
+	onStateChanged func(agentproto.ProviderBinaryState)
 	mu             sync.Mutex
-	cfg            ProviderBinaryConfig
+	cfg            agentproto.ProviderBinaryConfig
 	cachedLatest   string
-	cachedAsset    *ProviderReleaseAsset
+	cachedAsset    *agentproto.ProviderReleaseAsset
 	lastCheckedAt  int64
 	phase          string
 	operationID    string

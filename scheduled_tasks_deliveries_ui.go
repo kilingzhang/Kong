@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -10,42 +10,42 @@ import (
 	"time"
 )
 
-func webhookDeliveryOutcomeLabel(tx locales.Messages, sum agentsvc.ScheduledTaskWebhookDeliverySummary) string {
+func webhookDeliveryOutcomeLabel(tx locales.Messages, sum agentproto.ScheduledTaskWebhookDeliverySummary) string {
 	if sum.PendingWindow {
 		return tx.SchedTaskOutcomePendingWindow()
 	}
 	switch sum.Outcome {
-	case agentsvc.WebhookOutcomeAccepted:
+	case agentproto.WebhookOutcomeAccepted:
 		return tx.SchedTaskOutcomeAccepted()
-	case agentsvc.WebhookOutcomeDispatchFailed:
+	case agentproto.WebhookOutcomeDispatchFailed:
 		return tx.SchedTaskOutcomeDispatchFailed()
-	case agentsvc.WebhookOutcomeDuplicate:
+	case agentproto.WebhookOutcomeDuplicate:
 		return tx.SchedTaskOutcomeDuplicate()
-	case agentsvc.WebhookOutcomeCoalesced:
+	case agentproto.WebhookOutcomeCoalesced:
 		return tx.SchedTaskOutcomeCoalesced()
-	case agentsvc.WebhookOutcomeRejectedSignature:
+	case agentproto.WebhookOutcomeRejectedSignature:
 		return tx.SchedTaskOutcomeRejectedSig()
-	case agentsvc.WebhookOutcomeDisabled:
+	case agentproto.WebhookOutcomeDisabled:
 		return tx.SchedTaskOutcomeDisabled()
-	case agentsvc.WebhookOutcomeRateLimited:
+	case agentproto.WebhookOutcomeRateLimited:
 		return tx.SchedTaskOutcomeRateLimited()
-	case agentsvc.WebhookOutcomeExpired:
+	case agentproto.WebhookOutcomeExpired:
 		return tx.SchedTaskOutcomeExpired()
-	case agentsvc.WebhookOutcomeFiltered:
+	case agentproto.WebhookOutcomeFiltered:
 		return tx.SchedTaskOutcomeFiltered()
 	default:
 		return sum.Outcome
 	}
 }
 
-func webhookDeliveryOutcomeColors(p uiPalette, sum agentsvc.ScheduledTaskWebhookDeliverySummary) (fg, bg ui.Color) {
+func webhookDeliveryOutcomeColors(p uiPalette, sum agentproto.ScheduledTaskWebhookDeliverySummary) (fg, bg ui.Color) {
 	if sum.PendingWindow {
 		return p.Accent, p.Accent.Alpha(.12)
 	}
 	switch sum.Outcome {
-	case agentsvc.WebhookOutcomeAccepted:
+	case agentproto.WebhookOutcomeAccepted:
 		return p.Success, p.Success.Alpha(.13)
-	case agentsvc.WebhookOutcomeDispatchFailed, agentsvc.WebhookOutcomeRejectedSignature, agentsvc.WebhookOutcomeRateLimited, agentsvc.WebhookOutcomeExpired:
+	case agentproto.WebhookOutcomeDispatchFailed, agentproto.WebhookOutcomeRejectedSignature, agentproto.WebhookOutcomeRateLimited, agentproto.WebhookOutcomeExpired:
 		return p.Danger, p.Danger.Alpha(.13)
 	default:
 		return p.Muted, p.Text.Alpha(.07)
@@ -54,18 +54,18 @@ func webhookDeliveryOutcomeColors(p uiPalette, sum agentsvc.ScheduledTaskWebhook
 
 var webhookDeliveryOutcomeOrder = []string{
 	"pending_window",
-	agentsvc.WebhookOutcomeAccepted,
-	agentsvc.WebhookOutcomeDispatchFailed,
-	agentsvc.WebhookOutcomeRejectedSignature,
-	agentsvc.WebhookOutcomeFiltered,
-	agentsvc.WebhookOutcomeCoalesced,
-	agentsvc.WebhookOutcomeDuplicate,
-	agentsvc.WebhookOutcomeDisabled,
-	agentsvc.WebhookOutcomeRateLimited,
-	agentsvc.WebhookOutcomeExpired,
+	agentproto.WebhookOutcomeAccepted,
+	agentproto.WebhookOutcomeDispatchFailed,
+	agentproto.WebhookOutcomeRejectedSignature,
+	agentproto.WebhookOutcomeFiltered,
+	agentproto.WebhookOutcomeCoalesced,
+	agentproto.WebhookOutcomeDuplicate,
+	agentproto.WebhookOutcomeDisabled,
+	agentproto.WebhookOutcomeRateLimited,
+	agentproto.WebhookOutcomeExpired,
 }
 
-func webhookDeliveryFilterKey(sum agentsvc.ScheduledTaskWebhookDeliverySummary) string {
+func webhookDeliveryFilterKey(sum agentproto.ScheduledTaskWebhookDeliverySummary) string {
 	if sum.PendingWindow {
 		return "pending_window"
 	}
@@ -76,14 +76,14 @@ func webhookDeliveryOutcomeLabelByKey(tx locales.Messages, key string) string {
 	if key == "pending_window" {
 		return tx.SchedTaskOutcomePendingWindow()
 	}
-	return webhookDeliveryOutcomeLabel(tx, agentsvc.ScheduledTaskWebhookDeliverySummary{Outcome: key})
+	return webhookDeliveryOutcomeLabel(tx, agentproto.ScheduledTaskWebhookDeliverySummary{Outcome: key})
 }
 
 func webhookDeliveryOutcomeColorsByKey(p uiPalette, key string) (fg, bg ui.Color) {
 	if key == "pending_window" {
 		return p.Accent, p.Accent.Alpha(.12)
 	}
-	return webhookDeliveryOutcomeColors(p, agentsvc.ScheduledTaskWebhookDeliverySummary{Outcome: key})
+	return webhookDeliveryOutcomeColors(p, agentproto.ScheduledTaskWebhookDeliverySummary{Outcome: key})
 }
 
 func (st *scheduledTasksSettingsState) deliveriesFilterActive() bool {
@@ -101,7 +101,7 @@ func (st *scheduledTasksSettingsState) resetDeliveriesFilters() {
 	st.delivUI.deliveriesScroll.Y = 0
 }
 
-func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentsvc.ScheduledTaskWebhookDeliverySummary, selected string) []selectOption {
+func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.ScheduledTaskWebhookDeliverySummary, selected string) []selectOption {
 	seen := make(map[string]bool, 4)
 	for _, d := range deliveries {
 		if m := strings.ToUpper(strings.TrimSpace(d.Method)); m != "" {
@@ -133,7 +133,7 @@ func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentsvc.Sch
 }
 
 func webhookDeliveryMatchesQuery(
-	d agentsvc.ScheduledTaskWebhookDeliverySummary,
+	d agentproto.ScheduledTaskWebhookDeliverySummary,
 	tokens []string,
 	tx, enTx, zhTx locales.Messages,
 ) bool {
@@ -161,10 +161,10 @@ func webhookDeliveryMatchesQuery(
 }
 
 func filterWebhookDeliveries(
-	deliveries []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	deliveries []agentproto.ScheduledTaskWebhookDeliverySummary,
 	methodFilter, outcomeFilter, query string,
 	tx locales.Messages,
-) (filtered []agentsvc.ScheduledTaskWebhookDeliverySummary, counts map[string]int, queryMatchCount int) {
+) (filtered []agentproto.ScheduledTaskWebhookDeliverySummary, counts map[string]int, queryMatchCount int) {
 	counts = make(map[string]int, len(webhookDeliveryOutcomeOrder))
 	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
 	var enTx, zhTx locales.Messages
@@ -190,7 +190,7 @@ func filterWebhookDeliveries(
 	return filtered, counts, queryMatchCount
 }
 
-func (a *app) deleteDeliveriesFromDialog(in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput) {
+func (a *app) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhookDeliveriesInput) {
 	st := &a.settings.schedTasks
 	if st.delivUI.deliveriesDeleting || !st.delivUI.deliveriesOpen {
 		return
@@ -202,7 +202,7 @@ func (a *app) deleteDeliveriesFromDialog(in agentsvc.ScheduledTaskDeleteWebhookD
 	st.delivUI.deliveriesReqSeq++
 	reqSID := st.delivUI.deliveriesServerID
 	reqTID := st.delivUI.deliveriesTaskID
-	a.deleteScheduledTaskWebhookDeliveriesAsync(reqSID, in, func(res agentsvc.ScheduledTaskDeleteWebhookDeliveriesResult, err error) {
+	a.deleteScheduledTaskWebhookDeliveriesAsync(reqSID, in, func(res agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, err error) {
 		if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
 			return
 		}
@@ -227,7 +227,7 @@ func (a *app) deleteDeliveriesFromDialog(in agentsvc.ScheduledTaskDeleteWebhookD
 					delSet[id] = true
 				}
 			}
-			kept := make([]agentsvc.ScheduledTaskWebhookDeliverySummary, 0, len(st.delivUI.deliveries))
+			kept := make([]agentproto.ScheduledTaskWebhookDeliverySummary, 0, len(st.delivUI.deliveries))
 			for _, d := range st.delivUI.deliveries {
 				if !delSet[d.ID] {
 					kept = append(kept, d)
@@ -243,7 +243,7 @@ func (a *app) deleteDeliveriesFromDialog(in agentsvc.ScheduledTaskDeleteWebhookD
 		}
 		if res.Remaining != len(st.delivUI.deliveries) {
 			syncSeq := st.delivUI.deliveriesReqSeq
-			a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(listRes agentsvc.ScheduledTaskListWebhookDeliveriesResult, listErr error) {
+			a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(listRes agentproto.ScheduledTaskListWebhookDeliveriesResult, listErr error) {
 				if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesReqSeq != syncSeq || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
 					return
 				}
@@ -578,7 +578,7 @@ func (a *app) renderDeliveryDetailView(c *ui.Context, p uiPalette, tx locales.Me
 	})
 	if deliv.Error != "" {
 		col := p.Danger
-		if deliv.Outcome == agentsvc.WebhookOutcomeFiltered {
+		if deliv.Outcome == agentproto.WebhookOutcomeFiltered {
 			col = p.Muted
 		}
 		ui.Text(c, deliv.Error).FontSize(12).TextColor(col).Selectable()
@@ -627,7 +627,7 @@ func (a *app) renderDeliveriesListView(
 	c *ui.Context,
 	p uiPalette,
 	tx locales.Messages,
-	filtered []agentsvc.ScheduledTaskWebhookDeliverySummary,
+	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	now time.Time,
 ) {
 	st := &a.settings.schedTasks
@@ -692,7 +692,7 @@ func (a *app) renderDeliveriesListView(
 					st.delivUI.selectedDeliveryLoad = true
 					st.delivUI.selectedDeliveryErr = ""
 					st.delivUI.selectedDelivery = nil
-					a.getScheduledTaskWebhookDeliveryAsync(st.delivUI.deliveriesServerID, st.delivUI.deliveriesTaskID, d.ID, func(res agentsvc.ScheduledTaskGetWebhookDeliveryResult, err error) {
+					a.getScheduledTaskWebhookDeliveryAsync(st.delivUI.deliveriesServerID, st.delivUI.deliveriesTaskID, d.ID, func(res agentproto.ScheduledTaskGetWebhookDeliveryResult, err error) {
 						if st.delivUI.selectedDeliveryID != d.ID {
 							return
 						}
@@ -735,7 +735,7 @@ func (a *app) renderDeliveriesListView(
 						}
 						return
 					}
-					a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+					a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 						ID:          st.delivUI.deliveriesTaskID,
 						DeliveryIDs: []string{d.ID},
 					})
@@ -753,7 +753,7 @@ func (a *app) renderDeliveriesListView(
 						})
 						settingsDangerButton(c, "sched-deliv-pend-confirm-"+d.ID, p, tx.SchedTaskDeliveryPendingDeleteBtn()).
 							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
-							a.deleteDeliveriesFromDialog(agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput{
+							a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
 								ID:          st.delivUI.deliveriesTaskID,
 								DeliveryIDs: []string{d.ID},
 							})

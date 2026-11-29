@@ -2,6 +2,8 @@
 
 package agentsvc
 
+import "kong/internal/agentproto"
+
 const (
 	// ProtocolModeV2 indicates modern app-server v2 protocol behavior (0.115.0+ or unknown latest binary).
 	ProtocolModeV2 = "v2"
@@ -9,14 +11,14 @@ const (
 	ProtocolModeLegacy = "legacy"
 )
 
-func BuildProtocolProfile(v Semver) CodexProtocolProfile {
+func BuildProtocolProfile(v agentproto.Semver) agentproto.CodexProtocolProfile {
 	modern := !v.Known || v.AtLeast(0, 115, 0)
 	promptSuggestion := !v.Known || v.AtLeast(0, 165, 0)
 	mode := ProtocolModeLegacy
 	if modern {
 		mode = ProtocolModeV2
 	}
-	return CodexProtocolProfile{
+	return agentproto.CodexProtocolProfile{
 		Version:                  v,
 		Mode:                     mode,
 		UseThreadRevert:          modern,

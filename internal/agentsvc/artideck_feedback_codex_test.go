@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func TestArtideckDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 			}
 			svc.TestSetExtRateLimitExhausted("artideck\x00" + session.ID)
 			ctx := context.Background()
-			out, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentsvc.DeliverExtensionEventInput{
+			out, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentproto.DeliverExtensionEventInput{
 				Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/review",
 				Type: "ryugi-answers", WakeMessage: "Answers submitted.\n" + feedback,
 				Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":"document/review","submit":"deferred","questions":1}`, root)),
@@ -70,7 +71,7 @@ func TestArtideckDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 				if automatic {
 					svc.TestRunTurnSettled(session.ID, svc.TestSessionTurnEpoch(session.ID), agentsvc.TurnOutcome{Status: "completed"}, "", false)
 				} else {
-					_, _, _ = svc.StartTurnWithOptions(ctx, session.ID, "Continue", agentsvc.TurnOptions{})
+					_, _, _ = svc.StartTurnWithOptions(ctx, session.ID, "Continue", agentproto.TurnOptions{})
 				}
 			}
 			start()
@@ -134,9 +135,9 @@ func TestArtideckCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 	ctx := context.Background()
 
 	// Document artifact card should pick up the <h1> title from doc.xml automatically.
-	artOut, err := svc.NotifyExtensionArtifact(ctx, agentsvc.NotifyArtifactInput{
+	artOut, err := svc.NotifyExtensionArtifact(ctx, agentproto.NotifyArtifactInput{
 		PluginID: "artideck", SessionID: session.ID, ProjectRoot: root,
-		Artifact: agentsvc.ArtifactCardMeta{Kind: "document", Slug: "translation-plugin"},
+		Artifact: agentproto.ArtifactCardMeta{Kind: "document", Slug: "translation-plugin"},
 	}, "timeline_card_only")
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +149,7 @@ func TestArtideckCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 	// Posting an inline comment must NOT wake the agent, emit a raw timeline card,
 	// or auto-wake on turn settle.
 	commentMsg := "Artideck comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_V · 34TYIOmJh6 Kong Developer 12:25: 需要支持按照单个 session 开启."
-	out, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentsvc.DeliverExtensionEventInput{
+	out, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentproto.DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
 		Type: "ryugi-comments", WakeMessage: commentMsg, DeliveryMode: "queue",
 		Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-comments","project":%q,"artifact":"document/translation-plugin","unread":1}`, root)),
@@ -170,7 +171,7 @@ func TestArtideckCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
 
 	// Submitting answers wakes the agent once and includes BOTH the submitted answers
 	// AND the buffered inline comment.
-	subOut, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentsvc.DeliverExtensionEventInput{
+	subOut, err := svc.DeliverExtensionEvent(ctx, "Artideck", agentproto.DeliverExtensionEventInput{
 		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
 		Type: "ryugi-answers", WakeMessage: "Artideck answers document/translation-plugin submitted (ask-1, 1 question).\nmode → bilingual",
 		DeliveryMode: "queue",

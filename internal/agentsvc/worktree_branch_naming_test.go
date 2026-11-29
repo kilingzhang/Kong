@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestBranchNamingModesAndDeterministicFallback(t *testing.T) {
 
 	// Static mode applies configured prefix.
 	res, err := GenerateWorktreeBranchName(context.Background(), WorktreeBranchNamingInput{
-		Mode:    BranchNamingStatic,
+		Mode:    agentproto.BranchNamingStatic,
 		Prefix:  "kong/",
 		Message: "Add search filters to sidebar",
 		Generator: func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
@@ -38,7 +39,7 @@ func TestBranchNamingModesAndDeterministicFallback(t *testing.T) {
 
 	// Semantic mode keeps model semantic prefix.
 	res, err = GenerateWorktreeBranchName(context.Background(), WorktreeBranchNamingInput{
-		Mode:    BranchNamingSemantic,
+		Mode:    agentproto.BranchNamingSemantic,
 		Message: "Fix login timeout when offline",
 		Generator: func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 			return "fix/login-timeout", nil
@@ -50,7 +51,7 @@ func TestBranchNamingModesAndDeterministicFallback(t *testing.T) {
 
 	// Custom mode returns exact name and sets ExactName=true.
 	res, err = GenerateWorktreeBranchName(context.Background(), WorktreeBranchNamingInput{
-		Mode:         BranchNamingCustom,
+		Mode:         agentproto.BranchNamingCustom,
 		Instructions: "Prefix with alice/JIRA-123-",
 		Message:      "Update billing retries",
 		Generator: func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
@@ -66,7 +67,7 @@ func TestBranchNamingModesAndDeterministicFallback(t *testing.T) {
 
 	// When host fast generator is unavailable or fails, falls back gracefully to deterministic slug.
 	res, err = GenerateWorktreeBranchName(context.Background(), WorktreeBranchNamingInput{
-		Mode:    BranchNamingStatic,
+		Mode:    agentproto.BranchNamingStatic,
 		Prefix:  "dev/",
 		Message: "Refactor git status polling",
 		Generator: func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {

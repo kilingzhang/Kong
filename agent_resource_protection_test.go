@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
@@ -21,8 +21,8 @@ import (
 
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
 	a := &app{}
-	s := agentsvc.Session{ID: "A", Status: "interrupted", InterruptedByRestart: true, ResourceProtection: &agentsvc.ResourceProtection{Phase: agentsvc.ResourceProtectionDiagnosing}}
-	a.agent.index.Sessions = []agentsvc.Session{s}
+	s := agentproto.Session{ID: "A", Status: "interrupted", InterruptedByRestart: true, ResourceProtection: &agentproto.ResourceProtection{Phase: agentproto.ResourceProtectionDiagnosing}}
+	a.agent.index.Sessions = []agentproto.Session{s}
 	blk := &UIBlock{SessionID: s.ID}
 	if can, _, _ := a.agentSessionResumeState(blk, nil); can {
 		t.Fatal("continue enabled during diagnosis")
@@ -30,11 +30,11 @@ func TestSessionResourceComposerAndTimeline(t *testing.T) {
 	if agentSessionCanAutoContinueAfterRestart(s, time.Time{}) {
 		t.Fatal("restart would dispatch a normal continuation")
 	}
-	a.agent.index.Sessions[0].ResourceProtection.Phase = agentsvc.ResourceProtectionPaused
+	a.agent.index.Sessions[0].ResourceProtection.Phase = agentproto.ResourceProtectionPaused
 	if can, repeat, queue := a.agentSessionResumeState(blk, nil); !can || repeat || queue {
 		t.Fatalf("manual release path = %t/%t/%t", can, repeat, queue)
 	}
-	meta := agentsvc.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
+	meta := agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
 	title, detail := resolveSchedulerEventCopy(a.msg(), &meta, "", "")
 	if title != a.msg().ResourceLimitManual() || !strings.Contains(detail, "110.5") || !strings.Contains(detail, "75.0") || !strings.Contains(detail, "8.0 MiB") || !strings.Contains(detail, "5.0 MiB") {
 		t.Fatalf("missing measured values: %q %q", title, detail)
@@ -81,11 +81,11 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	}
 	a.gw.mu.Unlock()
 
-	sess := agentsvc.Session{
+	sess := agentproto.Session{
 		ID: qualifyServerEntityID(host, rawID), Status: "interrupted", InterruptedByRestart: true,
-		ResourceProtection: &agentsvc.ResourceProtection{Phase: agentsvc.ResourceProtectionPaused},
+		ResourceProtection: &agentproto.ResourceProtection{Phase: agentproto.ResourceProtectionPaused},
 	}
-	a.agent.index.Sessions = []agentsvc.Session{sess}
+	a.agent.index.Sessions = []agentproto.Session{sess}
 	layout := a.ensureLayout()
 	blk := layout.Blocks[layout.activeWindow().FocusedBlockID]
 	blk.SessionID = sess.ID
@@ -93,7 +93,7 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	pv.draft = "unsent draft"
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.interrupted = true
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)

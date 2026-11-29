@@ -1,7 +1,7 @@
 package main
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 )
@@ -11,9 +11,9 @@ func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, ex
 	executorName = tx.SchedProfilesSlotExecutor()
 	for _, prof := range a.executionProfilesList() {
 		switch strings.ToLower(strings.TrimSpace(prof.ID)) {
-		case agentsvc.ProfileSlotPlanner:
+		case agentproto.ProfileSlotPlanner:
 			plannerName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
-		case agentsvc.ProfileSlotExecutor:
+		case agentproto.ProfileSlotExecutor:
 			executorName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 		}
 	}

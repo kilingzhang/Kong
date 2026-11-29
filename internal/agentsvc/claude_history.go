@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,7 +156,7 @@ func cleanClaudeTranscriptUserText(raw string) string {
 // Kong injects into the provider prompt. The provider history only stores the
 // flattened text, so restoring it verbatim would show raw paths instead of the
 // image gallery and file chips the user saw before restarting.
-func parseClaudeAttachedFilesPrompt(text string) (string, []MediaInput) {
+func parseClaudeAttachedFilesPrompt(text string) (string, []agentproto.MediaInput) {
 	lines := strings.Split(text, "\n")
 	for headerIdx := range lines {
 		if !strings.EqualFold(strings.TrimSpace(lines[headerIdx]), "Attached files:") {
@@ -174,7 +175,7 @@ func parseClaudeAttachedFilesPrompt(text string) (string, []MediaInput) {
 			continue
 		}
 
-		media := make([]MediaInput, 0, listEnd-headerIdx-1)
+		media := make([]agentproto.MediaInput, 0, listEnd-headerIdx-1)
 		seen := make(map[string]bool, listEnd-headerIdx-1)
 		for _, line := range lines[headerIdx+1 : listEnd] {
 			item, ok := parseClaudeAttachedFileRef(line)
@@ -212,11 +213,11 @@ func parseClaudeAttachedFilesPrompt(text string) (string, []MediaInput) {
 	return text, nil
 }
 
-func parseClaudeAttachedFileRef(line string) (MediaInput, bool) {
+func parseClaudeAttachedFileRef(line string) (agentproto.MediaInput, bool) {
 	ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
 	ref = strings.TrimSpace(ref)
 	if ref == "" || strings.HasPrefix(ref, "[") && !strings.HasPrefix(strings.ToLower(ref), "[attached ") {
-		return MediaInput{}, false
+		return agentproto.MediaInput{}, false
 	}
 
 	kind := ""
@@ -224,8 +225,8 @@ func parseClaudeAttachedFileRef(line string) (MediaInput, bool) {
 		text string
 		kind string
 	}{
-		{"[attached image is saved at:", MediaKindLocalImage},
-		{"[attached pdf is saved at:", MediaKindFile},
+		{"[attached image is saved at:", agentproto.MediaKindLocalImage},
+		{"[attached pdf is saved at:", agentproto.MediaKindFile},
 	} {
 		lower := strings.ToLower(ref)
 		if strings.HasPrefix(lower, prefix.text) && strings.HasSuffix(ref, "]") {
@@ -240,12 +241,12 @@ func parseClaudeAttachedFileRef(line string) (MediaInput, bool) {
 		}
 	}
 	if ref == "" || !filepath.IsAbs(ref) {
-		return MediaInput{}, false
+		return agentproto.MediaInput{}, false
 	}
 	if kind == "" {
 		kind = claudeAttachmentMediaKind(ref)
 	}
-	return MediaInput{
+	return agentproto.MediaInput{
 		Kind: kind,
 		Path: ref,
 		Name: filepath.Base(ref),
@@ -255,11 +256,11 @@ func parseClaudeAttachedFileRef(line string) (MediaInput, bool) {
 func claudeAttachmentMediaKind(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp":
-		return MediaKindLocalImage
+		return agentproto.MediaKindLocalImage
 	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".webm", ".opus":
-		return MediaKindLocalAudio
+		return agentproto.MediaKindLocalAudio
 	default:
-		return MediaKindFile
+		return agentproto.MediaKindFile
 	}
 }
 
@@ -300,9 +301,9 @@ func unwindTrailingClaudeAborts(stack []transcriptUUIDEntry) []transcriptUUIDEnt
 }
 
 type claudeTranscriptParseState struct {
-	turns        []HydrateTurn
+	turns        []agentproto.HydrateTurn
 	turnHeadUUID []string
-	curTurn      *HydrateTurn
+	curTurn      *agentproto.HydrateTurn
 	curUUIDStack []transcriptUUIDEntry
 	toolIndex    map[string]int
 	itemSeq      int
@@ -512,18 +513,18 @@ func claudeUserRecordMatchesActiveToolUse(raw json.RawMessage, activeToolUseIDs 
 	return false
 }
 
-func (st *claudeTranscriptParseState) startUserTurn(uuid, text string, media []MediaInput, tsMs int64, onSpine bool) {
+func (st *claudeTranscriptParseState) startUserTurn(uuid, text string, media []agentproto.MediaInput, tsMs int64, onSpine bool) {
 	st.flushTurn()
 	st.itemSeq++
 	turnID := uuid
 	if turnID == "" {
 		turnID = fmt.Sprintf("claude-hist-%d-%d", tsMs, st.itemSeq)
 	}
-	st.curTurn = &HydrateTurn{
+	st.curTurn = &agentproto.HydrateTurn{
 		TurnID:      turnID,
 		Status:      "completed",
 		StartedAtMs: tsMs,
-		Items: []TurnItem{{
+		Items: []agentproto.TurnItem{{
 			ID:          fmt.Sprintf("%s-user-%d", turnID, st.itemSeq),
 			Kind:        "user",
 			Text:        text,
@@ -658,7 +659,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 	}
 	if st.curTurn == nil {
 		st.itemSeq++
-		st.curTurn = &HydrateTurn{
+		st.curTurn = &agentproto.HydrateTurn{
 			TurnID:      firstNonEmptyString(rec.UUID, fmt.Sprintf("claude-hist-turn-%d", st.itemSeq)),
 			Status:      "completed",
 			StartedAtMs: tsMs,
@@ -678,7 +679,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 		var s string
 		if json.Unmarshal(trimmedContent, &s) == nil && strings.TrimSpace(s) != "" {
 			st.itemSeq++
-			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+			st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
 				ID:            fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq),
 				Kind:          "assistant",
 				Text:          s,
@@ -707,7 +708,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 			if strings.TrimSpace(blk.Thinking) == "" {
 				continue
 			}
-			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+			st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
 				ID:          firstNonEmptyString(blk.ID, fmt.Sprintf("%s-thought-%d", st.curTurn.TurnID, st.itemSeq)),
 				Kind:        "thought",
 				ThoughtText: blk.Thinking,
@@ -718,7 +719,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 			if strings.TrimSpace(blk.Text) == "" {
 				continue
 			}
-			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+			st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
 				ID:            firstNonEmptyString(blk.ID, fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq)),
 				Kind:          "assistant",
 				Text:          blk.Text,
@@ -740,7 +741,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 	}
 }
 
-func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMessage, tsMs int64) (item TurnItem, emit bool, trackResult bool) {
+func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMessage, tsMs int64) (item agentproto.TurnItem, emit bool, trackResult bool) {
 	switch strings.ToLower(strings.TrimSpace(blkName)) {
 	case "todowrite":
 		var in struct {
@@ -750,7 +751,7 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 			} `json:"todos"`
 		}
 		if json.Unmarshal(rawInput, &in) != nil || len(in.Todos) == 0 {
-			return TurnItem{}, false, false
+			return agentproto.TurnItem{}, false, false
 		}
 		var lines []string
 		for _, td := range in.Todos {
@@ -770,9 +771,9 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 			lines = append(lines, "- "+mark+" "+c)
 		}
 		if len(lines) == 0 {
-			return TurnItem{}, false, false
+			return agentproto.TurnItem{}, false, false
 		}
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:            toolID,
 			Kind:          "plan",
 			Source:        "checklist",
@@ -788,13 +789,13 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 			Content  string `json:"content"`
 		}
 		if json.Unmarshal(rawInput, &in) != nil {
-			return TurnItem{}, false, false
+			return agentproto.TurnItem{}, false, false
 		}
 		planMD := firstNonEmptyString(in.Plan, in.Markdown, in.Content)
 		if planMD == "" {
-			return TurnItem{}, false, false
+			return agentproto.TurnItem{}, false, false
 		}
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:            toolID,
 			Kind:          "plan",
 			Source:        "proposed",
@@ -805,7 +806,7 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 			HasDetail:     true,
 		}, true, false
 	case "taskcreate", "taskupdate", "tasklist":
-		return TurnItem{}, false, false
+		return agentproto.TurnItem{}, false, false
 	}
 
 	kind := "mcp_tool"
@@ -824,7 +825,7 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 	case "websearch", "webfetch":
 		kind = "web_search"
 	}
-	return TurnItem{
+	return agentproto.TurnItem{
 		ID:          toolID,
 		Kind:        kind,
 		ToolName:    blkName,
@@ -839,7 +840,7 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 // preserving exact thought/tool/text interleaving with unique item IDs, supporting string assistant
 // content and media-only user turns, filtering hidden/sidechain/synthetic records, and unwinding
 // trailing user-aborted tool_result blocks.
-func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn, []string) {
+func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]agentproto.HydrateTurn, []string) {
 	records := readActiveClaudeTranscriptRecords(configDir, nativeSessionID)
 	if len(records) == 0 {
 		return nil, nil
@@ -862,7 +863,7 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]HydrateTurn
 		case "system":
 			if rec.Subtype == "compact_boundary" && st.curTurn != nil {
 				st.itemSeq++
-				st.curTurn.Items = append(st.curTurn.Items, TurnItem{
+				st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
 					ID:          firstNonEmptyString(rec.UUID, fmt.Sprintf("%s-compact-%d", st.curTurn.TurnID, st.itemSeq)),
 					Kind:        "compaction",
 					StartedAtMs: tsMs,

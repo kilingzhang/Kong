@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"maps"
 	"path/filepath"
 	"runtime"
@@ -8,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
@@ -53,7 +53,7 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 	a.settings.targetServerID = host.ID
 	remote := a.remoteDeviceSettings(host.ID)
 	remote.srvConn.statusLoaded, remote.srvConn.pairedLoaded, remote.srvConn.remoteHostLoaded = true, true, true
-	a.agent.index.Sessions = []agentsvc.Session{
+	a.agent.index.Sessions = []agentproto.Session{
 		{ID: qualifyServerEntityID(host.ID, "raw-a"), Title: "Session A"},
 		{ID: qualifyServerEntityID(host.ID, "raw-b"), Title: "Session B"},
 		{ID: "raw-a", Title: "Other Host Session"},

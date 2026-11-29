@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -19,17 +19,17 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		repos = append(repos, fmt.Sprintf("/tmp/ws/repo-%02d", i))
 	}
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:           "proj-multi",
 		Name:         "Workspace",
 		RootPath:     "/tmp/ws",
 		TrackedRepos: repos,
 	}
-	a.agent.index.Projects = []agentsvc.Project{proj}
+	a.agent.index.Projects = []agentproto.Project{proj}
 
 	blk := &UIBlock{ID: "blk-multi", ProjectID: proj.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyWorktree
+	pv.wtPicker.wtMode = agentproto.WorkspaceStrategyWorktree
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()

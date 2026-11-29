@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"strings"
@@ -35,7 +36,7 @@ type SpawnSpec struct {
 }
 
 // StdioPipes abstracts a Pi child process or an in-memory test transport.
-type StdioPipes = agentsvc.AntigravityStdioPipes
+type StdioPipes = agentproto.AntigravityStdioPipes
 
 // TransportFactory overrides subprocess spawning for deterministic tests.
 type TransportFactory func(ctx context.Context, spec SpawnSpec) (StdioPipes, error)
@@ -147,7 +148,7 @@ func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, err
 	if err != nil {
 		return nil, err
 	}
-	pipes.Wait = agentsvc.TrackResourceProcess(opts.ResourceEvent, agentsvc.EnginePi, opts.SessionID, pipes.PID, pipes.Wait)
+	pipes.Wait = agentsvc.TrackResourceProcess(opts.ResourceEvent, agentproto.EnginePi, opts.SessionID, pipes.PID, pipes.Wait)
 
 	c := &rpcClient{
 		pipes:            pipes,

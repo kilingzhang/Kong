@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -16,11 +17,11 @@ import (
 )
 
 // DispatchDriverSessionEvent routes an out-of-session provider event through the host event pipeline.
-func (s *Service) DispatchDriverSessionEvent(sessionID string, ev SessionEvent) {
+func (s *Service) DispatchDriverSessionEvent(sessionID string, ev agentproto.SessionEvent) {
 	if s == nil {
 		return
 	}
-	s.recordResourceSessionEvent(EngineCodex, ev)
+	s.recordResourceSessionEvent(agentproto.EngineCodex, ev)
 	s.handleDriverSessionEvent(sessionID, ev)
 }
 
@@ -65,14 +66,14 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 		}
 		s.settleAbortedCompactionItems(sess.ID, threadID, turnID, "failed")
 		_ = s.clearActiveTurn(sess.ID)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "error",
 			SessionID: sess.ID,
 			ThreadID:  threadID,
 			TurnID:    turnID,
 			Error:     errMsg,
 		})
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: sess.ID,
 			ThreadID:  threadID,
@@ -86,7 +87,7 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 		s.notifyIndexChanged(snap)
 	}
 	for _, sess := range failed {
-		if r := sess.ResourceProtection; r != nil && r.Engine == EngineCodex && r.Phase == ResourceProtectionDiagnosing {
+		if r := sess.ResourceProtection; r != nil && r.Engine == agentproto.EngineCodex && r.Phase == agentproto.ResourceProtectionDiagnosing {
 			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
 		}
 	}
@@ -99,9 +100,9 @@ type SteeredTurnMarkerInput struct {
 	ClientID    string
 	Prompt      string
 	Attachments []string
-	Media       []MediaInput
-	Skills      []SkillInput
-	Mentions    []MentionInput
+	Media       []agentproto.MediaInput
+	Skills      []agentproto.SkillInput
+	Mentions    []agentproto.MentionInput
 }
 
 // RecordSteeredTurnMarker tracks a local steer submission for server echo suppression and hydrate recovery.
@@ -114,9 +115,9 @@ func (s *Service) RecordSteeredTurnMarker(in SteeredTurnMarkerInput) {
 		clientID:    in.ClientID,
 		prompt:      in.Prompt,
 		attachments: append([]string(nil), in.Attachments...),
-		media:       append([]MediaInput(nil), in.Media...),
-		skills:      append([]SkillInput(nil), in.Skills...),
-		mentions:    append([]MentionInput(nil), in.Mentions...),
+		media:       append([]agentproto.MediaInput(nil), in.Media...),
+		skills:      append([]agentproto.SkillInput(nil), in.Skills...),
+		mentions:    append([]agentproto.MentionInput(nil), in.Mentions...),
 	})
 }
 
@@ -159,15 +160,15 @@ func (s *Service) BindTrackedTurnUserItemID(sessionID, turnID, serverItemID stri
 	tr := s.sched.turnTrackBySess[sessionID]
 	var (
 		attachments []string
-		media       []MediaInput
-		skills      []SkillInput
-		mentions    []MentionInput
+		media       []agentproto.MediaInput
+		skills      []agentproto.SkillInput
+		mentions    []agentproto.MentionInput
 	)
 	if tr != nil && (tid == "" || tr.turnID == "" || tr.turnID == tid) {
 		attachments = append([]string(nil), tr.attachments...)
-		media = append([]MediaInput(nil), tr.media...)
-		skills = append([]SkillInput(nil), tr.skills...)
-		mentions = append([]MentionInput(nil), tr.mentions...)
+		media = append([]agentproto.MediaInput(nil), tr.media...)
+		skills = append([]agentproto.SkillInput(nil), tr.skills...)
+		mentions = append([]agentproto.MentionInput(nil), tr.mentions...)
 	}
 	s.sched.schedMu.Unlock()
 	if len(attachments) == 0 && len(media) == 0 && len(skills) == 0 && len(mentions) == 0 {
@@ -208,23 +209,23 @@ func FormatDaemonExitError(waitErr error) string {
 }
 
 // FindSessionByID looks up an active session and its project by session ID.
-func (s *Service) FindSessionByID(sessionID string) (Session, Project, bool) {
+func (s *Service) FindSessionByID(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	if s == nil || s.store == nil {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return s.store.FindSession(sessionID)
 }
 
 // FindSessionByIDAny looks up an active or archived session and its project by session ID.
-func (s *Service) FindSessionByIDAny(sessionID string) (Session, Project, bool) {
+func (s *Service) FindSessionByIDAny(sessionID string) (agentproto.Session, agentproto.Project, bool) {
 	if s == nil || s.store == nil {
-		return Session{}, Project{}, false
+		return agentproto.Session{}, agentproto.Project{}, false
 	}
 	return s.store.FindSessionAny(sessionID)
 }
 
 // OverlayLiveStreamOnHydrate overlays live stream deltas onto hydrated turns using current stream sequence state.
-func (s *Service) OverlayLiveStreamOnHydrate(sessionID, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, string) {
+func (s *Service) OverlayLiveStreamOnHydrate(sessionID, activeTurnID string, turns []agentproto.HydrateTurn) ([]agentproto.HydrateTurn, string) {
 	if s == nil {
 		return turns, activeTurnID
 	}
@@ -257,7 +258,7 @@ func (s *Service) RecordSideChatOwnTurn(sessionID, turnID string) {
 	if sess.SideChat != nil && slices.Contains(sess.SideChat.OwnTurnIDs, turnID) {
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		sc := st.EnsureSideChatState()
 		if !slices.Contains(sc.OwnTurnIDs, turnID) {
 			sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
@@ -280,7 +281,7 @@ func (s *Service) MarkSessionTitleAuto(sessionID string) {
 	if s == nil || s.store == nil || sessionID == "" {
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.TitleAuto = true
 	}); err == nil {
 		s.notifyIndexChanged(snap)
@@ -309,7 +310,7 @@ func (s *Service) InterruptSubagentDescendants(ctx context.Context, sessionID st
 		return
 	}
 	for _, descID := range s.store.DescendantSessionIDs(sessionID) {
-		if desc, _, found := s.store.FindSession(descID); found && desc.ProviderSubagent != nil && IsSubagentActiveStatus(desc.ProviderSubagent.Status) {
+		if desc, _, found := s.store.FindSession(descID); found && desc.ProviderSubagent != nil && agentproto.IsSubagentActiveStatus(desc.ProviderSubagent.Status) {
 			_ = s.interruptSubagentChild(ctx, desc)
 		}
 	}
@@ -326,7 +327,7 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 		return "", false, false, false
 	}
 	if sess.IsSubagent() {
-		s.recordResourceSessionEvent(EngineCodex, SessionEvent{
+		s.recordResourceSessionEvent(agentproto.EngineCodex, agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: sess.ID,
 			TurnID:    turnID,
@@ -344,7 +345,7 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 	}
 	recordOwnTurn := sess.IsSideChat() && turnID != "" && !slices.Contains(existingOwnTurns, turnID)
 	if recordOwnTurn || sess.Status != "running" || sess.HasUnread || sess.LastError != "" || sess.TurnStartedAt == nil || sess.SettledAt != nil {
-		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 			if recordOwnTurn {
 				sc := st.EnsureSideChatState()
 				if !slices.Contains(sc.OwnTurnIDs, turnID) {
@@ -384,7 +385,7 @@ func (s *Service) HandleUpstreamThreadReverted(threadID string) {
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -423,7 +424,7 @@ func (s *Service) HandleUpstreamThreadArchived(threadID string) {
 	nowMs := time.Now().UnixMilli()
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
-	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.ArchivedAt = &nowMs
 		st.Status = "archived"
 		st.TurnStartedAt = nil
@@ -458,7 +459,7 @@ func (s *Service) HandleUpstreamThreadStatusChanged(threadID, nextStatus string)
 	if !ok || sess.Status == nextStatus {
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = nextStatus
 		if nextStatus != "running" {
 			st.TurnStartedAt = nil
@@ -481,14 +482,14 @@ func (s *Service) HandleUpstreamThreadNameUpdated(threadID, newTitle string) {
 		s.updateSubagentTitleAndEmit(sess, newTitle)
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Title = newTitle
 		st.TitleAuto = false
 		st.TitlePending = false
 	}); err == nil {
 		s.notifyIndexChanged(snap)
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_name_updated",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -505,7 +506,7 @@ func (s *Service) HandleUpstreamThreadReadStateChanged(threadID, unreadKey strin
 	if !ok {
 		return
 	}
-	if _, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *Session) bool {
+	if _, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		prevUnread := st.HasUnread
 		prevLast := st.LastUnreadKey
 		prevAcked := st.AckedUnreadKey
@@ -528,13 +529,13 @@ func (s *Service) HandleUpstreamThreadReadStateChanged(threadID, unreadKey strin
 }
 
 // LatestSideChatCompletedTurn returns the newest completed turn index for a sidechat timeline.
-func LatestSideChatCompletedTurn(turns []HydrateTurn) int {
+func LatestSideChatCompletedTurn(turns []agentproto.HydrateTurn) int {
 	return latestSideChatCompletedTurn(turns)
 }
 
 // CloneGoalState returns a defensive copy of g.
-func CloneGoalState(g *GoalState) *GoalState {
-	return cloneGoal(g)
+func CloneGoalState(g *agentproto.GoalState) *agentproto.GoalState {
+	return agentproto.CloneGoal(g)
 }
 
 // RetainInjectedContextItems caches raw Responses API items locally so interrupted pre-turn restores survive restart.
@@ -548,14 +549,14 @@ func (s *Service) HasRegisteredSlashHandlers() bool {
 }
 
 // RunInlineReviewStart transitions sessionID into an inline review turn around doStart.
-func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resolvedEffort string, doStart func() (string, error)) (Session, string, error) {
+func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resolvedEffort string, doStart func() (string, error)) (agentproto.Session, string, error) {
 	if s == nil {
-		return Session{}, "", errors.New("agent service closed")
+		return agentproto.Session{}, "", errors.New("agent service closed")
 	}
 	nowMs := time.Now().UnixMilli()
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, false, nowMs)
 	s.clearHeldTurnCompletion(sessionID)
-	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, nowMs)
 		st.Status = "running"
 		st.InterruptedByRestart = false
@@ -571,7 +572,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 		}
 	})
 	if err != nil {
-		return Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 	s.notifyIndexChanged(snap)
 
@@ -580,7 +581,7 @@ func (s *Service) RunInlineReviewStart(sessionID, threadID, resolvedModel, resol
 	if startErr != nil {
 		s.abortTurnStart(sessionID, pending)
 		s.clearTurnCycleStartedAt(sessionID)
-		failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
+		failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 			st.Status = "error"
 			st.TurnStartedAt = nil
 			st.LastError = startErr.Error()

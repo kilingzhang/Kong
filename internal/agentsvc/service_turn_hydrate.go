@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/redact"
 	"slices"
 	"strings"
@@ -13,9 +14,9 @@ import (
 )
 
 // StartTurnWithOptions starts a turn with optional service tier, file/image/audio attachments, skills, and mentions.
-func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
-	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
-		return Session{}, "", ErrResourcePaused
+func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
+	if !s.resourceTurnAllowed(sessionID, opts.ResourceDiagnosticID) {
+		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
 	s.consumeRestartInterruption(sessionID)
 	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
@@ -32,14 +33,14 @@ func (s *Service) consumeRestartInterruption(sessionID string) {
 	if !ok || !sess.InterruptedByRestart {
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sid, func(st *Session) {
+	if _, snap, err := s.store.UpdateSession(sid, func(st *agentproto.Session) {
 		st.InterruptedByRestart = false
 	}); err == nil {
 		s.notifyIndexChanged(snap)
 	}
 }
 
-func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.Session, string, error) {
 	return s.executeScheduledOrDirectTurn(ctx, sessionID, prompt, opts)
 }
 
@@ -54,7 +55,7 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 		return ErrSessionNotFound
 	}
 	if sess.ResourcePaused() {
-		return ErrResourcePaused
+		return agentproto.ErrResourcePaused
 	}
 	if sess.IsSubagent() {
 		return s.interruptSubagentChild(ctx, sess)
@@ -63,12 +64,12 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 		if !pauseGoal {
 			return
 		}
-		if sess.Schedulers.Goal == nil || NormalizeThreadGoalStatus(sess.Schedulers.Goal.Status) != "active" {
+		if sess.Schedulers.Goal == nil || agentproto.NormalizeThreadGoalStatus(sess.Schedulers.Goal.Status) != "active" {
 			return
 		}
 		if s.hasRegisteredSlashHandlers() || s.hasLiveProviderSession(sessionID) {
-			if updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-				if st.Schedulers.Goal != nil && NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
+			if updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+				if st.Schedulers.Goal != nil && agentproto.NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
 					st.Schedulers.Goal.Status = "paused"
 					st.Schedulers.Goal.UpdatedAt = time.Now().Unix()
 				}
@@ -79,7 +80,7 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 			}
 			return
 		}
-		if _, err := s.SetThreadGoal(ctx, ThreadGoalSetOptions{
+		if _, err := s.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Status:    "paused",
 		}); err != nil {
@@ -114,39 +115,39 @@ const maxCachedSessionDiskHistories = 64
 
 type hydrateFlight struct {
 	done chan struct{}
-	res  HydrateResult
+	res  agentproto.HydrateResult
 	err  error
 }
 
-func cloneHydrateResult(src HydrateResult) HydrateResult {
+func cloneHydrateResult(src agentproto.HydrateResult) agentproto.HydrateResult {
 	cp := src
 	cp.SupplementalItems = slices.Clone(src.SupplementalItems)
 	for i := range cp.SupplementalItems {
 		cp.SupplementalItems[i].Item = cloneTurnItem(cp.SupplementalItems[i].Item)
 	}
 	if len(src.Turns) > 0 {
-		cp.Turns = make([]HydrateTurn, len(src.Turns))
+		cp.Turns = make([]agentproto.HydrateTurn, len(src.Turns))
 		for i, t := range src.Turns {
 			cp.Turns[i] = cloneTurnForBudget(t)
 		}
 	}
 	if len(src.PendingRequests) > 0 {
-		cp.PendingRequests = make([]PendingRequest, len(src.PendingRequests))
+		cp.PendingRequests = make([]agentproto.PendingRequest, len(src.PendingRequests))
 		for i, r := range src.PendingRequests {
 			cp.PendingRequests[i] = clonePendingRequest(r)
 		}
 	}
 	if len(src.AnsweredInputs) > 0 {
-		cp.AnsweredInputs = append([]AnsweredInputRecord(nil), src.AnsweredInputs...)
+		cp.AnsweredInputs = append([]agentproto.AnsweredInputRecord(nil), src.AnsweredInputs...)
 	}
 	if len(src.QueuedTurns) > 0 {
-		cp.QueuedTurns = append([]QueuedTurn(nil), src.QueuedTurns...)
+		cp.QueuedTurns = append([]agentproto.QueuedTurn(nil), src.QueuedTurns...)
 	}
 	if src.TokenUsage != nil {
 		cp.TokenUsage = cloneTokenUsage(src.TokenUsage)
 	}
 	if src.Goal != nil {
-		cp.Goal = cloneGoal(src.Goal)
+		cp.Goal = agentproto.CloneGoal(src.Goal)
 	}
 	if len(src.Warnings) > 0 {
 		cp.Warnings = append([]string(nil), src.Warnings...)
@@ -160,7 +161,7 @@ func cloneHydrateResult(src HydrateResult) HydrateResult {
 		cp.PromptSuggestion = &ps
 	}
 	if len(src.ReplayedEvents) > 0 {
-		cp.ReplayedEvents = make([]SessionEvent, len(src.ReplayedEvents))
+		cp.ReplayedEvents = make([]agentproto.SessionEvent, len(src.ReplayedEvents))
 		for i, ev := range src.ReplayedEvents {
 			cp.ReplayedEvents[i] = cloneSessionEventForReplay(ev)
 		}
@@ -171,9 +172,9 @@ func cloneHydrateResult(src HydrateResult) HydrateResult {
 // HydrateSession loads bounded turn history, open requests, and token usage for a session via Codex thread/read.
 // Concurrent hydrates for the same session share one in-flight execution so rapid switches or multi-client
 // refreshes do not duplicate provider RPCs or rollout disk scans.
-func (s *Service) HydrateSession(ctx context.Context, sessionID string) (HydrateResult, error) {
+func (s *Service) HydrateSession(ctx context.Context, sessionID string) (agentproto.HydrateResult, error) {
 	if strings.TrimSpace(sessionID) == "" {
-		return HydrateResult{}, ErrSessionNotFound
+		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
 	s.providers.hydrateFlightsMu.Lock()
 	if s.providers.hydrateFlights == nil {
@@ -184,11 +185,11 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 		select {
 		case <-flight.done:
 			if flight.err != nil {
-				return HydrateResult{}, flight.err
+				return agentproto.HydrateResult{}, flight.err
 			}
 			return cloneHydrateResult(flight.res), nil
 		case <-ctx.Done():
-			return HydrateResult{}, ctx.Err()
+			return agentproto.HydrateResult{}, ctx.Err()
 		}
 	}
 	flight := &hydrateFlight{done: make(chan struct{})}
@@ -217,11 +218,11 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 	select {
 	case <-flight.done:
 		if flight.err != nil {
-			return HydrateResult{}, flight.err
+			return agentproto.HydrateResult{}, flight.err
 		}
 		return cloneHydrateResult(flight.res), nil
 	case <-ctx.Done():
-		return HydrateResult{}, ctx.Err()
+		return agentproto.HydrateResult{}, ctx.Err()
 	}
 }
 
@@ -230,7 +231,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 // down into pagination so the server avoids unnecessary thread/items/list RPCs;
 // other engines reuse singleflight + in-memory validated history caches and trim
 // the wire payload via TrimHydrateResultForKnownTurns.
-func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID string, known []KnownTurnFingerprint) (HydrateResult, error) {
+func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	return s.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, false, nil)
 }
 
@@ -241,10 +242,10 @@ func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID st
 func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 	ctx context.Context,
 	sessionID string,
-	known []KnownTurnFingerprint,
+	known []agentproto.KnownTurnFingerprint,
 	skipPaginatedPrefix bool,
-	hydrateOverlays func([]HydrateTurn),
-) (HydrateResult, error) {
+	hydrateOverlays func([]agentproto.HydrateTurn),
+) (agentproto.HydrateResult, error) {
 	if len(known) == 0 {
 		res, err := s.HydrateSession(ctx, sessionID)
 		if err == nil && hydrateOverlays != nil {
@@ -254,14 +255,14 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 	}
 	if !skipPaginatedPrefix {
 		if sess, _, ok := s.store.FindSession(sessionID); ok &&
-			sess.EffectiveEngine() == EngineCodex &&
+			sess.EffectiveEngine() == agentproto.EngineCodex &&
 			len(sess.DistinctProviderEngines()) <= 1 &&
 			!sess.IsSideChat() &&
-			sess.NativeThreadIDForEngine(EngineCodex) != "" &&
+			sess.NativeThreadIDForEngine(agentproto.EngineCodex) != "" &&
 			s.ProtocolProfile().UsePaginatedHydration {
 			res, err := s.hydrateSessionOnce(ctx, sessionID, known)
 			if err != nil {
-				return HydrateResult{}, err
+				return agentproto.HydrateResult{}, err
 			}
 			s.DecorateHydrateResultAttribution(&res)
 			if hydrateOverlays != nil {
@@ -275,7 +276,7 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 	}
 	res, err := s.HydrateSession(ctx, sessionID)
 	if err != nil {
-		return HydrateResult{}, err
+		return agentproto.HydrateResult{}, err
 	}
 	if hydrateOverlays != nil {
 		hydrateOverlays(res.Turns)
@@ -287,8 +288,8 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 // hydrateWithoutProviderHistory keeps the authoritative Turns field empty for
 // older clients. The additive field carries recent durable cards within the
 // normal attach budget and does not create provider paging cursors.
-func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult {
-	res.SupplementalItems = []SupplementalHistoryItem{}
+func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) agentproto.HydrateResult {
+	res.SupplementalItems = []agentproto.SupplementalHistoryItem{}
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
 	records := s.loadPersistedSchedulerEvents(res.Session.ID)
 	if len(records) == 0 {
@@ -301,7 +302,7 @@ func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult
 		if rec.Item == nil || (rec.Item.ArtifactCard == nil && rec.Item.ExtensionEvent == nil && rec.Meta.Module != "resource_protection") {
 			continue
 		}
-		entry := SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}
+		entry := agentproto.SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}
 		data, err := json.Marshal(entry)
 		if err != nil || len(data) > hydrateBudgetBytes-baseSize {
 			continue
@@ -317,11 +318,11 @@ func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult
 	return res
 }
 
-func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []KnownTurnFingerprint) (HydrateResult, error) {
+func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	s.FlushSession(sessionID)
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return HydrateResult{}, ErrSessionNotFound
+		return agentproto.HydrateResult{}, ErrSessionNotFound
 	}
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.hydrateMultiEngineSession(ctx, sess, proj)
@@ -338,14 +339,14 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 		return s.hydrateLocalSession(ctx, sess, ns)
 	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)
-	res := HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:         sess,
 		ActiveTurnID:    s.activeTurn(sessionID),
 		PendingRequests: s.PendingRequests(sessionID),
 		AnsweredInputs:  s.answeredInputsForSession(sessionID),
 		QueuedTurns:     s.QueuedTurns(sessionID),
 		TokenUsage:      s.tokenUsageForSession(sessionID),
-		Goal:            cloneGoal(sess.Schedulers.Goal),
+		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sessionID),
 	}
 	return s.hydrateWithoutProviderHistory(res), nil

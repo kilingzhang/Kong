@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ func TestAutonomousWakeupTurnAfterBackgroundTaskCompletion(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -29,8 +30,8 @@ func TestAutonomousWakeupTurnAfterBackgroundTaskCompletion(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-wakeup-1",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -244,7 +245,7 @@ func TestPendingBackgroundWakeupGraceExpiryAndSubagentIsolation(t *testing.T) {
 
 	var (
 		mu     sync.Mutex
-		events []agentsvc.SessionEvent
+		events []agentproto.SessionEvent
 	)
 	drv := NewDriver(Options{
 		ExecutablePath: "/fake/claude",
@@ -255,8 +256,8 @@ func TestPendingBackgroundWakeupGraceExpiryAndSubagentIsolation(t *testing.T) {
 	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-wakeup-grace",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()

@@ -5,19 +5,18 @@ package codex
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
-	"kong/internal/agentsvc"
 )
 
 const maxModelListPages = 10
 
 // ListModels returns available Codex models from the shared app-server or cached status.
-func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentproto.ModelOption, error) {
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
 		if d.svc != nil {
@@ -26,7 +25,7 @@ func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentsvc.ModelOpti
 			}
 		}
 		d.mu.RLock()
-		cached := agentsvc.CloneModelOptions(d.catalog.cachedModels)
+		cached := agentproto.CloneModelOptions(d.catalog.cachedModels)
 		d.mu.RUnlock()
 		if len(cached) > 0 {
 			return cached, nil
@@ -41,9 +40,9 @@ func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentsvc.ModelOpti
 	return models, nil
 }
 
-func (d *Driver) setCachedModels(models []agentsvc.ModelOption) {
+func (d *Driver) setCachedModels(models []agentproto.ModelOption) {
 	d.mu.Lock()
-	d.catalog.cachedModels = agentsvc.CloneModelOptions(models)
+	d.catalog.cachedModels = agentproto.CloneModelOptions(models)
 	d.catalog.modelsLoaded = true
 	d.mu.Unlock()
 	if d.svc != nil {
@@ -55,7 +54,7 @@ func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Pro
 	if d.svc != nil {
 		models, _, _, _ := d.svc.CachedCodexCatalogSnapshot()
 		if len(models) > 0 {
-			if m, ok := agentsvc.FindModelOption(models, modelID); ok {
+			if m, ok := agentproto.FindModelOption(models, modelID); ok {
 				return m.SupportsFast()
 			}
 			return true
@@ -63,10 +62,10 @@ func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Pro
 	} else {
 		d.mu.RLock()
 		loaded := d.catalog.modelsLoaded
-		cached := agentsvc.CloneModelOptions(d.catalog.cachedModels)
+		cached := agentproto.CloneModelOptions(d.catalog.cachedModels)
 		d.mu.RUnlock()
 		if loaded {
-			if m, ok := agentsvc.FindModelOption(cached, modelID); ok {
+			if m, ok := agentproto.FindModelOption(cached, modelID); ok {
 				return m.SupportsFast()
 			}
 			return true
@@ -78,7 +77,7 @@ func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Pro
 		cancel()
 		if err == nil {
 			d.setCachedModels(models)
-			if m, ok := agentsvc.FindModelOption(models, modelID); ok {
+			if m, ok := agentproto.FindModelOption(models, modelID); ok {
 				return m.SupportsFast()
 			}
 		}
@@ -86,8 +85,8 @@ func (d *Driver) agentModelSupportsFast(ctx context.Context, proc *appserver.Pro
 	return true
 }
 
-func listAllModels(ctx context.Context, client *protocol.Client) ([]agentsvc.ModelOption, error) {
-	var all []agentsvc.ModelOption
+func listAllModels(ctx context.Context, client *protocol.Client) ([]agentproto.ModelOption, error) {
+	var all []agentproto.ModelOption
 	var cursor *string
 	for page := 0; page < maxModelListPages; page++ {
 		resp, err := client.Model.List(ctx, protocol.ModelListParams{Cursor: cursor})
@@ -98,7 +97,7 @@ func listAllModels(ctx context.Context, client *protocol.Client) ([]agentsvc.Mod
 			if m.Hidden {
 				continue
 			}
-			opt := agentsvc.ModelOption{
+			opt := agentproto.ModelOption{
 				ID:                     m.ID,
 				Model:                  m.Model,
 				DisplayName:            m.DisplayName,
@@ -145,8 +144,8 @@ func listAllModels(ctx context.Context, client *protocol.Client) ([]agentsvc.Mod
 	return all, nil
 }
 
-func summarizeAccount(resp protocol.GetAccountResponse) agentsvc.AccountStatus {
-	out := agentsvc.AccountStatus{RequiresOpenaiAuth: resp.RequiresOpenaiAuth}
+func summarizeAccount(resp protocol.GetAccountResponse) agentproto.AccountStatus {
+	out := agentproto.AccountStatus{RequiresOpenaiAuth: resp.RequiresOpenaiAuth}
 	if resp.Account == nil || resp.Account.Value == nil {
 		return out
 	}
@@ -173,11 +172,11 @@ func summarizeAccount(resp protocol.GetAccountResponse) agentsvc.AccountStatus {
 }
 
 // CachedDaemonStatus builds a zero-subprocess Codex daemon status snapshot.
-func (d *Driver) CachedDaemonStatus() agentsvc.DaemonStatus {
+func (d *Driver) CachedDaemonStatus() agentproto.DaemonStatus {
 	d.mu.RLock()
 	running := d.procState.proc != nil
 	binPath := d.procState.binPath
-	localModels := agentsvc.CloneModelOptions(d.catalog.cachedModels)
+	localModels := agentproto.CloneModelOptions(d.catalog.cachedModels)
 	localAccount := d.catalog.lastAccount
 	d.mu.RUnlock()
 
@@ -198,7 +197,7 @@ func (d *Driver) CachedDaemonStatus() agentsvc.DaemonStatus {
 			ver = cachedVer
 		}
 	}
-	return agentsvc.DaemonStatus{
+	return agentproto.DaemonStatus{
 		Running:       running,
 		CodexPath:     binPath,
 		ServerVersion: ver,
@@ -209,7 +208,7 @@ func (d *Driver) CachedDaemonStatus() agentsvc.DaemonStatus {
 }
 
 // DaemonStatus queries live account and model state from the shared codex app-server.
-func (d *Driver) DaemonStatus(ctx context.Context) agentsvc.DaemonStatus {
+func (d *Driver) DaemonStatus(ctx context.Context) agentproto.DaemonStatus {
 	st := d.CachedDaemonStatus()
 	proc, binPath, _, err := d.ensureProcess(ctx)
 	profile := d.ProtocolProfile()

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
@@ -78,7 +79,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.stream.Reset()
 	s.inFlightTools = make(map[string]inFlightACPTool)
 	s.turnHasUsageUpdate = false
-	s.turnUsageUpdateSnap = agentsvc.TokenUsageSnapshot{}
+	s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
 	promptTrim := strings.ToLower(strings.TrimSpace(req.Prompt))
 	s.turnSawCompaction = promptTrim == "/compact" || strings.HasPrefix(promptTrim, "/compact ")
 	devInstr := strings.TrimSpace(req.DeveloperInstr)
@@ -92,7 +93,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	s.mu.Unlock()
 
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -148,7 +149,7 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 		s.recordPromptUsage(nativeID, turnID, res.Usage)
 		s.mu.Lock()
 		s.turnHasUsageUpdate = false
-		s.turnUsageUpdateSnap = agentsvc.TokenUsageSnapshot{}
+		s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
 		s.mu.Unlock()
 	} else {
 		s.mu.Lock()
@@ -159,7 +160,7 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 			s.cumUsage.OutputTokens += s.turnUsageUpdateSnap.OutputTokens
 			s.cumUsage.ReasoningOutputTokens += s.turnUsageUpdateSnap.ReasoningOutputTokens
 			s.turnHasUsageUpdate = false
-			s.turnUsageUpdateSnap = agentsvc.TokenUsageSnapshot{}
+			s.turnUsageUpdateSnap = agentproto.TokenUsageSnapshot{}
 		}
 		if s.turnSawCompaction {
 			s.lastUsedTokens = 0
@@ -180,7 +181,7 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 	} else if strings.EqualFold(strings.TrimSpace(res.StopReason), "cancelled") {
 		status = "interrupted"
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -349,7 +350,7 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.Eli
 		RequestID:   qID,
 		TurnID:      turnID,
 		ItemID:      qID,
-		Kind:        agentsvc.PendingRequestUserInput,
+		Kind:        agentproto.PendingRequestUserInput,
 		ToolName:    "Elicitation",
 		Cwd:         s.cwd,
 		Arguments:   argsRaw,
@@ -368,15 +369,15 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 	}
 	isUserInput := strings.EqualFold(toolName, "AskUserQuestion") || strings.EqualFold(req.ToolCall.Kind, "user_input")
 
-	kind := agentsvc.PendingRequestCommandExecution
+	kind := agentproto.PendingRequestCommandExecution
 	switch strings.ToLower(strings.TrimSpace(req.ToolCall.Kind)) {
 	case "edit", "write", "file_change":
-		kind = agentsvc.PendingRequestFileChange
+		kind = agentproto.PendingRequestFileChange
 	case "user_input":
-		kind = agentsvc.PendingRequestUserInput
+		kind = agentproto.PendingRequestUserInput
 	}
 	if isUserInput {
-		kind = agentsvc.PendingRequestUserInput
+		kind = agentproto.PendingRequestUserInput
 	}
 
 	if s.onApproval != nil {
@@ -403,7 +404,7 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 		}, req.Options), nil
 	}
 
-	if s.runtimeMode == agentsvc.RuntimeModeFullAccess && !isUserInput {
+	if s.runtimeMode == agentproto.RuntimeModeFullAccess && !isUserInput {
 		if optID := protocol.PickOptionByKind(req.Options, "allow_always", "allow_once"); optID != "" {
 			return map[string]any{
 				"outcome": map[string]any{

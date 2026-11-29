@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/url"
@@ -536,7 +537,7 @@ func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardU
 	return nil, nil, "", errors.New("artideck server-info not found or inactive")
 }
 
-func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
+func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTicketInput, allowUnregistered bool) (agentproto.Session, agentproto.Project, string, bool) {
 	sessionID := strings.TrimSpace(in.SessionID)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)
 	if m.agent != nil {
@@ -544,7 +545,7 @@ func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTick
 			if !allowUnregistered && projectRoot != "" {
 				for _, project := range m.agent.Index().Projects {
 					if filepath.Clean(project.RootPath) == filepath.Clean(projectRoot) {
-						return agentsvc.Session{}, project, project.RootPath, true
+						return agentproto.Session{}, project, project.RootPath, true
 					}
 				}
 			}
@@ -569,7 +570,7 @@ func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTick
 			}
 		}
 	}
-	return agentsvc.Session{}, agentsvc.Project{}, projectRoot, allowUnregistered
+	return agentproto.Session{}, agentproto.Project{}, projectRoot, allowUnregistered
 }
 
 func artideckArtifactExists(projectRoot, subpath string) bool {
@@ -581,7 +582,7 @@ func artideckArtifactExists(projectRoot, subpath string) bool {
 	return err == nil && info.IsDir()
 }
 
-func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session agentsvc.Session, project agentsvc.Project, projectRoot, subpath string) error {
+func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session agentproto.Session, project agentproto.Project, projectRoot, subpath string) error {
 	release := m.acquirePluginUseRLock("artideck")
 	defer release()
 	m.mu.RLock()

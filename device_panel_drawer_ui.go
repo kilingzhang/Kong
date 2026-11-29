@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strings"
 )
@@ -20,7 +20,7 @@ type deviceControlsRailArgs struct {
 	sid        string
 	threadID   string
 	target     deviceTargetRef
-	detail     *devicesvc.DeviceDetail
+	detail     *kongproto.DeviceDetail
 	live       deviceViewerLiveState
 	st         *serverDeviceClientState
 }
@@ -89,7 +89,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 				})
 				row.OnClick(func() {
 					activeSurf.devMenus.DeviceRotateMenuOpen = false
-					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
+					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, kongproto.ActionInput{
 						Type:  "setOrientation",
 						Value: o.val,
 					})
@@ -129,7 +129,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 				})
 				row.OnClick(func() {
 					activeSurf.devMenus.DeviceTextSizeMenuOpen = false
-					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
+					a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, kongproto.ActionInput{
 						Type:  "setTextSize",
 						Value: sz.val,
 					})
@@ -189,7 +189,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 				activeSurf.devView.DeviceTarget = nil
 				activeSurf.Title = tx.RpSurfaceDevice()
 				a.closeDeviceSessionAsync(sid, threadID, target.HostID, target.DeviceID, true, func() {
-					a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+					a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 				})
 				a.invalidateAllWindows()
 			})
@@ -200,7 +200,7 @@ func (a *app) renderDeviceRailPopovers(c *ui.Context, args deviceControlsRailArg
 func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArgs) {
 	surf, tx := args.surf, args.tx
 	activeSurf, sid, target, detail, live := args.activeSurf, args.sid, args.target, args.detail, args.live
-	isAndroid := target.Platform == devicesvc.PlatformAndroid
+	isAndroid := target.Platform == kongproto.PlatformAndroid
 	isDarkDevice := detail != nil && detail.Settings.Appearance == "dark"
 	phoneDisabledReason := ""
 	if live.MjpegMode {
@@ -254,7 +254,7 @@ func (a *app) renderDeviceControlsRail(c *ui.Context, args deviceControlsRailArg
 		}
 		railBtn("appearance", appTip, "", appIcon, isDarkDevice, false, func() {
 			closeAllDeviceRailMenus(activeSurf)
-			a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, devicesvc.ActionInput{
+			a.runDeviceActionAsync(sid, target.HostID, target.DeviceID, kongproto.ActionInput{
 				Type:  "setAppearance",
 				Value: nextApp,
 			})
@@ -345,7 +345,7 @@ func (a *app) renderDeviceToolsDrawer(c *ui.Context, args devicePanelArgs) {
 		t: t, p: p, tones: tones, surf: surf, tx: tx,
 		activeSurf: activeSurf, sid: sid, devKey: devKey,
 		target: target, detail: detail, fgApp: fgApp, st: st,
-		isIOS: target.Platform == devicesvc.PlatformIOS,
+		isIOS: target.Platform == kongproto.PlatformIOS,
 		busy:  st.actionBusy[devKey],
 	}
 

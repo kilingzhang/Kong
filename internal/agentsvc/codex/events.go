@@ -7,6 +7,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"kong/internal/redact"
 )
 
-func (s *Session) emitSessionEvent(ev agentsvc.SessionEvent) {
+func (s *Session) emitSessionEvent(ev agentproto.SessionEvent) {
 	if s == nil || s.onEvent == nil {
 		return
 	}
@@ -37,7 +38,7 @@ func (s *Session) emitSessionStep(step agentsvc.StepEvent) {
 	s.onStep(step)
 }
 
-func (d *Driver) emitForResolvedSession(sessionID, threadID string, ev agentsvc.SessionEvent) {
+func (d *Driver) emitForResolvedSession(sessionID, threadID string, ev agentproto.SessionEvent) {
 	ev.SessionID = sessionID
 	if ev.ThreadID == "" {
 		ev.ThreadID = threadID
@@ -55,7 +56,7 @@ func (d *Driver) emitForResolvedSession(sessionID, threadID string, ev agentsvc.
 	}
 }
 
-func (s *Session) noteItemPhaseAndChanges(turnID, itemID, phase, kind string, changes []agentsvc.FileChangeMeta) {
+func (s *Session) noteItemPhaseAndChanges(turnID, itemID, phase, kind string, changes []agentproto.FileChangeMeta) {
 	if s == nil || itemID == "" {
 		return
 	}
@@ -76,7 +77,7 @@ func (s *Session) noteItemPhaseAndChanges(turnID, itemID, phase, kind string, ch
 		tr.kind = kind
 	}
 	if len(changes) > 0 {
-		tr.changes = append([]agentsvc.FileChangeMeta(nil), changes...)
+		tr.changes = append([]agentproto.FileChangeMeta(nil), changes...)
 	}
 	s.mu.Unlock()
 }
@@ -117,25 +118,25 @@ func (s *Session) noteReasoningContentChunk(turnID, itemID string, idx int64) st
 	return sep
 }
 
-func (s *Session) lookupFileChanges(turnID, itemID string) []agentsvc.FileChangeMeta {
+func (s *Session) lookupFileChanges(turnID, itemID string) []agentproto.FileChangeMeta {
 	if s == nil || itemID == "" {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if tr := s.liveItems[turnID+"\x00"+itemID]; tr != nil && len(tr.changes) > 0 {
-		return append([]agentsvc.FileChangeMeta(nil), tr.changes...)
+		return append([]agentproto.FileChangeMeta(nil), tr.changes...)
 	}
 	return nil
 }
 
-func (s *Session) setTurnRuntimeMeta(usage *agentsvc.TokenUsageSnapshot, turnDiff string) {
+func (s *Session) setTurnRuntimeMeta(usage *agentproto.TokenUsageSnapshot, turnDiff string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	if usage != nil {
-		s.tokenUsage = agentsvc.CloneTokenUsage(usage)
+		s.tokenUsage = agentproto.CloneTokenUsage(usage)
 	}
 	if turnDiff != "" {
 		s.turnDiff = turnDiff
@@ -143,13 +144,13 @@ func (s *Session) setTurnRuntimeMeta(usage *agentsvc.TokenUsageSnapshot, turnDif
 	s.mu.Unlock()
 }
 
-func (s *Session) snapshotRuntimeMeta() (*agentsvc.TokenUsageSnapshot, string) {
+func (s *Session) snapshotRuntimeMeta() (*agentproto.TokenUsageSnapshot, string) {
 	if s == nil {
 		return nil, ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return agentsvc.CloneTokenUsage(s.tokenUsage), s.turnDiff
+	return agentproto.CloneTokenUsage(s.tokenUsage), s.turnDiff
 }
 
 func (d *Driver) attachClientListeners(client *protocol.Client, acceptLegacy bool) []func() {
@@ -184,11 +185,11 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 	d.registerChildThread(parent, n.Thread.ID)
 	if d.svc == nil {
 		if sess, _ := d.resolveSessionByThreadID(parent); sess != nil {
-			item := agentsvc.TurnItem{
+			item := agentproto.TurnItem{
 				ID:     "subagent:" + n.Thread.ID,
 				Kind:   "subagent",
 				Status: "running",
-				Subagents: []agentsvc.SubagentStateMeta{{
+				Subagents: []agentproto.SubagentStateMeta{{
 					SubagentID: "codex:" + n.Thread.ID,
 					ThreadID:   n.Thread.ID,
 					Title:      strings.TrimSpace(derefStr(n.Thread.Name)),
@@ -196,7 +197,7 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 					Status:     "running",
 				}},
 			}
-			sess.emitSessionEvent(agentsvc.SessionEvent{
+			sess.emitSessionEvent(agentproto.SessionEvent{
 				Type: "subagent_updated", TurnID: sess.currentActiveTurnID(), ItemID: item.ID, Status: item.Status, Item: &item,
 			})
 		}
@@ -215,9 +216,9 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 	}
 	title := firstNonEmpty(
 		strings.TrimSpace(derefStr(n.Thread.Name)),
-		agentsvc.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), "", n.Thread.ID),
+		agentproto.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), "", n.Thread.ID),
 	)
-	_, _, _, _ = d.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	_, _, _, _ = d.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSess.ID,
 		ParentThreadID:  parent,
 		ParentTurnID:    d.svc.ActiveTurnForSession(parentSess.ID),
@@ -226,8 +227,8 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 		AgentPath:       agentPath,
 		Role:            firstNonEmpty(role, nickname),
 		Title:           title,
-		Origin:          agentsvc.SubagentOriginProviderNative,
-		Status:          agentsvc.SubagentStatusSpawning,
+		Origin:          agentproto.SubagentOriginProviderNative,
+		Status:          agentproto.SubagentStatusSpawning,
 		Model:           model,
 		ReasoningEffort: effort,
 		StartedAtMs:     agentsvc.UnixSecOrMsToMs(n.Thread.CreatedAt),
@@ -245,7 +246,7 @@ func (d *Driver) onTurnStarted(n protocol.TurnStartedNotification) {
 			sess.activeTurnID = n.Turn.ID
 		}
 		sess.mu.Unlock()
-		sess.emitSessionEvent(agentsvc.SessionEvent{
+		sess.emitSessionEvent(agentproto.SessionEvent{
 			Type:     "turn_started",
 			ThreadID: n.ThreadID,
 			TurnID:   n.Turn.ID,
@@ -265,7 +266,7 @@ func (d *Driver) onTurnStarted(n protocol.TurnStartedNotification) {
 		}
 		openSess.mu.Unlock()
 	}
-	d.emitForResolvedSession(sessID, n.ThreadID, agentsvc.SessionEvent{
+	d.emitForResolvedSession(sessID, n.ThreadID, agentproto.SessionEvent{
 		Type:     "turn_started",
 		ThreadID: n.ThreadID,
 		TurnID:   n.Turn.ID,
@@ -289,17 +290,17 @@ func (d *Driver) attachDeltaAndMetaListeners(client *protocol.Client) []func() {
 	return []func(){
 		client.AddAgentMessageDeltaListener(d.onAgentMessageDelta),
 		client.AddPlanDeltaListener(func(n protocol.PlanDeltaNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "plan_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
 			})
 		}),
 		client.AddReasoningSummaryPartAddedListener(func(n protocol.ReasoningSummaryPartAddedNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "reasoning_summary_part", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, SummaryIndex: n.SummaryIndex,
 			})
 		}),
 		client.AddReasoningSummaryTextDeltaListener(func(n protocol.ReasoningSummaryTextDeltaNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "reasoning_summary_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, SummaryIndex: n.SummaryIndex, Delta: n.Delta,
 			})
 		}),
@@ -307,7 +308,7 @@ func (d *Driver) attachDeltaAndMetaListeners(client *protocol.Client) []func() {
 			if d.svc != nil {
 				if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
 					sep := d.svc.NoteReasoningContentChunk(sess.ID, n.TurnID, n.ItemID, n.ContentIndex)
-					d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+					d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 						Type: "reasoning_text_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: sep + n.Delta,
 					})
 				}
@@ -315,33 +316,33 @@ func (d *Driver) attachDeltaAndMetaListeners(client *protocol.Client) []func() {
 			}
 			if sess, isSub := d.resolveSessionByThreadID(n.ThreadID); sess != nil && !isSub {
 				sep := sess.noteReasoningContentChunk(n.TurnID, n.ItemID, n.ContentIndex)
-				sess.emitSessionEvent(agentsvc.SessionEvent{
+				sess.emitSessionEvent(agentproto.SessionEvent{
 					Type: "reasoning_text_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: sep + n.Delta,
 				})
 			}
 		}),
 		client.AddCommandExecutionOutputDeltaListener(func(n protocol.CommandExecutionOutputDeltaNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "command_output_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
 			})
 		}),
 		client.AddFileChangePatchUpdatedListener(d.onFileChangePatchUpdated),
 		client.AddMcpToolCallProgressListener(func(n protocol.McpToolCallProgressNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "mcp_progress", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Text: n.Message,
 			})
 		}),
 		client.AddTurnPlanUpdatedListener(onPlanUpdated(d)),
 		client.AddThreadTokenUsageUpdatedListener(d.onThreadTokenUsageUpdated),
 		client.AddErrorListener(func(n protocol.ErrorNotification) {
-			d.emitThreadDelta(n.ThreadID, agentsvc.SessionEvent{
+			d.emitThreadDelta(n.ThreadID, agentproto.SessionEvent{
 				Type: "error", ThreadID: n.ThreadID, TurnID: n.TurnID, Error: n.Error.Message, WillRetry: n.WillRetry,
 			})
 		}),
 	}
 }
 
-func (d *Driver) emitThreadDelta(threadID string, ev agentsvc.SessionEvent) {
+func (d *Driver) emitThreadDelta(threadID string, ev agentproto.SessionEvent) {
 	if d.svc != nil {
 		if sess, _, ok := d.svc.FindSessionByThreadID(threadID); ok {
 			d.emitForResolvedSession(sess.ID, threadID, ev)
@@ -354,7 +355,7 @@ func (d *Driver) emitThreadDelta(threadID string, ev agentsvc.SessionEvent) {
 }
 
 func (d *Driver) onAgentMessageDelta(n protocol.AgentMessageDeltaNotification) {
-	ev := agentsvc.SessionEvent{
+	ev := agentproto.SessionEvent{
 		Type:     "agent_delta",
 		ThreadID: n.ThreadID,
 		TurnID:   n.TurnID,
@@ -379,7 +380,7 @@ func (d *Driver) onAgentMessageDelta(n protocol.AgentMessageDeltaNotification) {
 }
 
 func (d *Driver) onFileChangePatchUpdated(n protocol.FileChangePatchUpdatedNotification) {
-	ti := agentsvc.TurnItem{ID: n.ItemID, Kind: "file_change", Changes: convertFileChanges(n.Changes)}
+	ti := agentproto.TurnItem{ID: n.ItemID, Kind: "file_change", Changes: convertFileChanges(n.Changes)}
 	if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
 		openSess.noteItemPhaseAndChanges(n.TurnID, n.ItemID, "", "file_change", ti.Changes)
 	}
@@ -389,20 +390,20 @@ func (d *Driver) onFileChangePatchUpdated(n protocol.FileChangePatchUpdatedNotif
 			return
 		}
 		d.svc.SetLiveFileChanges(sess.ID, n.TurnID, n.ItemID, ti.Changes)
-		d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+		d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 			Type: "file_change_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Item: &ti,
 		})
 		return
 	}
 	if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
-		openSess.emitSessionEvent(agentsvc.SessionEvent{
+		openSess.emitSessionEvent(agentproto.SessionEvent{
 			Type: "file_change_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Item: &ti,
 		})
 	}
 }
 
 func (d *Driver) onThreadTokenUsageUpdated(n protocol.ThreadTokenUsageUpdatedNotification) {
-	snap := &agentsvc.TokenUsageSnapshot{
+	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               n.TokenUsage.Total.TotalTokens,
 		InputTokens:               n.TokenUsage.Total.InputTokens,
 		CachedInputTokens:         n.TokenUsage.Total.CachedInputTokens,
@@ -424,7 +425,7 @@ func (d *Driver) onThreadTokenUsageUpdated(n protocol.ThreadTokenUsageUpdatedNot
 	}
 	if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
 		openSess.setTurnRuntimeMeta(snap, "")
-		openSess.emitSessionEvent(agentsvc.SessionEvent{
+		openSess.emitSessionEvent(agentproto.SessionEvent{
 			Type: "token_usage_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, TokenUsage: snap,
 		})
 	}
@@ -457,14 +458,14 @@ func onPlanUpdated(d *Driver) func(protocol.TurnPlanUpdatedNotification) {
 		}
 		planText := strings.Join(lines, "\n")
 		planID := firstNonEmpty(n.TurnID+"-plan", "codex-plan")
-		item := agentsvc.TurnItem{
+		item := agentproto.TurnItem{
 			ID:     planID,
 			Kind:   "plan",
 			Source: "checklist",
 			Text:   planText,
 			Status: "completed",
 		}
-		ev := agentsvc.SessionEvent{
+		ev := agentproto.SessionEvent{
 			Type:     "turn_plan_updated",
 			ThreadID: n.ThreadID,
 			TurnID:   n.TurnID,
@@ -506,7 +507,7 @@ func (d *Driver) onItemStarted(n protocol.ItemStartedNotification) {
 	}
 	d.enrichSessionThreadItem(sess.ID, n.ThreadID, n.Item.Value, &ti)
 	if ti.Kind == "user" {
-		ti.Text = agentsvc.StripConversationContext(ti.Text, sess)
+		ti.Text = agentproto.StripConversationContext(ti.Text, sess)
 	}
 	if ti.Kind != "user" && ti.ID != "" {
 		d.svc.MarkThoughtStarted(sess.ID, n.TurnID, ti.ID)
@@ -538,7 +539,7 @@ func (d *Driver) onItemStarted(n protocol.ItemStartedNotification) {
 		d.svc.ReportSubagentProgress(sess, ti)
 	}
 	tiCopy := ti
-	d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+	d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 		Type:               "item_started",
 		SessionID:          sess.ID,
 		ThreadID:           n.ThreadID,
@@ -565,11 +566,11 @@ func (d *Driver) onStandaloneItemStarted(n protocol.ItemStartedNotification) {
 		return
 	}
 	if isSubagent {
-		subItem := agentsvc.TurnItem{
+		subItem := agentproto.TurnItem{
 			ID:     "subagent:" + n.ThreadID,
 			Kind:   "subagent",
 			Status: "running",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "codex:" + n.ThreadID,
 				ThreadID:   n.ThreadID,
 				Origin:     "provider_native",
@@ -577,7 +578,7 @@ func (d *Driver) onStandaloneItemStarted(n protocol.ItemStartedNotification) {
 				Message:    ti.Text,
 			}},
 		}
-		sess.emitSessionEvent(agentsvc.SessionEvent{
+		sess.emitSessionEvent(agentproto.SessionEvent{
 			Type: "subagent_updated", TurnID: sess.currentActiveTurnID(), ItemID: subItem.ID, Status: "running", Item: &subItem,
 		})
 		return
@@ -587,7 +588,7 @@ func (d *Driver) onStandaloneItemStarted(n protocol.ItemStartedNotification) {
 		ti.Status = "running"
 	}
 	tiCopy := ti
-	sess.emitSessionEvent(agentsvc.SessionEvent{
+	sess.emitSessionEvent(agentproto.SessionEvent{
 		Type:           "item_started",
 		ThreadID:       n.ThreadID,
 		TurnID:         n.TurnID,
@@ -634,7 +635,7 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	}
 	d.enrichSessionThreadItem(sess.ID, n.ThreadID, n.Item.Value, &ti)
 	if ti.Kind == "user" {
-		ti.Text = agentsvc.StripConversationContext(ti.Text, sess)
+		ti.Text = agentproto.StripConversationContext(ti.Text, sess)
 	}
 	if ti.Kind != "user" && ti.ID != "" {
 		elapsedMs := d.svc.TakeThoughtDurationMs(sess.ID, n.TurnID, ti.ID)
@@ -667,7 +668,7 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	}
 	d.emitStepForSession(sess.ID, n.ThreadID, n.TurnID, ti)
 	tiCopy := ti
-	d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+	d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 		Type:               "item_completed",
 		SessionID:          sess.ID,
 		ThreadID:           n.ThreadID,
@@ -694,11 +695,11 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 		return
 	}
 	if isSubagent {
-		subItem := agentsvc.TurnItem{
+		subItem := agentproto.TurnItem{
 			ID:     "subagent:" + n.ThreadID,
 			Kind:   "subagent",
 			Status: "running",
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "codex:" + n.ThreadID,
 				ThreadID:   n.ThreadID,
 				Origin:     "provider_native",
@@ -706,7 +707,7 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 				Message:    ti.Text,
 			}},
 		}
-		sess.emitSessionEvent(agentsvc.SessionEvent{
+		sess.emitSessionEvent(agentproto.SessionEvent{
 			Type: "subagent_updated", TurnID: sess.currentActiveTurnID(), ItemID: subItem.ID, Status: "running", Item: &subItem,
 		})
 		return
@@ -714,7 +715,7 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 	sess.noteItemPhaseAndChanges(n.TurnID, ti.ID, ti.Phase, ti.Kind, ti.Changes)
 	emitStandaloneStep(sess, n.TurnID, ti)
 	tiCopy := ti
-	sess.emitSessionEvent(agentsvc.SessionEvent{
+	sess.emitSessionEvent(agentproto.SessionEvent{
 		Type:           "item_completed",
 		ThreadID:       n.ThreadID,
 		TurnID:         n.TurnID,
@@ -729,7 +730,7 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 	})
 }
 
-func (d *Driver) emitStepForSession(sessionID, threadID, turnID string, ti agentsvc.TurnItem) {
+func (d *Driver) emitStepForSession(sessionID, threadID, turnID string, ti agentproto.TurnItem) {
 	openSess := d.resolveSessionByIDOrThread(sessionID, threadID)
 	var step *agentsvc.StepEvent
 	switch ti.Kind {
@@ -760,7 +761,7 @@ func (d *Driver) emitStepForSession(sessionID, threadID, turnID string, ti agent
 	}
 }
 
-func emitStandaloneStep(sess *Session, turnID string, ti agentsvc.TurnItem) {
+func emitStandaloneStep(sess *Session, turnID string, ti agentproto.TurnItem) {
 	if sess == nil {
 		return
 	}
@@ -802,7 +803,7 @@ func (d *Driver) onTurnCompleted(n protocol.TurnCompletedNotification) {
 	if openSess := d.resolveSessionByIDOrThread(sess.ID, n.ThreadID); openSess != nil {
 		openSess.clearActiveTurn()
 	}
-	d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+	d.emitForResolvedSession(sess.ID, n.ThreadID, agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  sess.ID,
 		ThreadID:   n.ThreadID,
@@ -821,18 +822,18 @@ func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification)
 	}
 	status := normalizedTurnStatus(n.Turn.Status)
 	if isSubagent {
-		subItem := agentsvc.TurnItem{
+		subItem := agentproto.TurnItem{
 			ID:     "subagent:" + n.ThreadID,
 			Kind:   "subagent",
 			Status: status,
-			Subagents: []agentsvc.SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "codex:" + n.ThreadID,
 				ThreadID:   n.ThreadID,
 				Origin:     "provider_native",
 				Status:     status,
 			}},
 		}
-		sess.emitSessionEvent(agentsvc.SessionEvent{
+		sess.emitSessionEvent(agentproto.SessionEvent{
 			Type: "subagent_updated", TurnID: sess.currentActiveTurnID(), ItemID: subItem.ID, Status: status, Item: &subItem,
 		})
 		return
@@ -840,7 +841,7 @@ func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification)
 	turns := convertProtocolTurns(n.ThreadID, []protocol.Turn{n.Turn}, func(tid string, item protocol.ThreadItem) {
 		d.recordChildThreadsFromItem(tid, item)
 	})
-	var items []agentsvc.TurnItem
+	var items []agentproto.TurnItem
 	if len(turns) == 1 {
 		items = turns[0].Items
 	}
@@ -849,7 +850,7 @@ func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification)
 		for k, tr := range sess.liveItems {
 			if tr != nil && len(tr.changes) > 0 && strings.Contains(k, "\x00") {
 				itemID := strings.SplitN(k, "\x00", 2)[1]
-				items = append(items, agentsvc.TurnItem{ID: itemID, Kind: "file_change", Changes: append([]agentsvc.FileChangeMeta(nil), tr.changes...), Status: "completed"})
+				items = append(items, agentproto.TurnItem{ID: itemID, Kind: "file_change", Changes: append([]agentproto.FileChangeMeta(nil), tr.changes...), Status: "completed"})
 			}
 		}
 		sess.mu.Unlock()
@@ -859,7 +860,7 @@ func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification)
 		errMsg = n.Turn.Error.Message
 	}
 	sess.clearActiveTurn()
-	sess.emitSessionEvent(agentsvc.SessionEvent{
+	sess.emitSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		ThreadID:   n.ThreadID,
 		TurnID:     n.Turn.ID,
@@ -870,7 +871,7 @@ func (d *Driver) onStandaloneTurnCompleted(n protocol.TurnCompletedNotification)
 	})
 }
 
-func (d *Driver) collectCompletedTurnItems(sess agentsvc.Session, n protocol.TurnCompletedNotification, durMs int64, errMsg string) []agentsvc.TurnItem {
+func (d *Driver) collectCompletedTurnItems(sess agentproto.Session, n protocol.TurnCompletedNotification, durMs int64, errMsg string) []agentproto.TurnItem {
 	turnTurns := convertTurns([]protocol.Turn{n.Turn})
 	if len(turnTurns) != 1 {
 		return nil

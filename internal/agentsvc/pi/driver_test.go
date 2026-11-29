@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -198,7 +199,7 @@ func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
 	defer drv.Close()
 
 	var evMu sync.Mutex
-	var events []agentsvc.SessionEvent
+	var events []agentproto.SessionEvent
 	var steps []agentsvc.StepEvent
 	turnDone := make(chan struct{})
 
@@ -207,11 +208,11 @@ func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
 		ProviderInstanceID:   "pi:default",
 		Cwd:                  "/tmp/repo",
 		ResumeNativeThreadID: "/tmp/pi-prev.jsonl",
-		Profile: agentsvc.ExecutionProfile{
+		Profile: agentproto.ExecutionProfile{
 			Model:  "openai/gpt-5.4",
 			Effort: "high",
 		},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
@@ -258,7 +259,7 @@ func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
 	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
 		SessionID: "sess-pi-1",
 		Prompt:    "Run tests",
-		Media:     []agentsvc.MediaInput{{Kind: "image", Path: imgPath, MimeType: "image/png"}},
+		Media:     []agentproto.MediaInput{{Kind: "image", Path: imgPath, MimeType: "image/png"}},
 	})
 	if err != nil || turnID == "" {
 		t.Fatalf("StartTurn = (%q, %v)", turnID, err)
@@ -406,7 +407,7 @@ func TestPiRPCExtensionUICompactUsageAndIdleTimeout(t *testing.T) {
 	})
 	defer drv.Close()
 
-	var usageSnap *agentsvc.TokenUsageSnapshot
+	var usageSnap *agentproto.TokenUsageSnapshot
 	turnDone := make(chan struct{})
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID: "sess-pi-ext",
@@ -416,7 +417,7 @@ func TestPiRPCExtensionUICompactUsageAndIdleTimeout(t *testing.T) {
 			defer guardMu.Unlock()
 			return keepWarm
 		},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				usageSnap = &cp
@@ -425,11 +426,11 @@ func TestPiRPCExtensionUICompactUsageAndIdleTimeout(t *testing.T) {
 				close(turnDone)
 			}
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			if req.ToolName != "PiExtensionUI" || !req.IsUserInput {
 				t.Errorf("unexpected approval req: %+v", req)
 			}
-			return agentsvc.RequestDecision{
+			return agentproto.RequestDecision{
 				Action:  "answered",
 				Answers: map[string][]string{"ui-req-1": {"sqlite"}},
 			}, nil
@@ -565,12 +566,12 @@ func TestPiUsageDedupReasoningAndCompactStats(t *testing.T) {
 	defer drv.Close()
 
 	var mu sync.Mutex
-	var snaps []*agentsvc.TokenUsageSnapshot
+	var snaps []*agentproto.TokenUsageSnapshot
 	turnDone := make(chan struct{}, 2)
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID: "sess-pi-dedup",
 		Cwd:       t.TempDir(),
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
 				cp := *ev.TokenUsage
 				mu.Lock()

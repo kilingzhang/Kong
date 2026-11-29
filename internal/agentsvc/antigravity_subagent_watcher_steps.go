@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ type agyWatcherTickState struct {
 
 func (s *Service) evaluateAntigravityWatcherChildren(
 	ts agyWatcherTickState,
-	itemSnapshot *TurnItem,
+	itemSnapshot *agentproto.TurnItem,
 	startedAt, now time.Time,
 ) (itemChanged, indexDirty bool) {
 	nowMs := now.UnixMilli()
@@ -31,20 +32,20 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 
 	for i := range itemSnapshot.Subagents {
 		sub := &itemSnapshot.Subagents[i]
-		if IsSubagentSettledStatus(sub.Status) {
+		if agentproto.IsSubagentSettledStatus(sub.Status) {
 			continue
 		}
 		childID := strings.TrimSpace(sub.ThreadID)
 		if childID == "" {
 			if hardTimedOut {
-				sub.Status = SubagentStatusFailed
+				sub.Status = agentproto.SubagentStatusFailed
 				sub.CompletedAtMs = nowMs
 				itemChanged = true
 			}
 			continue
 		}
 		if hardTimedOut {
-			sub.Status = SubagentStatusFailed
+			sub.Status = agentproto.SubagentStatusFailed
 			sub.CompletedAtMs = nowMs
 			if sub.Result == "" {
 				if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
@@ -81,7 +82,7 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 			if agyDetachedSubagentSpawnGrace > 0 && now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
 				continue
 			}
-			sub.Status = SubagentStatusCompleted
+			sub.Status = agentproto.SubagentStatusCompleted
 			sub.CompletedAtMs = nowMs
 			if sub.Result == "" {
 				if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
@@ -97,9 +98,9 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 		if !st.Busy {
 			delete(ts.waitingSince, childID)
 			delete(ts.waitingStep, childID)
-			nextStatus := SubagentStatusCompleted
+			nextStatus := agentproto.SubagentStatusCompleted
 			if st.Failed {
-				nextStatus = SubagentStatusFailed
+				nextStatus = agentproto.SubagentStatusFailed
 			}
 			sub.Status = nextStatus
 			sub.CompletedAtMs = nowMs
@@ -118,8 +119,8 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 				ts.waitingStep[childID] = st.MaxStepIdx
 				ts.waitingSince[childID] = now
 			}
-			if now.Sub(ts.waitingSince[childID]) >= agyDetachedSubagentWaitingGrace && sub.Status != SubagentStatusWaiting {
-				sub.Status = SubagentStatusWaiting
+			if now.Sub(ts.waitingSince[childID]) >= agyDetachedSubagentWaitingGrace && sub.Status != agentproto.SubagentStatusWaiting {
+				sub.Status = agentproto.SubagentStatusWaiting
 				s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
 				itemChanged = true
 				indexDirty = true
@@ -127,8 +128,8 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 		} else {
 			delete(ts.waitingSince, childID)
 			delete(ts.waitingStep, childID)
-			if sub.Status == SubagentStatusWaiting {
-				sub.Status = SubagentStatusRunning
+			if sub.Status == agentproto.SubagentStatusWaiting {
+				sub.Status = agentproto.SubagentStatusRunning
 				s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, itemSnapshot.StartedAtMs, sub)
 				itemChanged = true
 				indexDirty = true
@@ -145,7 +146,7 @@ func (s *Service) evaluateAntigravityWatcherChildren(
 }
 
 type agyActiveSubagentUpdateArgs struct {
-	itemSnapshot  TurnItem
+	itemSnapshot  agentproto.TurnItem
 	prevStalledMs int64
 	now           time.Time
 	allWaiting    bool
@@ -196,7 +197,7 @@ func (s *Service) emitActiveAntigravitySubagentUpdate(
 	if args.itemChanged {
 		s.updatePersistedAntigravityTurnItem(ts.sessionID, ts.turnID, args.itemSnapshot)
 		cp := cloneTurnItem(args.itemSnapshot)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type: "subagent_updated", SessionID: ts.sessionID, ThreadID: ts.threadID,
 			TurnID: ts.turnID, ItemID: cp.ID, Status: cp.Status,
 			Text: cp.Text, DurationMs: cp.DurationMs, Item: &cp,
@@ -212,7 +213,7 @@ func (s *Service) emitActiveAntigravitySubagentUpdate(
 func (s *Service) settleAntigravityDetachedSubagent(
 	ref *agyDetachedToolRef,
 	ts agyWatcherTickState,
-	itemSnapshot TurnItem,
+	itemSnapshot agentproto.TurnItem,
 	now time.Time,
 ) {
 	nowMs := now.UnixMilli()
@@ -316,7 +317,7 @@ func (s *Service) settleAntigravityDetachedSubagent(
 	ref.emitMu.Lock()
 	if !ref.settled {
 		ref.settled = true
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type: "subagent_updated", SessionID: ts.sessionID, ThreadID: ts.threadID,
 			TurnID: ts.turnID, ItemID: cp.ID, Status: cp.Status,
 			Text: cp.Text, DurationMs: cp.DurationMs, Item: &cp,

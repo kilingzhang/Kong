@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/plugins/permissionflow"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/voice"
 	"os"
 	"path/filepath"
@@ -439,8 +439,8 @@ func (a *app) agentFinishVoiceRecord(blockID string) {
 	durMs, err := rec.Stop()
 	if err == nil && durMs > 0 {
 		if st, statErr := os.Stat(outPath); statErr == nil && !st.IsDir() {
-			a.agentAttachMedia(blockID, agentsvc.MediaInput{
-				Kind:       agentsvc.MediaKindLocalAudio,
+			a.agentAttachMedia(blockID, agentproto.MediaInput{
+				Kind:       agentproto.MediaKindLocalAudio,
 				Path:       outPath,
 				Name:       filepath.Base(outPath),
 				DurationMs: durMs,
@@ -551,9 +551,9 @@ func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv
 	hasImageDraft := false
 	for _, m := range pv.media {
 		switch m.Kind {
-		case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+		case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 			hasAudioDraft = true
-		case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+		case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 			hasImageDraft = true
 		}
 	}
@@ -574,18 +574,18 @@ func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv
 	return ""
 }
 
-func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentModelID, modality string) (agentsvc.ModelOption, bool) {
+func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentModelID, modality string) (agentproto.ModelOption, bool) {
 	_ = currentModelID
 	if a == nil {
-		return agentsvc.ModelOption{}, false
+		return agentproto.ModelOption{}, false
 	}
 	models := a.modelsForEngine(serverID, engine)
 	if len(models) == 0 {
-		return agentsvc.ModelOption{}, false
+		return agentproto.ModelOption{}, false
 	}
 	target := strings.ToLower(strings.TrimSpace(modality))
 	if target == "" {
-		return agentsvc.ModelOption{}, false
+		return agentproto.ModelOption{}, false
 	}
 
 	for _, m := range models {
@@ -612,5 +612,5 @@ func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentM
 		}
 		return models[0], true
 	}
-	return agentsvc.ModelOption{}, false
+	return agentproto.ModelOption{}, false
 }

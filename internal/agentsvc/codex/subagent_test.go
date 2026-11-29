@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 func setupCodexSubagentTestService(
 	t *testing.T,
 	onSend func(req protocol.Request) (protocol.Response, error),
-) (*agentsvc.Service, *Driver, agentsvc.Project, agentsvc.Session, *mockTransport) {
+) (*agentsvc.Service, *Driver, agentproto.Project, agentproto.Session, *mockTransport) {
 	t.Helper()
 	var tr *mockTransport
 	tmp := t.TempDir()
@@ -72,7 +73,7 @@ func setupCodexSubagentTestService(
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, _, err = svc.UpdateSessionAny(parent.ID, false, func(st *agentsvc.Session) bool {
+	parent, _, err = svc.UpdateSessionAny(parent.ID, false, func(st *agentproto.Session) bool {
 		st.SetActiveNativeThreadID("th-root")
 		st.Status = "running"
 		return true
@@ -139,7 +140,7 @@ func TestSubagentHydrateFoldingSyncFilteringAndCascadeDelete(t *testing.T) {
 	if !ok {
 		t.Fatal("expected foldHydratedSubagentItems to upsert child session")
 	}
-	if _, changed, err := svc.ImportExternalCodexThread(proj.ID, agentsvc.ThreadImportRecord{
+	if _, changed, err := svc.ImportExternalCodexThread(proj.ID, agentproto.ThreadImportRecord{
 		ThreadID:       "th-orphan-sub",
 		ParentThreadID: "th-missing-parent",
 		IsSubagent:     true,
@@ -306,7 +307,7 @@ func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
 	}
 
 	// 3. V1 child session with existing UserMessageThreadItem must not duplicate input.
-	v1Sess, _, _, err := svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	v1Sess, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ThreadID:        "th-v1-child",
@@ -324,7 +325,7 @@ func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
 	}
 
 	// 4. Absent rollout falls back to persisted SubagentPrompt without error.
-	fbSess, _, _, err := svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	fbSess, _, _, err := svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ThreadID:        "th-fallback-child",

@@ -4,11 +4,10 @@
 package fake
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 )
@@ -23,15 +22,15 @@ type childSubagentRecord struct {
 	completedAtMs int64
 	prompt        string
 	itemOrder     []string
-	itemsByID     map[string]*agentsvc.TurnItem
+	itemsByID     map[string]*agentproto.TurnItem
 }
 
-func (r *childSubagentRecord) ensureItem(id, kind string) *agentsvc.TurnItem {
+func (r *childSubagentRecord) ensureItem(id, kind string) *agentproto.TurnItem {
 	if id == "" {
 		id = "item"
 	}
 	if r.itemsByID == nil {
-		r.itemsByID = make(map[string]*agentsvc.TurnItem)
+		r.itemsByID = make(map[string]*agentproto.TurnItem)
 	}
 	if it := r.itemsByID[id]; it != nil {
 		if it.Kind == "" {
@@ -39,14 +38,14 @@ func (r *childSubagentRecord) ensureItem(id, kind string) *agentsvc.TurnItem {
 		}
 		return it
 	}
-	it := &agentsvc.TurnItem{ID: id, Kind: kind}
+	it := &agentproto.TurnItem{ID: id, Kind: kind}
 	r.itemsByID[id] = it
 	r.itemOrder = append(r.itemOrder, id)
 	return it
 }
 
-func (r *childSubagentRecord) buildTurnSnapshot() agentsvc.HydrateTurn {
-	items := make([]agentsvc.TurnItem, 0, len(r.itemOrder))
+func (r *childSubagentRecord) buildTurnSnapshot() agentproto.HydrateTurn {
+	items := make([]agentproto.TurnItem, 0, len(r.itemOrder))
 	for _, id := range r.itemOrder {
 		if it := r.itemsByID[id]; it != nil {
 			cp := *it
@@ -63,7 +62,7 @@ func (r *childSubagentRecord) buildTurnSnapshot() agentsvc.HydrateTurn {
 	if status == "" {
 		status = "inProgress"
 	}
-	return agentsvc.HydrateTurn{
+	return agentproto.HydrateTurn{
 		TurnID:        turnID,
 		Status:        status,
 		StartedAtMs:   r.startedAtMs,
@@ -82,7 +81,7 @@ func (d *Driver) upsertChildFromSubagentEvent(parentSessionID, parentThreadID, p
 		rec = &childSubagentRecord{
 			sdkSessionID: ev.ChildSessionID,
 			sdkThreadID:  ev.ChildThreadID,
-			itemsByID:    make(map[string]*agentsvc.TurnItem),
+			itemsByID:    make(map[string]*agentproto.TurnItem),
 		}
 		d.children[ev.ChildSessionID] = rec
 	}
@@ -98,7 +97,7 @@ func (d *Driver) upsertChildFromSubagentEvent(parentSessionID, parentThreadID, p
 	if subID == "" {
 		subID = ev.ChildSessionID
 	}
-	upserted, _, _, err := d.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	upserted, _, _, err := d.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSessionID,
 		ParentThreadID:  parentThreadID,
 		ParentTurnID:    parentTurnID,
@@ -108,7 +107,7 @@ func (d *Driver) upsertChildFromSubagentEvent(parentSessionID, parentThreadID, p
 		AgentPath:       ev.AgentPath,
 		Role:            ev.Role,
 		Title:           ev.Title,
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          ev.Status,
 		Model:           ev.Model,
 		ReasoningEffort: ev.Effort,
@@ -124,15 +123,15 @@ func (d *Driver) upsertChildFromSubagentEvent(parentSessionID, parentThreadID, p
 
 	d.childMu.Lock()
 	rec.kongSessionID = upserted.ID
-	var initialTurns []agentsvc.HydrateTurn
-	var live []agentsvc.SessionEvent
+	var initialTurns []agentproto.HydrateTurn
+	var live []agentproto.SessionEvent
 	if rec.prompt != "" && rec.turnID != "" && rec.itemsByID[rec.turnID+"-user"] == nil {
 		userItem := rec.ensureItem(rec.turnID+"-user", "user")
 		userItem.Text = rec.prompt
 		userItem.Status = "completed"
 		userItem.StartedAtMs = rec.startedAtMs
 		uCopy := *userItem
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type:   "item_completed",
 			TurnID: rec.turnID,
 			ItemID: userItem.ID,
@@ -140,7 +139,7 @@ func (d *Driver) upsertChildFromSubagentEvent(parentSessionID, parentThreadID, p
 			Status: "user",
 			Item:   &uCopy,
 		})
-		initialTurns = []agentsvc.HydrateTurn{rec.buildTurnSnapshot()}
+		initialTurns = []agentproto.HydrateTurn{rec.buildTurnSnapshot()}
 	}
 	d.childMu.Unlock()
 
@@ -161,7 +160,7 @@ func (d *Driver) handleChildSessionEvent(parent fakeagent.ParentSubagentMeta, ch
 		rec = &childSubagentRecord{
 			sdkSessionID: sdkChildID,
 			sdkThreadID:  childSess.ThreadID(),
-			itemsByID:    make(map[string]*agentsvc.TurnItem),
+			itemsByID:    make(map[string]*agentproto.TurnItem),
 		}
 		d.children[sdkChildID] = rec
 	}
@@ -173,7 +172,7 @@ func (d *Driver) handleChildSessionEvent(parent fakeagent.ParentSubagentMeta, ch
 		if subID == "" {
 			subID = sdkChildID
 		}
-		upserted, _, _, err := d.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		upserted, _, _, err := d.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 			ParentSessionID: parent.ParentSessionID,
 			ParentTurnID:    parent.ParentTurnID,
 			ThreadID:        childSess.ThreadID(),
@@ -182,8 +181,8 @@ func (d *Driver) handleChildSessionEvent(parent fakeagent.ParentSubagentMeta, ch
 			AgentPath:       parent.AgentPath,
 			Role:            parent.Role,
 			Title:           parent.Title,
-			Origin:          agentsvc.SubagentOriginProviderNative,
-			Status:          agentsvc.SubagentStatusRunning,
+			Origin:          agentproto.SubagentOriginProviderNative,
+			Status:          agentproto.SubagentStatusRunning,
 			Model:           childSess.Model(),
 			ReasoningEffort: childSess.Effort(),
 			StartedAtMs:     time.Now().UnixMilli(),
@@ -203,12 +202,12 @@ func (d *Driver) handleChildSessionEvent(parent fakeagent.ParentSubagentMeta, ch
 	turn := rec.buildTurnSnapshot()
 	d.childMu.Unlock()
 
-	d.svc.SyncSubagentChildTranscript(kongID, []agentsvc.HydrateTurn{turn}, live)
+	d.svc.SyncSubagentChildTranscript(kongID, []agentproto.HydrateTurn{turn}, live)
 }
 
-func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event) []agentsvc.SessionEvent {
+func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event) []agentproto.SessionEvent {
 	nowMs := time.Now().UnixMilli()
-	var live []agentsvc.SessionEvent
+	var live []agentproto.SessionEvent
 
 	switch ev := raw.(type) {
 	case fakeagent.TurnStartedEvent:
@@ -223,14 +222,14 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 			rec.prompt = strings.TrimSpace(ev.Prompt)
 		}
 		if rec.turnID != "" {
-			live = append(live, agentsvc.SessionEvent{Type: "turn_started", TurnID: rec.turnID})
+			live = append(live, agentproto.SessionEvent{Type: "turn_started", TurnID: rec.turnID})
 			if rec.prompt != "" && rec.itemsByID[rec.turnID+"-user"] == nil {
 				u := rec.ensureItem(rec.turnID+"-user", "user")
 				u.Text = rec.prompt
 				u.Status = "completed"
 				u.StartedAtMs = rec.startedAtMs
 				cp := *u
-				live = append(live, agentsvc.SessionEvent{
+				live = append(live, agentproto.SessionEvent{
 					Type: "item_completed", TurnID: rec.turnID, ItemID: u.ID, Text: u.Text, Status: "user", Item: &cp,
 				})
 			}
@@ -241,13 +240,13 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		it.Status = "running"
 		if ev.Summary != "" {
 			it.ThoughtSummary = ev.Summary
-			live = append(live, agentsvc.SessionEvent{
+			live = append(live, agentproto.SessionEvent{
 				Type: "reasoning_summary_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Summary,
 			})
 		}
 		if ev.Delta != "" {
 			it.ThoughtText += ev.Delta
-			live = append(live, agentsvc.SessionEvent{
+			live = append(live, agentproto.SessionEvent{
 				Type: "reasoning_text_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta,
 			})
 		}
@@ -259,7 +258,7 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		it.ThoughtText = ev.Text
 		it.DurationMs = ev.DurationMs
 		cp := *it
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: "item_completed", TurnID: ev.TurnID, ItemID: ev.ItemID,
 			DurationMs: ev.DurationMs, ThoughtSummary: ev.Summary, ThoughtText: ev.Text, Status: "completed", Item: &cp,
 		})
@@ -276,9 +275,9 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		it.ExitCode = ev.ExitCode
 		it.DurationMs = ev.DurationMs
 		if len(ev.Actions) > 0 {
-			actions := make([]agentsvc.CommandActionMeta, 0, len(ev.Actions))
+			actions := make([]agentproto.CommandActionMeta, 0, len(ev.Actions))
 			for _, act := range ev.Actions {
-				actions = append(actions, agentsvc.CommandActionMeta{
+				actions = append(actions, agentproto.CommandActionMeta{
 					Kind: act.Kind, Path: act.Path, Name: act.Name, Query: act.Query, Command: act.Command,
 				})
 			}
@@ -290,23 +289,23 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		if ev.Status != "" && ev.Status != "running" {
 			evType = "item_completed"
 		}
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: evType, TurnID: ev.TurnID, ItemID: ev.ItemID, Status: ev.Status, Item: &cp,
 		})
 
 	case fakeagent.CommandOutputDeltaEvent:
 		it := rec.ensureItem(ev.ItemID, "command")
 		it.Output += ev.Delta
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: "command_output_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Delta: ev.Delta,
 		})
 
 	case fakeagent.FileChangeEvent:
 		it := rec.ensureItem(ev.ItemID, "file_change")
 		it.Status = ev.Status
-		changes := make([]agentsvc.FileChangeMeta, 0, len(ev.Changes))
+		changes := make([]agentproto.FileChangeMeta, 0, len(ev.Changes))
 		for _, ch := range ev.Changes {
-			changes = append(changes, agentsvc.FileChangeMeta{
+			changes = append(changes, agentproto.FileChangeMeta{
 				Path: ch.Path, Kind: ch.Kind, MovePath: ch.MovePath, Additions: ch.Additions, Deletions: ch.Deletions, Diff: ch.Diff,
 			})
 		}
@@ -317,7 +316,7 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		if ev.Status != "" && ev.Status != "running" {
 			evType = "item_completed"
 		}
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: evType, TurnID: ev.TurnID, ItemID: ev.ItemID, Status: ev.Status, Item: &cp,
 		})
 
@@ -334,7 +333,7 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		if it.Status == "" {
 			it.Status = "running"
 		}
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: "agent_delta", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Status: status, Delta: ev.Delta,
 		})
 
@@ -348,7 +347,7 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		it.Text = ev.Text
 		it.Status = "completed"
 		cp := *it
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: "item_completed", TurnID: ev.TurnID, ItemID: ev.ItemID, Phase: ev.Phase, Text: ev.Text, Status: "completed", Item: &cp,
 		})
 
@@ -359,7 +358,7 @@ func applyChildEventToRecordLocked(rec *childSubagentRecord, raw fakeagent.Event
 		}
 		rec.turnStatus = status
 		rec.completedAtMs = nowMs
-		live = append(live, agentsvc.SessionEvent{
+		live = append(live, agentproto.SessionEvent{
 			Type: "turn_completed", TurnID: ev.TurnID, Status: status, Error: ev.ErrorMessage,
 		})
 	}

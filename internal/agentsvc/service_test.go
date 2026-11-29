@@ -3,6 +3,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,8 +66,8 @@ func TestStorePersistenceAndDeduplication(t *testing.T) {
 
 func TestDeltaBatcherOrderingAndUTF8Chunking(t *testing.T) {
 	var mu sync.Mutex
-	var events []SessionEvent
-	b := newDeltaBatcherWithConfig(25*time.Millisecond, 10, func(ev SessionEvent) {
+	var events []agentproto.SessionEvent
+	b := newDeltaBatcherWithConfig(25*time.Millisecond, 10, func(ev agentproto.SessionEvent) {
 		mu.Lock()
 		events = append(events, ev)
 		mu.Unlock()
@@ -74,12 +75,12 @@ func TestDeltaBatcherOrderingAndUTF8Chunking(t *testing.T) {
 	defer b.Close()
 
 	// Multi-byte UTF-8 text ("你好世界测试") exceeds 10 bytes and must split on rune boundaries.
-	b.Add(SessionEvent{SessionID: "s1", TurnID: "t1", ItemID: "i1", Type: "agent_delta", Delta: "你好世界"})
-	b.Add(SessionEvent{SessionID: "s1", TurnID: "t1", ItemID: "i1", Type: "agent_delta", Delta: "测试"})
+	b.Add(agentproto.SessionEvent{SessionID: "s1", TurnID: "t1", ItemID: "i1", Type: "agent_delta", Delta: "你好世界"})
+	b.Add(agentproto.SessionEvent{SessionID: "s1", TurnID: "t1", ItemID: "i1", Type: "agent_delta", Delta: "测试"})
 	b.FlushItem("s1", "t1", "i1")
 
 	mu.Lock()
-	got := append([]SessionEvent(nil), events...)
+	got := append([]agentproto.SessionEvent(nil), events...)
 	mu.Unlock()
 
 	if len(got) < 2 {
@@ -164,7 +165,7 @@ echo line2'`, "echo line1\necho line2"},
 		{"/bin/zsh -lc \"keel-browser nodejs <<'JS'\n\"'console.log(`${url}`);'\"\nJS\"", "keel-browser nodejs <<'JS'\nconsole.log(`${url}`);\nJS"},
 	}
 	for _, tc := range cases {
-		if got := UnwrapShellCommand(tc.in); got != tc.want {
+		if got := agentproto.UnwrapShellCommand(tc.in); got != tc.want {
 			t.Fatalf("UnwrapShellCommand(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -257,14 +258,14 @@ func TestStorePinningAndFractionalReorder(t *testing.T) {
 	if _, snap, err = svc.SetSessionPinned(s3.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	pinnedIDs := func(s IndexSnapshot) []string {
-		var onlyPinned []Session
+	pinnedIDs := func(s agentproto.IndexSnapshot) []string {
+		var onlyPinned []agentproto.Session
 		for _, item := range s.Sessions {
 			if item.PinnedAt != nil {
 				onlyPinned = append(onlyPinned, item)
 			}
 		}
-		sorted := SortPinnedSessions(onlyPinned)
+		sorted := agentproto.SortPinnedSessions(onlyPinned)
 		ids := make([]string, len(sorted))
 		for i, item := range sorted {
 			ids[i] = item.ID
@@ -332,12 +333,12 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := st.CreateSessionWithSandbox(proj.ID, "Stuck Running", "gpt-5.4", "medium", RuntimeModeWorkspaceWrite)
+	sess, _, err := st.CreateSessionWithSandbox(proj.ID, "Stuck Running", "gpt-5.4", "medium", agentproto.RuntimeModeWorkspaceWrite)
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now().UnixMilli()
-	if _, _, err := st.UpdateSession(sess.ID, func(s *Session) {
+	if _, _, err := st.UpdateSession(sess.ID, func(s *agentproto.Session) {
 		s.Status = "running"
 		s.SetActiveNativeThreadID("thr-crashed")
 		s.TurnStartedAt = &started
@@ -420,11 +421,11 @@ func TestProviderBackgroundWorkRestartRecovery(t *testing.T) {
 	svc.providers.providerMu.Unlock()
 	setCount := func(n int32) {
 		provider.bgCount.Store(n)
-		svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "background_tasks_changed", BackgroundTaskCount: int(n)})
+		svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{Type: "background_tasks_changed", BackgroundTaskCount: int(n)})
 	}
 
 	setCount(2)
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "turn_completed", TurnID: "t1", Status: "completed"})
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{Type: "turn_completed", TurnID: "t1", Status: "completed"})
 	setCount(1)
 	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
 	setCount(0)
@@ -449,7 +450,7 @@ type spyBgInterruptSession struct {
 	interruptArgs []string
 }
 
-func (s *spyBgInterruptSession) Driver() string { return EngineClaude }
+func (s *spyBgInterruptSession) Driver() string { return agentproto.EngineClaude }
 func (s *spyBgInterruptSession) Alive() bool    { return true }
 func (s *spyBgInterruptSession) Close() error   { return nil }
 func (s *spyBgInterruptSession) RunningBackgroundTaskCount() int {
@@ -465,7 +466,7 @@ func (s *spyBgInterruptSession) InterruptTurn(_ context.Context, turnID string) 
 	s.interruptArgs = append(s.interruptArgs, turnID)
 	s.bgCount = 0
 	s.mu.Unlock()
-	s.svc.handleDriverSessionEvent(s.sessionID, SessionEvent{
+	s.svc.handleDriverSessionEvent(s.sessionID, agentproto.SessionEvent{
 		Type:                "background_tasks_changed",
 		BackgroundTaskCount: 0,
 	})
@@ -491,7 +492,7 @@ func TestInterruptTurnStopsProviderBackgroundTasksAfterTurnSettled(t *testing.T)
 	svc.providers.providerSessions[sess.ID] = &managedProviderSession{ps: provider}
 	svc.providers.providerMu.Unlock()
 
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "turn_completed", TurnID: "t1", Status: "completed"})
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{Type: "turn_completed", TurnID: "t1", Status: "completed"})
 	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 || idx.Sessions[0].Status != "running" {
 		t.Fatalf("expected running session with BackgroundTaskCount=1 after turn settled, got %+v", idx.Sessions)
 	}
@@ -519,7 +520,7 @@ type spyWakeupProviderSession struct {
 	interruptArgs []string
 }
 
-func (s *spyWakeupProviderSession) Driver() string         { return DriverClaude }
+func (s *spyWakeupProviderSession) Driver() string         { return agentproto.DriverClaude }
 func (s *spyWakeupProviderSession) NativeThreadID() string { return "claude-thread-wakeup" }
 func (s *spyWakeupProviderSession) Alive() bool            { return true }
 func (s *spyWakeupProviderSession) Close() error           { return nil }
@@ -542,7 +543,7 @@ func (s *spyWakeupProviderSession) InterruptTurn(_ context.Context, turnID strin
 	s.bgCount = 0
 	s.wakeupPending = false
 	s.mu.Unlock()
-	s.svc.handleDriverSessionEvent(s.sessionID, SessionEvent{
+	s.svc.handleDriverSessionEvent(s.sessionID, agentproto.SessionEvent{
 		Type:                    "background_tasks_changed",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: false,
@@ -560,10 +561,10 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Single-player MMO design",
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -572,14 +573,14 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	svc.providers.providerMu.Lock()
 	svc.providers.providerSessions[sess.ID] = &managedProviderSession{
 		ps:         provider,
-		driverName: DriverClaude,
+		driverName: agentproto.DriverClaude,
 	}
 	svc.providers.providerMu.Unlock()
 
 	// 1. Turn 1 finishes while 1 background task is still running.
 	turn1Start := time.Now().Add(-2 * time.Minute).UnixMilli()
 	svc.resolveTurnStartedAt(sess.ID, false, turn1Start)
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "turn_completed", TurnID: "claude-turn-1", Status: "completed"})
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{Type: "turn_completed", TurnID: "claude-turn-1", Status: "completed"})
 	idx := svc.Index()
 	if len(idx.Sessions) != 1 || idx.Sessions[0].Status != "running" || idx.Sessions[0].BackgroundTaskCount != 1 || idx.Sessions[0].TurnStartedAt == nil {
 		t.Fatalf("expected running session with bg=1 after turn 1, got %+v", idx.Sessions)
@@ -591,7 +592,7 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	provider.bgCount = 0
 	provider.wakeupPending = true
 	provider.mu.Unlock()
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:                    "background_tasks_changed",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: true,
@@ -609,21 +610,21 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	provider.wakeupPending = false
 	provider.mu.Unlock()
 	wakeupTurnID := "claude-turn-wakeup-2"
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:     "turn_started",
 		ThreadID: "claude-thread-wakeup",
 		TurnID:   wakeupTurnID,
 		Status:   "running",
 	})
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:     "item_started",
 		ThreadID: "claude-thread-wakeup",
 		TurnID:   wakeupTurnID,
 		ItemID:   "asst-wakeup-1",
 		Status:   "running",
-		Item:     &TurnItem{ID: "asst-wakeup-1", Kind: "assistant", Status: "running"},
+		Item:     &agentproto.TurnItem{ID: "asst-wakeup-1", Kind: "assistant", Status: "running"},
 	})
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:     "agent_delta",
 		ThreadID: "claude-thread-wakeup",
 		TurnID:   wakeupTurnID,
@@ -655,15 +656,15 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	}
 
 	// 4. Autonomous wakeup completes -> persists turn to local history and transitions cleanly to idle.
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:     "item_completed",
 		ThreadID: "claude-thread-wakeup",
 		TurnID:   wakeupTurnID,
 		ItemID:   "asst-wakeup-1",
 		Status:   "completed",
-		Item:     &TurnItem{ID: "asst-wakeup-1", Kind: "assistant", Text: "The gateway test is done.", Status: "completed"},
+		Item:     &agentproto.TurnItem{ID: "asst-wakeup-1", Kind: "assistant", Text: "The gateway test is done.", Status: "completed"},
 	})
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:     "turn_completed",
 		ThreadID: "claude-thread-wakeup",
 		TurnID:   wakeupTurnID,
@@ -682,7 +683,7 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	if err != nil {
 		t.Fatalf("HydrateSession after wakeup: %v", err)
 	}
-	var foundWakeupTurn *HydrateTurn
+	var foundWakeupTurn *agentproto.HydrateTurn
 	for i := range hydAfter.Turns {
 		if hydAfter.Turns[i].TurnID == wakeupTurnID {
 			foundWakeupTurn = &hydAfter.Turns[i]
@@ -697,7 +698,7 @@ func TestOutOfTurnProviderWakeupMaintainsRunningStateAndPersistsHistory(t *testi
 	provider.mu.Lock()
 	provider.wakeupPending = true
 	provider.mu.Unlock()
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:                    "background_tasks_changed",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: true,
@@ -720,10 +721,10 @@ func TestDeferredUnreadMarksSessionUnreadWhenBackgroundWorkFinishesNaturally(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Guild Wars 2",
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -732,13 +733,13 @@ func TestDeferredUnreadMarksSessionUnreadWhenBackgroundWorkFinishesNaturally(t *
 	svc.providers.providerMu.Lock()
 	svc.providers.providerSessions[sess.ID] = &managedProviderSession{
 		ps:         provider,
-		driverName: DriverClaude,
+		driverName: agentproto.DriverClaude,
 	}
 	svc.providers.providerMu.Unlock()
 
 	// 1. Foreground turn finishes while background task is still running -> stays running and not unread yet.
 	svc.resolveTurnStartedAt(sess.ID, false, time.Now().Add(-time.Minute).UnixMilli())
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:   "turn_completed",
 		TurnID: "claude-turn-bg-1",
 		Status: "completed",
@@ -752,7 +753,7 @@ func TestDeferredUnreadMarksSessionUnreadWhenBackgroundWorkFinishesNaturally(t *
 	provider.bgCount = 0
 	provider.wakeupPending = true
 	provider.mu.Unlock()
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:                    "background_tasks_changed",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: true,
@@ -765,7 +766,7 @@ func TestDeferredUnreadMarksSessionUnreadWhenBackgroundWorkFinishesNaturally(t *
 	provider.mu.Lock()
 	provider.wakeupPending = false
 	provider.mu.Unlock()
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:                    "background_tasks_changed",
 		BackgroundTaskCount:     0,
 		BackgroundWakeupPending: false,
@@ -783,7 +784,7 @@ func TestDeferredUnreadMarksSessionUnreadWhenBackgroundWorkFinishesNaturally(t *
 	provider.bgCount = 1
 	provider.mu.Unlock()
 	svc.resolveTurnStartedAt(sess.ID, false, time.Now().UnixMilli())
-	svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
 		Type:   "turn_completed",
 		TurnID: "claude-turn-bg-2",
 		Status: "completed",
@@ -816,7 +817,7 @@ func TestStartTurnConsumesRestartInterruptionMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdateSession(sess.ID, func(s *Session) {
+	if _, _, err := st.UpdateSession(sess.ID, func(s *agentproto.Session) {
 		s.Status = "interrupted"
 		s.InterruptedByRestart = true
 	}); err != nil {
@@ -863,16 +864,16 @@ func TestRecoveryDoesNotMarkManualStopOrErrorAsRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdateSession(stopped.ID, func(s *Session) { s.Status = "interrupted" }); err != nil {
+	if _, _, err := st.UpdateSession(stopped.ID, func(s *agentproto.Session) { s.Status = "interrupted" }); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdateSession(failed.ID, func(s *Session) {
+	if _, _, err := st.UpdateSession(failed.ID, func(s *agentproto.Session) {
 		s.Status = "error"
 		s.LastError = "ordinary failure"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.UpdateSession(waiting.ID, func(s *Session) {
+	if _, _, err := st.UpdateSession(waiting.ID, func(s *agentproto.Session) {
 		s.Status = "running"
 		s.AwaitingInput = true
 	}); err != nil {
@@ -924,11 +925,11 @@ func TestAwaitingInputPersistsAcrossPendingRequestLifecycle(t *testing.T) {
 	}
 	waitDone := make(chan error, 1)
 	go func() {
-		_, err := svc.waitPendingRequest(context.Background(), PendingRequest{
+		_, err := svc.waitPendingRequest(context.Background(), agentproto.PendingRequest{
 			ID:        "req-waiting",
 			SessionID: sess.ID,
-			Kind:      PendingRequestUserInput,
-		}, "cancelled", func(RequestDecision) (any, string, error) {
+			Kind:      agentproto.PendingRequestUserInput,
+		}, "cancelled", func(agentproto.RequestDecision) (any, string, error) {
 			return "ok", "answered", nil
 		})
 		waitDone <- err
@@ -948,7 +949,7 @@ func TestAwaitingInputPersistsAcrossPendingRequestLifecycle(t *testing.T) {
 		t.Fatalf("AwaitingInput = %v (ok=%v), want %v", got.AwaitingInput, ok, want)
 	}
 	awaitSessionFlag(true)
-	if err := svc.RespondRequest(context.Background(), sess.ID, "req-waiting", RequestDecision{}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, "req-waiting", agentproto.RequestDecision{}); err != nil {
 		t.Fatal(err)
 	}
 	awaitSessionFlag(false)
@@ -969,10 +970,10 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var events []SessionEvent
+	var events []agentproto.SessionEvent
 	svc, err := New(Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -994,17 +995,17 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 
 	waitDone := make(chan any, 1)
 	go func() {
-		resp, waitErr := svc.waitPendingRequest(context.Background(), PendingRequest{
+		resp, waitErr := svc.waitPendingRequest(context.Background(), agentproto.PendingRequest{
 			ID:        "req-secret-1",
 			SessionID: sess.ID,
 			TurnID:    "turn-secret-1",
 			ItemID:    "item-ask-secret",
-			Kind:      PendingRequestUserInput,
-			Questions: []PendingQuestion{
+			Kind:      agentproto.PendingRequestUserInput,
+			Questions: []agentproto.PendingQuestion{
 				{ID: "q_env", Question: "Target?"},
 				{ID: "q_tok", Question: "Token?", IsSecret: true},
 			},
-		}, "cancelled", func(dec RequestDecision) (any, string, error) {
+		}, "cancelled", func(dec agentproto.RequestDecision) (any, string, error) {
 			return dec, "answered", nil
 		})
 		if waitErr != nil {
@@ -1029,7 +1030,7 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 	}
 
 	const rawSecret = "sk-live-super-secret-value"
-	if err := svc.RespondRequest(context.Background(), sess.ID, "req-secret-1", RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, "req-secret-1", agentproto.RequestDecision{
 		Action: "accept",
 		Answers: map[string][]string{
 			"q_env": {"staging"},
@@ -1040,7 +1041,7 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 		t.Fatal(err)
 	}
 	got := <-waitDone
-	dec, ok := got.(RequestDecision)
+	dec, ok := got.(agentproto.RequestDecision)
 	if !ok || dec.Answers["q_tok"][0] != rawSecret {
 		t.Fatalf("expected provider response to keep unmasked secret, got %#v", got)
 	}
@@ -1051,7 +1052,7 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 		t.Fatalf("expected [request_opened, item_completed, request_resolved], got %+v", events)
 	}
 	ansItem := events[1].Item
-	if ansItem == nil || ansItem.Kind != TurnItemKindAnsweredInput || ansItem.ID != AnsweredInputTurnItemID("req-secret-1") || ansItem.AnsweredInput == nil {
+	if ansItem == nil || ansItem.Kind != agentproto.TurnItemKindAnsweredInput || ansItem.ID != agentproto.AnsweredInputTurnItemID("req-secret-1") || ansItem.AnsweredInput == nil {
 		t.Fatalf("unexpected answered_input item: %+v", ansItem)
 	}
 	if gotTok := ansItem.AnsweredInput.Answers["q_tok"]; len(gotTok) != 1 || gotTok[0] != "••••••" {
@@ -1063,13 +1064,13 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 }
 
 func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
-	makeTurns := func(n int) []HydrateTurn {
-		turns := make([]HydrateTurn, n)
+	makeTurns := func(n int) []agentproto.HydrateTurn {
+		turns := make([]agentproto.HydrateTurn, n)
 		for i := range turns {
-			turns[i] = HydrateTurn{
+			turns[i] = agentproto.HydrateTurn{
 				TurnID: fmt.Sprintf("turn-%02d", i),
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: fmt.Sprintf("u-%02d", i), Kind: "user", Text: strings.Repeat("x", 1024)},
 					{ID: fmt.Sprintf("a-%02d", i), Kind: "assistant", Text: strings.Repeat("y", 2048)},
 				},
@@ -1078,8 +1079,8 @@ func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
 		return turns
 	}
 
-	full := HydrateResult{
-		Session: Session{ID: "sess-budget", Title: "Budget Test", Status: "idle"},
+	full := agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "sess-budget", Title: "Budget Test", Status: "idle"},
 		Turns:   makeTurns(20),
 	}
 	totalSz, ok := fullHydrateResultSize(&full)
@@ -1091,7 +1092,7 @@ func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
 		budget := (totalSz * budgetFrac) / 100
 
 		// Compute reference minimum drop linearly.
-		ref := HydrateResult{
+		ref := agentproto.HydrateResult{
 			Session: full.Session,
 			Turns:   makeTurns(20),
 		}
@@ -1103,7 +1104,7 @@ func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
 			ref.Truncated = true
 		}
 
-		got := HydrateResult{
+		got := agentproto.HydrateResult{
 			Session: full.Session,
 			Turns:   makeTurns(20),
 		}

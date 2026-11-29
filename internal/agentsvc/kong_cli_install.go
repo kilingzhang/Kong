@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -125,20 +126,20 @@ func (s *Service) healKongCLILocked(bundled, home, launcher string, pathDirs []s
 	return healed
 }
 
-func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandState {
+func (s *Service) computeKongCLIStateLocked(ctx context.Context) agentproto.KongCLICommandState {
 	if runtime.GOOS == "windows" {
-		return KongCLICommandState{Supported: false}
+		return agentproto.KongCLICommandState{Supported: false}
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
 	if bundled == "" || home == "" || launcher == "" {
-		return KongCLICommandState{Supported: false}
+		return agentproto.KongCLICommandState{Supported: false}
 	}
 	return s.computeKongCLIStateWithPathLocked(bundled, home, launcher, s.userVisiblePathEntries(ctx))
 }
 
-func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher string, pathDirs []string) KongCLICommandState {
+func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher string, pathDirs []string) agentproto.KongCLICommandState {
 	launcherPresent := ""
 	if isExecutableRegularFile(launcher) {
 		launcherPresent = launcher
@@ -186,7 +187,7 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 		}
 	}
 
-	var pathSetup *KongCLIPathSetup
+	var pathSetup *agentproto.KongCLIPathSetup
 	if !onPath && shadowedBy == "" && installedPath != "" && !folderAlreadyOnPath {
 		if spec, ok := resolveKongCLIShellPathSetup(
 			installedPath,
@@ -195,14 +196,14 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 			os.Getenv("XDG_CONFIG_HOME"),
 			os.Getenv("ZDOTDIR"),
 		); ok {
-			pathSetup = &KongCLIPathSetup{
+			pathSetup = &agentproto.KongCLIPathSetup{
 				File:  spec.DisplayFile,
 				Added: fileContainsExactTrimmedLine(spec.AbsFile, spec.Line),
 			}
 		}
 	}
 
-	st := KongCLICommandState{
+	st := agentproto.KongCLICommandState{
 		Supported:     true,
 		InstalledPath: installedPath,
 		OnPath:        onPath,
@@ -214,7 +215,7 @@ func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher stri
 	return st
 }
 
-func (s *Service) maybeBroadcastKongCLIState(st KongCLICommandState) {
+func (s *Service) maybeBroadcastKongCLIState(st agentproto.KongCLICommandState) {
 	if s.kongCLI.onStateChange == nil {
 		return
 	}
@@ -236,21 +237,21 @@ func (s *Service) maybeBroadcastKongCLIState(st KongCLICommandState) {
 
 // KongCLIStatus inspects whether Kong's `kong` command is linked into the user's CLI bin directory and on PATH,
 // self-healing stale or broken Kong-managed launchers and symlinks while leaving foreign `kong` binaries untouched.
-func (s *Service) KongCLIStatus(ctx context.Context) KongCLICommandState {
+func (s *Service) KongCLIStatus(ctx context.Context) agentproto.KongCLICommandState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.kongCLI.mu.Lock()
 	if runtime.GOOS == "windows" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false}
+		return agentproto.KongCLICommandState{Supported: false}
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
 	if bundled == "" || home == "" || launcher == "" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false}
+		return agentproto.KongCLICommandState{Supported: false}
 	}
 	pathDirs := s.userVisiblePathEntries(ctx)
 	healed := s.healKongCLILocked(bundled, home, launcher, pathDirs)
@@ -263,7 +264,7 @@ func (s *Service) KongCLIStatus(ctx context.Context) KongCLICommandState {
 }
 
 // InstallKongCLI writes Kong's launcher shim and links `~/.local/bin/kong` (or `~/bin/kong`) without overwriting live foreign binaries.
-func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, error) {
+func (s *Service) InstallKongCLI(ctx context.Context) (agentproto.KongCLICommandState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -271,17 +272,17 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 	s.clearKongCLIErrorLocked()
 	if runtime.GOOS == "windows" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
+		return agentproto.KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	if home == "" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
+		return agentproto.KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
 	}
 	if bundled == "" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI helper executable was not found in the app bundle.", nil)
+		return agentproto.KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI helper executable was not found in the app bundle.", nil)
 	}
 	launcher, err := s.ensureKongCLILauncher(bundled)
 	if err != nil {
@@ -431,7 +432,7 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 }
 
 // UninstallKongCLI removes Kong's `kong` symlink from user bin directories while leaving foreign `kong` binaries untouched.
-func (s *Service) UninstallKongCLI(ctx context.Context) (KongCLICommandState, error) {
+func (s *Service) UninstallKongCLI(ctx context.Context) (agentproto.KongCLICommandState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -439,14 +440,14 @@ func (s *Service) UninstallKongCLI(ctx context.Context) (KongCLICommandState, er
 	s.clearKongCLIErrorLocked()
 	if runtime.GOOS == "windows" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false}, nil
+		return agentproto.KongCLICommandState{Supported: false}, nil
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
 	if home == "" || launcher == "" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false}, nil
+		return agentproto.KongCLICommandState{Supported: false}, nil
 	}
 	var removeErr error
 	var failLink string
@@ -472,7 +473,7 @@ func (s *Service) UninstallKongCLI(ctx context.Context) (KongCLICommandState, er
 }
 
 // AddKongCLIToPath idempotently appends the installed `kong` folder to the user's shell startup file (`~/.zshrc`, `~/.bashrc`, or `config.fish`).
-func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, error) {
+func (s *Service) AddKongCLIToPath(ctx context.Context) (agentproto.KongCLICommandState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -480,14 +481,14 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 	s.clearKongCLIErrorLocked()
 	if runtime.GOOS == "windows" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
+		return agentproto.KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "The kong CLI installer is only supported on macOS and Linux.", nil)
 	}
 	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
 	launcher := s.kongCLILauncherPath()
 	if home == "" {
 		s.kongCLI.mu.Unlock()
-		return KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
+		return agentproto.KongCLICommandState{Supported: false, ErrorKind: "cli_unsupported"}, newBinaryOpError("cli_unsupported", "Kong CLI installation is disabled for isolated or test state directories.", nil)
 	}
 	if bundled != "" && launcher != "" {
 		pathDirs := s.userVisiblePathEntries(ctx)

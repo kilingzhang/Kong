@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,7 +31,7 @@ func ThreadIDFilterSet(threadIDs []string) (map[string]bool, bool) {
 }
 
 // SortExternalThreadCandidates sorts imported/discovered thread candidates newest-first by update time.
-func SortExternalThreadCandidates(candidates []ExternalThreadCandidate) {
+func SortExternalThreadCandidates(candidates []agentproto.ExternalThreadCandidate) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if candidates[i].UpdatedAtMs != candidates[j].UpdatedAtMs {
 			return candidates[i].UpdatedAtMs > candidates[j].UpdatedAtMs
@@ -43,9 +44,9 @@ func SortExternalThreadCandidates(candidates []ExternalThreadCandidate) {
 }
 
 // ExternalTargetProjectsByPath indexes tracked project workspaces (including symlink-resolved paths) by canonical key.
-func ExternalTargetProjectsByPath(snap IndexSnapshot, projectID string) (map[string]Project, []Project, error) {
-	projByPath := make(map[string]Project, len(snap.Projects)*2)
-	var targetProjects []Project
+func ExternalTargetProjectsByPath(snap agentproto.IndexSnapshot, projectID string) (map[string]agentproto.Project, []agentproto.Project, error) {
+	projByPath := make(map[string]agentproto.Project, len(snap.Projects)*2)
+	var targetProjects []agentproto.Project
 	for _, p := range snap.Projects {
 		if projectID != "" && p.ID != projectID {
 			continue
@@ -69,7 +70,7 @@ func ExternalTargetProjectsByPath(snap IndexSnapshot, projectID string) (map[str
 }
 
 // LookupExternalProjectByCwd resolves a tracked Project matching rawCwd.
-func LookupExternalProjectByCwd(projByPath map[string]Project, rawCwd string) (Project, bool) {
+func LookupExternalProjectByCwd(projByPath map[string]agentproto.Project, rawCwd string) (agentproto.Project, bool) {
 	clean := filepath.Clean(strings.TrimSpace(rawCwd))
 	if key := canonicalPathKey(clean); key != "" {
 		if p, ok := projByPath[key]; ok {
@@ -85,7 +86,7 @@ func LookupExternalProjectByCwd(projByPath map[string]Project, rawCwd string) (P
 			}
 		}
 	}
-	return Project{}, false
+	return agentproto.Project{}, false
 }
 
 // FetchCodexThreadScopes executes paginated scope fetches with optional archived threads and Windows cwd fallback.
@@ -115,62 +116,62 @@ func FetchCodexThreadScopes(fetch func(*string, bool) error, targetCwd string, i
 }
 
 // ListExternalThreads lists upstream Codex threads matching tracked project workspaces without importing them.
-func (s *Service) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error) {
-	return s.ProviderExternalSessionsList(ctx, DriverCodex, projectID, includeArchived)
+func (s *Service) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error) {
+	return s.ProviderExternalSessionsList(ctx, agentproto.DriverCodex, projectID, includeArchived)
 }
 
 // SyncExternalThreads fetches upstream Codex threads and imports any matching tracked project workspaces.
-func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+func (s *Service) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool) (int, agentproto.IndexSnapshot, error) {
 	return s.SyncExternalThreadsSelected(ctx, projectID, includeArchived, nil)
 }
 
 // SyncExternalThreadsSelected imports upstream Codex threads matching tracked project workspaces,
 // optionally restricted to threadIDs when threadIDs is non-nil.
-func (s *Service) SyncExternalThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error) {
-	return s.ProviderExternalSessionsSync(ctx, DriverCodex, projectID, includeArchived, threadIDs)
+func (s *Service) SyncExternalThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
+	return s.ProviderExternalSessionsSync(ctx, agentproto.DriverCodex, projectID, includeArchived, threadIDs)
 }
 
 // GetThreadGoal reads and persists the current GoalState for sessionID.
-func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*GoalState, error) {
+func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*agentproto.GoalState, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
-		return cloneGoal(sess.Schedulers.Goal), nil
+	if threadID == "" || sess.EffectiveEngine() != agentproto.EngineCodex || s.hasRegisteredSlashHandlers() {
+		return agentproto.CloneGoal(sess.Schedulers.Goal), nil
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
-		return cloneGoal(sess.Schedulers.Goal), nil
+		return agentproto.CloneGoal(sess.Schedulers.Goal), nil
 	}
 	tg, ok := drv.(ThreadGoalDriver)
 	if !ok {
-		return cloneGoal(sess.Schedulers.Goal), nil
+		return agentproto.CloneGoal(sess.Schedulers.Goal), nil
 	}
 	goal, err := tg.GetThreadGoal(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
 	s.applyGoalUpdate(sess.ID, threadID, goal, false)
-	return cloneGoal(goal), nil
+	return agentproto.CloneGoal(goal), nil
 }
 
 // SetThreadGoal creates or updates a session's GoalState (and syncs Thread.GoalSet on Codex).
-func (s *Service) SetThreadGoal(ctx context.Context, opts ThreadGoalSetOptions) (*GoalState, error) {
+func (s *Service) SetThreadGoal(ctx context.Context, opts agentproto.ThreadGoalSetOptions) (*agentproto.GoalState, error) {
 	return s.setThreadGoal(ctx, opts, true)
 }
 
-func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, emit bool) (*GoalState, error) {
+func (s *Service) setThreadGoal(ctx context.Context, opts agentproto.ThreadGoalSetOptions, emit bool) (*agentproto.GoalState, error) {
 	sess, proj, ok := s.store.FindSession(opts.SessionID)
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
+	if sess.EffectiveEngine() != agentproto.EngineCodex || s.hasRegisteredSlashHandlers() {
 		nowMs := time.Now().UnixMilli()
 		next := sess.Schedulers.Goal.Clone()
 		if next == nil {
-			next = &GoalState{CreatedAt: nowMs}
+			next = &agentproto.GoalState{CreatedAt: nowMs}
 		}
 		if obj := strings.TrimSpace(opts.Objective); obj != "" {
 			next.Objective = obj
@@ -193,9 +194,9 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 		}
 		next.UpdatedAt = nowMs
 		s.applyGoalUpdate(sess.ID, sess.ActiveNativeThreadID(), next, emit)
-		return cloneGoal(next), nil
+		return agentproto.CloneGoal(next), nil
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return nil, ErrUnsupportedCapability
 	}
@@ -208,7 +209,7 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 		return nil, err
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *Session) bool {
+		_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 			return true
 		})
@@ -222,7 +223,7 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 		}
 	}
 	s.applyGoalUpdate(sess.ID, firstNonEmptyString(threadID, sess.ActiveNativeThreadID()), goal, emit)
-	return cloneGoal(goal), nil
+	return agentproto.CloneGoal(goal), nil
 }
 
 // ClearThreadGoal clears the active goal for sessionID.
@@ -236,11 +237,11 @@ func (s *Service) clearThreadGoal(ctx context.Context, sessionID string, emit bo
 		return ErrSessionNotFound
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || sess.EffectiveEngine() != EngineCodex || s.hasRegisteredSlashHandlers() {
+	if threadID == "" || sess.EffectiveEngine() != agentproto.EngineCodex || s.hasRegisteredSlashHandlers() {
 		s.applyGoalUpdate(sess.ID, threadID, nil, emit)
 		return nil
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return ErrUnsupportedCapability
 	}
@@ -274,7 +275,7 @@ func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items
 		return err
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
@@ -285,34 +286,34 @@ func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items
 }
 
 // StartReview launches a native Codex inline code review turn on sessionID.
-func (s *Service) StartReview(ctx context.Context, opts ReviewStartOptions) (Session, string, error) {
+func (s *Service) StartReview(ctx context.Context, opts agentproto.ReviewStartOptions) (agentproto.Session, string, error) {
 	sess, proj, ok := s.store.FindSession(opts.SessionID)
 	if !ok {
-		return Session{}, "", ErrSessionNotFound
+		return agentproto.Session{}, "", ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() != EngineCodex {
-		return Session{}, "", errors.New("inline code review is only supported on Codex sessions")
+	if sess.EffectiveEngine() != agentproto.EngineCodex {
+		return agentproto.Session{}, "", errors.New("inline code review is only supported on Codex sessions")
 	}
 	if _, err := os.Stat(proj.RootPath); err != nil {
-		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
+		return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
 	if !ok || drv == nil {
-		return Session{}, "", ErrUnsupportedCapability
+		return agentproto.Session{}, "", ErrUnsupportedCapability
 	}
 	rs, ok := drv.(ReviewStarter)
 	if !ok {
-		return Session{}, "", ErrUnsupportedCapability
+		return agentproto.Session{}, "", ErrUnsupportedCapability
 	}
 	return rs.StartReview(ctx, sess, proj, opts)
 }
 
-func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *GoalState, emit bool) {
-	if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *agentproto.GoalState, emit bool) {
+	if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if goalsEqual(st.Schedulers.Goal, goal) {
 			return false
 		}
-		st.Schedulers.Goal = cloneGoal(goal)
+		st.Schedulers.Goal = agentproto.CloneGoal(goal)
 		return true
 	}); err == nil && changed {
 		s.notifyIndexChanged(snap)
@@ -321,18 +322,18 @@ func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *GoalState, e
 		return
 	}
 	if goal == nil {
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "thread_goal_cleared",
 			SessionID: sessionID,
 			ThreadID:  threadID,
 		})
 		return
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_goal_updated",
 		SessionID: sessionID,
 		ThreadID:  threadID,
-		Goal:      cloneGoal(goal),
+		Goal:      agentproto.CloneGoal(goal),
 	})
 }
 
@@ -341,10 +342,10 @@ func (s *Service) emitStoredGoalUpdate(sessionID string) {
 	if !ok {
 		return
 	}
-	s.applyGoalUpdate(sess.ID, sess.ActiveNativeThreadID(), cloneGoal(sess.Schedulers.Goal), true)
+	s.applyGoalUpdate(sess.ID, sess.ActiveNativeThreadID(), agentproto.CloneGoal(sess.Schedulers.Goal), true)
 }
 
-func goalsEqual(a, b *GoalState) bool {
+func goalsEqual(a, b *agentproto.GoalState) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}

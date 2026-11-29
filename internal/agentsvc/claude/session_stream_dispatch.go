@@ -8,6 +8,7 @@ import (
 	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
@@ -143,7 +144,7 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 	if doneCh == nil {
 		err := s.stopAllBackgroundTasks(ctx)
 		if wasWakeupPending && s.RunningBackgroundTaskCount() == 0 {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:                    "background_tasks_changed",
 				SessionID:               s.sessionID,
 				ThreadID:                nativeID,
@@ -382,7 +383,7 @@ func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
 		}
 		s.mu.Unlock()
 		if isUnstartedPrompt {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "turn_completed",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
@@ -438,7 +439,7 @@ func (s *Session) handleClaudePromptSuggestion(ev protocol.PromptSuggestionEvent
 	turnID := firstNonEmptyString(s.turn.activeTurnID, s.turn.lastTurnID)
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -455,7 +456,7 @@ func (s *Session) handleConversationReset() {
 	s.usage.curMsgStepCounted = false
 	s.usage.curMsgUsage = nil
 	s.usage.lastStepUsage = nil
-	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.turnStepCum = agentproto.TokenUsageSnapshot{}
 	s.usage.compactionTokens = 0
 	s.usage.hasCompactionTokens = true
 	s.usage.stepStartedAt = time.Time{}
@@ -467,13 +468,13 @@ func (s *Session) handleConversationReset() {
 	cum := s.usage.cumUsage
 	ctxWin := s.resolveContextWindowLocked(nil)
 	s.mu.Unlock()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		Status:    agentsvc.TokenUsageStatusStepSync,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:           cum.TotalTokens,
 			InputTokens:           cum.InputTokens,
 			CachedInputTokens:     cum.CachedInputTokens,

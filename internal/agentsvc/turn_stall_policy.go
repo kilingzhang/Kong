@@ -5,6 +5,7 @@ package agentsvc
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"strings"
 	"time"
@@ -18,8 +19,8 @@ func buildSessionStallState(
 	command string,
 	act resourcediag.SessionActivity,
 	actOK bool,
-) *SessionStallState {
-	st := &SessionStallState{
+) *agentproto.SessionStallState {
+	st := &agentproto.SessionStallState{
 		Kind:       kind,
 		SinceMs:    since.UnixMilli(),
 		WarnedAtMs: warnedAt.UnixMilli(),
@@ -43,22 +44,22 @@ func bucketStallCPU(cpu float64) float64 {
 	return math.Round(cpu/5.0) * 5.0
 }
 
-func equalSessionStallState(a, b *SessionStallState) bool {
+func equalSessionStallState(a, b *agentproto.SessionStallState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	return *a == *b
 }
 
-func pickEarlierSessionStall(a, b *SessionStallState) *SessionStallState {
+func pickEarlierSessionStall(a, b *agentproto.SessionStallState) *agentproto.SessionStallState {
 	if b == nil {
 		return a
 	}
 	if a == nil {
-		return cloneSessionStallState(b)
+		return agentproto.CloneSessionStallState(b)
 	}
 	if b.SinceMs > 0 && (a.SinceMs == 0 || b.SinceMs < a.SinceMs) {
-		return cloneSessionStallState(b)
+		return agentproto.CloneSessionStallState(b)
 	}
 	return a
 }
@@ -66,15 +67,15 @@ func pickEarlierSessionStall(a, b *SessionStallState) *SessionStallState {
 func detachedStallPolicy(act resourcediag.SessionActivity, actOK bool) (warnAfter, stallTimeout time.Duration, kind string) {
 	warnAfter = agyDetachedCommandStallWarnAfter
 	stallTimeout = agyDetachedCommandStallTimeout
-	kind = StallKindSilentOutput
+	kind = agentproto.StallKindSilentOutput
 	if !actOK {
 		return warnAfter, stallTimeout, kind
 	}
 	switch {
 	case act.SingleCoreSpinFor >= stallHighConfWarnAfter:
-		kind = StallKindSingleCoreSpin
+		kind = agentproto.StallKindSingleCoreSpin
 	case act.IdleHungFor >= stallHighConfWarnAfter:
-		kind = StallKindIdleProcess
+		kind = agentproto.StallKindIdleProcess
 	default:
 		return warnAfter, stallTimeout, kind
 	}
@@ -103,23 +104,23 @@ func formatStallDurationText(d time.Duration) string {
 	return d.Round(time.Second).String()
 }
 
-func formatStallTimeoutReason(st *SessionStallState, timeoutAfter time.Duration) string {
+func formatStallTimeoutReason(st *agentproto.SessionStallState, timeoutAfter time.Duration) string {
 	durText := formatStallDurationText(timeoutAfter)
 	if st == nil {
 		return fmt.Sprintf("Turn timed out and auto-stopped after %s without output.", durText)
 	}
 	switch st.Kind {
-	case StallKindSingleCoreSpin:
+	case agentproto.StallKindSingleCoreSpin:
 		if st.ProcessName != "" {
 			return fmt.Sprintf("Turn timed out and auto-stopped after %s without output (%s · %.0f%% CPU, possible loop).", durText, st.ProcessName, st.CPUPercent)
 		}
 		return fmt.Sprintf("Turn timed out and auto-stopped after %s without output (possible single-core loop).", durText)
-	case StallKindIdleProcess:
+	case agentproto.StallKindIdleProcess:
 		if st.ProcessName != "" {
 			return fmt.Sprintf("Turn timed out and auto-stopped after %s without output (%s · %.0f%% CPU, waiting or blocked).", durText, st.ProcessName, st.CPUPercent)
 		}
 		return fmt.Sprintf("Turn timed out and auto-stopped after %s without output (process idle or blocked).", durText)
-	case StallKindChannelSilent:
+	case agentproto.StallKindChannelSilent:
 		return fmt.Sprintf("Turn timed out and auto-stopped after %s without response.", durText)
 	default:
 		if st.ProcessName != "" {
@@ -129,13 +130,13 @@ func formatStallTimeoutReason(st *SessionStallState, timeoutAfter time.Duration)
 	}
 }
 
-func formatDetachedStallTimeoutReason(st *SessionStallState, timeoutAfter time.Duration) string {
+func formatDetachedStallTimeoutReason(st *agentproto.SessionStallState, timeoutAfter time.Duration) string {
 	durText := formatStallDurationText(timeoutAfter)
 	if st != nil && st.ProcessName != "" {
 		switch st.Kind {
-		case StallKindSingleCoreSpin:
+		case agentproto.StallKindSingleCoreSpin:
 			return fmt.Sprintf("Background command timed out after %s without output (%s · %.0f%% CPU, possible loop).", durText, st.ProcessName, st.CPUPercent)
-		case StallKindIdleProcess:
+		case agentproto.StallKindIdleProcess:
 			return fmt.Sprintf("Background command timed out after %s without output (%s · %.0f%% CPU, waiting or blocked).", durText, st.ProcessName, st.CPUPercent)
 		}
 	}

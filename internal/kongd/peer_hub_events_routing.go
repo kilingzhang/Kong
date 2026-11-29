@@ -7,10 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
@@ -25,7 +24,7 @@ import (
 // the relay delta ring on same-revision runtime projections and returning true
 // when an asynchronous full resync was started.
 func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) bool {
-	var delta agentsvc.IndexDelta
+	var delta agentproto.IndexDelta
 	if json.Unmarshal(data, &delta) != nil {
 		return false
 	}
@@ -33,9 +32,9 @@ func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) 
 	var appliedDelta bool
 	p.mu.Lock()
 	if p.idx.hasIndex {
-		if applied, ok := agentsvc.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
+		if applied, ok := agentproto.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
 			p.idx.agentIndex = applied
-			if delta.Revision <= p.idx.deltaRing.latestRev && agentsvc.IndexDeltaHasChanges(delta) {
+			if delta.Revision <= p.idx.deltaRing.latestRev && agentproto.IndexDeltaHasChanges(delta) {
 				p.idx.deltaRing.reset(0)
 			} else {
 				p.idx.deltaRing.record(delta)
@@ -72,7 +71,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 
 	switch ev.Type {
 	case "agent_index_changed":
-		var snap agentsvc.IndexSnapshot
+		var snap agentproto.IndexSnapshot
 		if json.Unmarshal(ev.Data, &snap) == nil {
 			p.mu.Lock()
 			p.idx.agentIndex = snap
@@ -87,7 +86,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		}
 	case "terminal_index_changed":
 		var msg struct {
-			Terminals []termsvc.SessionInfo `json:"terminals"`
+			Terminals []kongproto.SessionInfo `json:"terminals"`
 		}
 		if json.Unmarshal(ev.Data, &msg) == nil {
 			p.mu.Lock()
@@ -95,11 +94,11 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 			p.mu.Unlock()
 		}
 	case "draft_changed":
-		var dev agentsvc.DraftEvent
+		var dev agentproto.DraftEvent
 		if json.Unmarshal(ev.Data, &dev) == nil {
 			p.mu.Lock()
 			if p.drafts == nil {
-				p.drafts = make(map[string]agentsvc.ComposerDraft)
+				p.drafts = make(map[string]agentproto.ComposerDraft)
 			}
 			if dev.Action == "delete" {
 				delete(p.drafts, dev.Key)
@@ -143,7 +142,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	// Route session-scoped events only to subscribed clients; broadcast global node events to all clients.
 	switch ev.Type {
 	case "agent_session_event":
-		var sev agentsvc.SessionEvent
+		var sev agentproto.SessionEvent
 		if json.Unmarshal(ev.Data, &sev) == nil && sev.SessionID != "" {
 			h.recordRemoteSubSeq(nodeID, sev.SessionID, sev.Seq)
 			h.notifySessionObservers(nodeID, sev)
@@ -151,9 +150,9 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 			return
 		}
 	case "agent_session_events_batch":
-		var batch []agentsvc.SessionEvent
+		var batch []agentproto.SessionEvent
 		if json.Unmarshal(ev.Data, &batch) == nil && len(batch) > 0 {
-			bySession := make(map[string][]agentsvc.SessionEvent, 1)
+			bySession := make(map[string][]agentproto.SessionEvent, 1)
 			var order []string
 			for _, sev := range batch {
 				if sev.SessionID == "" {
@@ -309,7 +308,7 @@ func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	var snap agentsvc.IndexSnapshot
+	var snap agentproto.IndexSnapshot
 	if _, err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 		return
 	}
@@ -587,7 +586,7 @@ func (h *peerHub) PeerProxyTransport(nodeID string) (*kongrpc.Client, *http.Tran
 
 // SubscribePeerSessionEvents registers an internal observer for session events
 // received from a direct peer over its live PeerHub connection.
-func (h *peerHub) SubscribePeerSessionEvents(nodeID string, handler func(agentsvc.SessionEvent)) func() {
+func (h *peerHub) SubscribePeerSessionEvents(nodeID string, handler func(agentproto.SessionEvent)) func() {
 	if h == nil || handler == nil {
 		return func() {}
 	}
@@ -603,10 +602,10 @@ func (h *peerHub) SubscribePeerSessionEvents(nodeID string, handler func(agentsv
 	h.nextObserverID++
 	obsID := h.nextObserverID
 	if h.sessionObs == nil {
-		h.sessionObs = make(map[string]map[uint64]func(agentsvc.SessionEvent))
+		h.sessionObs = make(map[string]map[uint64]func(agentproto.SessionEvent))
 	}
 	if h.sessionObs[key] == nil {
-		h.sessionObs[key] = make(map[uint64]func(agentsvc.SessionEvent))
+		h.sessionObs[key] = make(map[uint64]func(agentproto.SessionEvent))
 	}
 	h.sessionObs[key][obsID] = handler
 	h.mu.Unlock()
@@ -622,14 +621,14 @@ func (h *peerHub) SubscribePeerSessionEvents(nodeID string, handler func(agentsv
 	}
 }
 
-func (h *peerHub) notifySessionObservers(nodeID string, sev agentsvc.SessionEvent) {
+func (h *peerHub) notifySessionObservers(nodeID string, sev agentproto.SessionEvent) {
 	h.mu.RLock()
 	m := h.sessionObs[nodeID]
 	if len(m) == 0 {
 		h.mu.RUnlock()
 		return
 	}
-	cbs := make([]func(agentsvc.SessionEvent), 0, len(m))
+	cbs := make([]func(agentproto.SessionEvent), 0, len(m))
 	for _, fn := range m {
 		cbs = append(cbs, fn)
 	}
@@ -680,13 +679,13 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 	}
 	s := h.server
 	nc := s.RedactedNodeConfig()
-	var idx agentsvc.IndexSnapshot
-	var drafts map[string]agentsvc.ComposerDraft
-	var terms []termsvc.SessionInfo
+	var idx agentproto.IndexSnapshot
+	var drafts map[string]agentproto.ComposerDraft
+	var terms []kongproto.SessionInfo
 	var exts []kongrpc.ExtensionStatusInfo
 	if includeHeavyData && includeSelfHeavy {
 		if s.agent != nil {
-			idx = agentsvc.ProjectIndexForWire(s.agent.Index())
+			idx = agentproto.ProjectIndexForWire(s.agent.Index())
 			drafts = s.agent.ListDrafts()
 		}
 		if s.terms != nil {

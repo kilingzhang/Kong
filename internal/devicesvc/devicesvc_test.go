@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -93,7 +94,7 @@ func TestToolchainSentinelAndInspect(t *testing.T) {
 	if len(tv.Hub.InstalledVersions) != 1 || tv.Hub.InstalledVersions[0] != "0.25.0" {
 		t.Fatalf("expected installed hub version [0.25.0], got %+v", tv.Hub.InstalledVersions)
 	}
-	msg := ToolInstallMessage(DeviceHubPackage, &tv.Hub)
+	msg := kongproto.ToolInstallMessage(DeviceHubPackage, &tv.Hub)
 	if !strings.Contains(msg, "Updating expo-device-hub from 0.25.0 to "+DeviceHubVersion) {
 		t.Fatalf("unexpected update message: %q", msg)
 	}
@@ -112,11 +113,11 @@ func TestHubOperationsListBootAttachShutdownScreenshot(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/devices":
 			_ = json.NewEncoder(w).Encode(hubDeviceListPayload{
 				Simulators: []HostDevice{
-					{ID: "IOS-1", Name: "iPhone 18", Platform: PlatformIOS, Version: "iOS 27.0", Booted: false},
-					{ID: "IOS-2", Name: "iPad Pro", Platform: PlatformIOS, Version: "iOS 27.0", Booted: true},
+					{ID: "IOS-1", Name: "iPhone 18", Platform: kongproto.PlatformIOS, Version: "iOS 27.0", Booted: false},
+					{ID: "IOS-2", Name: "iPad Pro", Platform: kongproto.PlatformIOS, Version: "iOS 27.0", Booted: true},
 				},
 				Emulators: []HostDevice{
-					{ID: "emulator-5554", Name: "Pixel 9", Platform: PlatformAndroid, Version: "Android 15", Booted: true},
+					{ID: "emulator-5554", Name: "Pixel 9", Platform: kongproto.PlatformAndroid, Version: "Android 15", Booted: true},
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/devices/boot":
@@ -140,7 +141,7 @@ func TestHubOperationsListBootAttachShutdownScreenshot(t *testing.T) {
 		}
 		return RunResult{Code: 0}
 	}
-	ops := NewHubOperations(LocalHostID, hub.URL, hub.Client(), fakeRun, func(ctx context.Context, p Platform) bool {
+	ops := NewHubOperations(kongproto.LocalHostID, hub.URL, hub.Client(), fakeRun, func(ctx context.Context, p kongproto.Platform) bool {
 		return true
 	})
 
@@ -153,13 +154,13 @@ func TestHubOperationsListBootAttachShutdownScreenshot(t *testing.T) {
 		t.Fatalf("expected 4 devices including merged AVD, got %d: %+v", len(listed.Devices), listed.Devices)
 	}
 
-	if _, err := ops.Boot(ctx, HostDevice{ID: "IOS-1", Name: "iPhone 18", Platform: PlatformIOS}); err != nil {
+	if _, err := ops.Boot(ctx, HostDevice{ID: "IOS-1", Name: "iPhone 18", Platform: kongproto.PlatformIOS}); err != nil {
 		t.Fatalf("Boot failed: %v", err)
 	}
-	if err := ops.Shutdown(ctx, "IOS-1", PlatformIOS); err != nil {
+	if err := ops.Shutdown(ctx, "IOS-1", kongproto.PlatformIOS); err != nil {
 		t.Fatalf("Shutdown failed: %v", err)
 	}
-	shotRaw, err := ops.Screenshot(ctx, HostDevice{ID: "IOS-2", Platform: PlatformIOS, Version: "iOS 27.0"})
+	shotRaw, err := ops.Screenshot(ctx, HostDevice{ID: "IOS-2", Platform: kongproto.PlatformIOS, Version: "iOS 27.0"})
 	if err != nil {
 		t.Fatalf("Screenshot failed: %v", err)
 	}
@@ -183,16 +184,16 @@ func TestRunDeviceActionCommands(t *testing.T) {
 		recorded = append(recorded, cmd)
 		return RunResult{Code: 0}
 	}
-	ready := &HostReady{HostID: LocalHostID, Run: fakeRun}
+	ready := &HostReady{HostID: kongproto.LocalHostID, Run: fakeRun}
 
 	ctx := t.Context()
-	if err := RunDeviceAction(ctx, ready, PlatformIOS, ActionInput{DeviceID: "IOS-1", Type: "setAppearance", Value: "dark"}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformIOS, kongproto.ActionInput{DeviceID: "IOS-1", Type: "setAppearance", Value: "dark"}); err != nil {
 		t.Fatalf("iOS setAppearance failed: %v", err)
 	}
-	if err := RunDeviceAction(ctx, ready, PlatformIOS, ActionInput{DeviceID: "IOS-1", Type: "openUrl", URL: "https://example.com"}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformIOS, kongproto.ActionInput{DeviceID: "IOS-1", Type: "openUrl", URL: "https://example.com"}); err != nil {
 		t.Fatalf("iOS openUrl failed: %v", err)
 	}
-	if err := RunDeviceAction(ctx, ready, PlatformIOS, ActionInput{
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformIOS, kongproto.ActionInput{
 		DeviceID: "IOS-1",
 		Type:     "sendPush",
 		AppID:    "com.example.app",
@@ -200,18 +201,18 @@ func TestRunDeviceActionCommands(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("iOS sendPush failed: %v", err)
 	}
-	if err := RunDeviceAction(ctx, ready, PlatformIOS, ActionInput{DeviceID: "IOS-1", Type: "relaunchApp", AppID: "com.example.app"}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformIOS, kongproto.ActionInput{DeviceID: "IOS-1", Type: "relaunchApp", AppID: "com.example.app"}); err != nil {
 		t.Fatalf("iOS relaunchApp failed: %v", err)
 	}
 
 	netOff := false
-	if err := RunDeviceAction(ctx, ready, PlatformAndroid, ActionInput{DeviceID: "emulator-5554", Type: "setOrientation", Value: "landscape_left"}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformAndroid, kongproto.ActionInput{DeviceID: "emulator-5554", Type: "setOrientation", Value: "landscape_left"}); err != nil {
 		t.Fatalf("Android setOrientation failed: %v", err)
 	}
-	if err := RunDeviceAction(ctx, ready, PlatformAndroid, ActionInput{DeviceID: "emulator-5554", Type: "setPermission", AppID: "com.example.app", Permission: "camera", Decision: "grant"}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformAndroid, kongproto.ActionInput{DeviceID: "emulator-5554", Type: "setPermission", AppID: "com.example.app", Permission: "camera", Decision: "grant"}); err != nil {
 		t.Fatalf("Android setPermission failed: %v", err)
 	}
-	if err := RunDeviceAction(ctx, ready, PlatformAndroid, ActionInput{DeviceID: "emulator-5554", Type: "setToggle", Setting: "networkEnabled", BoolValue: &netOff}); err != nil {
+	if err := RunDeviceAction(ctx, ready, kongproto.PlatformAndroid, kongproto.ActionInput{DeviceID: "emulator-5554", Type: "setToggle", Setting: "networkEnabled", BoolValue: &netOff}); err != nil {
 		t.Fatalf("Android setToggle networkEnabled failed: %v", err)
 	}
 
@@ -239,7 +240,7 @@ func TestRunDeviceActionCommands(t *testing.T) {
 
 func TestAgentDeviceShimAndQuickStart(t *testing.T) {
 	stateDir := t.TempDir()
-	cfgPath := AgentDeviceConfigPath(stateDir, LocalHostID)
+	cfgPath := AgentDeviceConfigPath(stateDir, kongproto.LocalHostID)
 	if err := WriteAgentDeviceConfig(cfgPath, AgentEndpoint{BaseURL: "http://127.0.0.1:4567", Token: "tok-1"}); err != nil {
 		t.Fatalf("WriteAgentDeviceConfig failed: %v", err)
 	}
@@ -251,7 +252,7 @@ func TestAgentDeviceShimAndQuickStart(t *testing.T) {
 		t.Fatalf("unexpected agent-device config content: %s", string(data))
 	}
 
-	sessName := AgentDeviceSessionName("thread-1", LocalHostID, "IOS-1")
+	sessName := AgentDeviceSessionName("thread-1", kongproto.LocalHostID, "IOS-1")
 	launcher, err := BindAgentDeviceLauncher(stateDir, "/usr/bin/node", "/tmp/entry.mjs", sessName, []string{"--platform", "ios", "--udid", "IOS-1", "--config", cfgPath, "--session", sessName})
 	if err != nil {
 		t.Fatalf("BindAgentDeviceLauncher failed: %v", err)
@@ -260,7 +261,7 @@ func TestAgentDeviceShimAndQuickStart(t *testing.T) {
 		t.Fatalf("launcher missing: %v", err)
 	}
 
-	qs := AgentDeviceQuickStart(DeviceSummary{Name: "iPhone 18", Version: "iOS 27.0", Platform: PlatformIOS}, launcher)
+	qs := AgentDeviceQuickStart(kongproto.DeviceSummary{Name: "iPhone 18", Version: "iOS 27.0", Platform: kongproto.PlatformIOS}, launcher)
 	if !strings.Contains(qs, "snapshot -i") || !strings.Contains(qs, "press @e3") {
 		t.Fatalf("unexpected quickstart: %s", qs)
 	}
@@ -277,7 +278,7 @@ func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
 	var changed int
 	svc, err := NewService(ServiceOptions{
 		StateDir: stateDir,
-		OnStateChange: func(ServiceState) {
+		OnStateChange: func(kongproto.ServiceState) {
 			changed++
 		},
 	})
@@ -287,7 +288,7 @@ func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
 	t.Cleanup(func() { svc.CloseAll(context.Background()) })
 
 	st := svc.State()
-	if st.HostStatus != HostStatusDisabled {
+	if st.HostStatus != kongproto.HostStatusDisabled {
 		t.Fatalf("expected fresh service to start disabled (zero footprint), got %q", st.HostStatus)
 	}
 	if st.OnboardingCompleted || st.AgentAccessEnabled {
@@ -295,7 +296,7 @@ func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	st, err = svc.SaveSSHHosts(ctx, []SSHHostConfig{
+	st, err = svc.SaveSSHHosts(ctx, []kongproto.SSHHostConfig{
 		{ID: "mac-studio", Label: "Mac Studio", Target: "dev@mac-studio.local", Port: 2222},
 	})
 	if err != nil {
@@ -333,7 +334,7 @@ func TestDetectXcodeDeveloperDirOnDarwin(t *testing.T) {
 	if !ok || devDir == "" {
 		t.Fatalf("expected DetectXcodeDeveloperDir to locate installed Xcode.app, got dir=%q ok=%v", devDir, ok)
 	}
-	pa := LocalPlatformAvailability(t.Context(), baseEnv, PlatformIOS)
+	pa := LocalPlatformAvailability(t.Context(), baseEnv, kongproto.PlatformIOS)
 	if !pa.Available {
 		t.Fatalf("expected iOS platform available when Xcode.app is installed, got reason=%q", pa.Reason)
 	}

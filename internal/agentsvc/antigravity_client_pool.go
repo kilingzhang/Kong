@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func (s *Service) backgroundTaskStateForSession(sessionID string) sessionBackgro
 	return st
 }
 
-func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns []HydrateTurn) {
+func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns []agentproto.HydrateTurn) {
 	if strings.TrimSpace(threadID) == "" || len(turns) == 0 {
 		return
 	}
@@ -105,7 +106,7 @@ func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns [
 		s.agy.rt.mu.Unlock()
 		return
 	}
-	liveByTool := make(map[string]TurnItem, len(byTool))
+	liveByTool := make(map[string]agentproto.TurnItem, len(byTool))
 	for id, ref := range byTool {
 		if ref != nil && (ref.item.Output != "" || ref.item.Kind == "subagent") {
 			liveByTool[id] = cloneTurnItem(ref.item)
@@ -127,7 +128,7 @@ func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns [
 				it.CompletedAtMs = live.CompletedAtMs
 				it.DurationMs = live.DurationMs
 				if len(live.Subagents) > 0 {
-					it.Subagents = append([]SubagentStateMeta(nil), live.Subagents...)
+					it.Subagents = append([]agentproto.SubagentStateMeta(nil), live.Subagents...)
 				}
 			}
 			if len(live.Output) > len(it.Output) {
@@ -199,7 +200,7 @@ func (s *Service) cleanupAntigravitySessionRuntime(ctx context.Context, sessionI
 	}
 }
 
-func (s *Service) deleteAntigravitySessionHistory(sess Session) {
+func (s *Service) deleteAntigravitySessionHistory(sess agentproto.Session) {
 	s.deleteLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	s.cleanupAntigravitySessionRuntime(context.Background(), sess.ID, sess.ActiveNativeThreadID())
 }
@@ -614,7 +615,7 @@ func antigravityAppendsSystemPrompt(initRes agyInitResult, runtimeVer string) bo
 	return flag
 }
 
-func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer string, sess Session, stateDir, rootPath string) map[string]any {
+func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer string, sess agentproto.Session, stateDir, rootPath string) map[string]any {
 	agyMeta := map[string]any{}
 	normVer := initResultAgentVersion(initRes, runtimeVer)
 	if normVer != "" && compareSemverStrings(normVer, "1.4.2") >= 0 && compareSemverStrings(normVer, "1.4.5") <= 0 {
@@ -839,7 +840,7 @@ func (s *Service) completeMatchedAntigravityClientRead(activeTurn *agyActiveTurn
 	cleanRaw := filepath.Clean(rawPath)
 	cleanCanon := filepath.Clean(canonTarget)
 
-	var completedItem *TurnItem
+	var completedItem *agentproto.TurnItem
 	activeTurn.mu.Lock()
 	matchedIdx := -1
 	for i, open := range activeTurn.openClientReads {
@@ -879,7 +880,7 @@ func (s *Service) completeMatchedAntigravityClientRead(activeTurn *agyActiveTurn
 
 	if completedItem != nil {
 		cp := cloneTurnItem(*completedItem)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "item_completed",
 			SessionID:  activeTurn.sessionID,
 			ThreadID:   activeTurn.threadID,

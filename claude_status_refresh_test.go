@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
@@ -30,13 +30,13 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 		select {
 		case entered <- struct{}{}:
 		case <-ctx.Done():
-			return agentsvc.ProviderStatusSnapshot{}, ctx.Err()
+			return agentproto.ProviderStatusSnapshot{}, ctx.Err()
 		}
 		select {
 		case err := <-result:
-			return agentsvc.BuildClaudeProviderStatusSnapshot("", agentsvc.ClaudeStatus{Installed: err == nil}), err
+			return agentproto.BuildClaudeProviderStatusSnapshot("", agentproto.ClaudeStatus{Installed: err == nil}), err
 		case <-ctx.Done():
-			return agentsvc.ProviderStatusSnapshot{}, ctx.Err()
+			return agentproto.ProviderStatusSnapshot{}, ctx.Err()
 		}
 	})
 	a.setTestGateway(gw)
@@ -111,7 +111,7 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("explicit retry started %d queries in total, want 2", n)
 	}
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{Installed: true})
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{Installed: true})
 	a.refreshClaudeStatusAsync()
 	checkNoQuery()
 	if n := calls.Load(); n != 2 {

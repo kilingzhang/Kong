@@ -3,12 +3,11 @@
 package clientcache
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
@@ -23,10 +22,10 @@ func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
 		NodeID:     "local",
 		InstanceID: "inst-1",
 		Revision:   42,
-		AgentIndex: agentsvc.IndexSnapshot{
+		AgentIndex: agentproto.IndexSnapshot{
 			Revision: 42,
-			Projects: []agentsvc.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}},
-			Sessions: []agentsvc.Session{{ID: "s1", ProjectID: "p1", Title: "Cached Thread"}},
+			Projects: []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}},
+			Sessions: []agentproto.Session{{ID: "s1", ProjectID: "p1", Title: "Cached Thread"}},
 		},
 	}
 	if err := st.SaveNodeIndex(wantIdx); err != nil {
@@ -46,13 +45,13 @@ func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
 			ServerID:   "local",
 			InstanceID: "inst-1",
 			LastSeq:    15,
-			Hydrate: agentsvc.HydrateResult{
-				Session: agentsvc.Session{ID: id, ProjectID: "p1", Title: id},
+			Hydrate: agentproto.HydrateResult{
+				Session: agentproto.Session{ID: id, ProjectID: "p1", Title: id},
 				LastSeq: 15,
-				Turns: []agentsvc.HydrateTurn{{
+				Turns: []agentproto.HydrateTurn{{
 					TurnID: "t1",
 					Status: "completed",
-					Items:  []agentsvc.TurnItem{{ID: "i1", Kind: "assistant", Text: text, Status: "completed"}},
+					Items:  []agentproto.TurnItem{{ID: "i1", Kind: "assistant", Text: text, Status: "completed"}},
 				}},
 			},
 		}

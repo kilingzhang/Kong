@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,7 +69,7 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	}
 	chipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
 		Prompt: "画一个架构页",
-		Skills: []agentsvc.SkillInput{{
+		Skills: []agentproto.SkillInput{{
 			Name: "artifacts",
 			Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md",
 		}},
@@ -80,9 +81,9 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	// Multimodal content with image + PDF + file attachment + trailing $skill.
 	req := agentsvc.ProviderTurnRequest{
 		Prompt: "Inspect this $review",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, MimeType: "image/png"},
-			{Kind: agentsvc.MediaKindFile, Path: pdfPath, MimeType: "application/pdf"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imgPath, MimeType: "image/png"},
+			{Kind: agentproto.MediaKindFile, Path: pdfPath, MimeType: "application/pdf"},
 		},
 		Attachments: []string{filepath.Join(tmpDir, "notes.md")},
 	}
@@ -262,7 +263,7 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	if !avail.BypassDisabled || avail.AutoDisabled {
 		t.Fatalf("expected bypass disabled / auto enabled, got %+v", avail)
 	}
-	mode, dangerous := settings.RuntimeModeToPermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail)
+	mode, dangerous := settings.RuntimeModeToPermissionModeWithPolicy(agentproto.RuntimeModeFullAccess, avail)
 	if mode != "auto" || dangerous {
 		t.Fatalf("expected fallback to auto (dangerous=false) when bypass is disabled, got mode=%q dangerous=%v", mode, dangerous)
 	}
@@ -270,7 +271,7 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	avail2 := settings.ResolveBypassAvailability(cfgDir, t.TempDir())
-	mode2, dangerous2 := settings.RuntimeModeToPermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail2)
+	mode2, dangerous2 := settings.RuntimeModeToPermissionModeWithPolicy(agentproto.RuntimeModeFullAccess, avail2)
 	if mode2 != "default" || dangerous2 {
 		t.Fatalf("expected fallback to default (dangerous=false) when both bypass and auto are disabled, got mode=%q dangerous=%v", mode2, dangerous2)
 	}
@@ -282,7 +283,7 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 		controlReqs   []map[string]any
 		controlResps  []protocol.ControlResponsePayload
 		userMsgs      []map[string]any
-		events        []agentsvc.SessionEvent
+		events        []agentproto.SessionEvent
 		rateLimitHits int
 	)
 
@@ -506,12 +507,12 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "s-parity",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		Profile: agentsvc.ExecutionProfile{
-			Driver: agentsvc.DriverClaude,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		Profile: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude,
 			Model:  "claude-opus-4-6",
 		},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			if ev.Type == "turn_completed" {
@@ -662,7 +663,7 @@ func TestLaunchSpecAutoCompactThinkingDisplayAndLaunchArgs(t *testing.T) {
 		Model:             "claude-opus-4-6",
 		AutoCompactWindow: 300000,
 		LaunchArgs:        `--chrome --add-dir extra_sub --append-system-prompt-file "` + promptFile + `"`,
-		RuntimeMode:       agentsvc.RuntimeModeFullAccess,
+		RuntimeMode:       agentproto.RuntimeModeFullAccess,
 	})
 	joined := strings.Join(spec.Args, " ")
 	for _, want := range []string{
@@ -720,7 +721,7 @@ func TestFormatTurnErrorDetailedAllReasonsAndCooldowns(t *testing.T) {
 func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t *testing.T) {
 	var (
 		mu           sync.Mutex
-		events       []agentsvc.SessionEvent
+		events       []agentproto.SessionEvent
 		unreadSteers []agentsvc.ProviderTurnRequest
 	)
 
@@ -876,8 +877,8 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "s-p0",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -950,7 +951,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testing.T) {
 	var (
 		mu             sync.Mutex
-		events         []agentsvc.SessionEvent
+		events         []agentproto.SessionEvent
 		unreadOnCrash  []agentsvc.ProviderTurnRequest
 		stoppedTaskIDs []string
 		killServer     func()
@@ -1080,8 +1081,8 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "s-gap5",
 		Cwd:         t.TempDir(),
-		RuntimeMode: agentsvc.RuntimeModeFullAccess,
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1245,16 +1246,16 @@ func TestCustomModelAliasPinningPerInstance(t *testing.T) {
 	drv := NewDriver(Options{
 		ExecutablePath: "/usr/local/bin/claude",
 		ProcessFactory: factory,
-		ResolveConfigForInstance: func(instID string) agentsvc.ClaudeConfig {
+		ResolveConfigForInstance: func(instID string) agentproto.ClaudeConfig {
 			if instID == "work" {
-				return agentsvc.ClaudeConfig{
+				return agentproto.ClaudeConfig{
 					ActiveInstanceID: "work",
 					ConfigDir:        workDir,
 					CustomModels:     []string{"opus"},
 					Env:              map[string]string{"KONG_INSTANCE_TAG": "work"},
 				}
 			}
-			return agentsvc.ClaudeConfig{}
+			return agentproto.ClaudeConfig{}
 		},
 	})
 	defer drv.Close()
@@ -1264,8 +1265,8 @@ func TestCustomModelAliasPinningPerInstance(t *testing.T) {
 		SessionID:          "s-inst",
 		ProviderInstanceID: "work",
 		Cwd:                t.TempDir(),
-		Profile:            agentsvc.ExecutionProfile{Driver: agentsvc.DriverClaude, Model: "opus"},
-		OnEvent:            func(agentsvc.SessionEvent) {},
+		Profile:            agentproto.ExecutionProfile{Driver: agentproto.DriverClaude, Model: "opus"},
+		OnEvent:            func(agentproto.SessionEvent) {},
 	})
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
@@ -1285,7 +1286,7 @@ func TestCustomModelAliasPinningPerInstance(t *testing.T) {
 
 func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	// 1. RuntimeModeAuto maps directly to Claude --permission-mode auto unless disableAutoMode blocks it.
-	if mode, skip := settings.RuntimeModeToPermissionMode(agentsvc.RuntimeModeAuto); mode != "auto" || skip {
+	if mode, skip := settings.RuntimeModeToPermissionMode(agentproto.RuntimeModeAuto); mode != "auto" || skip {
 		t.Fatalf("RuntimeModeAuto = (%q, %v), want (\"auto\", false)", mode, skip)
 	}
 	userDir := t.TempDir()
@@ -1297,7 +1298,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := ResolveRuntimeModeLimits(userDir, projDir, "")
-	if len(limits) != 1 || limits[0].Mode != agentsvc.RuntimeModeAuto || !limits[0].Disabled || limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+	if len(limits) != 1 || limits[0].Mode != agentproto.RuntimeModeAuto || !limits[0].Disabled || limits[0].Source != agentproto.RuntimeModeLimitProjectSettings {
 		t.Fatalf("unexpected project-settings mode limits: %+v", limits)
 	}
 	// Broader user-settings overrides narrower project-settings when both disable auto mode.
@@ -1305,13 +1306,13 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	limitsUser := ResolveRuntimeModeLimits(userDir, projDir, "")
-	if len(limitsUser) != 1 || limitsUser[0].Source != agentsvc.RuntimeModeLimitUserSettings {
+	if len(limitsUser) != 1 || limitsUser[0].Source != agentproto.RuntimeModeLimitUserSettings {
 		t.Fatalf("expected user-settings to outrank project-settings, got %+v", limitsUser)
 	}
 	// Launch --settings disable reports "user-settings" when no broader managed source disables auto mode (matching T3 Code #43162).
 	otherProj := t.TempDir()
 	limitsLaunch := ResolveRuntimeModeLimits(t.TempDir(), otherProj, `--settings '{"disableAutoMode":"disable"}'`)
-	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentsvc.RuntimeModeAuto || limitsLaunch[0].Source != agentsvc.RuntimeModeLimitUserSettings {
+	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentproto.RuntimeModeAuto || limitsLaunch[0].Source != agentproto.RuntimeModeLimitUserSettings {
 		t.Fatalf("expected launch --settings user-settings source, got %+v", limitsLaunch)
 	}
 
@@ -1320,7 +1321,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	var (
 		mu            sync.Mutex
 		approvalReqs  []agentsvc.ApprovalRequest
-		events        []agentsvc.SessionEvent
+		events        []agentproto.SessionEvent
 		turnDone      = make(chan string, 2)
 		capturedSpecs []transport.LaunchSpec
 	)
@@ -1433,7 +1434,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RuntimeModeLimits: %v", err)
 	}
-	if len(resp.Limits) != 1 || resp.Limits[0].Mode != agentsvc.RuntimeModeAuto || resp.Limits[0].Source != agentsvc.RuntimeModeLimitProjectSettings {
+	if len(resp.Limits) != 1 || resp.Limits[0].Mode != agentproto.RuntimeModeAuto || resp.Limits[0].Source != agentproto.RuntimeModeLimitProjectSettings {
 		t.Fatalf("unexpected Driver.RuntimeModeLimits: %+v", resp)
 	}
 
@@ -1442,9 +1443,9 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "s-auto-test",
 		Cwd:         otherProj,
-		RuntimeMode: agentsvc.RuntimeModeAuto,
-		Profile:     agentsvc.ExecutionProfile{Driver: agentsvc.DriverClaude, Model: "claude-sonnet-4-6"},
-		OnEvent: func(ev agentsvc.SessionEvent) {
+		RuntimeMode: agentproto.RuntimeModeAuto,
+		Profile:     agentproto.ExecutionProfile{Driver: agentproto.DriverClaude, Model: "claude-sonnet-4-6"},
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -1452,11 +1453,11 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 				turnDone <- ev.Status
 			}
 		},
-		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 			mu.Lock()
 			approvalReqs = append(approvalReqs, req)
 			mu.Unlock()
-			return agentsvc.RequestDecision{Action: "accept"}, nil
+			return agentproto.RequestDecision{Action: "accept"}, nil
 		},
 	})
 	if err != nil {

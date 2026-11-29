@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,7 +91,7 @@ func TestParseCodexServerVersionAndProfile(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sv := agentsvc.ParseCodexServerVersion(tc.userAgent, tc.cliOut)
+			sv := agentproto.ParseCodexServerVersion(tc.userAgent, tc.cliOut)
 			if sv.Known != tc.wantKnown || sv.Raw != tc.wantRaw {
 				t.Fatalf("ParseCodexServerVersion(%q, %q) = %+v, want raw=%q known=%v", tc.userAgent, tc.cliOut, sv, tc.wantRaw, tc.wantKnown)
 			}
@@ -135,7 +136,7 @@ func TestV2ProtocolGateMockEndToEnd(t *testing.T) {
 		readInclude    []bool
 		resumeExcludes []bool
 		itemsListCalls int
-		events         []agentsvc.SessionEvent
+		events         []agentproto.SessionEvent
 	)
 	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 		switch req.Method {
@@ -239,7 +240,7 @@ func TestV2ProtocolGateMockEndToEnd(t *testing.T) {
 
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -261,7 +262,7 @@ func TestV2ProtocolGateMockEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(s *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(s *agentproto.Session) bool {
 		s.SetActiveNativeThreadID("thr-v2")
 		return true
 	}); err != nil {
@@ -334,7 +335,7 @@ func TestLegacyProtocolGateMockEndToEnd(t *testing.T) {
 	var (
 		mu          sync.Mutex
 		readInclude []bool
-		events      []agentsvc.SessionEvent
+		events      []agentproto.SessionEvent
 	)
 	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
 		switch req.Method {
@@ -356,7 +357,7 @@ func TestLegacyProtocolGateMockEndToEnd(t *testing.T) {
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir:      filepath.Join(tmp, "state"),
 		ServerVersion: "0.110.0",
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -478,11 +479,11 @@ func TestRealCodexBinaryHandshakeV2Profile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	thID, _, _, err := drv.ensureThreadForSession(ctx, proc, sess, proj, "", "", agentsvc.RuntimeModeReadOnly)
+	thID, _, _, err := drv.ensureThreadForSession(ctx, proc, sess, proj, "", "", agentproto.RuntimeModeReadOnly)
 	if err != nil {
 		t.Fatalf("ensureThreadForSession: %v", err)
 	}
-	_, _, _ = svc.UpdateSessionAny(sess.ID, false, func(s *agentsvc.Session) bool {
+	_, _, _ = svc.UpdateSessionAny(sess.ID, false, func(s *agentproto.Session) bool {
 		s.SetActiveNativeThreadID(thID)
 		return true
 	})

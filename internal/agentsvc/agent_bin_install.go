@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"net/http"
 	"os"
@@ -24,8 +25,8 @@ func (s *Service) runManagedInstallWorker(
 	opCtx context.Context,
 	opID string,
 	channel string,
-	opts ProviderInstallOptions,
-	preAsset *ProviderReleaseAsset,
+	opts agentproto.ProviderInstallOptions,
+	preAsset *agentproto.ProviderReleaseAsset,
 	managedRoot string,
 	minVersion string,
 ) {
@@ -45,11 +46,11 @@ func (s *Service) runManagedInstallWorker(
 			return
 		}
 		if ctxErr != nil || errors.Is(err, context.Canceled) {
-			s.codex.bin.phase = BinaryPhaseCancelled
+			s.codex.bin.phase = agentproto.BinaryPhaseCancelled
 			s.codex.bin.errorKind = "cancelled"
 			s.codex.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
 		} else {
-			s.codex.bin.phase = BinaryPhaseFailed
+			s.codex.bin.phase = agentproto.BinaryPhaseFailed
 			var opErr *BinaryOpError
 			if errors.As(err, &opErr) {
 				s.codex.bin.errorKind = opErr.Kind
@@ -136,13 +137,13 @@ func (s *Service) runManagedInstallWorker(
 		return
 	}
 
-	s.setBinaryPhase(opID, BinaryPhaseExtracting, "")
+	s.setBinaryPhase(opID, agentproto.BinaryPhaseExtracting, "")
 	if err := extractCodexArchive(opCtx, archivePath, runtimeDir); err != nil {
 		failOrCancel(err)
 		return
 	}
 
-	s.setBinaryPhase(opID, BinaryPhaseVerifying, "")
+	s.setBinaryPhase(opID, agentproto.BinaryPhaseVerifying, "")
 	verified, err := s.verifyUnpackedPackage(opCtx, runtimeDir, asset.Version, asset.Target, baseEnv)
 	if err != nil {
 		failOrCancel(err)
@@ -181,7 +182,7 @@ func (s *Service) runManagedInstallWorker(
 	s.finishManagedInstallSuccess(opID, asset, managedRoot, baseEnv)
 }
 
-func (s *Service) finishManagedInstallSuccess(opID string, asset *ProviderReleaseAsset, managedRoot string, baseEnv []string) {
+func (s *Service) finishManagedInstallSuccess(opID string, asset *agentproto.ProviderReleaseAsset, managedRoot string, baseEnv []string) {
 	s.invalidateProbeCacheUnder(managedRoot)
 
 	s.codex.bin.mu.Lock()
@@ -198,7 +199,7 @@ func (s *Service) finishManagedInstallSuccess(opID string, asset *ProviderReleas
 	s.codex.bin.mu.Unlock()
 
 	// If active mode resolves to managed (or auto), recycle idle daemon so next session uses new version.
-	if mode == BinaryModeAuto || mode == BinaryModeManaged {
+	if mode == agentproto.BinaryModeAuto || mode == agentproto.BinaryModeManaged {
 		_, _, _ = s.resolveAndSyncDaemonWithForce(context.Background(), true)
 	}
 
@@ -207,7 +208,7 @@ func (s *Service) finishManagedInstallSuccess(opID string, asset *ProviderReleas
 		s.codex.bin.mu.Unlock()
 		return
 	}
-	s.codex.bin.phase = BinaryPhaseSucceeded
+	s.codex.bin.phase = agentproto.BinaryPhaseSucceeded
 	s.codex.bin.progressLine = ""
 	s.codex.bin.errorKind = ""
 	s.codex.bin.errorDetail = ""
@@ -245,7 +246,7 @@ func (s *Service) runPackageUpdateWorker(
 		Env:      env,
 		Throttle: agentProgressThrottle,
 		OnProgress: func(line string) {
-			s.setBinaryPhase(opID, BinaryPhaseUpdating, line)
+			s.setBinaryPhase(opID, agentproto.BinaryPhaseUpdating, line)
 		},
 	}); err != nil {
 		s.finishPackageUpdateErr(opCtx, opID, desc, err)
@@ -258,7 +259,7 @@ func (s *Service) runPackageUpdateWorker(
 
 	s.codex.bin.mu.Lock()
 	if s.codex.bin.operationID == opID {
-		s.codex.bin.phase = BinaryPhaseSucceeded
+		s.codex.bin.phase = agentproto.BinaryPhaseSucceeded
 		s.codex.bin.progressLine = ""
 		s.codex.bin.errorKind = ""
 		s.codex.bin.errorDetail = ""
@@ -278,11 +279,11 @@ func (s *Service) finishPackageUpdateErr(opCtx context.Context, opID, desc strin
 		return
 	}
 	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		s.codex.bin.phase = BinaryPhaseCancelled
+		s.codex.bin.phase = agentproto.BinaryPhaseCancelled
 		s.codex.bin.errorKind = "cancelled"
 		s.codex.bin.errorDetail = "Update cancelled."
 	} else {
-		s.codex.bin.phase = BinaryPhaseFailed
+		s.codex.bin.phase = agentproto.BinaryPhaseFailed
 		s.codex.bin.errorKind = "update_command_failed"
 		s.codex.bin.errorDetail = fmt.Sprintf("Failed running %q: %v", desc, err)
 	}
@@ -320,7 +321,7 @@ func (s *Service) setBinaryPhase(opID, phase, progressLine string) {
 	s.maybeBroadcastBinaryState(st)
 }
 
-func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *ProviderReleaseAsset, archivePath string) error {
+func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *agentproto.ProviderReleaseAsset, archivePath string) error {
 	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
 		Label:            "Codex",
 		URL:              asset.URL,
@@ -491,13 +492,13 @@ type githubReleaseJSON struct {
 }
 
 type customReleaseFeedJSON struct {
-	Version    string                          `json:"version"`
-	Prerelease bool                            `json:"prerelease"`
-	Assets     map[string]ProviderReleaseAsset `json:"assets"`
-	Releases   []customReleaseFeedJSON         `json:"releases,omitempty"`
+	Version    string                                     `json:"version"`
+	Prerelease bool                                       `json:"prerelease"`
+	Assets     map[string]agentproto.ProviderReleaseAsset `json:"assets"`
+	Releases   []customReleaseFeedJSON                    `json:"releases,omitempty"`
 }
 
-func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (*ProviderReleaseAsset, error) {
+func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (*agentproto.ProviderReleaseAsset, error) {
 	target := agentHostTarget()
 	if target == "" {
 		return nil, newBinaryOpError("unsupported_platform", fmt.Sprintf("Unsupported OS/arch %s/%s.", runtime.GOOS, runtime.GOARCH), nil)
@@ -506,7 +507,7 @@ func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (
 	feedURL := s.effectiveReleaseFeedURL()
 	customFeed := feedURL != ""
 	if !customFeed {
-		if channel == BinaryChannelBeta {
+		if channel == agentproto.BinaryChannelBeta {
 			feedURL = codexGitHubReleasesURL
 		} else {
 			feedURL = codexGitHubLatestURL
@@ -553,12 +554,12 @@ func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (
 	return nil, newBinaryOpError("check_failed", fmt.Sprintf("No matching Codex package asset found for %s.", target), nil)
 }
 
-func pinnedFallbackAsset(target string) (ProviderReleaseAsset, bool) {
+func pinnedFallbackAsset(target string) (agentproto.ProviderReleaseAsset, bool) {
 	asset, ok := pinnedAgentAssets[target]
 	return asset, ok
 }
 
-func parseReleaseFeedPayload(body []byte, target, channel string) (*ProviderReleaseAsset, bool) {
+func parseReleaseFeedPayload(body []byte, target, channel string) (*agentproto.ProviderReleaseAsset, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return nil, false
@@ -569,7 +570,7 @@ func parseReleaseFeedPayload(body []byte, target, channel string) (*ProviderRele
 	if json.Unmarshal(trimmed, &customFeed) == nil {
 		if len(customFeed.Releases) > 0 {
 			for _, rel := range customFeed.Releases {
-				if channel != BinaryChannelBeta && rel.Prerelease {
+				if channel != agentproto.BinaryChannelBeta && rel.Prerelease {
 					continue
 				}
 				if asset, ok := assetFromCustomRelease(rel, target); ok {
@@ -590,7 +591,7 @@ func parseReleaseFeedPayload(body []byte, target, channel string) (*ProviderRele
 				if rel.Draft {
 					continue
 				}
-				if channel != BinaryChannelBeta && rel.Prerelease {
+				if channel != agentproto.BinaryChannelBeta && rel.Prerelease {
 					continue
 				}
 				if asset, ok := assetFromGitHubRelease(rel, target); ok {
@@ -613,7 +614,7 @@ func parseReleaseFeedPayload(body []byte, target, channel string) (*ProviderRele
 	return nil, false
 }
 
-func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*ProviderReleaseAsset, bool) {
+func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*agentproto.ProviderReleaseAsset, bool) {
 	if asset, ok := rel.Assets[target]; ok && strings.TrimSpace(asset.URL) != "" {
 		if asset.Version == "" {
 			asset.Version = strings.TrimSpace(rel.Version)
@@ -626,7 +627,7 @@ func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*Provider
 	return nil, false
 }
 
-func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*ProviderReleaseAsset, bool) {
+func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*agentproto.ProviderReleaseAsset, bool) {
 	ver := parseReleaseVersionFromTag(rel.TagName)
 	if ver == "" {
 		ver = parseReleaseVersionFromTag(rel.Name)
@@ -639,7 +640,7 @@ func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*ProviderRele
 		if item.Name != wantName || strings.TrimSpace(item.BrowserDownloadURL) == "" {
 			continue
 		}
-		return &ProviderReleaseAsset{
+		return &agentproto.ProviderReleaseAsset{
 			Version:      ver,
 			Target:       target,
 			URL:          item.BrowserDownloadURL,
@@ -715,7 +716,7 @@ func (s *Service) verifyCompleteManagedRelease(
 	if err != nil {
 		return resolvedCandidate{}, err
 	}
-	cand.Source = BinarySourceManaged
+	cand.Source = agentproto.BinarySourceManaged
 	return cand, nil
 }
 
@@ -774,7 +775,7 @@ func (s *Service) verifyUnpackedPackage(
 		ExecutablePath: binPath,
 		RealPath:       probe.RealPath,
 		PackageRoot:    pkgDir,
-		Source:         BinarySourceManaged,
+		Source:         agentproto.BinarySourceManaged,
 		Version:        probe.Version,
 		VersionRaw:     probe.Version.Raw,
 		Compatibility:  compat,

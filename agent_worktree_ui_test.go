@@ -1,13 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -27,12 +27,12 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	a.motion = int(motionOff)
 	tx := locales.In("en")
 
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
 		RootPath: "/tmp/kong-repo",
 	}
-	a.agent.index.Projects = []agentsvc.Project{proj}
+	a.agent.index.Projects = []agentproto.Project{proj}
 	a.recordLastWorktreeForProject(proj.ID, "/tmp/wt/kong/feat-prev", "feat/prev")
 
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
@@ -55,7 +55,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
 	// 1. Default mode is Current checkout ("local")
-	if pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID)).Type != agentsvc.WorkspaceStrategyLocal {
+	if pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID)).Type != agentproto.WorkspaceStrategyLocal {
 		t.Fatalf("expected default strategy local, got %+v", pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID)))
 	}
 	if !tt.HasText(tx.WtModeLocal()) {
@@ -74,8 +74,8 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		t.Fatalf("expected previous worktree option %q in mode menu", tx.WtModePreviousFmt("feat/prev"))
 	}
 	clickButtonLabel(t, tt, tx.WtModeNew())
-	if pv.wtPicker.wtMode != agentsvc.WorkspaceStrategyWorktree {
-		t.Fatalf("expected wtMode=%q, got %q", agentsvc.WorkspaceStrategyWorktree, pv.wtPicker.wtMode)
+	if pv.wtPicker.wtMode != agentproto.WorkspaceStrategyWorktree {
+		t.Fatalf("expected wtMode=%q, got %q", agentproto.WorkspaceStrategyWorktree, pv.wtPicker.wtMode)
 	}
 
 	// 3. Base branch chip appears with "From main"; opening base picker shows "Start from remote"
@@ -100,12 +100,12 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	clickButtonLabel(t, tt, tx.WtModeNew())
 	clickButtonLabel(t, tt, tx.WtModePreviousFmt("feat/prev"))
 	strat := pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID))
-	if strat.Type != agentsvc.WorkspaceStrategyExistingWorktree || strat.WorktreePath != "/tmp/wt/kong/feat-prev" || strat.Branch != "feat/prev" {
+	if strat.Type != agentproto.WorkspaceStrategyExistingWorktree || strat.WorktreePath != "/tmp/wt/kong/feat-prev" || strat.Branch != "feat/prev" {
 		t.Fatalf("unexpected existing worktree strategy: %+v", strat)
 	}
 
 	// 5. Narrow width collapses New worktree + Base into single summary chip
-	pv.wtPicker.wtMode = agentsvc.WorkspaceStrategyWorktree
+	pv.wtPicker.wtMode = agentproto.WorkspaceStrategyWorktree
 	pv.wtPicker.wtBaseBranch = "develop"
 	ttNarrow := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
@@ -142,7 +142,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		onOpenTerminal: func(termID string) { openTermCalled = termID },
 	}
 
-	sess := agentsvc.Session{
+	sess := agentproto.Session{
 		ID:        "sess-wt-card",
 		ProjectID: "proj-1",
 		Branch:    "feat/setup-ui",
@@ -151,24 +151,24 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	pct64 := 64
-	runningSnap := &agentsvc.WorktreeSetupSnapshot{
+	runningSnap := &agentproto.WorktreeSetupSnapshot{
 		SessionID:   sess.ID,
-		Phase:       agentsvc.WorktreeSetupPhaseRunning,
+		Phase:       agentproto.WorktreeSetupPhaseRunning,
 		Branch:      "feat/setup-ui",
 		BaseRef:     "main",
 		StartedAtMs: time.Now().Add(-3 * time.Second).UnixMilli(),
 		Cancellable: true,
-		SetupScript: &agentsvc.WorktreeSetupScriptMeta{
+		SetupScript: &agentproto.WorktreeSetupScriptMeta{
 			Name:       "Install deps",
 			Command:    "npm install",
 			TerminalID: "wt-setup-abc",
 		},
-		Stages: []agentsvc.WorktreeSetupStage{
-			{ID: agentsvc.WorktreeSetupStageFetch, Status: agentsvc.WorktreeSetupStatusDone},
-			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone, Percent: &pct64},
-			{ID: agentsvc.WorktreeSetupStageSubmodules, Status: agentsvc.WorktreeSetupStatusSkipped},
-			{ID: agentsvc.WorktreeSetupStageSetupScript, Status: agentsvc.WorktreeSetupStatusRunning, Tail: []string{"installing packages...", "linked 142 modules"}},
-			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusPending},
+		Stages: []agentproto.WorktreeSetupStage{
+			{ID: agentproto.WorktreeSetupStageFetch, Status: agentproto.WorktreeSetupStatusDone},
+			{ID: agentproto.WorktreeSetupStageCheckout, Status: agentproto.WorktreeSetupStatusDone, Percent: &pct64},
+			{ID: agentproto.WorktreeSetupStageSubmodules, Status: agentproto.WorktreeSetupStatusSkipped},
+			{ID: agentproto.WorktreeSetupStageSetupScript, Status: agentproto.WorktreeSetupStatusRunning, Tail: []string{"installing packages...", "linked 142 modules"}},
+			{ID: agentproto.WorktreeSetupStageAgent, Status: agentproto.WorktreeSetupStatusPending},
 		},
 	}
 
@@ -208,19 +208,19 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	}
 
 	// Failed state: shows Retry setup + Start agent anyway
-	activeSnap = &agentsvc.WorktreeSetupSnapshot{
+	activeSnap = &agentproto.WorktreeSetupSnapshot{
 		SessionID: sess.ID,
-		Phase:     agentsvc.WorktreeSetupPhaseFailed,
+		Phase:     agentproto.WorktreeSetupPhaseFailed,
 		Branch:    "feat/setup-ui",
 		Error:     "setup script exited with code 1",
-		SetupScript: &agentsvc.WorktreeSetupScriptMeta{
+		SetupScript: &agentproto.WorktreeSetupScriptMeta{
 			Name:       "Install deps",
 			Command:    "npm install",
 			TerminalID: "wt-setup-abc",
 		},
-		Stages: []agentsvc.WorktreeSetupStage{
-			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone},
-			{ID: agentsvc.WorktreeSetupStageSetupScript, Status: agentsvc.WorktreeSetupStatusFailed, Detail: "exit 1", Tail: []string{"ERR! missing env var"}},
+		Stages: []agentproto.WorktreeSetupStage{
+			{ID: agentproto.WorktreeSetupStageCheckout, Status: agentproto.WorktreeSetupStatusDone},
+			{ID: agentproto.WorktreeSetupStageSetupScript, Status: agentproto.WorktreeSetupStatusFailed, Detail: "exit 1", Tail: []string{"ERR! missing env var"}},
 		},
 	}
 	tt.Frame()
@@ -238,17 +238,17 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 
 	// Done state: auto-collapsed quiet WorkLog summary row; clicking Details expands Branch/Base/Path metadata
 	nowMs := time.Now().UnixMilli()
-	activeSnap = &agentsvc.WorktreeSetupSnapshot{
+	activeSnap = &agentproto.WorktreeSetupSnapshot{
 		SessionID:    sess.ID,
-		Phase:        agentsvc.WorktreeSetupPhaseDone,
+		Phase:        agentproto.WorktreeSetupPhaseDone,
 		Branch:       "feat/setup-ui",
 		BaseRef:      "main",
 		WorktreePath: "/tmp/wt/demo/feat-setup-ui",
 		StartedAtMs:  nowMs - 2400,
 		EndedAtMs:    nowMs,
-		Stages: []agentsvc.WorktreeSetupStage{
-			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone},
-			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusDone},
+		Stages: []agentproto.WorktreeSetupStage{
+			{ID: agentproto.WorktreeSetupStageCheckout, Status: agentproto.WorktreeSetupStatusDone},
+			{ID: agentproto.WorktreeSetupStageAgent, Status: agentproto.WorktreeSetupStatusDone},
 		},
 	}
 	pv.wtPicker.wtSetupDetailsOpen = false

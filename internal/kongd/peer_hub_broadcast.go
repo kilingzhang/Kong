@@ -6,14 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"slices"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/termsvc"
 )
 
 const meshNodesBroadcastCoalesceWindow = 60 * time.Millisecond
@@ -111,7 +110,7 @@ func stripRedundantIndexForDeltaConn(cc *controlConn, req kongproto.RequestMessa
 func stripMeshNodeHeavyData(nodes []kongrpc.MeshNodeSummary) []kongrpc.MeshNodeSummary {
 	out := make([]kongrpc.MeshNodeSummary, len(nodes))
 	for i, n := range nodes {
-		n.AgentIndex = agentsvc.IndexSnapshot{}
+		n.AgentIndex = agentproto.IndexSnapshot{}
 		n.Terminals = nil
 		n.Drafts = nil
 		n.Extensions = nil
@@ -236,7 +235,7 @@ func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.Boo
 	}
 	if len(boot.Terminals) > 0 {
 		if rawTerms, err := json.Marshal(struct {
-			Terminals []termsvc.SessionInfo `json:"terminals"`
+			Terminals []kongproto.SessionInfo `json:"terminals"`
 		}{Terminals: boot.Terminals}); err == nil {
 			h.server.mu.Lock()
 			h.server.broadcastNodeEventRawLocked(nodeID, "terminal_index_changed", rawTerms)

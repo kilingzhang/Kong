@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/creation"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"math"
 	"strings"
@@ -19,8 +19,8 @@ func shortCreationBuildID(id string) string {
 	return trimmed
 }
 
-func creationSlotLabel(tx locales.Messages, st creation.StatusSnapshot) string {
-	if st.ActiveSlot == "" || st.ActiveSlot == creation.SlotFactory {
+func creationSlotLabel(tx locales.Messages, st kongproto.StatusSnapshot) string {
+	if st.ActiveSlot == "" || st.ActiveSlot == kongproto.SlotFactory {
 		return tx.CreationSlotFactory()
 	}
 	if name := strings.TrimSpace(st.ActiveVersionName); name != "" {
@@ -33,7 +33,7 @@ func creationSlotLabel(tx locales.Messages, st creation.StatusSnapshot) string {
 	return tx.CreationSlotCustom(build)
 }
 
-func creationWorkingBaseText(tx locales.Messages, st creation.StatusSnapshot) string {
+func creationWorkingBaseText(tx locales.Messages, st kongproto.StatusSnapshot) string {
 	baseName := strings.TrimSpace(st.WorkingVersionName)
 	if baseName == "" {
 		baseName = tx.CreationSlotFactory()
@@ -44,7 +44,7 @@ func creationWorkingBaseText(tx locales.Messages, st creation.StatusSnapshot) st
 	return tx.CreationWorkingBaseLabel(baseName)
 }
 
-func creationSetupPromptAndAction(tx locales.Messages, st creation.StatusSnapshot) (prompt, action string, sourceOnly bool) {
+func creationSetupPromptAndAction(tx locales.Messages, st kongproto.StatusSnapshot) (prompt, action string, sourceOnly bool) {
 	needSource := !st.RepoReady || st.SourceUpdateNeeded
 	switch {
 	case !st.ToolchainReady && needSource:
@@ -61,7 +61,7 @@ func creationSetupPromptAndAction(tx locales.Messages, st creation.StatusSnapsho
 	}
 }
 
-func creationActiveError(a *app, st creation.StatusSnapshot) string {
+func creationActiveError(a *app, st kongproto.StatusSnapshot) string {
 	for _, msg := range []string{
 		a.creation.applyErr,
 		a.creation.lastErr,
@@ -589,7 +589,7 @@ func (a *app) renderCreationPendingSaveRow(c *ui.Context, pc *creationPopoverRen
 			t: t, p: p, surf: surf, key: "creation-save-only-btn",
 			label: tx.CreationSaveOnlyBtn(), disableMotion: disableMotion,
 			onClick: func() {
-				a.saveCreationVersion(creation.SlotPending, se.modals.pendingVersionName, false)
+				a.saveCreationVersion(kongproto.SlotPending, se.modals.pendingVersionName, false)
 			},
 		})
 	})

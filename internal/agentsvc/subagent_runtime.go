@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"bytes"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -30,7 +31,7 @@ type liveSubagentEntry struct {
 	promptBackfilled bool
 	lastProgress     string
 	emittedTurns     map[string]bool
-	item             TurnItem
+	item             agentproto.TurnItem
 }
 
 type pendingChildTurn struct {
@@ -43,7 +44,7 @@ func subagentCanonicalItemID(childThreadID string) string {
 	return subagentItemIDPrefix + strings.TrimSpace(childThreadID)
 }
 
-func localHistoryTurnsEqual(a, b []HydrateTurn) bool {
+func localHistoryTurnsEqual(a, b []agentproto.HydrateTurn) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true
 	}
@@ -54,7 +55,7 @@ func localHistoryTurnsEqual(a, b []HydrateTurn) bool {
 
 // SyncSubagentChildTranscript persists a provider subagent or workflow member's projected turns
 // to local SQLite history when changed and emits live SessionEvents for open panes.
-func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []HydrateTurn, liveEvents []SessionEvent) {
+func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []agentproto.HydrateTurn, liveEvents []agentproto.SessionEvent) {
 	sid := strings.TrimSpace(childSessionID)
 	if s == nil || sid == "" {
 		return
@@ -67,7 +68,7 @@ func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []Hyd
 	}
 	doc := s.loadLocalHistory(ns, sid)
 	if !localHistoryTurnsEqual(doc.Turns, turns) {
-		cloned := make([]HydrateTurn, len(turns))
+		cloned := make([]agentproto.HydrateTurn, len(turns))
 		for i, t := range turns {
 			cloned[i] = cloneTurnForBudget(t)
 		}
@@ -80,7 +81,7 @@ func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []Hyd
 	}
 }
 
-func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item TurnItem) {
+func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item agentproto.TurnItem) {
 	sid := strings.TrimSpace(sessionID)
 	if s == nil || sid == "" || item.ID == "" {
 		return
@@ -134,7 +135,7 @@ func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item 
 	incoming := cloneTurnItem(item)
 	if itemIdx >= 0 {
 		existing := items[itemIdx]
-		if IsSubagentSettledStatus(existing.Status) && IsSubagentActiveStatus(incoming.Status) && incoming.StartedAtMs <= existing.StartedAtMs {
+		if agentproto.IsSubagentSettledStatus(existing.Status) && agentproto.IsSubagentActiveStatus(incoming.Status) && incoming.StartedAtMs <= existing.StartedAtMs {
 			return
 		}
 		prevRaw, pErr := json.Marshal(existing)
@@ -180,25 +181,25 @@ func (s *Service) ensureSubagentMapsLocked() {
 	}
 }
 
-func subMetaVal(s Session) ProviderSubagentMeta {
+func subMetaVal(s agentproto.Session) agentproto.ProviderSubagentMeta {
 	if s.ProviderSubagent == nil {
-		return ProviderSubagentMeta{}
+		return agentproto.ProviderSubagentMeta{}
 	}
 	return *s.ProviderSubagent
 }
 
-func applySubagentAttribution(req *PendingRequest, sub *Session) {
+func applySubagentAttribution(req *agentproto.PendingRequest, sub *agentproto.Session) {
 	if req == nil || sub == nil {
 		return
 	}
 	sm := subMetaVal(*sub)
 	req.SubagentSessionID = sub.ID
-	req.SubagentTitle = FormatSubagentDisplayTitle(sm.AgentPath, sm.Role, sub.Title, sub.ActiveNativeThreadID())
+	req.SubagentTitle = agentproto.FormatSubagentDisplayTitle(sm.AgentPath, sm.Role, sub.Title, sub.ActiveNativeThreadID())
 }
 
 // UpsertSubagentSession inserts or updates a child subagent session record and
 // broadcasts an updated index snapshot when persisted state changed.
-func (s *Service) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Session, IndexSnapshot, bool, error) {
+func (s *Service) UpsertSubagentSession(opts agentproto.UpsertSubagentSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, bool, error) {
 	sess, snap, changed, err := s.store.UpsertSubagentSession(opts)
 	if err == nil && changed {
 		s.notifyIndexChanged(snap)
@@ -206,15 +207,15 @@ func (s *Service) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sess
 	return sess, snap, changed, err
 }
 
-func (s *Service) resolveApprovalOwnerByThreadID(threadID string) (Session, Project, *Session, bool) {
+func (s *Service) resolveApprovalOwnerByThreadID(threadID string) (agentproto.Session, agentproto.Project, *agentproto.Session, bool) {
 	sess, proj, ok := s.resolveSessionByThreadID(threadID)
 	if !ok {
-		return Session{}, Project{}, nil, false
+		return agentproto.Session{}, agentproto.Project{}, nil, false
 	}
 	if !sess.IsSubagent() {
 		return sess, proj, nil, true
 	}
-	originSubagent := cloneSession(sess)
+	originSubagent := agentproto.CloneSession(sess)
 	cur := sess
 	curProj := proj
 	for depth := 0; depth < 8 && cur.IsSubagent(); depth++ {
@@ -244,7 +245,7 @@ func (s *Service) resolveApprovalOwnerByThreadID(threadID string) (Session, Proj
 	return cur, curProj, &originSubagent, true
 }
 
-func (s *Service) resolveRootParentSession(child Session) (Session, bool) {
+func (s *Service) resolveRootParentSession(child agentproto.Session) (agentproto.Session, bool) {
 	cur := child
 	for depth := 0; depth < 8 && cur.IsSubagent(); depth++ {
 		parentID := strings.TrimSpace(cur.Lineage.ParentSessionID)
@@ -253,12 +254,12 @@ func (s *Service) resolveRootParentSession(child Session) (Session, bool) {
 		}
 		parent, _, ok := s.store.FindSession(parentID)
 		if !ok {
-			return Session{}, false
+			return agentproto.Session{}, false
 		}
 		cur = parent
 	}
 	if cur.IsSubagent() {
-		return Session{}, false
+		return agentproto.Session{}, false
 	}
 	return cur, true
 }
@@ -376,7 +377,7 @@ func (s *Service) isAncestorTurnInterrupted(threadID, turnID string) bool {
 	return false
 }
 
-func buildSubagentMetaAndItem(sess Session, entry *liveSubagentEntry, fallbackPrompt, progress string) TurnItem {
+func buildSubagentMetaAndItem(sess agentproto.Session, entry *liveSubagentEntry, fallbackPrompt, progress string) agentproto.TurnItem {
 	nowMs := time.Now().UnixMilli()
 	sm := subMetaVal(sess)
 	threadID := sess.ActiveNativeThreadID()
@@ -394,35 +395,35 @@ func buildSubagentMetaAndItem(sess Session, entry *liveSubagentEntry, fallbackPr
 	if completedMs <= 0 && entry != nil {
 		completedMs = entry.item.CompletedAtMs
 	}
-	status := firstNonEmptyString(sm.Status, SubagentStatusRunning)
+	status := firstNonEmptyString(sm.Status, agentproto.SubagentStatusRunning)
 	var durMs int64
 	if startedMs > 0 && completedMs > startedMs {
 		durMs = completedMs - startedMs
 	}
-	title := FormatSubagentDisplayTitle(sm.AgentPath, sm.Role, sess.Title, threadID)
+	title := agentproto.FormatSubagentDisplayTitle(sm.AgentPath, sm.Role, sess.Title, threadID)
 	msg := firstNonEmptyString(cleanSubagentPromptText(fallbackPrompt), cleanSubagentPromptText(sm.Prompt))
 	if msg == "" && entry != nil && len(entry.item.Subagents) > 0 {
 		msg = cleanSubagentPromptText(entry.item.Subagents[0].Message)
 	}
-	resultPreview := CleanSubagentResultPreview(sm.Result, subagentPreviewMaxRunes)
+	resultPreview := agentproto.CleanSubagentResultPreview(sm.Result, subagentPreviewMaxRunes)
 	text := resultPreview
 	if text == "" {
 		text = strings.TrimSpace(progress)
 	}
 	if text == "" && msg != "" {
-		text = CleanSubagentResultPreview(msg, subagentPreviewMaxRunes)
+		text = agentproto.CleanSubagentResultPreview(msg, subagentPreviewMaxRunes)
 	}
 	if progress == "" && entry != nil && len(entry.item.Subagents) > 0 {
 		progress = entry.item.Subagents[0].Progress
 	}
-	meta := SubagentStateMeta{
+	meta := agentproto.SubagentStateMeta{
 		SubagentID:             firstNonEmptyString(sm.SubagentID, "codex:"+threadID),
 		SessionID:              sess.ID,
 		ThreadID:               threadID,
 		AgentPath:              sm.AgentPath,
 		Role:                   sm.Role,
 		Title:                  title,
-		Origin:                 firstNonEmptyString(sm.Origin, SubagentOriginProviderNative),
+		Origin:                 firstNonEmptyString(sm.Origin, agentproto.SubagentOriginProviderNative),
 		Model:                  sess.UserSelection.Model,
 		ReasoningEffort:        sess.UserSelection.Effort,
 		Status:                 status,
@@ -437,7 +438,7 @@ func buildSubagentMetaAndItem(sess Session, entry *liveSubagentEntry, fallbackPr
 		RemoteEnvironmentLabel: sm.RemoteEnvironmentLabel,
 		RemoteThreadID:         sm.RemoteThreadID,
 	}
-	return TurnItem{
+	return agentproto.TurnItem{
 		ID:            subagentCanonicalItemID(threadID),
 		Kind:          "subagent",
 		Status:        status,
@@ -445,12 +446,12 @@ func buildSubagentMetaAndItem(sess Session, entry *liveSubagentEntry, fallbackPr
 		CompletedAtMs: completedMs,
 		DurationMs:    durMs,
 		Text:          text,
-		Subagents:     []SubagentStateMeta{meta},
+		Subagents:     []agentproto.SubagentStateMeta{meta},
 	}
 }
 
 type subagentSyncParams struct {
-	parentSess     Session
+	parentSess     agentproto.Session
 	parentThreadID string
 	parentTurnID   string
 	childThreadID  string
@@ -489,8 +490,8 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 	}
 	s.subagents.subagentMu.RUnlock()
 
-	if p.parentSess.ID != "" && s.isAncestorTurnInterrupted(parentTID, p.parentTurnID) && IsSubagentActiveStatus(p.status) {
-		p.status = SubagentStatusInterrupted
+	if p.parentSess.ID != "" && s.isAncestorTurnInterrupted(parentTID, p.parentTurnID) && agentproto.IsSubagentActiveStatus(p.status) {
+		p.status = agentproto.SubagentStatusInterrupted
 		if p.completedAtMs <= 0 {
 			p.completedAtMs = time.Now().UnixMilli()
 		}
@@ -501,17 +502,17 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 	resolvedTitle := strings.TrimSpace(p.title)
 	if resolvedTitle == "" {
 		existingPath := existingSM.AgentPath
-		if p.agentPath != "" && !isRootAgentPath(p.agentPath) {
+		if p.agentPath != "" && !agentproto.IsRootAgentPath(p.agentPath) {
 			existingPath = p.agentPath
 		}
 		existingRole := firstNonEmptyString(p.role, existingSM.Role)
 		existingTitle := existing.Title
 		if existingPath != "" || existingRole != "" || existingTitle == "" {
-			resolvedTitle = FormatSubagentDisplayTitle(existingPath, existingRole, existingTitle, childTID)
+			resolvedTitle = agentproto.FormatSubagentDisplayTitle(existingPath, existingRole, existingTitle, childTID)
 		}
 	}
 
-	opts := UpsertSubagentSessionOptions{
+	opts := agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: p.parentSess.ID,
 		ParentThreadID:  parentTID,
 		ParentTurnID:    p.parentTurnID,
@@ -520,12 +521,12 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 		AgentPath:       p.agentPath,
 		Role:            p.role,
 		Title:           resolvedTitle,
-		Origin:          SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          p.status,
 		Model:           p.model,
 		ReasoningEffort: p.effort,
 		Prompt:          cleanSubagentPromptText(p.prompt),
-		Result:          CleanSubagentResultPreview(p.result, subagentResultMaxChars),
+		Result:          agentproto.CleanSubagentResultPreview(p.result, subagentResultMaxChars),
 		StartedAtMs:     p.startedAtMs,
 		CompletedAtMs:   p.completedAtMs,
 	}
@@ -541,14 +542,14 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 	if pendingTurn, hadPending := s.takePendingChildTurn(childTID); hadPending {
 		if s.isAncestorTurnInterrupted(childSM.ParentThreadID, childSM.ParentTurn) {
 			go s.interruptChildThreadByID(childTID, pendingTurn.turnID)
-		} else if !IsSubagentSettledStatus(childSM.Status) {
+		} else if !agentproto.IsSubagentSettledStatus(childSM.Status) {
 			_ = s.onNotificationTurnStarted(childSess.ID, pendingTurn.turnID)
-			if updated, uSnap, _, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+			if updated, uSnap, _, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: childSess.Lineage.ParentSessionID,
 				ParentThreadID:  childSM.ParentThreadID,
 				ParentTurnID:    childSM.ParentTurn,
 				ThreadID:        childTID,
-				Status:          SubagentStatusRunning,
+				Status:          agentproto.SubagentStatusRunning,
 			}); uErr == nil {
 				childSess = updated
 				childSM = subMetaVal(childSess)
@@ -606,7 +607,7 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 
 	if parentSessID != "" {
 		tiCopy := cloneTurnItem(item)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       eventType,
 			SessionID:  parentSessID,
 			ThreadID:   parentTID,

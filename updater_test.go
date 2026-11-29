@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -354,7 +355,7 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		a.applyAgentIndex(snap)
 
 		// Mark session running via real event path.
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			SessionID: sess.ID,
 			Type:      "turn_started",
 			TurnID:    "turn-1",
@@ -382,7 +383,7 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		}
 
 		// Completing the active turn triggers maybeApplyUpdateWhenIdle() automatically.
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			SessionID: sess.ID,
 			Type:      "turn_completed",
 			TurnID:    "turn-1",

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"os"
 	"regexp"
 	"sort"
@@ -16,8 +17,7 @@ import (
 )
 
 var (
-	agyErrorJSONStartRe  = regexp.MustCompile(`\{\s*"error"\s*:`)
-	agyVerificationURLRe = regexp.MustCompile(`^https://accounts\.google\.com/(?:v3/)?signin/continue\?[^\s\\#]+$`)
+	agyErrorJSONStartRe = regexp.MustCompile(`\{\s*"error"\s*:`)
 )
 
 func sha256HexString(s string) string {
@@ -102,7 +102,7 @@ func extractAntigravityStepError(raw []byte, now time.Time) agyParsedStepError {
 						strings.TrimSpace(d.Domain) == "cloudcode-pa.googleapis.com" &&
 						strings.TrimSpace(d.Reason) == "VALIDATION_REQUIRED" {
 						out.validationRequired = true
-						if u := ValidateAntigravityVerificationURL(d.Metadata["validation_url"]); u != "" {
+						if u := kongproto.ValidateAntigravityVerificationURL(d.Metadata["validation_url"]); u != "" {
 							out.verificationURL = u
 						}
 					}
@@ -260,23 +260,6 @@ func extractAntigravityResetsInDelay(text string) string {
 	return ""
 }
 
-// ValidateAntigravityVerificationURL returns raw if it is a trusted Google account verification URL.
-func ValidateAntigravityVerificationURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || len(trimmed) > 4096 {
-		return ""
-	}
-	for _, r := range trimmed {
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
-			return ""
-		}
-	}
-	if !agyVerificationURLRe.MatchString(trimmed) {
-		return ""
-	}
-	return trimmed
-}
-
 func balancedAntigravityJSONObject(text string, start int) string {
 	depth := 0
 	inString := false
@@ -310,7 +293,7 @@ func balancedAntigravityJSONObject(text string, start int) string {
 
 func extractAntigravityVerificationOutcome(text string, parsedErr agyParsedStepError, reachedModel bool) *AntigravityTurnErrorOutcome {
 	found := parsedErr.validationRequired
-	verifiedURL := ValidateAntigravityVerificationURL(parsedErr.verificationURL)
+	verifiedURL := kongproto.ValidateAntigravityVerificationURL(parsedErr.verificationURL)
 	if !found {
 		for _, loc := range agyErrorJSONStartRe.FindAllStringIndex(text, -1) {
 			rawObj := balancedAntigravityJSONObject(text, loc[0])
@@ -341,7 +324,7 @@ func extractAntigravityVerificationOutcome(text string, parsedErr agyParsedStepE
 					d.Reason == "VALIDATION_REQUIRED" {
 					found = true
 					if rawURL, ok := d.Metadata["validation_url"].(string); ok {
-						verifiedURL = ValidateAntigravityVerificationURL(rawURL)
+						verifiedURL = kongproto.ValidateAntigravityVerificationURL(rawURL)
 					}
 					break
 				}

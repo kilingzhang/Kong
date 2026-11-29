@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 func TestRateLimiterSlidingWindow(t *testing.T) {
@@ -85,8 +84,8 @@ func TestParseMentionsDoneAndScreenshots(t *testing.T) {
 		t.Fatal("did not expect mid-sentence [done] to match")
 	}
 
-	plan := &agentsvc.SwarmPlan{
-		Tasks: []agentsvc.SwarmTask{
+	plan := &agentproto.SwarmPlan{
+		Tasks: []agentproto.SwarmTask{
 			{ID: "api-v2", Title: "API v2", Assignee: "worker-2"},
 		},
 	}
@@ -126,11 +125,11 @@ func TestBoardStoreConcurrentWriteAndRateLimit(t *testing.T) {
 	store := NewBoardStore(dir, rl, func() time.Time { return now })
 
 	swarmID := "swarm-concurrent"
-	if err := store.InitSwarm(swarmID, agentsvc.SwarmPlan{
+	if err := store.InitSwarm(swarmID, agentproto.SwarmPlan{
 		Goal: "Concurrent stress test",
 		Mode: ModeAdaptive,
 	}, []MemberRecord{
-		{Name: "coordinator", SessionID: "sess-coord", Role: agentsvc.SessionRoleCoordinator, Mode: ModeAdaptive},
+		{Name: "coordinator", SessionID: "sess-coord", Role: agentproto.SessionRoleCoordinator, Mode: ModeAdaptive},
 	}); err != nil {
 		t.Fatalf("InitSwarm: %v", err)
 	}
@@ -156,7 +155,7 @@ func TestBoardStoreConcurrentWriteAndRateLimit(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < postsPerWorker; i++ {
-				msg, err := store.AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+				msg, err := store.AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 					Sender: workerName,
 					Text:   fmt.Sprintf("update %d from %s", i, workerName),
 				}, true)
@@ -209,15 +208,15 @@ func TestReadBoardDeltaBounded32KiBCursorPaging(t *testing.T) {
 	dir := t.TempDir()
 	store := NewBoardStore(dir, NewRateLimiter(500, time.Minute, nil), nil)
 	swarmID := "swarm-delta"
-	if err := store.InitSwarm(swarmID, agentsvc.SwarmPlan{
+	if err := store.InitSwarm(swarmID, agentproto.SwarmPlan{
 		Goal: "Bounded wire delta test",
 		Mode: ModeAdaptive,
-		Tasks: []agentsvc.SwarmTask{
+		Tasks: []agentproto.SwarmTask{
 			{ID: "t1", Title: "Write tests", Assignee: "worker-1"},
 		},
 	}, []MemberRecord{
-		{Name: "coordinator", SessionID: "sess-coord", Role: agentsvc.SessionRoleCoordinator, Mode: ModeAdaptive},
-		{Name: "worker-1", SessionID: "sess-w1", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
+		{Name: "coordinator", SessionID: "sess-coord", Role: agentproto.SessionRoleCoordinator, Mode: ModeAdaptive},
+		{Name: "worker-1", SessionID: "sess-w1", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
 	}); err != nil {
 		t.Fatalf("InitSwarm: %v", err)
 	}
@@ -225,7 +224,7 @@ func TestReadBoardDeltaBounded32KiBCursorPaging(t *testing.T) {
 	// Append 12 messages of 6 KiB each plus 1 huge 48 KiB message (exceeds 32 KiB single-frame cap).
 	for i := 1; i <= 12; i++ {
 		payload := fmt.Sprintf("msg-%02d: %s", i, strings.Repeat("a", 6*1024))
-		if _, err := store.AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+		if _, err := store.AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 			Sender: "worker-1",
 			Text:   payload,
 		}, false); err != nil {
@@ -233,7 +232,7 @@ func TestReadBoardDeltaBounded32KiBCursorPaging(t *testing.T) {
 		}
 	}
 	hugePayload := "huge: " + strings.Repeat("中", 20*1024) // 60 KiB multi-byte UTF-8
-	if _, err := store.AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+	if _, err := store.AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 		Sender: "worker-1",
 		Text:   hugePayload,
 	}, false); err != nil {
@@ -292,25 +291,25 @@ func TestDeriveSnapshotStatusesScreenshotsAndAlertSeparation(t *testing.T) {
 	dir := t.TempDir()
 	store := NewBoardStore(dir, nil, nil)
 	swarmID := "swarm-snap"
-	if err := store.InitSwarm(swarmID, agentsvc.SwarmPlan{
+	if err := store.InitSwarm(swarmID, agentproto.SwarmPlan{
 		Goal: "Derive live state without narrator",
 		Mode: ModeAdaptive,
 	}, []MemberRecord{
-		{Name: "coordinator", SessionID: "s-coord", Role: agentsvc.SessionRoleCoordinator, Mode: ModeAdaptive},
-		{Name: "w-run", SessionID: "s-run", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
-		{Name: "w-esc", SessionID: "s-esc", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
-		{Name: "w-done", SessionID: "s-done", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeResearch, Mode: ModeAdaptive},
-		{Name: "w-idle", SessionID: "s-idle", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeVerify, Mode: ModeAdaptive},
-		{Name: "w-dead", SessionID: "s-dead", Role: agentsvc.SessionRoleWorker, Archetype: ArchetypeResearch, Mode: ModeAdaptive, Killed: true},
+		{Name: "coordinator", SessionID: "s-coord", Role: agentproto.SessionRoleCoordinator, Mode: ModeAdaptive},
+		{Name: "w-run", SessionID: "s-run", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
+		{Name: "w-esc", SessionID: "s-esc", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeScopedEdit, Mode: ModeAdaptive},
+		{Name: "w-done", SessionID: "s-done", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeResearch, Mode: ModeAdaptive},
+		{Name: "w-idle", SessionID: "s-idle", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeVerify, Mode: ModeAdaptive},
+		{Name: "w-dead", SessionID: "s-dead", Role: agentproto.SessionRoleWorker, Archetype: ArchetypeResearch, Mode: ModeAdaptive, Killed: true},
 	}); err != nil {
 		t.Fatalf("InitSwarm: %v", err)
 	}
 
-	_, _ = store.AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+	_, _ = store.AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 		Sender: "w-done",
 		Text:   "@coordinator [done] analysis complete\nScreenshot: /tmp/before.png | Before",
 	}, false)
-	_, _ = store.AppendMessage(swarmID, agentsvc.SwarmBoardMessage{
+	_, _ = store.AppendMessage(swarmID, agentproto.SwarmBoardMessage{
 		Sender: "w-esc",
 		Text:   "@coordinator blocked on missing fixture\nScreenshot: /tmp/after.png | After",
 	}, false)

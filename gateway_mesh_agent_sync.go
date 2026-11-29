@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,34 +12,31 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/agentsvc"
-	"kong/internal/termsvc"
-
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 )
 
-func qualifyAgentIndex(serverID string, snap agentsvc.IndexSnapshot) agentsvc.IndexSnapshot {
+func qualifyAgentIndex(serverID string, snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return snap
 	}
 	out := snap
 	if len(snap.Projects) > 0 {
-		out.Projects = make([]agentsvc.Project, len(snap.Projects))
+		out.Projects = make([]agentproto.Project, len(snap.Projects))
 		for i, p := range snap.Projects {
 			p.ID = qualifyServerEntityID(sid, p.ID)
 			out.Projects[i] = p
 		}
 	}
 	if len(snap.Sessions) > 0 {
-		out.Sessions = make([]agentsvc.Session, len(snap.Sessions))
+		out.Sessions = make([]agentproto.Session, len(snap.Sessions))
 		for i, s := range snap.Sessions {
 			out.Sessions[i] = qualifyAgentSessionStruct(sid, s)
 		}
 	}
 	if len(snap.ArchivedSessions) > 0 {
-		out.ArchivedSessions = make([]agentsvc.Session, len(snap.ArchivedSessions))
+		out.ArchivedSessions = make([]agentproto.Session, len(snap.ArchivedSessions))
 		for i, s := range snap.ArchivedSessions {
 			out.ArchivedSessions[i] = qualifyAgentSessionStruct(sid, s)
 		}
@@ -46,21 +44,21 @@ func qualifyAgentIndex(serverID string, snap agentsvc.IndexSnapshot) agentsvc.In
 	return out
 }
 
-func qualifyAgentIndexDelta(serverID string, delta agentsvc.IndexDelta) agentsvc.IndexDelta {
+func qualifyAgentIndexDelta(serverID string, delta agentproto.IndexDelta) agentproto.IndexDelta {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return delta
 	}
 	out := delta
 	if len(delta.Projects) > 0 {
-		out.Projects = make([]agentsvc.Project, len(delta.Projects))
+		out.Projects = make([]agentproto.Project, len(delta.Projects))
 		for i, p := range delta.Projects {
 			p.ID = qualifyServerEntityID(sid, p.ID)
 			out.Projects[i] = p
 		}
 	}
 	if len(delta.UpsertedSessions) > 0 {
-		out.UpsertedSessions = make([]agentsvc.Session, len(delta.UpsertedSessions))
+		out.UpsertedSessions = make([]agentproto.Session, len(delta.UpsertedSessions))
 		for i, s := range delta.UpsertedSessions {
 			out.UpsertedSessions[i] = qualifyAgentSessionStruct(sid, s)
 		}
@@ -72,7 +70,7 @@ func qualifyAgentIndexDelta(serverID string, delta agentsvc.IndexDelta) agentsvc
 		}
 	}
 	if len(delta.UpsertedArchivedSessions) > 0 {
-		out.UpsertedArchivedSessions = make([]agentsvc.Session, len(delta.UpsertedArchivedSessions))
+		out.UpsertedArchivedSessions = make([]agentproto.Session, len(delta.UpsertedArchivedSessions))
 		for i, s := range delta.UpsertedArchivedSessions {
 			out.UpsertedArchivedSessions[i] = qualifyAgentSessionStruct(sid, s)
 		}
@@ -95,7 +93,7 @@ func (a *app) resyncAgentIndexAsync(serverID string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var snap agentsvc.IndexSnapshot
+		var snap agentproto.IndexSnapshot
 		if _, err := a.callAgentRPC(ctx, sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 			return
 		}
@@ -115,7 +113,7 @@ func (a *app) resyncAgentIndexAsync(serverID string) {
 	}()
 }
 
-func qualifyAgentSessionStruct(sid string, s agentsvc.Session) agentsvc.Session {
+func qualifyAgentSessionStruct(sid string, s agentproto.Session) agentproto.Session {
 	if sid == localServerID {
 		return s
 	}
@@ -135,7 +133,7 @@ func qualifyAgentSessionStruct(sid string, s agentsvc.Session) agentsvc.Session 
 	return s
 }
 
-func qualifyAgentSessionEvent(serverID string, ev agentsvc.SessionEvent) agentsvc.SessionEvent {
+func qualifyAgentSessionEvent(serverID string, ev agentproto.SessionEvent) agentproto.SessionEvent {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return ev
@@ -179,12 +177,12 @@ func qualifyAgentSessionEvent(serverID string, ev agentsvc.SessionEvent) agentsv
 	return ev
 }
 
-func qualifyTerminalInfos(serverID string, list []termsvc.SessionInfo) []termsvc.SessionInfo {
+func qualifyTerminalInfos(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID || len(list) == 0 {
 		return slices.Clone(list)
 	}
-	out := make([]termsvc.SessionInfo, len(list))
+	out := make([]kongproto.SessionInfo, len(list))
 	for i, info := range list {
 		info.ID = qualifyServerEntityID(sid, info.ID)
 		info.ProjectID = qualifyServerEntityID(sid, info.ProjectID)
@@ -194,7 +192,7 @@ func qualifyTerminalInfos(serverID string, list []termsvc.SessionInfo) []termsvc
 	return out
 }
 
-func qualifySingleTerminalInfo(serverID string, info termsvc.SessionInfo) termsvc.SessionInfo {
+func qualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return info
@@ -355,7 +353,7 @@ func (a *app) canApplyAgentCreateResult(sid string, gen uint64, err error) bool 
 	return true
 }
 
-func (a *app) remoteAttachmentStageTimeout(serverID string, atts []string, media []agentsvc.MediaInput) time.Duration {
+func (a *app) remoteAttachmentStageTimeout(serverID string, atts []string, media []agentproto.MediaInput) time.Duration {
 	if a.isLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
 		return 35 * time.Second
 	}
@@ -406,7 +404,7 @@ func (a *app) remoteAttachmentStageTimeout(serverID string, atts []string, media
 
 // stageRemoteTurnAttachments uploads client-picked local files to the target
 // mesh node before starting or steering a remote turn.
-func (a *app) stageRemoteTurnAttachments(ctx context.Context, serverID string, atts []string, media []agentsvc.MediaInput) ([]string, []agentsvc.MediaInput, error) {
+func (a *app) stageRemoteTurnAttachments(ctx context.Context, serverID string, atts []string, media []agentproto.MediaInput) ([]string, []agentproto.MediaInput, error) {
 	if a.isLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
 		return atts, media, nil
 	}
@@ -443,9 +441,9 @@ func (a *app) stageRemoteTurnAttachments(ctx context.Context, serverID string, a
 		return remotePath, true, nil
 	}
 
-	var outMedia []agentsvc.MediaInput
+	var outMedia []agentproto.MediaInput
 	if len(media) > 0 {
-		outMedia = make([]agentsvc.MediaInput, len(media))
+		outMedia = make([]agentproto.MediaInput, len(media))
 		for i, m := range media {
 			localPath := strings.TrimSpace(m.Path)
 			fromFileURL := false
@@ -491,8 +489,8 @@ func (a *app) stageRemoteTurnAttachments(ctx context.Context, serverID string, a
 
 func (a *app) onRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.RawMessage, bindBlockID string) {
 	var out struct {
-		Project agentsvc.Project       `json:"project"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Project agentproto.Project       `json:"project"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if json.Unmarshal(qualifiedRaw, &out) != nil || out.Project.ID == "" {
 		return
@@ -539,7 +537,7 @@ func (a *app) onRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.Ra
 	a.invalidateAllWindows()
 }
 
-func upsertAgentProject(list []agentsvc.Project, proj agentsvc.Project) []agentsvc.Project {
+func upsertAgentProject(list []agentproto.Project, proj agentproto.Project) []agentproto.Project {
 	for i := range list {
 		if list[i].ID == proj.ID {
 			list[i] = proj
@@ -594,11 +592,11 @@ func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
 	}
 }
 
-func (a *app) recordLocalAgentIndex(snap agentsvc.IndexSnapshot) {
+func (a *app) recordLocalAgentIndex(snap agentproto.IndexSnapshot) {
 	a.recordServerAgentIndex(localServerID, snap)
 }
 
-func (a *app) recordLocalMutationAgentIndex(snap *agentsvc.IndexSnapshot) {
+func (a *app) recordLocalMutationAgentIndex(snap *agentproto.IndexSnapshot) {
 	a.recordMutationAgentIndex(localServerID, snap)
 }
 
@@ -606,7 +604,7 @@ func (a *app) recordLocalMutationAgentIndex(snap *agentsvc.IndexSnapshot) {
 // only when the server included a non-empty, non-stale index snapshot.
 // Servers omit "index" for FeatureOmitMutationIndex callers and deliver the
 // update over ordered agent_index_delta events instead.
-func (a *app) recordMutationAgentIndex(serverID string, snap *agentsvc.IndexSnapshot) {
+func (a *app) recordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot) {
 	if snap == nil {
 		return
 	}
@@ -630,7 +628,7 @@ func (a *app) recordMutationAgentIndex(serverID string, snap *agentsvc.IndexSnap
 	a.recordServerAgentIndex(sid, *snap)
 }
 
-func (a *app) recordServerAgentIndex(serverID string, snap agentsvc.IndexSnapshot) {
+func (a *app) recordServerAgentIndex(serverID string, snap agentproto.IndexSnapshot) {
 	sid := normalizeServerID(serverID)
 	a.gw.mu.Lock()
 	hasRemote := len(a.gw.hosts) > 0
@@ -822,7 +820,7 @@ func (a *app) serverGenFor(serverID string) uint64 {
 	return a.server.gen
 }
 
-func (a *app) applyRemoteTerminalSessionIndex(serverID string, list []termsvc.SessionInfo) []termsvc.SessionInfo {
+func (a *app) applyRemoteTerminalSessionIndex(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
 	sid := normalizeServerID(serverID)
 	qualified := qualifyTerminalInfos(sid, list)
 	a.gw.mu.Lock()
@@ -837,7 +835,7 @@ func (a *app) applyRemoteTerminalSessionIndex(serverID string, list []termsvc.Se
 	}
 	a.term.mu.Lock()
 	if a.term.sessions == nil {
-		a.term.sessions = make(map[string]termsvc.SessionInfo)
+		a.term.sessions = make(map[string]kongproto.SessionInfo)
 	}
 	prefix := "@" + sid + "/"
 	for k := range a.term.sessions {

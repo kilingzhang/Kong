@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/creation"
 	"kong/internal/pixelart"
 	"kong/locales"
 	"math"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
@@ -36,7 +36,7 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 					busy := st.BuildRunning || a.creation.applying
 					for _, v := range st.Versions {
 						v := v
-						isActive := st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory && v.ID == st.ActiveVersionID
+						isActive := st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && v.ID == st.ActiveVersionID
 						isWorking := v.ID == st.WorkingVersionID
 						canDevelop := !isWorking || st.WorktreeDirty
 						deleting := se.modals.confirmDeleteVersionID == v.ID
@@ -150,7 +150,7 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	st := a.effectiveCreationStatus()
 	activeCount := 0
 	for _, fp := range st.Features {
-		if fp.Enabled && fp.Status == creation.FeatureStatusActive {
+		if fp.Enabled && fp.Status == kongproto.FeatureStatusActive {
 			activeCount++
 		}
 	}
@@ -172,7 +172,7 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.CreationActiveRuntimeRow(), creationSlotLabel(tx, st), func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 					settingsButton(c, "dev-revert-factory", p, tx.CreationRevertFactory()).
 						Disabled(a.creation.applying).
 						OnClick(func() {
@@ -385,7 +385,7 @@ func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color)
 	se := a.ensureCreationState()
 	activeItemsCount := 0
 	for _, fp := range st.Features {
-		if fp.Enabled && fp.Status == creation.FeatureStatusActive {
+		if fp.Enabled && fp.Status == kongproto.FeatureStatusActive {
 			activeItemsCount++
 		}
 	}
@@ -400,7 +400,7 @@ func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color)
 	a.renderCreationCollectionsSection(c, vc)
 }
 
-func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, files []creation.FileDelta) {
+func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, files []kongproto.FileDelta) {
 	monoFont := a.monoFontFamily()
 	pathFont := a.scaledCardMonoFont(11)
 	diffFont := a.scaledCardMonoFont(10.5)
@@ -423,17 +423,17 @@ func renderCreationDiffViewer(c *ui.Context, a *app, p uiPalette, key string, fi
 	})
 }
 
-func creationFeatureBadge(c *ui.Context, p uiPalette, tx locales.Messages, fp creation.FeaturePatch) {
+func creationFeatureBadge(c *ui.Context, p uiPalette, tx locales.Messages, fp kongproto.FeaturePatch) {
 	switch fp.Status {
-	case creation.FeatureStatusUpstreamed:
+	case kongproto.FeatureStatusUpstreamed:
 		ver := fp.UpstreamedInVersion
 		if ver == "" {
 			ver = fp.BaseVersion
 		}
 		creationBadge(c, p, "info", tx.CreationStatusUpstreamed(ver))
-	case creation.FeatureStatusNeedsAdaptation:
+	case kongproto.FeatureStatusNeedsAdaptation:
 		creationBadge(c, p, "warning", tx.CreationStatusNeedsAdapt())
-	case creation.FeatureStatusDisabled:
+	case kongproto.FeatureStatusDisabled:
 		creationBadge(c, p, "idle", tx.CreationStatusDisabled())
 	default:
 		if !fp.Enabled {
@@ -466,9 +466,9 @@ func creationProgressBar(c *ui.Context, p uiPalette, progress float64, disableMo
 	renderHD2DDitherProgressBar(c, "creation-progress-bar", p, pixelart.DitherProgressBarSpec{Height: 7, Frac: clamp01(float32(progress)), Dark: c.Theme().Dark, DisableMotion: disableMotion})
 }
 
-func firstNeedsAdaptFeatureID(features []creation.FeaturePatch) string {
+func firstNeedsAdaptFeatureID(features []kongproto.FeaturePatch) string {
 	for _, fp := range features {
-		if fp.Status == creation.FeatureStatusNeedsAdaptation {
+		if fp.Status == kongproto.FeatureStatusNeedsAdaptation {
 			return fp.ID
 		}
 	}

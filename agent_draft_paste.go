@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/url"
 	"os"
 	"path"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
 	"kong/internal/pathfmt"
 )
 
@@ -23,25 +23,25 @@ func cloneAgentStrings(in []string) []string {
 	return append([]string(nil), in...)
 }
 
-func cloneAgentSkills(in []agentsvc.SkillInput) []agentsvc.SkillInput {
+func cloneAgentSkills(in []agentproto.SkillInput) []agentproto.SkillInput {
 	if len(in) == 0 {
 		return nil
 	}
-	return append([]agentsvc.SkillInput(nil), in...)
+	return append([]agentproto.SkillInput(nil), in...)
 }
 
-func cloneAgentMentions(in []agentsvc.MentionInput) []agentsvc.MentionInput {
+func cloneAgentMentions(in []agentproto.MentionInput) []agentproto.MentionInput {
 	if len(in) == 0 {
 		return nil
 	}
-	return append([]agentsvc.MentionInput(nil), in...)
+	return append([]agentproto.MentionInput(nil), in...)
 }
 
-func cloneAgentMedia(in []agentsvc.MediaInput) []agentsvc.MediaInput {
+func cloneAgentMedia(in []agentproto.MediaInput) []agentproto.MediaInput {
 	if len(in) == 0 {
 		return nil
 	}
-	return append([]agentsvc.MediaInput(nil), in...)
+	return append([]agentproto.MediaInput(nil), in...)
 }
 
 func cloneAgentStringSliceMap(in map[string][]string) map[string][]string {
@@ -77,26 +77,26 @@ func cloneAgentStringMap(in map[string]string) map[string]string {
 	return out
 }
 
-func cloneAgentPendingRequest(r agentsvc.PendingRequest) agentsvc.PendingRequest {
-	return agentsvc.ClonePendingRequest(r)
+func cloneAgentPendingRequest(r agentproto.PendingRequest) agentproto.PendingRequest {
+	return agentproto.ClonePendingRequest(r)
 }
 
-func cloneAgentPendingRequests(in []agentsvc.PendingRequest) []agentsvc.PendingRequest {
+func cloneAgentPendingRequests(in []agentproto.PendingRequest) []agentproto.PendingRequest {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.PendingRequest, len(in))
+	out := make([]agentproto.PendingRequest, len(in))
 	for i, r := range in {
-		out[i] = agentsvc.ClonePendingRequest(r)
+		out[i] = agentproto.ClonePendingRequest(r)
 	}
 	return out
 }
 
-func cloneAgentTokenUsage(tu *agentsvc.TokenUsageSnapshot) *agentsvc.TokenUsageSnapshot {
-	return agentsvc.CloneTokenUsage(tu)
+func cloneAgentTokenUsage(tu *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
+	return agentproto.CloneTokenUsage(tu)
 }
 
-func agentTokenUsageEqual(a, b *agentsvc.TokenUsageSnapshot) bool {
+func agentTokenUsageEqual(a, b *agentproto.TokenUsageSnapshot) bool {
 	return reflect.DeepEqual(a, b)
 }
 
@@ -104,7 +104,7 @@ func agentTokenUsageEqual(a, b *agentsvc.TokenUsageSnapshot) bool {
 // a refresh carries no new measurement for the same model (for example during
 // compaction or sub-threshold steps). A positive incoming rate always wins, and
 // a model switch clears the previous model's stale rate.
-func mergeAgentTokenUsageSpeed(prev, next *agentsvc.TokenUsageSnapshot) *agentsvc.TokenUsageSnapshot {
+func mergeAgentTokenUsageSpeed(prev, next *agentproto.TokenUsageSnapshot) *agentproto.TokenUsageSnapshot {
 	if next == nil {
 		return nil
 	}
@@ -120,7 +120,7 @@ func mergeAgentTokenUsageSpeed(prev, next *agentsvc.TokenUsageSnapshot) *agentsv
 	return merged
 }
 
-func agentPendingRequestsEqual(a, b []agentsvc.PendingRequest) bool {
+func agentPendingRequestsEqual(a, b []agentproto.PendingRequest) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true
 	}
@@ -493,38 +493,38 @@ func agentIsRemoteAudioURL(rawURL, mimeType string) bool {
 		return true
 	}
 	if parsed, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && parsed.Path != "" {
-		return agentsvc.IsAudioAttachmentExt(parsed.Path)
+		return agentproto.IsAudioAttachmentExt(parsed.Path)
 	}
-	return agentsvc.IsAudioAttachmentExt(rawURL)
+	return agentproto.IsAudioAttachmentExt(rawURL)
 }
 
-func agentClassifyLocalMedia(cleanPath string) agentsvc.MediaInput {
+func agentClassifyLocalMedia(cleanPath string) agentproto.MediaInput {
 	name := filepath.Base(cleanPath)
 	switch {
-	case agentsvc.IsImageAttachmentExt(cleanPath):
-		return agentsvc.MediaInput{
-			Kind:   agentsvc.MediaKindLocalImage,
+	case agentproto.IsImageAttachmentExt(cleanPath):
+		return agentproto.MediaInput{
+			Kind:   agentproto.MediaKindLocalImage,
 			Path:   cleanPath,
 			Name:   name,
-			Detail: agentsvc.ImageDetailAuto,
+			Detail: agentproto.ImageDetailAuto,
 		}
-	case agentsvc.IsAudioAttachmentExt(cleanPath):
-		return agentsvc.MediaInput{
-			Kind:     agentsvc.MediaKindLocalAudio,
+	case agentproto.IsAudioAttachmentExt(cleanPath):
+		return agentproto.MediaInput{
+			Kind:     agentproto.MediaKindLocalAudio,
 			Path:     cleanPath,
 			Name:     name,
 			MimeType: agentAudioMIMETypeForExt(filepath.Ext(cleanPath)),
 		}
 	default:
-		return agentsvc.MediaInput{
-			Kind: agentsvc.MediaKindFile,
+		return agentproto.MediaInput{
+			Kind: agentproto.MediaKindFile,
 			Path: cleanPath,
 			Name: name,
 		}
 	}
 }
 
-func agentNormalizeMediaItem(raw agentsvc.MediaInput) (agentsvc.MediaInput, string, bool) {
+func agentNormalizeMediaItem(raw agentproto.MediaInput) (agentproto.MediaInput, string, bool) {
 	item := raw
 	item.Kind = strings.TrimSpace(item.Kind)
 	item.Path = strings.TrimSpace(item.Path)
@@ -547,9 +547,9 @@ func agentNormalizeMediaItem(raw agentsvc.MediaInput) (agentsvc.MediaInput, stri
 			}
 		case item.URL != "" || item.FileID != "":
 			if agentIsRemoteAudioURL(item.URL, item.MimeType) {
-				item.Kind = agentsvc.MediaKindAudio
+				item.Kind = agentproto.MediaKindAudio
 			} else {
-				item.Kind = agentsvc.MediaKindImage
+				item.Kind = agentproto.MediaKindImage
 			}
 		}
 	}
@@ -563,7 +563,7 @@ func agentNormalizeMediaItem(raw agentsvc.MediaInput) (agentsvc.MediaInput, stri
 	case item.FileID != "":
 		key = "file:" + item.FileID
 	default:
-		return agentsvc.MediaInput{}, "", false
+		return agentproto.MediaInput{}, "", false
 	}
 
 	if item.Name == "" {
@@ -575,11 +575,11 @@ func agentNormalizeMediaItem(raw agentsvc.MediaInput) (agentsvc.MediaInput, stri
 			item.Name = item.FileID
 		}
 	}
-	if item.Kind == agentsvc.MediaKindLocalImage || item.Kind == agentsvc.MediaKindImage {
-		if norm := agentsvc.NormalizeImageDetail(item.Detail); norm != "" {
+	if item.Kind == agentproto.MediaKindLocalImage || item.Kind == agentproto.MediaKindImage {
+		if norm := agentproto.NormalizeImageDetail(item.Detail); norm != "" {
 			item.Detail = norm
 		} else {
-			item.Detail = agentsvc.ImageDetailAuto
+			item.Detail = agentproto.ImageDetailAuto
 		}
 	} else {
 		item.Detail = ""
@@ -587,10 +587,10 @@ func agentNormalizeMediaItem(raw agentsvc.MediaInput) (agentsvc.MediaInput, stri
 	return item, key, true
 }
 
-func agentNormalizeMediaAndAttachments(media []agentsvc.MediaInput, attachments []string) ([]agentsvc.MediaInput, []string) {
+func agentNormalizeMediaAndAttachments(media []agentproto.MediaInput, attachments []string) ([]agentproto.MediaInput, []string) {
 	seenMedia := make(map[string]struct{}, len(media)+len(attachments))
 	seenPaths := make(map[string]struct{}, len(media)+len(attachments))
-	outMedia := make([]agentsvc.MediaInput, 0, len(media)+len(attachments))
+	outMedia := make([]agentproto.MediaInput, 0, len(media)+len(attachments))
 	outAtts := make([]string, 0, len(media)+len(attachments))
 
 	addAtt := func(p string) {
@@ -652,7 +652,7 @@ func agentHasSendableContent(pv *agentPaneView) bool {
 		len(pv.mentions) > 0
 }
 
-func (a *app) agentAttachMedia(blockID string, items ...agentsvc.MediaInput) {
+func (a *app) agentAttachMedia(blockID string, items ...agentproto.MediaInput) {
 	if a == nil || blockID == "" || len(items) == 0 {
 		return
 	}
@@ -678,7 +678,7 @@ func (a *app) agentAttachMedia(blockID string, items ...agentsvc.MediaInput) {
 		if _, exists := seen[key]; exists {
 			continue
 		}
-		if item.Kind == agentsvc.MediaKindLocalAudio && item.DurationMs <= 0 && item.Path != "" {
+		if item.Kind == agentproto.MediaKindLocalAudio && item.DurationMs <= 0 && item.Path != "" {
 			if meta := a.agentProbeAudioMeta(item.Path); meta.Duration > 0 {
 				item.DurationMs = meta.Duration.Milliseconds()
 			}
@@ -714,11 +714,11 @@ func (a *app) agentAttachDataURI(blockID, raw string) bool {
 		return false
 	}
 	if isImage {
-		a.agentAttachMedia(blockID, agentsvc.MediaInput{
-			Kind:     agentsvc.MediaKindLocalImage,
+		a.agentAttachMedia(blockID, agentproto.MediaInput{
+			Kind:     agentproto.MediaKindLocalImage,
 			Path:     savedPath,
 			Name:     filepath.Base(savedPath),
-			Detail:   agentsvc.ImageDetailAuto,
+			Detail:   agentproto.ImageDetailAuto,
 			MimeType: mimeType,
 		})
 		return true
@@ -727,8 +727,8 @@ func (a *app) agentAttachDataURI(blockID, raw string) bool {
 	if meta := a.agentProbeAudioMeta(savedPath); meta.Duration > 0 {
 		durMs = meta.Duration.Milliseconds()
 	}
-	a.agentAttachMedia(blockID, agentsvc.MediaInput{
-		Kind:       agentsvc.MediaKindLocalAudio,
+	a.agentAttachMedia(blockID, agentproto.MediaInput{
+		Kind:       agentproto.MediaKindLocalAudio,
 		Path:       savedPath,
 		Name:       filepath.Base(savedPath),
 		DurationMs: durMs,
@@ -768,19 +768,19 @@ func (a *app) agentAttachDroppedURLs(blockID string, urls []string) (attached in
 			}
 		case "http", "https":
 			switch {
-			case agentsvc.IsAudioAttachmentExt(parsed.Path):
-				a.agentAttachMedia(blockID, agentsvc.MediaInput{
-					Kind: agentsvc.MediaKindAudio,
+			case agentproto.IsAudioAttachmentExt(parsed.Path):
+				a.agentAttachMedia(blockID, agentproto.MediaInput{
+					Kind: agentproto.MediaKindAudio,
 					URL:  trimmed,
 					Name: agentMediaURLDisplayName(trimmed),
 				})
 				attached++
-			case agentsvc.IsImageAttachmentExt(parsed.Path):
-				a.agentAttachMedia(blockID, agentsvc.MediaInput{
-					Kind:   agentsvc.MediaKindImage,
+			case agentproto.IsImageAttachmentExt(parsed.Path):
+				a.agentAttachMedia(blockID, agentproto.MediaInput{
+					Kind:   agentproto.MediaKindImage,
 					URL:    trimmed,
 					Name:   agentMediaURLDisplayName(trimmed),
-					Detail: agentsvc.ImageDetailAuto,
+					Detail: agentproto.ImageDetailAuto,
 				})
 				attached++
 			default:

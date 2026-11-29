@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,10 +27,10 @@ func TestLoadCodexWireTraceMultiModelIncrementalAndCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Wire Trace Test",
-		Engine:    EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
@@ -37,8 +38,8 @@ func TestLoadCodexWireTraceMultiModelIncrementalAndCompaction(t *testing.T) {
 	}
 
 	threadID := "019d9999-aaaa-7bbb-8ccc-111122223333"
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", "local", threadID, 0)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 	}); err != nil {
 		t.Fatalf("bind thread: %v", err)
 	}
@@ -215,18 +216,18 @@ func TestLoadCodexWireTraceStaysBelow1MiBAndLoadsOlderTurnOnDemand(t *testing.T)
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Large Rollout Budget Test",
-		Engine:    EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	threadID := "019dffff-aaaa-7bbb-8ccc-999988887777"
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", "local", threadID, 0)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 	}); err != nil {
 		t.Fatalf("bind thread: %v", err)
 	}
@@ -330,17 +331,17 @@ func TestLoadCodexWireTraceMultiSegmentAndCarryOverGuard(t *testing.T) {
 
 	// Case 1: Thread spans 2 segments across 2 days (base segment + _<seg> continuation segment).
 	tid := "01a1f806-aaaa-7bbb-8ccc-000000000001"
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Multi Segment Session",
-		Engine:    EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", "local", tid, 0)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "local", tid, 0)
 	}); err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -383,7 +384,7 @@ func TestLoadCodexWireTraceMultiSegmentAndCarryOverGuard(t *testing.T) {
 	if len(snap.ModelStats) != 2 {
 		t.Fatalf("expected 2 models (deepseek + gpt-5.4), got %+v", snap.ModelStats)
 	}
-	var gptStats *CodexWireModelStats
+	var gptStats *agentproto.CodexWireModelStats
 	for i := range snap.ModelStats {
 		if snap.ModelStats[i].Model == "gpt-5.4" {
 			gptStats = &snap.ModelStats[i]
@@ -408,17 +409,17 @@ func TestLoadCodexWireTraceMultiSegmentAndCarryOverGuard(t *testing.T) {
 
 	// Case 2: Orphaned continuation segment (base segment missing on disk) must NOT bill 500M carry-over!
 	tidOrphan := "01a1f806-aaaa-7bbb-8ccc-000000000002"
-	sess2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess2, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Orphan Continuation Session",
-		Engine:    EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("CreateSession2: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess2.ID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", "local", tidOrphan, 0)
+	if _, _, err := svc.store.UpdateSession(sess2.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "local", tidOrphan, 0)
 	}); err != nil {
 		t.Fatalf("bind2: %v", err)
 	}
@@ -456,18 +457,18 @@ func TestLoadCodexWireTraceSingleModelEstimatesAndDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Mixed Strategy Session",
-		Engine:    EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	tid := "01a1fa99-0000-7000-8000-000000000001"
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", "local", tid, 0)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverCodex, "codex:default", "local", tid, 0)
 	}); err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -513,7 +514,7 @@ func TestLoadCodexWireTraceSingleModelEstimatesAndDiagnostics(t *testing.T) {
 	}
 	// Both estimates must be the two in-session models with valid HasDelta:
 	// All-on-gpt-5.4 is MORE expensive than mixed (DeltaUSD > 0), all-on-gpt-5.4-mini is CHEAPER (DeltaUSD < 0).
-	var est54, estMini *CodexWireSingleModelEstimate
+	var est54, estMini *agentproto.CodexWireSingleModelEstimate
 	for i := range snap.SingleModelEstimates {
 		e := &snap.SingleModelEstimates[i]
 		if e.Model == "gpt-5.4" {
@@ -551,17 +552,17 @@ func TestLoadAntigravityWireTraceTranscriptAndTurnDetail(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 	tid := "agy-conv-12345678"
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "AGY Wire Test",
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-argon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", "local", tid, 0)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "local", tid, 0)
 	}); err != nil {
 		t.Fatalf("bind: %v", err)
 	}

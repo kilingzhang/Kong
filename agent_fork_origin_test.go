@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +50,7 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 		t.Fatalf("source session should not show a fork origin line, texts=%v", tt.Texts())
 	}
 
-	forked, snap, err := h.svc.ForkSession(context.Background(), agentsvc.ForkSessionOptions{SessionID: sess.ID})
+	forked, snap, err := h.svc.ForkSession(context.Background(), agentproto.ForkSessionOptions{SessionID: sess.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

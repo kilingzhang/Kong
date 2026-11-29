@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
@@ -176,11 +177,11 @@ func collectClaudeAttachmentCandidates(req agentsvc.ProviderTurnRequest) (imageC
 			seenPaths[p] = true
 		}
 		switch m.Kind {
-		case agentsvc.MediaKindLocalImage:
+		case agentproto.MediaKindLocalImage:
 			if p != "" {
 				imageCandidates = append(imageCandidates, claudeImageCandidate{path: p, mime: m.MimeType})
 			}
-		case agentsvc.MediaKindFile:
+		case agentproto.MediaKindFile:
 			if strings.EqualFold(filepath.Ext(p), ".pdf") || strings.EqualFold(m.MimeType, "application/pdf") {
 				if p != "" {
 					pdfCandidates = append(pdfCandidates, p)
@@ -213,7 +214,7 @@ func collectClaudeAttachmentCandidates(req agentsvc.ProviderTurnRequest) (imageC
 	return imageCandidates, pdfCandidates, otherFileCandidates, fileRefs
 }
 
-func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget, reqSkills []agentsvc.SkillInput, baseText string, mentionsFrom int) (map[string]protocol.SkillTarget, string) {
+func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget, reqSkills []agentproto.SkillInput, baseText string, mentionsFrom int) (map[string]protocol.SkillTarget, string) {
 	if len(reqSkills) == 0 {
 		return skillTargets, baseText
 	}
@@ -251,7 +252,7 @@ func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget
 	return merged, protocol.InjectUnmentionedChipSkills(baseText, mentionsFrom, chipNames, merged)
 }
 
-func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentsvc.SkillInput, skillTargets map[string]protocol.SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {
+func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentproto.SkillInput, skillTargets map[string]protocol.SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {
 	var fileRefBlock string
 	if len(fileRefs) > 0 {
 		var refBuf strings.Builder

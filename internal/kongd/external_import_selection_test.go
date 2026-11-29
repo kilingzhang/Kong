@@ -6,12 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 )
 
@@ -54,7 +54,7 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 	t.Cleanup(func() { _ = srv.terms.Close() })
 
 	ctx := context.Background()
-	if _, err := srv.agent.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := srv.agent.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := srv.agent.AddProject("RPC Select", repoDir)
@@ -73,9 +73,9 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 		return res
 	}
 
-	listRaw := call("provider.external_sessions.list", map[string]any{"driver": agentsvc.EngineClaude, "project_id": proj.ID})
+	listRaw := call("provider.external_sessions.list", map[string]any{"driver": agentproto.EngineClaude, "project_id": proj.ID})
 	var listRes struct {
-		Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
+		Threads []agentproto.ExternalThreadCandidate `json:"threads"`
 	}
 	if err := json.Unmarshal(listRaw, &listRes); err != nil {
 		t.Fatalf("unmarshal list_external: %v", err)
@@ -85,13 +85,13 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 	}
 
 	syncRaw := call("provider.external_sessions.sync", map[string]any{
-		"driver":     agentsvc.EngineClaude,
+		"driver":     agentproto.EngineClaude,
 		"project_id": proj.ID,
 		"thread_ids": []string{idA},
 	})
 	var syncRes struct {
-		Imported int                    `json:"imported"`
-		Index    agentsvc.IndexSnapshot `json:"index"`
+		Imported int                      `json:"imported"`
+		Index    agentproto.IndexSnapshot `json:"index"`
 	}
 	if err := json.Unmarshal(syncRaw, &syncRes); err != nil {
 		t.Fatalf("unmarshal sync_external: %v", err)

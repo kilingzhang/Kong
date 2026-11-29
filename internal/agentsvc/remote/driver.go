@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,7 +28,7 @@ var (
 // around `*kongd.Client` or a deterministic in-memory test double).
 type ControlClient interface {
 	Call(ctx context.Context, method string, params any, result any) error
-	SubscribeSessionEvents(remoteSessionID string, handler func(agentsvc.SessionEvent)) (unsubscribe func())
+	SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) (unsubscribe func())
 	Close(ctx context.Context) error
 }
 
@@ -71,7 +72,7 @@ func NewDriver(opts Options) *Driver {
 
 // Name returns `"remote"`.
 func (d *Driver) Name() string {
-	return agentsvc.DriverRemote
+	return agentproto.DriverRemote
 }
 
 func (d *Driver) clientForServer(ctx context.Context, serverID string) (ControlClient, error) {
@@ -134,12 +135,12 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		return nil, err
 	}
 
-	mode := agentsvc.NormalizeRuntimeMode(cfg.RuntimeMode)
+	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 	model := strings.TrimSpace(cfg.Profile.Model)
 	effort := strings.TrimSpace(cfg.Profile.Effort)
 	serviceTier := strings.TrimSpace(cfg.Profile.ServiceTier)
 	cwd := strings.TrimSpace(cfg.Cwd)
-	engine := agentsvc.EngineForProfile(cfg.Profile)
+	engine := agentproto.EngineForProfile(cfg.Profile)
 
 	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
 	defer cancel()
@@ -150,7 +151,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	switch {
 	case strings.TrimSpace(cfg.ForkFromNativeThreadID) != "":
 		var forkResp struct {
-			Session agentsvc.Session `json:"session"`
+			Session agentproto.Session `json:"session"`
 		}
 		err = client.Call(rpcCtx, "agent.session.fork", map[string]any{
 			"session_id":       strings.TrimSpace(cfg.ForkFromNativeThreadID),
@@ -166,7 +167,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		if remoteSessionID == "" {
 			return nil, fmt.Errorf("remote agent.session.fork (%s) returned empty session id", serverID)
 		}
-		var attachResp agentsvc.HydrateResult
+		var attachResp agentproto.HydrateResult
 		if err := client.Call(rpcCtx, "agent.session.attach", map[string]any{
 			"session_id": remoteSessionID,
 			"hydrate":    false,
@@ -177,7 +178,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
 		remoteSessionID = strings.TrimSpace(cfg.ResumeNativeThreadID)
-		var attachResp agentsvc.HydrateResult
+		var attachResp agentproto.HydrateResult
 		if err := client.Call(rpcCtx, "agent.session.attach", map[string]any{
 			"session_id": remoteSessionID,
 			"hydrate":    false,
@@ -191,7 +192,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			return nil, errors.New("remote OpenSession requires cwd for new remote session")
 		}
 		var projResp struct {
-			Project agentsvc.Project `json:"project"`
+			Project agentproto.Project `json:"project"`
 		}
 		if err := client.Call(rpcCtx, "agent.project.add", map[string]any{
 			"name":      filepath.Base(cwd),
@@ -204,7 +205,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		}
 
 		var createResp struct {
-			Session agentsvc.Session `json:"session"`
+			Session agentproto.Session `json:"session"`
 		}
 		if err := client.Call(rpcCtx, "agent.session.create", map[string]any{
 			"project_id":       projResp.Project.ID,
@@ -256,7 +257,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 }
 
 // ListModels queries the paired remote host's model catalog via `provider.status`.
-func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
+func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -270,20 +271,20 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
 	defer cancel()
-	var st agentsvc.ProviderStatusSnapshot
+	var st agentproto.ProviderStatusSnapshot
 	if err := client.Call(rpcCtx, "provider.status", map[string]any{
-		"driver": agentsvc.EngineCodex,
+		"driver": agentproto.EngineCodex,
 	}, &st); err != nil {
 		return nil, err
 	}
 	if len(st.Models) == 0 {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
-	return append([]agentsvc.ModelOption(nil), st.Models...), nil
+	return append([]agentproto.ModelOption(nil), st.Models...), nil
 }
 
 // ListSkills queries the remote host's skills for cwd via `agent.skills.list`.
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -306,7 +307,7 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMe
 	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
 	defer cancel()
 	var resp struct {
-		Skills []agentsvc.SkillMeta `json:"skills"`
+		Skills []agentproto.SkillMeta `json:"skills"`
 	}
 	if err := client.Call(rpcCtx, "agent.skills.list", map[string]any{
 		"cwd": strings.TrimSpace(cwd),
@@ -360,9 +361,9 @@ type Session struct {
 	cwd                string
 	runtimeMode        string
 
-	onEvent    func(agentsvc.SessionEvent)
+	onEvent    func(agentproto.SessionEvent)
 	onStep     func(agentsvc.StepEvent)
-	onApproval func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onApproval func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 
 	mu             sync.Mutex
 	model          string
@@ -377,7 +378,7 @@ type Session struct {
 	approvalWG     sync.WaitGroup
 }
 
-func (s *Session) Driver() string             { return agentsvc.DriverRemote }
+func (s *Session) Driver() string             { return agentproto.DriverRemote }
 func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
 func (s *Session) ServerID() string           { return s.serverID }
 func (s *Session) NativeThreadID() string     { return s.remoteSessionID }
@@ -455,7 +456,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
 	effMode := s.runtimeMode
 	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
-		effMode = agentsvc.NormalizeRuntimeMode(m)
+		effMode = agentproto.NormalizeRuntimeMode(m)
 		s.runtimeMode = effMode
 	}
 	if effModel != "" {
@@ -509,7 +510,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
 	effMode := s.runtimeMode
 	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
-		effMode = agentsvc.NormalizeRuntimeMode(m)
+		effMode = agentproto.NormalizeRuntimeMode(m)
 	}
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
@@ -521,7 +522,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		TurnID  string `json:"turn_id"`
 		Steered bool   `json:"steered"`
 	}
-	err := s.client.Call(rpcCtx, "agent.turn.steer", agentsvc.StartTurnOptions{
+	err := s.client.Call(rpcCtx, "agent.turn.steer", agentproto.StartTurnOptions{
 		SessionID:       remoteID,
 		Prompt:          buildRemotePrompt(req),
 		Model:           effModel,
@@ -582,7 +583,7 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	rpcCtx, cancel := context.WithTimeout(ctx, s.driver.rpcTimeout)
 	defer cancel()
 	var resp struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	err := s.client.Call(rpcCtx, "agent.session.fork", map[string]any{
 		"session_id":       srcID,
@@ -628,7 +629,7 @@ func (s *Session) Close() error {
 	return nil
 }
 
-func (s *Session) handleRemoteEvent(ev agentsvc.SessionEvent) {
+func (s *Session) handleRemoteEvent(ev agentproto.SessionEvent) {
 	// Remap remote session ID into the local Kong session timeline while preserving remote ThreadID.
 	if s.sessionID != "" {
 		ev.SessionID = s.sessionID
@@ -737,7 +738,7 @@ func (s *Session) handleRemoteEvent(ev agentsvc.SessionEvent) {
 	}
 }
 
-func (s *Session) forwardRemoteApproval(pending agentsvc.PendingRequest) {
+func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
@@ -756,10 +757,10 @@ func (s *Session) forwardRemoteApproval(pending agentsvc.PendingRequest) {
 		Cwd:           firstNonEmpty(pending.Cwd, s.cwd),
 		Arguments:     rawArgs,
 		Changes:       pending.Changes,
-		IsUserInput:   pending.Kind == agentsvc.PendingRequestUserInput,
+		IsUserInput:   pending.Kind == agentproto.PendingRequestUserInput,
 	})
 	if err != nil {
-		dec = agentsvc.RequestDecision{Action: "deny"}
+		dec = agentproto.RequestDecision{Action: "deny"}
 	}
 
 	rpcCtx, rpcCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -771,7 +772,7 @@ func (s *Session) forwardRemoteApproval(pending agentsvc.PendingRequest) {
 	}, nil)
 }
 
-func (s *Session) recordTouchedFiles(changes []agentsvc.FileChangeMeta) {
+func (s *Session) recordTouchedFiles(changes []agentproto.FileChangeMeta) {
 	if len(changes) == 0 {
 		return
 	}

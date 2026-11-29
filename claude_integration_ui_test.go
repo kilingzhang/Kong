@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
-	"kong/internal/usagesvc"
 )
 
 func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
@@ -29,15 +30,15 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{Installed: false})
-	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, Installed: false})
+	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: false})
+	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Installed: false})
 
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{{
 			ID:                     "gpt-5.4",
 			Model:                  "gpt-5.4",
 			DisplayName:            "GPT-5.4",
@@ -47,17 +48,17 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 			InputModalities:        []string{"text", "image"},
 		}},
 	}
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:     true,
 		BinaryPath:    "/Users/dev/.local/bin/claude",
 		Version:       "2.1.329",
-		AuthStatus:    agentsvc.ClaudeAuthStatusAuthenticated,
-		Account:       agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		AuthStatus:    agentproto.ClaudeAuthStatusAuthenticated,
+		Account:       agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
 		PlanLabel:     "Claude Max",
 		Probed:        true,
 		FastModeState: "enabled",
 		SlashCommands: []string{"/compact", "/clear", "/review"},
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "claude-opus-4-6",
 				Model:                  "claude-opus-4-6",
@@ -149,24 +150,24 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	tt.Frame()
 
 	mem, hasMem := a.composerSelectionForProject(proj.ID)
-	if !hasMem || mem.Engine != agentsvc.EngineClaude || mem.Model != "claude-opus-4-6" {
+	if !hasMem || mem.Engine != agentproto.EngineClaude || mem.Model != "claude-opus-4-6" {
 		t.Fatalf("expected remembered Claude selection for project, got has=%v mem=%+v", hasMem, mem)
 	}
 
 	// Verify Fast mode capability per model (Opus 4.6 supports Fast; Haiku 4.5 does not).
-	if !a.modelSupportsFastForEngine(localServerID, agentsvc.EngineClaude, "claude-opus-4-6") {
+	if !a.modelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-opus-4-6") {
 		t.Fatal("expected Claude Opus 4.6 to support Fast mode")
 	}
-	if a.modelSupportsFastForEngine(localServerID, agentsvc.EngineClaude, "claude-haiku-4-5") {
+	if a.modelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-haiku-4-5") {
 		t.Fatal("expected Claude Haiku 4.5 not to support Fast mode")
 	}
 
 	// Verify send-block reasons for all Claude readiness states.
 	tx := a.msg()
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentsvc.EngineClaude, "claude-opus-4-6"); reason != "" {
+	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6"); reason != "" {
 		t.Fatalf("expected empty send-block reason when ready, got %q", reason)
 	}
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentsvc.EngineClaude, "retired-claude-model"); reason != tx.ClaudeSendBlockModelUnavailable() {
+	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "retired-claude-model"); reason != tx.ClaudeSendBlockModelUnavailable() {
 		t.Fatalf("expected model unavailable block reason, got %q", reason)
 	}
 
@@ -184,11 +185,11 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	pv.pickerUI.modelPickerOpen = false
 
 	// State A: Missing binary banner.
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: false,
 	})
-	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
-		Driver:            agentsvc.EngineClaude,
+	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+		Driver:            agentproto.EngineClaude,
 		Installed:         false,
 		CanInstallManaged: true,
 	})
@@ -199,12 +200,12 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-missing-binary-dark.png", tt)
 
 	// State B: Installed but signed-out banner.
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
-		AuthStatus: agentsvc.ClaudeAuthStatusUnauthenticated,
-		Account:    agentsvc.AccountStatus{SignedIn: false},
-		AuthState:  agentsvc.ClaudeAuthState{Phase: agentsvc.ClaudeAuthPhaseIdle},
+		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
+		Account:    agentproto.AccountStatus{SignedIn: false},
+		AuthState:  agentproto.ClaudeAuthState{Phase: agentproto.ClaudeAuthPhaseIdle},
 	})
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeStatusAuthRequired()) || !tt.HasText(tx.ClaudeBannerSignInAction()) {
@@ -213,12 +214,12 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-signin-dark.png", tt)
 
 	// State C: Waiting auth banner.
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
-		AuthStatus: agentsvc.ClaudeAuthStatusUnauthenticated,
-		AuthState: agentsvc.ClaudeAuthState{
-			Phase:            agentsvc.ClaudeAuthPhaseWaiting,
+		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
+		AuthState: agentproto.ClaudeAuthState{
+			Phase:            agentproto.ClaudeAuthPhaseWaiting,
 			AuthorizationURL: "https://claude.ai/oauth/authorize?state=test",
 		},
 	})
@@ -228,18 +229,18 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 
 	// State D: Stale >200K prompt-cache compaction banner (Compact now / Keep).
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
-		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-		Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+		Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
 		Probed:     true,
-		Models:     agentsvc.BuiltInClaudeModels(),
+		Models:     agentproto.BuiltInClaudeModels(),
 	})
-	sess, snap2, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap2, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Large Claude Thread",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +258,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 		}
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
-	sv.tokenUsage = &agentsvc.TokenUsageSnapshot{LastInputTokens: 245_000}
+	sv.tokenUsage = &agentproto.TokenUsageSnapshot{LastInputTokens: 245_000}
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerCompactAction()) || !tt.HasText(tx.ClaudeBannerKeepAction()) {
 		t.Fatalf("expected stale >200K compaction banner, texts=%v", tt.Texts())
@@ -289,11 +290,11 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	if !hasClaudeImporter {
 		t.Fatal("expected Claude Code to be registered in historyImportAgents")
 	}
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		Probed:     true,
-		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-		Models: []agentsvc.ModelOption{{
+		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+		Models: []agentproto.ModelOption{{
 			ID:               "claude-opus-4-6",
 			Model:            "claude-opus-4-6",
 			DisplayName:      "Claude Opus 4.6",
@@ -303,7 +304,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 			ContextWindows:   []string{"200k", "1m"},
 		}},
 	})
-	effOpts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude, "claude-opus-4-6")
+	effOpts := a.effortSelectOptionsForEngine(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6")
 	foundCapped := false
 	for _, opt := range effOpts {
 		if opt.Value == "max" && opt.Label == "Max (capped to High)" {
@@ -337,45 +338,45 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 				break
 			}
 		}
-		a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
-			Driver:           agentsvc.EngineClaude,
+		a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+			Driver:           agentproto.EngineClaude,
 			Installed:        true,
 			ExecutablePath:   "/Users/dev/.local/bin/claude",
 			InstalledVersion: "2.1.329",
-			Source:           agentsvc.BinarySourceNative,
+			Source:           agentproto.BinarySourceNative,
 		})
-		a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+		a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 			Installed:             true,
 			BinaryPath:            "/Users/dev/.local/bin/claude",
 			Version:               "2.0.50",
-			AuthStatus:            agentsvc.ClaudeAuthStatusAuthenticated,
-			Account:               agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+			AuthStatus:            agentproto.ClaudeAuthStatusAuthenticated,
+			Account:               agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
 			PlanLabel:             "Claude Max",
 			Probed:                true,
 			VersionUpgradeMessage: "Update Claude Code CLI (current v2.0.50) to unlock Claude Opus 4.7.",
-			Config: agentsvc.ClaudeConfig{
+			Config: agentproto.ClaudeConfig{
 				ActiveInstanceID:   "work",
 				ConfigDir:          "/Users/dev/.claude-work",
 				AutoCompactWindow:  300000,
-				IdleCompactionMode: agentsvc.ClaudeIdleCompactionBeforeExpiry,
+				IdleCompactionMode: agentproto.ClaudeIdleCompactionBeforeExpiry,
 				LaunchArgs:         "--chrome",
 				CustomModels:       []string{"anthropic/claude-sonnet-4"},
 				Env:                map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"},
-				Instances: []agentsvc.ClaudeAccountInstance{
-					{ID: agentsvc.DefaultClaudeInstanceID, Name: "Default"},
+				Instances: []agentproto.ClaudeAccountInstance{
+					{ID: agentproto.DefaultClaudeInstanceID, Name: "Default"},
 					{
 						ID:                 "work",
 						Name:               "Work",
 						ConfigDir:          "/Users/dev/.claude-work",
 						AutoCompactWindow:  300000,
-						IdleCompactionMode: agentsvc.ClaudeIdleCompactionBeforeExpiry,
+						IdleCompactionMode: agentproto.ClaudeIdleCompactionBeforeExpiry,
 						LaunchArgs:         "--chrome",
 						CustomModels:       []string{"anthropic/claude-sonnet-4"},
 						Env:                map[string]string{"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"},
 					},
 				},
 			},
-			Models: agentsvc.BuiltInClaudeModels(),
+			Models: agentproto.BuiltInClaudeModels(),
 		})
 		a.settings.navigateSubpage("agent_claude")
 
@@ -455,8 +456,8 @@ func TestClaudeRealLocalCLIProbeSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
-	if _, err := svc.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.ProviderBinaryConfig{
-		Mode:             agentsvc.BinaryModeCustom,
+	if _, err := svc.ConfigureExternalCLIBinary(ctx, agentproto.EngineClaude, agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: binPath,
 	}); err != nil {
 		t.Fatalf("ConfigureExternalCLIBinary: %v", err)
@@ -486,11 +487,11 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		Probed:     true,
-		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-		Models: []agentsvc.ModelOption{{
+		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+		Models: []agentproto.ModelOption{{
 			ID:                     "claude-opus-4-6",
 			Model:                  "claude-opus-4-6",
 			DisplayName:            "Claude Opus 4.6",
@@ -501,9 +502,9 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 			SupportsThinkingToggle: true,
 			SupportsUltracode:      true,
 		}},
-		Config: agentsvc.ClaudeConfig{
+		Config: agentproto.ClaudeConfig{
 			ActiveInstanceID: "default",
-			Instances: []agentsvc.ClaudeAccountInstance{
+			Instances: []agentproto.ClaudeAccountInstance{
 				{ID: "default", Name: "Personal"},
 				{ID: "work", Name: "Work"},
 			},
@@ -549,9 +550,9 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	clickBtn("Ultracode")
 	clickBtn("Work")
 
-	var planner *agentsvc.ExecutionProfile
+	var planner *agentproto.ExecutionProfile
 	for i := range a.agent.profiles {
-		if a.agent.profiles[i].ID == agentsvc.ProfileSlotPlanner {
+		if a.agent.profiles[i].ID == agentproto.ProfileSlotPlanner {
 			planner = &a.agent.profiles[i]
 			break
 		}
@@ -587,10 +588,10 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	a := newApp()
 	a.setTestGateway(gw)
 	a.persistSettings = true
-	claudeSt := agentsvc.ClaudeStatus{
+	claudeSt := agentproto.ClaudeStatus{
 		Installed: true,
 		Probed:    true,
-		Models: []agentsvc.ModelOption{{
+		Models: []agentproto.ModelOption{{
 			ID:                     "claude-opus-4-6",
 			Model:                  "claude-opus-4-6",
 			DisplayName:            "Claude Opus 4.6",
@@ -604,7 +605,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	thinkOff := false
 	ultraOn := true
 	a.setComposerSelectionForProjectFull("proj-claude", composerProjectSelection{
-		Engine:             agentsvc.EngineClaude,
+		Engine:             agentproto.EngineClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 		ContextWindow:      "1m",
@@ -666,12 +667,12 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	resetStr := now.Add(15 * time.Minute).Format(time.RFC3339)
 
 	// Pool has Opus 100% exhausted on seven_day_opus, Sonnet unaffected.
-	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
 		ReadAt: now.Format(time.RFC3339),
-		Accounts: []usagesvc.ProviderAccountLimits{{
-			Driver:     usagesvc.ProviderClaude,
+		Accounts: []kongproto.ProviderAccountLimits{{
+			Driver:     kongproto.ProviderClaude,
 			AccountKey: "default",
-			Windows: []usagesvc.LimitWindow{
+			Windows: []kongproto.LimitWindow{
 				{ID: "seven_day_opus", UsedPercent: 100, ResetsAt: resetStr},
 			},
 		}},
@@ -680,7 +681,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	blk := &UIBlock{ID: "blk-claude-cd", Kind: blockKindAgentChat}
 	pv := &agentPaneView{
 		pickerUI: paneModelPickerState{
-			engineOverride: agentsvc.EngineClaude,
+			engineOverride: agentproto.EngineClaude,
 			modelOverride:  "claude-opus-4-6",
 		},
 	}
@@ -708,21 +709,21 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	activeItem := &agentRenderItem{
 		ID:     "toolu_sub_9",
 		Kind:   "subagent",
-		Status: agentsvc.SubagentStatusRunning,
-		Subagents: []agentsvc.SubagentStateMeta{{
+		Status: agentproto.SubagentStatusRunning,
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "claude:task-sub-9",
 			Title:      "Explorer",
-			Status:     agentsvc.SubagentStatusRunning,
+			Status:     agentproto.SubagentStatusRunning,
 		}},
 	}
 	doneItem := &agentRenderItem{
 		ID:     "toolu_sub_done",
 		Kind:   "subagent",
-		Status: agentsvc.SubagentStatusCompleted,
-		Subagents: []agentsvc.SubagentStateMeta{{
+		Status: agentproto.SubagentStatusCompleted,
+		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "claude:task-sub-done",
 			Title:      "DoneWorker",
-			Status:     agentsvc.SubagentStatusCompleted,
+			Status:     agentproto.SubagentStatusCompleted,
 		}},
 	}
 	ttSubActive := ui.NewTester(func(c *ui.Context) {

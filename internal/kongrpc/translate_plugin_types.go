@@ -1,7 +1,7 @@
 package kongrpc
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/translate"
 )
 
@@ -60,14 +60,14 @@ type MeshTranslateInvokeInput struct {
 }
 
 type MeshTranslateInvokeOutput struct {
-	Translated      string                       `json:"translated,omitempty"`
-	BatchTranslated []string                     `json:"batch_translated,omitempty"`
-	ReadingText     string                       `json:"reading_text,omitempty"`
-	Phrases         []agentsvc.TranslationPhrase `json:"phrases,omitempty"`
-	ProviderKey     string                       `json:"provider_key,omitempty"`
-	Model           string                       `json:"model,omitempty"`
-	ProviderNodeID  string                       `json:"provider_node_id,omitempty"`
-	Cached          bool                         `json:"cached,omitempty"`
+	Translated      string                         `json:"translated,omitempty"`
+	BatchTranslated []string                       `json:"batch_translated,omitempty"`
+	ReadingText     string                         `json:"reading_text,omitempty"`
+	Phrases         []agentproto.TranslationPhrase `json:"phrases,omitempty"`
+	ProviderKey     string                         `json:"provider_key,omitempty"`
+	Model           string                         `json:"model,omitempty"`
+	ProviderNodeID  string                         `json:"provider_node_id,omitempty"`
+	Cached          bool                           `json:"cached,omitempty"`
 }
 
 type TranslationCacheStatsOutput struct {
@@ -79,7 +79,7 @@ type TranslationCacheClearOutput struct {
 }
 
 type SessionOverlayUpdatedEvent struct {
-	SessionID string                   `json:"session_id"`
-	ItemID    string                   `json:"item_id,omitempty"`
-	Overlay   agentsvc.TurnItemOverlay `json:"overlay"`
+	SessionID string                     `json:"session_id"`
+	ItemID    string                     `json:"item_id,omitempty"`
+	Overlay   agentproto.TurnItemOverlay `json:"overlay"`
 }

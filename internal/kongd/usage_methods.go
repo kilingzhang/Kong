@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 
 	"kong/internal/kongproto"
-	"kong/internal/usagesvc"
 )
 
 func (s *Server) dispatchUsageMethod(ctx context.Context, _ *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
@@ -17,7 +16,7 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *controlConn, method
 
 	switch method {
 	case "usage.summary":
-		var in usagesvc.SummaryInput
+		var in kongproto.SummaryInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -41,7 +40,7 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *controlConn, method
 		return marshalResp(s.usage.Limits(ctx, in.Refresh))
 
 	case "usage.limits.consumeResetCredit":
-		var in usagesvc.ConsumeResetCreditInput
+		var in kongproto.ConsumeResetCreditInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -54,7 +53,7 @@ func (s *Server) dispatchUsageMethod(ctx context.Context, _ *controlConn, method
 		return marshalResp(res)
 
 	case "usage.settings.update":
-		var patch usagesvc.UsageSettingsPatch
+		var patch kongproto.UsageSettingsPatch
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &patch); err != nil {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -150,7 +151,7 @@ func newHistoryPagingService(t *testing.T, turnIDs []string) (*agentsvc.Service,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentproto.Session) {
 		s.SetActiveNativeThreadID("thr-page")
 	}); err != nil {
 		t.Fatal(err)
@@ -208,7 +209,7 @@ func TestLoadOlderTurnsUnknownBoundaryReturnsNothing(t *testing.T) {
 	}
 }
 
-func turnIDs(turns []agentsvc.HydrateTurn) []string {
+func turnIDs(turns []agentproto.HydrateTurn) []string {
 	out := make([]string, len(turns))
 	for i, t := range turns {
 		out[i] = t.TurnID
@@ -221,12 +222,12 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 	wantAnswer := "**Repository status**\n- `main` has no commits yet: 0 commits.\n- No commit or branch was created. Personal submodule entries were cleared, and `.git/modules/example` no longer exists.\n\n" +
 		strings.Repeat("- Completed module cleanup and regression verification.\n", 60)
 
-	items := make([]agentsvc.TurnItem, 0, 740)
-	items = append(items, agentsvc.TurnItem{ID: "u-3", Kind: "user", Text: wantUser, Status: "completed"})
+	items := make([]agentproto.TurnItem, 0, 740)
+	items = append(items, agentproto.TurnItem{ID: "u-3", Kind: "user", Text: wantUser, Status: "completed"})
 	for i := range 730 {
 		switch {
 		case i == 120 || i == 380 || i == 610:
-			items = append(items, agentsvc.TurnItem{
+			items = append(items, agentproto.TurnItem{
 				ID:                  fmt.Sprintf("cmp-%d", i),
 				Kind:                "compaction",
 				Status:              "completed",
@@ -235,7 +236,7 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				DurationMs:          53000,
 			})
 		case i%3 == 0:
-			items = append(items, agentsvc.TurnItem{
+			items = append(items, agentproto.TurnItem{
 				ID:             fmt.Sprintf("th-%03d", i),
 				Kind:           "thought",
 				ThoughtSummary: "Checking repository references and test fixtures.",
@@ -244,10 +245,10 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				Status:         "completed",
 			})
 		case i%7 == 0:
-			items = append(items, agentsvc.TurnItem{
+			items = append(items, agentproto.TurnItem{
 				ID:   fmt.Sprintf("fc-%03d", i),
 				Kind: "file_change",
-				Changes: []agentsvc.FileChangeMeta{{
+				Changes: []agentproto.FileChangeMeta{{
 					Path:      fmt.Sprintf("internal/pkg/file_%03d.go", i),
 					Kind:      "update",
 					Additions: 14,
@@ -257,7 +258,7 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				Status: "completed",
 			})
 		default:
-			items = append(items, agentsvc.TurnItem{
+			items = append(items, agentproto.TurnItem{
 				ID:         fmt.Sprintf("cmd-%03d", i),
 				Kind:       "command",
 				Command:    fmt.Sprintf("go test ./internal/pkg_%03d", i),
@@ -267,11 +268,11 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 			})
 		}
 	}
-	items = append(items, agentsvc.TurnItem{ID: "a-3", Kind: "assistant", Text: wantAnswer, Status: "completed"})
+	items = append(items, agentproto.TurnItem{ID: "a-3", Kind: "assistant", Text: wantAnswer, Status: "completed"})
 
-	res := agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: "sess-heavy", Status: "idle"},
-		Turns: []agentsvc.HydrateTurn{{
+	res := agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "sess-heavy", Status: "idle"},
+		Turns: []agentproto.HydrateTurn{{
 			TurnID:     "turn-heavy",
 			Status:     "completed",
 			DurationMs: 4072330,
@@ -414,7 +415,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentproto.Session) {
 		s.SetActiveNativeThreadID("thr-pull")
 	}); err != nil {
 		t.Fatal(err)
@@ -443,7 +444,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 		}
 		offset = chunk.NextOffset
 	}
-	var pulledAns agentsvc.TurnItem
+	var pulledAns agentproto.TurnItem
 	if err := json.Unmarshal(assembled, &pulledAns); err != nil {
 		t.Fatalf("unmarshal pulled answer: %v", err)
 	}
@@ -456,7 +457,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	if err != nil || cmdChunk.HasMore {
 		t.Fatalf("LoadItemDetail(cmd-00): err=%v hasMore=%v", err, cmdChunk.HasMore)
 	}
-	var pulledCmd agentsvc.TurnItem
+	var pulledCmd agentproto.TurnItem
 	if err := json.Unmarshal(cmdChunk.Chunk, &pulledCmd); err != nil {
 		t.Fatal(err)
 	}
@@ -465,9 +466,9 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	}
 
 	// 4. LoadTurnItems pages omitted middle steps in exact chronological order under a tight budget.
-	tight := agentsvc.HydrateResult{
+	tight := agentproto.HydrateResult{
 		Session: sess,
-		Turns:   []agentsvc.HydrateTurn{agentsvc.TestCloneTurnForBudget(hyd.Turns[0])},
+		Turns:   []agentproto.HydrateTurn{agentsvc.TestCloneTurnForBudget(hyd.Turns[0])},
 	}
 	// Replace oversized answer with normal prose so tight budget exercises Phase 2 middle-step omission.
 	tight.Turns[0].Items[len(tight.Turns[0].Items)-1].Text = "Final short summary."
@@ -536,8 +537,8 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
-		s.UserSelection = agentsvc.NewUserSelectionProfile(agentsvc.EngineAntigravity, "gemini-4-carbon", "", "")
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentproto.Session) {
+		s.UserSelection = agentproto.NewUserSelectionProfile(agentproto.EngineAntigravity, "gemini-4-carbon", "", "")
 		s.SetActiveNativeThreadID("agy-thread-live-boundary")
 	}); err != nil {
 		t.Fatal(err)
@@ -546,11 +547,11 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	svc.TestSaveLocalHistory(agentsvc.TestLocalHistoryNamespaceAntigravity, sess.ID, agentsvc.TestPersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thread-live-boundary",
-		Turns: []agentsvc.HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "first question"},
 					{ID: "a-1", Kind: "assistant", Text: "first answer"},
 				},
@@ -558,7 +559,7 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 			{
 				TurnID: "turn-2",
 				Status: "completed",
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-2", Kind: "user", Text: "second question"},
 					{ID: "a-2", Kind: "assistant", Text: "second answer"},
 				},
@@ -567,7 +568,7 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	})
 
 	liveTurnID := "turn-live-3"
-	svc.TestInjectStreamState(sess.ID, liveTurnID, "cmd-live", agentsvc.TurnItem{
+	svc.TestInjectStreamState(sess.ID, liveTurnID, "cmd-live", agentproto.TurnItem{
 		ID:      "cmd-live",
 		Kind:    "command",
 		Command: "go test ./...",

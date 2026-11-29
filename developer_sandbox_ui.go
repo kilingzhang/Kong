@@ -1,7 +1,7 @@
 package main
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -18,7 +18,7 @@ func (a *app) fakeAgentSessionIDs() []string {
 		if sid, _ := splitServerEntityID(s.ID); sid != localServerID {
 			continue
 		}
-		if s.EffectiveEngine() == agentsvc.EngineFake {
+		if s.EffectiveEngine() == agentproto.EngineFake {
 			ids = append(ids, s.ID)
 		}
 	}
@@ -30,7 +30,7 @@ func (a *app) clearFakeEngineComposerOverrides() {
 		return
 	}
 	for pid, sel := range a.prefs.Composer.Projects {
-		if agentsvc.NormalizeEngine(sel.Engine) == agentsvc.EngineFake {
+		if agentproto.NormalizeEngine(sel.Engine) == agentproto.EngineFake {
 			a.setComposerSelectionForProjectFull(pid, composerProjectSelection{})
 		}
 	}
@@ -42,11 +42,11 @@ func (a *app) clearFakeEngineComposerOverrides() {
 			continue
 		}
 		pv := a.agent.ensurePaneView(blk.ID)
-		if agentsvc.NormalizeEngine(pv.pickerUI.engineOverride) != agentsvc.EngineFake {
+		if agentproto.NormalizeEngine(pv.pickerUI.engineOverride) != agentproto.EngineFake {
 			continue
 		}
 		if blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentsvc.EngineFake {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
 				continue
 			}
 		}

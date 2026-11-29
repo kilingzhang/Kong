@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"math"
 	"net/http"
 	"os"
@@ -240,7 +241,7 @@ func normalizeCursorPageEvents(q cursorScopeQuery, evs []map[string]any) ([]*Usa
 			out = append(out, nil)
 			continue
 		}
-		totals := TokenTotals{
+		totals := kongproto.TokenTotals{
 			UncachedInputTokens: nonNegInt64(tu["inputTokens"]),
 			CachedInputTokens:   nonNegInt64(tu["cacheReadTokens"]),
 			CacheCreationTokens: nonNegInt64(tu["cacheWriteTokens"]),
@@ -254,14 +255,14 @@ func normalizeCursorPageEvents(q cursorScopeQuery, evs []map[string]any) ([]*Usa
 		sid, _ := ev["conversationId"].(string)
 		ident, _ := json.Marshal([]any{q.teamID, tsMs, model, sid, totals, repCost})
 		out = append(out, &UsageRecord{
-			Provider:        ProviderCursor,
+			Provider:        kongproto.ProviderCursor,
 			TimestampMs:     tsMs,
 			Model:           model,
 			RateModel:       cursorRateModel(model),
 			SessionID:       sid,
 			Totals:          totals,
 			ReportedCostUSD: repCost,
-			Speed:           SpeedStandard,
+			Speed:           kongproto.SpeedStandard,
 			DedupeKey:       sha256HexString(string(ident)),
 		})
 	}
@@ -370,7 +371,7 @@ func (s *Service) scanCursor(
 	windowStartMs int64,
 	retentionCutoffMs int64,
 	forceRefresh bool,
-) []UsageSource {
+) []kongproto.UsageSource {
 	creds := discoverCursorCredentials(s)
 	if len(creds) == 0 {
 		return nil
@@ -398,7 +399,7 @@ func (s *Service) scanCursor(
 		retStartMs = windowStartMs
 	}
 
-	byAccount := make(map[string]UsageSource)
+	byAccount := make(map[string]kongproto.UsageSource)
 	for _, cred := range creds {
 		s.mu.Lock()
 		cached := s.quotas.cursorCache[cred.CacheKey]
@@ -464,13 +465,13 @@ func (s *Service) scanCursor(
 
 		if cached == nil {
 			if fetchErr != "" {
-				byAccount["cursor-account"] = UsageSource{
-					Fingerprint: SourceFingerprint{
+				byAccount["cursor-account"] = kongproto.UsageSource{
+					Fingerprint: kongproto.SourceFingerprint{
 						HostID:           "cursor.com",
-						Provider:         ProviderCursor,
+						Provider:         kongproto.ProviderCursor,
 						ResolvedHomePath: "cursor-account",
 					},
-					Status:  SourceStatusFailed,
+					Status:  kongproto.SourceStatusFailed,
 					Message: fetchErr,
 				}
 			}
@@ -487,14 +488,14 @@ func (s *Service) scanCursor(
 				sessions[rec.SessionID] = struct{}{}
 			}
 		}
-		status := SourceStatusOK
+		status := kongproto.SourceStatusOK
 		if fetchErr != "" {
-			status = SourceStatusPartial
+			status = kongproto.SourceStatusPartial
 		}
-		byAccount[sourcePath] = UsageSource{
-			Fingerprint: SourceFingerprint{
+		byAccount[sourcePath] = kongproto.UsageSource{
+			Fingerprint: kongproto.SourceFingerprint{
 				HostID:           "cursor.com",
-				Provider:         ProviderCursor,
+				Provider:         kongproto.ProviderCursor,
 				ResolvedHomePath: sourcePath,
 				VolumeID:         cached.AccountKey,
 			},
@@ -505,14 +506,14 @@ func (s *Service) scanCursor(
 		}
 	}
 
-	out := make([]UsageSource, 0, len(byAccount))
+	out := make([]kongproto.UsageSource, 0, len(byAccount))
 	for _, src := range byAccount {
 		out = append(out, src)
 	}
 	return out
 }
 
-func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
+func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 	creds := discoverCursorCredentials(s)
 	if len(creds) == 0 {
 		return nil
@@ -524,7 +525,7 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 	allowNet := s.allowNetworkFetch || s.httpClient != nil
 	baseClient := s.httpClient
 	if !refresh && !s.quotas.cursorLimitsAt.IsZero() && now.Sub(s.quotas.cursorLimitsAt) < 60*time.Second && s.quotas.cursorLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.quotas.cursorLastLimits...)
+		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.cursorLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -534,7 +535,7 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 	}
 
 	client := cursorNoRedirectClient(baseClient)
-	var out []ProviderAccountLimits
+	var out []kongproto.ProviderAccountLimits
 	for _, cred := range creds {
 		accKey := cred.Email
 		if accKey == "" {
@@ -543,8 +544,8 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 		accessToken := cred.AccessToken
 		if accessToken == "" && cred.APIKey != "" {
 			if cred.Endpoint != defaultCursorEndpoint {
-				out = append(out, ProviderAccountLimits{
-					Driver:            ProviderCursor,
+				out = append(out, kongproto.ProviderAccountLimits{
+					Driver:            kongproto.ProviderCursor,
 					AccountKey:        accKey,
 					Email:             cred.Email,
 					PlanType:          cred.PlanType,
@@ -557,8 +558,8 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 			var err error
 			accessToken, err = exchangeCursorAPIKey(ctx, client, cred.Endpoint, cred.APIKey)
 			if err != nil {
-				out = append(out, ProviderAccountLimits{
-					Driver:            ProviderCursor,
+				out = append(out, kongproto.ProviderAccountLimits{
+					Driver:            kongproto.ProviderCursor,
 					AccountKey:        accKey,
 					Email:             cred.Email,
 					PlanType:          cred.PlanType,
@@ -580,8 +581,8 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
-			out = append(out, ProviderAccountLimits{
-				Driver:            ProviderCursor,
+			out = append(out, kongproto.ProviderAccountLimits{
+				Driver:            kongproto.ProviderCursor,
 				AccountKey:        accKey,
 				Email:             cred.Email,
 				PlanType:          cred.PlanType,
@@ -603,8 +604,8 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 			} `json:"planUsage"`
 		}
 		if json.Unmarshal(raw, &body) != nil || body.PlanUsage == nil {
-			out = append(out, ProviderAccountLimits{
-				Driver:            ProviderCursor,
+			out = append(out, kongproto.ProviderAccountLimits{
+				Driver:            kongproto.ProviderCursor,
 				AccountKey:        accKey,
 				Email:             cred.Email,
 				PlanType:          cred.PlanType,
@@ -634,23 +635,23 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 			{id: "autoPercentUsed", label: "Cursor Models", val: body.PlanUsage.AutoPercentUsed},
 			{id: "apiPercentUsed", label: "Other Models", val: body.PlanUsage.ApiPercentUsed},
 		}
-		var windows []LimitWindow
+		var windows []kongproto.LimitWindow
 		for _, ws := range specs {
 			if ws.val == nil || math.IsNaN(*ws.val) || math.IsInf(*ws.val, 0) {
 				continue
 			}
-			windows = append(windows, LimitWindow{
+			windows = append(windows, kongproto.LimitWindow{
 				ID:                 ws.id,
-				Kind:               LimitWindowMonthly,
+				Kind:               kongproto.LimitWindowMonthly,
 				Label:              ws.label,
-				UsedPercent:        ClampPercent(*ws.val),
+				UsedPercent:        kongproto.ClampPercent(*ws.val),
 				WindowDurationMins: durMins,
 				ResetsAt:           resetsAt,
 			})
 		}
 		if len(windows) == 0 {
-			out = append(out, ProviderAccountLimits{
-				Driver:            ProviderCursor,
+			out = append(out, kongproto.ProviderAccountLimits{
+				Driver:            kongproto.ProviderCursor,
 				AccountKey:        accKey,
 				Email:             cred.Email,
 				PlanType:          cred.PlanType,
@@ -659,8 +660,8 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 			})
 			continue
 		}
-		out = append(out, ProviderAccountLimits{
-			Driver:     ProviderCursor,
+		out = append(out, kongproto.ProviderAccountLimits{
+			Driver:     kongproto.ProviderCursor,
 			AccountKey: accKey,
 			Email:      cred.Email,
 			PlanType:   cred.PlanType,
@@ -670,7 +671,7 @@ func (s *Service) probeCursorLimits(ctx context.Context, refresh bool) []Provide
 	}
 
 	s.mu.Lock()
-	s.quotas.cursorLastLimits = append([]ProviderAccountLimits(nil), out...)
+	s.quotas.cursorLastLimits = append([]kongproto.ProviderAccountLimits(nil), out...)
 	s.quotas.cursorLimitsAt = now
 	s.mu.Unlock()
 	return out

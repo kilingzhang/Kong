@@ -1,13 +1,13 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
@@ -67,10 +67,10 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	}
 
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex-local",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "local-codex-model",
 				DisplayName:            "Local Codex Model",
@@ -80,11 +80,11 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			},
 		},
 	}
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
-		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
 		Probed:     true,
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "local-claude-model",
 				DisplayName:            "Local Claude Model",
@@ -95,31 +95,31 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		},
 	})
 	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentsvc.ProviderBinaryState{
-		Driver:           agentsvc.EngineCodex,
+	a.agent.binCodex.binary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.100.0", // intentionally older than 0.165.0 to expose local footnote leak
-		Phase:            agentsvc.BinaryPhaseIdle,
+		Phase:            agentproto.BinaryPhaseIdle,
 	}
 
 	// Local projects & scheduled tasks
-	localIdx := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	localIdx := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "proj-local", Name: "LocalRepo", RootPath: "/tmp/local-repo"},
 		},
 	}
 	a.recordServerAgentIndex(localServerID, localIdx)
-	a.applyScheduledTasksList(localServerID, agentsvc.ScheduledTaskListResult{
+	a.applyScheduledTasksList(localServerID, agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
-		Tasks: []agentsvc.ScheduledTask{
+		Tasks: []agentproto.ScheduledTask{
 			{
 				ID:        "task-local",
 				Title:     "Local Morning Sync",
 				Prompt:    "Sync local repo",
 				Enabled:   true,
 				ProjectID: "proj-local",
-				Engine:    agentsvc.EngineCodex,
-				Schedule:  agentsvc.ScheduledTaskSchedule{Type: agentsvc.ScheduleTypeFixedTime, TimeOfDay: "09:00"},
+				Engine:    agentproto.EngineCodex,
+				Schedule:  agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "09:00"},
 			},
 		},
 	})
@@ -138,11 +138,11 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			Version: "0.9.9-dev",
 		},
 		providers: meshNodeProviderSnapshots{
-			claudeStatus: agentsvc.ClaudeStatus{
+			claudeStatus: agentproto.ClaudeStatus{
 				Installed:  true,
-				AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+				AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
 				Probed:     true,
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{
 						Model:                  "dev-claude-model",
 						DisplayName:            "Dev Claude Model",
@@ -157,23 +157,23 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	}}
 	a.gw.mu.Unlock()
 
-	remoteIdx := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{
+	remoteIdx := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
 			{ID: "proj-dev", Name: "DevRepo", RootPath: "/srv/dev-repo"},
 		},
 	}
 	a.recordServerAgentIndex("dev-host", remoteIdx)
-	a.applyScheduledTasksList("dev-host", agentsvc.ScheduledTaskListResult{
+	a.applyScheduledTasksList("dev-host", agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
-		Tasks: []agentsvc.ScheduledTask{
+		Tasks: []agentproto.ScheduledTask{
 			{
 				ID:        "task-dev",
 				Title:     "Dev Issue Triage",
 				Prompt:    "Triage dev issues",
 				Enabled:   true,
 				ProjectID: "proj-dev",
-				Engine:    agentsvc.EngineCodex,
-				Schedule:  agentsvc.ScheduledTaskSchedule{Type: agentsvc.ScheduleTypeFixedTime, TimeOfDay: "10:00"},
+				Engine:    agentproto.EngineCodex,
+				Schedule:  agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "10:00"},
 			},
 		},
 	})
@@ -183,11 +183,11 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	devSt.formState.draftReady = true
 	devSt.status = kongproto.ServerStatus{Running: true, Version: "0.9.9-dev"}
 	devSt.codexAgyBins.codexBinaryLoaded = true
-	devSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
-		Driver:           agentsvc.EngineCodex,
+	devSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.200.0", // newer than 0.165.0
-		Phase:            agentsvc.BinaryPhaseIdle,
+		Phase:            agentproto.BinaryPhaseIdle,
 	}
 	return a, devSt
 }
@@ -224,16 +224,16 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
 	a.settings.schedTasks.editorUI.pickerOpen = true
 	a.settings.schedTasks.editorUI.pickerListOpen = true
-	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineCodex
+	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
 	tt.Frame()
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
 	}
 
-	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "dev-codex-model",
 				DisplayName:            "Dev Codex Model",
@@ -266,7 +266,7 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 	// Toggling a favorite in dev-host's editor removes it from dev-host's per-node NodeConfig
 	// without touching local's NodeConfig or leaking local models into dev-host's filtered view.
-	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineClaude
+	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineClaude
 	a.settings.schedTasks.editorUI.pickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
@@ -286,9 +286,9 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
-	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running: true,
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "dev-codex-model",
 				DisplayName:            "Dev Codex Model",
@@ -298,21 +298,21 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 			},
 		},
 	})
-	a.agent.profiles = []agentsvc.ExecutionProfile{
+	a.agent.profiles = []agentproto.ExecutionProfile{
 		{
-			ID:                 agentsvc.ProfileSlotExecutor,
+			ID:                 agentproto.ProfileSlotExecutor,
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "local-codex-model",
 			Effort:             "medium",
 		},
 	}
 	devSt.extCatalogState.profilesLoaded = true
-	devSt.profiles = []agentsvc.ExecutionProfile{
+	devSt.profiles = []agentproto.ExecutionProfile{
 		{
-			ID:                 agentsvc.ProfileSlotExecutor,
+			ID:                 agentproto.ProfileSlotExecutor,
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "dev-codex-model",
 			Effort:             "high",
 		},
@@ -321,10 +321,10 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	a.settings.navigate(settingsCategoryIndex("integrations"))
 
 	// Execution Profiles display name must resolve from dev-host's Codex catalog, not local.
-	if got := a.profileModelDisplayName(a.msg(), agentsvc.DriverCodex, "codex:default", "dev-codex-model"); got != "Dev Codex Model" {
+	if got := a.profileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "dev-codex-model"); got != "Dev Codex Model" {
 		t.Fatalf("dev-host profileModelDisplayName = %q, want %q", got, "Dev Codex Model")
 	}
-	if got := a.profileModelDisplayName(a.msg(), agentsvc.DriverCodex, "codex:default", "local-codex-model"); got == "Local Codex Model" {
+	if got := a.profileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "local-codex-model"); got == "Local Codex Model" {
 		t.Fatalf("dev-host profileModelDisplayName leaked local Codex catalog: %q", got)
 	}
 
@@ -463,16 +463,16 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	// 4. Integrations: agentModelDisplayLabelForEngine must resolve remote Codex model,
 	//    Translation drafts must resync when dev-host NodeConfig arrives asynchronously,
 	//    and History Import / Profile status errors must be isolated per device.
-	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running: true,
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true},
 		},
 	})
-	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentsvc.EngineCodex, "dev-codex-model"); got != "Dev Codex Model" {
+	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, "dev-codex-model"); got != "Dev Codex Model" {
 		t.Fatalf("agentModelDisplayLabelForEngine(dev-host, codex) = %q, want Dev Codex Model", got)
 	}
-	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentsvc.EngineCodex, ""); got != "Dev Codex Model" {
+	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, ""); got != "Dev Codex Model" {
 		t.Fatalf("agentModelDisplayLabelForEngine(dev-host, codex, default) = %q, want Dev Codex Model", got)
 	}
 
@@ -535,14 +535,14 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 
 func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a, _ := seedTwoMachineSettingsApp(t)
-	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true},
 		},
 	})
-	a.applyAntigravityStatus("dev-host", agentsvc.AntigravityStatus{
+	a.applyAntigravityStatus("dev-host", agentproto.AntigravityStatus{
 		Installed: false,
 	})
 
@@ -566,7 +566,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 	a.gw.nodeConfigs["dev-host"] = devNC
 	a.gw.mu.Unlock()
-	favs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentsvc.EngineCodex)
+	favs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex)
 	if len(favs) != 2 {
 		t.Fatalf("dev-host favorites = %+v, want 2 valid dev-host models only", favs)
 	}
@@ -578,12 +578,12 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 
 	// 2. Model picker renders calm Loading indicator when engine catalog is actively fetching.
 	a.gw.mu.Lock()
-	a.gw.nodes["dev-host"].providers.daemonStatus = agentsvc.DaemonStatus{}
+	a.gw.nodes["dev-host"].providers.daemonStatus = agentproto.DaemonStatus{}
 	a.gw.nodes["dev-host"].providers.daemonLoaded = false
 	a.gw.nodes["dev-host"].providers.daemonLoading = true
 	a.gw.mu.Unlock()
 
-	if !a.modelCatalogLoadingForEngine("dev-host", agentsvc.EngineCodex) {
+	if !a.modelCatalogLoadingForEngine("dev-host", agentproto.EngineCodex) {
 		t.Fatal("expected modelCatalogLoadingForEngine(dev-host, codex) == true while daemonLoading")
 	}
 	a.selectSettingsTargetDevice("dev-host")
@@ -591,7 +591,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
 	a.settings.schedTasks.editorUI.pickerOpen = true
 	a.settings.schedTasks.editorUI.pickerListOpen = true
-	a.settings.schedTasks.editorUI.pickerScope = agentsvc.EngineCodex
+	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
 	a.settings.schedTasks.editorUI.pickerFavOnly = false
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
@@ -602,8 +602,8 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	// 3. External CLI model cache failure must NOT permanently lock extModelsLoaded=true,
 	//    and clearExternalEngineModelsCacheForServer must clear retry cooldown for that server only.
 	a.ensureExtCLIMaps()
-	devKey := a.externalEngineModelsKey("dev-host", agentsvc.EngineCursor)
-	localKey := a.externalEngineModelsKey(localServerID, agentsvc.EngineCursor)
+	devKey := a.externalEngineModelsKey("dev-host", agentproto.EngineCursor)
+	localKey := a.externalEngineModelsKey(localServerID, agentproto.EngineCursor)
 	a.agent.binExtB.extModelsLoaded[localKey] = true
 	a.agent.binExtB.extModelsFailedAt[devKey] = tt.Now()
 	if a.agent.binExtB.extModelsLoaded[devKey] {
@@ -633,11 +633,11 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *testing.T) {
 	a, _ := seedTwoMachineSettingsApp(t)
 	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
 		Installed:  true,
 		BinaryPath: "/usr/local/bin/agy",
-		Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
-		Models: []agentsvc.ModelOption{
+		Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
+		Models: []agentproto.ModelOption{
 			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", IsDefault: true},
 		},
 	}
@@ -675,42 +675,42 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 	a.agentSelectProjectForPane(blk.ID, "proj-local")
 	pv.pickerUI.modelPickerOpen = true
 	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentsvc.EngineAntigravity
+	pv.pickerUI.modelPickerScope = agentproto.EngineAntigravity
 
 	a.agentSelectProjectForPane(blk.ID, remoteProjID)
 	if pv.pickerUI.modelPickerScope != "" {
 		t.Fatalf("expected project switch to clear stale modelPickerScope, got %q", pv.pickerUI.modelPickerScope)
 	}
-	if preFavs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentsvc.EngineCodex); len(preFavs) != 0 {
+	if preFavs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex); len(preFavs) != 0 {
 		t.Fatalf("expected 0 favorites before dev-host catalogs load, got %+v", preFavs)
 	}
 	for _, ag := range a.availableComposerAgents(a.msg(), "dev-host") {
-		if ag.ID == agentsvc.EngineAntigravity {
+		if ag.ID == agentproto.EngineAntigravity {
 			t.Fatalf("unexpected uninstalled Antigravity on dev-host before status load")
 		}
 	}
 
 	// 2. Load dev-host status: Codex ready, Antigravity NOT installed, Claude installed but signed out.
-	a.applyCodexStatus("dev-host", agentsvc.DaemonStatus{
+	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true, SupportedEfforts: []string{"low", "high"}},
 		},
 	})
-	a.applyAntigravityStatus("dev-host", agentsvc.AntigravityStatus{Installed: false})
-	a.applyClaudeStatus("dev-host", agentsvc.ClaudeStatus{
+	a.applyAntigravityStatus("dev-host", agentproto.AntigravityStatus{Installed: false})
+	a.applyClaudeStatus("dev-host", agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/srv/bin/claude",
-		AuthStatus: agentsvc.ClaudeAuthStatusUnauthenticated,
-		Account:    agentsvc.AccountStatus{SignedIn: false},
+		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
+		Account:    agentproto.AccountStatus{SignedIn: false},
 	})
 
 	// Switching from local Mac (scope="antigravity") to @dev-host/proj-dev resets scope and hides Antigravity.
 	a.agentSelectProjectForPane(blk.ID, "proj-local")
 	pv.pickerUI.modelPickerOpen = true
 	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentsvc.EngineAntigravity
+	pv.pickerUI.modelPickerScope = agentproto.EngineAntigravity
 	a.agentSelectProjectForPane(blk.ID, remoteProjID)
 
 	tt := newTester(t, a)

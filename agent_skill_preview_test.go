@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -23,10 +23,10 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 		},
 	}
@@ -42,7 +42,7 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	if err := os.WriteFile(skillPath, []byte("# Review\n\nReview the current changes and report correctness issues.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.agent.statCaches.skillsByProject[proj.ID] = []agentsvc.SkillMeta{{
+	a.agent.statCaches.skillsByProject[proj.ID] = []agentproto.SkillMeta{{
 		Name:        "review",
 		Description: "Review the current changes and report correctness issues before they ship.",
 		Path:        skillPath,
@@ -72,7 +72,7 @@ func focusDraftWithSkill(t *testing.T, a *app, tt *testpreview.Tester) (ui.Rect,
 }
 
 func TestComposerSkillTokenScan(t *testing.T) {
-	skills := []agentsvc.SkillMeta{
+	skills := []agentproto.SkillMeta{
 		{Name: "review", Description: "Review changes", Path: "/tmp/review/SKILL.md", Enabled: true},
 		{Name: "off", Description: "Disabled", Path: "/tmp/off/SKILL.md", Enabled: false},
 	}
@@ -97,7 +97,7 @@ func TestComposerSkillTokenScan(t *testing.T) {
 
 func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	// 1. In artifacts_only mode, only artifacts + interface-craft exist (no literal "artideck" skill).
-	artifactsOnlySkills := []agentsvc.SkillMeta{
+	artifactsOnlySkills := []agentproto.SkillMeta{
 		{
 			Name:             "artifacts",
 			Description:      "Use when seeing decides faster than reading — or when they paste an Artideck Cloud link.",

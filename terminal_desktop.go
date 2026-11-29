@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/termsvc"
+	"kong/internal/kongrpc"
 )
 
 type paneTerminal = terminal.Terminal
@@ -61,7 +61,7 @@ func terminalReadyForStagedInput(term *paneTerminal, shell, staleText string, wa
 	return waited >= 1200*time.Millisecond
 }
 
-func (a *app) newClientTerminal(blockID string, conn *termsvc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, terminalAppliedStructuralOpts, error) {
+func (a *app) newClientTerminal(blockID string, conn *kongrpc.StreamConn, terminalID string, remote bool) (*terminal.Terminal, terminalAppliedStructuralOpts, error) {
 	light, dark := a.resolvedTerminalThemes()
 	structOpts := a.currentTerminalStructuralOpts()
 	minContrast := float32(a.prefs.Terminal.MinContrast)

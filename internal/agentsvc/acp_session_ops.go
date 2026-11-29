@@ -5,21 +5,22 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
 func isNonAntigravityACPEngine(engine string) bool {
-	switch NormalizeEngine(engine) {
-	case EngineOpenCode, EngineGrok, EnginePi, EngineKimi, EngineCursor:
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EnginePi, agentproto.EngineKimi, agentproto.EngineCursor:
 		return true
 	default:
 		return false
 	}
 }
 
-func (s *Service) usesSharedAntigravityRuntime(sess Session) bool {
-	if sess.EffectiveEngine() != EngineAntigravity {
+func (s *Service) usesSharedAntigravityRuntime(sess agentproto.Session) bool {
+	if sess.EffectiveEngine() != agentproto.EngineAntigravity {
 		return false
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
@@ -29,30 +30,30 @@ func (s *Service) usesSharedAntigravityRuntime(sess Session) bool {
 	return strings.EqualFold(strings.TrimSpace(drv.Name()), DriverAntigravity)
 }
 
-func (s *Service) isGenericACPSession(sess Session) bool {
+func (s *Service) isGenericACPSession(sess agentproto.Session) bool {
 	if s.usesSharedAntigravityRuntime(sess) {
 		return false
 	}
 	drv := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
 	inst := strings.ToLower(strings.TrimSpace(sess.UserSelection.ProviderInstanceID))
-	if drv == DriverACP || strings.HasPrefix(inst, "acp:") || drv == DriverPi || strings.HasPrefix(inst, "pi:") {
+	if drv == agentproto.DriverACP || strings.HasPrefix(inst, "acp:") || drv == agentproto.DriverPi || strings.HasPrefix(inst, "pi:") {
 		return true
 	}
 	return isNonAntigravityACPEngine(sess.EffectiveEngine())
 }
 
 // HydrateACPDriverSession hydrates a generic ACP/Pi session via the unified HistoryProvider contract.
-func (s *Service) HydrateACPDriverSession(ctx context.Context, sess Session) (HydrateResult, error) {
+func (s *Service) HydrateACPDriverSession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
 	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
 }
 
 // LoadACPDriverTurns loads persisted generic ACP/Pi turns via the unified HistoryProvider contract.
-func (s *Service) LoadACPDriverTurns(_ context.Context, sess Session) (HistorySnapshot, error) {
+func (s *Service) LoadACPDriverTurns(_ context.Context, sess agentproto.Session) (HistorySnapshot, error) {
 	return s.loadLocalHistorySnapshot(localHistoryNamespaceACP, sess, ""), nil
 }
 
 // ForkACPDriverSession forks a generic ACP/Pi session via the unified SessionForkDriver contract.
-func (s *Service) ForkACPDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) ForkACPDriverSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	return s.forkACPSession(ctx, sess, proj, opts)
 }
 
@@ -68,7 +69,7 @@ func (s *Service) resolveSessionModelContextWindow(sessionID string) int {
 // T3 Code's handoff budget (<= 16 KB default / <= 64 KB hard cap, minus current user prompt & attachments).
 // If a pre-persisted legacy digest exceeds the live budget and local turns are available, it re-selects
 // intact messages using BuildPortableHistoryHandoff before falling back to EnforceInlineContextBudget.
-func (s *Service) enforceSessionInlineContextBudget(sess Session, sideContext string, budgetIn HandoffBudgetInput) string {
+func (s *Service) enforceSessionInlineContextBudget(sess agentproto.Session, sideContext string, budgetIn HandoffBudgetInput) string {
 	trimmed := strings.TrimSpace(sideContext)
 	if trimmed == "" {
 		return ""
@@ -95,10 +96,10 @@ func (s *Service) enforceSessionInlineContextBudget(sess Session, sideContext st
 //  1. Try native ACP `session/fork` when forking from session head and the ACP backend negotiated sessionCapabilities.fork.
 //  2. If `session/fork` is not supported (ErrUnsupportedCapability), unavailable, fails, or forking mid-history,
 //     automatically fall back to a fresh native session carrying a strictly budgeted portable history handoff.
-func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) forkACPSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
@@ -123,16 +124,16 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	forked, snap = s.finalizeForkedLocalHistory(sess.ID, forked, snap, localHistoryNamespaceACP, newNativeThreadID, forkedTurns)
 	s.notifyIndexChanged(snap)
 	return forked, s.withPendingCounts(snap), nil
 }
 
-func sliceTurnsForFork(allTurns []HydrateTurn, opts ForkSessionOptions) ([]HydrateTurn, bool) {
+func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool) {
 	limit := len(allTurns)
-	var forkedTurns []HydrateTurn
+	var forkedTurns []agentproto.HydrateTurn
 	if !opts.ExcludeTurns {
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
 			for i, t := range allTurns {
@@ -142,7 +143,7 @@ func sliceTurnsForFork(allTurns []HydrateTurn, opts ForkSessionOptions) ([]Hydra
 				}
 			}
 		}
-		forkedTurns = make([]HydrateTurn, limit)
+		forkedTurns = make([]agentproto.HydrateTurn, limit)
 		for i := 0; i < limit; i++ {
 			forkedTurns[i] = cloneTurnForBudget(allTurns[i])
 		}
@@ -153,7 +154,7 @@ func sliceTurnsForFork(allTurns []HydrateTurn, opts ForkSessionOptions) ([]Hydra
 	return forkedTurns, isForkAtHead
 }
 
-func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked Session, snap IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []HydrateTurn) (Session, IndexSnapshot) {
+func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentproto.Session, snap agentproto.IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []agentproto.HydrateTurn) (agentproto.Session, agentproto.IndexSnapshot) {
 	if len(forkedTurns) > 0 {
 		s.saveLocalHistory(namespace, forked.ID, persistedSessionHistory{
 			SessionID: forked.ID,
@@ -172,7 +173,7 @@ func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked Session
 			},
 		)
 		if strings.TrimSpace(handoffCtx) != "" {
-			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
+			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *agentproto.Session) {
 				sc := st.EnsureSideChatState()
 				sc.ContextFraming = "This session was forked from an earlier conversation. Continue using the prior conversation history below."
 				sc.ContextDigest = handoffCtx
@@ -186,7 +187,7 @@ func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked Session
 	return forked, snap
 }
 
-func (s *Service) tryNativeACPFork(ctx context.Context, sess Session, proj Project, srcNativeID, effRuntime string) string {
+func (s *Service) tryNativeACPFork(ctx context.Context, sess agentproto.Session, proj agentproto.Project, srcNativeID, effRuntime string) string {
 	// 1. Prefer the active live ProviderSession if alive (avoids spawning an extra ACP process).
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sess.ID]
@@ -202,7 +203,7 @@ func (s *Service) tryNativeACPFork(ctx context.Context, sess Session, proj Proje
 		}
 	}
 	// 2. Otherwise try opening a forked session via the registered ACP ProviderDriver.
-	drv, ok := s.Driver(DriverACP)
+	drv, ok := s.Driver(agentproto.DriverACP)
 	if !ok || drv == nil {
 		return ""
 	}
@@ -223,15 +224,15 @@ func (s *Service) tryNativeACPFork(ctx context.Context, sess Session, proj Proje
 	return forkedID
 }
 
-func (s *Service) rollbackACPSession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
+func (s *Service) rollbackACPSession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
 	return s.rollbackLocalHistorySession(ctx, sess, localHistoryNamespaceACP, numTurns)
 }
 
-func (s *Service) revertACPSession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) revertACPSession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
 	return s.revertLocalHistorySession(ctx, sess, localHistoryNamespaceACP, "ACP", beforeTurnID)
 }
 
-func (s *Service) rollbackLocalHistorySession(ctx context.Context, sess Session, namespace string, numTurns uint32) (HydrateResult, error) {
+func (s *Service) rollbackLocalHistorySession(ctx context.Context, sess agentproto.Session, namespace string, numTurns uint32) (agentproto.HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
 	}
@@ -243,7 +244,7 @@ func (s *Service) rollbackLocalHistorySession(ctx context.Context, sess Session,
 	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
 }
 
-func (s *Service) revertLocalHistorySession(ctx context.Context, sess Session, namespace, engineLabel, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) revertLocalHistorySession(ctx context.Context, sess agentproto.Session, namespace, engineLabel, beforeTurnID string) (agentproto.HydrateResult, error) {
 	hist := s.loadLocalHistory(namespace, sess.ID)
 	keep := -1
 	for i, t := range hist.Turns {
@@ -253,12 +254,12 @@ func (s *Service) revertLocalHistorySession(ctx context.Context, sess Session, n
 		}
 	}
 	if keep < 0 {
-		return HydrateResult{}, errors.New("turn not found in " + engineLabel + " session history")
+		return agentproto.HydrateResult{}, errors.New("turn not found in " + engineLabel + " session history")
 	}
 	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
 }
 
-func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess Session, namespace string, hist persistedSessionHistory, keep int) (HydrateResult, error) {
+func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist persistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
@@ -277,7 +278,7 @@ func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess Session, nam
 	return s.hydrateLocalSession(ctx, sess, namespace)
 }
 
-func (s *Service) commitRewoundSessionState(sess Session, oldThreadID string, keptTurns []HydrateTurn, messageCount int) Session {
+func (s *Service) commitRewoundSessionState(sess agentproto.Session, oldThreadID string, keptTurns []agentproto.HydrateTurn, messageCount int) agentproto.Session {
 	handoffCtx := BuildPortableHistoryHandoff(
 		"rewind_history",
 		sess.ID,
@@ -287,7 +288,7 @@ func (s *Service) commitRewoundSessionState(sess Session, oldThreadID string, ke
 			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
 		},
 	)
-	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
+	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *agentproto.Session) bool {
 		st.ClearActiveProviderThread()
 		st.Status = "idle"
 		st.TurnStartedAt = nil
@@ -310,7 +311,7 @@ func (s *Service) commitRewoundSessionState(sess Session, oldThreadID string, ke
 		sess = updated
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,
 		ThreadID:  oldThreadID,

@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 )
 
 type leafPaneRenderSpec struct {
@@ -85,7 +85,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 	leaf.Children(func() {
 		isCreationPane := false
 		isSideChatPane := false
-		var companionSess agentsvc.Session
+		var companionSess agentproto.Session
 		var creationPV *agentPaneView
 		if blk.Kind == blockKindAgentChat {
 			proj, _ := a.agentPaneProject(blk)

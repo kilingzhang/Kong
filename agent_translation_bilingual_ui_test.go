@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/internal/speech"
 	"kong/locales"
@@ -111,7 +111,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 		Kind:      "commentary",
 		Text:      "Checking the starter state machine first.",
 		Completed: true,
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
@@ -130,14 +130,14 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 		Text:      enReply,
 		Completed: true,
 		Status:    "completed",
-		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 			translationPluginID: {
 				PluginID:    translationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
 				Translated:  zhReply,
 				ReadingText: zhReply,
-				Phrases: []agentsvc.TranslationPhrase{
+				Phrases: []agentproto.TranslationPhrase{
 					{
 						Expression: "shared references",
 						Meaning:    "共享引用",

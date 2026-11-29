@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"math"
 	"slices"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 type agentSideChatTurnReq struct {
@@ -20,9 +19,9 @@ type agentSideChatTurnReq struct {
 	sandboxMode string
 	serviceTier string
 	atts        []string
-	media       []agentsvc.MediaInput
-	skills      []agentsvc.SkillInput
-	mentions    []agentsvc.MentionInput
+	media       []agentproto.MediaInput
+	skills      []agentproto.SkillInput
+	mentions    []agentproto.MentionInput
 }
 
 type agentSideChatStartInput struct {
@@ -32,15 +31,15 @@ type agentSideChatStartInput struct {
 	prompt          string
 	fromComposer    bool
 	hasInput        bool
-	parent          agentsvc.Session
+	parent          agentproto.Session
 	blk             *UIBlock
 	pv              *agentPaneView
 	wl              *workspaceLayout
 	atts            []string
-	media           []agentsvc.MediaInput
-	skills          []agentsvc.SkillInput
-	origMentions    []agentsvc.MentionInput
-	mentions        []agentsvc.MentionInput
+	media           []agentproto.MediaInput
+	skills          []agentproto.SkillInput
+	origMentions    []agentproto.MentionInput
+	mentions        []agentproto.MentionInput
 	onAccepted      func()
 	restoreDraft    func()
 	stillOnParent   func() bool
@@ -58,7 +57,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 		return
 	}
 	model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
-	opts := agentsvc.CreateSideChatOptions{
+	opts := agentproto.CreateSideChatOptions{
 		ParentSessionID: parent.ID,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -78,7 +77,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 		}
 		a.recordDiag("agent", "sidechat.open_failed", fields)
 	}
-	startFinished := func(sess agentsvc.Session, err error) {
+	startFinished := func(sess agentproto.Session, err error) {
 		a.finishAgentPendingOp(key)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
@@ -120,7 +119,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 		}
 		a.invalidateAllWindows()
 	}
-	apply := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+	apply := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
 			a.inheritTranslationSessionOverride(parentSessionID, sess.ID)
@@ -167,8 +166,8 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 		ctx, cancel := context.WithTimeout(context.Background(), agentSideChatOpTimeout)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.create", opts, &out)
 		a.agentRunMain(func() {
@@ -241,7 +240,7 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	pv.scroll.Y = math.MaxFloat32
 	a.invalidateAllWindows()
 
-	opts := agentsvc.CreateSideChatOptions{
+	opts := agentproto.CreateSideChatOptions{
 		ParentSessionID: parent.ID,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -257,7 +256,7 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 		}
 		a.invalidateAllWindows()
 	}
-	bindAndStart := func(sess agentsvc.Session, snap *agentsvc.IndexSnapshot) {
+	bindAndStart := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
 			a.inheritTranslationSessionOverride(parent.ID, sess.ID)
@@ -309,8 +308,8 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 		ctx, cancel := context.WithTimeout(context.Background(), agentSideChatOpTimeout)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.sidechat.create", opts, &out)
 		a.agentRunMain(func() {

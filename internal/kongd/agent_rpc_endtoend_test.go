@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -194,26 +195,26 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	if err := os.WriteFile(memoryPath, []byte("heading\nCited statement\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var sources []agentsvc.MemoryCitationSource
-	if _, err := c.Call(ctx, "agent.memory_citations.read", []agentsvc.MemoryCitationEntryMeta{
+	var sources []agentproto.MemoryCitationSource
+	if _, err := c.Call(ctx, "agent.memory_citations.read", []agentproto.MemoryCitationEntryMeta{
 		{Path: "MEMORY.md", LineStart: 2, LineEnd: 2},
 		{Path: "missing.md", LineStart: 1, LineEnd: 1},
 	}, &sources); err != nil {
 		t.Fatalf("agent.memory_citations.read: %v", err)
 	}
-	if len(sources) != 2 || sources[0] != (agentsvc.MemoryCitationSource{Path: memoryPath, Excerpt: "Cited statement"}) ||
-		sources[1] != (agentsvc.MemoryCitationSource{}) {
+	if len(sources) != 2 || sources[0] != (agentproto.MemoryCitationSource{Path: memoryPath, Excerpt: "Cited statement"}) ||
+		sources[1] != (agentproto.MemoryCitationSource{}) {
 		t.Fatalf("unexpected memory sources: %+v", sources)
 	}
 
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := c.Call(ctx, "agent.project.add", map[string]any{"name": "RPC", "root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessOut struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := c.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Base"}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
@@ -223,10 +224,10 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	}
 
 	var forkOut struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
-	if _, err := c.Call(ctx, "agent.session.fork", agentsvc.ForkSessionOptions{SessionID: sessOut.Session.ID}, &forkOut); err != nil {
+	if _, err := c.Call(ctx, "agent.session.fork", agentproto.ForkSessionOptions{SessionID: sessOut.Session.ID}, &forkOut); err != nil {
 		t.Fatalf("agent.session.fork: %v", err)
 	}
 	if forkOut.Session.Lineage.ForkedFromID != sessOut.Session.ID {
@@ -250,8 +251,8 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		{"agent.session.rollback", map[string]any{"session_id": sessOut.Session.ID, "num_turns": 1}},
 		{"agent.session.revert", map[string]any{"session_id": sessOut.Session.ID, "before_turn_id": "t-1"}},
 		{"agent.session.mark_read", map[string]any{"session_id": sessOut.Session.ID}},
-		{"provider.external_sessions.sync", map[string]any{"driver": agentsvc.EngineCodex, "project_id": projOut.Project.ID}},
-		{"agent.review.start", agentsvc.ReviewStartOptions{SessionID: sessOut.Session.ID, TargetKind: "uncommittedChanges"}},
+		{"provider.external_sessions.sync", map[string]any{"driver": agentproto.EngineCodex, "project_id": projOut.Project.ID}},
+		{"agent.review.start", agentproto.ReviewStartOptions{SessionID: sessOut.Session.ID, TargetKind: "uncommittedChanges"}},
 	} {
 		if _, err := c.Call(ctx, call.method, call.params, nil); err != nil {
 			t.Fatalf("%s failed: %v", call.method, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 
@@ -121,7 +122,7 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 		{ID: "u-ds", TurnID: "turn-ds", Kind: "user", Completed: true, Status: "completed", Text: "实现和设计不一致"},
 		{ID: "th-ds", TurnID: "turn-ds", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "对比截图差异"},
 		{ID: "cmd-ds", TurnID: "turn-ds", Kind: "command", Completed: true, Status: "completed", Command: "git diff", DurationMs: 120_000},
-		{ID: "fc-ds", TurnID: "turn-ds", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 71_000, Changes: []agentsvc.FileChangeMeta{{Path: "list.go", Kind: "update"}}},
+		{ID: "fc-ds", TurnID: "turn-ds", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 71_000, Changes: []agentproto.FileChangeMeta{{Path: "list.go", Kind: "update"}}},
 		{ID: "cm-ds", TurnID: "turn-ds", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "已按设计统一列表间距与溢出截断逻辑。"},
 	}
 	for _, it := range sv.items {
@@ -185,29 +186,29 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.bindActivePaneToSession(sess.ID)
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		Type:      "turn_started",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		ItemID:    "u-bf",
 		Type:      "item_completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "u-bf",
 			Kind:   "user",
 			Status: "completed",
 			Text:   "Fix missing output",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		ItemID:    "cmd-bf",
 		Type:      "item_completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:         "cmd-bf",
 			Kind:       "command",
 			Status:     "completed",
@@ -217,13 +218,13 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	})
 	// Simulate missed item_started / agent_delta / item_completed for ans-bf,
 	// with turn_completed carrying the authoritative TurnItems snapshot.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID:  sess.ID,
 		TurnID:     "turn-bf",
 		Type:       "turn_completed",
 		Status:     "completed",
 		DurationMs: 4_000,
-		TurnItems: []agentsvc.TurnItem{
+		TurnItems: []agentproto.TurnItem{
 			{ID: "u-bf", Kind: "user", Status: "completed", Text: "Fix missing output"},
 			{ID: "th-bf", Kind: "thought", Status: "completed", ThoughtSummary: "Verified package types"},
 			{ID: "cmd-bf", Kind: "command", Status: "completed", Command: "go vet ./...", DurationMs: 4_000},
@@ -331,7 +332,7 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sessA, sessB agentsvc.Session
+	var sessA, sessB agentproto.Session
 	for _, s := range snap.Sessions {
 		switch s.ActiveNativeThreadID() {
 		case "thr-a":

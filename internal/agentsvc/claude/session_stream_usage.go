@@ -6,6 +6,7 @@ package claude
 
 import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
@@ -393,7 +394,7 @@ func (s *Session) recordClaudeStepUsage(nativeID, turnID string, u claudeStreamM
 		speedModel = ""
 	}
 	ctxWin := s.resolveContextWindowLocked(nil)
-	stepSnap := &agentsvc.TokenUsageSnapshot{
+	stepSnap := &agentproto.TokenUsageSnapshot{
 		LastTurnTotalTokens:       inTok + outTok,
 		LastInputTokens:           inTok,
 		LastCachedInputTokens:     cachedTok,
@@ -409,7 +410,7 @@ func (s *Session) recordClaudeStepUsage(nativeID, turnID string, u claudeStreamM
 	cacheTTL := s.usage.promptCacheTTLMs
 	s.mu.Unlock()
 
-	emitSnap := &agentsvc.TokenUsageSnapshot{
+	emitSnap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               max(cum.TotalTokens, cum.TotalTokens+stepCum.TotalTokens+cumStepIn+cumStepOut),
 		InputTokens:               cum.InputTokens + stepCum.InputTokens + cumStepIn,
 		CachedInputTokens:         cum.CachedInputTokens + stepCum.CachedInputTokens + cumStepCached,
@@ -425,7 +426,7 @@ func (s *Session) recordClaudeStepUsage(nativeID, turnID string, u claudeStreamM
 		ModelContextWindow:        ctxWin,
 		PromptCacheTTLMs:          cacheTTL,
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
@@ -458,13 +459,13 @@ func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *
 			return &v
 		}
 	}
-	wantCanon := agentsvc.ResolveClaudeReportedModelSlug(s.model)
+	wantCanon := agentproto.ResolveClaudeReportedModelSlug(s.model)
 	var reportedMatched int64
 	for k, w := range reportedWindows {
 		if w <= 0 {
 			continue
 		}
-		if wantCanon != "" && agentsvc.ResolveClaudeReportedModelSlug(k) == wantCanon && w > reportedMatched {
+		if wantCanon != "" && agentproto.ResolveClaudeReportedModelSlug(k) == wantCanon && w > reportedMatched {
 			reportedMatched = w
 		}
 	}
@@ -498,7 +499,7 @@ func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *
 		if w <= 0 {
 			continue
 		}
-		if wantCanon != "" && agentsvc.ResolveClaudeReportedModelSlug(k) == wantCanon && w > cachedMatched {
+		if wantCanon != "" && agentproto.ResolveClaudeReportedModelSlug(k) == wantCanon && w > cachedMatched {
 			cachedMatched = w
 		}
 	}
@@ -506,7 +507,7 @@ func (s *Session) resolveContextWindowLocked(reportedWindows map[string]int64) *
 		return &cachedMatched
 	}
 
-	if w := agentsvc.ResolveClaudeEffectiveContextTokens(s.model, s.contextWindow); w > 0 {
+	if w := agentproto.ResolveClaudeEffectiveContextTokens(s.model, s.contextWindow); w > 0 {
 		return &w
 	}
 	var maxWin int64

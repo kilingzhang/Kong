@@ -1,41 +1,40 @@
 package agentchat
 
 import (
+	"kong/internal/agentproto"
 	"maps"
 	"slices"
 	"sort"
 	"strings"
-
-	"kong/internal/agentsvc"
 )
 
 // PersistedDraft holds a server-synced composer draft for a bound session or
 // an unbound project draft pane.
 type PersistedDraft struct {
-	Key                      string                  `json:"key"`
-	SessionID                string                  `json:"sessionId,omitempty"`
-	ProjectID                string                  `json:"projectId,omitempty"`
-	Draft                    string                  `json:"draft,omitempty"`
-	EngineOverride           string                  `json:"engineOverride,omitempty"`
-	ModelOverride            string                  `json:"modelOverride,omitempty"`
-	EffortOverride           string                  `json:"effortOverride,omitempty"`
-	SandboxOverride          string                  `json:"sandboxOverride,omitempty"`
-	ContextWindowOverride    string                  `json:"contextWindowOverride,omitempty"`
-	AlwaysThinkingOverride   *bool                   `json:"alwaysThinkingOverride,omitempty"`
-	UltracodeOverride        *bool                   `json:"ultracodeOverride,omitempty"`
-	ProviderInstanceOverride string                  `json:"providerInstanceOverride,omitempty"`
-	Attachments              []string                `json:"attachments,omitempty"`
-	Media                    []agentsvc.MediaInput   `json:"media,omitempty"`
-	SelectedSkills           []agentsvc.SkillInput   `json:"selectedSkills,omitempty"`
-	Mentions                 []agentsvc.MentionInput `json:"mentions,omitempty"`
-	ReqActiveID              string                  `json:"reqActiveId,omitempty"`
-	ReqQuestionIdx           int                     `json:"reqQuestionIdx,omitempty"`
-	ReqScopeSession          bool                    `json:"reqScopeSession,omitempty"`
-	ReqDraftAnswers          map[string][]string     `json:"reqDraftAnswers,omitempty"`
-	ReqOtherSelected         map[string]bool         `json:"reqOtherSelected,omitempty"`
-	ReqOtherText             map[string]string       `json:"reqOtherText,omitempty"`
-	ReqMultiSelect           map[string]bool         `json:"reqMultiSelect,omitempty"`
-	UpdatedAtMs              int64                   `json:"updatedAtMs,omitempty"`
+	Key                      string                    `json:"key"`
+	SessionID                string                    `json:"sessionId,omitempty"`
+	ProjectID                string                    `json:"projectId,omitempty"`
+	Draft                    string                    `json:"draft,omitempty"`
+	EngineOverride           string                    `json:"engineOverride,omitempty"`
+	ModelOverride            string                    `json:"modelOverride,omitempty"`
+	EffortOverride           string                    `json:"effortOverride,omitempty"`
+	SandboxOverride          string                    `json:"sandboxOverride,omitempty"`
+	ContextWindowOverride    string                    `json:"contextWindowOverride,omitempty"`
+	AlwaysThinkingOverride   *bool                     `json:"alwaysThinkingOverride,omitempty"`
+	UltracodeOverride        *bool                     `json:"ultracodeOverride,omitempty"`
+	ProviderInstanceOverride string                    `json:"providerInstanceOverride,omitempty"`
+	Attachments              []string                  `json:"attachments,omitempty"`
+	Media                    []agentproto.MediaInput   `json:"media,omitempty"`
+	SelectedSkills           []agentproto.SkillInput   `json:"selectedSkills,omitempty"`
+	Mentions                 []agentproto.MentionInput `json:"mentions,omitempty"`
+	ReqActiveID              string                    `json:"reqActiveId,omitempty"`
+	ReqQuestionIdx           int                       `json:"reqQuestionIdx,omitempty"`
+	ReqScopeSession          bool                      `json:"reqScopeSession,omitempty"`
+	ReqDraftAnswers          map[string][]string       `json:"reqDraftAnswers,omitempty"`
+	ReqOtherSelected         map[string]bool           `json:"reqOtherSelected,omitempty"`
+	ReqOtherText             map[string]string         `json:"reqOtherText,omitempty"`
+	ReqMultiSelect           map[string]bool           `json:"reqMultiSelect,omitempty"`
+	UpdatedAtMs              int64                     `json:"updatedAtMs,omitempty"`
 }
 
 // DraftSnapshot is a comparable immutable snapshot of composer fields used for
@@ -52,9 +51,9 @@ type DraftSnapshot struct {
 	UltracodeOverride        *bool
 	ProviderInstanceOverride string
 	Attachments              []string
-	Media                    []agentsvc.MediaInput
-	SelectedSkills           []agentsvc.SkillInput
-	Mentions                 []agentsvc.MentionInput
+	Media                    []agentproto.MediaInput
+	SelectedSkills           []agentproto.SkillInput
+	Mentions                 []agentproto.MentionInput
 	ReqActiveID              string
 	ReqQuestionIdx           int
 	ReqScopeSession          bool

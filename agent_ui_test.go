@@ -25,7 +25,6 @@ import (
 
 	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -65,21 +64,21 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	click(t, tt, "Session B")
 
 	// Emit a message event belonging exclusively to Session A.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessA.ID,
 		TurnID:    "t1",
 		ItemID:    "msg-a1",
 		Type:      "item_started",
 		Status:    "assistant",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessA.ID,
 		TurnID:    "t1",
 		ItemID:    "msg-a1",
 		Type:      "agent_delta",
 		Delta:     "Hello from Alpha only",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID:  sessA.ID,
 		TurnID:     "t1",
 		ItemID:     "msg-a1",
@@ -554,10 +553,10 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sessActive.ID)
 	tt.Frame()
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sessActive.ID, TurnID: "t1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sessActive.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "hello"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sessActive.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", Text: "hi there"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sessActive.ID, TurnID: "t1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessActive.ID, TurnID: "t1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessActive.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "hello"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessActive.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", Text: "hi there"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessActive.ID, TurnID: "t1", Status: "completed"})
 	tt.Frame()
 	if tt.HasText(a.msg().AgentEmptySessionReady()) {
 		t.Fatal("expected bound session to show its timeline, not the New Session hero")
@@ -751,7 +750,7 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: false, CodexPath: ""}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
 
 	proj, _, err := h.svc.AddProject("banner-proj", h.repoDir)
 	if err != nil {
@@ -778,7 +777,7 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 
 	// Switch to auth required state + narrow 720x480 geometry + live ZH switch.
 	a.agent.providerStat.daemon.CodexPath = "/opt/homebrew/bin/codex"
-	a.agent.providerStat.daemon.Account = agentsvc.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
+	a.agent.providerStat.daemon.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
 	tt.SetSize(720, 480)
 	a.setLanguage("zh-Hans")
 	tt.Frame()
@@ -1205,11 +1204,11 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gpt-6.1-sol",
 				Model:                  "gpt-6.1-sol",
@@ -1277,22 +1276,22 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "Inspect main.go and explain how the smart scroll-lock works."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "reasoning_summary_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Delta: "Reading codex_ui.go scroll bounds and TrackScroll interaction"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Delta: "Smart Scroll-Lock checks whether the viewport is pinned near the bottom edge:\n\n- Stays pinned during streaming while scrolling follows `MaxY`."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "Inspect main.go and explain how the smart scroll-lock works."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "reasoning_summary_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Delta: "Reading codex_ui.go scroll bounds and TrackScroll interaction"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Delta: "Smart Scroll-Lock checks whether the viewport is pinned near the bottom edge:\n\n- Stays pinned during streaming while scrolling follows `MaxY`."})
 	tt.Frame()
 	tt.Advance(350 * time.Millisecond)
 	save(tt, "03-streaming-live-dark")
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought", DurationMs: 2400, ThoughtSummary: "Reading codex_ui.go scroll bounds", ThoughtText: "Checked renderCodexChatBlock and verified pinnedBottom threshold at 28pt with re-pin at 12pt."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought", DurationMs: 2400, ThoughtSummary: "Reading codex_ui.go scroll bounds", ThoughtText: "Checked renderCodexChatBlock and verified pinnedBottom threshold at 28pt with re-pin at 12pt."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", DurationMs: 3200,
 		Text: "Smart Scroll-Lock tracks `pv.scroll.MaxY - pv.scroll.Y` inside `renderCodexChatBlock`:\n\n```go\nif pv.pinnedBottom && distFromBottom > 28 {\n    pv.pinnedBottom = false\n}\n```\n\n1. When you scroll up more than `28pt`, auto-follow unlocks.\n2. Clicking **↓ Jump to latest** smoothly glides back to the end.",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	click(t, tt, "Thought for 2s")
@@ -1314,11 +1313,11 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	for i := 1; i <= 36; i++ {
 		fmt.Fprintf(&longBuf, "%d. Verification row covering Markdown list spacing and scroll bounds.\n", i)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t2"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "u2", Status: "user", Text: "Show a long numbered checklist so I can test scroll lock."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant", DurationMs: 1800, Text: longBuf.String()})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t2", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t2"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "u2", Status: "user", Text: "Show a long numbered checklist so I can test scroll lock."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant", DurationMs: 1800, Text: longBuf.String()})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t2", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	tt.Scroll(560, 260, 0, -240)
@@ -1336,8 +1335,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	a.executeShortcut("pane.split.right")
 	tt.Frame()
 	a.bindActivePaneToSession(sess2.ID)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess2.ID, TurnID: "t3", ItemID: "u3", Status: "user", Text: "右侧分屏独立会话测试"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess2.ID, TurnID: "t3", ItemID: "a3", Status: "assistant", DurationMs: 1100, Text: "左右分屏各自持有独立的流式状态、滚动位置与输入草稿。"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess2.ID, TurnID: "t3", ItemID: "u3", Status: "user", Text: "右侧分屏独立会话测试"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess2.ID, TurnID: "t3", ItemID: "a3", Status: "assistant", DurationMs: 1100, Text: "左右分屏各自持有独立的流式状态、滚动位置与输入草稿。"})
 	a.prefs.Interface.Scheme = 1
 	a.material = 1
 	tt.SetDark(false)
@@ -1386,12 +1385,12 @@ func TestAgentRenderArtifacts(t *testing.T) {
 		{
 			ID: "cmd4r", TurnID: "t4", Kind: "command", Completed: true, Status: "completed", DurationMs: 300,
 			Command: "sed -n '1,6p' codex_ui.go",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: filepath.Join(h.repoDir, "codex_ui.go"), Name: "codex_ui.go"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: filepath.Join(h.repoDir, "codex_ui.go"), Name: "codex_ui.go"}},
 			Output:  "1: package main\n2: import (\n3: \t\"path/filepath\"\n4: )",
 		},
 		{
 			ID: "fc4", TurnID: "t4", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 500,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path: filepath.Join(h.repoDir, "codex_ui.go"), Kind: "update", Additions: 2, Deletions: 1,
 				Diff: "--- a/codex_ui.go\n+++ b/codex_ui.go\n@@ -356,3 +356,4 @@\n-\ta.renderCodexThoughtItem(c, p, tx, sv, item)\n+\ta.renderCodexTurnTrace(c, p, tx, sv, proj.RootPath, traceKey, seg)\n+\t// Unified micro-trace rail",
 			}},
@@ -1486,7 +1485,7 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("anim-proj", h.repoDir)
 	if err != nil {
@@ -1506,9 +1505,9 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Live thinking spinner schedules idle frames while running and stops once completed.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "u1", Status: "user", Text: "Check animations"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "u1", Status: "user", Text: "Check animations"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought"})
 	tt.Frame()
 	if !tt.HasText("Working") {
 		t.Fatal("expected live working indicator")
@@ -1516,10 +1515,10 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	tt.Advance(190 * time.Millisecond)
 	tt.Frame()
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought", DurationMs: 2100, ThoughtSummary: "Plan", ThoughtText: "Verified disclosure animation steps across frames cleanly."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant", DurationMs: 1200, Text: "Reply body marker."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought", DurationMs: 2100, ThoughtSummary: "Plan", ThoughtText: "Verified disclosure animation steps across frames cleanly."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant", DurationMs: 1200, Text: "Reply body marker."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
@@ -1592,10 +1591,10 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&list, "%d. Animated scroll verification line item.\n", i)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm2"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant", DurationMs: 900, Text: list.String()})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm2", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm2"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant", DurationMs: 900, Text: list.String()})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm2", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
@@ -1643,9 +1642,9 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	}
 
 	// 5. Animation Style: Off renders streaming Markdown deltas at once with no reveal delay.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm3"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Status: "assistant"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Delta: "Immediate reveal line"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm3"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Status: "assistant"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Delta: "Immediate reveal line"})
 	tt.Frame()
 	if !tt.HasText("Immediate reveal line") {
 		t.Fatal("expected MotionOff stream delta to reveal immediately in 1 frame")
@@ -1659,11 +1658,11 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	a.prefs.Interface.Scheme = 1
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gpt-6.1-sol",
 				Model:                  "gpt-6.1-sol",
@@ -1840,9 +1839,9 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&longBuf, "%d. Long timeline entry for scroll isolation check.\n", i)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "ts1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: s1.ID, TurnID: "ts1", ItemID: "as1", Status: "assistant", DurationMs: 500, Text: longBuf.String()})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "ts1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "ts1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: s1.ID, TurnID: "ts1", ItemID: "as1", Status: "assistant", DurationMs: 500, Text: longBuf.String()})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "ts1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	tt.Scroll(560, 260, 0, -180)
@@ -2303,10 +2302,10 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
 
 	proj, _, err := h.svc.AddProject("PolishRepo", h.repoDir)
@@ -2329,10 +2328,10 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	pv := a.agent.ensurePaneView(blkID)
 
 	// 1. Live running Markdown commentary strips ** in collapsed subtitle and renders Markdown cleanly when expanded.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tp1"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "u1", Status: "user", Text: "Run a polish check."})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary", Text: "**Bold step**\nDetails inside trace"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tp1"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "u1", Status: "user", Text: "Run a polish check."})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary", Text: "**Bold step**\nDetails inside trace"})
 	tt.Frame()
 
 	if !hasAccessContaining(tt, "Bold step") || tt.HasText("**Bold step**") {
@@ -2350,7 +2349,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		{ID: "r1", TurnID: "tp1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1900, ThoughtSummary: "**Bold step**", ThoughtText: "Details inside trace"},
 		{ID: "cmd-long", TurnID: "tp1", Kind: "command", Completed: true, Status: "failed", DurationMs: 500, ExitCode: &exitTwo, Command: longCmd, Output: "FAIL detail line 1\nFAIL detail line 2"},
 		{ID: "cmd-short", TurnID: "tp1", Kind: "command", Completed: true, Status: "completed", DurationMs: 400, Command: "go test ./...", Output: "ok  kong 0.1s"},
-		{ID: "fc-main", TurnID: "tp1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 200, Changes: []agentsvc.FileChangeMeta{{
+		{ID: "fc-main", TurnID: "tp1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 200, Changes: []agentproto.FileChangeMeta{{
 			Path:      mainPath,
 			Kind:      "update",
 			Additions: 1,
@@ -2359,7 +2358,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		}}},
 		{ID: "a1", TurnID: "tp1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 2400, Text: "Completed verification."},
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tp1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tp1", Status: "completed"})
 	sv.disclosures.turnDurationMs["tp1"] = 3000
 	sv.activeTurnID = ""
 	sv.contentSeq++
@@ -2540,7 +2539,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("proj-alpha", h.repoDir)
 	if err != nil {
@@ -2573,7 +2572,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		{ID: "u1", TurnID: "td1", Kind: "user", Completed: true, Status: "completed", Text: "Run checks and fix Add."},
 		{ID: "th1", TurnID: "td1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2100, ThoughtText: "Checked Add implementation and test cases."},
 		{ID: "cmd1", TurnID: "td1", Kind: "command", Completed: true, Status: "completed", DurationMs: 400, Command: "go test ./internal/codexsvc/...", Output: "ok  kong/internal/codexsvc 0.1s"},
-		{ID: "fc1", TurnID: "td1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 300, Changes: []agentsvc.FileChangeMeta{{
+		{ID: "fc1", TurnID: "td1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 300, Changes: []agentproto.FileChangeMeta{{
 			Path:      mainPath,
 			Kind:      "update",
 			Additions: 1,
@@ -3140,7 +3139,7 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		{
 			ID: "srch1", TurnID: "tc1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300,
 			Command: "rg -n 'func .*|Approval|approval|ServerRequest|RequestApproval|ThreadID|context.Background|interrupt|Interrupt' internal/codexsvc/service.go | head -110; sed -n '1,3p' internal/codexsvc/types.go; rg -n 'localSvc|ensureLocalCodexSvc|Disconnected|turnError|optimistic' codex_client.go; rg -n 'codex|Close|Shutdown' internal/kongd/lifecycle.go internal/kongd/server.go",
-			Actions: []agentsvc.CommandActionMeta{{
+			Actions: []agentproto.CommandActionMeta{{
 				Kind:  "search",
 				Query: "func .*|Approval|ThreadID|interrupt|Interrupt",
 				Path:  svcPath,
@@ -3150,13 +3149,13 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		{
 			ID: "read1", TurnID: "tc1", Kind: "command", Completed: true, Status: "completed", DurationMs: 120,
 			Command: "sed -n '1,14p' main.go",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}},
 			Output:  readOut.String(),
 		},
 		{
 			ID: "ls1", TurnID: "tc1", Kind: "command", Completed: true, Status: "completed", DurationMs: 90,
 			Command: "ls -la",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "list_files", Path: repoDir, Name: "."}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "list_files", Path: repoDir, Name: "."}},
 			Output:  strings.Join(lsEntries, "\n"),
 		},
 		{
@@ -3167,7 +3166,7 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		},
 		{
 			ID: "fc1", TurnID: "tc1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 250,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path: mainPath, Kind: "update", Additions: 7, Deletions: 2, Diff: longDiff,
 			}},
 		},
@@ -3193,7 +3192,7 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 		},
 		{
 			ID: "fc_multi", TurnID: "tc1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 280,
-			Changes: []agentsvc.FileChangeMeta{
+			Changes: []agentproto.FileChangeMeta{
 				{Path: mainPath, Kind: "update", Additions: 7, Deletions: 2, Diff: longDiff},
 				{Path: agentClientPath, Kind: "update", Additions: 5, Deletions: 2, Diff: clientDiff},
 				{Path: srvPath, Kind: "update", Additions: 5, Deletions: 2, Diff: serverDiff},
@@ -3212,7 +3211,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Tools", h.repoDir)
 	if err != nil {
@@ -3827,7 +3826,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -4036,10 +4035,10 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	svShow.items = []*agentRenderItem{
 		{ID: "th_all", TurnID: "ta1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2400, ThoughtText: "Reviewing every tool step icon and card chrome state."},
 		{ID: "sh_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 40, Command: "/bin/zsh -lc pwd", Output: "/Users/example/Kong", ApprovalOutcome: "accepted", HandlerAttribution: "user"},
-		{ID: "rd_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 50, Command: "sed -n '1,10p' main.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}}, Output: "1: package main\n2: import \"fmt\"\n3: func main() {\n4: \tfmt.Println(\"hello\")\n5: }"},
-		{ID: "sr_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 60, Command: "rg renderCodex codex_ui.go", Actions: []agentsvc.CommandActionMeta{{Kind: "search", Query: "renderCodex", Path: mainPath}}},
-		{ID: "ls_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 30, Command: "ls -la", Actions: []agentsvc.CommandActionMeta{{Kind: "list_files", Path: h.repoDir, Name: "."}}},
-		{ID: "fc_ok", TurnID: "ta1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 90, Changes: []agentsvc.FileChangeMeta{{Path: mainPath, Kind: "update", Additions: 3, Deletions: 1, Diff: "--- a/main.go\n+++ b/main.go\n@@ -1,2 +1,2 @@\n-old\n+new"}}},
+		{ID: "rd_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 50, Command: "sed -n '1,10p' main.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}}, Output: "1: package main\n2: import \"fmt\"\n3: func main() {\n4: \tfmt.Println(\"hello\")\n5: }"},
+		{ID: "sr_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 60, Command: "rg renderCodex codex_ui.go", Actions: []agentproto.CommandActionMeta{{Kind: "search", Query: "renderCodex", Path: mainPath}}},
+		{ID: "ls_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 30, Command: "ls -la", Actions: []agentproto.CommandActionMeta{{Kind: "list_files", Path: h.repoDir, Name: "."}}},
+		{ID: "fc_ok", TurnID: "ta1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 90, Changes: []agentproto.FileChangeMeta{{Path: mainPath, Kind: "update", Additions: 3, Deletions: 1, Diff: "--- a/main.go\n+++ b/main.go\n@@ -1,2 +1,2 @@\n-old\n+new"}}},
 		{ID: "ws_ok", TurnID: "ta1", Kind: "web_search", Completed: true, Status: "completed", DurationMs: 800, Query: "Apple SF Symbols optical alignment"},
 		{ID: "mcp_ok", TurnID: "ta1", Kind: "mcp_tool", Completed: true, Status: "completed", DurationMs: 420, ToolServer: "github", ToolName: "get_issue", Query: "{\"issue\": 42}", Output: "{\"state\": \"open\"}"},
 		{ID: "pl_ok", TurnID: "ta1", Kind: "plan", Completed: true, Status: "completed", DurationMs: 110, Text: "- [x] Calibrate SF Symbol optical box\n- [>] Capture Retina screenshots\n- [ ] Ship verified bundle"},
@@ -4543,7 +4542,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "go test ./...", Output: "ok kong"},
 		{
 			ID: "fc1", TurnID: "t1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 250,
-			Changes: []agentsvc.FileChangeMeta{{
+			Changes: []agentproto.FileChangeMeta{{
 				Path: mainPath, Kind: "update", Additions: 1, Deletions: 1,
 				Diff: "--- a/main.go\n+++ b/main.go\n@@ -1,3 +1,3 @@\n package main\n-var x = 1\n+var x = 2",
 			}},
@@ -4596,7 +4595,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 
 	// Running turn -> Composer Stop 30x30 circular button.
 	runningSnap := snap
-	runningSnap.Sessions = append([]agentsvc.Session(nil), snap.Sessions...)
+	runningSnap.Sessions = append([]agentproto.Session(nil), snap.Sessions...)
 	runningSnap.Sessions[0].Status = "running"
 	a.applyAgentIndex(runningSnap)
 	tt.Frame()
@@ -5182,7 +5181,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	start := time.Now().Add(-130*time.Minute - 10*time.Second).UnixMilli()
 	sess.Status = "running"
 	sess.TurnStartedAt = &start
-	snap.Sessions = []agentsvc.Session{sess}
+	snap.Sessions = []agentproto.Session{sess}
 	a.applyAgentIndex(snap)
 	tt := newTester(t, a)
 	clock := formatSidebarDuration(a.msg(), 130*time.Minute)
@@ -5205,7 +5204,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	}
 	sess.PinnedAt = pinned.PinnedAt
 	sess.Lineage.ForkedFromID = "parent-session"
-	snap.Sessions = []agentsvc.Session{sess}
+	snap.Sessions = []agentproto.Session{sess}
 	a.applyAgentIndex(snap)
 	tt.Frame()
 	timer, inset := measure()
@@ -5306,10 +5305,10 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{
 				Model:                  "gpt-6-astra",
 				DisplayName:            "GPT-6 Astra",
@@ -5514,21 +5513,21 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	pv.draft = "Queued follow up text"
 	tt.Frame()
 	pv.creating.creatingSession = false
-	a.bindCreatedAgentSessionAndStartTurn(proj.ID, blk.ID, "Initial message", "", "", agentsvc.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
+	a.bindCreatedAgentSessionAndStartTurn(proj.ID, blk.ID, "Initial message", "", "", agentproto.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
 	tt.Frame()
 	if pv.draft != "Queued follow up text" {
 		t.Fatalf("expected follow-up draft typed during session creation to survive bind, got %q", pv.draft)
 	}
 
 	// 3. Turn duration fallback in trace header + mid-stream Interrupted item + Hydrate restoration.
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: s2.ID, ProjectID: proj.ID, Status: "interrupted"},
-		Turns: []agentsvc.HydrateTurn{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: s2.ID, ProjectID: proj.ID, Status: "interrupted"},
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:     "turn-int-hyd",
 				Status:     "interrupted",
 				DurationMs: 4200,
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u-int", Kind: "user", Text: "Explain the build graph", Status: "completed"},
 					{ID: "th-int", Kind: "thought", ThoughtText: "Checked go.mod targets.", Status: "completed", DurationMs: 0},
 					{ID: "a-int", Kind: "assistant", Phase: "final_answer", Text: "Partial response before cancel", Status: "completed"},
@@ -5546,21 +5545,21 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	}
 
 	// Simulate streaming assistant item completed right before turn_completed(interrupted).
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
 		ItemID:    "a-stream-int",
-		Item:      &agentsvc.TurnItem{ID: "a-stream-int", Kind: "assistant", Phase: "final_answer", Text: "Working on"},
+		Item:      &agentproto.TurnItem{ID: "a-stream-int", Kind: "assistant", Phase: "final_answer", Text: "Working on"},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
 		ItemID:    "a-stream-int",
 		Text:      "Working on step 1...",
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
@@ -5588,7 +5587,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5928,7 +5927,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	a.motion = int(motionSnappy)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Dedup", h.repoDir)
 	if err != nil {
@@ -5969,12 +5968,12 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		{
 			ID: "read_d1", TurnID: "td1", Kind: "command", Completed: true, Status: "completed", DurationMs: 40,
 			Command: "sed -n '1,10p' main.go",
-			Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}},
 			Output:  "1: package main\n2: func main() {}",
 		},
 		{
 			ID: "fc_d1", TurnID: "td1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 50,
-			Changes: []agentsvc.FileChangeMeta{{Path: mainPath, Kind: "update", Additions: 2, Deletions: 1, Diff: longDiff}},
+			Changes: []agentproto.FileChangeMeta{{Path: mainPath, Kind: "update", Additions: 2, Deletions: 1, Diff: longDiff}},
 		},
 		{
 			ID: "ws_short", TurnID: "td1", Kind: "web_search", Completed: true, Status: "completed", DurationMs: 500,
@@ -6222,7 +6221,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 			name: "read-code",
 			item: &agentRenderItem{
 				Kind: "command", Completed: true, Status: "completed", Command: "sed -n '1,10p' main.go",
-				Actions: []agentsvc.CommandActionMeta{{Kind: "read", Name: "main.go", Path: filepath.Join(proj.RootPath, "main.go")}},
+				Actions: []agentproto.CommandActionMeta{{Kind: "read", Name: "main.go", Path: filepath.Join(proj.RootPath, "main.go")}},
 			},
 			want: "doc.text",
 		},
@@ -6230,7 +6229,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 			name: "single-file-change",
 			item: &agentRenderItem{
 				Kind: "file_change", Completed: true, Status: "completed",
-				Changes: []agentsvc.FileChangeMeta{{Path: filepath.Join(proj.RootPath, "main.go"), Kind: "update", Additions: 1}},
+				Changes: []agentproto.FileChangeMeta{{Path: filepath.Join(proj.RootPath, "main.go"), Kind: "update", Additions: 1}},
 			},
 			want:   "square.and.pencil",
 			active: true,
@@ -6239,7 +6238,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 			name: "multi-file-change",
 			item: &agentRenderItem{
 				Kind: "file_change", Completed: true, Status: "completed",
-				Changes: []agentsvc.FileChangeMeta{
+				Changes: []agentproto.FileChangeMeta{
 					{Path: filepath.Join(proj.RootPath, "main.go"), Kind: "update"},
 					{Path: filepath.Join(proj.RootPath, "other.go"), Kind: "add"},
 				},
@@ -6291,10 +6290,10 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
 
 	proj, _, err := h.svc.AddProject("MetaRepo", h.repoDir)
@@ -6386,10 +6385,10 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
 
 	proj, _, err := h.svc.AddProject("MetaAlignRepo", h.repoDir)
@@ -6470,10 +6469,10 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
 
 	proj, _, err := h.svc.AddProject("PillRepo", h.repoDir)
@@ -6549,7 +6548,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	}
 }
 
-func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentsvc.Session, anyRunning bool) {
+func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentproto.Session, anyRunning bool) {
 	working, pinned, recents, _, settled, anyRunning = a.agentSidebarShelfBucketsFull()
 	return working, pinned, recents, settled, anyRunning
 }
@@ -6608,6 +6607,6 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []se
 	return out
 }
 
-func (a *app) agentModelOption(modelID string) (agentsvc.ModelOption, bool) {
-	return agentsvc.FindModelOption(a.agent.providerStat.daemon.Models, modelID)
+func (a *app) agentModelOption(modelID string) (agentproto.ModelOption, bool) {
+	return agentproto.FindModelOption(a.agent.providerStat.daemon.Models, modelID)
 }

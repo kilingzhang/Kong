@@ -1,6 +1,9 @@
 package agentsvc
 
-import "testing"
+import (
+	"kong/internal/agentproto"
+	"testing"
+)
 
 func TestDiagEventForwardsToSink(t *testing.T) {
 	type record struct {
@@ -27,7 +30,7 @@ func TestDiagEventForwardsToSink(t *testing.T) {
 }
 
 func TestDiagTurnItemStatsDetectsMissingAnswer(t *testing.T) {
-	items := []TurnItem{
+	items := []agentproto.TurnItem{
 		{Kind: "user", Text: "hi"},
 		{Kind: "thought", ThoughtSummary: "thinking"},
 		{Kind: "command", Command: "ls"},
@@ -47,7 +50,7 @@ func TestDiagTurnItemStatsDetectsMissingAnswer(t *testing.T) {
 		t.Fatalf("lastKind = %q, want assistant", lastKind)
 	}
 
-	items = append(items, TurnItem{Kind: "assistant", Text: "done"})
+	items = append(items, agentproto.TurnItem{Kind: "assistant", Text: "done"})
 	_, hasAnswer, answerLen, lastKind = diagTurnItemStats(items)
 	if !hasAnswer || answerLen != len("done") || lastKind != "assistant" {
 		t.Fatalf("final answer not detected: has=%v len=%d last=%q", hasAnswer, answerLen, lastKind)

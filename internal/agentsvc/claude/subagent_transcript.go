@@ -4,7 +4,7 @@ package claude
 
 import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 )
@@ -32,7 +32,7 @@ type pendingClaudeSubagentLaunch struct {
 	effort             string
 	startedAtMs        int64
 	suppressedToolCard bool
-	runHandles         *agentsvc.SubagentWorkflowRunHandles
+	runHandles         *agentproto.SubagentWorkflowRunHandles
 }
 
 type claudeSubagentRecord struct {
@@ -60,7 +60,7 @@ type claudeSubagentRecord struct {
 	isForkedSkill      bool
 	isBackgrounded     bool
 	transcriptFinished bool
-	workflow           *agentsvc.SubagentWorkflowMeta
+	workflow           *agentproto.SubagentWorkflowMeta
 	members            map[int]*claudeWorkflowMemberState
 	projector          *claudeTranscriptProjector
 }
@@ -74,7 +74,7 @@ func firstNonEmptyString(vals ...string) string {
 	return ""
 }
 
-func formatClaudeWorkflowTitle(workflowName, rawTitle, role string, wf *agentsvc.SubagentWorkflowMeta) string {
+func formatClaudeWorkflowTitle(workflowName, rawTitle, role string, wf *agentproto.SubagentWorkflowMeta) string {
 	wfMetaName := ""
 	if wf != nil {
 		wfMetaName = wf.Name
@@ -89,11 +89,11 @@ func formatClaudeWorkflowTitle(workflowName, rawTitle, role string, wf *agentsvc
 	return "Workflow · " + base
 }
 
-func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus string) (turnID, nativeID string, item *agentsvc.TurnItem) {
+func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus string) (turnID, nativeID string, item *agentproto.TurnItem) {
 	if sub == nil {
 		return "", "", nil
 	}
-	status := firstNonEmptyString(overrideStatus, sub.status, agentsvc.SubagentStatusRunning)
+	status := firstNonEmptyString(overrideStatus, sub.status, agentproto.SubagentStatusRunning)
 	summaryText := firstNonEmptyString(sub.result, sub.progress)
 	title := strings.TrimSpace(sub.title)
 	if sub.taskType == "local_workflow" {
@@ -104,16 +104,16 @@ func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus strin
 	var durMs int64
 	if sub.completedAtMs > 0 && sub.startedAtMs > 0 && sub.completedAtMs > sub.startedAtMs {
 		durMs = sub.completedAtMs - sub.startedAtMs
-	} else if sub.workflow != nil && sub.workflow.DurationMs > 0 && agentsvc.IsSubagentSettledStatus(status) {
+	} else if sub.workflow != nil && sub.workflow.DurationMs > 0 && agentproto.IsSubagentSettledStatus(status) {
 		durMs = sub.workflow.DurationMs
 	}
-	meta := agentsvc.SubagentStateMeta{
+	meta := agentproto.SubagentStateMeta{
 		SessionID:       sub.childSessionID,
 		SubagentID:      "claude:" + sub.taskID,
 		TaskType:        sub.taskType,
 		Role:            sub.role,
 		Title:           title,
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Model:           sub.model,
 		ReasoningEffort: sub.effort,
 		Status:          status,
@@ -124,7 +124,7 @@ func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus strin
 		CompletedAtMs:   sub.completedAtMs,
 		Workflow:        sub.workflow.Clone(),
 	}
-	it := &agentsvc.TurnItem{
+	it := &agentproto.TurnItem{
 		ID:            "subagent:" + sub.taskID,
 		Kind:          "subagent",
 		Status:        status,
@@ -132,16 +132,16 @@ func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus strin
 		CompletedAtMs: sub.completedAtMs,
 		DurationMs:    durMs,
 		Text:          summaryText,
-		Subagents:     []agentsvc.SubagentStateMeta{meta},
+		Subagents:     []agentproto.SubagentStateMeta{meta},
 	}
 	return sub.launchTurnID, sub.nativeSessionID, it
 }
 
-func (s *Session) emitClaudeSubagentSnapshot(turnID, nativeID string, item *agentsvc.TurnItem) {
+func (s *Session) emitClaudeSubagentSnapshot(turnID, nativeID string, item *agentproto.TurnItem) {
 	if item == nil {
 		return
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "subagent_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   firstNonEmptyString(nativeID, s.NativeThreadID()),
@@ -154,11 +154,11 @@ func (s *Session) emitClaudeSubagentSnapshot(turnID, nativeID string, item *agen
 	})
 }
 
-func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeID string, meta agentsvc.SubagentStateMeta, allowReopen bool) string {
+func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeID string, meta agentproto.SubagentStateMeta, allowReopen bool) string {
 	if s.driver == nil || s.driver.svc == nil || s.sessionID == "" || strings.TrimSpace(taskID) == "" {
 		return meta.SessionID
 	}
-	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: s.sessionID,
 		ParentThreadID:  firstNonEmptyString(nativeID, s.NativeThreadID()),
 		ParentTurnID:    launchTurnID,
@@ -166,7 +166,7 @@ func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeI
 		TaskType:        meta.TaskType,
 		Role:            meta.Role,
 		Title:           meta.Title,
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          meta.Status,
 		Model:           meta.Model,
 		ReasoningEffort: meta.ReasoningEffort,
@@ -188,7 +188,7 @@ func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeI
 	return childSess.ID
 }
 
-func (s *Session) syncClaudeSubagentChildSessionTranscript(taskID, childSessionID string, changed []agentsvc.TurnItem, status string, startedAtMs, completedAtMs int64, reset bool) {
+func (s *Session) syncClaudeSubagentChildSessionTranscript(taskID, childSessionID string, changed []agentproto.TurnItem, status string, startedAtMs, completedAtMs int64, reset bool) {
 	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(childSessionID) == "" {
 		return
 	}
@@ -199,7 +199,7 @@ func (s *Session) syncClaudeSubagentChildSessionTranscript(taskID, childSessionI
 		return
 	}
 	turnID := "sub-turn-" + taskID
-	settled := agentsvc.IsSubagentSettledStatus(status)
+	settled := agentproto.IsSubagentSettledStatus(status)
 	turnStatus := "inProgress"
 	if settled {
 		turnStatus = status
@@ -244,7 +244,7 @@ func (s *Session) pruneSettledSubagentsLocked() {
 	}
 	var settled []settledRec
 	for tid, sub := range s.tasks.subagents {
-		if sub != nil && agentsvc.IsSubagentSettledStatus(sub.status) {
+		if sub != nil && agentproto.IsSubagentSettledStatus(sub.status) {
 			settled = append(settled, settledRec{taskID: tid, completedAtMs: sub.completedAtMs})
 		}
 	}

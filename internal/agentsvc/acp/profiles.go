@@ -5,22 +5,22 @@
 package acp
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 
 	"github.com/kilingzhang/acp-sdk-go/protocol"
 	"github.com/kilingzhang/acp-sdk-go/transport"
-	"kong/internal/agentsvc"
 )
 
 // Canonical ACP backend slugs supported by the standard ACP ProviderDriver.
 const (
-	BackendAntigravity = agentsvc.EngineAntigravity // "antigravity" (alias "agy")
-	BackendCursor      = agentsvc.EngineCursor      // "cursor" (alias "cursor-agent")
-	BackendKimi        = agentsvc.EngineKimi        // "kimi"
-	BackendGrok        = agentsvc.EngineGrok        // "grok"
-	BackendOpenCode    = agentsvc.EngineOpenCode    // "opencode"
-	BackendPi          = agentsvc.EnginePi          // "pi" (legacy pi-acp bridge; native Pi runs via internal/agentsvc/pi)
+	BackendAntigravity = agentproto.EngineAntigravity // "antigravity" (alias "agy")
+	BackendCursor      = agentproto.EngineCursor      // "cursor" (alias "cursor-agent")
+	BackendKimi        = agentproto.EngineKimi        // "kimi"
+	BackendGrok        = agentproto.EngineGrok        // "grok"
+	BackendOpenCode    = agentproto.EngineOpenCode    // "opencode"
+	BackendPi          = agentproto.EnginePi          // "pi" (legacy pi-acp bridge; native Pi runs via internal/agentsvc/pi)
 )
 
 // SupportedBackends lists all supported ACP backend slugs in canonical order.

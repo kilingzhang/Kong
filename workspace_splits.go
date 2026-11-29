@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,7 +14,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -92,10 +92,10 @@ func (a *app) resolveWorkspaceChatBlock(win *WorkspaceWindow, blockID string) *U
 	return a.primaryChatBlockInWindow(win)
 }
 
-func (a *app) agentBlockEffectiveServerAndRoot(blk *UIBlock) (serverID, rootPath string, proj agentsvc.Project, hasProj bool) {
+func (a *app) agentBlockEffectiveServerAndRoot(blk *UIBlock) (serverID, rootPath string, proj agentproto.Project, hasProj bool) {
 	serverID = localServerID
 	if a == nil {
-		return serverID, "", agentsvc.Project{}, false
+		return serverID, "", agentproto.Project{}, false
 	}
 	if blk != nil {
 		if p, ok := a.agentPaneProject(blk); ok {
@@ -206,7 +206,7 @@ func (a *app) toggleWorkspaceTerminalSplit(blockID string) bool {
 	return true
 }
 
-func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script agentsvc.ProjectScript) string {
+func (a *app) runProjectScriptInWorkspaceTerminal(chatBlockID string, script agentproto.ProjectScript) string {
 	cmd := strings.TrimRight(strings.TrimSpace(script.Command), "\r\n")
 	if cmd == "" {
 		return ""

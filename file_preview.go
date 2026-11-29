@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -182,7 +182,7 @@ func parseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(str
 	}, true
 }
 
-func makeFileChangePreviewTarget(ch agentsvc.FileChangeMeta, projectRoot string) (filePreviewTarget, bool) {
+func makeFileChangePreviewTarget(ch agentproto.FileChangeMeta, projectRoot string) (filePreviewTarget, bool) {
 	rawPath := firstNonEmpty(ch.Path, ch.MovePath)
 	tgt, ok := parseFilePreviewTarget(rawPath, projectRoot)
 	if !ok {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	"kong/internal/kongrpc"
 )
 
-func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
+func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
 	tb.Helper()
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -34,9 +35,9 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	tb.Cleanup(func() { _ = svc.Close() })
 	a.setTestAgentService(svc)
 
-	var firstProj agentsvc.Project
-	var firstSess agentsvc.Session
-	var lastSnap agentsvc.IndexSnapshot
+	var firstProj agentproto.Project
+	var firstSess agentproto.Session
+	var lastSnap agentproto.IndexSnapshot
 	projCount := 5
 	for p := 0; p < projCount; p++ {
 		projDir := tb.TempDir()

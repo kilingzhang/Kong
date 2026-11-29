@@ -5,6 +5,7 @@
 package codex
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 
@@ -45,7 +46,7 @@ func (d *Driver) recordChildThreadsFromItem(threadID string, raw protocol.Thread
 	}
 }
 
-func (d *Driver) enrichSessionThreadItem(sessionID, threadID string, raw protocol.ThreadItem, ti *agentsvc.TurnItem) {
+func (d *Driver) enrichSessionThreadItem(sessionID, threadID string, raw protocol.ThreadItem, ti *agentproto.TurnItem) {
 	if ti == nil {
 		return
 	}
@@ -56,8 +57,8 @@ func (d *Driver) enrichSessionThreadItem(sessionID, threadID string, raw protoco
 	}
 	if len(ti.Media) == 0 && img.Result != nil && *img.Result != "" {
 		if saved, ok := d.svc.MaterializeInlineImage(sessionID, "generated", img.ID, *img.Result); ok {
-			ti.Media = []agentsvc.MediaInput{{
-				Kind: agentsvc.MediaKindLocalImage,
+			ti.Media = []agentproto.MediaInput{{
+				Kind: agentproto.MediaKindLocalImage,
 				Path: saved,
 				Name: filepath.Base(saved),
 			}}
@@ -71,7 +72,7 @@ func (d *Driver) enrichSessionThreadItem(sessionID, threadID string, raw protoco
 	}
 }
 
-func (d *Driver) enrichHydratedTurns(sessionID, threadID string, rawTurns []protocol.Turn, turns []agentsvc.HydrateTurn) {
+func (d *Driver) enrichHydratedTurns(sessionID, threadID string, rawTurns []protocol.Turn, turns []agentproto.HydrateTurn) {
 	if len(rawTurns) == 0 || len(turns) == 0 {
 		return
 	}
@@ -114,7 +115,7 @@ func clientIDMapFromTurns(rawTurns []protocol.Turn) map[string]string {
 	return out
 }
 
-func extractFoldedSubagentTurns(parentTID string, rawTurns []protocol.Turn, turns []agentsvc.HydrateTurn) []agentsvc.FoldedSubagentTurn {
+func extractFoldedSubagentTurns(parentTID string, rawTurns []protocol.Turn, turns []agentproto.HydrateTurn) []agentsvc.FoldedSubagentTurn {
 	if len(turns) == 0 {
 		return nil
 	}
@@ -155,11 +156,11 @@ func extractFoldedSubagentTurns(parentTID string, rawTurns []protocol.Turn, turn
 				var status string
 				switch r.Kind {
 				case protocol.SubAgentActivityKindStarted:
-					status = agentsvc.SubagentStatusRunning
+					status = agentproto.SubagentStatusRunning
 				case protocol.SubAgentActivityKindCompleted:
-					status = agentsvc.SubagentStatusCompleted
+					status = agentproto.SubagentStatusCompleted
 				case protocol.SubAgentActivityKindInterrupted:
-					status = agentsvc.SubagentStatusInterrupted
+					status = agentproto.SubagentStatusInterrupted
 				}
 				endMs := derefInt64Ptr(r.CompletedAtMs)
 				if r.Kind == protocol.SubAgentActivityKindStarted {
@@ -211,11 +212,11 @@ func extractFoldedSubagentTurns(parentTID string, rawTurns []protocol.Turn, turn
 					} else if isSpawn {
 						switch r.Status {
 						case protocol.CollabAgentToolCallStatusFailed:
-							status = agentsvc.SubagentStatusFailed
+							status = agentproto.SubagentStatusFailed
 						case protocol.CollabAgentToolCallStatusInterrupted:
-							status = agentsvc.SubagentStatusInterrupted
+							status = agentproto.SubagentStatusInterrupted
 						default:
-							status = agentsvc.SubagentStatusSpawning
+							status = agentproto.SubagentStatusSpawning
 						}
 					}
 					records = append(records, agentsvc.FoldedSubagentRecord{

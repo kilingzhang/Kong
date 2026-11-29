@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 		threadLifecycle []string
 		turnStartModels []string
 		turnStartTexts  []string
-		schedEvents     []agentsvc.SessionEvent
+		schedEvents     []agentproto.SessionEvent
 		turnSeq         int
 		tr              *fakeCodexTransport
 		turn2Done       = make(chan struct{})
@@ -253,7 +254,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "scheduler_event" {
 				mu.Lock()
 				schedEvents = append(schedEvents, ev)
@@ -268,19 +269,19 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	defer svc.Close()
 
 	// Seed planner & executor Codex profiles (matching user's real configuration).
-	if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotPlanner,
+	if _, _, err := svc.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
 		ProviderInstanceID: "codex:default",
-		Driver:             agentsvc.DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		Model:              "google/models/gemini-4-carbon",
 		Effort:             "high",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotExecutor,
+	if _, _, err := svc.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
 		ProviderInstanceID: "codex:default",
-		Driver:             agentsvc.DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		Model:              "auto/deepseek-v4.1-flash",
 		Effort:             "high",
 		ServiceTier:        "fast",
@@ -290,7 +291,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 
 	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
 		LazyHTTP: true,
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			sess, _, ok := svc.FindSession(sessionID)
 			if !ok {
 				return nil, false
@@ -351,7 +352,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Enable(&orchSess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&orchSess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.StartTurn(context.Background(), orchSess.ID, "Fix server permissions", "", ""); err != nil {
@@ -442,7 +443,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	}
 	mu.Unlock()
 
-	if err := mgr.Enable(&plainSess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&plainSess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		mu.Lock()
 		t.Fatal(err)
 	}
@@ -475,9 +476,9 @@ func TestDefaultReviewCadence60AndBoundedHandoffCaps(t *testing.T) {
 	if orchestrator.DefaultReviewCadence != 60 {
 		t.Fatalf("expected DefaultReviewCadence == 60 tool steps (equivalent to Antigravity 30 LLM invocations), got %d", orchestrator.DefaultReviewCadence)
 	}
-	cmds := make([]agentsvc.CommandSummary, 30)
+	cmds := make([]agentproto.CommandSummary, 30)
 	for i := range cmds {
-		cmds[i] = agentsvc.CommandSummary{Command: fmt.Sprintf("cmd-%d", i), ExitCode: 0}
+		cmds[i] = agentproto.CommandSummary{Command: fmt.Sprintf("cmd-%d", i), ExitCode: 0}
 	}
 	files := make([]string, 100)
 	for i := range files {
@@ -506,10 +507,10 @@ type fakeCrossAgentDriver struct {
 }
 
 func (d *fakeCrossAgentDriver) Name() string { return d.name }
-func (d *fakeCrossAgentDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+func (d *fakeCrossAgentDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, nil
 }
-func (d *fakeCrossAgentDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+func (d *fakeCrossAgentDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
 }
 func (d *fakeCrossAgentDriver) Close() error {
@@ -579,32 +580,32 @@ func (s *fakeCrossAgentSession) StartTurn(_ context.Context, req agentsvc.Provid
 	go func() {
 		defer s.drv.wg.Done()
 		if s.cfg.OnEvent != nil {
-			s.cfg.OnEvent(agentsvc.SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "turn_started",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.nativeID,
 				TurnID:    turnID,
 			})
-			s.cfg.OnEvent(agentsvc.SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.nativeID,
 				TurnID:    turnID,
 				ItemID:    turnID + "-msg",
-				Item: &agentsvc.TurnItem{
+				Item: &agentproto.TurnItem{
 					ID:     turnID + "-msg",
 					Kind:   "assistant",
 					Text:   reply,
 					Status: "completed",
 				},
 			})
-			s.cfg.OnEvent(agentsvc.SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "turn_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.nativeID,
 				TurnID:    turnID,
 				Status:    "completed",
-				TurnItems: []agentsvc.TurnItem{
+				TurnItems: []agentproto.TurnItem{
 					{ID: turnID + "-msg", Kind: "assistant", Text: reply, Status: "completed"},
 				},
 			})
@@ -631,17 +632,17 @@ func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 	defer func() { _ = svc.Close() }()
 	svc.SetWarmHandoffEnabled(true)
 
-	_, _, _ = svc.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotPlanner,
+	_, _, _ = svc.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
 		ProviderInstanceID: "claude:default",
-		Driver:             agentsvc.DriverClaude,
+		Driver:             agentproto.DriverClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 	})
-	_, _, _ = svc.UpsertProfile(agentsvc.ExecutionProfile{
-		ID:                 agentsvc.ProfileSlotExecutor,
+	_, _, _ = svc.UpsertProfile(agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
 		ProviderInstanceID: "codex:default",
-		Driver:             agentsvc.DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		Model:              "gpt-5.3-codex-spark",
 		Effort:             "medium",
 	})
@@ -655,7 +656,7 @@ func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -706,7 +707,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	var (
 		mu          sync.Mutex
 		sampleCalls int
-		uiEvents    []agentsvc.SessionEvent
+		uiEvents    []agentproto.SessionEvent
 		tr          *fakeCodexTransport
 	)
 	tr = &fakeCodexTransport{}
@@ -751,7 +752,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			uiEvents = append(uiEvents, ev)
 			mu.Unlock()
@@ -764,8 +765,8 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	defer func() { _ = svc.Close() }()
 	svc.SetWarmHandoffEnabled(true)
 
-	claudeDrv := &fakeCrossAgentDriver{name: agentsvc.DriverClaude, sampleReply: claudeHandoffSummary}
-	acpDrv := &fakeCrossAgentDriver{name: agentsvc.DriverACP, sampleReply: "done on acp"}
+	claudeDrv := &fakeCrossAgentDriver{name: agentproto.DriverClaude, sampleReply: claudeHandoffSummary}
+	acpDrv := &fakeCrossAgentDriver{name: agentproto.DriverACP, sampleReply: "done on acp"}
 	defer func() {
 		_ = claudeDrv.Close()
 		_ = acpDrv.Close()
@@ -795,7 +796,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	}
 
 	// Switch 1: User switches Codex -> Claude and sends Turn 2!
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Wire middleware into router", agentsvc.TurnOptions{
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Wire middleware into router", agentproto.TurnOptions{
 		Engine: "claude",
 		Model:  "claude-sonnet-4-6",
 	}); err != nil {
@@ -827,7 +828,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	}
 
 	// Switch 2: User switches Claude -> ACP (kimi) and sends Turn 3!
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Update API docs", agentsvc.TurnOptions{
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Update API docs", agentproto.TurnOptions{
 		Engine: "kimi",
 		Model:  "kimi-k2",
 	}); err != nil {
@@ -885,7 +886,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	var (
 		mu             sync.Mutex
 		steeredWire    string
-		steeredUIItems []agentsvc.TurnItem
+		steeredUIItems []agentproto.TurnItem
 		tr             *fakeCodexTransport
 		turnStarted    = make(chan struct{})
 		releaseTurn    = make(chan struct{})
@@ -937,7 +938,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.Item != nil && ev.Item.Kind == "user" && ev.Item.Phase == "steer" {
 				mu.Lock()
 				steeredUIItems = append(steeredUIItems, *ev.Item)
@@ -975,10 +976,10 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	svc.SetHookChain(hc)
 	svc.RegisterUserInterjectionHandler(mgr.NotifyUserInterjection)
 
-	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateSession(sess.ID, func(st *agentsvc.Session) {
+	if _, err := svc.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Schedulers.Orchestrator.Phase = orchestrator.PhaseExecute
 		st.Schedulers.Orchestrator.ActivePlan = "Keep both buttons"
 	}); err != nil {
@@ -991,7 +992,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	<-turnStarted
 
 	// 1) Merely queueing a follow-up while Executor runs MUST NOT trigger soft_gate yet.
-	qRes, err := svc.EnqueueTurn(context.Background(), agentsvc.StartTurnOptions{
+	qRes, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    "等这轮结束后再问个问题",
 	})
@@ -1011,7 +1012,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	// 2) Explicit mid-execution steer MUST emit the steer user bubble strictly BEFORE soft_gate,
 	//    and attach soft_gate to the active turn ID so it renders directly under the steer bubble.
 	userFollowUp := "这里需要两个按钮吗 只要一个 授权 就够了吧"
-	if _, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentsvc.StartTurnOptions{
+	if _, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
 		SessionID: sess.ID,
 		Prompt:    userFollowUp,
 	}); err != nil || !steered {
@@ -1020,7 +1021,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 
 	mu.Lock()
 	gotWire := steeredWire
-	gotItems := append([]agentsvc.TurnItem(nil), steeredUIItems...)
+	gotItems := append([]agentproto.TurnItem(nil), steeredUIItems...)
 	gotOrder := append([]string(nil), eventOrder...)
 	gotTurnIDs := append([]string(nil), softGateTurnIDs...)
 	mu.Unlock()
@@ -1166,7 +1167,7 @@ func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
 	hc.Register(mgr)
 	svc.SetHookChain(hc)
-	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1251,7 +1252,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 		turnPrompts    []string
 		resumeDevInstr []string
 		internalSteers []string
-		userUIItems    []agentsvc.TurnItem
+		userUIItems    []agentproto.TurnItem
 		turnSeq        int
 		tr             *fakeCodexTransport
 		mgrRef         *orchestrator.Module
@@ -1376,7 +1377,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.Item != nil && ev.Item.Kind == "user" {
 				mu.Lock()
 				userUIItems = append(userUIItems, *ev.Item)
@@ -1403,7 +1404,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "ReadOnlyOrch", "gpt-5.4", "high", agentsvc.RuntimeModeFullAccess)
+	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "ReadOnlyOrch", "gpt-5.4", "high", agentproto.RuntimeModeFullAccess)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1414,7 +1415,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
 	hc.Register(mgr)
 	svc.SetHookChain(hc)
-	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1430,7 +1431,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 
 	// Wait until startCodexTurn finishes finishTurnStart + MessageCount increment so activeTurn is registered.
 	readyDeadline := time.Now().Add(3 * time.Second)
-	var cur agentsvc.Session
+	var cur agentproto.Session
 	var ok bool
 	for time.Now().Before(readyDeadline) {
 		cur, _, ok = svcRef.FindSession(sess.ID)
@@ -1443,8 +1444,8 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 		t.Fatalf("timed out waiting for execute turn registration (status=%q msgCount=%d)", cur.Status, cur.MessageCount)
 	}
 	// Verify persisted sess.RuntimeMode stayed full-access throughout planner read-only turn.
-	if cur.RuntimeMode != agentsvc.RuntimeModeFullAccess {
-		t.Fatalf("expected persisted sess.RuntimeMode=%q, got %q", agentsvc.RuntimeModeFullAccess, cur.RuntimeMode)
+	if cur.RuntimeMode != agentproto.RuntimeModeFullAccess {
+		t.Fatalf("expected persisted sess.RuntimeMode=%q, got %q", agentproto.RuntimeModeFullAccess, cur.RuntimeMode)
 	}
 
 	// Inject internal steer during execute and verify wire delivery + zero visible user bubble.
@@ -1464,7 +1465,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 	gotPrompts := append([]string(nil), turnPrompts...)
 	gotResumeDevInstr := append([]string(nil), resumeDevInstr...)
 	gotSteers := append([]string(nil), internalSteers...)
-	gotUIUsers := append([]agentsvc.TurnItem(nil), userUIItems...)
+	gotUIUsers := append([]agentproto.TurnItem(nil), userUIItems...)
 	mu.Unlock()
 
 	if len(gotSandboxes) < 2 {
@@ -1538,7 +1539,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/opt/homebrew/bin/codex", nil
 		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "warning" {
 				mu.Lock()
 				warnings = append(warnings, ev.Text)
@@ -1566,7 +1567,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
 	hc.Register(mgr)
 	svc.SetHookChain(hc)
-	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+	if err := mgr.Enable(&sess, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "Hello", "", ""); err != nil {
@@ -1631,11 +1632,11 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 
 func seedCodexOrchProfiles(t *testing.T, svc *agentsvc.Service) {
 	t.Helper()
-	for _, slotID := range []string{agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor} {
-		if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
+	for _, slotID := range []string{agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor} {
+		if _, _, err := svc.UpsertProfile(agentproto.ExecutionProfile{
 			ID:                 slotID,
 			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "gpt-5.4",
 			Effort:             "high",
 		}); err != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"os"
 	"sort"
@@ -17,16 +18,16 @@ import (
 
 // LoadCodexWireTraceTurn loads the full chronological wire entries for one specific turn on demand,
 // seeking directly to that turn's byte range in its exact rollout segment file if its entries were trimmed.
-func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, turnIndex int) (CodexWireTurnDetailResult, error) {
+func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return CodexWireTurnDetailResult{}, ErrSessionNotFound
+		return agentproto.CodexWireTurnDetailResult{}, ErrSessionNotFound
 	}
 	sess, _, ok := s.store.FindSessionAny(sid)
 	if !ok {
-		return CodexWireTurnDetailResult{}, ErrSessionNotFound
+		return agentproto.CodexWireTurnDetailResult{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		return s.loadAntigravityWireTraceTurn(ctx, sess, turnIndex)
 	}
 	threadID := strings.TrimSpace(sess.ActiveNativeThreadID())
@@ -36,7 +37,7 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 
 	if len(segments) == 0 {
 		rpcEntries := buildRPCTailEntries(rpcEvents, 0)
-		return CodexWireTurnDetailResult{
+		return agentproto.CodexWireTurnDetailResult{
 			SessionID: sid,
 			TurnIndex: turnIndex,
 			Entries:   fitWireEntriesToBudget(rpcEntries, wireTraceMaxResponseBytes),
@@ -56,7 +57,7 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 			currentModel:      strings.TrimSpace(sess.UserSelection.Model),
 			currentEffort:     strings.TrimSpace(sess.UserSelection.Effort),
 			pendingCompactIdx: -1,
-			modelStats:        make(map[string]*CodexWireModelStats),
+			modelStats:        make(map[string]*agentproto.CodexWireModelStats),
 		}
 		if len(wireTraceRolloutCache) >= 128 {
 			clear(wireTraceRolloutCache)
@@ -81,7 +82,7 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 	}
 	if found == nil {
 		wireTraceCacheMu.Unlock()
-		return CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
+		return agentproto.CodexWireTurnDetailResult{SessionID: sid, TurnIndex: turnIndex}, nil
 	}
 
 	turnID := found.summary.TurnID
@@ -96,9 +97,9 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 	startCtx := found.startContextTok
 	hasSpan := found.hasFileSpan
 	cachedTrimmed := found.summary.EntriesTrimmed
-	var entries []CodexWireTraceEntry
+	var entries []agentproto.CodexWireTraceEntry
 	if !cachedTrimmed && len(found.summary.Entries) > 0 {
-		entries = append([]CodexWireTraceEntry(nil), found.summary.Entries...)
+		entries = append([]agentproto.CodexWireTraceEntry(nil), found.summary.Entries...)
 	}
 	nextSeq := state.nextSeq
 	wireTraceCacheMu.Unlock()
@@ -131,7 +132,7 @@ func (s *Service) LoadCodexWireTraceTurn(ctx context.Context, sessionID string, 
 		}
 		return entries[i].Seq < entries[j].Seq
 	})
-	return CodexWireTurnDetailResult{
+	return agentproto.CodexWireTurnDetailResult{
 		SessionID: sid,
 		TurnIndex: turnIndex,
 		TurnID:    turnID,
@@ -152,7 +153,7 @@ type codexDiskRangeQuery struct {
 	rateTable   usagesvc.RateTable
 }
 
-func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []CodexWireTraceEntry {
+func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []agentproto.CodexWireTraceEntry {
 	rolloutPath, startOff, endOff, startLine := q.rolloutPath, q.startOff, q.endOff, q.startLine
 	startModel, startEffort, startCtx, turnIndex, turnID, rateTable := q.startModel, q.startEffort, q.startCtx, q.turnIndex, q.turnID, q.rateTable
 	f, err := os.Open(rolloutPath)
@@ -174,7 +175,7 @@ func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []CodexWireTraceEn
 		prevLastInput:     startCtx,
 		hasPrevLastInput:  startCtx > 0,
 		pendingCompactIdx: -1,
-		modelStats:        make(map[string]*CodexWireModelStats),
+		modelStats:        make(map[string]*agentproto.CodexWireModelStats),
 	}
 	reader := bufio.NewReaderSize(f, 128*1024)
 	pos := startOff
@@ -195,7 +196,7 @@ func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []CodexWireTraceEn
 			break
 		}
 	}
-	var out []CodexWireTraceEntry
+	var out []agentproto.CodexWireTraceEntry
 	for _, ts := range tmp.turns {
 		for _, e := range ts.summary.Entries {
 			e.TurnIndex = turnIndex
@@ -208,7 +209,7 @@ func readCodexTurnEntriesFromDiskRange(q codexDiskRangeQuery) []CodexWireTraceEn
 	return out
 }
 
-func truncateWireEntryContent(e *CodexWireTraceEntry, maxBytes int) {
+func truncateWireEntryContent(e *agentproto.CodexWireTraceEntry, maxBytes int) {
 	if maxBytes <= 0 || len(e.Content) <= maxBytes {
 		return
 	}
@@ -221,11 +222,11 @@ func truncateWireEntryContent(e *CodexWireTraceEntry, maxBytes int) {
 	e.Truncated = true
 }
 
-func fitWireEntriesToBudget(entries []CodexWireTraceEntry, maxJSONBytes int) []CodexWireTraceEntry {
+func fitWireEntriesToBudget(entries []agentproto.CodexWireTraceEntry, maxJSONBytes int) []agentproto.CodexWireTraceEntry {
 	if len(entries) == 0 {
 		return nil
 	}
-	out := append([]CodexWireTraceEntry(nil), entries...)
+	out := append([]agentproto.CodexWireTraceEntry(nil), entries...)
 	// Fast path: check if already under budget.
 	if raw, err := json.Marshal(out); err == nil && len(raw) <= maxJSONBytes {
 		return out
@@ -249,7 +250,7 @@ func fitWireEntriesToBudget(entries []CodexWireTraceEntry, maxJSONBytes int) []C
 	return out
 }
 
-func fitCodexWireTraceSnapshotToBudget(snap *CodexWireTraceSnapshot, maxJSONBytes int) {
+func fitCodexWireTraceSnapshotToBudget(snap *agentproto.CodexWireTraceSnapshot, maxJSONBytes int) {
 	if snap == nil || len(snap.Turns) == 0 {
 		return
 	}
@@ -299,11 +300,11 @@ func fitCodexWireTraceSnapshotToBudget(snap *CodexWireTraceSnapshot, maxJSONByte
 	}
 }
 
-func snapshotTurnSummariesLocked(state *codexWireRolloutState) []CodexWireTurnSummary {
+func snapshotTurnSummariesLocked(state *codexWireRolloutState) []agentproto.CodexWireTurnSummary {
 	if len(state.turns) == 0 {
 		return nil
 	}
-	out := make([]CodexWireTurnSummary, 0, len(state.turns))
+	out := make([]agentproto.CodexWireTurnSummary, 0, len(state.turns))
 	for _, ts := range state.turns {
 		cp := ts.summary
 		if cp.InputTokens > 0 {
@@ -314,21 +315,21 @@ func snapshotTurnSummariesLocked(state *codexWireRolloutState) []CodexWireTurnSu
 			cp.Models = append([]string(nil), ts.summary.Models...)
 		}
 		if len(ts.summary.Entries) > 0 {
-			cp.Entries = append([]CodexWireTraceEntry(nil), ts.summary.Entries...)
+			cp.Entries = append([]agentproto.CodexWireTraceEntry(nil), ts.summary.Entries...)
 		}
 		out = append(out, cp)
 	}
 	return out
 }
 
-func attachRPCToTurnSummaries(turns []CodexWireTurnSummary, rpcEntries []CodexWireTraceEntry) []CodexWireTurnSummary {
+func attachRPCToTurnSummaries(turns []agentproto.CodexWireTurnSummary, rpcEntries []agentproto.CodexWireTraceEntry) []agentproto.CodexWireTurnSummary {
 	if len(rpcEntries) == 0 {
 		return turns
 	}
-	out := make([]CodexWireTurnSummary, len(turns))
+	out := make([]agentproto.CodexWireTurnSummary, len(turns))
 	copy(out, turns)
 	if len(out) == 0 {
-		out = append(out, CodexWireTurnSummary{
+		out = append(out, agentproto.CodexWireTurnSummary{
 			Index:     0,
 			StartedAt: rpcEntries[0].Timestamp,
 			Model:     rpcEntries[0].Model,
@@ -374,13 +375,13 @@ func attachRPCToTurnSummaries(turns []CodexWireTurnSummary, rpcEntries []CodexWi
 	return out
 }
 
-func buildRPCTailEntries(events []codexWireRPCEvent, baseSeq int) []CodexWireTraceEntry {
+func buildRPCTailEntries(events []codexWireRPCEvent, baseSeq int) []agentproto.CodexWireTraceEntry {
 	if len(events) == 0 {
 		return nil
 	}
-	out := make([]CodexWireTraceEntry, 0, len(events))
+	out := make([]agentproto.CodexWireTraceEntry, 0, len(events))
 	for i, ev := range events {
-		out = append(out, CodexWireTraceEntry{
+		out = append(out, agentproto.CodexWireTraceEntry{
 			ID:        fmt.Sprintf("rpc-%d", ev.seq),
 			Seq:       baseSeq + i + 1,
 			Timestamp: ev.timestamp,
@@ -465,7 +466,7 @@ func ensureActiveTurnLocked(state *codexWireRolloutState, ts string) *codexWireT
 		return state.turns[len(state.turns)-1]
 	}
 	t := &codexWireTurnState{
-		summary: CodexWireTurnSummary{
+		summary: agentproto.CodexWireTurnSummary{
 			Index:     0,
 			StartedAt: ts,
 			EndedAt:   ts,
@@ -520,7 +521,7 @@ func startNewTurnLocked(state *codexWireRolloutState, turnID, model, effort, ts 
 
 	state.nextTurnIndex++
 	t := &codexWireTurnState{
-		summary: CodexWireTurnSummary{
+		summary: agentproto.CodexWireTurnSummary{
 			Index:     state.nextTurnIndex,
 			TurnID:    tid,
 			StartedAt: ts,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -189,10 +190,10 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gpt-6.1-sol", DisplayName: "GPT-6.1-Sol", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "o4-mini", DisplayName: "o4-mini", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -457,19 +458,19 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	tt.Frame()
 	chooseSidebarSessionMenu("Completed Refactor", a.msg().AgentSettleSession())
 	startMs := tt.Now().UnixMilli()
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: sSettle.ID, TurnID: "tr-auto"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sSettle.ID, TurnID: "tr-auto"})
 	tt.Frame()
 	for _, s := range a.agent.index.Sessions {
 		if s.ID == sSettle.ID && s.SettledAt != nil {
 			t.Fatal("expected new turn_started to auto-reopen settled session")
 		}
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sSettle.ID, TurnID: "tr-auto", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sSettle.ID, TurnID: "tr-auto", Status: "completed"})
 	tt.Frame()
 
 	// Running session moves to Working shelf without a "Working" badge text on row and ticks live tnum timer.
 	runSnap := a.agent.index
-	runSnap.Sessions = append([]agentsvc.Session(nil), a.agent.index.Sessions...)
+	runSnap.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
 	for i := range runSnap.Sessions {
 		if runSnap.Sessions[i].ID == sWork.ID {
 			runSnap.Sessions[i].Status = "running"
@@ -661,10 +662,10 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gpt-6.1-sol", DisplayName: "GPT-6.1-Sol", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "o4-mini", DisplayName: "o4-mini", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -723,8 +724,8 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Review the Warm Clay typography scale, Classic surface contrast, and Settle drawer spacing."},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1800, ThoughtSummary: "Checked line height, user bubble width cap, and muted trace opacity.", ThoughtText: "Checked line height, user bubble width cap, and muted trace opacity."},
-		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 320, Command: "sed -n '1,40p' design_tokens.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: "design_tokens.go"}}},
-		{ID: "fc1", TurnID: "t1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 240, Changes: []agentsvc.FileChangeMeta{{Path: "design_tokens.go", Kind: "update", Additions: 4, Deletions: 2}}},
+		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 320, Command: "sed -n '1,40p' design_tokens.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "design_tokens.go"}}},
+		{ID: "fc1", TurnID: "t1", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 240, Changes: []agentproto.FileChangeMeta{{Path: "design_tokens.go", Kind: "update", Additions: 4, Deletions: 2}}},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1150, Text: fmt.Sprintf("## Calibration Notes\n\n- Canvas `#FAF9F5` / `#191919` with subtle warm borders.\n- Draft & Active share one composer card and one bottom context strip.\n- `Settle` keeps completed work accessible in the footer drawer.\n")},
 	}
 	sv.contentSeq++
@@ -850,10 +851,10 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gpt-6.1-sol", DisplayName: "GPT-6.1-Sol", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "o4-mini", DisplayName: "o4-mini", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
@@ -929,7 +930,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if !a.prefs.Interface.FastMode || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if !a.prefs.Interface.FastMode || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.pickerUI.sandboxOverride)
 	}
 

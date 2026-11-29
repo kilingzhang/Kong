@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"os"
 	"os/exec"
@@ -23,7 +24,7 @@ import (
 
 type agyInstallStageSpec struct {
 	opID        string
-	asset       *AntigravityReleaseAsset
+	asset       *agentproto.AntigravityReleaseAsset
 	stageParent string
 	stagingDir  string
 	baseEnv     []string
@@ -32,8 +33,8 @@ type agyInstallStageSpec struct {
 func (s *Service) runAntigravityInstallWorker(
 	opCtx context.Context,
 	opID string,
-	opts ProviderInstallOptions,
-	preAsset *AntigravityReleaseAsset,
+	opts agentproto.ProviderInstallOptions,
+	preAsset *agentproto.AntigravityReleaseAsset,
 	managedRoot string,
 	inPlaceRealPath string,
 	inPlaceExecPath string,
@@ -120,11 +121,11 @@ func (s *Service) failAntigravityInstallWorker(opCtx context.Context, opID strin
 		return
 	}
 	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		s.agy.bin.phase = BinaryPhaseCancelled
+		s.agy.bin.phase = agentproto.BinaryPhaseCancelled
 		s.agy.bin.errorKind = "cancelled"
 		s.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
 	} else {
-		s.agy.bin.phase = BinaryPhaseFailed
+		s.agy.bin.phase = agentproto.BinaryPhaseFailed
 		var opErr *BinaryOpError
 		if errors.As(err, &opErr) {
 			s.agy.bin.errorKind = opErr.Kind
@@ -140,7 +141,7 @@ func (s *Service) failAntigravityInstallWorker(opCtx context.Context, opID strin
 	s.maybeBroadcastAntigravityBinaryState(st)
 }
 
-func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID string, opts ProviderInstallOptions, preAsset *AntigravityReleaseAsset) (*AntigravityReleaseAsset, error) {
+func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID string, opts agentproto.ProviderInstallOptions, preAsset *agentproto.AntigravityReleaseAsset) (*agentproto.AntigravityReleaseAsset, error) {
 	asset := preAsset
 	if asset == nil || (opts.Version != "" && asset.Version != opts.Version) {
 		fetched, err := s.fetchLatestAntigravityRelease(opCtx)
@@ -166,7 +167,7 @@ func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID str
 	return asset, nil
 }
 
-func (s *Service) tryActivateExistingAntigravityRelease(opCtx context.Context, opID string, asset *AntigravityReleaseAsset, managedRoot string, baseEnv []string) (bool, error) {
+func (s *Service) tryActivateExistingAntigravityRelease(opCtx context.Context, opID string, asset *agentproto.AntigravityReleaseAsset, managedRoot string, baseEnv []string) (bool, error) {
 	destDir := filepath.Join(managedRoot, asset.Version)
 	if _, statErr := os.Stat(destDir); statErr != nil {
 		return false, nil
@@ -206,7 +207,7 @@ func (s *Service) stageAndVerifyAntigravityRelease(opCtx context.Context, in agy
 		return "", "", 0, err
 	}
 
-	s.setAntigravityBinaryPhase(in.opID, BinaryPhaseExtracting, "")
+	s.setAntigravityBinaryPhase(in.opID, agentproto.BinaryPhaseExtracting, "")
 	exeName := in.asset.ExecutableName
 	if exeName == "" {
 		if runtime.GOOS == "windows" {
@@ -221,14 +222,14 @@ func (s *Service) stageAndVerifyAntigravityRelease(opCtx context.Context, in agy
 	}
 	_ = os.Remove(archivePath)
 
-	s.setAntigravityBinaryPhase(in.opID, BinaryPhaseVerifying, "")
+	s.setAntigravityBinaryPhase(in.opID, agentproto.BinaryPhaseVerifying, "")
 	if err := verifyAntigravityACP(opCtx, extractedExe, "", in.asset.Version, s.version, in.baseEnv); err != nil {
 		return "", "", 0, err
 	}
 	return extractedExe, runtimeDir, exeBytes, nil
 }
 
-func (s *Service) commitInPlaceAntigravityInstall(opID string, asset *AntigravityReleaseAsset, extractedExe, inPlaceRealPath, inPlaceExecPath string) error {
+func (s *Service) commitInPlaceAntigravityInstall(opID string, asset *agentproto.AntigravityReleaseAsset, extractedExe, inPlaceRealPath, inPlaceExecPath string) error {
 	if err := atomicReplaceExecutableFile(extractedExe, inPlaceRealPath); err != nil {
 		return newBinaryOpError("install_failed", fmt.Sprintf("Update %s in place: %v", inPlaceRealPath, err), err)
 	}
@@ -245,7 +246,7 @@ func (s *Service) commitInPlaceAntigravityInstall(opID string, asset *Antigravit
 	return nil
 }
 
-func (s *Service) promoteManagedAntigravityRelease(opID string, asset *AntigravityReleaseAsset, extractedExe, runtimeDir, managedRoot string, exeBytes int64) error {
+func (s *Service) promoteManagedAntigravityRelease(opID string, asset *agentproto.AntigravityReleaseAsset, extractedExe, runtimeDir, managedRoot string, exeBytes int64) error {
 	completeData, err := json.MarshalIndent(agyManagedCompleteRecord{
 		Version:         asset.Version,
 		Target:          asset.Target,
@@ -380,13 +381,13 @@ func (s *Service) pruneSupersededAntigravityVersions(managedRoot, keepVersion st
 	}
 }
 
-func (s *Service) finishAntigravityInstallSuccess(opID string, asset *AntigravityReleaseAsset, managedRoot string) {
+func (s *Service) finishAntigravityInstallSuccess(opID string, asset *agentproto.AntigravityReleaseAsset, managedRoot string) {
 	if managedRoot != "" {
 		s.invalidateAgyProbeCacheUnder(managedRoot)
 	}
 
 	s.agy.bin.mu.Lock()
-	if s.agy.bin.operationID != opID || s.agy.bin.phase == BinaryPhaseCancelled {
+	if s.agy.bin.operationID != opID || s.agy.bin.phase == agentproto.BinaryPhaseCancelled {
 		s.agy.bin.mu.Unlock()
 		return
 	}
@@ -396,7 +397,7 @@ func (s *Service) finishAntigravityInstallSuccess(opID string, asset *Antigravit
 	if s.agy.bin.lastCheckedAt == 0 {
 		s.agy.bin.lastCheckedAt = time.Now().UnixMilli()
 	}
-	s.agy.bin.phase = BinaryPhaseSucceeded
+	s.agy.bin.phase = agentproto.BinaryPhaseSucceeded
 	s.agy.bin.progressLine = ""
 	s.agy.bin.errorKind = ""
 	s.agy.bin.errorDetail = ""
@@ -434,7 +435,7 @@ func (s *Service) runAntigravityPackageUpdateWorker(
 		Env:      env,
 		Throttle: agentProgressThrottle,
 		OnProgress: func(line string) {
-			s.setAntigravityBinaryPhase(opID, BinaryPhaseUpdating, line)
+			s.setAntigravityBinaryPhase(opID, agentproto.BinaryPhaseUpdating, line)
 		},
 	}); err != nil {
 		s.finishAntigravityPackageUpdateErr(opCtx, opID, desc, err)
@@ -445,7 +446,7 @@ func (s *Service) runAntigravityPackageUpdateWorker(
 
 	s.agy.bin.mu.Lock()
 	if s.agy.bin.operationID == opID {
-		s.agy.bin.phase = BinaryPhaseSucceeded
+		s.agy.bin.phase = agentproto.BinaryPhaseSucceeded
 		s.agy.bin.progressLine = ""
 		s.agy.bin.errorKind = ""
 		s.agy.bin.errorDetail = ""
@@ -461,16 +462,16 @@ func (s *Service) runAntigravityPackageUpdateWorker(
 func (s *Service) finishAntigravityPackageUpdateErr(opCtx context.Context, opID, desc string, err error) {
 	ctxErr := opCtx.Err()
 	s.agy.bin.mu.Lock()
-	if s.agy.bin.operationID != opID || s.agy.bin.phase == BinaryPhaseCancelled {
+	if s.agy.bin.operationID != opID || s.agy.bin.phase == agentproto.BinaryPhaseCancelled {
 		s.agy.bin.mu.Unlock()
 		return
 	}
 	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		s.agy.bin.phase = BinaryPhaseCancelled
+		s.agy.bin.phase = agentproto.BinaryPhaseCancelled
 		s.agy.bin.errorKind = "cancelled"
 		s.agy.bin.errorDetail = "Update cancelled."
 	} else {
-		s.agy.bin.phase = BinaryPhaseFailed
+		s.agy.bin.phase = agentproto.BinaryPhaseFailed
 		s.agy.bin.errorKind = "update_command_failed"
 		s.agy.bin.errorDetail = fmt.Sprintf("Failed running %q: %v", desc, err)
 	}
@@ -482,7 +483,7 @@ func (s *Service) finishAntigravityPackageUpdateErr(opCtx context.Context, opID,
 
 func (s *Service) setAntigravityBinaryPhase(opID, phase, progressLine string) {
 	s.agy.bin.mu.Lock()
-	if s.agy.bin.operationID != opID || s.agy.bin.phase == BinaryPhaseCancelled {
+	if s.agy.bin.operationID != opID || s.agy.bin.phase == agentproto.BinaryPhaseCancelled {
 		s.agy.bin.mu.Unlock()
 		return
 	}
@@ -495,7 +496,7 @@ func (s *Service) setAntigravityBinaryPhase(opID, phase, progressLine string) {
 	s.maybeBroadcastAntigravityBinaryState(st)
 }
 
-func (s *Service) downloadAndVerifyAntigravityAsset(ctx context.Context, opID string, asset *AntigravityReleaseAsset, archivePath string) error {
+func (s *Service) downloadAndVerifyAntigravityAsset(ctx context.Context, opID string, asset *agentproto.AntigravityReleaseAsset, archivePath string) error {
 	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
 		Label:            "Antigravity CLI",
 		URL:              asset.URL,

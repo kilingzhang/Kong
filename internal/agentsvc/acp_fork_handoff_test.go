@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"testing"
@@ -157,7 +158,7 @@ func (m *mockGenericACPPeer) factory(_ context.Context, _ acp.SpawnSpec) (acp.St
 	}, nil
 }
 
-func waitForSessionIdle(t *testing.T, svc *agentsvc.Service, sessionID string) agentsvc.Session {
+func waitForSessionIdle(t *testing.T, svc *agentsvc.Service, sessionID string) agentproto.Session {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -168,7 +169,7 @@ func waitForSessionIdle(t *testing.T, svc *agentsvc.Service, sessionID string) a
 	}
 	cur, _, _ := svc.FindSession(sessionID)
 	t.Fatalf("timed out waiting for session %s idle; status=%q err=%q", sessionID, cur.Status, cur.LastError)
-	return agentsvc.Session{}
+	return agentproto.Session{}
 }
 
 func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
@@ -192,18 +193,18 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "OpenCode Long Session",
-			Engine:    agentsvc.EngineOpenCode,
+			Engine:    agentproto.EngineOpenCode,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
 		}
 
 		// Run one turn to bind a native ACP thread.
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Turn 1 initial goal", agentsvc.TurnOptions{
-			Engine: agentsvc.EngineOpenCode,
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Turn 1 initial goal", agentproto.TurnOptions{
+			Engine: agentproto.EngineOpenCode,
 		}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
@@ -211,7 +212,7 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 
 		// Seed a massive 107-turn persisted ACP history (>250 KB) in SQLite to test strict T3 budget enforcement.
 		exitZero := int32(0)
-		var bigTurns []agentsvc.HydrateTurn
+		var bigTurns []agentproto.HydrateTurn
 		for i := 1; i <= 107; i++ {
 			uText := fmt.Sprintf("User prompt %d", i)
 			if i == 1 {
@@ -224,10 +225,10 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 			if i == 107 {
 				aText = "LAST_ASSISTANT_OPENCODE: deployed everywhere"
 			}
-			bigTurns = append(bigTurns, agentsvc.HydrateTurn{
+			bigTurns = append(bigTurns, agentproto.HydrateTurn{
 				TurnID: fmt.Sprintf("t-%03d", i),
 				Status: "completed",
-				Items: []agentsvc.TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: fmt.Sprintf("u-%03d", i), Kind: "user", Text: uText, Status: "completed"},
 					{ID: fmt.Sprintf("c-%03d", i), Kind: "command", Command: fmt.Sprintf("read file_%d.go %s", i, strings.Repeat("x", 180)), Output: strings.Repeat("line\n", 80), ExitCode: &exitZero, Status: "completed"},
 					{ID: fmt.Sprintf("a-%03d", i), Kind: "assistant", Text: aText, Status: "completed"},
@@ -253,7 +254,7 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		_ = db.Close()
 
 		// Fork the OpenCode ACP session (backend does NOT advertise sessionCapabilities.fork).
-		forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{
+		forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID: sess.ID,
 			Title:     "Forked OpenCode",
 		})
@@ -285,8 +286,8 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 
 		// Send first turn on forked session and verify the user's new prompt is delivered intact after the bounded handoff.
 		const newUserPrompt = "深度调研下 https://www.v2ex.com/t/1258592 这个方案"
-		if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, newUserPrompt, agentsvc.TurnOptions{
-			Engine: agentsvc.EngineOpenCode,
+		if _, _, err := svc.StartTurnWithOptions(ctx, forked.ID, newUserPrompt, agentproto.TurnOptions{
+			Engine: agentproto.EngineOpenCode,
 		}); err != nil {
 			t.Fatalf("StartTurnWithOptions on fork: %v", err)
 		}
@@ -342,22 +343,22 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Kimi Native Fork",
-			Engine:    agentsvc.EngineKimi,
+			Engine:    agentproto.EngineKimi,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
 		}
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Initial kimi message", agentsvc.TurnOptions{
-			Engine: agentsvc.EngineKimi,
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Initial kimi message", agentproto.TurnOptions{
+			Engine: agentproto.EngineKimi,
 		}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
 		sess = waitForSessionIdle(t, svc, sess.ID)
 
-		forked, _, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{
+		forked, _, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID: sess.ID,
 			Title:     "Kimi Fork",
 		})

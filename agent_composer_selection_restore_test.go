@@ -3,12 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func newComposerMemoryTestApp(t *testing.T, h *agentTestHarness) *app {
@@ -18,10 +17,10 @@ func newComposerMemoryTestApp(t *testing.T, h *agentTestHarness) *app {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Models: []agentsvc.ModelOption{
+		Models: []agentproto.ModelOption{
 			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 			{Model: "gpt-6.1-sol", DisplayName: "GPT-6.1-Sol", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
 		},
@@ -113,7 +112,7 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	click(a.msg().AgentSandboxFullAccess())
 	click(a.msg().AgentSandboxReadOnly())
 
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
 	if sel, ok := a.composerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
@@ -205,7 +204,7 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSessionWithSandbox(proj.ID, "Existing", "gpt-5.4", "medium", agentsvc.RuntimeModeReadOnly)
+	sess, snap, err := h.svc.CreateSessionWithSandbox(proj.ID, "Existing", "gpt-5.4", "medium", agentproto.RuntimeModeReadOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +224,7 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 
 	// Change only the access mode; the session's own model and effort must be
 	// remembered together with it.
-	pv.pickerUI.sandboxOverride = agentsvc.RuntimeModeFullAccess
+	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
 	a.agentRememberComposerSelection(blk, pv)
 	sel, ok := a.composerSelectionForProject(proj.ID)
 	if !ok || sel.Model != "gpt-5.4" || sel.Effort != "medium" {
@@ -258,7 +257,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 
 	// Startup sees a partial list that does not include the remembered model.
-	a.agent.providerStat.daemon.Models = []agentsvc.ModelOption{
+	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 	}
 	tt := newTester(t, a)
@@ -272,7 +271,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 
 	// The full catalog arrives later.
-	a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentsvc.ModelOption{
+	a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
 		Model: "auto/deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash · routing group",
 		DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"},
 	})
@@ -311,7 +310,7 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 
 	// The session vanishes from the index without going through the normal
 	// unbind path.
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: snap.Projects})
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: snap.Projects})
 	a.pruneStaleBlockSessions()
 	tt.Frame()
 

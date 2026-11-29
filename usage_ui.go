@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"time"
 )
@@ -172,7 +172,7 @@ func (a *app) renderUsageTopbar(
 	t *ui.Theme,
 	p uiPalette,
 	tx locales.Messages,
-	win usagesvc.Window,
+	win kongproto.Window,
 	compact bool,
 	phone bool,
 ) {
@@ -224,7 +224,7 @@ func (a *app) renderUsageTopbar(
 
 			if !showingLimits && !compact {
 				rangeText := tx.UsageDateRange(usageFormatDayLabel(win.SinceDay, tx), usageFormatDayLabel(win.UntilDay, tx))
-				if win.Resolution == usagesvc.ResolutionHour {
+				if win.Resolution == kongproto.ResolutionHour {
 					rangeText = tx.UsageDateRange(usageFormatDateTimeShort(win.SinceTime.Format(time.RFC3339), tx), usageFormatDateTimeShort(win.UntilTime.Format(time.RFC3339), tx))
 				}
 				ui.Text(c, rangeText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)

@@ -376,7 +376,7 @@ Kong/
 - [x] **Stage 0.2**：删除 8 个零引用 RPC、正名 `ext_manager_runtime.go`、删除 `script/migrate-legacy-to-sqlite`，确认 `worktree_setup_controls.go` 能力判空
 - [x] **Stage 0.3**：补齐 `archlint` 同包测试分层检查与循环内 `exec.Command` 拦截
 - [x] **Stage 1.1**：将 `internal/kongrpc` 中 48 个非 RPC 文件拆入 `internal/transport/remotertp`、`internal/transport/meshconn`、`internal/daemonctl`，统一配置路径与日志轮转入口
-- [ ] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`
+- [x] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`
 - [ ] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动
 - [ ] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
 - [ ] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件

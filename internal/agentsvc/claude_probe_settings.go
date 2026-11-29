@@ -7,8 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
-	"kong/internal/usagesvc"
 	"math"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ import (
 	"time"
 )
 
-func parseClaudeSettingsProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesProbe) {
+func parseClaudeSettingsProbeResponse(raw json.RawMessage, out *agentproto.ClaudeCapabilitiesProbe) {
 	var parsed struct {
 		Effective map[string]any `json:"effective"`
 		Sources   []struct {
@@ -32,11 +33,11 @@ func parseClaudeSettingsProbeResponse(raw json.RawMessage, out *ClaudeCapabiliti
 	if json.Unmarshal(raw, &parsed) != nil {
 		return
 	}
-	extractSource := func(settings map[string]any) *ClaudeSettingsEffortSource {
+	extractSource := func(settings map[string]any) *agentproto.ClaudeSettingsEffortSource {
 		if settings == nil {
 			return nil
 		}
-		var src ClaudeSettingsEffortSource
+		var src agentproto.ClaudeSettingsEffortSource
 		if rawMax, ok := settings["maxEffortLevel"].(string); ok {
 			lvl := strings.ToLower(strings.TrimSpace(rawMax))
 			if claudeEffortRank[lvl] > 0 {
@@ -138,7 +139,7 @@ func matchClaudeEffortCapForModel(modelSlug string, perModel map[string]string) 
 
 // resolveEffectiveClaudeEffortCap computes the lowest effort cap across settings sources,
 // where a per-model cap within one source replaces that source's top-level cap (max = uncapped).
-func resolveEffectiveClaudeEffortCap(modelSlug string, globalCap string, perModel map[string]string, sources []ClaudeSettingsEffortSource) string {
+func resolveEffectiveClaudeEffortCap(modelSlug string, globalCap string, perModel map[string]string, sources []agentproto.ClaudeSettingsEffortSource) string {
 	if len(sources) > 0 {
 		best := ""
 		bestRank := 0
@@ -179,11 +180,11 @@ func resolveEffectiveClaudeEffortCap(modelSlug string, globalCap string, perMode
 // by relabeling capped options in EffortLabels ("Max (capped to High)") rather than deleting them,
 // skips custom models, uses the highest supported effort <= capRank, honors normalized sent effort
 // (e.g. sonnet-4-6 max->high), and lowers DefaultReasoningEffort when it exceeds the cap.
-func applyClaudeEffortCaps(models []ModelOption, globalCap string, perModel map[string]string, sources ...ClaudeSettingsEffortSource) []ModelOption {
+func applyClaudeEffortCaps(models []agentproto.ModelOption, globalCap string, perModel map[string]string, sources ...agentproto.ClaudeSettingsEffortSource) []agentproto.ModelOption {
 	if globalCap == "" && len(perModel) == 0 && len(sources) == 0 {
 		return models
 	}
-	out := make([]ModelOption, len(models))
+	out := make([]agentproto.ModelOption, len(models))
 	for i, m := range models {
 		cp := m
 		if m.IsCustom {
@@ -213,7 +214,7 @@ func applyClaudeEffortCaps(models []ModelOption, globalCap string, perModel map[
 			}
 			for _, e := range m.SupportedEfforts {
 				dispRank := claudeEffortRank[strings.ToLower(e)]
-				sentEff, _ := NormalizeClaudeEffortForModel(m.Model, e)
+				sentEff, _ := agentproto.NormalizeClaudeEffortForModel(m.Model, e)
 				sentRank := claudeEffortRank[strings.ToLower(sentEff)]
 				if sentRank == 0 {
 					sentRank = dispRank
@@ -235,27 +236,27 @@ func applyClaudeEffortCaps(models []ModelOption, globalCap string, perModel map[
 	return out
 }
 
-func mergeClaudeModels(probed []ModelOption, customModels []string, globalCap string, perModel map[string]string, sources ...ClaudeSettingsEffortSource) []ModelOption {
+func mergeClaudeModels(probed []agentproto.ModelOption, customModels []string, globalCap string, perModel map[string]string, sources ...agentproto.ClaudeSettingsEffortSource) []agentproto.ModelOption {
 	return mergeClaudeModelsForVersion(probed, customModels, "", globalCap, perModel, sources...)
 }
 
-func mergeClaudeModelsForVersion(probed []ModelOption, customModels []string, cliVersion, globalCap string, perModel map[string]string, sources ...ClaudeSettingsEffortSource) []ModelOption {
+func mergeClaudeModelsForVersion(probed []agentproto.ModelOption, customModels []string, cliVersion, globalCap string, perModel map[string]string, sources ...agentproto.ClaudeSettingsEffortSource) []agentproto.ModelOption {
 	// Keep version-supported built-in catalog AND augment with probed models (updating probed
 	// capabilities when matched, and appending unknown gateway/reported models).
-	var base []ModelOption
+	var base []agentproto.ModelOption
 	if len(probed) > 0 {
 		base = append(base, probed...)
 		seenProbed := make(map[string]bool, len(probed)*2)
 		for _, pm := range probed {
 			seenProbed[strings.ToLower(pm.Model)] = true
-			if norm := strings.ToLower(ResolveClaudeReportedModelSlug(pm.Model)); norm != "" {
+			if norm := strings.ToLower(agentproto.ResolveClaudeReportedModelSlug(pm.Model)); norm != "" {
 				seenProbed[norm] = true
 			}
 			for _, al := range pm.Aliases {
 				seenProbed[strings.ToLower(al)] = true
 			}
 		}
-		for _, bm := range ResolveClaudeModelsForVersion(cliVersion) {
+		for _, bm := range agentproto.ResolveClaudeModelsForVersion(cliVersion) {
 			if seenProbed[strings.ToLower(bm.Model)] {
 				continue
 			}
@@ -268,7 +269,7 @@ func mergeClaudeModelsForVersion(probed []ModelOption, customModels []string, cl
 			}
 		}
 	} else {
-		base = ResolveClaudeModelsForVersion(cliVersion)
+		base = agentproto.ResolveClaudeModelsForVersion(cliVersion)
 	}
 
 	// Build lowercase custom model set and strip colliding aliases from built-in models (T3 Code scopeClaudeModelCatalog).
@@ -303,7 +304,7 @@ func mergeClaudeModelsForVersion(probed []ModelOption, customModels []string, cl
 			continue
 		}
 		seen[strings.ToLower(slug)] = true
-		base = append(base, ModelOption{
+		base = append(base, agentproto.ModelOption{
 			ID:                     slug,
 			Model:                  slug,
 			DisplayName:            slug,
@@ -345,7 +346,7 @@ func classifyClaudeSubscriptionLabel(subType string) string {
 	}
 }
 
-func classifyClaudeAuth(probe ClaudeCapabilitiesProbe) (authStatus string, acct AccountStatus, planLabel string) {
+func classifyClaudeAuth(probe agentproto.ClaudeCapabilitiesProbe) (authStatus string, acct agentproto.AccountStatus, planLabel string) {
 	planLabel = classifyClaudeSubscriptionLabel(probe.SubscriptionType)
 	if probe.APIProvider != "" && probe.APIProvider != "firstParty" {
 		label := probe.APIProvider
@@ -354,14 +355,14 @@ func classifyClaudeAuth(probe ClaudeCapabilitiesProbe) (authStatus string, acct 
 		} else if strings.EqualFold(probe.APIProvider, "vertex") {
 			label = "Google Vertex AI"
 		}
-		return ClaudeAuthStatusAuthenticated, AccountStatus{
+		return agentproto.ClaudeAuthStatusAuthenticated, agentproto.AccountStatus{
 			SignedIn:     true,
 			AuthMode:     probe.APIProvider,
 			AccountLabel: label,
 		}, planLabel
 	}
 	if probe.CustomEndpoint != "" {
-		return ClaudeAuthStatusAuthenticated, AccountStatus{
+		return agentproto.ClaudeAuthStatusAuthenticated, agentproto.AccountStatus{
 			SignedIn:     true,
 			AuthMode:     "customEndpoint",
 			AccountLabel: probe.CustomEndpoint,
@@ -372,14 +373,14 @@ func classifyClaudeAuth(probe ClaudeCapabilitiesProbe) (authStatus string, acct 
 	isAPIKeyTok := normTok == "apikey" || normTok == "anthropicapikey" || normTok == "anthropicauthtoken"
 
 	if probe.TokenSource == "none" && !hasAPIKey && probe.Email == "" && probe.SubscriptionType == "" {
-		return ClaudeAuthStatusUnauthenticated, AccountStatus{SignedIn: false}, ""
+		return agentproto.ClaudeAuthStatusUnauthenticated, agentproto.AccountStatus{SignedIn: false}, ""
 	}
 	if isAPIKeyTok || hasAPIKey {
 		label := "Claude API Key"
 		if probe.Email != "" {
 			label = probe.Email
 		}
-		return ClaudeAuthStatusAuthenticated, AccountStatus{
+		return agentproto.ClaudeAuthStatusAuthenticated, agentproto.AccountStatus{
 			SignedIn:     true,
 			AuthMode:     "apiKey",
 			AccountLabel: label,
@@ -392,7 +393,7 @@ func classifyClaudeAuth(probe ClaudeCapabilitiesProbe) (authStatus string, acct 
 	if label == "" {
 		label = "Claude"
 	}
-	return ClaudeAuthStatusAuthenticated, AccountStatus{
+	return agentproto.ClaudeAuthStatusAuthenticated, agentproto.AccountStatus{
 		SignedIn:     true,
 		AuthMode:     firstNonEmptyString(probe.SubscriptionType, "oauth"),
 		AccountLabel: label,
@@ -434,11 +435,11 @@ func claudeClampPercent(v float64) float64 {
 	return v
 }
 
-func claudeScopedWindow(displayName string, usedPercent float64, resetsAt string) usagesvc.LimitWindow {
+func claudeScopedWindow(displayName string, usedPercent float64, resetsAt string) kongproto.LimitWindow {
 	tok := strings.Trim(claudeScopeTokenRE.ReplaceAllString(strings.ToLower(displayName), "_"), "_")
-	return usagesvc.LimitWindow{
+	return kongproto.LimitWindow{
 		ID:                 "seven_day_" + tok,
-		Kind:               usagesvc.LimitWindowWeekly,
+		Kind:               kongproto.LimitWindowWeekly,
 		Label:              "Weekly · " + displayName,
 		WindowDurationMins: 7 * 24 * 60,
 		UsedPercent:        claudeClampPercent(usedPercent),
@@ -447,7 +448,7 @@ func claudeScopedWindow(displayName string, usedPercent float64, resetsAt string
 }
 
 // parseClaudeUsageProbeResponse decodes `get_usage` (`skip_behaviors: true`) matching T3 Code claudeUsageLimits.ts.
-func parseClaudeUsageProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesProbe) {
+func parseClaudeUsageProbeResponse(raw json.RawMessage, out *agentproto.ClaudeCapabilitiesProbe) {
 	var resp struct {
 		RateLimitsAvailable bool `json:"rate_limits_available"`
 		RateLimits          *struct {
@@ -494,11 +495,11 @@ func parseClaudeUsageProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesP
 		return
 	}
 	rl := resp.RateLimits
-	var windows []usagesvc.LimitWindow
+	var windows []kongproto.LimitWindow
 	if rl.FiveHour != nil && rl.FiveHour.Utilization != nil {
-		windows = append(windows, usagesvc.LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:                 "five_hour",
-			Kind:               usagesvc.LimitWindowSession,
+			Kind:               kongproto.LimitWindowSession,
 			Label:              "Session",
 			WindowDurationMins: 5 * 60,
 			UsedPercent:        claudeClampPercent(*rl.FiveHour.Utilization),
@@ -506,9 +507,9 @@ func parseClaudeUsageProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesP
 		})
 	}
 	if rl.SevenDay != nil && rl.SevenDay.Utilization != nil {
-		windows = append(windows, usagesvc.LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:                 "seven_day",
-			Kind:               usagesvc.LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Weekly",
 			WindowDurationMins: 7 * 24 * 60,
 			UsedPercent:        claudeClampPercent(*rl.SevenDay.Utilization),
@@ -541,17 +542,17 @@ func parseClaudeUsageProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesP
 		}
 	}
 	if spendPct != nil {
-		windows = append(windows, usagesvc.LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:          "monthly_spend",
-			Kind:        usagesvc.LimitWindowKind("monthly"),
+			Kind:        kongproto.LimitWindowKind("monthly"),
 			Label:       "Monthly spend",
 			UsedPercent: *spendPct,
 		})
 	}
 
 	zeroCap := rl.ExtraUsage != nil && rl.ExtraUsage.IsEnabled && rl.ExtraUsage.MonthlyLimit != nil && *rl.ExtraUsage.MonthlyLimit == 0
-	out.UsageLimits = &usagesvc.ProviderAccountLimits{
-		Driver:       usagesvc.ProviderClaude,
+	out.UsageLimits = &kongproto.ProviderAccountLimits{
+		Driver:       kongproto.ProviderClaude,
 		CheckedAt:    time.Now().UTC().Format(time.RFC3339),
 		Windows:      windows,
 		ZeroSpendCap: zeroCap,
@@ -560,7 +561,7 @@ func parseClaudeUsageProbeResponse(raw json.RawMessage, out *ClaudeCapabilitiesP
 
 // ParseClaudeRateLimitEventWindow converts a streamed `rate_limit_event` payload (`utilization` in 0..1)
 // into a LimitWindow update matching T3 Code's claudeRateLimitEventToUpdate.
-func ParseClaudeRateLimitEventWindow(raw json.RawMessage, scopedLimitName string) (usagesvc.LimitWindow, bool) {
+func ParseClaudeRateLimitEventWindow(raw json.RawMessage, scopedLimitName string) (kongproto.LimitWindow, bool) {
 	var ev struct {
 		RateLimitInfo *struct {
 			RateLimitType string   `json:"rateLimitType"`
@@ -569,7 +570,7 @@ func ParseClaudeRateLimitEventWindow(raw json.RawMessage, scopedLimitName string
 		} `json:"rate_limit_info"`
 	}
 	if json.Unmarshal(raw, &ev) != nil || ev.RateLimitInfo == nil || ev.RateLimitInfo.Utilization == nil {
-		return usagesvc.LimitWindow{}, false
+		return kongproto.LimitWindow{}, false
 	}
 	info := ev.RateLimitInfo
 	pct := claudeClampPercent(*info.Utilization * 100)
@@ -579,18 +580,18 @@ func ParseClaudeRateLimitEventWindow(raw json.RawMessage, scopedLimitName string
 	}
 	switch strings.TrimSpace(info.RateLimitType) {
 	case "five_hour":
-		return usagesvc.LimitWindow{
+		return kongproto.LimitWindow{
 			ID:                 "five_hour",
-			Kind:               usagesvc.LimitWindowSession,
+			Kind:               kongproto.LimitWindowSession,
 			Label:              "Session",
 			WindowDurationMins: 5 * 60,
 			UsedPercent:        pct,
 			ResetsAt:           resetsAt,
 		}, true
 	case "seven_day":
-		return usagesvc.LimitWindow{
+		return kongproto.LimitWindow{
 			ID:                 "seven_day",
-			Kind:               usagesvc.LimitWindowWeekly,
+			Kind:               kongproto.LimitWindowWeekly,
 			Label:              "Weekly",
 			WindowDurationMins: 7 * 24 * 60,
 			UsedPercent:        pct,
@@ -601,7 +602,7 @@ func ParseClaudeRateLimitEventWindow(raw json.RawMessage, scopedLimitName string
 			return claudeScopedWindow(strings.TrimSpace(scopedLimitName), pct, resetsAt), true
 		}
 	}
-	return usagesvc.LimitWindow{}, false
+	return kongproto.LimitWindow{}, false
 }
 
 var (
@@ -640,18 +641,18 @@ func BuildEnvChdirTrampoline(command string, args []string, cwd string) (string,
 
 // ResolveClaudeUpdateRequiredModels returns non-legacy built-in models from the manifest whose
 // `MinCLIVersion` exceeds the installed Claude CLI version (matching T3 Code ClaudeModelCatalog:326-345).
-func ResolveClaudeUpdateRequiredModels(version string) []ClaudeUpdateRequiredModel {
+func ResolveClaudeUpdateRequiredModels(version string) []agentproto.ClaudeUpdateRequiredModel {
 	v := strings.TrimSpace(version)
 	if v == "" {
 		return nil
 	}
-	var out []ClaudeUpdateRequiredModel
-	for _, m := range BuiltInClaudeModels() {
+	var out []agentproto.ClaudeUpdateRequiredModel
+	for _, m := range agentproto.BuiltInClaudeModels() {
 		if m.MinCLIVersion == "" || strings.EqualFold(m.Status, "legacy") {
 			continue
 		}
 		if compareSemverStrings(v, m.MinCLIVersion) < 0 {
-			out = append(out, ClaudeUpdateRequiredModel{
+			out = append(out, agentproto.ClaudeUpdateRequiredModel{
 				Slug:       m.Model,
 				Name:       m.DisplayName,
 				MinVersion: m.MinCLIVersion,
@@ -686,7 +687,7 @@ func FormatClaudeVersionUpgradeMessageForChannel(version, installSource, channel
 		}
 	}
 	if channelLatest != "" && compareSemverStrings(channelLatest, lowest) < 0 {
-		if strings.EqualFold(installSource, BinarySourceHomebrew) {
+		if strings.EqualFold(installSource, agentproto.BinarySourceHomebrew) {
 			return "Switch to `brew uninstall --cask claude-code && brew install --cask claude-code@latest` (v" + lowest + "+) to unlock " + strings.Join(names, ", ") + "."
 		}
 		return "Claude Code v" + lowest + "+ is required for " + strings.Join(names, ", ") + " (your current channel's latest is v" + channelLatest + ")."

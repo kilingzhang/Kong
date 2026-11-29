@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -66,7 +66,7 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

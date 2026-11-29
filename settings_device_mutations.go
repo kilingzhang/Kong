@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
@@ -49,16 +49,16 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.Sequen
 		}
 		return true
 	case "provider_binary_changed":
-		var bin agentsvc.ProviderBinaryState
+		var bin agentproto.ProviderBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
-			switch agentsvc.NormalizeEngine(bin.Driver) {
-			case agentsvc.EngineCodex:
+			switch agentproto.NormalizeEngine(bin.Driver) {
+			case agentproto.EngineCodex:
 				a.applyRemoteCodexBinaryState(serverID, st, bin)
-			case agentsvc.EngineAntigravity:
+			case agentproto.EngineAntigravity:
 				a.applyRemoteAntigravityBinaryState(serverID, st, bin)
 			default:
 				if st.extKongBins.extCLIs == nil {
-					st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
+					st.extKongBins.extCLIs = make(map[string]agentproto.ProviderBinaryState)
 				}
 				st.extKongBins.extCLIs[bin.Driver] = bin
 				st.extKongBins.extCLILoaded = true
@@ -551,7 +551,7 @@ func (a *app) fanOutDeviceMutationTimeout(serverIDs []string, timeout time.Durat
 	}()
 }
 
-func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.ProviderBinaryState) {
+func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentproto.ProviderBinaryState) {
 	if st == nil || bin.Driver == "" {
 		return
 	}
@@ -559,7 +559,7 @@ func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSetti
 	wasLoaded := st.codexAgyBins.codexBinaryLoaded
 	st.codexAgyBins.codexBinary = bin
 	st.codexAgyBins.codexBinaryLoaded = true
-	if wasLoaded && ((bin.Phase == agentsvc.BinaryPhaseSucceeded && prev.Phase != agentsvc.BinaryPhaseSucceeded) ||
+	if wasLoaded && ((bin.Phase == agentproto.BinaryPhaseSucceeded && prev.Phase != agentproto.BinaryPhaseSucceeded) ||
 		(prev.RestartRequired && !bin.RestartRequired) ||
 		bin.ExecutablePath != prev.ExecutablePath ||
 		bin.InstalledVersion != prev.InstalledVersion) {
@@ -567,7 +567,7 @@ func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSetti
 	}
 }
 
-func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.ProviderBinaryState) {
+func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentproto.ProviderBinaryState) {
 	if st == nil || bin.Driver == "" {
 		return
 	}
@@ -575,7 +575,7 @@ func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDevic
 	wasLoaded := st.codexAgyBins.agyBinaryLoaded
 	st.codexAgyBins.agyBinary = bin
 	st.codexAgyBins.agyBinaryLoaded = true
-	if wasLoaded && ((bin.Phase == agentsvc.BinaryPhaseSucceeded && prev.Phase != agentsvc.BinaryPhaseSucceeded) ||
+	if wasLoaded && ((bin.Phase == agentproto.BinaryPhaseSucceeded && prev.Phase != agentproto.BinaryPhaseSucceeded) ||
 		bin.ExecutablePath != prev.ExecutablePath ||
 		bin.InstalledVersion != prev.InstalledVersion) {
 		a.refreshAntigravityStatusForServerAsync(serverID)

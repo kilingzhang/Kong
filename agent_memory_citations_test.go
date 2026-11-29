@@ -1,13 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
@@ -26,8 +25,8 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 		var card agentMemoryCitationCard
 		a.renderAgentMemoryFile(c.Key("markdown-citation"), agentMemoryFileArgs{
 			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
-			entry: agentsvc.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
-			source: agentsvc.MemoryCitationSource{
+			entry: agentproto.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
+			source: agentproto.MemoryCitationSource{
 				Path:      filepath.Join(sourceDir, "MEMORY.MD"),
 				Excerpt:   "# Development\n\n- **Validate** on `remote`\n- [Checklist](https://example.com)\n- See `related.md`\n- Plain rollout_summaries/prior.md",
 				Truncated: true,
@@ -35,8 +34,8 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 		})
 		a.renderAgentMemoryFile(c.Key("plain-citation"), agentMemoryFileArgs{
 			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
-			entry:  agentsvc.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
-			source: agentsvc.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"},
+			entry:  agentproto.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
+			source: agentproto.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"},
 		})
 	}, 430, 340)
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "Development"); !ok {

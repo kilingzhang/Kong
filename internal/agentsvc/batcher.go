@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ type batchEntry struct {
 type DeltaBatcher struct {
 	window    time.Duration
 	chunkSize int
-	emit      func(SessionEvent)
+	emit      func(agentproto.SessionEvent)
 
 	emitMu sync.Mutex
 	mu     sync.Mutex
@@ -46,11 +47,11 @@ type DeltaBatcher struct {
 }
 
 // NewDeltaBatcher constructs a batcher with default 16ms window and 64 KiB chunking.
-func NewDeltaBatcher(emit func(SessionEvent)) *DeltaBatcher {
+func NewDeltaBatcher(emit func(agentproto.SessionEvent)) *DeltaBatcher {
 	return newDeltaBatcherWithConfig(defaultBatchWindow, defaultDeltaChunkSize, emit)
 }
 
-func newDeltaBatcherWithConfig(window time.Duration, chunkSize int, emit func(SessionEvent)) *DeltaBatcher {
+func newDeltaBatcherWithConfig(window time.Duration, chunkSize int, emit func(agentproto.SessionEvent)) *DeltaBatcher {
 	if window <= 0 {
 		window = defaultBatchWindow
 	}
@@ -66,7 +67,7 @@ func newDeltaBatcherWithConfig(window time.Duration, chunkSize int, emit func(Se
 }
 
 // Add enqueues a delta event and schedules a coalesced flush if not already armed.
-func (b *DeltaBatcher) Add(ev SessionEvent) {
+func (b *DeltaBatcher) Add(ev agentproto.SessionEvent) {
 	if ev.Delta == "" || b.emit == nil {
 		return
 	}
@@ -136,14 +137,14 @@ func (b *DeltaBatcher) FlushSession(sessionID string) {
 
 // EmitOrdered flushes any pending buffered deltas for ev.SessionID and then emits ev
 // while holding emitMu, guaranteeing strict causal ordering between deltas and lifecycle events.
-func (b *DeltaBatcher) EmitOrdered(ev SessionEvent) {
+func (b *DeltaBatcher) EmitOrdered(ev agentproto.SessionEvent) {
 	if b == nil {
 		return
 	}
 	b.emitMu.Lock()
 	defer b.emitMu.Unlock()
 
-	var drained []SessionEvent
+	var drained []agentproto.SessionEvent
 	b.mu.Lock()
 	if !b.closed && len(b.order) > 0 {
 		drained = b.drainLocked(func(k batchKey) bool {
@@ -206,11 +207,11 @@ func (b *DeltaBatcher) flushWhere(match func(batchKey) bool) {
 	b.emitDrained(drained)
 }
 
-func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []SessionEvent {
+func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []agentproto.SessionEvent {
 	if len(b.order) == 0 {
 		return nil
 	}
-	var out []SessionEvent
+	var out []agentproto.SessionEvent
 	kept := b.order[:0]
 	for _, k := range b.order {
 		entry := b.items[k]
@@ -220,7 +221,7 @@ func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []SessionEvent {
 		if match(k) {
 			delete(b.items, k)
 			if entry.buf.Len() > 0 {
-				out = append(out, SessionEvent{
+				out = append(out, agentproto.SessionEvent{
 					SessionID:    k.sessionID,
 					ThreadID:     entry.threadID,
 					TurnID:       k.turnID,
@@ -248,7 +249,7 @@ func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []SessionEvent {
 	return out
 }
 
-func (b *DeltaBatcher) emitDrained(events []SessionEvent) {
+func (b *DeltaBatcher) emitDrained(events []agentproto.SessionEvent) {
 	if b.emit == nil || len(events) == 0 {
 		return
 	}

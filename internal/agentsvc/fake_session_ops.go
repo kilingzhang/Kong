@@ -5,14 +5,15 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
-	"kong/internal/usagesvc"
+	"kong/internal/kongproto"
 )
 
 // NotifyProviderStatusChanged notifies listeners when a driver's capabilities, models, or commands update live.
-func (s *Service) NotifyProviderStatusChanged(snap ProviderStatusSnapshot) {
+func (s *Service) NotifyProviderStatusChanged(snap agentproto.ProviderStatusSnapshot) {
 	if s == nil {
 		return
 	}
@@ -23,20 +24,20 @@ func (s *Service) NotifyProviderStatusChanged(snap ProviderStatusSnapshot) {
 }
 
 // HydrateFakeDriverSession hydrates an EngineFake session from persisted local history and live stream state.
-func (s *Service) HydrateFakeDriverSession(ctx context.Context, sess Session) (HydrateResult, error) {
+func (s *Service) HydrateFakeDriverSession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
 	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceFake)
 }
 
 // LoadFakeDriverTurns loads persisted turns for an EngineFake session via HistoryProvider.
-func (s *Service) LoadFakeDriverTurns(_ context.Context, sess Session) (HistorySnapshot, error) {
-	return s.loadLocalHistorySnapshot(localHistoryNamespaceFake, sess, EngineFake), nil
+func (s *Service) LoadFakeDriverTurns(_ context.Context, sess agentproto.Session) (HistorySnapshot, error) {
+	return s.loadLocalHistorySnapshot(localHistoryNamespaceFake, sess, agentproto.EngineFake), nil
 }
 
 // ForkFakeDriverSession forks an EngineFake session, copying persisted turns up to opts.LastTurnID when selected.
-func (s *Service) ForkFakeDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) ForkFakeDriverSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
@@ -70,7 +71,7 @@ func (s *Service) ForkFakeDriverSession(ctx context.Context, sess Session, proj 
 
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	forked, snap = s.finalizeForkedLocalHistory(sess.ID, forked, snap, localHistoryNamespaceFake, newNativeThreadID, forkedTurns)
 	s.notifyIndexChanged(snap)
@@ -84,7 +85,7 @@ func (s *Service) AppendFakeCompactionItem(sessionID string, fromTokens, toToken
 	}
 	nowMs := time.Now().UnixMilli()
 	itemID := newID("compact")
-	item := TurnItem{
+	item := agentproto.TurnItem{
 		ID:                  itemID,
 		Kind:                "compaction",
 		Status:              "completed",
@@ -100,16 +101,16 @@ func (s *Service) AppendFakeCompactionItem(sessionID string, fromTokens, toToken
 		turnID = last.TurnID
 		last.Items = append(last.Items, item)
 	} else {
-		doc.Turns = append(doc.Turns, HydrateTurn{
+		doc.Turns = append(doc.Turns, agentproto.HydrateTurn{
 			TurnID:        turnID,
 			Status:        "completed",
 			StartedAtMs:   nowMs,
 			CompletedAtMs: nowMs,
-			Items:         []TurnItem{item},
+			Items:         []agentproto.TurnItem{item},
 		})
 	}
 	s.saveLocalHistory(localHistoryNamespaceFake, sessionID, doc)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessionID,
 		TurnID:    turnID,
@@ -117,7 +118,7 @@ func (s *Service) AppendFakeCompactionItem(sessionID string, fromTokens, toToken
 		Status:    "completed",
 		Item:      &item,
 	})
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "compacted",
 		SessionID: sessionID,
 		TurnID:    turnID,
@@ -126,7 +127,7 @@ func (s *Service) AppendFakeCompactionItem(sessionID string, fromTokens, toToken
 }
 
 // UpdatePersistedFakeItem updates an already-persisted timeline item (such as a background command settling after turn_completed).
-func (s *Service) UpdatePersistedFakeItem(sessionID, turnID string, item TurnItem) {
+func (s *Service) UpdatePersistedFakeItem(sessionID, turnID string, item agentproto.TurnItem) {
 	if s == nil || strings.TrimSpace(sessionID) == "" || item.ID == "" {
 		return
 	}
@@ -153,14 +154,14 @@ func (s *Service) ReportFakeRateLimitWindow(label string, usedPct float64, reset
 	if strings.TrimSpace(label) == "" {
 		label = "5h window"
 	}
-	lim := usagesvc.ProviderAccountLimits{
-		Driver:     usagesvc.ProviderKind(EngineFake),
+	lim := kongproto.ProviderAccountLimits{
+		Driver:     kongproto.ProviderKind(agentproto.EngineFake),
 		AccountKey: "fake-demo",
 		PlanType:   "sandbox",
 		CheckedAt:  time.Now().Format(time.RFC3339),
-		Windows: []usagesvc.LimitWindow{{
+		Windows: []kongproto.LimitWindow{{
 			ID:                 "session",
-			Kind:               usagesvc.LimitWindowSession,
+			Kind:               kongproto.LimitWindowSession,
 			Label:              label,
 			UsedPercent:        usedPct,
 			WindowDurationMins: 300,
@@ -169,7 +170,7 @@ func (s *Service) ReportFakeRateLimitWindow(label string, usedPct float64, reset
 	}
 	s.tokens.tokenMu.Lock()
 	cp := lim
-	cp.Windows = append([]usagesvc.LimitWindow(nil), lim.Windows...)
+	cp.Windows = append([]kongproto.LimitWindow(nil), lim.Windows...)
 	s.tokens.fakeLimits = &cp
 	s.tokens.tokenMu.Unlock()
 	if s.callbacks.onRateLimitsUpdated != nil {
@@ -178,7 +179,7 @@ func (s *Service) ReportFakeRateLimitWindow(label string, usedPct float64, reset
 }
 
 // FakeUsageLimitsSnapshot returns the latest cached simulated Fake Agent quota window, if any.
-func (s *Service) FakeUsageLimitsSnapshot() *usagesvc.ProviderAccountLimits {
+func (s *Service) FakeUsageLimitsSnapshot() *kongproto.ProviderAccountLimits {
 	if s == nil {
 		return nil
 	}
@@ -188,6 +189,6 @@ func (s *Service) FakeUsageLimitsSnapshot() *usagesvc.ProviderAccountLimits {
 		return nil
 	}
 	cp := *s.tokens.fakeLimits
-	cp.Windows = append([]usagesvc.LimitWindow(nil), s.tokens.fakeLimits.Windows...)
+	cp.Windows = append([]kongproto.LimitWindow(nil), s.tokens.fakeLimits.Windows...)
 	return &cp
 }

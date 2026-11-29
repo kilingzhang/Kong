@@ -2,12 +2,12 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/creation"
 	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
@@ -20,7 +20,7 @@ type creationPopoverRenderCtx struct {
 	blk           *UIBlock
 	pv            *agentPaneView
 	hdrLayout     creationHeaderLayout
-	st            creation.StatusSnapshot
+	st            kongproto.StatusSnapshot
 	se            *creationFrontendState
 	now           time.Time
 	errText       string
@@ -70,7 +70,7 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 						se.modals.renamingFocus = true
 					},
 				})
-			} else if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+			} else if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 				creationHeaderActionButton(c, creationHeaderBtnOpts{
 					t: t, p: p, surf: surf, key: "creation-pop-save-active",
 					label: tx.CreationSaveVersionBtn(), disableMotion: disableMotion,
@@ -93,7 +93,7 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 					},
 				})
 			}
-			if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+			if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 				creationPopoverButton(c, agentReqButtonOpts{
 					Palette: p, Tones: tones, Surface: surf, Key: "creation-revert-btn",
 					Label: tx.CreationRevertFactory(), Disabled: a.creation.applying, DisableMotion: disableMotion,
@@ -137,7 +137,7 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 					label: tx.CreationDevelopFromFactory(), disabled: st.BuildRunning || a.creation.applying, disableMotion: disableMotion,
 					onClick: func() {
 						pv.reqDeck.creationPopoverOpen = false
-						a.developFromCreationVersion(creation.SlotFactory)
+						a.developFromCreationVersion(kongproto.SlotFactory)
 					},
 				})
 			}

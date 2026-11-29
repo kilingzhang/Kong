@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"os"
 	"path/filepath"
@@ -29,9 +30,9 @@ import (
 
 type wireMockProviderDriver struct {
 	name         string
-	codexStatus  agentsvc.DaemonStatus
-	claudeStatus agentsvc.ClaudeStatus
-	agyStatus    agentsvc.AntigravityStatus
+	codexStatus  agentproto.DaemonStatus
+	claudeStatus agentproto.ClaudeStatus
+	agyStatus    agentproto.AntigravityStatus
 }
 
 func (d *wireMockProviderDriver) Name() string { return d.name }
@@ -40,90 +41,90 @@ func (d *wireMockProviderDriver) OpenSession(context.Context, agentsvc.ProviderS
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *wireMockProviderDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
-	switch agentsvc.NormalizeEngine(d.name) {
-	case agentsvc.EngineCodex:
+func (d *wireMockProviderDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	switch agentproto.NormalizeEngine(d.name) {
+	case agentproto.EngineCodex:
 		return d.codexStatus.Models, nil
-	case agentsvc.EngineClaude:
+	case agentproto.EngineClaude:
 		return d.claudeStatus.Models, nil
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		return d.agyStatus.Models, nil
 	default:
 		return nil, nil
 	}
 }
 
-func (d *wireMockProviderDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+func (d *wireMockProviderDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
 }
 
 func (d *wireMockProviderDriver) Close() error { return nil }
 
-func (d *wireMockProviderDriver) Status(context.Context, agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
-	switch agentsvc.NormalizeEngine(d.name) {
-	case agentsvc.EngineCodex:
-		return agentsvc.BuildCodexProviderStatusSnapshot(d.codexStatus), nil
-	case agentsvc.EngineClaude:
-		return agentsvc.BuildClaudeProviderStatusSnapshot("claude:default", d.claudeStatus), nil
-	case agentsvc.EngineAntigravity:
-		return agentsvc.BuildAntigravityProviderStatusSnapshot(d.agyStatus), nil
+func (d *wireMockProviderDriver) Status(context.Context, agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	switch agentproto.NormalizeEngine(d.name) {
+	case agentproto.EngineCodex:
+		return agentproto.BuildCodexProviderStatusSnapshot(d.codexStatus), nil
+	case agentproto.EngineClaude:
+		return agentproto.BuildClaudeProviderStatusSnapshot("claude:default", d.claudeStatus), nil
+	case agentproto.EngineAntigravity:
+		return agentproto.BuildAntigravityProviderStatusSnapshot(d.agyStatus), nil
 	default:
-		return agentsvc.ProviderStatusSnapshot{Driver: d.name}, nil
+		return agentproto.ProviderStatusSnapshot{Driver: d.name}, nil
 	}
 }
 
-func (d *wireMockProviderDriver) RefreshStatus(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *wireMockProviderDriver) RefreshStatus(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	return d.Status(ctx, opts)
 }
 
-func (d *wireMockProviderDriver) Configure(ctx context.Context, _ json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
-	return d.Status(ctx, agentsvc.ProviderStatusOptions{})
+func (d *wireMockProviderDriver) Configure(ctx context.Context, _ json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
+	return d.Status(ctx, agentproto.ProviderStatusOptions{})
 }
 
-func (d *wireMockProviderDriver) BinaryStatus(context.Context) (agentsvc.ProviderBinaryState, error) {
-	switch agentsvc.NormalizeEngine(d.name) {
-	case agentsvc.EngineCodex:
-		return agentsvc.ProviderBinaryState{
-			Driver:    agentsvc.EngineCodex,
+func (d *wireMockProviderDriver) BinaryStatus(context.Context) (agentproto.ProviderBinaryState, error) {
+	switch agentproto.NormalizeEngine(d.name) {
+	case agentproto.EngineCodex:
+		return agentproto.ProviderBinaryState{
+			Driver:    agentproto.EngineCodex,
 			Installed: strings.TrimSpace(d.codexStatus.CodexPath) != "" || len(d.codexStatus.Models) > 0,
-			Phase:     agentsvc.BinaryPhaseIdle,
+			Phase:     agentproto.BinaryPhaseIdle,
 		}, nil
-	case agentsvc.EngineAntigravity:
-		return agentsvc.ProviderBinaryState{
-			Driver:    agentsvc.EngineAntigravity,
+	case agentproto.EngineAntigravity:
+		return agentproto.ProviderBinaryState{
+			Driver:    agentproto.EngineAntigravity,
 			Installed: d.agyStatus.Installed,
-			Phase:     agentsvc.BinaryPhaseIdle,
+			Phase:     agentproto.BinaryPhaseIdle,
 		}, nil
 	default:
-		return agentsvc.ProviderBinaryState{Driver: d.name, Phase: agentsvc.BinaryPhaseIdle}, nil
+		return agentproto.ProviderBinaryState{Driver: d.name, Phase: agentproto.BinaryPhaseIdle}, nil
 	}
 }
 
-func (d *wireMockProviderDriver) ConfigureBinary(ctx context.Context, _ agentsvc.ProviderBinaryConfig) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) ConfigureBinary(ctx context.Context, _ agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) CheckBinaryUpdates(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) CheckBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) AutoCheckBinary(ctx context.Context, _ bool) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) AutoCheckBinary(ctx context.Context, _ bool) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) StartBinaryInstall(ctx context.Context, _ agentsvc.ProviderInstallOptions) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) StartBinaryInstall(ctx context.Context, _ agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) StartBinaryUpdate(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) StartBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) CancelBinaryOp(ctx context.Context, _ string) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) CancelBinaryOp(ctx context.Context, _ string) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) UninstallBinary(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
+func (d *wireMockProviderDriver) UninstallBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
@@ -248,13 +249,13 @@ func startWireModelPickerTestServer(
 
 func makeWireLocalAndMagicDrivers() (map[string]agentsvc.ProviderDriver, map[string]agentsvc.ProviderDriver) {
 	localDrivers := map[string]agentsvc.ProviderDriver{
-		agentsvc.DriverCodex: &wireMockProviderDriver{
-			name: agentsvc.DriverCodex,
-			codexStatus: agentsvc.DaemonStatus{
+		agentproto.DriverCodex: &wireMockProviderDriver{
+			name: agentproto.DriverCodex,
+			codexStatus: agentproto.DaemonStatus{
 				Running:   true,
 				CodexPath: "/srv/local/bin/codex",
-				Account:   agentsvc.AccountStatus{SignedIn: true},
-				Models: []agentsvc.ModelOption{
+				Account:   agentproto.AccountStatus{SignedIn: true},
+				Models: []agentproto.ModelOption{
 					{
 						ID:                     "local-gpt",
 						Model:                  "local-gpt",
@@ -266,28 +267,28 @@ func makeWireLocalAndMagicDrivers() (map[string]agentsvc.ProviderDriver, map[str
 				},
 			},
 		},
-		agentsvc.DriverClaude: &wireMockProviderDriver{
-			name: agentsvc.DriverClaude,
-			claudeStatus: agentsvc.ClaudeStatus{
+		agentproto.DriverClaude: &wireMockProviderDriver{
+			name: agentproto.DriverClaude,
+			claudeStatus: agentproto.ClaudeStatus{
 				Installed:  true,
 				BinaryPath: "/srv/local/bin/claude",
 				Version:    "2.1.329",
-				AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-				Account:    agentsvc.AccountStatus{SignedIn: true},
+				AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+				Account:    agentproto.AccountStatus{SignedIn: true},
 				Probed:     true,
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{ID: "local-claude", Model: "local-claude", DisplayName: "Local Claude", IsDefault: true},
 				},
 			},
 		},
 		agentsvc.DriverAntigravity: &wireMockProviderDriver{
 			name: agentsvc.DriverAntigravity,
-			agyStatus: agentsvc.AntigravityStatus{
+			agyStatus: agentproto.AntigravityStatus{
 				Installed:  true,
 				Running:    true,
 				BinaryPath: "/srv/local/bin/agy",
-				Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
-				Models: []agentsvc.ModelOption{
+				Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
+				Models: []agentproto.ModelOption{
 					{ID: "gemini-4-carbon", Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", IsDefault: true},
 				},
 			},
@@ -295,13 +296,13 @@ func makeWireLocalAndMagicDrivers() (map[string]agentsvc.ProviderDriver, map[str
 	}
 
 	magicDrivers := map[string]agentsvc.ProviderDriver{
-		agentsvc.DriverCodex: &wireMockProviderDriver{
-			name: agentsvc.DriverCodex,
-			codexStatus: agentsvc.DaemonStatus{
+		agentproto.DriverCodex: &wireMockProviderDriver{
+			name: agentproto.DriverCodex,
+			codexStatus: agentproto.DaemonStatus{
 				Running:   true,
 				CodexPath: "/srv/magic/bin/codex",
-				Account:   agentsvc.AccountStatus{SignedIn: true},
-				Models: []agentsvc.ModelOption{
+				Account:   agentproto.AccountStatus{SignedIn: true},
+				Models: []agentproto.ModelOption{
 					{
 						ID:                     "magic-gpt",
 						Model:                  "magic-gpt",
@@ -318,23 +319,23 @@ func makeWireLocalAndMagicDrivers() (map[string]agentsvc.ProviderDriver, map[str
 				},
 			},
 		},
-		agentsvc.DriverClaude: &wireMockProviderDriver{
-			name: agentsvc.DriverClaude,
-			claudeStatus: agentsvc.ClaudeStatus{
+		agentproto.DriverClaude: &wireMockProviderDriver{
+			name: agentproto.DriverClaude,
+			claudeStatus: agentproto.ClaudeStatus{
 				Installed:  true,
 				BinaryPath: "/srv/magic/bin/claude",
 				Version:    "2.1.329",
-				AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
-				Account:    agentsvc.AccountStatus{SignedIn: true},
+				AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+				Account:    agentproto.AccountStatus{SignedIn: true},
 				Probed:     true,
-				Models: []agentsvc.ModelOption{
+				Models: []agentproto.ModelOption{
 					{ID: "magic-deepseek", Model: "magic-deepseek", DisplayName: "Magic DeepSeek", IsDefault: true},
 				},
 			},
 		},
 		agentsvc.DriverAntigravity: &wireMockProviderDriver{
 			name:      agentsvc.DriverAntigravity,
-			agyStatus: agentsvc.AntigravityStatus{Installed: false},
+			agyStatus: agentproto.AntigravityStatus{Installed: false},
 		},
 	}
 	return localDrivers, magicDrivers
@@ -427,7 +428,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var addedLocal, addedMagic struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cliLocal.Call(ctx, "agent.project.add", map[string]any{"root_path": localRepo}, &addedLocal); err != nil {
 		t.Fatalf("local agent.project.add: %v", err)

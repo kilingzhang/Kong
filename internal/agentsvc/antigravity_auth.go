@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,12 +30,12 @@ type persistedAntigravityAuth struct {
 }
 
 type persistedAntigravityModelsCache struct {
-	AuthMethod            string              `json:"auth_method"`
-	ServerVersion         string              `json:"server_version,omitempty"`
-	Models                []ModelOption       `json:"models"`
-	SlashCommands         []string            `json:"slash_commands,omitempty"`
-	SupportedRuntimeModes map[string][]string `json:"supported_runtime_modes,omitempty"`
-	UpdatedAt             int64               `json:"updated_at"`
+	AuthMethod            string                   `json:"auth_method"`
+	ServerVersion         string                   `json:"server_version,omitempty"`
+	Models                []agentproto.ModelOption `json:"models"`
+	SlashCommands         []string                 `json:"slash_commands,omitempty"`
+	SupportedRuntimeModes map[string][]string      `json:"supported_runtime_modes,omitempty"`
+	UpdatedAt             int64                    `json:"updated_at"`
 }
 
 type activeAntigravityLoginFlow struct {
@@ -72,11 +73,11 @@ func (s *Service) antigravityACPDataDir() string {
 
 func (s *Service) initAntigravityRuntimeManager() {
 	s.agy.rt.mu.Lock()
-	s.agy.auth.persisted = persistedAntigravityAuth{Method: AntigravityAuthOAuthPersonal}
-	s.agy.auth.state = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
+	s.agy.auth.persisted = persistedAntigravityAuth{Method: agentproto.AntigravityAuthOAuthPersonal}
+	s.agy.auth.state = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseIdle}
 	var loaded persistedAntigravityAuth
 	if s.readConfigJSON(antigravityAuthConfigKey, &loaded) {
-		loaded.Method = NormalizeAntigravityAuthMethod(loaded.Method)
+		loaded.Method = agentproto.NormalizeAntigravityAuthMethod(loaded.Method)
 		s.agy.auth.persisted = loaded
 	}
 	if acct := s.computeAntigravityAccountLocked(); acct.SignedIn {
@@ -113,7 +114,7 @@ func (s *Service) clearAntigravityAccountMetadataLocked() string {
 }
 
 func (s *Service) saveAntigravityAuthLocked() error {
-	s.agy.auth.persisted.Method = NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
+	s.agy.auth.persisted.Method = agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
 	return s.writeConfigJSON(antigravityAuthConfigKey, s.agy.auth.persisted)
 }
 
@@ -129,9 +130,9 @@ func (s *Service) saveAntigravityModelsCacheLocked(serverVer string) {
 		}
 	}
 	rec := persistedAntigravityModelsCache{
-		AuthMethod:            NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method),
+		AuthMethod:            agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method),
 		ServerVersion:         serverVer,
-		Models:                CloneModelOptions(s.agy.rt.cachedModels),
+		Models:                agentproto.CloneModelOptions(s.agy.rt.cachedModels),
 		SlashCommands:         append([]string(nil), s.agy.rt.slashCommands...),
 		SupportedRuntimeModes: modesCopy,
 		UpdatedAt:             time.Now().UnixMilli(),
@@ -217,13 +218,13 @@ func retireAntigravityTempLeftovers(tempRoot string) {
 	}
 }
 
-func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string, skipPermissions bool) (AntigravitySpawnSpec, func(), error) {
+func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string, skipPermissions bool) (agentproto.AntigravitySpawnSpec, func(), error) {
 	profileDir := s.antigravityProfileRootDir()
 	ownsProfileTmp := false
 	if profileDir == "" {
 		tmpBase, err := os.MkdirTemp("", "kong-agy-profile-*")
 		if err != nil {
-			return AntigravitySpawnSpec{}, nil, err
+			return agentproto.AntigravitySpawnSpec{}, nil, err
 		}
 		profileDir = tmpBase
 		ownsProfileTmp = true
@@ -240,7 +241,7 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 			if ownsProfileTmp {
 				_ = os.RemoveAll(profileDir)
 			}
-			return AntigravitySpawnSpec{}, nil, err
+			return agentproto.AntigravitySpawnSpec{}, nil, err
 		}
 		if runtime.GOOS != "windows" {
 			_ = os.Chmod(d, 0700)
@@ -253,7 +254,7 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 		if ownsProfileTmp {
 			_ = os.RemoveAll(profileDir)
 		}
-		return AntigravitySpawnSpec{}, nil, err
+		return agentproto.AntigravitySpawnSpec{}, nil, err
 	}
 	cleanupTmp := func() {
 		_ = os.RemoveAll(runTmpDir)
@@ -262,7 +263,7 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 		}
 	}
 
-	method := NormalizeAntigravityAuthMethod(auth.Method)
+	method := agentproto.NormalizeAntigravityAuthMethod(auth.Method)
 	// Match T3 Code antigravityProfileSettings: write only `auth.type` and optional `gcp.{project,location}`.
 	type profileAuthBlock struct {
 		Type string `json:"type"`
@@ -311,7 +312,7 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 	browserScript, err := writeAntigravityBrowserCaptureScript(runTmpDir)
 	if err != nil {
 		cleanupTmp()
-		return AntigravitySpawnSpec{}, nil, err
+		return agentproto.AntigravitySpawnSpec{}, nil, err
 	}
 
 	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, runTmpDir, "")
@@ -319,11 +320,11 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 	// Match T3 Code antigravityEnvironment: put GCP project/location only in settings.json;
 	// never inject GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, or AGY_ACP_CCPA_PROJECT into env.
 	switch method {
-	case AntigravityAuthGeminiAPIKey:
+	case agentproto.AntigravityAuthGeminiAPIKey:
 		if key := strings.TrimSpace(auth.APIKey); key != "" {
 			env = replaceOrSetEnv(env, "GEMINI_API_KEY", key)
 		}
-	case AntigravityAuthAgentPlatform:
+	case agentproto.AntigravityAuthAgentPlatform:
 		if key := strings.TrimSpace(auth.APIKey); key != "" {
 			env = replaceOrSetEnv(env, "GOOGLE_API_KEY", key)
 		}
@@ -338,7 +339,7 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 	if skipPermissions {
 		args = append(args, "--dangerously-skip-permissions")
 	}
-	return AntigravitySpawnSpec{
+	return agentproto.AntigravitySpawnSpec{
 		ExecutablePath:  exePath,
 		Args:            args,
 		Dir:             spawnDir,
@@ -387,20 +388,20 @@ func reconcileAntigravitySkillLink(targetDir, linkPath string) {
 }
 
 func antigravityAuthConfigIssue(auth persistedAntigravityAuth) string {
-	switch NormalizeAntigravityAuthMethod(auth.Method) {
-	case AntigravityAuthOAuthPersonal:
+	switch agentproto.NormalizeAntigravityAuthMethod(auth.Method) {
+	case agentproto.AntigravityAuthOAuthPersonal:
 		return ""
-	case AntigravityAuthOAuthBusiness:
+	case agentproto.AntigravityAuthOAuthBusiness:
 		if strings.TrimSpace(auth.GCPProject) != "" && strings.TrimSpace(auth.GCPLocation) != "" {
 			return ""
 		}
 		return "Gemini Enterprise needs a GCP project and location in Antigravity settings."
-	case AntigravityAuthGeminiAPIKey:
+	case agentproto.AntigravityAuthGeminiAPIKey:
 		if strings.TrimSpace(auth.APIKey) != "" {
 			return ""
 		}
 		return "Enter a Gemini API key in Antigravity settings."
-	case AntigravityAuthAgentPlatform:
+	case agentproto.AntigravityAuthAgentPlatform:
 		if strings.TrimSpace(auth.APIKey) != "" ||
 			(strings.TrimSpace(auth.GCPProject) != "" && strings.TrimSpace(auth.GCPLocation) != "") {
 			return ""
@@ -411,22 +412,22 @@ func antigravityAuthConfigIssue(auth persistedAntigravityAuth) string {
 	}
 }
 
-func (s *Service) computeAntigravityAccountLocked() AccountStatus {
-	method := NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
+func (s *Service) computeAntigravityAccountLocked() agentproto.AccountStatus {
+	method := agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
 	switch method {
-	case AntigravityAuthGeminiAPIKey:
+	case agentproto.AntigravityAuthGeminiAPIKey:
 		hasKey := strings.TrimSpace(s.agy.auth.persisted.APIKey) != ""
 		label := ""
 		if hasKey {
 			label = "Gemini API Key"
 		}
-		return AccountStatus{
+		return agentproto.AccountStatus{
 			SignedIn:           hasKey,
 			AuthMode:           method,
 			AccountLabel:       label,
 			RequiresOpenaiAuth: !hasKey,
 		}
-	case AntigravityAuthAgentPlatform:
+	case agentproto.AntigravityAuthAgentPlatform:
 		hasKey := strings.TrimSpace(s.agy.auth.persisted.APIKey) != ""
 		hasGCP := strings.TrimSpace(s.agy.auth.persisted.GCPProject) != "" && strings.TrimSpace(s.agy.auth.persisted.GCPLocation) != ""
 		ready := hasKey || hasGCP
@@ -434,16 +435,16 @@ func (s *Service) computeAntigravityAccountLocked() AccountStatus {
 		if label == "" && hasKey {
 			label = "Google Cloud API Key"
 		}
-		return AccountStatus{
+		return agentproto.AccountStatus{
 			SignedIn:           ready,
 			AuthMode:           method,
 			AccountLabel:       label,
 			RequiresOpenaiAuth: !ready,
 		}
 	default:
-		if method == AntigravityAuthOAuthBusiness &&
+		if method == agentproto.AntigravityAuthOAuthBusiness &&
 			(strings.TrimSpace(s.agy.auth.persisted.GCPProject) == "" || strings.TrimSpace(s.agy.auth.persisted.GCPLocation) == "") {
-			return AccountStatus{
+			return agentproto.AccountStatus{
 				SignedIn:           false,
 				AuthMode:           method,
 				RequiresOpenaiAuth: true,
@@ -462,20 +463,20 @@ func (s *Service) computeAntigravityAccountLocked() AccountStatus {
 		if !s.agy.auth.persisted.ExplicitLoggedOut && (hasOwnTokenFile || s.agy.auth.persisted.SignedIn || s.agy.auth.signedInMem) {
 			label := firstNonEmptyString(tokenLabel, s.agy.auth.persisted.AccountLabel)
 			if label == "" {
-				if method == AntigravityAuthOAuthBusiness {
+				if method == agentproto.AntigravityAuthOAuthBusiness {
 					label = firstNonEmptyString(s.agy.auth.persisted.GCPProject, "Gemini Enterprise")
 				} else {
 					label = "Google Account"
 				}
 			}
-			return AccountStatus{
+			return agentproto.AccountStatus{
 				SignedIn:           true,
 				AuthMode:           method,
 				AccountLabel:       label,
 				RequiresOpenaiAuth: false,
 			}
 		}
-		return AccountStatus{
+		return agentproto.AccountStatus{
 			SignedIn:           false,
 			AuthMode:           method,
 			RequiresOpenaiAuth: true,
@@ -484,7 +485,7 @@ func (s *Service) computeAntigravityAccountLocked() AccountStatus {
 }
 
 // AntigravityStatus returns a zero-idle-subprocess snapshot of Antigravity binary, auth, and model state.
-func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
+func (s *Service) AntigravityStatus(ctx context.Context) agentproto.AntigravityStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -508,22 +509,22 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 		}
 	}
 	acct := s.computeAntigravityAccountLocked()
-	authCfg := AntigravityAuthConfig{
-		Method:      NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method),
+	authCfg := agentproto.AntigravityAuthConfig{
+		Method:      agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method),
 		HasAPIKey:   strings.TrimSpace(s.agy.auth.persisted.APIKey) != "",
 		GCPProject:  s.agy.auth.persisted.GCPProject,
 		GCPLocation: s.agy.auth.persisted.GCPLocation,
 	}
 	authState := s.agy.auth.state
 	if authState.Phase == "" {
-		authState.Phase = AntigravityAuthPhaseIdle
+		authState.Phase = agentproto.AntigravityAuthPhaseIdle
 	}
 	// Match T3 Code AntigravityProvider: never expose hardcoded or cached models/commands when not installed or signed out.
-	var models []ModelOption
+	var models []agentproto.ModelOption
 	var slash []string
 	var supportedModes []string
 	if installed && acct.SignedIn {
-		models = CloneModelOptions(s.agy.rt.cachedModels)
+		models = agentproto.CloneModelOptions(s.agy.rt.cachedModels)
 		slash = append([]string(nil), s.agy.rt.slashCommands...)
 		supportedModes = append([]string(nil), s.agy.rt.supportedRuntimeModes[authCfg.Method]...)
 	}
@@ -533,7 +534,7 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 	}
 	s.agy.rt.mu.Unlock()
 
-	return AntigravityStatus{
+	return agentproto.AntigravityStatus{
 		Running:               running,
 		Installed:             installed,
 		BinaryPath:            binPath,
@@ -550,20 +551,20 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 
 func (s *Service) antigravitySupportedRuntimeModes() []string {
 	s.agy.rt.mu.Lock()
-	method := NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
+	method := agentproto.NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method)
 	advertised := append([]string(nil), s.agy.rt.supportedRuntimeModes[method]...)
 	s.agy.rt.mu.Unlock()
 	if len(advertised) > 0 {
 		return advertised
 	}
 	return []string{
-		RuntimeModeFullAccess,
-		RuntimeModeWorkspaceWrite,
-		RuntimeModeReadOnly,
+		agentproto.RuntimeModeFullAccess,
+		agentproto.RuntimeModeWorkspaceWrite,
+		agentproto.RuntimeModeReadOnly,
 	}
 }
 
-func (s *Service) maybeBroadcastAntigravityStatus(ctx context.Context) AntigravityStatus {
+func (s *Service) maybeBroadcastAntigravityStatus(ctx context.Context) agentproto.AntigravityStatus {
 	st := s.AntigravityStatus(ctx)
 	if s.agy.auth.onStatusChanged == nil {
 		return st
@@ -586,11 +587,11 @@ func (s *Service) maybeBroadcastAntigravityStatus(ctx context.Context) Antigravi
 }
 
 // ConfigureAntigravityAuth updates the authentication method, API key, or GCP project/location for Antigravity.
-func (s *Service) ConfigureAntigravityAuth(ctx context.Context, cfg AntigravityAuthConfig) (AntigravityStatus, error) {
+func (s *Service) ConfigureAntigravityAuth(ctx context.Context, cfg agentproto.AntigravityAuthConfig) (agentproto.AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	nextMethod := NormalizeAntigravityAuthMethod(cfg.Method)
+	nextMethod := agentproto.NormalizeAntigravityAuthMethod(cfg.Method)
 
 	s.agy.rt.mu.Lock()
 	prev := s.agy.auth.persisted
@@ -606,9 +607,9 @@ func (s *Service) ConfigureAntigravityAuth(ctx context.Context, cfg AntigravityA
 		s.agy.auth.persisted.SignedIn = false
 		s.agy.auth.signedInMem = false
 		s.agy.auth.persisted.AccountLabel = ""
-		s.agy.auth.state = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
+		s.agy.auth.state = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseIdle}
 	}
-	if nextMethod == AntigravityAuthGeminiAPIKey || nextMethod == AntigravityAuthAgentPlatform {
+	if nextMethod == agentproto.AntigravityAuthGeminiAPIKey || nextMethod == agentproto.AntigravityAuthAgentPlatform {
 		if strings.TrimSpace(s.agy.auth.persisted.APIKey) != "" {
 			s.agy.auth.persisted.ExplicitLoggedOut = false
 		}

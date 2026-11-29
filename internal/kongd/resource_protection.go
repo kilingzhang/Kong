@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"sync"
@@ -187,7 +188,7 @@ func (s *Server) registerResourceProtectionMethods() {
 func (s *Server) resourceTerminalAdmission(id string) *kongproto.APIError {
 	if id != "" && s.protection != nil {
 		if session, _, ok := s.agent.FindSession(id); ok && session.ResourcePaused() {
-			return kongproto.NewAPIError(kongproto.ErrCodeRefused, 409, agentsvc.ErrResourcePaused.Error())
+			return kongproto.NewAPIError(kongproto.ErrCodeRefused, 409, agentproto.ErrResourcePaused.Error())
 		}
 	}
 	return nil

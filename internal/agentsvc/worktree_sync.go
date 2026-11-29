@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func (w *WorktreeBranchSync) SyncWorktree(worktreePath string) bool {
 		}
 		oldBr := sess.Branch
 		wt := sess.WorktreePath
-		if _, _, err := w.svc.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+		if _, _, err := w.svc.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
 			Branch:               &branch,
 			ExpectedBranch:       &oldBr,
 			ExpectedWorktreePath: &wt,
@@ -173,22 +174,22 @@ func readGitHeadBranchDirect(dir string) (string, bool) {
 
 // HasActiveTurnInCheckout reports whether any session (active or archived) whose effective
 // Git checkout toplevel matches checkoutRoot's Git toplevel currently has an active turn or work.
-func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (Session, bool) {
+func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (agentproto.Session, bool) {
 	want := gitTopLevelFast(checkoutRoot)
 	if want == "" {
 		want = normalizeWorktreePathKey(checkoutRoot)
 	}
 	if want == "" {
-		return Session{}, false
+		return agentproto.Session{}, false
 	}
 	s.store.mu.RLock()
 	projects := make(map[string]string, len(s.store.projects))
 	for _, p := range s.store.projects {
 		projects[p.ID] = p.RootPath
 	}
-	sessions := make([]Session, len(s.store.sessions))
+	sessions := make([]agentproto.Session, len(s.store.sessions))
 	for i := range s.store.sessions {
-		sessions[i] = cloneSession(s.store.sessions[i])
+		sessions[i] = agentproto.CloneSession(s.store.sessions[i])
 	}
 	s.store.mu.RUnlock()
 
@@ -211,7 +212,7 @@ func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (Session, bool) {
 			return sess, true
 		}
 	}
-	return Session{}, false
+	return agentproto.Session{}, false
 }
 
 func gitTopLevelFast(dir string) string {
@@ -244,7 +245,7 @@ func isPathWithinDir(parent, child string) bool {
 }
 
 // SetSessionStatusForTest updates a session's persisted status (used by cross-package tests).
-func (s *Service) SetSessionStatusForTest(sessionID, status string) (Session, error) {
+func (s *Service) SetSessionStatusForTest(sessionID, status string) (agentproto.Session, error) {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	for i := range s.store.sessions {
@@ -252,8 +253,8 @@ func (s *Service) SetSessionStatusForTest(sessionID, status string) (Session, er
 			s.store.sessions[i].Status = status
 			s.store.revision++
 			_ = s.store.saveLocked()
-			return cloneSession(s.store.sessions[i]), nil
+			return agentproto.CloneSession(s.store.sessions[i]), nil
 		}
 	}
-	return Session{}, ErrSessionNotFound
+	return agentproto.Session{}, ErrSessionNotFound
 }

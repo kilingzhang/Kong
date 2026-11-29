@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -109,27 +110,27 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 
 	// Add 1 active subagent + 18 finished subagents (mix of failed/completed/interrupted),
 	// reproducing the exact crowded ThreadDetails scenario from production.
-	sessions := append([]agentsvc.Session(nil), snap.Sessions...)
-	sessions = append(sessions, agentsvc.Session{
+	sessions := append([]agentproto.Session(nil), snap.Sessions...)
+	sessions = append(sessions, agentproto.Session{
 		ID:        "ses_sub_active_0",
 		ProjectID: proj.ID,
 		Title:     "Live Verifier",
-		Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
-		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
-			Origin:    agentsvc.SubagentOriginAppOwned,
+		Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: parent.ID},
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{
+			Origin:    agentproto.SubagentOriginAppOwned,
 			AgentPath: "/root/Live Verifier",
-			Status:    agentsvc.SubagentStatusRunning,
+			Status:    agentproto.SubagentStatusRunning,
 		},
 	})
-	statuses := []string{agentsvc.SubagentStatusFailed, agentsvc.SubagentStatusCompleted, agentsvc.SubagentStatusInterrupted}
+	statuses := []string{agentproto.SubagentStatusFailed, agentproto.SubagentStatusCompleted, agentproto.SubagentStatusInterrupted}
 	for i := 1; i <= 18; i++ {
-		sessions = append(sessions, agentsvc.Session{
+		sessions = append(sessions, agentproto.Session{
 			ID:        fmt.Sprintf("ses_sub_prev_%02d", i),
 			ProjectID: proj.ID,
 			Title:     fmt.Sprintf("Review Agent %02d", i),
-			Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
-			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
-				Origin:    agentsvc.SubagentOriginAppOwned,
+			Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: parent.ID},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{
+				Origin:    agentproto.SubagentOriginAppOwned,
 				AgentPath: fmt.Sprintf("/root/Review Agent %02d", i),
 				Status:    statuses[(i-1)%len(statuses)],
 			},
@@ -256,30 +257,30 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions := append([]agentsvc.Session(nil), snap.Sessions...)
-	sessions = append(sessions, agentsvc.Session{
+	sessions := append([]agentproto.Session(nil), snap.Sessions...)
+	sessions = append(sessions, agentproto.Session{
 		ID:        "ses_mob_active",
 		ProjectID: proj.ID,
 		Title:     "Mobile Verifier",
-		Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
-		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
-			Origin:    agentsvc.SubagentOriginAppOwned,
+		Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: parent.ID},
+		ProviderSubagent: &agentproto.ProviderSubagentMeta{
+			Origin:    agentproto.SubagentOriginAppOwned,
 			AgentPath: "/root/Mobile Verifier",
-			Status:    agentsvc.SubagentStatusRunning,
+			Status:    agentproto.SubagentStatusRunning,
 		},
 	})
 	for i := 1; i <= 10; i++ {
-		st := agentsvc.SubagentStatusCompleted
+		st := agentproto.SubagentStatusCompleted
 		if i%2 == 1 {
-			st = agentsvc.SubagentStatusFailed
+			st = agentproto.SubagentStatusFailed
 		}
-		sessions = append(sessions, agentsvc.Session{
+		sessions = append(sessions, agentproto.Session{
 			ID:        fmt.Sprintf("ses_mob_prev_%02d", i),
 			ProjectID: proj.ID,
 			Title:     fmt.Sprintf("Past Check %02d", i),
-			Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
-			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
-				Origin:    agentsvc.SubagentOriginAppOwned,
+			Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent, ParentSessionID: parent.ID},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{
+				Origin:    agentproto.SubagentOriginAppOwned,
 				AgentPath: fmt.Sprintf("/root/Past Check %02d", i),
 				Status:    st,
 			},

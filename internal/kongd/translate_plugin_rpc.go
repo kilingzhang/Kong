@@ -5,9 +5,9 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
@@ -235,9 +235,9 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 		if err != nil {
 			return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
 		}
-		phrases := make([]agentsvc.TranslationPhrase, 0, len(res.Phrases))
+		phrases := make([]agentproto.TranslationPhrase, 0, len(res.Phrases))
 		for _, ph := range res.Phrases {
-			phrases = append(phrases, agentsvc.TranslationPhrase{
+			phrases = append(phrases, agentproto.TranslationPhrase{
 				Expression: ph.Expression,
 				Meaning:    ph.Meaning,
 				Example:    ph.Example,

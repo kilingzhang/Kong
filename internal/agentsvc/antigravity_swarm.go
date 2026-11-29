@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ type agySubagentArgItem struct {
 }
 
 type agySubagentUpdateInput struct {
-	prev             TurnItem
+	prev             agentproto.TurnItem
 	u                agyRawToolUpdate
 	subagents        []agySubagentArgItem
 	inRole           string
@@ -29,7 +30,7 @@ type agySubagentUpdateInput struct {
 	isSwarmAdd       bool
 }
 
-func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInput) {
+func applyAntigravitySubagentItemUpdate(out *agentproto.TurnItem, cfg agySubagentUpdateInput) {
 	out.Kind = "subagent"
 	if cfg.isSwarmAdd {
 		out.ToolName = "swarm"
@@ -46,20 +47,20 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 		out.Status = "running"
 		out.CompletedAtMs = 0
 	}
-	subStatus := SubagentStatusRunning
+	subStatus := agentproto.SubagentStatusRunning
 	switch out.Status {
 	case "completed":
-		subStatus = SubagentStatusCompleted
+		subStatus = agentproto.SubagentStatusCompleted
 		if out.CompletedAtMs <= 0 {
 			out.CompletedAtMs = nowMs
 		}
 	case "failed":
-		subStatus = SubagentStatusFailed
+		subStatus = agentproto.SubagentStatusFailed
 		if out.CompletedAtMs <= 0 {
 			out.CompletedAtMs = nowMs
 		}
 	case "interrupted", "declined":
-		subStatus = SubagentStatusInterrupted
+		subStatus = agentproto.SubagentStatusInterrupted
 		if out.CompletedAtMs <= 0 {
 			out.CompletedAtMs = nowMs
 		}
@@ -72,7 +73,7 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 			}
 		}
 	} else if len(cfg.subagents) > 0 {
-		subs := make([]SubagentStateMeta, 0, len(cfg.subagents))
+		subs := make([]agentproto.SubagentStateMeta, 0, len(cfg.subagents))
 		roles := make([]string, 0, len(cfg.subagents))
 		for idx, sb := range cfg.subagents {
 			role := strings.TrimSpace(sb.Role)
@@ -83,17 +84,17 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 			if len(cfg.subagents) == 1 {
 				subID = "antigravity:" + cfg.u.ToolCallID
 			}
-			var existing SubagentStateMeta
+			var existing agentproto.SubagentStateMeta
 			if idx < len(cfg.prev.Subagents) {
 				existing = cfg.prev.Subagents[idx]
 			}
-			subs = append(subs, SubagentStateMeta{
+			subs = append(subs, agentproto.SubagentStateMeta{
 				SubagentID:    firstNonEmptyString(existing.SubagentID, subID),
 				SessionID:     existing.SessionID,
 				ThreadID:      existing.ThreadID,
 				Role:          firstNonEmptyString(role, existing.Role),
 				Title:         firstNonEmptyString(role, existing.Title, "Antigravity subagent"),
-				Origin:        SubagentOriginProviderNative,
+				Origin:        agentproto.SubagentOriginProviderNative,
 				Model:         firstNonEmptyString(strings.TrimSpace(sb.Model), existing.Model),
 				Status:        subStatus,
 				Message:       firstNonEmptyString(strings.TrimSpace(sb.Prompt), existing.Message),
@@ -107,17 +108,17 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 			out.Text = strings.Join(roles, ", ")
 		}
 	} else if cfg.inRole != "" || cfg.inPrompt != "" {
-		var existing SubagentStateMeta
+		var existing agentproto.SubagentStateMeta
 		if len(cfg.prev.Subagents) > 0 {
 			existing = cfg.prev.Subagents[0]
 		}
-		out.Subagents = []SubagentStateMeta{{
+		out.Subagents = []agentproto.SubagentStateMeta{{
 			SubagentID:    firstNonEmptyString(existing.SubagentID, "antigravity:"+cfg.u.ToolCallID),
 			SessionID:     existing.SessionID,
 			ThreadID:      existing.ThreadID,
 			Role:          firstNonEmptyString(cfg.inRole, existing.Role),
 			Title:         firstNonEmptyString(cfg.inRole, existing.Title, "Antigravity subagent"),
-			Origin:        SubagentOriginProviderNative,
+			Origin:        agentproto.SubagentOriginProviderNative,
 			Model:         firstNonEmptyString(cfg.inModel, existing.Model),
 			Status:        subStatus,
 			Message:       firstNonEmptyString(cfg.inPrompt, existing.Message),
@@ -133,10 +134,10 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 		if !isAsyncLaunchReceipt {
 			defaultMsg = firstNonEmptyString(cfg.mergedOutput, cfg.title)
 		}
-		out.Subagents = []SubagentStateMeta{{
+		out.Subagents = []agentproto.SubagentStateMeta{{
 			SubagentID:    "antigravity:" + cfg.u.ToolCallID,
 			Title:         "Antigravity subagent",
-			Origin:        SubagentOriginProviderNative,
+			Origin:        agentproto.SubagentOriginProviderNative,
 			Model:         cfg.inModel,
 			Status:        subStatus,
 			Message:       defaultMsg,
@@ -155,8 +156,8 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 	}
 	if len(cfg.launchedChildren) > 0 {
 		for len(out.Subagents) < len(cfg.launchedChildren) {
-			out.Subagents = append(out.Subagents, SubagentStateMeta{
-				Origin:      SubagentOriginProviderNative,
+			out.Subagents = append(out.Subagents, agentproto.SubagentStateMeta{
+				Origin:      agentproto.SubagentOriginProviderNative,
 				Model:       cfg.inModel,
 				Status:      subStatus,
 				StartedAtMs: out.StartedAtMs,
@@ -166,7 +167,7 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 			out.Subagents[i].ThreadID = ln.ConversationID
 			out.Subagents[i].SubagentID = "antigravity:" + ln.ConversationID
 			if out.Subagents[i].Origin == "" {
-				out.Subagents[i].Origin = SubagentOriginProviderNative
+				out.Subagents[i].Origin = agentproto.SubagentOriginProviderNative
 			}
 			if out.Subagents[i].Role == "" && ln.Role != "" {
 				out.Subagents[i].Role = ln.Role
@@ -175,7 +176,7 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 				out.Subagents[i].Message = ln.Prompt
 			}
 			if out.Subagents[i].Title == "" || out.Subagents[i].Title == "Antigravity subagent" || out.Subagents[i].Title == "Antigravity subagent batch" {
-				out.Subagents[i].Title = FormatSubagentDisplayTitle("", out.Subagents[i].Role, out.Subagents[i].Message, ln.ConversationID)
+				out.Subagents[i].Title = agentproto.FormatSubagentDisplayTitle("", out.Subagents[i].Role, out.Subagents[i].Message, ln.ConversationID)
 			}
 			out.Subagents[i].Status = subStatus
 			if isAsyncLaunchReceipt {
@@ -186,7 +187,7 @@ func applyAntigravitySubagentItemUpdate(out *TurnItem, cfg agySubagentUpdateInpu
 	if cfg.mergedOutput != "" {
 		bounded := truncateHeadTailUTF8Bytes(cfg.mergedOutput, maxItemOutputBytes)
 		out.Output = bounded
-		if subStatus != SubagentStatusRunning && !isAsyncLaunchReceipt {
+		if subStatus != agentproto.SubagentStatusRunning && !isAsyncLaunchReceipt {
 			for i := range out.Subagents {
 				if out.Subagents[i].Result == "" {
 					out.Subagents[i].Result = bounded
@@ -259,18 +260,18 @@ func classifyAntigravitySwarmToolCall(
 
 func buildAntigravitySwarmSubagents(
 	u agyRawToolUpdate,
-	prevSubagents []SubagentStateMeta,
+	prevSubagents []agentproto.SubagentStateMeta,
 	subStatus string,
 	startedAtMs int64,
 	completedAtMs int64,
 	mergedOutput string,
 	fallbackTitle string,
-) (subs []SubagentStateMeta, summaryText string, handled bool) {
+) (subs []agentproto.SubagentStateMeta, summaryText string, handled bool) {
 	specs := usagesvc.AntigravitySwarmLaunchesFromArgs(u.RawInput)
 	if len(specs) == 0 {
 		return nil, "", false
 	}
-	subs = make([]SubagentStateMeta, 0, len(specs))
+	subs = make([]agentproto.SubagentStateMeta, 0, len(specs))
 	roles := make([]string, 0, len(specs))
 	for idx, sp := range specs {
 		if sp.Role != "" {
@@ -280,7 +281,7 @@ func buildAntigravitySwarmSubagents(
 		if len(specs) == 1 {
 			subID = "antigravity:" + u.ToolCallID
 		}
-		var existing SubagentStateMeta
+		var existing agentproto.SubagentStateMeta
 		if idx < len(prevSubagents) {
 			existing = prevSubagents[idx]
 		}
@@ -288,18 +289,18 @@ func buildAntigravitySwarmSubagents(
 		prompt := firstNonEmptyString(sp.Prompt, existing.Message, mergedOutput, fallbackTitle)
 		title := existing.Title
 		if title == "" || isAntigravitySubagentPlaceholderTitle(title) {
-			title = FormatSubagentDisplayTitle("", role, prompt, existing.ThreadID)
+			title = agentproto.FormatSubagentDisplayTitle("", role, prompt, existing.ThreadID)
 		}
 		if title == "" {
 			title = firstNonEmptyString(role, "Swarm worker")
 		}
-		subs = append(subs, SubagentStateMeta{
+		subs = append(subs, agentproto.SubagentStateMeta{
 			SubagentID:    firstNonEmptyString(existing.SubagentID, subID),
 			SessionID:     existing.SessionID,
 			ThreadID:      existing.ThreadID,
 			Role:          role,
 			Title:         title,
-			Origin:        SubagentOriginProviderNative,
+			Origin:        agentproto.SubagentOriginProviderNative,
 			Model:         existing.Model,
 			Status:        subStatus,
 			Message:       prompt,
@@ -342,7 +343,7 @@ func inspectAntigravityAllSubagentLaunches(dbPath string, afterStepIdx int64, to
 
 func applyAntigravitySwarmMemberSettlement(
 	swarmMembers map[string]usagesvc.AntigravitySwarmMember,
-	sub *SubagentStateMeta,
+	sub *agentproto.SubagentStateMeta,
 	nowMs int64,
 ) (settled bool, status string) {
 	if sub == nil || len(swarmMembers) == 0 {
@@ -353,18 +354,18 @@ func applyAntigravitySwarmMemberSettlement(
 		return false, ""
 	}
 	if m.Killed {
-		sub.Status = SubagentStatusInterrupted
+		sub.Status = agentproto.SubagentStatusInterrupted
 		if sub.CompletedAtMs <= 0 {
 			sub.CompletedAtMs = nowMs
 		}
-		return true, SubagentStatusInterrupted
+		return true, agentproto.SubagentStatusInterrupted
 	}
 	if m.Parked {
-		sub.Status = SubagentStatusCompleted
+		sub.Status = agentproto.SubagentStatusCompleted
 		if sub.CompletedAtMs <= 0 {
 			sub.CompletedAtMs = nowMs
 		}
-		return true, SubagentStatusCompleted
+		return true, agentproto.SubagentStatusCompleted
 	}
 	_ = time.Now // keep imported cleanly if needed
 	return false, ""

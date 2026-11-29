@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
@@ -111,7 +111,7 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.ProviderBinaryState
+		events []agentproto.ProviderBinaryState
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -119,8 +119,8 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_binary_changed" {
-				var st agentsvc.ProviderBinaryState
-				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentsvc.EngineAntigravity {
+				var st agentproto.ProviderBinaryState
+				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentproto.EngineAntigravity {
 					evMu.Lock()
 					events = append(events, st)
 					evMu.Unlock()
@@ -133,40 +133,40 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var st agentsvc.ProviderBinaryState
-	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
+	var st agentproto.ProviderBinaryState
+	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st); err != nil {
 		t.Fatalf("provider.binary.status: %v", err)
 	}
-	if st.Driver != agentsvc.EngineAntigravity || st.Installed || !st.CanInstallManaged {
+	if st.Driver != agentproto.EngineAntigravity || st.Installed || !st.CanInstallManaged {
 		t.Fatalf("unexpected initial antigravity status: %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": agentproto.EngineAntigravity}, &st); err != nil {
 		t.Fatalf("provider.binary.check_updates: %v", err)
 	}
 	if st.LatestVersion != "1.5.11" {
 		t.Fatalf("expected LatestVersion 1.5.11, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.install", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.install", map[string]any{"driver": agentproto.EngineAntigravity}, &st); err != nil {
 		t.Fatalf("provider.binary.install: %v", err)
 	}
 
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
+		if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st); err != nil {
 			t.Fatal(err)
 		}
-		if st.Phase == agentsvc.BinaryPhaseSucceeded && st.InstalledVersion == "1.5.11" {
+		if st.Phase == agentproto.BinaryPhaseSucceeded && st.InstalledVersion == "1.5.11" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if st.Phase != agentsvc.BinaryPhaseSucceeded || !st.ManagedInstalled || st.InstalledVersion != "1.5.11" {
+	if st.Phase != agentproto.BinaryPhaseSucceeded || !st.ManagedInstalled || st.InstalledVersion != "1.5.11" {
 		t.Fatalf("expected installed 1.5.11 over RPC, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
+	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": agentproto.EngineAntigravity}, &st); err != nil {
 		t.Fatalf("provider.binary.uninstall: %v", err)
 	}
 	if st.Installed || st.ManagedInstalled || st.CanRemoveManaged {
@@ -198,7 +198,7 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "srv-runtime.sock")
 
-	connFactory := func(ctx context.Context, _ agentsvc.AntigravitySpawnSpec) (agentsvc.AntigravityStdioPipes, error) {
+	connFactory := func(ctx context.Context, _ agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 		stdinR, stdinW := io.Pipe()
 		stdoutR, stdoutW := io.Pipe()
 		stderrR, stderrW := io.Pipe()
@@ -287,7 +287,7 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 				}
 			}
 		}()
-		return agentsvc.AntigravityStdioPipes{
+		return agentproto.AntigravityStdioPipes{
 			Stdin:         stdinW,
 			Stdout:        stdoutR,
 			Stderr:        stderrR,
@@ -329,7 +329,7 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 
 	var (
 		evMu         sync.Mutex
-		statusEvents []agentsvc.AntigravityStatus
+		statusEvents []agentproto.AntigravityStatus
 	)
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
@@ -337,9 +337,9 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_status_changed" {
-				var snap agentsvc.ProviderStatusSnapshot
-				if json.Unmarshal(ev.Data, &snap) == nil && snap.Driver == agentsvc.EngineAntigravity {
-					if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap); ok {
+				var snap agentproto.ProviderStatusSnapshot
+				if json.Unmarshal(ev.Data, &snap) == nil && snap.Driver == agentproto.EngineAntigravity {
+					if st, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap); ok {
 						evMu.Lock()
 						statusEvents = append(statusEvents, st)
 						evMu.Unlock()
@@ -353,40 +353,40 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var snap agentsvc.ProviderStatusSnapshot
-	if _, err := cl.Call(ctx, "provider.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &snap); err != nil {
+	var snap agentproto.ProviderStatusSnapshot
+	if _, err := cl.Call(ctx, "provider.status", map[string]any{"driver": agentproto.EngineAntigravity}, &snap); err != nil {
 		t.Fatalf("provider.status: %v", err)
 	}
-	st, _ := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap)
+	st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)
 	if !st.Installed || st.Account.SignedIn {
 		t.Fatalf("unexpected initial provider.status: %+v", st)
 	}
 
 	if _, err := cl.Call(ctx, "provider.auth.configure", map[string]any{
-		"driver": agentsvc.EngineAntigravity,
+		"driver": agentproto.EngineAntigravity,
 		"config": map[string]any{
-			"method":  agentsvc.AntigravityAuthGeminiAPIKey,
+			"method":  agentproto.AntigravityAuthGeminiAPIKey,
 			"api_key": "AIzaSyRPCTestKey",
 		},
 	}, &snap); err != nil {
 		t.Fatalf("provider.auth.configure: %v", err)
 	}
-	st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap)
+	st, _ = agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)
 	if !st.Account.SignedIn || !st.AuthConfig.HasAPIKey || st.AuthConfig.APIKey != "" {
 		t.Fatalf("expected signed-in redacted status, got %+v", st)
 	}
 
-	if _, err := cl.Call(ctx, "provider.refresh", map[string]any{"driver": agentsvc.EngineAntigravity, "refresh_models": true}, &snap); err != nil {
+	if _, err := cl.Call(ctx, "provider.refresh", map[string]any{"driver": agentproto.EngineAntigravity, "refresh_models": true}, &snap); err != nil {
 		t.Fatalf("provider.refresh: %v", err)
 	}
-	st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap)
+	st, _ = agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)
 	if len(st.Models) != 1 || st.Models[0].Model != "gemini-4-carbon" {
 		t.Fatalf("unexpected refreshed models over RPC: %+v", st.Models)
 	}
 
 	repoDir := t.TempDir()
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{
 		"name":      "RPC Agy Proj",
@@ -396,21 +396,21 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 	}
 
 	var sessOut struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projOut.Project.ID,
 		"title":      "RPC Agy Session",
-		"engine":     agentsvc.EngineAntigravity,
+		"engine":     agentproto.EngineAntigravity,
 		"model":      "gemini-4-carbon",
 		"effort":     "high",
 	}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create(antigravity): %v", err)
 	}
-	if sessOut.Session.EffectiveEngine() != agentsvc.EngineAntigravity {
+	if sessOut.Session.EffectiveEngine() != agentproto.EngineAntigravity {
 		t.Fatalf("session engine = %q, want antigravity", sessOut.Session.EffectiveEngine())
 	}
-	if sessOut.Session.RuntimeMode != agentsvc.RuntimeModeFullAccess {
+	if sessOut.Session.RuntimeMode != agentproto.RuntimeModeFullAccess {
 		t.Fatalf("new Antigravity session runtime mode = %q, want full access", sessOut.Session.RuntimeMode)
 	}
 
@@ -418,16 +418,16 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 		Imported int `json:"imported"`
 	}
 	if _, err := cl.Call(ctx, "provider.external_sessions.sync", map[string]any{
-		"driver":     agentsvc.EngineAntigravity,
+		"driver":     agentproto.EngineAntigravity,
 		"project_id": projOut.Project.ID,
 	}, &syncOut); err != nil {
 		t.Fatalf("provider.external_sessions.sync: %v", err)
 	}
 
-	if _, err := cl.Call(ctx, "provider.auth.logout", map[string]any{"driver": agentsvc.EngineAntigravity}, &snap); err != nil {
+	if _, err := cl.Call(ctx, "provider.auth.logout", map[string]any{"driver": agentproto.EngineAntigravity}, &snap); err != nil {
 		t.Fatalf("provider.auth.logout: %v", err)
 	}
-	st, _ = agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap)
+	st, _ = agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)
 	if st.Account.SignedIn {
 		t.Fatalf("expected signed out after provider.auth.logout, got %+v", st)
 	}

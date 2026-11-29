@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +19,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func batch1SessionEventWait(t *testing.T, ch <-chan agentsvc.SessionEvent, pred func(agentsvc.SessionEvent) bool) agentsvc.SessionEvent {
+func batch1SessionEventWait(t *testing.T, ch <-chan agentproto.SessionEvent, pred func(agentproto.SessionEvent) bool) agentproto.SessionEvent {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
@@ -29,7 +30,7 @@ func batch1SessionEventWait(t *testing.T, ch <-chan agentsvc.SessionEvent, pred 
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for expected SessionEvent")
-			return agentsvc.SessionEvent{}
+			return agentproto.SessionEvent{}
 		}
 	}
 }
@@ -250,10 +251,10 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		return protocol.Response{}, false, nil
 	})
 
-	evCh := make(chan agentsvc.SessionEvent, 64)
+	evCh := make(chan agentproto.SessionEvent, 64)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evCh <- ev
 		},
 	}, tr, "/opt/homebrew/bin/codex")
@@ -274,7 +275,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. ForkSession + Title + ForkedFromID
-	forked, snap, err := svc.ForkSession(ctx, agentsvc.ForkSessionOptions{
+	forked, snap, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
 		SessionID:  sess.ID,
 		LastTurnID: "turn-1",
 		Title:      "Fork Branch",
@@ -285,7 +286,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if forked.Lineage.ForkedFromID != sess.ID || forked.ActiveNativeThreadID() != "thr-forked-1" || forked.Title != "Fork Branch" {
 		t.Fatalf("unexpected forked session: %+v", forked)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ID == forked.ID }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
 		t.Fatalf("expected forked session in IndexSnapshot")
 	}
 
@@ -302,7 +303,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(pgSess.ID, false, func(s *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(pgSess.ID, false, func(s *agentproto.Session) bool {
 		s.SetActiveNativeThreadID("thr-paginated")
 		return true
 	}); err != nil {
@@ -321,15 +322,15 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ArchiveSession: %v", err)
 	}
-	if !slices.ContainsFunc(archSnap.ArchivedSessions, func(s agentsvc.Session) bool { return s.ID == forked.ID }) {
+	if !slices.ContainsFunc(archSnap.ArchivedSessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
 		t.Fatalf("expected archived session in ArchivedSessions")
 	}
 	if _, unarchSnap, err := svc.UnarchiveSession(ctx, forked.ID); err != nil ||
-		!slices.ContainsFunc(unarchSnap.Sessions, func(s agentsvc.Session) bool { return s.ID == forked.ID }) {
+		!slices.ContainsFunc(unarchSnap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
 		t.Fatalf("UnarchiveSession failed: %v", err)
 	}
 	if delSnap, err := svc.DeleteSession(ctx, forked.ID); err != nil ||
-		slices.ContainsFunc(delSnap.Sessions, func(s agentsvc.Session) bool { return s.ID == forked.ID }) {
+		slices.ContainsFunc(delSnap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
 		t.Fatalf("DeleteSession failed: %v", err)
 	}
 
@@ -377,8 +378,8 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if imported != 2 {
 		t.Fatalf("expected 2 matching threads imported (ignoring unrelated cwd), got %d", imported)
 	}
-	if !slices.ContainsFunc(syncSnap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-active" }) ||
-		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-arch" }) {
+	if !slices.ContainsFunc(syncSnap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-active" }) ||
+		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-arch" }) {
 		t.Fatalf("expected active and archived imported sessions in snapshot: %+v", syncSnap)
 	}
 	proc, _, _ := drv.currentProc()
@@ -391,7 +392,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 
 	// 7. Thread Goal Set / Get / Clear
 	budget := int64(50000)
-	goal, err := svc.SetThreadGoal(ctx, agentsvc.ThreadGoalSetOptions{
+	goal, err := svc.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 		SessionID:   sess.ID,
 		Objective:   "Ship Batch 1",
 		TokenBudget: &budget,
@@ -418,7 +419,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	}
 
 	// 10. Review.Start across all 4 target kinds with inline delivery
-	targets := []agentsvc.ReviewStartOptions{
+	targets := []agentproto.ReviewStartOptions{
 		{SessionID: sess.ID, TargetKind: "uncommittedChanges"},
 		{SessionID: sess.ID, TargetKind: "baseBranch", Branch: "main"},
 		{SessionID: sess.ID, TargetKind: "commit", CommitSHA: "deadbeef", CommitTitle: "fix"},
@@ -515,10 +516,10 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		return protocol.Response{}, false, nil
 	})
 
-	evCh := make(chan agentsvc.SessionEvent, 128)
+	evCh := make(chan agentproto.SessionEvent, 128)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evCh <- ev
 		},
 	}, tr, "/opt/homebrew/bin/codex")
@@ -577,10 +578,10 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		})
 	}()
 	req1 := waitForPendingReq(t, svc, sess.ID)
-	if req1.Kind != agentsvc.PendingRequestDynamicToolCall || req1.ToolName != "userConfirmDeploy" || req1.ToolNamespace != "ops" {
+	if req1.Kind != agentproto.PendingRequestDynamicToolCall || req1.ToolName != "userConfirmDeploy" || req1.ToolNamespace != "ops" {
 		t.Fatalf("unexpected PendingRequestDynamicToolCall: %+v", req1)
 	}
-	if err := svc.RespondRequest(context.Background(), sess.ID, req1.ID, agentsvc.RequestDecision{
+	if err := svc.RespondRequest(context.Background(), sess.ID, req1.ID, agentproto.RequestDecision{
 		Action:  "accept",
 		Answers: map[string][]string{"output": {"approved token"}},
 	}); err != nil {
@@ -604,7 +605,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		})
 	}()
 	req2 := waitForPendingReq(t, svc, sess.ID)
-	if err := svc.RespondRequest(context.Background(), sess.ID, req2.ID, agentsvc.RequestDecision{Action: "decline"}); err != nil {
+	if err := svc.RespondRequest(context.Background(), sess.ID, req2.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
 		t.Fatalf("RespondRequest decline dynamic tool: %v", err)
 	}
 	wg.Wait()
@@ -619,7 +620,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		"turnId":   "turn-m2-1",
 		"diff":     "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "turn_diff_updated" && strings.Contains(e.Text, "+new")
 	})
 
@@ -627,7 +628,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		"threadId": "thr-m2",
 		"message":  "approaching quota",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "warning" && e.Text == "approaching quota"
 	})
 
@@ -635,7 +636,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		"threadId": "thr-m2",
 		"message":  "unsafe path warning",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "guardian_warning" && e.Text == "unsafe path warning"
 	})
 
@@ -655,7 +656,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		"threadId":     "thr-m2",
 		"turnId":       "turn-m2-1",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "guardian_warning" && e.Text == rationale
 	})
 
@@ -666,7 +667,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		"threadId":  "thr-m2",
 		"turnId":    "turn-m2-1",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "model_rerouted" && strings.Contains(e.Text, "gpt-5.4-safe")
 	})
 
@@ -682,7 +683,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 			"updatedAt":       2,
 		},
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		return e.Type == "thread_goal_updated" && e.Goal != nil && e.Goal.Objective == "Updated Objective"
 	})
 
@@ -697,7 +698,7 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 	}
 
 	tr.emitNotify(ctx, "thread/goal/cleared", map[string]any{"threadId": "thr-m2"})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool { return e.Type == "thread_goal_cleared" })
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool { return e.Type == "thread_goal_cleared" })
 }
 
 func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.T) {
@@ -711,10 +712,10 @@ func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.
 	tr := &mockTransport{}
 	m2BaseTransportHandlers(repoDir, tr, nil)
 
-	evCh := make(chan agentsvc.SessionEvent, 64)
+	evCh := make(chan agentproto.SessionEvent, 64)
 	svc, drv := newCodexDriverService(t, agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evCh <- ev
 		},
 	}, tr, "/opt/homebrew/bin/codex")
@@ -735,8 +736,8 @@ func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.
 	if _, _, err := svc.StartTurn(ctx, sess.ID, "go", "gpt-5.4", "medium"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
-		st.Schedulers.Goal = &agentsvc.GoalState{
+	if _, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		st.Schedulers.Goal = &agentproto.GoalState{
 			Status:    "active",
 			Objective: "Archive entire site",
 			CreatedAt: 100,
@@ -765,7 +766,7 @@ func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.
 		"threadId": "thr-m2",
 		"turnId":   "turn-check",
 	})
-	batch1SessionEventWait(t, evCh, func(e agentsvc.SessionEvent) bool {
+	batch1SessionEventWait(t, evCh, func(e agentproto.SessionEvent) bool {
 		if e.Type == "thread_goal_cleared" || e.Type == "thread_goal_updated" {
 			t.Fatalf("unexpected Codex native goal event while cross-engine scheduler is active: %+v", e)
 		}
@@ -980,7 +981,7 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.UpdateSessionAny(zeroSess.ID, false, func(s *agentsvc.Session) bool {
+	if _, _, err := svc.UpdateSessionAny(zeroSess.ID, false, func(s *agentproto.Session) bool {
 		s.SetActiveNativeThreadID("thr-zero")
 		return true
 	}); err != nil {

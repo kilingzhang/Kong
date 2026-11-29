@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -624,8 +624,8 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 
 	// 2. Sole live session chat + non-sidechat Right Panel (Browser): closing the focused chat
 	//    parks the Right Panel with that session and replaces the chat with a fresh draft (never stranding an orphan).
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{{ID: "sess-1", Title: "Live thread"}},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{ID: "sess-1", Title: "Live thread"}},
 	})
 	a.bindActivePaneToSession("sess-1")
 	chatBlk = a.primaryChatBlockInWindow(win)

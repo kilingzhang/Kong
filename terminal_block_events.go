@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/egoist/mygo"
-	"kong/internal/termsvc"
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
-func (a *app) bindTerminalConn(blockID string, gen uint64, conn *termsvc.StreamConn, info termsvc.SessionInfo, remote bool) {
+func (a *app) bindTerminalConn(blockID string, gen uint64, conn *kongrpc.StreamConn, info kongproto.SessionInfo, remote bool) {
 	blk, _, stash := a.findTerminalBlock(blockID)
 	a.term.mu.Lock()
 	v := a.term.views[blockID]
@@ -183,7 +184,7 @@ func (a *app) restartTerminalBlock(blockID string) {
 		cwd, _ = a.activeTerminalContext(blk)
 	}
 	_, rawTermID := splitServerEntityID(blk.TerminalID)
-	params := termsvc.RestartParams{
+	params := kongproto.RestartParams{
 		TerminalID: rawTermID,
 		Cwd:        cwd,
 		Command:    a.terminalCreateParamsForServer(targetSID, cwd, blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand).Command,
@@ -194,7 +195,7 @@ func (a *app) restartTerminalBlock(blockID string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			var info termsvc.SessionInfo
+			var info kongproto.SessionInfo
 			_, err := a.callServerNode(ctx, targetSID, "terminal.restart", params, &info)
 			qInfo := qualifySingleTerminalInfo(targetSID, info)
 			a.agentRunOnMain(func() {
@@ -258,11 +259,11 @@ func (a *app) applyTerminalTitle(blockID, title string) {
 	}
 }
 
-func (a *app) applyTerminalMeta(blockID string, info termsvc.SessionInfo) {
+func (a *app) applyTerminalMeta(blockID string, info kongproto.SessionInfo) {
 	a.term.mu.Lock()
 	v := a.term.views[blockID]
 	if a.term.sessions == nil {
-		a.term.sessions = make(map[string]termsvc.SessionInfo)
+		a.term.sessions = make(map[string]kongproto.SessionInfo)
 	}
 	a.term.sessions[info.ID] = info
 	if v != nil {
@@ -286,9 +287,9 @@ func (a *app) applyTerminalMeta(blockID string, info termsvc.SessionInfo) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) applyTerminalSessionIndex(list []termsvc.SessionInfo) {
+func (a *app) applyTerminalSessionIndex(list []kongproto.SessionInfo) {
 	a.term.mu.Lock()
-	next := make(map[string]termsvc.SessionInfo, len(list)+len(a.term.sessions))
+	next := make(map[string]kongproto.SessionInfo, len(list)+len(a.term.sessions))
 	for k, existing := range a.term.sessions {
 		if strings.HasPrefix(k, "@") {
 			next[k] = existing
@@ -415,7 +416,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 	}
 }
 
-func (a *app) handleTerminalEvent(ev termsvc.Event) {
+func (a *app) handleTerminalEvent(ev kongproto.Event) {
 	if ev.TerminalID == "" {
 		return
 	}
@@ -537,7 +538,7 @@ func (a *app) maybeApplyTerminalExitBehavior(blockID string, exitCode int) {
 	}
 }
 
-func (a *app) onTerminalServerConnected(list []termsvc.SessionInfo) {
+func (a *app) onTerminalServerConnected(list []kongproto.SessionInfo) {
 	a.applyTerminalSessionIndex(list)
 	var toReattach []struct {
 		id string
@@ -622,13 +623,13 @@ func (a *app) handleTerminalServerEvent(evType string, data json.RawMessage) {
 	switch evType {
 	case "terminal_index_changed":
 		var payload struct {
-			Terminals []termsvc.SessionInfo `json:"terminals"`
+			Terminals []kongproto.SessionInfo `json:"terminals"`
 		}
 		if json.Unmarshal(data, &payload) == nil {
 			a.applyTerminalSessionIndex(payload.Terminals)
 		}
 	case "terminal_event":
-		var ev termsvc.Event
+		var ev kongproto.Event
 		if json.Unmarshal(data, &ev) == nil {
 			a.handleTerminalEvent(ev)
 		}

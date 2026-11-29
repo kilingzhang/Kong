@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
@@ -180,7 +181,7 @@ func startArtideckUpdateTestServer(t *testing.T) (*Server, *kongrpc.Client, stri
 			close(releaseTurn)
 		}
 	})
-	drv := newScriptedMockDriver(agentsvc.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+	drv := newScriptedMockDriver(agentproto.DriverCodex, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
 		select {
 		case <-releaseTurn:
 		case <-ctx.Done():
@@ -189,7 +190,7 @@ func startArtideckUpdateTestServer(t *testing.T) (*Server, *kongrpc.Client, stri
 	})
 	deps := isolatedResourceDeps(t)
 	deps.AgentDrivers = map[string]agentsvc.ProviderDriver{
-		agentsvc.DriverCodex: drv,
+		agentproto.DriverCodex: drv,
 	}
 	srv, _, stateDir := startPhase1TestServer(t, daemonctl.Config{
 		DisableMCPHTTP: true,
@@ -224,9 +225,9 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
@@ -323,9 +324,9 @@ func TestArtideckWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {
@@ -406,9 +407,9 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 		Model:     "gpt-5.4",
 	})
 	if err != nil {

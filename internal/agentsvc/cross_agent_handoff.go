@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"sync"
@@ -44,28 +45,28 @@ func (s *Service) warmHandoffEnabled() bool {
 }
 
 //archlint:keep platform-specific helper invoked by package tests
-func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in switchHandoffInput) HandoffBundle {
+func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in switchHandoffInput) agentproto.HandoffBundle {
 	in.allowThreadReadHint = true
 	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, in)
 	return hb
 }
 
 type switchHandoffInput struct {
-	sess                Session
-	proj                Project
+	sess                agentproto.Session
+	proj                agentproto.Project
 	cwd                 string
 	userPrompt          string
-	opts                TurnOptions
+	opts                agentproto.TurnOptions
 	decision            TransitionDecision
 	targetEngine        string
 	returningToExisting bool
 	allowThreadReadHint bool
 	diff                string
-	cmds                []CommandSummary
+	cmds                []agentproto.CommandSummary
 	files               []string
 }
 
-func (s *Service) buildSwitchHandoffWithStrategy(ctx context.Context, in switchHandoffInput) (HandoffBundle, string) {
+func (s *Service) buildSwitchHandoffWithStrategy(ctx context.Context, in switchHandoffInput) (agentproto.HandoffBundle, string) {
 	sess, proj, cwd, decision := in.sess, in.proj, in.cwd, in.decision
 	diff, cmds, files := s.SessionDiffAndCommands(sess.ID)
 	if s.warmHandoffEnabled() {
@@ -88,13 +89,13 @@ func (s *Service) buildSwitchHandoffWithStrategy(ctx context.Context, in switchH
 		}
 	}
 
-	in.targetEngine = EngineForProfile(decision.TargetProfile)
+	in.targetEngine = agentproto.EngineForProfile(decision.TargetProfile)
 	in.returningToExisting = strings.TrimSpace(decision.ResumeNativeThreadID) != ""
 	in.diff, in.cmds, in.files = diff, cmds, files
 	return s.buildDeterministicSwitchHandoff(ctx, in)
 }
 
-func (s *Service) buildDeterministicSwitchHandoff(ctx context.Context, in switchHandoffInput) (HandoffBundle, string) {
+func (s *Service) buildDeterministicSwitchHandoff(ctx context.Context, in switchHandoffInput) (agentproto.HandoffBundle, string) {
 	sess, proj, userPrompt, opts := in.sess, in.proj, in.userPrompt, in.opts
 	targetEngine, returningToExisting, allowThreadReadHint := in.targetEngine, in.returningToExisting, in.allowThreadReadHint
 	diff, cmds, files := in.diff, in.cmds, in.files
@@ -130,16 +131,16 @@ func (s *Service) buildDeterministicSwitchHandoff(ctx context.Context, in switch
 
 func (s *Service) sampleWarmThreadHandoff(
 	ctx context.Context,
-	sess Session,
-	proj Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	cwd string,
-	prevBinding ProviderThreadBinding,
+	prevBinding agentproto.ProviderThreadBinding,
 ) (string, error) {
 	threadID := strings.TrimSpace(prevBinding.NativeThreadID)
 	if threadID == "" {
 		return "", errors.New("empty previous native thread id")
 	}
-	prevProf := ExecutionProfile{
+	prevProf := agentproto.ExecutionProfile{
 		Driver:             prevBinding.Driver,
 		ProviderInstanceID: prevBinding.ProviderInstanceID,
 		ServerID:           prevBinding.ServerID,
@@ -163,9 +164,9 @@ func (s *Service) sampleWarmThreadHandoff(
 func (s *Service) sampleProviderDriverThreadHandoff(
 	ctx context.Context,
 	drv ProviderDriver,
-	sess Session,
+	sess agentproto.Session,
 	cwd string,
-	prevBinding ProviderThreadBinding,
+	prevBinding agentproto.ProviderThreadBinding,
 	prompt string,
 ) (string, error) {
 	// Release any active managed session lock for this session before opening the silent sampler.
@@ -190,7 +191,7 @@ func (s *Service) sampleProviderDriverThreadHandoff(
 		Cwd:                    cwd,
 		RuntimeMode:            "read-only",
 		ForkFromNativeThreadID: prevBinding.NativeThreadID,
-		OnEvent: func(ev SessionEvent) {
+		OnEvent: func(ev agentproto.SessionEvent) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch ev.Type {
@@ -216,8 +217,8 @@ func (s *Service) sampleProviderDriverThreadHandoff(
 				finish()
 			}
 		},
-		OnApproval: func(_ context.Context, _ ApprovalRequest) (RequestDecision, error) {
-			return RequestDecision{Action: "decline"}, nil
+		OnApproval: func(_ context.Context, _ ApprovalRequest) (agentproto.RequestDecision, error) {
+			return agentproto.RequestDecision{Action: "decline"}, nil
 		},
 	}
 
@@ -261,8 +262,8 @@ func (s *Service) sampleProviderDriverThreadHandoff(
 
 func (s *Service) sampleAntigravityThreadHandoff(
 	ctx context.Context,
-	sess Session,
-	proj Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	threadID string,
 	prompt string,
 ) (string, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"kong/internal/imageeditor"
 )
 
@@ -17,8 +18,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func makeImageEditorStripedTestPNG(t *testing.T, w, h int) []byte {
@@ -101,8 +100,8 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 		ID:     "u-sent-img",
 		TurnID: "turn-sent-img",
 		Kind:   "user",
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "history.png"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "history.png"},
 		},
 		Status:    "completed",
 		Completed: true,
@@ -135,8 +134,8 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 
 	// 2. Composer image chip has direct Edit button AND opens preview with Edit button.
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "ui-bug.png", Detail: agentsvc.ImageDetailHigh},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "ui-bug.png", Detail: agentproto.ImageDetailHigh},
 	}
 	pv.attachments = []string{imgPath}
 	tt.Frame()
@@ -197,8 +196,8 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	}
 
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: origPath, Name: "screenshot.png", Detail: agentsvc.ImageDetailHigh},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: origPath, Name: "screenshot.png", Detail: agentproto.ImageDetailHigh},
 	}
 	pv.attachments = []string{origPath}
 	tt.Frame()
@@ -320,7 +319,7 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	if edited.Name != "screenshot.png" {
 		t.Fatalf("expected original display name screenshot.png to be preserved, got %q", edited.Name)
 	}
-	if edited.Detail != agentsvc.ImageDetailHigh {
+	if edited.Detail != agentproto.ImageDetailHigh {
 		t.Fatalf("expected image detail High to be preserved, got %q", edited.Detail)
 	}
 	if len(pv.attachments) != 1 || pv.attachments[0] != edited.Path {
@@ -382,8 +381,8 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	origBytes := makeImageEditorStripedTestPNG(t, 400, 240)
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(origBytes)
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindImage, URL: dataURL, Name: "clipboard.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindImage, URL: dataURL, Name: "clipboard.png"},
 	}
 	tt.Frame()
 
@@ -436,7 +435,7 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	if a.agent.mediaModals.imageEditor.open {
 		t.Fatal("expected editor closed after Done")
 	}
-	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalImage || pv.media[0].Path == "" || pv.media[0].URL != "" {
+	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalImage || pv.media[0].Path == "" || pv.media[0].URL != "" {
 		t.Fatalf("expected data URI replaced by local edited PNG, got %+v", pv.media)
 	}
 	exported := decodeTestPNG(t, pv.media[0].Path)
@@ -461,8 +460,8 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "drag-test.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "drag-test.png"},
 	}
 	pv.attachments = []string{imgPath}
 	tt.Frame()
@@ -555,8 +554,8 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "brush-drag.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "brush-drag.png"},
 	}
 	pv.attachments = []string{imgPath}
 	tt.Frame()
@@ -653,8 +652,8 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "callout-demo.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "callout-demo.png"},
 	}
 	pv.attachments = []string{imgPath}
 	tt.Frame()
@@ -771,8 +770,8 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 		t.Fatal(err)
 	}
 	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentsvc.MediaInput{
-		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "mobile-shot.png"},
+	pv.media = []agentproto.MediaInput{
+		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "mobile-shot.png"},
 	}
 	pv.attachments = []string{imgPath}
 	tt.Frame()

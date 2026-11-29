@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -71,7 +71,7 @@ type wireTelemetryCardArgs struct {
 	tx       locales.Messages
 	blk      *UIBlock
 	st       *wireInspectorUIState
-	snap     agentsvc.CodexWireTraceSnapshot
+	snap     agentproto.CodexWireTraceSnapshot
 	sessID   string
 	mono     string
 	paneW    float32
@@ -119,7 +119,7 @@ func (a *app) renderWireInspectorTelemetryCard(c *ui.Context, args wireTelemetry
 	})
 }
 
-func resolveWireTelemetryDiagnostics(snap agentsvc.CodexWireTraceSnapshot) agentsvc.CodexWireDiagnostics {
+func resolveWireTelemetryDiagnostics(snap agentproto.CodexWireTraceSnapshot) agentproto.CodexWireDiagnostics {
 	diag := snap.Diagnostics
 	if len(snap.ModelStats) > 0 && diag.PricedTokenShare == 0 && !diag.AllUnpriced && !diag.HasUnpricedModels {
 		var pTok, aTok int64
@@ -142,7 +142,7 @@ func resolveWireTelemetryDiagnostics(snap agentsvc.CodexWireTraceSnapshot) agent
 	return diag
 }
 
-func (a *app) renderWireTelemetryUtilityRow(c *ui.Context, args wireTelemetryCardArgs, diag agentsvc.CodexWireDiagnostics, compact bool) {
+func (a *app) renderWireTelemetryUtilityRow(c *ui.Context, args wireTelemetryCardArgs, diag agentproto.CodexWireDiagnostics, compact bool) {
 	p, tx, blk, st, snap, mono := args.p, args.tx, args.blk, args.st, args.snap, args.mono
 	// A. Utility Top Strip (Thread ID + Diagnostic Signals on left; sort + copy + refresh on right)
 	ui.Row(c.Key("wire-util-row-"+blk.ID)).FillWidth().Padding(6, 12, 5, 12).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -334,7 +334,7 @@ func (a *app) renderWireTelemetryToolbarActions(c *ui.Context, args wireTelemetr
 	})
 }
 
-func (a *app) renderWireTelemetryKPIStrip(c *ui.Context, args wireTelemetryCardArgs, diag agentsvc.CodexWireDiagnostics, tot wireTelemetryTotals) {
+func (a *app) renderWireTelemetryKPIStrip(c *ui.Context, args wireTelemetryCardArgs, diag agentproto.CodexWireDiagnostics, tot wireTelemetryTotals) {
 	p, tx, blk, snap, mono, paneW := args.p, args.tx, args.blk, args.snap, args.mono, args.paneW
 	totCalls, totCacheRate, hasTotCache := tot.calls, tot.cacheRate, tot.hasCache
 	// B. Balanced 3-Column Hero KPI Strip (Zero truncation at any split width!)
@@ -436,7 +436,7 @@ func (a *app) renderWireTelemetryKPIStrip(c *ui.Context, args wireTelemetryCardA
 
 }
 
-func (a *app) renderWireTelemetryModelTable(c *ui.Context, args wireTelemetryCardArgs, diag agentsvc.CodexWireDiagnostics, tot wireTelemetryTotals, compact bool) {
+func (a *app) renderWireTelemetryModelTable(c *ui.Context, args wireTelemetryCardArgs, diag agentproto.CodexWireDiagnostics, tot wireTelemetryTotals, compact bool) {
 	p, hairline, tx, blk, st, snap, mono := args.p, args.hairline, args.tx, args.blk, args.st, args.snap, args.mono
 	totCalls, totUncached, totCached, totOut, totCacheRate := tot.calls, tot.uncachedTok, tot.cachedTok, tot.outTok, tot.cacheRate
 	// C. Per-Model Breakdown Table (clickable rows filter Turn list by model!)
@@ -549,7 +549,7 @@ func (a *app) renderWireTelemetryModelTable(c *ui.Context, args wireTelemetryCar
 
 }
 
-func (a *app) renderWireTelemetryWhatIfSection(c *ui.Context, args wireTelemetryCardArgs, diag agentsvc.CodexWireDiagnostics, compact bool) {
+func (a *app) renderWireTelemetryWhatIfSection(c *ui.Context, args wireTelemetryCardArgs, diag agentproto.CodexWireDiagnostics, compact bool) {
 	p, hairline, tx, blk, st, snap, mono := args.p, args.hairline, args.tx, args.blk, args.st, args.snap, args.mono
 	// D. All-in Single-Model Cost Comparison (Mixed vs Solo Strategy Economics)
 	if len(snap.SingleModelEstimates) > 0 {
@@ -639,7 +639,7 @@ func (a *app) renderWireTelemetryWhatIfSection(c *ui.Context, args wireTelemetry
 
 func (a *app) renderWireInspectorFilterTabs(
 	c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock,
-	st *wireInspectorUIState, turns []agentsvc.CodexWireTurnSummary,
+	st *wireInspectorUIState, turns []agentproto.CodexWireTurnSummary,
 ) {
 	var allN, lowCacheN, switchedN, devN, cmpN, spikeN int
 	for _, t := range turns {

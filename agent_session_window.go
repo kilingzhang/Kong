@@ -1,12 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 const hotSessionAttachLimit = 6
@@ -14,7 +13,7 @@ const hotSessionAttachLimit = 6
 // recordHydrateTurnMeta persists authoritative per-turn status, raw server item
 // count (before client-side compaction merges), timing metadata, and omitted
 // item state from both initial hydrate and older-turn paging responses.
-func (sv *agentSessionView) recordHydrateTurnMeta(t agentsvc.HydrateTurn) {
+func (sv *agentSessionView) recordHydrateTurnMeta(t agentproto.HydrateTurn) {
 	if sv == nil || t.TurnID == "" {
 		return
 	}
@@ -51,7 +50,7 @@ func (sv *agentSessionView) recordHydrateTurnMeta(t agentsvc.HydrateTurn) {
 
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
 // agent.session.attach can omit unchanged historical turns on re-hydration.
-func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFingerprint {
+func buildKnownTurnFingerprints(sv *agentSessionView) []agentproto.KnownTurnFingerprint {
 	if sv == nil || len(sv.items) == 0 {
 		return nil
 	}
@@ -77,7 +76,7 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 		itemActive := !ri.Completed || ri.Status == "running" || agentItemBackgroundRunning(ri)
 		if !itemActive && ri.Kind == "subagent" {
 			for _, sub := range ri.Subagents {
-				if agentsvc.IsSubagentActiveStatus(sub.Status) {
+				if agentproto.IsSubagentActiveStatus(sub.Status) {
 					itemActive = true
 					break
 				}
@@ -99,7 +98,7 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 			}
 		}
 	}
-	out := make([]agentsvc.KnownTurnFingerprint, 0, len(order))
+	out := make([]agentproto.KnownTurnFingerprint, 0, len(order))
 	for _, acc := range order {
 		if sv.hydration.repairTurns[acc.turnID] {
 			// Hold back turns whose cached overlays were discarded as transient so
@@ -124,7 +123,7 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentsvc.KnownTurnFinger
 			itemCount = sv.turnServerItemCount[acc.turnID]
 		}
 		ovVer := acc.maxOverlayMs
-		out = append(out, agentsvc.KnownTurnFingerprint{
+		out = append(out, agentproto.KnownTurnFingerprint{
 			TurnID:         acc.turnID,
 			Status:         status,
 			ItemCount:      itemCount,
@@ -166,7 +165,7 @@ func (a *app) isSessionVisibleInWorkspace(sessionID string) bool {
 // agentSessionEventRequiresRedraw returns false for high-frequency streaming
 // body events targeting background (non-visible) sessions so server pushes
 // update in-memory state with zero wasted UI redraws.
-func (a *app) agentSessionEventRequiresRedraw(ev agentsvc.SessionEvent) bool {
+func (a *app) agentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool {
 	if ev.SessionID == "" || a.isSessionVisibleInWorkspace(ev.SessionID) {
 		return true
 	}

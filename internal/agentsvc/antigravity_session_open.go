@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ type agyOpenedSessionState struct {
 }
 
 func (s *Service) ensureAntigravitySession(ctx context.Context, p antigravitySessionSetupParams) (threadID, resolvedModel, resolvedEffort string, err error) {
-	threadID = p.sess.NativeThreadIDForEngine(EngineAntigravity)
+	threadID = p.sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	if p.requireOriginal && threadID == "" {
 		return "", "", "", errors.New("original Antigravity session is unavailable")
 	}
@@ -51,7 +52,7 @@ func (s *Service) ensureAntigravitySession(ctx context.Context, p antigravitySes
 }
 
 func (s *Service) openOrResumeAntigravityThread(ctx context.Context, p antigravitySessionSetupParams, meta map[string]any, additionalDirs []string, mcpServers []map[string]any) (agyOpenedSessionState, error) {
-	threadID := p.sess.NativeThreadIDForEngine(EngineAntigravity)
+	threadID := p.sess.NativeThreadIDForEngine(agentproto.EngineAntigravity)
 	s.agy.rt.mu.Lock()
 	loadedMeta, alreadyLoaded := s.agy.rt.loadedSessions[threadID]
 	s.agy.rt.mu.Unlock()

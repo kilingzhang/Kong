@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"kong/internal/agentproto"
 	"regexp"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func BuildTemporaryWorktreeBranchName(mode, staticPrefix string) string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	tag := hex.EncodeToString(b[:])
-	if NormalizeBranchNamingMode(mode) == BranchNamingStatic {
+	if agentproto.NormalizeBranchNamingMode(mode) == agentproto.BranchNamingStatic {
 		return applyStaticBranchPrefix("wt-"+tag, staticPrefix)
 	}
 	return tempWorktreeBranchPrefix + tag
@@ -156,10 +157,10 @@ func applyStaticBranchPrefix(slug, prefix string) string {
 }
 
 func buildBranchNamingPrompt(mode, prefix, instructions string) string {
-	switch NormalizeBranchNamingMode(mode) {
-	case BranchNamingStatic:
+	switch agentproto.NormalizeBranchNamingMode(mode) {
+	case agentproto.BranchNamingStatic:
 		return "Generate a short lowercase kebab-case git branch slug (2-5 words, no prefix, no slashes, e.g. add-search-filters) summarizing the user's request. Return only the branch slug."
-	case BranchNamingCustom:
+	case agentproto.BranchNamingCustom:
 		base := "Generate a valid git branch name summarizing the user's request. Return only the complete branch name with no quotes or markdown."
 		if trimmed := strings.TrimSpace(instructions); trimmed != "" {
 			return base + "\n\nFollow these custom instructions:\n" + trimmed
@@ -173,7 +174,7 @@ func buildBranchNamingPrompt(mode, prefix, instructions string) string {
 // GenerateWorktreeBranchName generates a branch name according to Mode/Prefix/Instructions.
 // When Generator is nil or fails (or times out), it falls back cleanly to DeterministicBranchSlug.
 func GenerateWorktreeBranchName(ctx context.Context, in WorktreeBranchNamingInput) (WorktreeBranchNamingResult, error) {
-	mode := NormalizeBranchNamingMode(in.Mode)
+	mode := agentproto.NormalizeBranchNamingMode(in.Mode)
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -193,9 +194,9 @@ func GenerateWorktreeBranchName(ctx context.Context, in WorktreeBranchNamingInpu
 		cleaned := SanitizeBranchName(raw)
 		if cleaned != "" {
 			switch mode {
-			case BranchNamingCustom:
+			case agentproto.BranchNamingCustom:
 				return WorktreeBranchNamingResult{Branch: cleaned, ExactName: true}, nil
-			case BranchNamingStatic:
+			case agentproto.BranchNamingStatic:
 				// Strip any accidental leading semantic prefix if model added one.
 				if idx := strings.LastIndexByte(cleaned, '/'); idx >= 0 && in.Prefix != "" {
 					cleaned = cleaned[idx+1:]
@@ -212,12 +213,12 @@ func GenerateWorktreeBranchName(ctx context.Context, in WorktreeBranchNamingInpu
 	_, _ = rand.Read(b[:])
 	slug := DeterministicBranchSlug(in.Message, hex.EncodeToString(b[:]))
 	switch mode {
-	case BranchNamingStatic:
+	case agentproto.BranchNamingStatic:
 		return WorktreeBranchNamingResult{
 			Branch:       applyStaticBranchPrefix(slug, in.Prefix),
 			UsedFallback: true,
 		}, nil
-	case BranchNamingSemantic:
+	case agentproto.BranchNamingSemantic:
 		return WorktreeBranchNamingResult{
 			Branch:       "feat/" + slug,
 			UsedFallback: true,

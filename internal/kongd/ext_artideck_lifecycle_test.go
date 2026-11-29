@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,10 +98,10 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Lifecycle test",
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -136,7 +137,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projRoot,
 		Cwd:         projRoot,
-		Engine:      agentsvc.EngineAntigravity,
+		Engine:      agentproto.EngineAntigravity,
 		IsFirstTurn: true,
 	})
 	if err != nil || len(b1) != 1 || b1[0].Label != "session_bootstrap" {
@@ -148,7 +149,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projRoot,
 		Cwd:         projRoot,
-		Engine:      agentsvc.EngineAntigravity,
+		Engine:      agentproto.EngineAntigravity,
 	})
 	if len(b2) != 0 {
 		t.Fatalf("expected no duplicate bootstrap before compaction, got %+v", b2)
@@ -165,7 +166,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projRoot,
 		Cwd:         projRoot,
-		Engine:      agentsvc.EngineAntigravity,
+		Engine:      agentproto.EngineAntigravity,
 	})
 	if err != nil || len(b3) != 1 || b3[0].Label != "session_bootstrap" {
 		t.Fatalf("expected session_bootstrap to re-inject after compaction, got %+v err=%v", b3, err)
@@ -196,11 +197,11 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 	if err := os.WriteFile(filepath.Join(stateInfoDir, "server-info"), infoBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.agent.NotifyExtensionArtifact(context.Background(), agentsvc.NotifyArtifactInput{
+	if _, err := srv.agent.NotifyExtensionArtifact(context.Background(), agentproto.NotifyArtifactInput{
 		PluginID:    "artideck",
 		SessionID:   sess.ID,
 		ProjectRoot: projRoot,
-		Artifact: agentsvc.ArtifactCardMeta{
+		Artifact: agentproto.ArtifactCardMeta{
 			PluginID:    "artideck",
 			Kind:        "document",
 			Slug:        "spec",
@@ -216,7 +217,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projRoot,
 		Cwd:         projRoot,
-		Engine:      agentsvc.EngineCodex,
+		Engine:      agentproto.EngineCodex,
 		UserPrompt:  "continue",
 	})
 	srv.extMgr.NotifyTurnSettled(agentsvc.ExtensionSettledInput{

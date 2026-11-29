@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"math"
@@ -497,11 +498,11 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.material = 1
-		proj := agentsvc.Project{ID: "proj-1", Name: "Kong", RootPath: t.TempDir()}
-		sess := agentsvc.Session{ID: "sess-1", ProjectID: proj.ID, Title: "New Session", Status: "idle"}
-		a.applyAgentIndex(agentsvc.IndexSnapshot{
-			Projects: []agentsvc.Project{proj},
-			Sessions: []agentsvc.Session{sess},
+		proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: t.TempDir()}
+		sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "New Session", Status: "idle"}
+		a.applyAgentIndex(agentproto.IndexSnapshot{
+			Projects: []agentproto.Project{proj},
+			Sessions: []agentproto.Session{sess},
 		})
 		a.bindActivePaneToSession(sess.ID)
 		return a

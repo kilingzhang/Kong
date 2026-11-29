@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"slices"
 	"sync"
 	"syscall"
@@ -118,9 +119,9 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 		Cwd:                  "/tmp/repo",
 		RuntimeMode:          "", // defaults to full-access -> danger-full-access + never
 		ResumeNativeThreadID: "thr-resumed",
-		Profile: agentsvc.ExecutionProfile{
-			ID:     agentsvc.ProfileSlotExecutor,
-			Driver: agentsvc.DriverCodex,
+		Profile: agentproto.ExecutionProfile{
+			ID:     agentproto.ProfileSlotExecutor,
+			Driver: agentproto.DriverCodex,
 			Model:  "gpt-5.4",
 			Effort: "high",
 		},

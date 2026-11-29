@@ -4,6 +4,7 @@ package pi
 
 import (
 	"encoding/base64"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,8 +26,8 @@ func TestEncodePiPromptImagesHandlesLocalImageAndInfersMime(t *testing.T) {
 	}
 
 	imgs := encodePiPromptImages(agentsvc.ProviderTurnRequest{
-		Media: []agentsvc.MediaInput{
-			{Kind: agentsvc.MediaKindLocalImage, Path: jpgPath, Name: "photo.jpg"},
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: jpgPath, Name: "photo.jpg"},
 		},
 		Attachments: []string{jpgPath, pngPath},
 	})

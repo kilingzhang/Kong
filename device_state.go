@@ -14,10 +14,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/devicesvc"
 	"kong/internal/nodebridge"
 
 	"kong/internal/client/viewerhtml"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -30,7 +30,7 @@ type deviceTargetRef struct {
 	ServerID string
 	HostID   string
 	DeviceID string
-	Platform devicesvc.Platform
+	Platform kongproto.Platform
 	Name     string
 }
 
@@ -55,7 +55,7 @@ type serverDeviceClientState struct {
 	loaded          bool
 	loading         bool
 	loadErr         string
-	state           devicesvc.ServiceState
+	state           kongproto.ServiceState
 	pendingOp       string // "hub" | "agent" | "check" | "complete" | "list" | "update-hub" | "update-agent"
 	pendingDeviceID string
 	opErr           string
@@ -70,11 +70,11 @@ type serverDeviceClientState struct {
 	warnPopoverID string
 
 	// Cached live device detail & actions (keyed by hostID+"\x00"+deviceID)
-	details       map[string]*devicesvc.DeviceDetail
+	details       map[string]*kongproto.DeviceDetail
 	detailLoading map[string]bool
 	actionBusy    map[string]bool
 	actionErr     map[string]string
-	foregrounds   map[string]*devicesvc.ForegroundApp
+	foregrounds   map[string]*kongproto.ForegroundApp
 	eventLogs     map[string][]deviceEventLogEntry
 
 	// Settings SSH host editor & connection test
@@ -87,7 +87,7 @@ type serverDeviceClientState struct {
 	sshDraftErr      string
 	sshSaveBusy      bool
 	sshTestBusyID    string
-	sshTestResults   map[string]*devicesvc.HostSummary
+	sshTestResults   map[string]*kongproto.HostSummary
 	sshTestErrors    map[string]string
 }
 
@@ -157,13 +157,13 @@ func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 	if !ok || st == nil {
 		st = &serverDeviceClientState{
 			dismissedWarn:  make(map[string]string),
-			details:        make(map[string]*devicesvc.DeviceDetail),
+			details:        make(map[string]*kongproto.DeviceDetail),
 			detailLoading:  make(map[string]bool),
 			actionBusy:     make(map[string]bool),
 			actionErr:      make(map[string]string),
-			foregrounds:    make(map[string]*devicesvc.ForegroundApp),
+			foregrounds:    make(map[string]*kongproto.ForegroundApp),
 			eventLogs:      make(map[string][]deviceEventLogEntry),
-			sshTestResults: make(map[string]*devicesvc.HostSummary),
+			sshTestResults: make(map[string]*kongproto.HostSummary),
 			sshTestErrors:  make(map[string]string),
 		}
 		a.subsystems.deviceUI.servers[sid] = st
@@ -219,23 +219,23 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 }
 
 func (a *app) handleDeviceStateChangedEvent(serverID string, raw json.RawMessage) {
-	var snap devicesvc.ServiceState
+	var snap kongproto.ServiceState
 	if json.Unmarshal(raw, &snap) != nil {
 		return
 	}
 	a.applyDeviceServiceState(serverID, snap)
 }
 
-func (a *app) applyDeviceServiceState(serverID string, snap devicesvc.ServiceState) {
+func (a *app) applyDeviceServiceState(serverID string, snap kongproto.ServiceState) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if st.loaded && snap.Revision > 0 && snap.Revision < st.state.Revision {
 		return
 	}
 	wasLoaded := st.loaded
-	var prevSessions []devicesvc.DeviceSession
+	var prevSessions []kongproto.DeviceSession
 	if wasLoaded {
-		prevSessions = append([]devicesvc.DeviceSession(nil), st.state.Sessions...)
+		prevSessions = append([]kongproto.DeviceSession(nil), st.state.Sessions...)
 	}
 	st.loaded = true
 	st.loading = false
@@ -318,7 +318,7 @@ func (a *app) applyDeviceServiceState(serverID string, snap devicesvc.ServiceSta
 	}
 }
 
-func (a *app) onAgentOpenedDeviceSession(serverID string, sess devicesvc.DeviceSession, snap devicesvc.ServiceState) {
+func (a *app) onAgentOpenedDeviceSession(serverID string, sess kongproto.DeviceSession, snap kongproto.ServiceState) {
 	devName := sess.DeviceID
 	for _, d := range snap.Devices {
 		if d.HostID == sess.HostID && d.ID == sess.DeviceID {
@@ -377,7 +377,7 @@ func (a *app) ensureDeviceStateLoaded(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var snap devicesvc.ServiceState
+		var snap kongproto.ServiceState
 		_, err := a.callServerNode(ctx, sid, "device.state", nil, &snap)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
@@ -387,8 +387,8 @@ func (a *app) ensureDeviceStateLoaded(serverID string, force bool) {
 			} else {
 				a.applyDeviceServiceState(sid, snap)
 				// If device support is already enabled & idle, probe devices automatically once.
-				if snap.HostStatus != devicesvc.HostStatusDisabled && len(snap.Devices) == 0 && cur.pendingOp == "" {
-					a.refreshDeviceListAsync(sid, devicesvc.ListInput{})
+				if snap.HostStatus != kongproto.HostStatusDisabled && len(snap.Devices) == 0 && cur.pendingOp == "" {
+					a.refreshDeviceListAsync(sid, kongproto.ListInput{})
 				}
 			}
 			a.invalidateAllWindows()
@@ -396,7 +396,7 @@ func (a *app) ensureDeviceStateLoaded(serverID string, force bool) {
 	}()
 }
 
-func (a *app) refreshDeviceListAsync(serverID string, in devicesvc.ListInput) {
+func (a *app) refreshDeviceListAsync(serverID string, in kongproto.ListInput) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if !a.hasControlBackendFor(sid) {
@@ -419,7 +419,7 @@ func (a *app) refreshDeviceListAsync(serverID string, in devicesvc.ListInput) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var snap devicesvc.ServiceState
+		var snap kongproto.ServiceState
 		_, err := a.callServerNode(ctx, sid, "device.list", in, &snap)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
@@ -441,7 +441,7 @@ func (a *app) refreshDeviceListAsync(serverID string, in devicesvc.ListInput) {
 	}()
 }
 
-func (a *app) configureDeviceAsync(serverID, kind string, in devicesvc.ConfigureInput, onDone func(ok bool)) {
+func (a *app) configureDeviceAsync(serverID, kind string, in kongproto.ConfigureInput, onDone func(ok bool)) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if !a.hasControlBackendFor(sid) {
@@ -452,7 +452,7 @@ func (a *app) configureDeviceAsync(serverID, kind string, in devicesvc.Configure
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		var snap devicesvc.ServiceState
+		var snap kongproto.ServiceState
 		_, err := a.callServerNode(ctx, sid, "device.configure", in, &snap)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
@@ -475,7 +475,7 @@ func (a *app) configureDeviceAsync(serverID, kind string, in devicesvc.Configure
 	}()
 }
 
-func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, serverID, threadID string, dev devicesvc.DeviceSummary) {
+func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, serverID, threadID string, dev kongproto.DeviceSummary) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	if !a.hasControlBackendFor(sid) {
@@ -489,8 +489,8 @@ func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, se
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		var sess devicesvc.DeviceSession
-		_, err := a.callServerNode(ctx, sid, "device.open", devicesvc.OpenInput{
+		var sess kongproto.DeviceSession
+		_, err := a.callServerNode(ctx, sid, "device.open", kongproto.OpenInput{
 			ThreadID: threadID,
 			HostID:   dev.HostID,
 			DeviceID: dev.ID,
@@ -530,7 +530,7 @@ func (a *app) closeDeviceSessionAsync(serverID, threadID, hostID, deviceID strin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "device.close", devicesvc.CloseInput{
+		_, err := a.callServerNode(ctx, sid, "device.close", kongproto.CloseInput{
 			ThreadID: threadID,
 			HostID:   hostID,
 			DeviceID: deviceID,
@@ -562,8 +562,8 @@ func (a *app) refreshDeviceDetailAsync(serverID, hostID, deviceID string, force 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var det devicesvc.DeviceDetail
-		_, err := a.callServerNode(ctx, sid, "device.detail", devicesvc.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
+		var det kongproto.DeviceDetail
+		_, err := a.callServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
 			cur.detailLoading[key] = false
@@ -579,7 +579,7 @@ func (a *app) refreshDeviceDetailAsync(serverID, hostID, deviceID string, force 
 	}()
 }
 
-func (a *app) runDeviceActionAsync(serverID, hostID, deviceID string, in devicesvc.ActionInput) {
+func (a *app) runDeviceActionAsync(serverID, hostID, deviceID string, in kongproto.ActionInput) {
 	sid := normalizeServerID(serverID)
 	st := a.ensureDeviceUIState(sid)
 	key := hostID + "\x00" + deviceID
@@ -594,7 +594,7 @@ func (a *app) runDeviceActionAsync(serverID, hostID, deviceID string, in devices
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		var det devicesvc.DeviceDetail
+		var det kongproto.DeviceDetail
 		_, err := a.callServerNode(ctx, sid, "device.action", in, &det)
 		a.postHubUIUpdate(func() {
 			cur := a.ensureDeviceUIState(sid)
@@ -626,8 +626,8 @@ func (a *app) saveDeviceScreenshotAsync(serverID, hostID, deviceID, deviceName s
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
-		var out devicesvc.ScreenshotOutput
-		_, err := a.callServerNode(ctx, sid, "device.screenshot", devicesvc.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
+		var out kongproto.ScreenshotOutput
+		_, err := a.callServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
 		var savedPath string
 		if err == nil {
 			pngBytes, decErr := base64.StdEncoding.DecodeString(out.Data)
@@ -782,21 +782,21 @@ func parseDeviceViewerKey(raw string) (string, error) {
 	return viewId + "\x00" + hostId + "\x00" + deviceId + "\x00" + platform, nil
 }
 
-func deviceHubReadiness(st devicesvc.ServiceState) (ready bool, busy bool) {
-	if st.HostStatus == devicesvc.HostStatusReady {
+func deviceHubReadiness(st kongproto.ServiceState) (ready bool, busy bool) {
+	if st.HostStatus == kongproto.HostStatusReady {
 		ready = true
 	}
 	for _, hs := range st.HostStatuses {
-		if hs.Status == devicesvc.HostStatusReady {
+		if hs.Status == kongproto.HostStatusReady {
 			ready = true
 		}
 	}
 	if !ready {
-		if st.HostStatus == devicesvc.HostStatusInstalling || st.HostStatus == devicesvc.HostStatusStarting {
+		if st.HostStatus == kongproto.HostStatusInstalling || st.HostStatus == kongproto.HostStatusStarting {
 			busy = true
 		}
 		for _, hs := range st.HostStatuses {
-			if hs.Status == devicesvc.HostStatusInstalling || hs.Status == devicesvc.HostStatusStarting {
+			if hs.Status == kongproto.HostStatusInstalling || hs.Status == kongproto.HostStatusStarting {
 				busy = true
 			}
 		}
@@ -804,12 +804,12 @@ func deviceHubReadiness(st devicesvc.ServiceState) (ready bool, busy bool) {
 	return ready, busy
 }
 
-func deviceIncompletePlatforms(hs devicesvc.HostStatusEntry) []devicesvc.Platform {
-	if hs.Status != devicesvc.HostStatusReady {
+func deviceIncompletePlatforms(hs kongproto.HostStatusEntry) []kongproto.Platform {
+	if hs.Status != kongproto.HostStatusReady {
 		return nil
 	}
-	var out []devicesvc.Platform
-	for _, p := range []devicesvc.Platform{devicesvc.PlatformIOS, devicesvc.PlatformAndroid} {
+	var out []kongproto.Platform
+	for _, p := range []kongproto.Platform{kongproto.PlatformIOS, kongproto.PlatformAndroid} {
 		inc := false
 		for _, ip := range hs.IncompletePlatforms {
 			if ip == p {
@@ -817,7 +817,7 @@ func deviceIncompletePlatforms(hs devicesvc.HostStatusEntry) []devicesvc.Platfor
 				break
 			}
 		}
-		if !inc && p == devicesvc.PlatformAndroid && hs.AndroidDiscoveryIncomplete {
+		if !inc && p == kongproto.PlatformAndroid && hs.AndroidDiscoveryIncomplete {
 			inc = true
 		}
 		if inc {

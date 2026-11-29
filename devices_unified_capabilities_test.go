@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
@@ -84,7 +84,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 		Capabilities: &macCaps,
 	}
 	a.agent.kongCLILoaded = true
-	a.agent.kongCLI = agentsvc.KongCLICommandState{Supported: true, InstalledPath: "/usr/local/bin/kong", OnPath: true}
+	a.agent.kongCLI = agentproto.KongCLICommandState{Supported: true, InstalledPath: "/usr/local/bin/kong", OnPath: true}
 
 	tx := a.msg()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}

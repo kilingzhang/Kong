@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -280,9 +280,9 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 	case agentTimelineSchedulerEvent:
 		if len(g.items) > 0 && g.items[0] != nil {
 			switch g.items[0].Kind {
-			case agentsvc.TurnItemKindExtensionArtifact:
+			case agentproto.TurnItemKindExtensionArtifact:
 				a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, item: g.items[0], autoOpen: g.items[0] == sv.latestArtideckReview, statusLabel: artideckReviewStatus(g.items[0].ArtifactCard, tx)})
-			case agentsvc.TurnItemKindExtensionEvent:
+			case agentproto.TurnItemKindExtensionEvent:
 				a.renderAgentExtensionEventCard(c, t, p, tones, tx, blockID, g.items[0])
 			default:
 				a.renderAgentSchedulerEventCard(c, agentSchedulerEventCardArgs{t: t, p: p, tones: tones, tx: tx, sv: sv, blockID: blockID, item: g.items[0]})
@@ -537,7 +537,7 @@ func agentToolStepHasDetail(item *agentRenderItem) bool {
 		if strings.TrimSpace(item.Output) != "" {
 			return true
 		}
-		return strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command)) != ""
+		return strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command)) != ""
 	case "file_change":
 		if len(item.Changes) > 1 {
 			return true
@@ -620,7 +620,7 @@ func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locale
 	services := c.Services()
 	tgt, hasTarget := agentStepPreviewTarget(projectRoot, item)
 	joinedDiff := agentJoinedStepDiff(item)
-	cmdText := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
+	cmdText := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	outText := strings.TrimSpace(item.Output)
 	hasCommandCopy := item.Kind == "command" && (cmdText != "" || outText != "")
 	hasFileActions := hasTarget || (item.Kind == "file_change" && joinedDiff != "")

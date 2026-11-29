@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,11 +17,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
-func toolNames(tools []agentsvc.ToolDescriptor) []string {
+func toolNames(tools []agentproto.ToolDescriptor) []string {
 	out := make([]string, len(tools))
 	for i, t := range tools {
 		out[i] = t.Name
@@ -36,7 +35,7 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	defer func() { _ = gw.Close() }()
 
 	// 1. Default single-model (all 3 Scheduler pointers nil): 0 tools, AttachSession returns empty (no attachment).
-	defaultSess := &agentsvc.Session{ID: "sess-default"}
+	defaultSess := &agentproto.Session{ID: "sess-default"}
 	if got := toolNames(gw.VisibleTools(defaultSess)); len(got) != 0 {
 		t.Fatalf("default session expected 0 tools, got %v", got)
 	}
@@ -49,19 +48,19 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	}
 
 	// 2. Goal solo (active vs paused).
-	goalSolo := &agentsvc.Session{
+	goalSolo := &agentproto.Session{
 		ID: "sess-goal",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal: &agentsvc.GoalState{Status: "active", Objective: "finish"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "active", Objective: "finish"},
 		},
 	}
 	if got := toolNames(gw.VisibleTools(goalSolo)); !slices.Equal(got, []string{ToolGoalComplete}) {
 		t.Fatalf("goal solo expected [%s], got %v", ToolGoalComplete, got)
 	}
-	goalPaused := &agentsvc.Session{
+	goalPaused := &agentproto.Session{
 		ID: "sess-goal-paused",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal: &agentsvc.GoalState{Status: "paused", Objective: "finish"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "paused", Objective: "finish"},
 		},
 	}
 	if got := toolNames(gw.VisibleTools(goalPaused)); len(got) != 0 {
@@ -70,20 +69,20 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 
 	// 3. Orchestrator solo: plan / plan_review -> orc_exit_plan_mode; execute -> orc_enter_plan_mode.
 	for _, phase := range []string{"plan", "plan_review"} {
-		orcPlan := &agentsvc.Session{
+		orcPlan := &agentproto.Session{
 			ID: "sess-orc-" + phase,
-			Schedulers: agentsvc.SessionSchedulers{
-				Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: phase},
+			Schedulers: agentproto.SessionSchedulers{
+				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
 			},
 		}
 		if got := toolNames(gw.VisibleTools(orcPlan)); !slices.Equal(got, []string{ToolOrcExitPlanMode}) {
 			t.Fatalf("orchestrator %s expected [%s], got %v", phase, ToolOrcExitPlanMode, got)
 		}
 	}
-	orcExec := &agentsvc.Session{
+	orcExec := &agentproto.Session{
 		ID: "sess-orc-exec",
-		Schedulers: agentsvc.SessionSchedulers{
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"},
+		Schedulers: agentproto.SessionSchedulers{
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
 		},
 	}
 	if got := toolNames(gw.VisibleTools(orcExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
@@ -94,11 +93,11 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	//    plan / plan_review -> goal_complete + orc_exit_plan_mode
 	//    execute -> ONLY orc_enter_plan_mode (goal_complete hidden so Executor cannot bypass Planner!)
 	for _, phase := range []string{"plan", "plan_review"} {
-		goalOrcPlan := &agentsvc.Session{
+		goalOrcPlan := &agentproto.Session{
 			ID: "sess-go-" + phase,
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal:         &agentsvc.GoalState{Status: "active"},
-				Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: phase},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal:         &agentproto.GoalState{Status: "active"},
+				Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: phase},
 			},
 		}
 		want := []string{ToolGoalComplete, ToolOrcExitPlanMode}
@@ -106,11 +105,11 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 			t.Fatalf("goal+orc %s expected %v, got %v", phase, want, got)
 		}
 	}
-	goalOrcExec := &agentsvc.Session{
+	goalOrcExec := &agentproto.Session{
 		ID: "sess-go-exec",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active"},
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
 		},
 	}
 	if got := toolNames(gw.VisibleTools(goalOrcExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
@@ -118,13 +117,13 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	}
 
 	// 5. Swarm Coordinator (+ Goal + optional Orchestrator passthrough).
-	coordSess := &agentsvc.Session{
+	coordSess := &agentproto.Session{
 		ID:      "sess-coord",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot, SwarmID: "sw-1", Role: agentsvc.SessionRoleCoordinator},
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active"},
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "plan"},
-			Swarm:        &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-1", Role: agentproto.SessionRoleCoordinator},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
+			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true},
 		},
 	}
 	coordTools := gw.VisibleTools(coordSess)
@@ -141,18 +140,18 @@ func TestDynamicExposeToModelMatrix(t *testing.T) {
 	}
 
 	// 6. Swarm Worker (+ embedded Orchestrator, NEVER goal_complete even if Goal pointer were present).
-	workerExec := &agentsvc.Session{
+	workerExec := &agentproto.Session{
 		ID: "sess-worker-1",
-		Lineage: agentsvc.SessionLineage{
+		Lineage: agentproto.SessionLineage{
 			ParentSessionID: "sess-coord",
-			Kind:            agentsvc.LineageKindSwarmChild,
+			Kind:            agentproto.LineageKindSwarmChild,
 			SwarmID:         "sw-1",
-			Role:            agentsvc.SessionRoleWorker,
+			Role:            agentproto.SessionRoleWorker,
 		},
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active"}, // must STILL never expose goal_complete on Worker
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"},
-			Swarm:        &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "worker-1"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"}, // must STILL never expose goal_complete on Worker
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
+			Swarm:        &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "worker-1"},
 		},
 	}
 	workerTools := gw.VisibleTools(workerExec)
@@ -185,10 +184,10 @@ func TestDualClockBearerTokenHashAndExpiry(t *testing.T) {
 	}
 	defer func() { _ = gw.Close() }()
 
-	sess := &agentsvc.Session{
+	sess := &agentproto.Session{
 		ID: "sess-clock",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal: &agentsvc.GoalState{Status: "active"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "active"},
 		},
 	}
 	ep, rawToken, err := gw.AttachSession(sess)
@@ -264,17 +263,17 @@ func TestDualClockBearerTokenHashAndExpiry(t *testing.T) {
 
 func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 	var sessMu sync.RWMutex
-	liveSess := &agentsvc.Session{
+	liveSess := &agentproto.Session{
 		ID: "sess-http",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active", Objective: "ship"},
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "plan"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active", Objective: "ship"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
 		},
 	}
 
 	var callbackCount atomic.Int32
 	gw, err := NewGateway(Options{
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			sessMu.RLock()
 			defer sessMu.RUnlock()
 			if sessionID == liveSess.ID {
@@ -438,49 +437,49 @@ func TestHTTPMCPProtocolSoftGateAndSSENotifications(t *testing.T) {
 }
 
 func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
-	coordSess := &agentsvc.Session{
+	coordSess := &agentproto.Session{
 		ID:      "sess-coord",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot, SwarmID: "sw-1", Role: agentsvc.SessionRoleCoordinator},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-1", Role: agentproto.SessionRoleCoordinator},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
 		},
 	}
-	worker1Sess := &agentsvc.Session{
+	worker1Sess := &agentproto.Session{
 		ID: "sess-w1",
-		Lineage: agentsvc.SessionLineage{
+		Lineage: agentproto.SessionLineage{
 			ParentSessionID: "sess-coord",
-			Kind:            agentsvc.LineageKindSwarmChild,
+			Kind:            agentproto.LineageKindSwarmChild,
 			SwarmID:         "sw-1",
-			Role:            agentsvc.SessionRoleWorker,
+			Role:            agentproto.SessionRoleWorker,
 		},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
 		},
 	}
-	killedWorkerSess := &agentsvc.Session{
+	killedWorkerSess := &agentproto.Session{
 		ID: "sess-killed",
-		Lineage: agentsvc.SessionLineage{
+		Lineage: agentproto.SessionLineage{
 			ParentSessionID: "sess-coord",
-			Kind:            agentsvc.LineageKindSwarmChild,
+			Kind:            agentproto.LineageKindSwarmChild,
 			SwarmID:         "sw-1",
-			Role:            agentsvc.SessionRoleWorker,
+			Role:            agentproto.SessionRoleWorker,
 		},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
 		},
 	}
 
-	sessions := map[string]*agentsvc.Session{
+	sessions := map[string]*agentproto.Session{
 		coordSess.ID:        coordSess,
 		worker1Sess.ID:      worker1Sess,
 		killedWorkerSess.ID: killedWorkerSess,
 	}
 	membersByName := map[string]SwarmMemberInfo{
-		"coordinator": {SwarmID: "sw-1", SessionID: "sess-coord", MemberName: "coordinator", Role: agentsvc.SessionRoleCoordinator},
-		"w1":          {SwarmID: "sw-1", SessionID: "sess-w1", MemberName: "w1", Role: agentsvc.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
-		"w2":          {SwarmID: "sw-1", SessionID: "sess-w2", MemberName: "w2", Role: agentsvc.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
-		"w1-helper":   {SwarmID: "sw-1", SessionID: "sess-w1-helper", MemberName: "w1-helper", Role: agentsvc.SessionRoleWorker, SpawnedBy: "w1", ParentSessionID: "sess-w1"},
-		"killed-w":    {SwarmID: "sw-1", SessionID: "sess-killed", MemberName: "killed-w", Role: agentsvc.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord", Killed: true},
+		"coordinator": {SwarmID: "sw-1", SessionID: "sess-coord", MemberName: "coordinator", Role: agentproto.SessionRoleCoordinator},
+		"w1":          {SwarmID: "sw-1", SessionID: "sess-w1", MemberName: "w1", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
+		"w2":          {SwarmID: "sw-1", SessionID: "sess-w2", MemberName: "w2", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord"},
+		"w1-helper":   {SwarmID: "sw-1", SessionID: "sess-w1-helper", MemberName: "w1-helper", Role: agentproto.SessionRoleWorker, SpawnedBy: "w1", ParentSessionID: "sess-w1"},
+		"killed-w":    {SwarmID: "sw-1", SessionID: "sess-killed", MemberName: "killed-w", Role: agentproto.SessionRoleWorker, SpawnedBy: "coordinator", ParentSessionID: "sess-coord", Killed: true},
 	}
 	membersBySess := map[string]SwarmMemberInfo{}
 	for _, info := range membersByName {
@@ -488,7 +487,7 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 	}
 
 	gw, err := NewGateway(Options{
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			s, ok := sessions[sessionID]
 			return s, ok
 		},
@@ -553,7 +552,7 @@ func TestTargetCheckAuthorizationAndForgedIdentityRejection(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, `"isError":false`) {
 		t.Fatalf("worker killing owned helper should succeed, got status=%d body=%s", status, body)
 	}
-	if lastCaller.SessionID != "sess-w1" || lastCaller.MemberName != "w1" || lastCaller.Role != agentsvc.SessionRoleWorker {
+	if lastCaller.SessionID != "sess-w1" || lastCaller.MemberName != "w1" || lastCaller.Role != agentproto.SessionRoleWorker {
 		t.Fatalf("handler received untrusted/wrong caller identity: %+v", lastCaller)
 	}
 
@@ -615,15 +614,15 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 	phase := "plan"
 
 	gw, err := NewGateway(Options{
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			phaseMu.RLock()
 			cur := phase
 			phaseMu.RUnlock()
-			return &agentsvc.Session{
+			return &agentproto.Session{
 				ID: sessionID,
-				Schedulers: agentsvc.SessionSchedulers{
-					Goal:         &agentsvc.GoalState{Status: "active"},
-					Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: cur},
+				Schedulers: agentproto.SessionSchedulers{
+					Goal:         &agentproto.GoalState{Status: "active"},
+					Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: cur},
 				},
 			}, true
 		},
@@ -649,11 +648,11 @@ func TestGatewayConcurrentRaceSafety(t *testing.T) {
 		t.Fatalf("SetToolHandler: %v", err)
 	}
 
-	baseSess := &agentsvc.Session{
+	baseSess := &agentproto.Session{
 		ID: "sess-race",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active"},
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "plan"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "plan"},
 		},
 	}
 	ep, tok, err := gw.AttachSession(baseSess)
@@ -697,7 +696,7 @@ func TestCustomToolRegisterToolOverride(t *testing.T) {
 	if err := gw.RegisterTool(ToolDecl{
 		Name:        "custom_coord_tool",
 		Description: "Coordinator-only custom control tool",
-		ExposeToModel: func(sess *agentsvc.Session) bool {
+		ExposeToModel: func(sess *agentproto.Session) bool {
 			return sess != nil && sess.Schedulers.Swarm != nil
 		},
 		TargetCheck: TargetCoordinatorOnly,
@@ -707,18 +706,18 @@ func TestCustomToolRegisterToolOverride(t *testing.T) {
 		t.Fatalf("RegisterTool: %v", err)
 	}
 
-	workerSess := &agentsvc.Session{
+	workerSess := &agentproto.Session{
 		ID:      "sess-w",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSwarmChild, SwarmID: "sw-9", Role: agentsvc.SessionRoleWorker},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-9", MemberName: "w"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-9", Role: agentproto.SessionRoleWorker},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-9", MemberName: "w"},
 		},
 	}
-	coordSess := &agentsvc.Session{
+	coordSess := &agentproto.Session{
 		ID:      "sess-c",
-		Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot, SwarmID: "sw-9", Role: agentsvc.SessionRoleCoordinator},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-9", MemberName: "coordinator"},
+		Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SwarmID: "sw-9", Role: agentproto.SessionRoleCoordinator},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-9", MemberName: "coordinator"},
 		},
 	}
 	_, _, _ = gw.AttachSession(workerSess)
@@ -748,12 +747,12 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 
 	// Regression #1a: Unbound &SwarmBinding{} (empty SwarmID) must NOT expose swarm_* tools,
 	// must NOT suppress orc_* tools, and must NOT bypass hiding goal_complete in execute phase.
-	unboundSwarmExec := &agentsvc.Session{
+	unboundSwarmExec := &agentproto.Session{
 		ID: "sess-unbound-swarm-exec",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal:         &agentsvc.GoalState{Status: "active"},
-			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"},
-			Swarm:        &agentsvc.SwarmBinding{}, // empty SwarmID
+		Schedulers: agentproto.SessionSchedulers{
+			Goal:         &agentproto.GoalState{Status: "active"},
+			Orchestrator: &agentproto.OrchestratorState{Enabled: true, Phase: "execute"},
+			Swarm:        &agentproto.SwarmBinding{}, // empty SwarmID
 		},
 	}
 	if got := toolNames(gw.VisibleTools(unboundSwarmExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
@@ -765,34 +764,34 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 	}
 
 	// Regression #1b: Non-root child sessions (sidechat, subagent, parented child) NEVER expose or allow goal_complete.
-	nonRootCases := []*agentsvc.Session{
+	nonRootCases := []*agentproto.Session{
 		{
 			ID:      "sess-sidechat-fleeting",
-			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSideChatFleeting},
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal: &agentsvc.GoalState{Status: "active"},
+			Lineage: agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindSideChatFleeting},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: "active"},
 			},
 		},
 		{
 			ID:      "sess-sidechat-retained",
-			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSideChatRetained},
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal: &agentsvc.GoalState{Status: "active"},
+			Lineage: agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindSideChatRetained},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: "active"},
 			},
 		},
 		{
 			ID:               "sess-subagent",
-			Lineage:          agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSubagent},
-			ProviderSubagent: &agentsvc.ProviderSubagentMeta{Origin: agentsvc.SubagentOriginAppOwned},
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal: &agentsvc.GoalState{Status: "active"},
+			Lineage:          agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindSubagent},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{Origin: agentproto.SubagentOriginAppOwned},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: "active"},
 			},
 		},
 		{
 			ID:      "sess-parented-child",
-			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindRoot},
-			Schedulers: agentsvc.SessionSchedulers{
-				Goal: &agentsvc.GoalState{Status: "active"},
+			Lineage: agentproto.SessionLineage{ParentSessionID: "root-1", Kind: agentproto.LineageKindRoot},
+			Schedulers: agentproto.SessionSchedulers{
+				Goal: &agentproto.GoalState{Status: "active"},
 			},
 		},
 	}
@@ -816,18 +815,18 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 }
 
 func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
-	killedSess := &agentsvc.Session{
+	killedSess := &agentproto.Session{
 		ID:      "sess-killed-reg",
-		Lineage: agentsvc.SessionLineage{ParentSessionID: "root", Kind: agentsvc.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentsvc.SessionRoleWorker},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
+		Lineage: agentproto.SessionLineage{ParentSessionID: "root", Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentproto.SessionRoleWorker},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
 		},
 	}
-	activeSess := &agentsvc.Session{
+	activeSess := &agentproto.Session{
 		ID:      "sess-active-reg",
-		Lineage: agentsvc.SessionLineage{ParentSessionID: "root", Kind: agentsvc.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentsvc.SessionRoleWorker},
-		Schedulers: agentsvc.SessionSchedulers{
-			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "active-w"},
+		Lineage: agentproto.SessionLineage{ParentSessionID: "root", Kind: agentproto.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentproto.SessionRoleWorker},
+		Schedulers: agentproto.SessionSchedulers{
+			Swarm: &agentproto.SwarmBinding{SwarmID: "sw-1", MemberName: "active-w"},
 		},
 	}
 
@@ -837,9 +836,9 @@ func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
 			SessionMemberFn: func(sessionID string) (SwarmMemberInfo, bool) {
 				switch sessionID {
 				case killedSess.ID:
-					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: killedSess.ID, MemberName: "killed-w", Role: agentsvc.SessionRoleWorker, Killed: true}, true
+					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: killedSess.ID, MemberName: "killed-w", Role: agentproto.SessionRoleWorker, Killed: true}, true
 				case activeSess.ID:
-					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: activeSess.ID, MemberName: "active-w", Role: agentsvc.SessionRoleWorker, Killed: false}, true
+					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: activeSess.ID, MemberName: "active-w", Role: agentproto.SessionRoleWorker, Killed: false}, true
 				default:
 					return SwarmMemberInfo{}, false
 				}
@@ -855,7 +854,7 @@ func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
 	// and omitted (zero-value) TargetCheck MUST preserve TargetSwarmMember, not downgrade to TargetCallerSelf.
 	if err := gw.RegisterTool(ToolDecl{
 		Name: ToolSwarmPostMessage,
-		ExposeToModel: func(sess *agentsvc.Session) bool {
+		ExposeToModel: func(sess *agentproto.Session) bool {
 			return sess != nil && sess.Schedulers.Swarm != nil
 		},
 	}, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
@@ -894,10 +893,10 @@ func TestAttachSessionCloseAtomicRaceSafety(t *testing.T) {
 			go func(idx int) {
 				defer wg.Done()
 				<-start
-				sess := &agentsvc.Session{
+				sess := &agentproto.Session{
 					ID: "sess-race-close-" + string(rune('a'+idx)),
-					Schedulers: agentsvc.SessionSchedulers{
-						Goal: &agentsvc.GoalState{Status: "active"},
+					Schedulers: agentproto.SessionSchedulers{
+						Goal: &agentproto.GoalState{Status: "active"},
 					},
 				}
 				_, _, _ = gw.AttachSession(sess)
@@ -921,9 +920,9 @@ func TestAttachSessionCloseAtomicRaceSafety(t *testing.T) {
 		if sessCount != 0 {
 			t.Fatalf("round %d: expected 0 cached sessions after Close(), got %d", round, sessCount)
 		}
-		if _, _, err := gw.AttachSession(&agentsvc.Session{
+		if _, _, err := gw.AttachSession(&agentproto.Session{
 			ID:         "sess-after-close",
-			Schedulers: agentsvc.SessionSchedulers{Goal: &agentsvc.GoalState{Status: "active"}},
+			Schedulers: agentproto.SessionSchedulers{Goal: &agentproto.GoalState{Status: "active"}},
 		}); err == nil {
 			t.Fatalf("round %d: AttachSession after Close() must fail", round)
 		}
@@ -942,7 +941,7 @@ func TestLazyHTTPStartsOnlyOnActiveSchedulerAttach(t *testing.T) {
 	}
 
 	// Default single-model session must NOT start the HTTP listener.
-	ep, tok, err := gw.AttachSession(&agentsvc.Session{ID: "sess-default"})
+	ep, tok, err := gw.AttachSession(&agentproto.Session{ID: "sess-default"})
 	if err != nil {
 		t.Fatalf("AttachSession(default): %v", err)
 	}
@@ -954,10 +953,10 @@ func TestLazyHTTPStartsOnlyOnActiveSchedulerAttach(t *testing.T) {
 	}
 
 	// Active scheduler session starts the HTTP listener lazily and serves /mcp.
-	active := &agentsvc.Session{
+	active := &agentproto.Session{
 		ID: "sess-active",
-		Schedulers: agentsvc.SessionSchedulers{
-			Goal: &agentsvc.GoalState{Status: "active", Objective: "test"},
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "active", Objective: "test"},
 		},
 	}
 	ep, tok, err = gw.AttachSession(active)

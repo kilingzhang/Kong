@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"kong/internal/creation"
+	"kong/internal/kongproto"
 )
 
 const creationWithE2E = false
@@ -21,7 +21,7 @@ func loadOrCreateCreationHostKey(bundleID string) ([]byte, []string, error) {
 	if acct == "" {
 		acct = "app.kong"
 	}
-	store := mygo.Secrets.Service(creation.HostKeyService)
+	store := mygo.Secrets.Service(kongproto.HostKeyService)
 	existing, err := store.Get(acct)
 	if err == nil && len(existing) == 32 {
 		return existing, nil, nil
@@ -47,7 +47,7 @@ func rebindCreationHostKey(bundleID string, key []byte) error {
 	if acct == "" {
 		acct = "app.kong"
 	}
-	store := mygo.Secrets.Service(creation.HostKeyService)
+	store := mygo.Secrets.Service(kongproto.HostKeyService)
 	_ = store.Delete(acct)
 	return store.Set(acct, key)
 }

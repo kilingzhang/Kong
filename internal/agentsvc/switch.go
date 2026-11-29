@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -44,7 +45,7 @@ type LiveSessionSnapshot struct {
 
 // TargetTurnConfig captures the effective target execution configuration for the upcoming turn.
 type TargetTurnConfig struct {
-	Profile     ExecutionProfile
+	Profile     agentproto.ExecutionProfile
 	Cwd         string
 	RuntimeMode string
 }
@@ -52,7 +53,7 @@ type TargetTurnConfig struct {
 // TransitionDecision reports the evaluated 4-state TransitionKind and resume/handoff metadata.
 type TransitionDecision struct {
 	Kind                 TransitionKind
-	TargetProfile        ExecutionProfile
+	TargetProfile        agentproto.ExecutionProfile
 	TargetCwd            string
 	TargetRuntimeMode    string
 	ResumeNativeThreadID string
@@ -70,11 +71,11 @@ func NewProviderSwitchService() *ProviderSwitchService {
 
 // Evaluate compares the session's persisted thread bindings and optional live ProviderSession
 // against target, returning one of the 4 deterministic TransitionKinds.
-func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapshot, target TargetTurnConfig) TransitionDecision {
-	normProfile := NormalizeExecutionProfile(target.Profile)
-	normMode := NormalizeRuntimeMode(target.RuntimeMode)
+func (svc *ProviderSwitchService) Evaluate(sess agentproto.Session, live LiveSessionSnapshot, target TargetTurnConfig) TransitionDecision {
+	normProfile := agentproto.NormalizeExecutionProfile(target.Profile)
+	normMode := agentproto.NormalizeRuntimeMode(target.RuntimeMode)
 	if strings.TrimSpace(target.RuntimeMode) == "" {
-		normMode = NormalizeRuntimeMode(sess.RuntimeMode)
+		normMode = agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 	}
 	targetCwd := strings.TrimSpace(target.Cwd)
 
@@ -83,7 +84,7 @@ func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapsho
 		liveDriver := strings.ToLower(strings.TrimSpace(live.Driver))
 		liveInst := strings.TrimSpace(live.ProviderInstanceID)
 		liveSrv := strings.TrimSpace(live.ServerID)
-		liveMode := NormalizeRuntimeMode(live.RuntimeMode)
+		liveMode := agentproto.NormalizeRuntimeMode(live.RuntimeMode)
 		liveCwd := strings.TrimSpace(live.Cwd)
 
 		if !sameDriverVendor(liveDriver, liveInst, liveSrv, normProfile.Driver, normProfile.ProviderInstanceID, normProfile.ServerID) {
@@ -205,9 +206,9 @@ func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapsho
 
 // SameProfileVendor reports whether two ExecutionProfiles share the same underlying agent runtime/vendor
 // (and can therefore share or resume native threads without cross-agent handoff).
-func SameProfileVendor(a, b ExecutionProfile) bool {
-	na := NormalizeExecutionProfile(a)
-	nb := NormalizeExecutionProfile(b)
+func SameProfileVendor(a, b agentproto.ExecutionProfile) bool {
+	na := agentproto.NormalizeExecutionProfile(a)
+	nb := agentproto.NormalizeExecutionProfile(b)
 	return sameDriverVendor(na.Driver, na.ProviderInstanceID, na.ServerID, nb.Driver, nb.ProviderInstanceID, nb.ServerID)
 }
 
@@ -222,10 +223,10 @@ func sameDriverVendor(drvA, instA, srvA, drvB, instB, srvB string) bool {
 	if a != b {
 		return false
 	}
-	if a == DriverACP {
+	if a == agentproto.DriverACP {
 		// Different ACP backends (e.g. acp:antigravity vs acp:kimi) do not share native threads.
-		vendorA := VendorFamily(ExecutionProfile{Driver: drvA, ProviderInstanceID: instA})
-		vendorB := VendorFamily(ExecutionProfile{Driver: drvB, ProviderInstanceID: instB})
+		vendorA := agentproto.VendorFamily(agentproto.ExecutionProfile{Driver: drvA, ProviderInstanceID: instA})
+		vendorB := agentproto.VendorFamily(agentproto.ExecutionProfile{Driver: drvB, ProviderInstanceID: instB})
 		return vendorA == vendorB
 	}
 	return true
@@ -254,14 +255,14 @@ func BuildHandoffBundle(
 	kind string,
 	instruction string,
 	unifiedDiff string,
-	recentCommands []CommandSummary,
+	recentCommands []agentproto.CommandSummary,
 	touchedFiles []string,
 	userQueuedDelta []string,
-) HandoffBundle {
+) agentproto.HandoffBundle {
 	if len(recentCommands) > MaxHandoffRecentCommands {
 		recentCommands = recentCommands[len(recentCommands)-MaxHandoffRecentCommands:]
 	}
-	cappedCommands := make([]CommandSummary, len(recentCommands))
+	cappedCommands := make([]agentproto.CommandSummary, len(recentCommands))
 	for i, cmd := range recentCommands {
 		cmd.StderrTail = CapUTF8BytesTail(cmd.StderrTail, MaxHandoffCommandTailBytes)
 		cappedCommands[i] = cmd
@@ -282,7 +283,7 @@ func BuildHandoffBundle(
 			}
 		}
 	}
-	return HandoffBundle{
+	return agentproto.HandoffBundle{
 		Kind:            strings.TrimSpace(kind),
 		Instruction:     CapUTF8BytesHead(strings.TrimSpace(instruction), MaxHandoffInstructionBytes),
 		UnifiedDiff:     CapUTF8BytesHead(unifiedDiff, MaxHandoffUnifiedDiffBytes),
@@ -341,7 +342,7 @@ func truncateValidUTF8Suffix(s string, limit int) string {
 }
 
 // FormatHandoffContext serializes a HandoffBundle as a tagged context block stripped from user message replay.
-func FormatHandoffContext(bundle HandoffBundle) string {
+func FormatHandoffContext(bundle agentproto.HandoffBundle) string {
 	var b strings.Builder
 	b.WriteString(handoffBlockOpenTag)
 	b.WriteByte('\n')
@@ -385,7 +386,7 @@ func FormatHandoffContext(bundle HandoffBundle) string {
 
 // BuildFullThreadSummary formats turns into a bounded portable conversation transcript summary
 // used when native fork fails or cross-vendor handoff needs full prior thread context.
-func (svc *ProviderSwitchService) BuildFullThreadSummary(turns []HydrateTurn, maxBytes int) string {
+func (svc *ProviderSwitchService) BuildFullThreadSummary(turns []agentproto.HydrateTurn, maxBytes int) string {
 	if len(turns) == 0 {
 		return ""
 	}

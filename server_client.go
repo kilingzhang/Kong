@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/usagesvc"
 	"strings"
 	"sync"
 	"time"
@@ -438,12 +437,12 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 			a.refreshServerStatus()
 			a.syncRemoteHostsFromLocalServer()
 		case "usage_settings_changed":
-			var st usagesvc.UsageSettings
+			var st kongproto.UsageSettings
 			if json.Unmarshal(ev.Data, &st) == nil {
 				a.applyUsageSettingsEvent(localServerID, st)
 			}
 		case "account_rate_limits_updated":
-			var lim usagesvc.ProviderAccountLimits
+			var lim kongproto.ProviderAccountLimits
 			if json.Unmarshal(ev.Data, &lim) == nil {
 				a.applyUsageRateLimitsEvent(localServerID, lim)
 			}

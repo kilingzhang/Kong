@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -22,10 +23,10 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 		NodeID:     localServerID,
 		InstanceID: "local-inst-1",
 		Revision:   12,
-		AgentIndex: agentsvc.IndexSnapshot{
+		AgentIndex: agentproto.IndexSnapshot{
 			Revision: 12,
-			Projects: []agentsvc.Project{{ID: "p1", Name: "LocalProj", RootPath: "/tmp/p1"}},
-			Sessions: []agentsvc.Session{{ID: "s1", ProjectID: "p1", Title: "Cached Local"}},
+			Projects: []agentproto.Project{{ID: "p1", Name: "LocalProj", RootPath: "/tmp/p1"}},
+			Sessions: []agentproto.Session{{ID: "s1", ProjectID: "p1", Title: "Cached Local"}},
 		},
 	}); err != nil {
 		t.Fatalf("SaveNodeIndex local: %v", err)
@@ -34,10 +35,10 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 		NodeID:     "peer-dev",
 		InstanceID: "peer-inst-7",
 		Revision:   34,
-		AgentIndex: agentsvc.IndexSnapshot{
+		AgentIndex: agentproto.IndexSnapshot{
 			Revision: 34,
-			Projects: []agentsvc.Project{{ID: "p2", Name: "RemoteProj", RootPath: "/tmp/p2"}},
-			Sessions: []agentsvc.Session{{ID: "s2", ProjectID: "p2", Title: "Cached Remote"}},
+			Projects: []agentproto.Project{{ID: "p2", Name: "RemoteProj", RootPath: "/tmp/p2"}},
+			Sessions: []agentproto.Session{{ID: "s2", ProjectID: "p2", Title: "Cached Remote"}},
 		},
 	}); err != nil {
 		t.Fatalf("SaveNodeIndex peer: %v", err)
@@ -47,14 +48,14 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 		ServerID:   localServerID,
 		InstanceID: "local-inst-1",
 		LastSeq:    88,
-		Hydrate: agentsvc.HydrateResult{
-			Session: agentsvc.Session{ID: "s1", ProjectID: "p1", Title: "Cached Local", Status: "idle"},
+		Hydrate: agentproto.HydrateResult{
+			Session: agentproto.Session{ID: "s1", ProjectID: "p1", Title: "Cached Local", Status: "idle"},
 			LastSeq: 88,
-			Turns: []agentsvc.HydrateTurn{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "turn-1",
 					Status: "completed",
-					Items: []agentsvc.TurnItem{
+					Items: []agentproto.TurnItem{
 						{ID: "u1", Kind: "user", Text: "hi", Status: "completed"},
 						{ID: "t1", Kind: "command", Command: "ls", Output: "trimmed...", DetailTruncated: true, Status: "completed"},
 						{ID: "c1", Kind: "compaction", Status: "completed"},
@@ -68,7 +69,7 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 					ItemsTruncated: true,
 					OmittedItems:   3,
 					OmittedBefore:  "a2",
-					Items: []agentsvc.TurnItem{
+					Items: []agentproto.TurnItem{
 						{ID: "u2", Kind: "user", Text: "more", Status: "completed"},
 						{ID: "a2", Kind: "assistant", Text: "ok", Status: "completed"},
 					},
@@ -120,19 +121,19 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 	}
 
 	// 5. Verify server TrimHydrateResultForKnownTurns matches BOTH turns cleanly (0 turns resent!).
-	serverRes := agentsvc.HydrateResult{
-		Turns: []agentsvc.HydrateTurn{
+	serverRes := agentproto.HydrateResult{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items:  make([]agentsvc.TurnItem, 5),
+				Items:  make([]agentproto.TurnItem, 5),
 			},
 			{
 				TurnID:         "turn-2",
 				Status:         "completed",
 				ItemsTruncated: true,
 				OmittedItems:   3,
-				Items:          make([]agentsvc.TurnItem, 2),
+				Items:          make([]agentproto.TurnItem, 2),
 			},
 		},
 	}
@@ -154,21 +155,21 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 		NodeID:     localServerID,
 		InstanceID: "local-inst-2",
 		Revision:   5,
-		AgentIndex: agentsvc.IndexSnapshot{
+		AgentIndex: agentproto.IndexSnapshot{
 			Revision: 5,
-			Projects: []agentsvc.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
-			Sessions: []agentsvc.Session{{ID: "s1", ProjectID: "p1", Title: "Cached"}},
+			Projects: []agentproto.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
+			Sessions: []agentproto.Session{{ID: "s1", ProjectID: "p1", Title: "Cached"}},
 		},
 	}); err != nil {
 		t.Fatalf("SaveNodeIndex: %v", err)
 	}
-	translating := &agentsvc.TurnItemOverlay{
+	translating := &agentproto.TurnItemOverlay{
 		PluginID:    translationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "translating",
 		UpdatedAtMs: 100,
 	}
-	ready := &agentsvc.TurnItemOverlay{
+	ready := &agentproto.TurnItemOverlay{
 		PluginID:    translationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "ready",
@@ -180,19 +181,19 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 		ServerID:   localServerID,
 		InstanceID: "local-inst-2",
 		LastSeq:    40,
-		Hydrate: agentsvc.HydrateResult{
-			Session: agentsvc.Session{ID: "s1", ProjectID: "p1", Title: "Cached", Status: "idle"},
+		Hydrate: agentproto.HydrateResult{
+			Session: agentproto.Session{ID: "s1", ProjectID: "p1", Title: "Cached", Status: "idle"},
 			LastSeq: 40,
-			Turns: []agentsvc.HydrateTurn{
+			Turns: []agentproto.HydrateTurn{
 				{
 					TurnID: "turn-live",
 					Status: "completed",
-					Items: []agentsvc.TurnItem{{
+					Items: []agentproto.TurnItem{{
 						ID:     "a1",
 						Kind:   "assistant",
 						Text:   "Build succeeded.",
 						Status: "completed",
-						ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+						ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 							translationPluginID: translating,
 						},
 					}},
@@ -200,12 +201,12 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 				{
 					TurnID: "turn-done",
 					Status: "completed",
-					Items: []agentsvc.TurnItem{{
+					Items: []agentproto.TurnItem{{
 						ID:     "a2",
 						Kind:   "assistant",
 						Text:   "Done.",
 						Status: "completed",
-						ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+						ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 							translationPluginID: ready,
 						},
 					}},
@@ -267,9 +268,9 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	}
 
 	// A real server hydrate clears the repair mark once the turn comes back.
-	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: "s1", ProjectID: "p1", Title: "Cached", Status: "idle"},
-		Turns:   []agentsvc.HydrateTurn{{TurnID: "turn-live", Status: "completed", Items: []agentsvc.TurnItem{{ID: "a1", Kind: "assistant", Text: "Build succeeded.", Status: "completed"}}}},
+	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "s1", ProjectID: "p1", Title: "Cached", Status: "idle"},
+		Turns:   []agentproto.HydrateTurn{{TurnID: "turn-live", Status: "completed", Items: []agentproto.TurnItem{{ID: "a1", Kind: "assistant", Text: "Build succeeded.", Status: "completed"}}}},
 	}, false, false)
 	if sv.hydration.repairTurns["turn-live"] {
 		t.Fatalf("expected repair mark cleared after authoritative hydrate, got %+v", sv.hydration.repairTurns)
@@ -287,14 +288,14 @@ func TestClientCacheHydrateAlignsStaleRunningSnapshotWithLiveIdleIndex(t *testin
 		ServerID:   localServerID,
 		InstanceID: "inst-1",
 		LastSeq:    42,
-		Hydrate: agentsvc.HydrateResult{
-			Session:      agentsvc.Session{ID: "s-cached-running", ProjectID: "p1", Title: "Mid-Turn Cache", Status: "running"},
+		Hydrate: agentproto.HydrateResult{
+			Session:      agentproto.Session{ID: "s-cached-running", ProjectID: "p1", Title: "Mid-Turn Cache", Status: "running"},
 			ActiveTurnID: "turn-1",
 			LastSeq:      42,
-			Turns: []agentsvc.HydrateTurn{{
+			Turns: []agentproto.HydrateTurn{{
 				TurnID: "turn-1",
 				Status: "inProgress",
-				Items:  []agentsvc.TurnItem{{ID: "cmd-1", Kind: "command", Status: "running"}},
+				Items:  []agentproto.TurnItem{{ID: "cmd-1", Kind: "command", Status: "running"}},
 			}},
 		},
 	}); err != nil {
@@ -305,8 +306,8 @@ func TestClientCacheHydrateAlignsStaleRunningSnapshotWithLiveIdleIndex(t *testin
 	a := newApp()
 	a.initClientCacheAt(dbPath)
 	defer a.closeClientCache()
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{{ID: "s-cached-running", ProjectID: "p1", Title: "Mid-Turn Cache", Status: "idle"}},
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+		Sessions: []agentproto.Session{{ID: "s-cached-running", ProjectID: "p1", Title: "Mid-Turn Cache", Status: "idle"}},
 		Revision: 9,
 	})
 	if !a.hydrateSessionFromClientCache("s-cached-running") {
@@ -332,13 +333,13 @@ func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
 		ServerID:   localServerID,
 		InstanceID: "inst-old",
 		LastSeq:    2500,
-		Hydrate: agentsvc.HydrateResult{
-			Session: agentsvc.Session{ID: "s-cross-epoch", ProjectID: "p1", Title: "Cross Epoch", Status: "idle"},
+		Hydrate: agentproto.HydrateResult{
+			Session: agentproto.Session{ID: "s-cross-epoch", ProjectID: "p1", Title: "Cross Epoch", Status: "idle"},
 			LastSeq: 2500,
-			Turns: []agentsvc.HydrateTurn{{
+			Turns: []agentproto.HydrateTurn{{
 				TurnID: "turn-old",
 				Status: "completed",
-				Items:  []agentsvc.TurnItem{{ID: "u-old", Kind: "user", Text: "Old prompt", Status: "completed"}},
+				Items:  []agentproto.TurnItem{{ID: "u-old", Kind: "user", Text: "Old prompt", Status: "completed"}},
 			}},
 		},
 	}); err != nil {
@@ -362,7 +363,7 @@ func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
 		t.Fatalf("expected needsHydrate=true diskCacheOnly=true, got %v %v", sv.hydration.needsHydrate, sv.hydration.diskCacheOnly)
 	}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "s-cross-epoch",
 		TurnID:    "turn-new",
@@ -388,13 +389,13 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 		ServerID:   localServerID,
 		InstanceID: "inst-old",
 		LastSeq:    2500,
-		Hydrate: agentsvc.HydrateResult{
-			Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+		Hydrate: agentproto.HydrateResult{
+			Session: agentproto.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
 			LastSeq: 2500,
-			Turns: []agentsvc.HydrateTurn{{
+			Turns: []agentproto.HydrateTurn{{
 				TurnID: "turn-cached",
 				Status: "completed",
-				Items:  []agentsvc.TurnItem{{ID: "u-cached", Kind: "user", Text: "Cached text", Status: "completed"}},
+				Items:  []agentproto.TurnItem{{ID: "u-cached", Kind: "user", Text: "Cached text", Status: "completed"}},
 			}},
 		},
 	}); err != nil {
@@ -416,13 +417,13 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 	}
 
 	// Authoritative server hydrate from a reset epoch carries lower LastSeq=50 and must overwrite disk cache.
-	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
 		LastSeq: 50,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-fresh",
 			Status: "completed",
-			Items: []agentsvc.TurnItem{
+			Items: []agentproto.TurnItem{
 				{ID: "u-fresh", Kind: "user", Text: "Fresh prompt", Status: "completed"},
 				{ID: "a-fresh", Kind: "assistant", Text: "Fresh answer", Status: "completed"},
 			},
@@ -440,20 +441,20 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 	}
 
 	// Once a live event advances lastSeq past 50, stale in-flight hydrates must be rejected again.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "s-disk-overwrite",
 		TurnID:    "turn-live",
 		Seq:       60,
 		Status:    "running",
 	})
-	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
+	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+		Session: agentproto.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
 		LastSeq: 55,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-stale",
 			Status: "completed",
-			Items:  []agentsvc.TurnItem{{ID: "u-stale", Kind: "user", Text: "Stale prompt", Status: "completed"}},
+			Items:  []agentproto.TurnItem{{ID: "u-stale", Kind: "user", Text: "Stale prompt", Status: "completed"}},
 		}},
 	}, false, false)
 	if sv.lastSeq != 60 || sv.activeTurnID != "turn-live" {
@@ -474,10 +475,10 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	a.gw.cache.store = st
 	defer a.closeClientCache()
 
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 9,
-		Projects: []agentsvc.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
-		Sessions: []agentsvc.Session{{ID: "s-meta", ProjectID: "p1", Title: "Meta", Status: "running", BackgroundTaskCount: 1}},
+		Projects: []agentproto.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
+		Sessions: []agentproto.Session{{ID: "s-meta", ProjectID: "p1", Title: "Meta", Status: "running", BackgroundTaskCount: 1}},
 	})
 	a.server.status.InstanceID = "inst-meta"
 
@@ -485,14 +486,14 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	sv.hydration.hydrated = true
 	sv.lastSeq = 77
 	sv.turnDiff = "diff --git a/main.go b/main.go\n"
-	sv.goal = &agentsvc.GoalState{Objective: "Verify full metadata cache", Status: "active"}
+	sv.goal = &agentproto.GoalState{Objective: "Verify full metadata cache", Status: "active"}
 	sv.warnings = []string{"Warning A"}
 	sv.modelReroute = "claude-opus -> claude-sonnet"
 	sv.disclosures.answeredUserInputs = map[string]agentAnsweredUserInput{
 		"req-1": {
 			TurnID:    "t-settled",
 			At:        time.UnixMilli(5000),
-			Questions: []agentsvc.PendingQuestion{{ID: "q1", Header: "Choice", Question: "Pick one"}},
+			Questions: []agentproto.PendingQuestion{{ID: "q1", Header: "Choice", Question: "Pick one"}},
 			Answers:   map[string][]string{"q1": {"yes"}},
 		},
 	}
@@ -501,7 +502,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	sv.items = []*agentRenderItem{
 		{
 			ID: "a-settled", TurnID: "t-settled", Kind: "assistant", Text: "Done", Status: "completed", Completed: true,
-			ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
 				translationPluginID: {PluginID: translationPluginID, Status: "ready", Translated: "完成", UpdatedAtMs: 420},
 			},
 		},

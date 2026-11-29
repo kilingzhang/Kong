@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"math"
 	"os"
@@ -31,7 +32,7 @@ const (
 
 // pinnedCodexAssets mirrors the verified fallback release table from t3code so
 // users retain a checksum-verified offline/rate-limit fallback archive.
-var pinnedAgentAssets = map[string]ProviderReleaseAsset{
+var pinnedAgentAssets = map[string]agentproto.ProviderReleaseAsset{
 	"aarch64-apple-darwin": {
 		Version:      "0.166.0",
 		Target:       "aarch64-apple-darwin",
@@ -115,17 +116,17 @@ func newBinaryOpError(kind, detail string, cause error) *BinaryOpError {
 
 type cachedBinaryProbe struct {
 	RealPath    string
-	Version     Semver
+	Version     agentproto.Semver
 	VersionRaw  string
 	HelpOK      bool
 	HelpChecked bool
 }
 
 type persistedBinaryConfig struct {
-	Config              ProviderBinaryConfig  `json:"config"`
-	CachedLatestVersion string                `json:"cached_latest_version,omitempty"`
-	CachedAsset         *ProviderReleaseAsset `json:"cached_asset,omitempty"`
-	LastCheckedAt       int64                 `json:"last_checked_at,omitempty"`
+	Config              agentproto.ProviderBinaryConfig  `json:"config"`
+	CachedLatestVersion string                           `json:"cached_latest_version,omitempty"`
+	CachedAsset         *agentproto.ProviderReleaseAsset `json:"cached_asset,omitempty"`
+	LastCheckedAt       int64                            `json:"last_checked_at,omitempty"`
 }
 
 type managedActiveRecord struct {
@@ -151,7 +152,7 @@ type resolvedCandidate struct {
 	RealPath       string
 	PackageRoot    string
 	Source         string
-	Version        Semver
+	Version        agentproto.Semver
 	VersionRaw     string
 	Compatibility  string
 	ProtocolMode   string
@@ -162,43 +163,43 @@ type resolvedCandidate struct {
 	ErrorDetail    string
 }
 
-func normalizeProviderBinaryConfig(cfg ProviderBinaryConfig) ProviderBinaryConfig {
+func normalizeProviderBinaryConfig(cfg agentproto.ProviderBinaryConfig) agentproto.ProviderBinaryConfig {
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
-	case BinaryModeManaged:
-		cfg.Mode = BinaryModeManaged
-	case BinaryModeCustom:
-		cfg.Mode = BinaryModeCustom
+	case agentproto.BinaryModeManaged:
+		cfg.Mode = agentproto.BinaryModeManaged
+	case agentproto.BinaryModeCustom:
+		cfg.Mode = agentproto.BinaryModeCustom
 	default:
-		cfg.Mode = BinaryModeAuto
+		cfg.Mode = agentproto.BinaryModeAuto
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Channel)) {
-	case BinaryChannelBeta, "prerelease", "pre-release":
-		cfg.Channel = BinaryChannelBeta
+	case agentproto.BinaryChannelBeta, "prerelease", "pre-release":
+		cfg.Channel = agentproto.BinaryChannelBeta
 	default:
-		cfg.Channel = BinaryChannelStable
+		cfg.Channel = agentproto.BinaryChannelStable
 	}
 	cfg.CustomBinaryPath = strings.TrimSpace(cfg.CustomBinaryPath)
 	switch strings.ToLower(strings.TrimSpace(cfg.UpdatePolicy)) {
-	case BinaryUpdatePolicyAuto:
-		cfg.UpdatePolicy = BinaryUpdatePolicyAuto
+	case agentproto.BinaryUpdatePolicyAuto:
+		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyAuto
 		cfg.AutoUpdateEngines = true
-	case BinaryUpdatePolicyManual, "off":
-		cfg.UpdatePolicy = BinaryUpdatePolicyManual
+	case agentproto.BinaryUpdatePolicyManual, "off":
+		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyManual
 		cfg.AutoUpdateEngines = false
-	case BinaryUpdatePolicyCheck, "notify":
-		cfg.UpdatePolicy = BinaryUpdatePolicyCheck
+	case agentproto.BinaryUpdatePolicyCheck, "notify":
+		cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyCheck
 		cfg.AutoUpdateEngines = false
 	default:
 		if cfg.AutoUpdateEngines {
-			cfg.UpdatePolicy = BinaryUpdatePolicyAuto
+			cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyAuto
 		} else {
-			cfg.UpdatePolicy = BinaryUpdatePolicyCheck
+			cfg.UpdatePolicy = agentproto.BinaryUpdatePolicyCheck
 		}
 	}
 	if cfg.CheckIntervalHours <= 0 {
-		cfg.CheckIntervalHours = DefaultBinaryCheckIntervalHours
+		cfg.CheckIntervalHours = agentproto.DefaultBinaryCheckIntervalHours
 	}
-	cfg.CheckIntervalHours = max(MinBinaryCheckIntervalHours, min(MaxBinaryCheckIntervalHours, math.Round(cfg.CheckIntervalHours)))
+	cfg.CheckIntervalHours = max(agentproto.MinBinaryCheckIntervalHours, min(agentproto.MaxBinaryCheckIntervalHours, math.Round(cfg.CheckIntervalHours)))
 	return cfg
 }
 
@@ -210,24 +211,24 @@ const (
 	binaryAutoScheduleNextInterval = binmgr.ScheduleNextInterval
 )
 
-func binaryCheckInterval(cfg ProviderBinaryConfig) time.Duration {
+func binaryCheckInterval(cfg agentproto.ProviderBinaryConfig) time.Duration {
 	hours := cfg.CheckIntervalHours
 	if hours <= 0 {
-		hours = DefaultBinaryCheckIntervalHours
+		hours = agentproto.DefaultBinaryCheckIntervalHours
 	}
-	hours = max(MinBinaryCheckIntervalHours, min(MaxBinaryCheckIntervalHours, math.Round(hours)))
+	hours = max(agentproto.MinBinaryCheckIntervalHours, min(agentproto.MaxBinaryCheckIntervalHours, math.Round(hours)))
 	return time.Duration(hours * float64(time.Hour))
 }
 
-func (s *Service) effectiveBinaryCheckInterval(cfg ProviderBinaryConfig) time.Duration {
+func (s *Service) effectiveBinaryCheckInterval(cfg agentproto.ProviderBinaryConfig) time.Duration {
 	if s.envProbes.binaryAutoCheckIntervalOverride > 0 {
 		return s.envProbes.binaryAutoCheckIntervalOverride
 	}
 	return binaryCheckInterval(cfg)
 }
 
-func shouldRunBackgroundBinaryChecks(cfg ProviderBinaryConfig, customFeedURL string) bool {
-	return binmgr.ShouldRunBackgroundChecks(cfg.UpdatePolicy, BinaryUpdatePolicyManual, customFeedURL)
+func shouldRunBackgroundBinaryChecks(cfg agentproto.ProviderBinaryConfig, customFeedURL string) bool {
+	return binmgr.ShouldRunBackgroundChecks(cfg.UpdatePolicy, agentproto.BinaryUpdatePolicyManual, customFeedURL)
 }
 
 func computeBinaryAutoDelay(
@@ -286,7 +287,7 @@ const codexBinaryConfigKey = "codex_binary_config"
 
 func (s *Service) initBinaryManager() {
 	s.codex.bin.mu.Lock()
-	s.codex.bin.cfg = normalizeProviderBinaryConfig(ProviderBinaryConfig{})
+	s.codex.bin.cfg = normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{})
 	var doc persistedBinaryConfig
 	if s.readConfigJSON(codexBinaryConfigKey, &doc) {
 		s.codex.bin.cfg = normalizeProviderBinaryConfig(doc.Config)
@@ -344,7 +345,7 @@ func (s *Service) runScheduledCodexAutoCheck() {
 
 // MaybeAutoCheckManagedProviderBinary checks for Codex CLI updates if installed and overdue (or force=true),
 // and starts a background update when UpdatePolicy == "auto" and no sessions are active.
-func (s *Service) MaybeAutoCheckManagedProviderBinary(ctx context.Context, force bool) (ProviderBinaryState, error) {
+func (s *Service) MaybeAutoCheckManagedProviderBinary(ctx context.Context, force bool) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -356,18 +357,18 @@ func (s *Service) MaybeAutoCheckManagedProviderBinary(ctx context.Context, force
 	s.codex.bin.mu.Unlock()
 
 	cur := s.ManagedProviderBinaryStatus(ctx)
-	if cfg.UpdatePolicy == BinaryUpdatePolicyManual || !cur.Installed || active {
+	if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyManual || !cur.Installed || active {
 		return cur, nil
 	}
 	overdue := force || lastChecked <= 0 || time.Since(time.UnixMilli(lastChecked)) >= interval
 	if !overdue {
-		if cfg.UpdatePolicy == BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
+		if cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
 			return s.StartManagedProviderBinaryUpdate(ctx)
 		}
 		return cur, nil
 	}
 	checked, err := s.CheckManagedProviderBinaryUpdates(ctx)
-	if err == nil && cfg.UpdatePolicy == BinaryUpdatePolicyAuto &&
+	if err == nil && cfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto &&
 		checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
 		return s.StartManagedProviderBinaryUpdate(ctx)
 	}
@@ -423,7 +424,7 @@ func (s *Service) saveBinaryConfigLocked() error {
 
 func isBinaryPhaseActive(phase string) bool {
 	switch phase {
-	case BinaryPhaseChecking, BinaryPhaseDownloading, BinaryPhaseExtracting, BinaryPhaseVerifying, BinaryPhaseUpdating, BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseChecking, agentproto.BinaryPhaseDownloading, agentproto.BinaryPhaseExtracting, agentproto.BinaryPhaseVerifying, agentproto.BinaryPhaseUpdating, agentproto.BinaryPhaseRemoving:
 		return true
 	default:
 		return false
@@ -436,7 +437,7 @@ func (s *Service) isBinaryPhaseActiveLocked() bool {
 
 // ManagedProviderBinaryStatus inspects the currently configured/installed Codex CLI runtime
 // without triggering network requests or repeated idle subprocesses.
-func (s *Service) ManagedProviderBinaryStatus(ctx context.Context) ProviderBinaryState {
+func (s *Service) ManagedProviderBinaryStatus(ctx context.Context) agentproto.ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -446,7 +447,7 @@ func (s *Service) ManagedProviderBinaryStatus(ctx context.Context) ProviderBinar
 
 // ConfigureManagedProviderBinary updates binary resolution mode, custom binary path, release channel,
 // or auto-update preference, and recycles an idle app-server if the active binary changed.
-func (s *Service) ConfigureManagedProviderBinary(ctx context.Context, cfg ProviderBinaryConfig) (ProviderBinaryState, error) {
+func (s *Service) ConfigureManagedProviderBinary(ctx context.Context, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -457,15 +458,15 @@ func (s *Service) ConfigureManagedProviderBinary(ctx context.Context, cfg Provid
 	channelChanged := prevCfg.Channel != nextCfg.Channel
 	modeOrPathChanged := prevCfg.Mode != nextCfg.Mode || prevCfg.CustomBinaryPath != nextCfg.CustomBinaryPath
 	scheduleChanged := prevCfg.UpdatePolicy != nextCfg.UpdatePolicy || prevCfg.CheckIntervalHours != nextCfg.CheckIntervalHours || channelChanged
-	promotedToAuto := prevCfg.UpdatePolicy != BinaryUpdatePolicyAuto && nextCfg.UpdatePolicy == BinaryUpdatePolicyAuto
+	promotedToAuto := prevCfg.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto && nextCfg.UpdatePolicy == agentproto.BinaryUpdatePolicyAuto
 	s.codex.bin.cfg = nextCfg
 	if channelChanged {
 		s.codex.bin.cachedLatest = ""
 		s.codex.bin.cachedAsset = nil
 		s.codex.bin.lastCheckedAt = 0
 	}
-	if modeOrPathChanged && s.codex.bin.phase == BinaryPhaseFailed {
-		s.codex.bin.phase = BinaryPhaseIdle
+	if modeOrPathChanged && s.codex.bin.phase == agentproto.BinaryPhaseFailed {
+		s.codex.bin.phase = agentproto.BinaryPhaseIdle
 		s.codex.bin.errorKind = ""
 		s.codex.bin.errorDetail = ""
 	}
@@ -525,7 +526,7 @@ func sameBinaryPath(a, b string) bool {
 }
 
 // CheckManagedProviderBinaryUpdates queries the release feed or package manager for the newest Codex version.
-func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -536,7 +537,7 @@ func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (Provid
 		return s.buildBinaryState(ctx), newBinaryOpError("already_running", "Another Codex binary operation is already in progress.", nil)
 	}
 	cfg := s.codex.bin.cfg
-	s.codex.bin.phase = BinaryPhaseChecking
+	s.codex.bin.phase = agentproto.BinaryPhaseChecking
 	s.codex.bin.errorKind = ""
 	s.codex.bin.errorDetail = ""
 	s.codex.bin.progressLine = ""
@@ -551,14 +552,14 @@ func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (Provid
 
 	var (
 		latestVer string
-		asset     *ProviderReleaseAsset
+		asset     *agentproto.ProviderReleaseAsset
 		err       error
 	)
 
 	// If active binary is owned by Homebrew and no explicit test feed override is set,
 	// query Homebrew first so update availability reflects what `brew upgrade` installs.
 	explicitFeed := s.effectiveReleaseFeedURL() != ""
-	if !explicitFeed && active.Source == BinarySourceHomebrew && active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
+	if !explicitFeed && active.Source == agentproto.BinarySourceHomebrew && active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
 		formula := active.UpdateArgs[len(active.UpdateArgs)-1]
 		cask := len(active.UpdateArgs) >= 3 && active.UpdateArgs[1] == "--cask"
 		if brewVer, bErr := s.queryHomebrewLatestVersion(ctx, active.UpdateBin, formula, cask, baseEnv); bErr == nil && brewVer != "" {
@@ -590,14 +591,14 @@ func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (Provid
 			s.codex.bin.errorKind = "check_failed"
 			s.codex.bin.errorDetail = err.Error()
 		}
-		s.codex.bin.phase = BinaryPhaseFailed
+		s.codex.bin.phase = agentproto.BinaryPhaseFailed
 	} else {
 		s.codex.bin.cachedLatest = latestVer
 		if asset != nil {
 			s.codex.bin.cachedAsset = asset
 		}
 		s.codex.bin.lastCheckedAt = time.Now().UnixMilli()
-		s.codex.bin.phase = BinaryPhaseIdle
+		s.codex.bin.phase = agentproto.BinaryPhaseIdle
 		s.codex.bin.errorKind = ""
 		s.codex.bin.errorDetail = ""
 		_ = s.saveBinaryConfigLocked()
@@ -611,11 +612,11 @@ func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (Provid
 
 // StartManagedProviderBinaryInstall starts an asynchronous download, verification, and atomic activation
 // of the Kong-managed Codex CLI runtime under <stateDir>/tools/codex.
-func (s *Service) StartManagedProviderBinaryInstall(ctx context.Context, opts ProviderInstallOptions) (ProviderBinaryState, error) {
+func (s *Service) StartManagedProviderBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
 	return s.startCodexBinaryInstall(ctx, opts, true, "")
 }
 
-func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInstallOptions, allowLocalReuse bool, minVersion string) (ProviderBinaryState, error) {
+func (s *Service) startCodexBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions, allowLocalReuse bool, minVersion string) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -636,12 +637,12 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInst
 	}
 
 	cfg := s.codex.bin.cfg
-	if allowLocalReuse && !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode == BinaryModeAuto {
+	if allowLocalReuse && !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode == agentproto.BinaryModeAuto {
 		baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 		managedCand := s.resolveManagedCandidate(ctx, baseEnv, false)
 		localCand := s.resolveLocalCandidate(ctx, mergedPath, baseEnv, false)
 		if !managedCand.Valid && localCand.Valid && localCand.Compatibility == "supported" {
-			s.codex.bin.phase = BinaryPhaseSucceeded
+			s.codex.bin.phase = agentproto.BinaryPhaseSucceeded
 			s.codex.bin.operationID = ""
 			s.codex.bin.downloaded = 0
 			s.codex.bin.totalBytes = 0
@@ -656,8 +657,8 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInst
 	}
 	opID := newBinaryOpID()
 	opCtx, opCancel := context.WithCancel(context.Background())
-	var preAsset *ProviderReleaseAsset
-	if s.codex.bin.phase != BinaryPhaseFailed && s.codex.bin.phase != BinaryPhaseCancelled &&
+	var preAsset *agentproto.ProviderReleaseAsset
+	if s.codex.bin.phase != agentproto.BinaryPhaseFailed && s.codex.bin.phase != agentproto.BinaryPhaseCancelled &&
 		s.codex.bin.cachedAsset != nil && (opts.Version == "" || opts.Version == s.codex.bin.cachedAsset.Version) {
 		cp := *s.codex.bin.cachedAsset
 		preAsset = &cp
@@ -665,7 +666,7 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInst
 
 	s.codex.bin.opCancel = opCancel
 	s.codex.bin.operationID = opID
-	s.codex.bin.phase = BinaryPhaseDownloading
+	s.codex.bin.phase = agentproto.BinaryPhaseDownloading
 	s.codex.bin.downloaded = 0
 	s.codex.bin.progressLine = ""
 	s.codex.bin.errorKind = ""
@@ -691,7 +692,7 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInst
 //     or a standalone System PATH binary in auto mode), downloads and atomically switches to the latest managed release.
 //   - If a package manager (Homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus) owns the active binary and an
 //     update command was detected, executes that upgrade command and streams progress.
-func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -710,13 +711,13 @@ func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (Provide
 	active := pickActiveCandidate(cfg, managedCand, localCand, customCand)
 
 	// Managed runtime update path (also supersedes outdated standalone System PATH installs in auto mode).
-	if active.Source == BinarySourceManaged || (!active.Valid && cfg.Mode != BinaryModeCustom) || (active.Source == BinarySourceSystem && cfg.Mode == BinaryModeAuto) {
+	if active.Source == agentproto.BinarySourceManaged || (!active.Valid && cfg.Mode != agentproto.BinaryModeCustom) || (active.Source == agentproto.BinarySourceSystem && cfg.Mode == agentproto.BinaryModeAuto) {
 		if s.codex.bin.cachedAsset != nil && ((active.VersionRaw != "" && compareSemverStrings(active.VersionRaw, s.codex.bin.cachedAsset.Version) >= 0) ||
 			(s.codex.bin.cachedLatest != "" && compareSemverStrings(s.codex.bin.cachedAsset.Version, s.codex.bin.cachedLatest) < 0)) {
 			s.codex.bin.cachedAsset = nil
 		}
 		s.codex.bin.mu.Unlock()
-		return s.startCodexBinaryInstall(ctx, ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
+		return s.startCodexBinaryInstall(ctx, agentproto.ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
 	}
 
 	// Package-manager upgrade path (homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus)
@@ -724,7 +725,7 @@ func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (Provide
 		updateArgs := append([]string(nil), active.UpdateArgs...)
 		updateCmd := active.UpdateCommand
 		// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
-		if active.Source == BinarySourcePnpm && s.codex.bin.cachedLatest != "" && len(updateArgs) > 0 {
+		if active.Source == agentproto.BinarySourcePnpm && s.codex.bin.cachedLatest != "" && len(updateArgs) > 0 {
 			last := updateArgs[len(updateArgs)-1]
 			if strings.HasSuffix(last, "@latest") {
 				pinned := strings.TrimSuffix(last, "@latest") + "@" + s.codex.bin.cachedLatest
@@ -736,7 +737,7 @@ func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (Provide
 		opCtx, opCancel := context.WithTimeout(context.Background(), codexUpdateCmdTimeout)
 		s.codex.bin.opCancel = opCancel
 		s.codex.bin.operationID = opID
-		s.codex.bin.phase = BinaryPhaseUpdating
+		s.codex.bin.phase = agentproto.BinaryPhaseUpdating
 		s.codex.bin.downloaded = 0
 		s.codex.bin.totalBytes = 0
 		s.codex.bin.targetVersion = s.codex.bin.cachedLatest
@@ -752,15 +753,15 @@ func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (Provide
 	}
 
 	s.codex.bin.mu.Unlock()
-	if cfg.Mode == BinaryModeCustom {
+	if cfg.Mode == agentproto.BinaryModeCustom {
 		return s.buildBinaryState(ctx), newBinaryOpError("custom_not_updatable", "Custom Codex executable cannot be updated automatically.", nil)
 	}
-	return s.startCodexBinaryInstall(ctx, ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
+	return s.startCodexBinaryInstall(ctx, agentproto.ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
 }
 
 // CancelManagedProviderBinaryInstall cancels an in-flight download/install/update operation
 // matching operationID (or the current operation when operationID is empty).
-func (s *Service) CancelManagedProviderBinaryInstall(ctx context.Context, operationID string) (ProviderBinaryState, error) {
+func (s *Service) CancelManagedProviderBinaryInstall(ctx context.Context, operationID string) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -793,7 +794,7 @@ func (s *Service) CancelManagedProviderBinaryInstall(ctx context.Context, operat
 // UninstallManagedProviderBinary removes the Kong-managed Codex runtime under <stateDir>/tools/codex
 // while keeping Codex auth and session history intact. Refuses while turns or installs are active,
 // or when custom_binary_path points inside the managed directory.
-func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderBinaryState, error) {
+func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -816,7 +817,7 @@ func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderB
 		return s.buildBinaryState(ctx), newBinaryOpError("custom_path_in_managed", "Clear custom_binary_path pointing inside managed Codex before uninstalling.", nil)
 	}
 
-	s.codex.bin.phase = BinaryPhaseRemoving
+	s.codex.bin.phase = agentproto.BinaryPhaseRemoving
 	s.codex.bin.errorKind = ""
 	s.codex.bin.errorDetail = ""
 	s.codex.bin.progressLine = ""
@@ -826,7 +827,7 @@ func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderB
 
 	if _, deferred := s.recycleIdleProcess(managedRoot); deferred {
 		s.codex.bin.mu.Lock()
-		s.codex.bin.phase = BinaryPhaseFailed
+		s.codex.bin.phase = agentproto.BinaryPhaseFailed
 		s.codex.bin.errorKind = "active_sessions"
 		s.codex.bin.errorDetail = "Stop active Codex sessions before uninstalling the managed runtime."
 		st := s.buildBinaryStateLocked(ctx)
@@ -837,7 +838,7 @@ func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderB
 
 	if err := os.RemoveAll(managedRoot); err != nil {
 		s.codex.bin.mu.Lock()
-		s.codex.bin.phase = BinaryPhaseFailed
+		s.codex.bin.phase = agentproto.BinaryPhaseFailed
 		s.codex.bin.errorKind = "remove_failed"
 		s.codex.bin.errorDetail = fmt.Sprintf("Could not remove managed Codex directory: %v", err)
 		st := s.buildBinaryStateLocked(ctx)
@@ -849,11 +850,11 @@ func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderB
 	s.invalidateProbeCacheUnder(managedRoot)
 
 	s.codex.bin.mu.Lock()
-	if s.codex.bin.cfg.Mode == BinaryModeManaged {
-		s.codex.bin.cfg.Mode = BinaryModeAuto
+	if s.codex.bin.cfg.Mode == agentproto.BinaryModeManaged {
+		s.codex.bin.cfg.Mode = agentproto.BinaryModeAuto
 		_ = s.saveBinaryConfigLocked()
 	}
-	s.codex.bin.phase = BinaryPhaseIdle
+	s.codex.bin.phase = agentproto.BinaryPhaseIdle
 	s.codex.bin.operationID = ""
 	s.codex.bin.targetVersion = ""
 	s.codex.bin.downloaded = 0

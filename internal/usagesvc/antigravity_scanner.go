@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,7 +94,7 @@ type agyGroup struct {
 type agyDirScanMeta struct {
 	spec       antigravityDirSpec
 	volumeID   string
-	status     SourceStatus
+	status     kongproto.SourceStatus
 	msg        string
 	fileCount  int
 	skippedCnt int
@@ -116,19 +117,19 @@ func collectAntigravityCandidates(specs []antigravityDirSpec) ([]*agyDirScanMeta
 		info, err := os.Stat(spec.scanDir)
 		if err != nil {
 			if os.IsNotExist(err) {
-				meta.status = SourceStatusMissing
+				meta.status = kongproto.SourceStatusMissing
 			} else {
-				meta.status = SourceStatusFailed
+				meta.status = kongproto.SourceStatusFailed
 				meta.msg = err.Error()
 			}
 			continue
 		}
 		if !info.IsDir() {
-			meta.status = SourceStatusMissing
+			meta.status = kongproto.SourceStatusMissing
 			continue
 		}
 		meta.volumeID = statVolumeID(spec.scanDir, info)
-		meta.status = SourceStatusOK
+		meta.status = kongproto.SourceStatusOK
 
 		var walkDir func(dir string)
 		walkDir = func(dir string) {
@@ -139,7 +140,7 @@ func collectAntigravityCandidates(specs []antigravityDirSpec) ([]*agyDirScanMeta
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				if !os.IsNotExist(err) {
-					meta.status = SourceStatusPartial
+					meta.status = kongproto.SourceStatusPartial
 					if meta.msg == "" {
 						meta.msg = err.Error()
 					}
@@ -337,7 +338,7 @@ func mergeAntigravityCandidateGroups(
 		merged.Model = bestModel.Record.Model
 		merged.TimestampMs = bestTime.Record.TimestampMs
 		x, y := target.Record.Totals, source.Record.Totals
-		merged.Totals = TokenTotals{
+		merged.Totals = kongproto.TokenTotals{
 			UncachedInputTokens: max(x.UncachedInputTokens, y.UncachedInputTokens),
 			CachedInputTokens:   max(x.CachedInputTokens, y.CachedInputTokens),
 			CacheCreationTokens: max(x.CacheCreationTokens, y.CacheCreationTokens),
@@ -423,7 +424,7 @@ func firstNonEmptyStr(vals ...string) string {
 	return ""
 }
 
-func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRefresh bool) []UsageSource {
+func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRefresh bool) []kongproto.UsageSource {
 	specs := s.antigravityDirs()
 	if len(specs) == 0 {
 		return nil
@@ -461,20 +462,20 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 		}
 	}
 
-	sources := make([]UsageSource, 0, len(dirMetas))
+	sources := make([]kongproto.UsageSource, 0, len(dirMetas))
 	for _, dm := range dirMetas {
 		st := dm.status
 		msg := dm.msg
-		if dm.skippedCnt > 0 && st == SourceStatusOK {
-			st = SourceStatusPartial
+		if dm.skippedCnt > 0 && st == kongproto.SourceStatusOK {
+			st = kongproto.SourceStatusPartial
 			if msg == "" {
 				msg = "Some Antigravity history could not be read."
 			}
 		}
-		sources = append(sources, UsageSource{
-			Fingerprint: SourceFingerprint{
+		sources = append(sources, kongproto.UsageSource{
+			Fingerprint: kongproto.SourceFingerprint{
 				HostID:           s.hostID,
-				Provider:         ProviderAntigravity,
+				Provider:         kongproto.ProviderAntigravity,
 				ResolvedHomePath: dm.spec.homePath,
 				VolumeID:         dm.volumeID,
 			},
@@ -506,7 +507,7 @@ type AntigravityStepUsage struct {
 	TimestampMs  int64
 	Model        string
 	RateModel    string
-	Totals       TokenTotals
+	Totals       kongproto.TokenTotals
 }
 
 type agyStepUsageGroup struct {
@@ -628,7 +629,7 @@ func LoadAntigravityConversationUsage(dbPath string) ([]AntigravityStepUsage, er
 		}
 		x := t.rec.Totals
 		y := s.rec.Totals
-		t.rec.Totals = TokenTotals{
+		t.rec.Totals = kongproto.TokenTotals{
 			UncachedInputTokens: max(x.UncachedInputTokens, y.UncachedInputTokens),
 			CachedInputTokens:   max(x.CachedInputTokens, y.CachedInputTokens),
 			CacheCreationTokens: max(x.CacheCreationTokens, y.CacheCreationTokens),

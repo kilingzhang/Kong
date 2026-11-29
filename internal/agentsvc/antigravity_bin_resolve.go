@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"net/http"
 	"os"
@@ -24,26 +25,26 @@ func normalizeAntigravityVersionString(raw string) string {
 	trimmed = strings.TrimPrefix(trimmed, "v")
 	trimmed = strings.TrimPrefix(trimmed, "V")
 	trimmed = strings.TrimPrefix(trimmed, "agy_acp_server_")
-	if sv, ok := parseSemverToken(trimmed); ok {
+	if sv, ok := agentproto.ParseSemverToken(trimmed); ok {
 		return sv.Raw
 	}
 	return trimmed
 }
 
-func parseAntigravityVersionOutput(raw string) Semver {
+func parseAntigravityVersionOutput(raw string) agentproto.Semver {
 	for _, tok := range strings.Fields(raw) {
 		cand := strings.TrimPrefix(strings.TrimSpace(tok), "agy_acp_server_")
 		if slash := strings.IndexByte(cand, '/'); slash >= 0 && slash+1 < len(cand) {
 			cand = cand[slash+1:]
 		}
-		if sv, ok := parseSemverToken(cand); ok {
+		if sv, ok := agentproto.ParseSemverToken(cand); ok {
 			return sv
 		}
 	}
-	return Semver{}
+	return agentproto.Semver{}
 }
 
-func classifyAntigravityCompatibility(sv Semver) (compat, mode string) {
+func classifyAntigravityCompatibility(sv agentproto.Semver) (compat, mode string) {
 	if !sv.Known {
 		return "unavailable", ""
 	}
@@ -63,7 +64,7 @@ func (s *Service) effectiveAntigravityReleaseFeedURL() string {
 	return strings.TrimSpace(os.Getenv("KONG_ANTIGRAVITY_RELEASE_FEED_URL"))
 }
 
-func (s *Service) fetchLatestAntigravityRelease(ctx context.Context) (*AntigravityReleaseAsset, error) {
+func (s *Service) fetchLatestAntigravityRelease(ctx context.Context) (*agentproto.AntigravityReleaseAsset, error) {
 	musl := detectHostMusl(runtime.GOOS, runtime.GOARCH)
 	target, _, _, exeName, format, ok := antigravityTargetSpec(runtime.GOOS, runtime.GOARCH, musl)
 	if !ok && s.effectiveAntigravityReleaseFeedURL() == "" {
@@ -163,7 +164,7 @@ func (s *Service) verifyCompleteAntigravityManagedRelease(
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		return resolvedCandidate{}, errors.New("managed antigravity binary is not executable")
 	}
-	sv, _ := parseSemverToken(rec.Version)
+	sv, _ := agentproto.ParseSemverToken(rec.Version)
 	compat, mode := classifyAntigravityCompatibility(sv)
 	realExe := exePath
 	if r, rErr := filepath.EvalSymlinks(exePath); rErr == nil {
@@ -174,7 +175,7 @@ func (s *Service) verifyCompleteAntigravityManagedRelease(
 		ExecutablePath: exePath,
 		RealPath:       realExe,
 		PackageRoot:    versionDir,
-		Source:         BinarySourceManaged,
+		Source:         agentproto.BinarySourceManaged,
 		Version:        sv,
 		VersionRaw:     rec.Version,
 		Compatibility:  compat,
@@ -321,7 +322,7 @@ func (s *Service) customAntigravityCandidate(ctx context.Context, rawPath string
 		Valid:          true,
 		ExecutablePath: absPath,
 		RealPath:       realPath,
-		Source:         BinarySourceCustom,
+		Source:         agentproto.BinarySourceCustom,
 		Version:        sv,
 		VersionRaw:     sv.Raw,
 		Compatibility:  compat,
@@ -331,8 +332,8 @@ func (s *Service) customAntigravityCandidate(ctx context.Context, rawPath string
 
 // pickAntigravityActiveCandidate enforces the single-copy takeover rule:
 // when an external `agy` installation exists on PATH, Kong adopts it directly instead of keeping a second copy.
-func pickAntigravityActiveCandidate(cfg ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
-	if cfg.Mode == BinaryModeCustom {
+func pickAntigravityActiveCandidate(cfg agentproto.ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
+	if cfg.Mode == agentproto.BinaryModeCustom {
 		return custom
 	}
 	if local.Valid {
@@ -345,7 +346,7 @@ func pickAntigravityActiveCandidate(cfg ProviderBinaryConfig, managed, local, cu
 }
 
 func (s *Service) reconcileAntigravitySingleCopyLocked(localCand resolvedCandidate) {
-	if !localCand.Valid || s.agy.bin.cfg.Mode == BinaryModeCustom || s.isAgyPhaseActiveLocked() || s.activeAgyLeaseCountLocked() > 0 {
+	if !localCand.Valid || s.agy.bin.cfg.Mode == agentproto.BinaryModeCustom || s.isAgyPhaseActiveLocked() || s.activeAgyLeaseCountLocked() > 0 {
 		return
 	}
 	managedRoot := antigravityManagedRootDir(s.stateDir)
@@ -374,14 +375,14 @@ func (s *Service) recordVerifiedAgyProbe(execPath, realPath, versionRaw string) 
 	})
 }
 
-func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, realPath, harnessPath string, baseEnv []string) (Semver, bool) {
+func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, realPath, harnessPath string, baseEnv []string) (agentproto.Semver, bool) {
 	key, ok := buildAgyFingerprintKey(execPath, realPath)
 	if !ok {
-		return Semver{}, false
+		return agentproto.Semver{}, false
 	}
 
 	if cached, hit := s.agy.bin.probes.Get(key); hit && cached.VersionRaw != "" {
-		if sv, valid := parseSemverToken(cached.VersionRaw); valid {
+		if sv, valid := agentproto.ParseSemverToken(cached.VersionRaw); valid {
 			return sv, true
 		}
 	}
@@ -389,7 +390,7 @@ func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, re
 	s.agy.bin.probeCount.Add(1)
 	sv := probeAntigravityVersionOnce(ctx, execPath, harnessPath, s.version, baseEnv)
 	if !sv.Known {
-		return Semver{}, false
+		return agentproto.Semver{}, false
 	}
 
 	s.agy.bin.probes.Put(key, persistedAgyProbe{
@@ -401,14 +402,14 @@ func (s *Service) probeAntigravityBinaryCached(ctx context.Context, execPath, re
 	return sv, true
 }
 
-func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, clientVersion string, baseEnv []string) Semver {
+func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, clientVersion string, baseEnv []string) agentproto.Semver {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if harnessPath == "" {
 		tmpDir, err := os.MkdirTemp("", "kong-agy-ver-*")
 		if err != nil {
-			return Semver{}
+			return agentproto.Semver{}
 		}
 		defer os.RemoveAll(tmpDir)
 		geminiHome := filepath.Join(tmpDir, "gemini")
@@ -431,7 +432,7 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 			}
 		}
 		// Never spawn `agy acp` during passive CLI version probing.
-		return Semver{}
+		return agentproto.Semver{}
 	}
 
 	// Legacy ACP bundles with a separate localharness_external sibling lack `--version`.
@@ -440,11 +441,11 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 	resp, _, err := runAntigravityACPInitialize(initCtx, execPath, harnessPath, clientVersion, baseEnv)
 	if err == nil && resp != nil && resp.Result != nil {
 		norm := normalizeAntigravityVersionString(resp.Result.AgentInfo.Version)
-		if sv, ok := parseSemverToken(norm); ok {
+		if sv, ok := agentproto.ParseSemverToken(norm); ok {
 			return sv
 		}
 	}
-	return Semver{}
+	return agentproto.Semver{}
 }
 
 func (s *Service) invalidateAgyProbeCacheUnder(root string) {
@@ -462,7 +463,7 @@ func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string)
 
 	// 1. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`).
 	if hb, ok := detectHomebrewOwnership(realPath, mergedPath); ok {
-		return BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
+		return agentproto.BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
 	}
 
 	// 2. mise shim or install directory.
@@ -473,7 +474,7 @@ func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string)
 			tool = "agy"
 		}
 		args := []string{"upgrade", tool}
-		return BinarySourceMise, "mise upgrade " + tool, miseBin, args
+		return agentproto.BinarySourceMise, "mise upgrade " + tool, miseBin, args
 	}
 
 	// 3. Volta shim.
@@ -481,7 +482,7 @@ func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string)
 		voltaBin := findCommandNearOrPath("", "volta", mergedPath)
 		pkg := filepath.Base(resolvedPath)
 		args := []string{"install", pkg + "@latest"}
-		return BinarySourceVolta, "volta install " + pkg + "@latest", voltaBin, args
+		return agentproto.BinarySourceVolta, "volta install " + pkg + "@latest", voltaBin, args
 	}
 
 	// 4. npm / pnpm / bun / yarn global installs (if packaged via JS toolchains).
@@ -495,20 +496,20 @@ func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string)
 		if pkg != "" {
 			npmBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
 			args := []string{"install", "-g", "--prefix", prefix, pkg + "@latest"}
-			return BinarySourceNpm, "npm install -g " + pkg + "@latest", npmBin, args
+			return agentproto.BinarySourceNpm, "npm install -g " + pkg + "@latest", npmBin, args
 		}
 	}
 	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
-		return BinarySourcePnpm, "", "", nil
+		return agentproto.BinarySourcePnpm, "", "", nil
 	}
 	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
-		return BinarySourceBun, "", "", nil
+		return agentproto.BinarySourceBun, "", "", nil
 	}
 	if strings.Contains(normReal, "/yarn/") && strings.Contains(normReal, "/global/node_modules/") {
-		return BinarySourceYarn, "", "", nil
+		return agentproto.BinarySourceYarn, "", "", nil
 	}
 
-	return BinarySourceSystem, "", "", nil
+	return agentproto.BinarySourceSystem, "", "", nil
 }
 
 func extractNodeModulePackageName(rest string) string {
@@ -530,7 +531,7 @@ func (s *Service) broadcastCurrentAntigravityBinaryState(ctx context.Context) {
 	s.maybeBroadcastAntigravityBinaryState(st)
 }
 
-func (s *Service) maybeBroadcastAntigravityBinaryState(st ProviderBinaryState) {
+func (s *Service) maybeBroadcastAntigravityBinaryState(st agentproto.ProviderBinaryState) {
 	if s.agy.bin.onBinaryStateChanged == nil {
 		return
 	}
@@ -553,7 +554,7 @@ func (s *Service) maybeBroadcastAntigravityBinaryState(st ProviderBinaryState) {
 	}
 }
 
-func (s *Service) buildAntigravityBinaryState(ctx context.Context) ProviderBinaryState {
+func (s *Service) buildAntigravityBinaryState(ctx context.Context) agentproto.ProviderBinaryState {
 	s.agy.bin.mu.Lock()
 	probesBefore := s.agy.bin.probeCount.Load()
 	st := s.buildAntigravityBinaryStateLocked(ctx)
@@ -564,7 +565,7 @@ func (s *Service) buildAntigravityBinaryState(ctx context.Context) ProviderBinar
 	return st
 }
 
-func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) ProviderBinaryState {
+func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) agentproto.ProviderBinaryState {
 	cfg := normalizeProviderBinaryConfig(s.agy.bin.cfg)
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	localCand := s.resolveAntigravityLocalCandidate(ctx, mergedPath, baseEnv)
@@ -591,20 +592,20 @@ func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) Provide
 
 	phase := s.agy.bin.phase
 	if phase == "" {
-		phase = BinaryPhaseIdle
+		phase = agentproto.BinaryPhaseIdle
 	}
 
 	_, _, _, supported := antigravityHostTarget()
 	platformSupported := managedRoot != "" && (supported || s.effectiveAntigravityReleaseFeedURL() != "")
 	// Single-copy rule: managed installation is offered only when no external `agy` is already adopted.
-	canInstallManaged := platformSupported && !localCand.Valid && cfg.Mode != BinaryModeCustom
+	canInstallManaged := platformSupported && !localCand.Valid && cfg.Mode != agentproto.BinaryModeCustom
 
 	canUpdate := false
 	if updateAvail {
 		switch {
-		case active.Source == BinarySourceManaged:
+		case active.Source == agentproto.BinarySourceManaged:
 			canUpdate = platformSupported
-		case active.Source == BinarySourceSystem:
+		case active.Source == agentproto.BinarySourceSystem:
 			canUpdate = platformSupported || active.ExecutablePath != ""
 		case active.UpdateBin != "":
 			canUpdate = true
@@ -624,12 +625,12 @@ func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) Provide
 	}
 
 	removePlan := binaryRemovalPlan{}
-	if active.Valid && active.Source != BinarySourceManaged && cfg.Mode != BinaryModeCustom {
-		removePlan = removalPlanForResolvedCandidate(EngineAntigravity, active, baseEnv, mergedPath)
+	if active.Valid && active.Source != agentproto.BinarySourceManaged && cfg.Mode != agentproto.BinaryModeCustom {
+		removePlan = removalPlanForResolvedCandidate(agentproto.EngineAntigravity, active, baseEnv, mergedPath)
 	}
 
-	return ProviderBinaryState{
-		Driver:                EngineAntigravity,
+	return agentproto.ProviderBinaryState{
+		Driver:                agentproto.EngineAntigravity,
 		Config:                cfg,
 		Installed:             active.Valid,
 		ExecutablePath:        active.ExecutablePath,

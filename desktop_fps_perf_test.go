@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +13,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 )
 
-func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
+func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
 	tb.Helper()
 	a, proj, sess, blk, sv := seedMobileFPSApp(tb, numSessions, numTurns, material)
 	d := true
@@ -263,10 +263,10 @@ func BenchmarkDesktopSettingsThemesScroll(b *testing.B) {
 func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 	a, proj, _, _, _ := seedDesktopFPSApp(b, 10, 2, 0)
 	now := time.Now().UnixMilli()
-	archived := make([]agentsvc.Session, 0, 150)
+	archived := make([]agentproto.Session, 0, 150)
 	for i := 0; i < 150; i++ {
 		at := now - int64(i)*60000
-		archived = append(archived, agentsvc.Session{
+		archived = append(archived, agentproto.Session{
 			ID:         fmt.Sprintf("arch-%03d", i),
 			ProjectID:  proj.ID,
 			Title:      fmt.Sprintf("Archived Thread #%03d — Investigate PC frame rate drop across all pages", i+1),
@@ -375,10 +375,10 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 	a, proj, _, _, _ := seedDesktopFPSApp(t, 10, 2, 0)
 	now := time.Now().UnixMilli()
-	archived := make([]agentsvc.Session, 0, 150)
+	archived := make([]agentproto.Session, 0, 150)
 	for i := 0; i < 150; i++ {
 		at := now - int64(i)*60000
-		archived = append(archived, agentsvc.Session{
+		archived = append(archived, agentproto.Session{
 			ID:         fmt.Sprintf("arch-%03d", i),
 			ProjectID:  proj.ID,
 			Title:      fmt.Sprintf("Archived Thread #%03d", i+1),

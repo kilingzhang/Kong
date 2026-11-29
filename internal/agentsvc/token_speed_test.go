@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 	"time"
@@ -96,9 +97,9 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		svc.beginTurnStepTimerLocked(sess.ID, time.Now().Add(-2*time.Second))
 		svc.turnRT.runtimeMu.Unlock()
 
-		evPi := svc.applyDriverTokenUsageUpdate(sess.ID, SessionEvent{
+		evPi := svc.applyDriverTokenUsageUpdate(sess.ID, agentproto.SessionEvent{
 			Type: "token_usage_updated",
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1100,
 				LastTurnTotalTokens: 1100,
 				LastInputTokens:     1000,
@@ -116,9 +117,9 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		svc.turnRT.runtimeMu.Lock()
 		svc.beginTurnStepTimerLocked(sess.ID, time.Now().Add(-time.Second))
 		svc.turnRT.runtimeMu.Unlock()
-		evDupZero := svc.applyDriverTokenUsageUpdate(sess.ID, SessionEvent{
+		evDupZero := svc.applyDriverTokenUsageUpdate(sess.ID, agentproto.SessionEvent{
 			Type: "token_usage_updated",
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1100,
 				LastTurnTotalTokens: 1100,
 				LastInputTokens:     1000,
@@ -135,10 +136,10 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 
 		// Claude explicit step statuses: step_start -> step_final -> step_sync -> turn_summary.
 		clSess := "sess-claude-routing"
-		evStart := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
+		evStart := svc.applyDriverTokenUsageUpdate(clSess, agentproto.SessionEvent{
 			Type:   "token_usage_updated",
 			Status: TokenUsageStatusStepStart,
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1000,
 				LastTurnTotalTokens: 1000,
 				LastInputTokens:     1000,
@@ -149,11 +150,11 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		if evStart.TokenUsage.TokensPerSecond != 0 {
 			t.Fatalf("expected step_start not to measure speed, got %v", evStart.TokenUsage.TokensPerSecond)
 		}
-		evFinal := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
+		evFinal := svc.applyDriverTokenUsageUpdate(clSess, agentproto.SessionEvent{
 			Type:       "token_usage_updated",
 			Status:     TokenUsageStatusStepFinal,
 			DurationMs: 2000,
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1200,
 				LastTurnTotalTokens: 1200,
 				LastInputTokens:     1000,
@@ -164,10 +165,10 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		if evFinal.TokenUsage.TokensPerSecond != 100.0 {
 			t.Fatalf("expected Claude step_final rate=100.0, got %+v", evFinal.TokenUsage)
 		}
-		evSummary := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
+		evSummary := svc.applyDriverTokenUsageUpdate(clSess, agentproto.SessionEvent{
 			Type:   "token_usage_updated",
 			Status: TokenUsageStatusTurnSummary,
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1200,
 				LastTurnTotalTokens: 1200,
 				LastInputTokens:     1000,
@@ -180,10 +181,10 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		}
 
 		// Model change on next step_start clears stale rate.
-		evSwitch := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
+		evSwitch := svc.applyDriverTokenUsageUpdate(clSess, agentproto.SessionEvent{
 			Type:   "token_usage_updated",
 			Status: TokenUsageStatusStepStart,
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:         1500,
 				LastTurnTotalTokens: 1500,
 				LastInputTokens:     1500,
@@ -195,9 +196,9 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		}
 
 		// Remote passthrough: positive incoming rate wins verbatim.
-		evRemote := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
+		evRemote := svc.applyDriverTokenUsageUpdate(clSess, agentproto.SessionEvent{
 			Type: "token_usage_updated",
-			TokenUsage: &TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:      2000,
 				LastOutputTokens: 100,
 				TokensPerSecond:  188.8,

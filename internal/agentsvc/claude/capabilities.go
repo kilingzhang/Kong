@@ -28,34 +28,34 @@ var (
 
 // Capabilities advertises Claude Code stream-json runtime capabilities.
 func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
-	return agentproto.DefaultCapabilitiesForEngine(agentsvc.EngineClaude)
+	return agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude)
 }
 
 // BeforeTurnPrepare cancels any pending idle compaction timer and fills ResumeAtTurnID
 // from persisted Claude history before opening or resuming a session.
-func (d *Driver) BeforeTurnPrepare(_ context.Context, sess agentsvc.Session, cfg *agentsvc.ProviderSessionConfig) {
+func (d *Driver) BeforeTurnPrepare(_ context.Context, sess agentproto.Session, cfg *agentsvc.ProviderSessionConfig) {
 	if d == nil || d.svc == nil {
 		return
 	}
 	d.svc.PrepareClaudeTurnOpen(sess.ID, cfg)
 }
 
-func (d *Driver) Status(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Status(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	if strings.TrimSpace(opts.InstanceID) != "" {
-		return agentsvc.BuildClaudeProviderStatusSnapshot(opts.InstanceID, d.svc.ClaudeStatusForInstance(ctx, opts.InstanceID)), nil
+		return agentproto.BuildClaudeProviderStatusSnapshot(opts.InstanceID, d.svc.ClaudeStatusForInstance(ctx, opts.InstanceID)), nil
 	}
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", d.svc.ClaudeStatus(ctx)), nil
+	return agentproto.BuildClaudeProviderStatusSnapshot("", d.svc.ClaudeStatus(ctx)), nil
 }
 
-func (d *Driver) RefreshStatus(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) RefreshStatus(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	var (
-		st  agentsvc.ClaudeStatus
+		st  agentproto.ClaudeStatus
 		err error
 	)
 	inst := strings.TrimSpace(opts.InstanceID)
@@ -67,129 +67,129 @@ func (d *Driver) RefreshStatus(ctx context.Context, opts agentsvc.ProviderStatus
 	default:
 		st, err = d.svc.RefreshClaudeStatus(ctx, opts.Force)
 	}
-	snap := agentsvc.BuildClaudeProviderStatusSnapshot(inst, st)
+	snap := agentproto.BuildClaudeProviderStatusSnapshot(inst, st)
 	if err != nil && st.Installed {
 		return snap, nil
 	}
 	return snap, err
 }
 
-func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
-	var cfg agentsvc.ClaudeConfig
+	var cfg agentproto.ClaudeConfig
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return agentsvc.ProviderStatusSnapshot{}, err
+			return agentproto.ProviderStatusSnapshot{}, err
 		}
 	}
 	st, err := d.svc.ConfigureClaude(ctx, cfg)
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
-func (d *Driver) ConfigureAuth(ctx context.Context, raw json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) ConfigureAuth(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	return d.Configure(ctx, raw)
 }
 
-func (d *Driver) StartLogin(ctx context.Context, instanceID string) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) StartLogin(ctx context.Context, instanceID string) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	st, err := d.svc.StartClaudeLoginForInstance(ctx, instanceID)
-	return agentsvc.BuildClaudeProviderStatusSnapshot(instanceID, st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot(instanceID, st), err
 }
 
-func (d *Driver) SubmitAuthCallback(_ context.Context, _ string) (agentsvc.ProviderStatusSnapshot, error) {
-	return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+func (d *Driver) SubmitAuthCallback(_ context.Context, _ string) (agentproto.ProviderStatusSnapshot, error) {
+	return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *Driver) CancelLogin(ctx context.Context) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) CancelLogin(ctx context.Context) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	st, err := d.svc.CancelClaudeLogin(ctx)
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
-func (d *Driver) Logout(ctx context.Context, instanceID string) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) Logout(ctx context.Context, instanceID string) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	st, err := d.svc.LogoutClaudeForInstance(ctx, instanceID)
-	return agentsvc.BuildClaudeProviderStatusSnapshot(instanceID, st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot(instanceID, st), err
 }
 
-func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, _ bool) ([]agentsvc.ExternalThreadCandidate, error) {
+func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, _ bool) ([]agentproto.ExternalThreadCandidate, error) {
 	if d.svc == nil {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.ListExternalClaudeThreads(ctx, projectID)
 }
 
-func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentsvc.IndexSnapshot, error) {
+func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
 	if d.svc == nil {
-		return 0, agentsvc.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return 0, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.SyncExternalClaudeThreadsSelected(ctx, projectID, includeArchived, threadIDs)
 }
 
-func (d *Driver) HydrateSession(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project, _ []agentsvc.KnownTurnFingerprint) (agentsvc.HydrateResult, error) {
+func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
 	if d.svc == nil {
-		return agentsvc.HydrateResult{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.HydrateResult{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.HydrateClaudeDriverSession(ctx, sess)
 }
 
-func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project, _ agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
+func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
 	if d.svc == nil {
 		return agentsvc.HistorySnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.LoadClaudeDriverTurns(ctx, sess)
 }
 
-func (d *Driver) ForkSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.ForkSessionOptions) (agentsvc.Session, agentsvc.IndexSnapshot, error) {
+func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.Session{}, agentsvc.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.ForkClaudeDriverSession(ctx, sess, proj, opts)
 }
 
-func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project) error {
+func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project) error {
 	if d.svc == nil {
 		return agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.CompactClaudeDriverSession(ctx, sess)
 }
 
-func (d *Driver) UpsertInstance(ctx context.Context, raw json.RawMessage) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) UpsertInstance(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
-	var inst agentsvc.ClaudeAccountInstance
+	var inst agentproto.ClaudeAccountInstance
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &inst); err != nil {
-			return agentsvc.ProviderStatusSnapshot{}, err
+			return agentproto.ProviderStatusSnapshot{}, err
 		}
 	}
 	st, err := d.svc.UpsertClaudeInstance(ctx, inst)
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
-func (d *Driver) RemoveInstance(ctx context.Context, id string) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) RemoveInstance(ctx context.Context, id string) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	st, err := d.svc.RemoveClaudeInstance(ctx, id)
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
-func (d *Driver) SelectInstance(ctx context.Context, id string) (agentsvc.ProviderStatusSnapshot, error) {
+func (d *Driver) SelectInstance(ctx context.Context, id string) (agentproto.ProviderStatusSnapshot, error) {
 	if d.svc == nil {
-		return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
+		return agentproto.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 	}
 	st, err := d.svc.SelectClaudeInstance(ctx, id)
-	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
+	return agentproto.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
 func (d *Driver) ReconnectMCPServer(ctx context.Context, sessionID, serverName string) error {
@@ -220,7 +220,7 @@ func (d *Driver) StopTask(ctx context.Context, sessionID, taskID string) error {
 	return d.svc.StopClaudeTask(ctx, sessionID, taskID)
 }
 
-func (d *Driver) ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]agentsvc.SkillMeta, error) {
+func (d *Driver) ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]agentproto.SkillMeta, error) {
 	if d.skillCatalogInst != nil {
 		return d.skillCatalogInst(ctx, instanceID, cwd)
 	}

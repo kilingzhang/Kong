@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,10 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/daemonctl"
-	"kong/internal/devicesvc"
 	"kong/internal/kongproto"
 )
 
@@ -107,9 +106,9 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: project.ID,
-		Engine:    agentsvc.EngineCodex,
+		Engine:    agentproto.EngineCodex,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +117,7 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	// 1. With DeviceEligible=false and LazyHTTP=true, zero tools are visible and zero HTTP sockets are bound.
 	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
 		LazyHTTP:       true,
-		DeviceEligible: func(*agentsvc.Session) bool { return false },
+		DeviceEligible: func(*agentproto.Session) bool { return false },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -138,10 +137,10 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	// 2. Enable device eligibility -> 4 device tools appear and device_screenshot returns MCP [image, text] content blocks!
 	pngBytes := makeKongdTestPNG(t)
 	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
-	gw.SetDeviceEligible(func(*agentsvc.Session) bool { return true })
+	gw.SetDeviceEligible(func(*agentproto.Session) bool { return true })
 	if err := gw.SetToolHandler(ctrlmcp.ToolDeviceScreenshot, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		raw, _ := json.Marshal(devicesvc.ScreenshotOutput{
-			Device:   devicesvc.DeviceSummary{HostID: "local", ID: "SIM-1", Platform: devicesvc.PlatformIOS, Name: "iPhone 18"},
+		raw, _ := json.Marshal(kongproto.ScreenshotOutput{
+			Device:   kongproto.DeviceSummary{HostID: "local", ID: "SIM-1", Platform: kongproto.PlatformIOS, Name: "iPhone 18"},
 			MimeType: "image/png",
 			Data:     b64PNG,
 			Width:    16,
@@ -197,11 +196,11 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("device.state RPC error: %+v", apiErr)
 	}
-	var st devicesvc.ServiceState
+	var st kongproto.ServiceState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatalf("unmarshal device.state: %v", err)
 	}
-	if st.HostStatus != devicesvc.HostStatusDisabled || st.HubBasePath != devicesvc.HubRoutePrefix {
+	if st.HostStatus != kongproto.HostStatusDisabled || st.HubBasePath != kongproto.HubRoutePrefix {
 		t.Fatalf("unexpected initial device.state: %+v", st)
 	}
 }

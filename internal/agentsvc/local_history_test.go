@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,11 +33,11 @@ func (d *fakeUnifiedDriver) OpenSession(_ context.Context, cfg ProviderSessionCo
 	}, nil
 }
 
-func (d *fakeUnifiedDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+func (d *fakeUnifiedDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, ErrUnsupportedCapability
 }
 
-func (d *fakeUnifiedDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+func (d *fakeUnifiedDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, ErrUnsupportedCapability
 }
 
@@ -47,7 +48,7 @@ type fakeUnifiedSession struct {
 	cfg     ProviderSessionConfig
 	thread  string
 	alive   bool
-	onEvent func(SessionEvent)
+	onEvent func(agentproto.SessionEvent)
 }
 
 func (s *fakeUnifiedSession) Driver() string             { return s.driver.driverName }
@@ -82,7 +83,7 @@ func (s *fakeUnifiedSession) StartTurn(_ context.Context, req ProviderTurnReques
 	s.driver.mu.Unlock()
 
 	if s.onEvent != nil {
-		s.onEvent(SessionEvent{
+		s.onEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.thread,
@@ -91,13 +92,13 @@ func (s *fakeUnifiedSession) StartTurn(_ context.Context, req ProviderTurnReques
 		})
 		go func() {
 			time.Sleep(15 * time.Millisecond)
-			reply := TurnItem{
+			reply := agentproto.TurnItem{
 				ID:     turnID + "-assistant",
 				Kind:   "assistant",
 				Text:   "Reviewed the attached image and report.",
 				Status: "completed",
 			}
-			s.onEvent(SessionEvent{
+			s.onEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.thread,
@@ -106,7 +107,7 @@ func (s *fakeUnifiedSession) StartTurn(_ context.Context, req ProviderTurnReques
 				Text:      reply.Text,
 				Item:      &reply,
 			})
-			s.onEvent(SessionEvent{
+			s.onEvent(agentproto.SessionEvent{
 				Type:      "turn_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.thread,
@@ -148,22 +149,22 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 	}{
 		{
 			name:       "claude",
-			engine:     EngineClaude,
-			driverName: DriverClaude,
+			engine:     agentproto.EngineClaude,
+			driverName: agentproto.DriverClaude,
 			instanceID: "claude:default",
 			model:      "claude-opus-4-6",
 		},
 		{
 			name:       "generic_acp_opencode",
-			engine:     EngineOpenCode,
-			driverName: DriverACP,
+			engine:     agentproto.EngineOpenCode,
+			driverName: agentproto.DriverACP,
 			instanceID: "acp:opencode",
 			model:      "opencode-default",
 		},
 		{
 			name:       "pi",
-			engine:     EnginePi,
-			driverName: DriverPi,
+			engine:     agentproto.EnginePi,
+			driverName: agentproto.DriverPi,
 			instanceID: "pi:default",
 			model:      "pi-default",
 		},
@@ -193,11 +194,11 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 			if err != nil {
 				t.Fatalf("AddProject: %v", err)
 			}
-			sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 				ProjectID: proj.ID,
 				Engine:    tc.engine,
 				Model:     tc.model,
-				UserSelection: &ExecutionProfile{
+				UserSelection: &agentproto.ExecutionProfile{
 					Driver:             tc.driverName,
 					ProviderInstanceID: tc.instanceID,
 					Model:              tc.model,
@@ -207,21 +208,21 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 				t.Fatalf("CreateSessionWithOptions: %v", err)
 			}
 
-			_, turn1, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Please fix this layout mismatch", TurnOptions{
+			_, turn1, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Please fix this layout mismatch", agentproto.TurnOptions{
 				Engine: tc.engine,
 				Model:  tc.model,
-				Media: []MediaInput{
-					{Kind: MediaKindLocalImage, Path: imgPath, Name: "layout-bug.png"},
-					{Kind: MediaKindFile, Path: docPath, Name: "spec.pdf"},
+				Media: []agentproto.MediaInput{
+					{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "layout-bug.png"},
+					{Kind: agentproto.MediaKindFile, Path: docPath, Name: "spec.pdf"},
 				},
-				Mentions: []MentionInput{{Name: "main.go", Path: filepath.Join(projDir, "main.go")}},
+				Mentions: []agentproto.MentionInput{{Name: "main.go", Path: filepath.Join(projDir, "main.go")}},
 			})
 			if err != nil {
 				t.Fatalf("StartTurnWithOptions turn1: %v", err)
 			}
 			waitForSessionIdle(t, svc, sess.ID)
 
-			_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Follow up question", TurnOptions{
+			_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Follow up question", agentproto.TurnOptions{
 				Engine: tc.engine,
 				Model:  tc.model,
 			})
@@ -260,7 +261,7 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 			if userItem.Text != "Please fix this layout mismatch" {
 				t.Fatalf("user text = %q", userItem.Text)
 			}
-			if len(userItem.Media) != 2 || userItem.Media[0].Kind != MediaKindLocalImage || userItem.Media[0].Path != imgPath {
+			if len(userItem.Media) != 2 || userItem.Media[0].Kind != agentproto.MediaKindLocalImage || userItem.Media[0].Path != imgPath {
 				t.Fatalf("user media not preserved after restart: %+v", userItem.Media)
 			}
 			if len(userItem.Attachments) != 2 {
@@ -293,7 +294,7 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 			}
 
 			// 4. RegenerateSessionTitle must succeed for generic ACP/Pi (and Claude fallback) instead of failing with Codex error.
-			if tc.engine != EngineClaude {
+			if tc.engine != agentproto.EngineClaude {
 				titled, _, err := restarted.RegenerateSessionTitle(context.Background(), sess.ID)
 				if err != nil {
 					t.Fatalf("RegenerateSessionTitle: %v", err)
@@ -333,7 +334,7 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	}
 	defer svc.Close()
 	svc.claude.cfg.ConfigDir = claudeCfgDir
-	svc.RegisterDriver(&fakeUnifiedDriver{driverName: DriverClaude})
+	svc.RegisterDriver(&fakeUnifiedDriver{driverName: agentproto.DriverClaude})
 
 	proj, _, err := svc.AddProject("Imported", projDir)
 	if err != nil {
@@ -346,9 +347,9 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	if importedCount != 1 {
 		t.Fatalf("expected 1 imported Claude session, got %d", importedCount)
 	}
-	var sess Session
+	var sess agentproto.Session
 	for _, s := range snap.Sessions {
-		if s.EffectiveEngine() == EngineClaude && s.ProjectID == proj.ID {
+		if s.EffectiveEngine() == agentproto.EngineClaude && s.ProjectID == proj.ID {
 			sess = s
 			break
 		}
@@ -364,10 +365,10 @@ func TestClaudeImportedHistoryPreservedWhenNewKongTurnCompletes(t *testing.T) {
 	if err := os.WriteFile(imgPath, []byte("\x89PNG\r\n\x1a\nfake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Follow up in Kong", TurnOptions{
-		Engine: EngineClaude,
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Follow up in Kong", agentproto.TurnOptions{
+		Engine: agentproto.EngineClaude,
 		Model:  "claude-opus-4-6",
-		Media:  []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
+		Media:  []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
 	}); err != nil {
 		t.Fatalf("StartTurnWithOptions: %v", err)
 	}
@@ -409,7 +410,7 @@ func TestParseAntigravityTranscriptRestoresInlineAttachments(t *testing.T) {
 	if u.Text != "Check this screen" {
 		t.Fatalf("text = %q, want Check this screen", u.Text)
 	}
-	if len(u.Media) != 2 || u.Media[0].Kind != MediaKindLocalImage || u.Media[0].Path != "/tmp/screen-a.png" || u.Media[1].Path != "/tmp/design.pdf" {
+	if len(u.Media) != 2 || u.Media[0].Kind != agentproto.MediaKindLocalImage || u.Media[0].Path != "/tmp/screen-a.png" || u.Media[1].Path != "/tmp/design.pdf" {
 		t.Fatalf("media = %+v", u.Media)
 	}
 }
@@ -450,12 +451,12 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-opus-4-6",
-		UserSelection: &ExecutionProfile{
-			Driver:             DriverClaude,
+		UserSelection: &agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverClaude,
 			ProviderInstanceID: "claude:default",
 			Model:              "claude-opus-4-6",
 		},
@@ -463,9 +464,9 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "running"
-		st.BindProviderThread(DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -479,22 +480,22 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 		`{"type":"user","uuid":"u1-native","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"ultrathink\n\n` + prompt + `\n\nAttached files:\n- [Attached image is saved at: ` + filepath.ToSlash(imgPath) + `]"}]}}`,
 	)
 	svc.setActiveTurn(sess.ID, turnID)
-	liveUser := TurnItem{
+	liveUser := agentproto.TurnItem{
 		ID:          turnID + "-user",
 		Kind:        "user",
 		Text:        prompt,
-		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
+		Media:       []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
 		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		Status:    "running",
 	})
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		ThreadID:  nativeID,
@@ -524,7 +525,7 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 	if len(readTurns) != 1 || readTurns[0].TurnID != turnID {
 		t.Fatalf("loadTurnsForThreadRead got %d turns (%+v), want 1 live turn", len(readTurns), readTurns)
 	}
-	multiSnap, _, _ := svc.loadPersistedHistoryForEngine(context.Background(), EngineClaude, sess, proj, HistoryLoadOptions{})
+	multiSnap, _, _ := svc.loadPersistedHistoryForEngine(context.Background(), agentproto.EngineClaude, sess, proj, HistoryLoadOptions{})
 	if len(multiSnap.Turns) != 0 {
 		t.Fatalf("loadPersistedHistoryForEngine(claude) got %d base turns (%+v), want 0 while Turn 1 is live", len(multiSnap.Turns), multiSnap.Turns)
 	}
@@ -551,14 +552,14 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.setActiveTurn(impSess.ID, turnID)
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: impSess.ID,
 		ThreadID:  importedNativeID,
 		TurnID:    turnID,
 		Status:    "running",
 	})
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: impSess.ID,
 		ThreadID:  importedNativeID,
@@ -589,21 +590,21 @@ func TestClaudeActiveTurnHydrateDoesNotDuplicateNativeTranscript(t *testing.T) {
 		`{"type":"user","uuid":"u-img-only","sessionId":"` + nativeID + `","cwd":"` + filepath.ToSlash(projDir) + `","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}},{"type":"text","text":"Attached files:\n- [Attached image is saved at: ` + filepath.ToSlash(imgPath) + `]"}]}}`,
 	)
 	svc.setActiveTurn(sess.ID, imgOnlyTurnID)
-	imgOnlyUser := TurnItem{
+	imgOnlyUser := agentproto.TurnItem{
 		ID:          imgOnlyTurnID + "-user",
 		Kind:        "user",
-		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
+		Media:       []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "shot.png"}},
 		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  nativeID,
 		TurnID:    imgOnlyTurnID,
 		Status:    "running",
 	})
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		ThreadID:  nativeID,
@@ -654,14 +655,14 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "running"
 		st.BindProviderThread(DriverAntigravity, "antigravity:default", "", threadID, time.Now().UnixMilli())
 	})
@@ -676,21 +677,21 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 
 	turnID := "turn-agy-live-1"
 	svc.setActiveTurn(sess.ID, turnID)
-	liveUser := TurnItem{
+	liveUser := agentproto.TurnItem{
 		ID:          "user-1",
 		Kind:        "user",
 		Text:        "Investigate duplicate user bubble",
 		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
 		TurnID:    turnID,
 		Status:    "running",
 	})
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -723,20 +724,20 @@ func TestOverlayLiveStreamDedupesImageOnlyPrimaryUserItem(t *testing.T) {
 	sessID := "sess-img-dedup"
 	turnID := "turn-1"
 	imgPath := "/tmp/same-screenshot.png"
-	liveUser := TurnItem{
+	liveUser := agentproto.TurnItem{
 		ID:          turnID + "-user",
 		Kind:        "user",
-		Media:       []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
+		Media:       []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
 		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessID,
 		TurnID:    turnID,
 		Status:    "running",
 	})
-	svc.emitEvent(SessionEvent{
+	svc.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    turnID,
@@ -745,13 +746,13 @@ func TestOverlayLiveStreamDedupesImageOnlyPrimaryUserItem(t *testing.T) {
 		Item:      &liveUser,
 	})
 
-	base := []HydrateTurn{{
+	base := []agentproto.HydrateTurn{{
 		TurnID: turnID,
 		Status: "inProgress",
-		Items: []TurnItem{{
+		Items: []agentproto.TurnItem{{
 			ID:     "server-item-1",
 			Kind:   "user",
-			Media:  []MediaInput{{Kind: MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
+			Media:  []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "same-screenshot.png"}},
 			Status: "completed",
 		}},
 	}}
@@ -774,14 +775,14 @@ func TestOverlayLiveStreamOnHydrateWithSeqBoundsConcurrentTurnCompletion(t *test
 	const sessID = "sess-hydrate-seq"
 	const turnID = "turn-1"
 
-	svc.deliverSessionEvent(SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
-	svc.deliverSessionEvent(SessionEvent{
+	svc.deliverSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
+	svc.deliverSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    turnID,
 		ItemID:    "cmd-1",
 		Status:    "command",
-		Item:      &TurnItem{ID: "cmd-1", Kind: "command", Status: "running"},
+		Item:      &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Status: "running"},
 	})
 	preSeq := svc.SessionLastSeq(sessID)
 	if preSeq != 2 {
@@ -790,13 +791,13 @@ func TestOverlayLiveStreamOnHydrateWithSeqBoundsConcurrentTurnCompletion(t *test
 
 	// Case 1: Turn stays active while persisted history is read -> live overlay
 	// captures newer live events atomically at snapSeq.
-	svc.deliverSessionEvent(SessionEvent{
+	svc.deliverSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    turnID,
 		ItemID:    "cmd-1",
 		Status:    "command",
-		Item:      &TurnItem{ID: "cmd-1", Kind: "command", Status: "completed"},
+		Item:      &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Status: "completed"},
 	})
 	turns, active, snapSeq := svc.overlayLiveStreamOnHydrateWithSeq(sessID, turnID, nil, preSeq, turnID)
 	if active != turnID || snapSeq != 3 || len(turns) != 1 {
@@ -807,16 +808,16 @@ func TestOverlayLiveStreamOnHydrateWithSeqBoundsConcurrentTurnCompletion(t *test
 	// reading pre-completion disk state -> st.liveItems is cleared, so seq MUST
 	// stay bounded to preSeq rather than skipping turn_completed.
 	preCompleteSeq := svc.SessionLastSeq(sessID)
-	svc.deliverSessionEvent(SessionEvent{
+	svc.deliverSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    turnID,
 		ItemID:    "msg-final",
 		Status:    "assistant",
 		Text:      "Final answer",
-		Item:      &TurnItem{ID: "msg-final", Kind: "assistant", Text: "Final answer", Status: "completed"},
+		Item:      &agentproto.TurnItem{ID: "msg-final", Kind: "assistant", Text: "Final answer", Status: "completed"},
 	})
-	svc.deliverSessionEvent(SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
+	svc.deliverSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
 	if cur := svc.SessionLastSeq(sessID); cur != 5 {
 		t.Fatalf("cur lastSeq = %d, want 5", cur)
 	}
@@ -860,39 +861,39 @@ func TestProviderTurnIDUniquenessPreservesPersistedHistoryAcrossRestarts(t *test
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-opus-4-6",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 	nativeID := "55555555-6666-4777-8888-999999999999"
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", nativeID, time.Now().UnixMilli())
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
 	persistTurn := func(turnID, prompt, reply string) {
-		svc.deliverSessionEvent(SessionEvent{Type: "turn_started", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "running"})
-		svc.deliverSessionEvent(SessionEvent{
+		svc.deliverSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "running"})
+		svc.deliverSessionEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: sess.ID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			ItemID:    turnID + "-assistant-1",
 			Status:    "completed",
-			Item: &TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:     turnID + "-assistant-1",
 				Kind:   "assistant",
 				Text:   reply,
 				Status: "completed",
 			},
 		})
-		endEv := SessionEvent{Type: "turn_completed", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "completed"}
+		endEv := agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, ThreadID: nativeID, TurnID: turnID, Status: "completed"}
 		svc.persistProviderTurnSnapshot(sess.ID, sess, endEv, &activeTurnTracking{
 			prompt:      prompt,
 			startedAtMs: time.Now().UnixMilli(),

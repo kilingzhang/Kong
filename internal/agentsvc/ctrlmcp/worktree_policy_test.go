@@ -5,16 +5,15 @@ package ctrlmcp
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
-
-	"kong/internal/agentsvc"
 )
 
 func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	eligibleIDs := map[string]bool{"sess-local-git": true}
 	gw, err := NewGateway(Options{
 		LazyHTTP: true,
-		WorktreeEligible: func(sess *agentsvc.Session) bool {
+		WorktreeEligible: func(sess *agentproto.Session) bool {
 			return sess != nil && sess.WorktreePath == "" && eligibleIDs[sess.ID]
 		},
 	})
@@ -24,7 +23,7 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	defer gw.Close()
 
 	// 1. Non-Git session: 0 tools, 0 HTTP sockets started.
-	nonGit := &agentsvc.Session{ID: "sess-nongit"}
+	nonGit := &agentproto.Session{ID: "sess-nongit"}
 	ep, tok, err := gw.AttachSession(nonGit)
 	if err != nil || ep != "" || tok != "" {
 		t.Fatalf("expected non-Git session to skip MCP attachment, got ep=%q tok=%q err=%v", ep, tok, err)
@@ -37,13 +36,13 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	}
 
 	// 2. Already-in-worktree session: 0 worktree tools.
-	inWT := &agentsvc.Session{ID: "sess-local-git", WorktreePath: "/tmp/wt/demo"}
+	inWT := &agentproto.Session{ID: "sess-local-git", WorktreePath: "/tmp/wt/demo"}
 	if tools := gw.VisibleTools(inWT); len(tools) != 0 {
 		t.Fatalf("expected 0 tools for already-in-worktree session, got %v", tools)
 	}
 
 	// 3. Ordinary local Git non-worktree session: exposes kong_worktree_status & kong_worktree_handoff.
-	localGit := &agentsvc.Session{ID: "sess-local-git"}
+	localGit := &agentproto.Session{ID: "sess-local-git"}
 	ep, tok, err = gw.AttachSession(localGit)
 	if err != nil || ep == "" || tok == "" {
 		t.Fatalf("expected local Git session to attach ctrlmcp, got ep=%q tok=%q err=%v", ep, tok, err)

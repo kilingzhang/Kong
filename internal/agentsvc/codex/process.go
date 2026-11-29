@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ type driverProcState struct {
 	needsRecycle       bool
 	forceRecycle       bool
 	childStderr        *agentsvc.StderrTail
-	serverProfile      agentsvc.CodexProtocolProfile
+	serverProfile      agentproto.CodexProtocolProfile
 	unsubs             []func()
 	loadedThreads      map[string]bool
 	devInstrBySession  map[string]devInstrAttachment
@@ -50,7 +51,7 @@ func (d *Driver) currentProc() (*appserver.Process, string, bool) {
 }
 
 // ProtocolProfile returns the negotiated Codex protocol profile.
-func (d *Driver) ProtocolProfile() agentsvc.CodexProtocolProfile {
+func (d *Driver) ProtocolProfile() agentproto.CodexProtocolProfile {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.procState.serverProfile
@@ -113,7 +114,7 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 		proc    *appserver.Process
 		binPath string
 		rootPID int
-		profile agentsvc.CodexProtocolProfile
+		profile agentproto.CodexProtocolProfile
 		stderr  *agentsvc.StderrTail
 		watch   bool
 		err     error
@@ -175,7 +176,7 @@ func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, string,
 	if d.svc != nil {
 		resCB := d.resourceEvent
 		if resCB != nil && proc.PID() > 0 {
-			resCB(resourcediag.Event{Kind: "root_start", Group: agentsvc.EngineCodex, PID: proc.PID()})
+			resCB(resourcediag.Event{Kind: "root_start", Group: agentproto.EngineCodex, PID: proc.PID()})
 		}
 		d.svc.ClearCachedCodexModels()
 		d.svc.ResetThreadToolConfigs()
@@ -213,7 +214,7 @@ func (d *Driver) ensureCustomProviderProcess(ctx context.Context) (*appserver.Pr
 	if d.svc != nil {
 		configuredVer = d.svc.ConfiguredCodexServerVersion()
 	}
-	profile := agentsvc.BuildProtocolProfile(agentsvc.ParseCodexServerVersion("", configuredVer))
+	profile := agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", configuredVer))
 	if nextProc.OwnsTransport() {
 		if _, initErr := nextProc.Initialize(ctx); initErr != nil {
 			_ = nextProc.Close()
@@ -262,13 +263,13 @@ func (d *Driver) startMockFactoryProcess(
 	ctx context.Context,
 	factory agentsvc.CodexMockTransportFactory,
 	configuredVer string,
-) (*appserver.Process, string, agentsvc.CodexProtocolProfile, error) {
+) (*appserver.Process, string, agentproto.CodexProtocolProfile, error) {
 	tr, mockBinOrVer, err := factory(ctx)
 	if err != nil {
-		return nil, "", agentsvc.CodexProtocolProfile{}, err
+		return nil, "", agentproto.CodexProtocolProfile{}, err
 	}
 	if tr == nil {
-		return nil, "", agentsvc.CodexProtocolProfile{}, errors.New("codex mock transport factory returned nil")
+		return nil, "", agentproto.CodexProtocolProfile{}, errors.New("codex mock transport factory returned nil")
 	}
 	proc := wrapMockJSONRPCTransport(tr, func(method string, handlerErr error) {
 		if d.svc != nil {
@@ -279,14 +280,14 @@ func (d *Driver) startMockFactoryProcess(
 		}
 	})
 	fallbackVer := firstNonEmpty(configuredVer, mockBinOrVer)
-	profile := agentsvc.BuildProtocolProfile(agentsvc.ParseCodexServerVersion("", fallbackVer))
+	profile := agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", fallbackVer))
 	return proc, mockBinOrVer, profile, nil
 }
 
-func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, string, int, agentsvc.CodexProtocolProfile, *agentsvc.StderrTail, error) {
+func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, string, int, agentproto.CodexProtocolProfile, *agentsvc.StderrTail, error) {
 	binPath, env, err := d.svc.ResolveRuntimeEnvironment(ctx)
 	if err != nil {
-		return nil, "", 0, agentsvc.CodexProtocolProfile{}, nil, err
+		return nil, "", 0, agentproto.CodexProtocolProfile{}, nil, err
 	}
 	probed := d.svc.ProbeProviderBinaryVersion(ctx, binPath, env)
 	stderr := agentsvc.NewStderrTail(8192)
@@ -305,16 +306,16 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 		},
 	})
 	if err != nil {
-		return nil, binPath, 0, agentsvc.CodexProtocolProfile{}, stderr, fmt.Errorf("start codex app-server: %w", err)
+		return nil, binPath, 0, agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("start codex app-server: %w", err)
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	initResp, err := proc.Initialize(initCtx)
 	cancel()
 	if err != nil {
 		_ = proc.Close()
-		return nil, binPath, 0, agentsvc.CodexProtocolProfile{}, stderr, fmt.Errorf("initialize codex app-server: %w", err)
+		return nil, binPath, 0, agentproto.CodexProtocolProfile{}, stderr, fmt.Errorf("initialize codex app-server: %w", err)
 	}
-	ver := agentsvc.ParseCodexServerVersion(initResp.UserAgent, probed.Raw)
+	ver := agentproto.ParseCodexServerVersion(initResp.UserAgent, probed.Raw)
 	profile := agentsvc.BuildProtocolProfile(ver)
 	d.svc.DiagEvent("agent", "appserver.start", map[string]any{
 		"binary":      redact.Line(binPath),
@@ -330,7 +331,7 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 func (d *Driver) watchProcess(proc *appserver.Process) {
 	waitErr := proc.Wait()
 	if d.resourceEvent != nil && proc.PID() > 0 {
-		d.resourceEvent(resourcediag.Event{Kind: "root_exit", Group: agentsvc.EngineCodex, PID: proc.PID()})
+		d.resourceEvent(resourcediag.Event{Kind: "root_exit", Group: agentproto.EngineCodex, PID: proc.PID()})
 	}
 
 	d.mu.Lock()
@@ -489,7 +490,7 @@ func (d *Driver) AbortSessionResources(ctx context.Context, sessionID, threadID,
 }
 
 // VerifyThreadResumable ensures the original thread can still be resumed cleanly on the server.
-func (d *Driver) VerifyThreadResumable(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project) error {
+func (d *Driver) VerifyThreadResumable(ctx context.Context, sess agentproto.Session, proj agentproto.Project) error {
 	if d.svc == nil {
 		return agentsvc.ErrUnsupportedCapability
 	}
@@ -512,7 +513,7 @@ func (d *Driver) VerifyThreadResumable(ctx context.Context, sess agentsvc.Sessio
 }
 
 // OnSessionRenamed mirrors session title updates upstream on Codex.
-func (d *Driver) OnSessionRenamed(ctx context.Context, sess agentsvc.Session, title string) {
+func (d *Driver) OnSessionRenamed(ctx context.Context, sess agentproto.Session, title string) {
 	tid := sess.ActiveNativeThreadID()
 	if tid == "" {
 		return
@@ -530,7 +531,7 @@ func (d *Driver) OnSessionRenamed(ctx context.Context, sess agentsvc.Session, ti
 }
 
 // OnSessionArchived archives the upstream Codex thread when a Kong session archives.
-func (d *Driver) OnSessionArchived(ctx context.Context, sess agentsvc.Session) {
+func (d *Driver) OnSessionArchived(ctx context.Context, sess agentproto.Session) {
 	tid := sess.ActiveNativeThreadID()
 	if tid == "" {
 		return
@@ -546,7 +547,7 @@ func (d *Driver) OnSessionArchived(ctx context.Context, sess agentsvc.Session) {
 }
 
 // OnSessionUnarchived unarchives the upstream Codex thread when a Kong session unarchives.
-func (d *Driver) OnSessionUnarchived(ctx context.Context, sess agentsvc.Session) {
+func (d *Driver) OnSessionUnarchived(ctx context.Context, sess agentproto.Session) {
 	tid := sess.ActiveNativeThreadID()
 	if tid == "" {
 		return
@@ -563,10 +564,10 @@ func (d *Driver) OnSessionUnarchived(ctx context.Context, sess agentsvc.Session)
 }
 
 // OnSessionDeleted deletes all Codex native threads associated with sess upstream.
-func (d *Driver) OnSessionDeleted(ctx context.Context, sess agentsvc.Session) {
+func (d *Driver) OnSessionDeleted(ctx context.Context, sess agentproto.Session) {
 	proc, _, ok := d.currentProc()
 	for _, pt := range sess.ProviderThreads {
-		if !strings.EqualFold(strings.TrimSpace(pt.Driver), agentsvc.DriverCodex) {
+		if !strings.EqualFold(strings.TrimSpace(pt.Driver), agentproto.DriverCodex) {
 			continue
 		}
 		tid := strings.TrimSpace(pt.NativeThreadID)

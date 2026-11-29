@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,20 +19,20 @@ func TestProfileRegistryBuiltInSlotsHeteroAndFailover(t *testing.T) {
 		t.Fatalf("expected 5 built-in profile slots, got %d", len(all))
 	}
 
-	parent := Session{
+	parent := agentproto.Session{
 		ID:          "sess-parent",
-		RuntimeMode: RuntimeModeWorkspaceWrite,
-		UserSelection: ExecutionProfile{
-			ID:                 ProfileSlotInherit,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		UserSelection: agentproto.ExecutionProfile{
+			ID:                 agentproto.ProfileSlotInherit,
 			ProviderInstanceID: "codex:work",
-			Driver:             DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			Model:              "gpt-5.4",
 			Effort:             "high",
 		},
 	}
 
 	// 1. inherit copies parent UserSelection without carrying RuntimeMode on ExecutionProfile.
-	inh, err := reg.Resolve(ProfileSlotInherit, parent, nil)
+	inh, err := reg.Resolve(agentproto.ProfileSlotInherit, parent, nil)
 	if err != nil {
 		t.Fatalf("Resolve inherit: %v", err)
 	}
@@ -40,41 +41,41 @@ func TestProfileRegistryBuiltInSlotsHeteroAndFailover(t *testing.T) {
 	}
 
 	// 2. verifier with PreferHeteroAuthor switches vendor when author shares the same vendor family.
-	claudeAuthor := ExecutionProfile{
-		ID:                 ProfileSlotPlanner,
+	claudeAuthor := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
 		ProviderInstanceID: "claude:default",
-		Driver:             DriverClaude,
+		Driver:             agentproto.DriverClaude,
 		Model:              "claude-opus-4-6",
 	}
-	verifAgainstClaude, err := reg.Resolve(ProfileSlotVerifier, parent, &claudeAuthor)
+	verifAgainstClaude, err := reg.Resolve(agentproto.ProfileSlotVerifier, parent, &claudeAuthor)
 	if err != nil {
 		t.Fatalf("Resolve verifier against Claude author: %v", err)
 	}
-	if VendorFamily(verifAgainstClaude) == VendorFamily(claudeAuthor) {
-		t.Fatalf("expected hetero vendor != %q, got %+v", VendorFamily(claudeAuthor), verifAgainstClaude)
+	if agentproto.VendorFamily(verifAgainstClaude) == agentproto.VendorFamily(claudeAuthor) {
+		t.Fatalf("expected hetero vendor != %q, got %+v", agentproto.VendorFamily(claudeAuthor), verifAgainstClaude)
 	}
 
-	codexAuthor := ExecutionProfile{
-		ID:                 ProfileSlotExecutor,
+	codexAuthor := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
 		ProviderInstanceID: "codex:default",
-		Driver:             DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		Model:              "gpt-5.3-codex-spark",
 	}
-	verifAgainstCodex, err := reg.Resolve(ProfileSlotVerifier, parent, &codexAuthor)
+	verifAgainstCodex, err := reg.Resolve(agentproto.ProfileSlotVerifier, parent, &codexAuthor)
 	if err != nil {
 		t.Fatalf("Resolve verifier against Codex author: %v", err)
 	}
-	if VendorFamily(verifAgainstCodex) != DriverClaude {
+	if agentproto.VendorFamily(verifAgainstCodex) != agentproto.DriverClaude {
 		t.Fatalf("expected Claude verifier against Codex author, got %+v", verifAgainstCodex)
 	}
 
 	// 3. NextFailover walks FailoverChain and skips already-attempted slots.
-	planner, _ := reg.Get(ProfileSlotPlanner)
+	planner, _ := reg.Get(agentproto.ProfileSlotPlanner)
 	next1, ok := reg.NextFailover(planner, nil, parent)
-	if !ok || next1.ID != ProfileSlotExecutor {
+	if !ok || next1.ID != agentproto.ProfileSlotExecutor {
 		t.Fatalf("expected first failover to executor, got (%+v, %v)", next1, ok)
 	}
-	_, ok = reg.NextFailover(planner, map[string]bool{ProfileSlotExecutor: true}, parent)
+	_, ok = reg.NextFailover(planner, map[string]bool{agentproto.ProfileSlotExecutor: true}, parent)
 	if ok {
 		t.Fatal("expected failover exhaustion once executor already attempted")
 	}
@@ -82,27 +83,27 @@ func TestProfileRegistryBuiltInSlotsHeteroAndFailover(t *testing.T) {
 
 func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 	sw := NewProviderSwitchService()
-	codexProf := ExecutionProfile{
-		ID:                 ProfileSlotExecutor,
+	codexProf := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotExecutor,
 		ProviderInstanceID: "codex:default",
-		Driver:             DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		Model:              "gpt-5.4",
 		Effort:             "medium",
 	}
-	sess := Session{
+	sess := agentproto.Session{
 		ID:            "sess-sw",
-		RuntimeMode:   RuntimeModeFullAccess,
+		RuntimeMode:   agentproto.RuntimeModeFullAccess,
 		UserSelection: codexProf,
 	}
-	sess.BindProviderThread(DriverCodex, "codex:default", "", "thr-codex-1", 1000)
+	sess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", "thr-codex-1", 1000)
 
 	live := LiveSessionSnapshot{
 		Active:             true,
-		Driver:             DriverCodex,
+		Driver:             agentproto.DriverCodex,
 		ProviderInstanceID: "codex:default",
 		NativeThreadID:     "thr-codex-1",
 		Cwd:                "/repo",
-		RuntimeMode:        RuntimeModeFullAccess,
+		RuntimeMode:        agentproto.RuntimeModeFullAccess,
 		Model:              "gpt-5.4",
 		Effort:             "medium",
 	}
@@ -111,7 +112,7 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 	d1 := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     codexProf,
 		Cwd:         "/repo",
-		RuntimeMode: RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if d1.Kind != TransitionReuse {
 		t.Fatalf("expected reuse, got %+v", d1)
@@ -124,7 +125,7 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 	d2 := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     hotProf,
 		Cwd:         "/repo",
-		RuntimeMode: RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if d2.Kind != TransitionSwitchModelInSession {
 		t.Fatalf("expected switch_model_in_session, got %+v", d2)
@@ -134,24 +135,24 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 	d3 := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     codexProf,
 		Cwd:         "/repo",
-		RuntimeMode: RuntimeModeWorkspaceWrite,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if d3.Kind != TransitionRestartAndResume || d3.ResumeNativeThreadID != "thr-codex-1" {
 		t.Fatalf("expected restart_and_resume on thr-codex-1, got %+v", d3)
 	}
 
 	// 4. create_with_handoff (cross-vendor switch Codex -> Claude)
-	claudeProf := ExecutionProfile{
-		ID:                 ProfileSlotPlanner,
+	claudeProf := agentproto.ExecutionProfile{
+		ID:                 agentproto.ProfileSlotPlanner,
 		ProviderInstanceID: "claude:default",
-		Driver:             DriverClaude,
+		Driver:             agentproto.DriverClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 	}
 	d4 := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     claudeProf,
 		Cwd:         "/repo",
-		RuntimeMode: RuntimeModeFullAccess,
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 	})
 	if d4.Kind != TransitionCreateWithHandoff {
 		t.Fatalf("expected create_with_handoff, got %+v", d4)
@@ -164,7 +165,7 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 		"plan_to_exec",
 		"Execute approved plan Group 1",
 		multiByteDiff,
-		[]CommandSummary{{Command: "go test ./...", ExitCode: 1, StderrTail: multiByteTail}},
+		[]agentproto.CommandSummary{{Command: "go test ./...", ExitCode: 1, StderrTail: multiByteTail}},
 		[]string{"internal/agentsvc/types.go"},
 		[]string{"also check mobile build"},
 	)
@@ -175,8 +176,8 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 		t.Fatalf("StderrTail cap violated: len=%d validUTF8=%v", len(bundle.RecentCommands[0].StderrTail), utf8.ValidString(bundle.RecentCommands[0].StderrTail))
 	}
 
-	formatted := FormatHandoffContext(bundle) + conversationContextSeparator + "Run Wave 0 tests"
-	if stripped := StripConversationContext(formatted, sess); stripped != "Run Wave 0 tests" {
+	formatted := FormatHandoffContext(bundle) + agentproto.ConversationContextSeparator + "Run Wave 0 tests"
+	if stripped := agentproto.StripConversationContext(formatted, sess); stripped != "Run Wave 0 tests" {
 		t.Fatalf("expected StripConversationContext to strip handoff block, got %q", stripped)
 	}
 }
@@ -194,31 +195,31 @@ func TestStoreSchemaV2EnforcementAndSchedulerHost(t *testing.T) {
 	defer svc.Close()
 
 	// Default RuntimeMode normalization is full-access.
-	if got := NormalizeRuntimeMode(""); got != RuntimeModeFullAccess {
-		t.Fatalf("NormalizeRuntimeMode(\"\") = %q, want %q", got, RuntimeModeFullAccess)
+	if got := agentproto.NormalizeRuntimeMode(""); got != agentproto.RuntimeModeFullAccess {
+		t.Fatalf("NormalizeRuntimeMode(\"\") = %q, want %q", got, agentproto.RuntimeModeFullAccess)
 	}
 
 	proj, _, err := svc.AddProject("HostRepo", repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	parent, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:   proj.ID,
 		Title:       "Coordinator",
-		RuntimeMode: RuntimeModeWorkspaceWrite,
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parent.RuntimeMode != RuntimeModeWorkspaceWrite {
+	if parent.RuntimeMode != agentproto.RuntimeModeWorkspaceWrite {
 		t.Fatalf("expected explicit workspace-write preserved, got %q", parent.RuntimeMode)
 	}
 
 	// Custom profile persistence round-trip.
-	if _, _, err := svc.UpsertProfile(ExecutionProfile{
+	if _, _, err := svc.UpsertProfile(agentproto.ExecutionProfile{
 		ID:                 "fast-kimi",
 		ProviderInstanceID: "acp:kimi",
-		Driver:             DriverACP,
+		Driver:             agentproto.DriverACP,
 		Model:              "kimi-k2.5",
 	}); err != nil {
 		t.Fatalf("UpsertProfile: %v", err)
@@ -229,21 +230,21 @@ func TestStoreSchemaV2EnforcementAndSchedulerHost(t *testing.T) {
 		ParentSessionID: parent.ID,
 		SwarmID:         "sw-1",
 		MemberName:      "worker-a",
-		Role:            SessionRoleWorker,
+		Role:            agentproto.SessionRoleWorker,
 		Archetype:       "scoped_edit",
 		Mode:            "adaptive",
 	})
 	if err != nil {
 		t.Fatalf("SpawnChildSession: %v", err)
 	}
-	if !child.IsSwarmChild() || child.RuntimeMode != RuntimeModeWorkspaceWrite || child.Schedulers.Swarm == nil || child.Schedulers.Swarm.MemberName != "worker-a" {
+	if !child.IsSwarmChild() || child.RuntimeMode != agentproto.RuntimeModeWorkspaceWrite || child.Schedulers.Swarm == nil || child.Schedulers.Swarm.MemberName != "worker-a" {
 		t.Fatalf("unexpected child session: %+v", child)
 	}
 	if children := svc.ChildSessions(parent.ID); len(children) != 1 || children[0].ID != child.ID {
 		t.Fatalf("expected 1 child session, got %+v", children)
 	}
 
-	svc.RecordSessionCommand(child.ID, CommandSummary{
+	svc.RecordSessionCommand(child.ID, agentproto.CommandSummary{
 		Command:    "go test ./internal/agentsvc/...",
 		ExitCode:   0,
 		StderrTail: "ok",

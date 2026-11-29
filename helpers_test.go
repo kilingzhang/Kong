@@ -1,7 +1,7 @@
 package main
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 )
 
 import (
@@ -35,7 +35,7 @@ func agentBatch1StepIcon(item *agentRenderItem, p uiPalette, tones agentTones, a
 	}
 }
 
-func (a *app) agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
+func (a *app) agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
 	a.submitAgentTurn(agentTurnSubmitRequest{
 		SessionID: sessionID, BlockID: blockID, Prompt: prompt,
 		Model: model, Effort: effort, SandboxMode: sandboxMode, ServiceTier: serviceTier,

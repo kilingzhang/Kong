@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -15,7 +15,7 @@ type agentSidebarPreviewRequests struct {
 }
 
 type agentSidebarHoverCardRequest struct {
-	session agentsvc.Session
+	session agentproto.Session
 }
 
 const (

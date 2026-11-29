@@ -5,11 +5,11 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -20,20 +20,20 @@ func TestIndexDeltaRingCatchUpAndOverflow(t *testing.T) {
 	ring.reset(10)
 
 	// Record 3 sequential deltas: 10->11, 11->12, 12->13 (with archived change on 12->13).
-	ring.record(agentsvc.IndexDelta{
+	ring.record(agentproto.IndexDelta{
 		BaseRevision:     10,
 		Revision:         11,
-		UpsertedSessions: []agentsvc.Session{{ID: "s1", Title: "One"}},
+		UpsertedSessions: []agentproto.Session{{ID: "s1", Title: "One"}},
 	})
-	ring.record(agentsvc.IndexDelta{
+	ring.record(agentproto.IndexDelta{
 		BaseRevision:     11,
 		Revision:         12,
-		UpsertedSessions: []agentsvc.Session{{ID: "s2", Title: "Two"}},
+		UpsertedSessions: []agentproto.Session{{ID: "s2", Title: "Two"}},
 	})
-	ring.record(agentsvc.IndexDelta{
+	ring.record(agentproto.IndexDelta{
 		BaseRevision:             12,
 		Revision:                 13,
-		UpsertedArchivedSessions: []agentsvc.Session{{ID: "arch1", Title: "Archived"}},
+		UpsertedArchivedSessions: []agentproto.Session{{ID: "arch1", Title: "Archived"}},
 	})
 
 	// Exact revision hit -> unchanged.
@@ -60,7 +60,7 @@ func TestIndexDeltaRingCatchUpAndOverflow(t *testing.T) {
 
 	// Overflow past indexDeltaRingCapacity (>128 deltas) falls back to full snapshot.
 	for rev := uint64(16); rev <= 16+indexDeltaRingCapacity+5; rev++ {
-		ring.record(agentsvc.IndexDelta{
+		ring.record(agentproto.IndexDelta{
 			BaseRevision: rev - 1,
 			Revision:     rev,
 		})
@@ -101,7 +101,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 		t.Fatalf("CreateSession 1: %v", err)
 	}
 	srvA.mu.Lock()
-	srvA.broadcastAgentIndexLocked(agentsvc.ProjectIndexForWire(srvA.agent.Index()))
+	srvA.broadcastAgentIndexLocked(agentproto.ProjectIndexForWire(srvA.agent.Index()))
 	srvA.mu.Unlock()
 
 	var baseBoot kongrpc.BootstrapOutput
@@ -118,7 +118,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 		t.Fatalf("RenameSession: %v", err)
 	}
 	srvA.mu.Lock()
-	srvA.broadcastAgentIndexLocked(agentsvc.ProjectIndexForWire(srvA.agent.Index()))
+	srvA.broadcastAgentIndexLocked(agentproto.ProjectIndexForWire(srvA.agent.Index()))
 	srvA.mu.Unlock()
 
 	var deltaBoot kongrpc.BootstrapOutput
@@ -142,7 +142,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	applied := baseBoot.AgentIndex
 	for _, d := range deltaBoot.AgentIndexDeltas {
 		var ok bool
-		applied, ok = agentsvc.ApplyIndexDelta(applied, d)
+		applied, ok = agentproto.ApplyIndexDelta(applied, d)
 		if !ok {
 			t.Fatalf("ApplyIndexDelta failed on %+v", d)
 		}
@@ -204,7 +204,7 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, err := srvA.agent.SetThreadGoal(ctx, agentsvc.ThreadGoalSetOptions{
+	if _, err := srvA.agent.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 		SessionID: sess.ID,
 		Objective: "Ship fast attach",
 		Status:    "active",
@@ -213,7 +213,7 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 	}
 
 	// Fast attach (hydrate: false, after_seq: 0) must still return Goal.
-	var fastRes agentsvc.HydrateResult
+	var fastRes agentproto.HydrateResult
 	afterZero := uint64(0)
 	if _, err := cliA.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id": sess.ID,
@@ -228,10 +228,10 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 
 	// Same-revision mutated snapshot in broadcastAgentIndexLocked must reset deltaRing
 	// instead of leaving deltaRing stale with unchanged=true.
-	snap1 := agentsvc.ProjectIndexForWire(srvA.agent.Index())
+	snap1 := agentproto.ProjectIndexForWire(srvA.agent.Index())
 	srvA.mu.Lock()
 	srvA.broadcastAgentIndexLocked(snap1)
-	snap2 := agentsvc.ProjectIndexForWire(srvA.agent.Index())
+	snap2 := agentproto.ProjectIndexForWire(srvA.agent.Index())
 	snap2.Sessions[0].BackgroundTaskCount = 1
 	srvA.broadcastAgentIndexLocked(snap2)
 	_, unchanged, ok := srvA.agentSubState.deltaRing.catchUp(snap1.Revision, snap2.Revision, true)
@@ -246,7 +246,7 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 		t.Fatalf("NewOverlayStore: %v", err)
 	}
 	defer ovStore.Close()
-	if err := ovStore.Put("translation", sess.ID, "item-1", "h1", agentsvc.TurnItemOverlay{
+	if err := ovStore.Put("translation", sess.ID, "item-1", "h1", agentproto.TurnItemOverlay{
 		PluginID:    "translation",
 		Kind:        "assistant_translation",
 		Status:      "ready",
@@ -259,11 +259,11 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 		t.Fatalf("SessionMaxOverlayUpdatedAtMs = %d, want 777", got)
 	}
 	ovZero := int64(0)
-	if !overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentsvc.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ovZero}}) {
+	if !overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentproto.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ovZero}}) {
 		t.Fatal("expected overlayStoreHasNewerThanKnown=true when client OverlayVersion=0 and server=777")
 	}
 	ov777 := int64(777)
-	if overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentsvc.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov777}}) {
+	if overlayStoreHasNewerThanKnown(ovStore, sess.ID, []agentproto.KnownTurnFingerprint{{TurnID: "t1", Status: "completed", ItemCount: 1, OverlayVersion: &ov777}}) {
 		t.Fatal("expected overlayStoreHasNewerThanKnown=false when client matches server=777")
 	}
 }

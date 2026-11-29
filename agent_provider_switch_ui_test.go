@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -24,12 +25,12 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 		},
 		{
 			ID: "sw1", TurnID: "t2", Kind: "scheduler_event", Completed: true, Status: "completed",
-			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			SchedulerEvent: &agentproto.SchedulerEventMeta{
 				Module:       "switch",
-				EventKind:    agentsvc.EventKindProviderSwitch,
+				EventKind:    agentproto.EventKindProviderSwitch,
 				ReasonCode:   "full_thread_summary",
-				FromPhase:    agentsvc.EngineCodex,
-				ToPhase:      agentsvc.EngineClaude,
+				FromPhase:    agentproto.EngineCodex,
+				ToPhase:      agentproto.EngineClaude,
 				ToSlot:       "claude-opus-4-6",
 				TargetTurnID: "t2",
 			},

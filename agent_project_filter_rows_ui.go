@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strings"
@@ -23,7 +23,7 @@ type projectFilterPopoverCtx struct {
 	surf          agentSurfaceSpec
 	m             UIMetrics
 	tx            locales.Messages
-	filtered      []agentsvc.Project
+	filtered      []agentproto.Project
 	folderActions []projectFilterFolderAction
 	openFolder    func(string)
 	sheet         bool
@@ -85,8 +85,8 @@ func renderFilterMultiSelectBox(c *ui.Context, p uiPalette, tones agentTones, se
 
 func (a *app) renderProjectFilterSearchInputRow(
 	c *ui.Context, fc projectFilterPopoverCtx,
-	projectsInScope func(string) []agentsvc.Project,
-	runHighlightAction func([]agentsvc.Project, int) bool,
+	projectsInScope func(string) []agentproto.Project,
+	runHighlightAction func([]agentproto.Project, int) bool,
 ) {
 	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
 	filtered, sheet, disableMotion := fc.filtered, fc.sheet, fc.disableMotion
@@ -311,7 +311,7 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 }
 
 func (a *app) buildProjectFilterContextMenu(
-	tx locales.Messages, services ui.Services, projCopy agentsvc.Project,
+	tx locales.Messages, services ui.Services, projCopy agentproto.Project,
 	pinned, isVirtualCreation, canRevealProj bool,
 ) []phoneActionSheetItem {
 	newSessIc := agentSquarePenIcon
@@ -385,7 +385,7 @@ func (a *app) buildProjectFilterContextMenu(
 }
 
 func (a *app) renderProjectFilterSingleProjectRow(
-	c *ui.Context, fc projectFilterPopoverCtx, proj agentsvc.Project,
+	c *ui.Context, fc projectFilterPopoverCtx, proj agentproto.Project,
 	rowIdx int, rowH float32, activePill ui.Color,
 ) {
 	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx

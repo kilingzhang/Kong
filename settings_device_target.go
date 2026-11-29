@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
@@ -34,7 +34,7 @@ type remoteDeviceSettingsState struct {
 	p2pProbe        p2p.ProbeResult
 	codexAgyBins    remoteDevCodexAgyBinsState
 	extKongBins     remoteDevExtKongBinsState
-	profiles        []agentsvc.ExecutionProfile
+	profiles        []agentproto.ExecutionProfile
 	claudeForm      claudeSettingsFormState
 	agyForm         antigravitySettingsFormState
 	historyImport   historyImportState
@@ -67,22 +67,22 @@ type remoteDevCodexAgyBinsState struct {
 	codexBinaryLoaded  bool
 	codexBinaryLoading bool
 	codexBinaryBusy    bool
-	codexBinary        agentsvc.ProviderBinaryState
+	codexBinary        agentproto.ProviderBinaryState
 	agyBinaryLoaded    bool
 	agyBinaryLoading   bool
 	agyBinaryBusy      bool
-	agyBinary          agentsvc.ProviderBinaryState
+	agyBinary          agentproto.ProviderBinaryState
 }
 
 type remoteDevExtKongBinsState struct {
 	extCLILoaded       bool
 	extCLILoading      bool
 	extCLIBusy         map[string]bool
-	extCLIs            map[string]agentsvc.ProviderBinaryState
+	extCLIs            map[string]agentproto.ProviderBinaryState
 	kongCLILoaded      bool
 	kongCLILoading     bool
 	kongCLIReqBusy     bool
-	kongCLI            agentsvc.KongCLICommandState
+	kongCLI            agentproto.KongCLICommandState
 	kongCLIErrFallback string
 }
 
@@ -131,7 +131,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 			serverID: sid,
 			extKongBins: remoteDevExtKongBinsState{
 				extCLIBusy: make(map[string]bool),
-				extCLIs:    make(map[string]agentsvc.ProviderBinaryState),
+				extCLIs:    make(map[string]agentproto.ProviderBinaryState),
 			},
 		}
 		a.settings.remoteDevices[sid] = st
@@ -140,7 +140,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 		st.extKongBins.extCLIBusy = make(map[string]bool)
 	}
 	if st.extKongBins.extCLIs == nil {
-		st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
+		st.extKongBins.extCLIs = make(map[string]agentproto.ProviderBinaryState)
 	}
 	return st
 }
@@ -419,14 +419,14 @@ func (a *app) settingsTargetLabel(tx locales.Messages, targetID string) string {
 	}
 }
 
-func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentsvc.ProviderBinaryState) {
+func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentproto.ProviderBinaryState) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID || bin.Driver == "" {
 		return
 	}
 	a.ensureExtCLIMaps()
 	if a.agent.binExtB.extBinariesByServer[sid] == nil {
-		a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentsvc.ProviderBinaryState)
+		a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
 	}
 	a.agent.binExtB.extBinariesByServer[sid][bin.Driver] = bin
 	a.agent.binExtB.extBinariesServerLoaded[sid] = true
@@ -686,8 +686,8 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			var bin agentsvc.ProviderBinaryState
-			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &bin)
+			var bin agentproto.ProviderBinaryState
+			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.codexAgyBins.codexBinaryLoading = false
@@ -708,8 +708,8 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			var bin agentsvc.ProviderBinaryState
-			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &bin)
+			var bin agentproto.ProviderBinaryState
+			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
 					st.codexAgyBins.agyBinaryLoading = false
@@ -730,7 +730,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			var m map[string]agentsvc.ProviderBinaryState
+			var m map[string]agentproto.ProviderBinaryState
 			_, err := a.callServerNode(ctx, serverID, "provider.binary.list", nil, &m)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
@@ -740,7 +740,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 				st.extKongBins.extCLILoading = false
 				if err == nil {
 					if m == nil {
-						m = make(map[string]agentsvc.ProviderBinaryState)
+						m = make(map[string]agentproto.ProviderBinaryState)
 					}
 					st.extKongBins.extCLIs = m
 					st.extKongBins.extCLILoaded = true
@@ -755,7 +755,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 
 	if !st.extCatalogState.profilesLoading && (!st.extCatalogState.profilesLoaded || force) {
 		st.extCatalogState.profilesLoading = true
-		a.agentListProfiles(serverID, func(list []agentsvc.ExecutionProfile, err error) {
+		a.agentListProfiles(serverID, func(list []agentproto.ExecutionProfile, err error) {
 			st.extCatalogState.profilesLoading = false
 			if err == nil {
 				st.profiles = list

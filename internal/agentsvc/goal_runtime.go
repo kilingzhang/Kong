@@ -5,69 +5,70 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 )
 
 func (s *Service) startGoalCommand(
 	ctx context.Context,
 	sessionID string,
-	command GoalCommand,
-	opts TurnOptions,
-) (Session, string, error) {
+	command agentproto.GoalCommand,
+	opts agentproto.TurnOptions,
+) (agentproto.Session, string, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
-		return Session{}, "", ErrSessionNotFound
+		return agentproto.Session{}, "", ErrSessionNotFound
 	}
 
 	switch command.Type {
-	case GoalCommandShow:
+	case agentproto.GoalCommandShow:
 		if _, err := s.GetThreadGoal(ctx, sessionID); err != nil {
 			return sess, "", err
 		}
 		return sess, "", nil
-	case GoalCommandClear:
+	case agentproto.GoalCommandClear:
 		return sess, "", s.ClearThreadGoal(ctx, sessionID)
-	case GoalCommandPause:
+	case agentproto.GoalCommandPause:
 		current, err := s.GetThreadGoal(ctx, sessionID)
 		if err != nil {
 			return sess, "", err
 		}
 		if current == nil {
-			return sess, "", ErrNoGoal
+			return sess, "", agentproto.ErrNoGoal
 		}
-		if _, err := s.SetThreadGoal(ctx, ThreadGoalSetOptions{
+		if _, err := s.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Status:    "paused",
 		}); err != nil {
 			return sess, "", err
 		}
 		return sess, "", nil
-	case GoalCommandResume:
+	case agentproto.GoalCommandResume:
 		current, err := s.GetThreadGoal(ctx, sessionID)
 		if err != nil {
 			return sess, "", err
 		}
 		if current == nil {
-			return sess, "", ErrNoGoal
+			return sess, "", agentproto.ErrNoGoal
 		}
-		opts.titleSeed = current.Objective
+		opts.FallbackTitleSeed = current.Objective
 		updated, turnID, err := s.startTurnWithOptionsRaw(
 			ctx,
 			sessionID,
-			goalStartPrompt(current.Objective),
+			agentproto.GoalStartPrompt(current.Objective),
 			opts,
 		)
 		if err != nil {
 			return updated, "", err
 		}
-		if _, err := s.SetThreadGoal(ctx, ThreadGoalSetOptions{
+		if _, err := s.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Status:    "active",
 		}); err != nil {
 			return updated, turnID, err
 		}
 		return updated, turnID, nil
-	case GoalCommandSet:
-		if err := validateGoalObjective(command.Objective); err != nil {
+	case agentproto.GoalCommandSet:
+		if err := agentproto.ValidateGoalObjective(command.Objective); err != nil {
 			return sess, "", err
 		}
 		current, err := s.GetThreadGoal(ctx, sessionID)
@@ -79,7 +80,7 @@ func (s *Service) startGoalCommand(
 				return sess, "", err
 			}
 		}
-		if _, err := s.setThreadGoal(ctx, ThreadGoalSetOptions{
+		if _, err := s.setThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Objective: command.Objective,
 			Status:    "paused",
@@ -87,18 +88,18 @@ func (s *Service) startGoalCommand(
 			s.emitStoredGoalUpdate(sessionID)
 			return sess, "", err
 		}
-		opts.titleSeed = command.Objective
+		opts.FallbackTitleSeed = command.Objective
 		updated, turnID, err := s.startTurnWithOptionsRaw(
 			ctx,
 			sessionID,
-			goalStartPrompt(command.Objective),
+			agentproto.GoalStartPrompt(command.Objective),
 			opts,
 		)
 		if err != nil {
 			s.emitStoredGoalUpdate(sessionID)
 			return updated, "", err
 		}
-		if _, err := s.SetThreadGoal(ctx, ThreadGoalSetOptions{
+		if _, err := s.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Status:    "active",
 		}); err != nil {

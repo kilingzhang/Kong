@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 )
 
@@ -17,36 +17,36 @@ func codexBinBadge(c *ui.Context, p uiPalette, label string, bg, fg ui.Color) {
 
 func codexBinSourceLabel(tx locales.Messages, source string) string {
 	switch source {
-	case agentsvc.BinarySourceManaged:
+	case agentproto.BinarySourceManaged:
 		return tx.CodexBinSourceManaged()
-	case agentsvc.BinarySourceHomebrew:
+	case agentproto.BinarySourceHomebrew:
 		return tx.CodexBinSourceHomebrew()
-	case agentsvc.BinarySourceNpm:
+	case agentproto.BinarySourceNpm:
 		return tx.CodexBinSourceNpm()
-	case agentsvc.BinarySourcePnpm:
+	case agentproto.BinarySourcePnpm:
 		return tx.CodexBinSourcePnpm()
-	case agentsvc.BinarySourceBun:
+	case agentproto.BinarySourceBun:
 		return tx.CodexBinSourceBun()
-	case agentsvc.BinarySourceYarn:
+	case agentproto.BinarySourceYarn:
 		return tx.CodexBinSourceYarn()
-	case agentsvc.BinarySourceVolta:
+	case agentproto.BinarySourceVolta:
 		return tx.CodexBinSourceVolta()
-	case agentsvc.BinarySourceMise:
+	case agentproto.BinarySourceMise:
 		return tx.CodexBinSourceMise()
-	case agentsvc.BinarySourceNative:
+	case agentproto.BinarySourceNative:
 		return tx.CodexBinSourceNative()
-	case agentsvc.BinarySourceVitePlus:
+	case agentproto.BinarySourceVitePlus:
 		return tx.CodexBinSourceVitePlus()
-	case agentsvc.BinarySourceCustom:
+	case agentproto.BinarySourceCustom:
 		return tx.CodexBinSourceCustom()
-	case agentsvc.BinarySourceSystem:
+	case agentproto.BinarySourceSystem:
 		return tx.CodexBinSourceSystem()
 	default:
 		return ""
 	}
 }
 
-func codexBinStatusDotColor(p uiPalette, st agentsvc.ProviderBinaryState) ui.Color {
+func codexBinStatusDotColor(p uiPalette, st agentproto.ProviderBinaryState) ui.Color {
 	switch {
 	case st.ErrorKind != "" && st.ErrorKind != "cancelled" && !st.Installed:
 		return p.Danger
@@ -61,26 +61,26 @@ func codexBinStatusDotColor(p uiPalette, st agentsvc.ProviderBinaryState) ui.Col
 	}
 }
 
-func codexBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
+func codexBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
-	case agentsvc.BinaryPhaseChecking:
+	case agentproto.BinaryPhaseChecking:
 		return tx.CodexBinStatusChecking()
-	case agentsvc.BinaryPhaseDownloading:
+	case agentproto.BinaryPhaseDownloading:
 		dl := formatBinaryMegabytes(st.DownloadedBytes)
 		tot := "?"
 		if st.TotalBytes > 0 {
 			tot = formatBinaryMegabytes(st.TotalBytes)
 		}
 		return tx.CodexBinStatusDownloadingFmt(dl, tot)
-	case agentsvc.BinaryPhaseExtracting:
+	case agentproto.BinaryPhaseExtracting:
 		return tx.CodexBinStatusExtracting()
-	case agentsvc.BinaryPhaseVerifying:
+	case agentproto.BinaryPhaseVerifying:
 		return tx.CodexBinStatusVerifying()
-	case agentsvc.BinaryPhaseUpdating:
+	case agentproto.BinaryPhaseUpdating:
 		return tx.CodexBinStatusUpdating()
-	case agentsvc.BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseRemoving:
 		return tx.CodexBinStatusRemoving()
-	case agentsvc.BinaryPhaseCancelled:
+	case agentproto.BinaryPhaseCancelled:
 		if !st.Installed {
 			return tx.CodexBinStatusCancelled()
 		}
@@ -97,7 +97,7 @@ func codexBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState)
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func codexBinErrorMessage(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
+func codexBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""
@@ -133,15 +133,15 @@ func codexBinErrorMessage(tx locales.Messages, st agentsvc.ProviderBinaryState) 
 	}
 }
 
-func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.ProviderBinaryState) string {
+func extCliStatusSummary(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
-	case agentsvc.BinaryPhaseChecking:
+	case agentproto.BinaryPhaseChecking:
 		return tx.ExtCliStatusCheckingFmt(title)
-	case agentsvc.BinaryPhaseUpdating, agentsvc.BinaryPhaseDownloading, agentsvc.BinaryPhaseExtracting, agentsvc.BinaryPhaseVerifying:
+	case agentproto.BinaryPhaseUpdating, agentproto.BinaryPhaseDownloading, agentproto.BinaryPhaseExtracting, agentproto.BinaryPhaseVerifying:
 		return tx.ExtCliStatusUpdatingFmt(title)
-	case agentsvc.BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseRemoving:
 		return tx.ExtCliStatusRemovingFmt(title)
-	case agentsvc.BinaryPhaseCancelled:
+	case agentproto.BinaryPhaseCancelled:
 		if !st.Installed {
 			return tx.CodexBinStatusCancelled()
 		}
@@ -155,7 +155,7 @@ func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.Provider
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func extCliErrorMessage(tx locales.Messages, title string, st agentsvc.ProviderBinaryState) string {
+func extCliErrorMessage(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "install_unavailable":
 		return tx.ExtCliErrInstallUnavailFmt(st.ErrorDetail)
@@ -166,26 +166,26 @@ func extCliErrorMessage(tx locales.Messages, title string, st agentsvc.ProviderB
 	}
 }
 
-func agyBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
+func agyBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
-	case agentsvc.BinaryPhaseChecking:
+	case agentproto.BinaryPhaseChecking:
 		return tx.AgyBinStatusChecking()
-	case agentsvc.BinaryPhaseDownloading:
+	case agentproto.BinaryPhaseDownloading:
 		dl := formatBinaryMegabytes(st.DownloadedBytes)
 		tot := "?"
 		if st.TotalBytes > 0 {
 			tot = formatBinaryMegabytes(st.TotalBytes)
 		}
 		return tx.AgyBinStatusDownloadingFmt(dl, tot)
-	case agentsvc.BinaryPhaseExtracting:
+	case agentproto.BinaryPhaseExtracting:
 		return tx.AgyBinStatusExtracting()
-	case agentsvc.BinaryPhaseVerifying:
+	case agentproto.BinaryPhaseVerifying:
 		return tx.AgyBinStatusVerifying()
-	case agentsvc.BinaryPhaseUpdating:
+	case agentproto.BinaryPhaseUpdating:
 		return tx.AgyBinStatusUpdating()
-	case agentsvc.BinaryPhaseRemoving:
+	case agentproto.BinaryPhaseRemoving:
 		return tx.AgyBinStatusRemoving()
-	case agentsvc.BinaryPhaseCancelled:
+	case agentproto.BinaryPhaseCancelled:
 		if !st.Installed {
 			return tx.CodexBinStatusCancelled()
 		}
@@ -199,7 +199,7 @@ func agyBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState) s
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func agyBinErrorMessage(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
+func agyBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""

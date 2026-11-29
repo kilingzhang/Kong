@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -25,7 +26,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
@@ -105,7 +105,7 @@ func setupFilePreviewFixtures(t *testing.T, repoDir string) (serviceGoPath, read
 	return serviceGoPath, readmePath, imagePath, binPath
 }
 
-func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *app, agentsvc.Project, agentsvc.Session, agentsvc.Session, string, string, string, string) {
+func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *app, agentproto.Project, agentproto.Session, agentproto.Session, string, string, string, string) {
 	t.Helper()
 	h := newAgentTestHarness(t, nil)
 	repoDir := h.repoDir
@@ -121,11 +121,11 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	a.motion = int(motionOff) // deterministic 1-frame settle unless explicitly testing motion
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gpt-6.1-sol",
 				Model:                  "gpt-6.1-sol",
@@ -315,9 +315,9 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		"Key findings in project:\n\n1. History turns need tool conversion. See [service.go:1090](%s:1090).\n\n2. Startup hydration fallback. See [service.go:349](%s:349).\n\n3. Approval policy inline: `internal/codexsvc/service.go:660` and [README.md](%s).\n",
 		svcGo, svcGo, readme,
 	)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-fp"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-fp", ItemID: "u-fp", Text: "理解下当前项目"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-fp"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-fp", ItemID: "u-fp", Text: "理解下当前项目"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  s1.ID,
 		TurnID:     "t-fp",
@@ -326,7 +326,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		DurationMs: 1200,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-fp", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-fp", Status: "completed"})
 	tt.Frame()
 
 	// 1. Click service.go:1090 -> opens right split preview and centers line 1090.
@@ -888,9 +888,9 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 		"我再沿着会话执行和恢复链路看一层，重点判断哪些能力最影响日常使用。\n\n1. **恢复历史完整还原工作过程**\n\n当前恢复路径只保留了基础条目，建议补全工具轨迹。见 [service.go:1090](%s:1090)。\n\n2. **恢复失败与空历史区分**\n\n`HydrateSession` 会在启动失败时返回已有元数据。见 [service.go:349](%s:349) 或 `%s:660`。\n\n3. **项目文档**\n\n参见 [README.md](%s)。\n",
 		svcGo, svcGo, "internal/agentsvc/service.go", readme,
 	)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-snap", ItemID: "u-snap", Text: "理解下当前项目"})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-snap", ItemID: "u-snap", Text: "理解下当前项目"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  s1.ID,
 		TurnID:     "t-snap",
@@ -899,7 +899,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 		DurationMs: 1400,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-snap", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-snap", Status: "completed"})
 	tt.Frame()
 
 	clickFileLink(t, tt, "service.go:1090")
@@ -965,10 +965,10 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-gpu-host"
 
-	projA := agentsvc.Project{ID: "proj-a", Name: "utility-x-cli", RootPath: remoteRoot}
-	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Offline session"}
-	projB := agentsvc.Project{ID: "proj-b", Name: "utility-x-cli", RootPath: remoteRoot}
-	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
+	projA := agentproto.Project{ID: "proj-a", Name: "utility-x-cli", RootPath: remoteRoot}
+	sessA := agentproto.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Offline session"}
+	projB := agentproto.Project{ID: "proj-b", Name: "utility-x-cli", RootPath: remoteRoot}
+	sessB := agentproto.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
 
 	a.gw.mu.Lock()
 	a.gw.hosts = []kongproto.HostRecord{hostARec, hostBRec}
@@ -976,9 +976,9 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 		record:    hostARec,
 		connected: false,
 		status:    kongproto.ServerStatus{HostID: "remote-a-host"},
-		agentIndex: qualifyAgentIndex("host-a", agentsvc.IndexSnapshot{
-			Projects: []agentsvc.Project{projA},
-			Sessions: []agentsvc.Session{sessA},
+		agentIndex: qualifyAgentIndex("host-a", agentproto.IndexSnapshot{
+			Projects: []agentproto.Project{projA},
+			Sessions: []agentproto.Session{sessA},
 		}),
 	}}
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
@@ -987,9 +987,9 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 		connected:     true,
 		transportKind: "ssh",
 		status:        remoteStatus,
-		agentIndex: qualifyAgentIndex("gpu-box", agentsvc.IndexSnapshot{
-			Projects: []agentsvc.Project{projB},
-			Sessions: []agentsvc.Session{sessB},
+		agentIndex: qualifyAgentIndex("gpu-box", agentproto.IndexSnapshot{
+			Projects: []agentproto.Project{projB},
+			Sessions: []agentproto.Session{sessB},
 		}),
 	}}
 	a.gw.mu.Unlock()

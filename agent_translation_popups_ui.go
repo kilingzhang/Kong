@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/translate"
 	"kong/locales"
 	"strconv"
@@ -17,7 +17,7 @@ func mapBoolInt(b bool, tVal, fVal int) int {
 	return fVal
 }
 
-func (a *app) itemTranslationOverlay(item *agentRenderItem) *agentsvc.TurnItemOverlay {
+func (a *app) itemTranslationOverlay(item *agentRenderItem) *agentproto.TurnItemOverlay {
 	if a == nil || item == nil || !a.prefs.Translation.Enabled || item.ExtensionOverlays == nil {
 		return nil
 	}
@@ -27,7 +27,7 @@ func (a *app) itemTranslationOverlay(item *agentRenderItem) *agentsvc.TurnItemOv
 // persistedUserTranslationOverlay returns a stored user_translation overlay even when
 // the translation plugin is currently disabled or MeshProfile has not finished loading,
 // so historical user bubbles never hide what the user actually wrote behind English text.
-func persistedUserTranslationOverlay(item *agentRenderItem) *agentsvc.TurnItemOverlay {
+func persistedUserTranslationOverlay(item *agentRenderItem) *agentproto.TurnItemOverlay {
 	if item == nil || item.ExtensionOverlays == nil {
 		return nil
 	}

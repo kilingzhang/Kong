@@ -5,11 +5,10 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
-	"kong/internal/devicesvc"
 	"kong/internal/kongproto"
 )
 
@@ -23,7 +22,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.configure", "Configure device hub, agent device access, and onboarding completion", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.ConfigureInput
+		var in kongproto.ConfigureInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.configure payload: " + err.Error()}
@@ -34,7 +33,7 @@ func (s *Server) registerDeviceMethods() {
 			return nil, &kongproto.APIError{Code: "device_error", Message: err.Error()}
 		}
 		if s.sched != nil && s.sched.Gateway != nil {
-			s.sched.Gateway.SetDeviceEligible(func(sess *agentsvc.Session) bool {
+			s.sched.Gateway.SetDeviceEligible(func(sess *agentproto.Session) bool {
 				return s.devices != nil && s.devices.AgentAccessEnabled()
 			})
 		}
@@ -42,7 +41,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.list", "Refresh device list, inspect tool versions, update a tool, or retry a host", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.ListInput
+		var in kongproto.ListInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.list payload: " + err.Error()}
@@ -56,7 +55,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.open", "Boot/attach a simulator or emulator and open a device session for a thread", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.OpenInput
+		var in kongproto.OpenInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.open payload: " + err.Error()}
 		}
@@ -71,7 +70,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.close", "Close one or all device sessions for a thread (optionally shutting down)", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.CloseInput
+		var in kongproto.CloseInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.close payload: " + err.Error()}
 		}
@@ -82,7 +81,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.shutdown", "Shut down a running simulator or emulator", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.ShutdownInput
+		var in kongproto.ShutdownInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.shutdown payload: " + err.Error()}
 		}
@@ -93,7 +92,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.detail", "Read live device settings and foreground app", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.DetailInput
+		var in kongproto.DetailInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.detail payload: " + err.Error()}
 		}
@@ -105,7 +104,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.action", "Execute a typed device action and return updated device detail", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.ActionInput
+		var in kongproto.ActionInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.action payload: " + err.Error()}
 		}
@@ -117,7 +116,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.screenshot", "Capture a PNG screenshot from a running simulator or emulator", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.ScreenshotInput
+		var in kongproto.ScreenshotInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid device.screenshot payload: " + err.Error()}
 		}
@@ -136,7 +135,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.ssh_hosts.test", "Probe an SSH device host without installing tools", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var cfg devicesvc.SSHHostConfig
+		var cfg kongproto.SSHHostConfig
 		if err := json.Unmarshal(payload, &cfg); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid SSH host config: " + err.Error()}
 		}
@@ -148,7 +147,7 @@ func (s *Server) registerDeviceMethods() {
 	})
 
 	s.RegisterMethod("device.ssh_hosts.save", "Save configured SSH device hosts", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in devicesvc.SaveSSHHostsInput
+		var in kongproto.SaveSSHHostsInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid SSH hosts payload: " + err.Error()}
 		}
@@ -167,7 +166,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 		return
 	}
 	gw := s.sched.Gateway
-	gw.SetDeviceEligible(func(sess *agentsvc.Session) bool {
+	gw.SetDeviceEligible(func(sess *agentproto.Session) bool {
 		return s.devices != nil && s.devices.AgentAccessEnabled()
 	})
 
@@ -176,11 +175,11 @@ func (s *Server) registerDeviceMCPHandlers() {
 			HostID string `json:"hostId"`
 		}
 		_ = json.Unmarshal(args, &in)
-		st, err := s.devices.List(ctx, devicesvc.ListInput{})
+		st, err := s.devices.List(ctx, kongproto.ListInput{})
 		if err != nil {
 			return nil, err
 		}
-		if st.HostStatus == devicesvc.HostStatusDisabled {
+		if st.HostStatus == kongproto.HostStatusDisabled {
 			return nil, &ctrlmcp.GatewayError{
 				Code:    ctrlmcp.ErrCodeCapabilityDenied,
 				Tool:    ctrlmcp.ToolDeviceList,
@@ -192,7 +191,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 		devs := st.Devices
 		statuses := st.HostStatuses
 		if hostFilter != "" {
-			var fHosts []devicesvc.HostSummary
+			var fHosts []kongproto.HostSummary
 			for _, h := range st.Hosts {
 				if h.ID == hostFilter || strings.EqualFold(h.Label, hostFilter) {
 					hostFilter = h.ID
@@ -200,14 +199,14 @@ func (s *Server) registerDeviceMCPHandlers() {
 				}
 			}
 			hosts = fHosts
-			var fDevs []devicesvc.DeviceSummary
+			var fDevs []kongproto.DeviceSummary
 			for _, d := range st.Devices {
 				if d.HostID == hostFilter {
 					fDevs = append(fDevs, d)
 				}
 			}
 			devs = fDevs
-			fStatuses := map[string]devicesvc.HostStatusEntry{}
+			fStatuses := map[string]kongproto.HostStatusEntry{}
 			if v, ok := st.HostStatuses[hostFilter]; ok {
 				fStatuses[hostFilter] = v
 			}
@@ -234,7 +233,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 	_ = gw.SetToolHandler(ctrlmcp.ToolDeviceOpen, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		var in struct {
 			DeviceID string             `json:"deviceId"`
-			Platform devicesvc.Platform `json:"platform"`
+			Platform kongproto.Platform `json:"platform"`
 			HostID   string             `json:"hostId"`
 		}
 		_ = json.Unmarshal(args, &in)
@@ -252,7 +251,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 		}
 		_ = json.Unmarshal(args, &in)
 		sessions := s.devices.SessionsForThread(caller.SessionID)
-		var target *devicesvc.DeviceSession
+		var target *kongproto.DeviceSession
 		if strings.TrimSpace(in.DeviceID) == "" {
 			for i := len(sessions) - 1; i >= 0; i-- {
 				if in.HostID == "" || sessions[i].HostID == in.HostID {
@@ -279,7 +278,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 				Message: msg,
 			}
 		}
-		shot, err := s.devices.Screenshot(ctx, devicesvc.ScreenshotInput{
+		shot, err := s.devices.Screenshot(ctx, kongproto.ScreenshotInput{
 			HostID:   target.HostID,
 			DeviceID: target.DeviceID,
 		})
@@ -304,7 +303,7 @@ func (s *Server) registerDeviceMCPHandlers() {
 			Shutdown bool   `json:"shutdown"`
 		}
 		_ = json.Unmarshal(args, &in)
-		if err := s.devices.Close(ctx, devicesvc.CloseInput{
+		if err := s.devices.Close(ctx, kongproto.CloseInput{
 			ThreadID: caller.SessionID,
 			HostID:   in.HostID,
 			DeviceID: in.DeviceID,

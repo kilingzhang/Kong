@@ -3,12 +3,12 @@
 package worktree
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongdb"
 )
 
@@ -48,7 +48,7 @@ func TestResolveAndValidateManagedWorktreePath(t *testing.T) {
 		t.Fatalf("filesystem root should be rejected")
 	}
 
-	settings := agentsvc.WorktreeSettings{
+	settings := agentproto.WorktreeSettings{
 		WorktreesDirectory:           customDir,
 		PreviousWorktreesDirectories: []string{prevDir},
 	}

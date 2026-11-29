@@ -1,11 +1,10 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 const (
@@ -133,11 +132,11 @@ func resolveThreadLineageWindow(total, visibleCount int) (shown, hidden int) {
 
 func isFinishedThreadSubagentStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case agentsvc.SubagentStatusCompleted,
-		agentsvc.SubagentStatusFailed,
+	case agentproto.SubagentStatusCompleted,
+		agentproto.SubagentStatusFailed,
 		"error",
 		"cancelled",
-		agentsvc.SubagentStatusInterrupted,
+		agentproto.SubagentStatusInterrupted,
 		"idle":
 		return true
 	default:

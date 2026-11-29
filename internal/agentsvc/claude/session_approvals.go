@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ func (s *Session) evaluateUserDialog(ctx context.Context, turnID, requestID stri
 		return nil, fmt.Errorf("unsupported user dialog kind: %s", kind)
 	}
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
-	if cfg.IdleCompactionMode == agentsvc.ClaudeIdleCompactionNever {
+	if cfg.IdleCompactionMode == agentproto.ClaudeIdleCompactionNever {
 		return map[string]any{"behavior": "completed", "result": "continue"}, nil
 	}
 	if s.onApproval == nil {
@@ -41,7 +42,7 @@ func (s *Session) evaluateUserDialog(ctx context.Context, turnID, requestID stri
 		RequestID:      "user-dialog:" + requestID,
 		TurnID:         turnID,
 		ItemID:         "user-dialog:" + requestID,
-		Kind:           agentsvc.PendingRequestUserInput,
+		Kind:           agentproto.PendingRequestUserInput,
 		ToolName:       "AskUserQuestion",
 		Cwd:            s.cwd,
 		Arguments:      argsRaw,
@@ -108,7 +109,7 @@ func (s *Session) evaluateMCPElicitation(ctx context.Context, turnID, requestID 
 		RequestID:      "mcp-elicitation:" + requestID,
 		TurnID:         turnID,
 		ItemID:         "mcp-elicitation:" + requestID,
-		Kind:           agentsvc.PendingRequestMcpElicitation,
+		Kind:           agentproto.PendingRequestMcpElicitation,
 		ToolName:       serverName,
 		Command:        message,
 		DecisionReason: message,
@@ -169,7 +170,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		if isAskUser {
 			return map[string]any{"behavior": "deny", "message": "No interactive user input handler is attached for AskUserQuestion."}
 		}
-		if s.runtimeMode == agentsvc.RuntimeModeFullAccess {
+		if s.runtimeMode == agentproto.RuntimeModeFullAccess {
 			return map[string]any{"behavior": "allow", "updatedInput": updatedInput}
 		}
 		return map[string]any{"behavior": "deny", "message": "No approval handler configured for restricted runtime mode."}
@@ -218,14 +219,14 @@ func (s *Session) handleExitPlanModeApproval(turnID string, payload protocol.Can
 	s.mu.Unlock()
 	if planMD := protocol.ParseExitPlanMode(payload.Input); planMD != "" {
 		itemID := firstNonEmptyString(strings.TrimSpace(payload.ToolUseID), turnID+"-plan")
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			ItemID:    itemID,
 			Status:    "completed",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:     itemID,
 				Kind:   "plan",
 				Source: "proposed",
@@ -256,20 +257,20 @@ func denyWithToolUseID(toolUseID, message string) map[string]any {
 	return resp
 }
 
-func classifyApprovalTool(toolName string, updatedInput map[string]any) (agentsvc.PendingRequestKind, string) {
+func classifyApprovalTool(toolName string, updatedInput map[string]any) (agentproto.PendingRequestKind, string) {
 	switch strings.ToLower(toolName) {
 	case "askuserquestion":
-		return agentsvc.PendingRequestUserInput, ""
+		return agentproto.PendingRequestUserInput, ""
 	case "edit", "write", "multiedit", "notebookedit":
-		return agentsvc.PendingRequestFileChange, ""
+		return agentproto.PendingRequestFileChange, ""
 	case "bash":
 		cmd, _ := updatedInput["command"].(string)
-		return agentsvc.PendingRequestCommandExecution, cmd
+		return agentproto.PendingRequestCommandExecution, cmd
 	default:
 		if strings.HasPrefix(toolName, "mcp__") {
-			return agentsvc.PendingRequestDynamicToolCall, ""
+			return agentproto.PendingRequestDynamicToolCall, ""
 		}
-		return agentsvc.PendingRequestCommandExecution, ""
+		return agentproto.PendingRequestCommandExecution, ""
 	}
 }
 

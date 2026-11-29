@@ -5,6 +5,7 @@ package swarm
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 
 	"kong/internal/agentsvc"
@@ -21,9 +22,9 @@ type swarmWorkerLaunchSpec struct {
 	effectiveMode   string
 	forkFromID      string
 	channels        []string
-	resolvedProfile agentsvc.ExecutionProfile
-	initialOrc      *agentsvc.OrchestratorState
-	verifierHandoff *agentsvc.HandoffBundle
+	resolvedProfile agentproto.ExecutionProfile
+	initialOrc      *agentproto.OrchestratorState
+	verifierHandoff *agentproto.HandoffBundle
 	needsWorktree   bool
 }
 
@@ -32,7 +33,7 @@ func (m *Module) handleAdd(ctx context.Context, caller callerIdentity, args Mana
 	if err != nil {
 		return ManageResult{}, fmt.Errorf("%w: valid member name is required", ErrInvalidArgument)
 	}
-	if baseName == agentsvc.SessionRoleCoordinator {
+	if baseName == agentproto.SessionRoleCoordinator {
 		return ManageResult{}, fmt.Errorf("%w: reserved member name %q", ErrInvalidArgument, baseName)
 	}
 	archetype, err := NormalizeArchetype(args.Archetype)
@@ -83,7 +84,7 @@ func (m *Module) handleAdd(ctx context.Context, caller callerIdentity, args Mana
 		}
 	}
 
-	var added []agentsvc.SwarmMemberStatus
+	var added []agentproto.SwarmMemberStatus
 	var seqs []int64
 	channels := NormalizeChannels(args.Channels)
 
@@ -152,19 +153,19 @@ func buildSwarmAddTargets(baseName string, args ManageArgs) []swarmAddTarget {
 	return targets
 }
 
-func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, archetype, effectiveMode string, coordSess agentsvc.Session, targetBrief string) (swarmWorkerLaunchSpec, error) {
+func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, archetype, effectiveMode string, coordSess agentproto.Session, targetBrief string) (swarmWorkerLaunchSpec, error) {
 	spec := swarmWorkerLaunchSpec{
-		role:          agentsvc.SessionRoleWorker,
+		role:          agentproto.SessionRoleWorker,
 		archetype:     archetype,
 		effectiveMode: effectiveMode,
 	}
 	if archetype == ArchetypeVerify {
-		spec.role = agentsvc.SessionRoleVerifier
+		spec.role = agentproto.SessionRoleVerifier
 	}
 
 	if effectiveMode == ModeStrict {
 		// Strict mode: all workers inherit Coordinator's single profile without embedded Orchestrator or hot promotion.
-		prof, err := m.host.ResolveProfile(agentsvc.ProfileSlotInherit, coordSess, nil)
+		prof, err := m.host.ResolveProfile(agentproto.ProfileSlotInherit, coordSess, nil)
 		if err != nil {
 			prof = coordSess.UserSelection.Clone()
 		}
@@ -173,7 +174,7 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 	} else {
 		switch archetype {
 		case ArchetypeResearch:
-			slot := firstNonEmpty(args.Profile, agentsvc.ProfileSlotResearcher)
+			slot := firstNonEmpty(args.Profile, agentproto.ProfileSlotResearcher)
 			prof, err := m.host.ResolveProfile(slot, caller.session, nil)
 			if err != nil {
 				return swarmWorkerLaunchSpec{}, err
@@ -181,7 +182,7 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 			spec.resolvedProfile = prof
 
 		case ArchetypeScopedEdit:
-			slot := firstNonEmpty(args.Profile, agentsvc.ProfileSlotExecutor)
+			slot := firstNonEmpty(args.Profile, agentproto.ProfileSlotExecutor)
 			prof, err := m.host.ResolveProfile(slot, caller.session, nil)
 			if err != nil {
 				return swarmWorkerLaunchSpec{}, err
@@ -190,23 +191,23 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 			spec.needsWorktree = true
 
 		case ArchetypeComplexModule:
-			slot := firstNonEmpty(args.Profile, agentsvc.ProfileSlotPlanner)
+			slot := firstNonEmpty(args.Profile, agentproto.ProfileSlotPlanner)
 			prof, err := m.host.ResolveProfile(slot, caller.session, nil)
 			if err != nil {
 				return swarmWorkerLaunchSpec{}, err
 			}
 			spec.resolvedProfile = prof
 			spec.needsWorktree = true
-			spec.initialOrc = &agentsvc.OrchestratorState{
+			spec.initialOrc = &agentproto.OrchestratorState{
 				Enabled:      true,
 				Phase:        "plan",
-				PlannerSlot:  agentsvc.ProfileSlotPlanner,
-				ExecutorSlot: agentsvc.ProfileSlotExecutor,
+				PlannerSlot:  agentproto.ProfileSlotPlanner,
+				ExecutorSlot: agentproto.ProfileSlotExecutor,
 			}
 
 		case ArchetypeVerify:
 			authorProf, authorSessID := m.resolveAuthorForVerifier(caller, args.Author)
-			slot := firstNonEmpty(args.Profile, agentsvc.ProfileSlotVerifier)
+			slot := firstNonEmpty(args.Profile, agentproto.ProfileSlotVerifier)
 			prof, err := m.host.ResolveProfile(slot, caller.session, authorProf)
 			if err != nil {
 				return swarmWorkerLaunchSpec{}, err
@@ -232,7 +233,7 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 	return spec, nil
 }
 
-func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdentity, tgt swarmAddTarget, spec swarmWorkerLaunchSpec) (agentsvc.SwarmMemberStatus, int64, error) {
+func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdentity, tgt swarmAddTarget, spec swarmWorkerLaunchSpec) (agentproto.SwarmMemberStatus, int64, error) {
 	var leaseID string
 	wtMgr := m.host.Worktrees()
 	if spec.needsWorktree && wtMgr != nil {
@@ -243,7 +244,7 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 			Branch:      fmt.Sprintf("swarm/%s/%s", caller.swarmID, tgt.name),
 		})
 		if err != nil {
-			return agentsvc.SwarmMemberStatus{}, 0, fmt.Errorf("acquire worktree for %s: %w", tgt.name, err)
+			return agentproto.SwarmMemberStatus{}, 0, fmt.Errorf("acquire worktree for %s: %w", tgt.name, err)
 		}
 		leaseID = lease.ID
 	}
@@ -259,9 +260,9 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 		Mode:              spec.effectiveMode,
 		Profile:           spec.resolvedProfile,
 		WorktreeLeaseID:   leaseID,
-		InitialSchedulers: agentsvc.SessionSchedulers{
+		InitialSchedulers: agentproto.SessionSchedulers{
 			Orchestrator: spec.initialOrc,
-			Swarm: &agentsvc.SwarmBinding{
+			Swarm: &agentproto.SwarmBinding{
 				SwarmID:    caller.swarmID,
 				MemberName: tgt.name,
 				Archetype:  spec.archetype,
@@ -274,7 +275,7 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 		if leaseID != "" && wtMgr != nil {
 			_ = wtMgr.Release(ctx, leaseID, true)
 		}
-		return agentsvc.SwarmMemberStatus{}, 0, fmt.Errorf("spawn worker %s: %w", tgt.name, err)
+		return agentproto.SwarmMemberStatus{}, 0, fmt.Errorf("spawn worker %s: %w", tgt.name, err)
 	}
 
 	nowMs := m.nowFn().UnixMilli()
@@ -296,14 +297,14 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 		if leaseID != "" && wtMgr != nil {
 			_ = wtMgr.Release(ctx, leaseID, true)
 		}
-		return agentsvc.SwarmMemberStatus{}, 0, err
+		return agentproto.SwarmMemberStatus{}, 0, err
 	}
 
 	briefText := fmt.Sprintf("@%s %s", tgt.name, tgt.brief)
 	if tgt.brief == "" {
 		briefText = fmt.Sprintf("@%s joined as %s (%s)", tgt.name, spec.archetype, spec.effectiveMode)
 	}
-	msg, err := m.board.AppendMessage(caller.swarmID, agentsvc.SwarmBoardMessage{
+	msg, err := m.board.AppendMessage(caller.swarmID, agentproto.SwarmBoardMessage{
 		Sender:          caller.member.Name,
 		SenderSessionID: caller.session.ID,
 		Kind:            MessageKindBrief,
@@ -319,7 +320,7 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 		if leaseID != "" && wtMgr != nil {
 			_ = wtMgr.Release(ctx, leaseID, true)
 		}
-		return agentsvc.SwarmMemberStatus{}, 0, err
+		return agentproto.SwarmMemberStatus{}, 0, err
 	}
 
 	if gw := m.host.Gateway(); gw != nil {
@@ -330,7 +331,7 @@ func (m *Module) spawnAndWakeSwarmMember(ctx context.Context, caller callerIdent
 	profCopy := spec.resolvedProfile.Clone()
 	_ = m.host.WakeSession(ctx, childSess.ID, briefText, &profCopy, spec.verifierHandoff)
 
-	return agentsvc.SwarmMemberStatus{
+	return agentproto.SwarmMemberStatus{
 		Name:            rec.Name,
 		SessionID:       rec.SessionID,
 		Role:            rec.Role,

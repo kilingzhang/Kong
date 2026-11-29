@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"time"
 )
 
@@ -21,10 +22,10 @@ func (s *Service) currentTime() time.Time {
 }
 
 func (s *Service) initAutoArchivePolicy() {
-	cfg := ArchivePolicyConfig{SettledAfter: DefaultAutoArchiveSettledAfter}
-	var loaded ArchivePolicyConfig
+	cfg := agentproto.ArchivePolicyConfig{SettledAfter: agentproto.DefaultAutoArchiveSettledAfter}
+	var loaded agentproto.ArchivePolicyConfig
 	if s.readConfigJSON(agentArchivePolicyConfigKey, &loaded) {
-		cfg = NormalizeArchivePolicyConfig(loaded)
+		cfg = agentproto.NormalizeArchivePolicyConfig(loaded)
 	}
 	s.archiveSweep.autoArchiveMu.Lock()
 	s.archiveSweep.autoArchiveCfg = cfg
@@ -35,22 +36,22 @@ func (s *Service) initAutoArchivePolicy() {
 	cancel()
 }
 
-func (s *Service) persistArchivePolicy(cfg ArchivePolicyConfig) {
+func (s *Service) persistArchivePolicy(cfg agentproto.ArchivePolicyConfig) {
 	_ = s.writeConfigJSON(agentArchivePolicyConfigKey, cfg)
 }
 
 // ArchivePolicy returns the active persisted auto-archive policy.
-func (s *Service) ArchivePolicy() ArchivePolicyConfig {
+func (s *Service) ArchivePolicy() agentproto.ArchivePolicyConfig {
 	s.archiveSweep.autoArchiveMu.Lock()
 	cfg := s.archiveSweep.autoArchiveCfg
 	s.archiveSweep.autoArchiveMu.Unlock()
-	return NormalizeArchivePolicyConfig(cfg)
+	return agentproto.NormalizeArchivePolicyConfig(cfg)
 }
 
 // ConfigureArchivePolicy persists and applies the auto-archive policy, immediately
 // sweeping any settled sessions that now exceed the configured retention window.
-func (s *Service) ConfigureArchivePolicy(ctx context.Context, cfg ArchivePolicyConfig) ArchivePolicyConfig {
-	next := NormalizeArchivePolicyConfig(cfg)
+func (s *Service) ConfigureArchivePolicy(ctx context.Context, cfg agentproto.ArchivePolicyConfig) agentproto.ArchivePolicyConfig {
+	next := agentproto.NormalizeArchivePolicyConfig(cfg)
 	s.archiveSweep.autoArchiveMu.Lock()
 	s.archiveSweep.autoArchiveCfg = next
 	s.archiveSweep.autoArchiveMu.Unlock()
@@ -65,7 +66,7 @@ func (s *Service) ConfigureArchivePolicy(ctx context.Context, cfg ArchivePolicyC
 	return next
 }
 
-func isAutoArchiveSettledCandidate(sess Session) bool {
+func isAutoArchiveSettledCandidate(sess agentproto.Session) bool {
 	if sess.ArchivedAt != nil || sess.SettledAt == nil || *sess.SettledAt <= 0 {
 		return false
 	}
@@ -118,7 +119,7 @@ func (s *Service) SweepExpiredSettledSessions(ctx context.Context) int {
 		return 0
 	}
 
-	retention := AutoArchiveSettledDuration(s.ArchivePolicy().SettledAfter)
+	retention := agentproto.AutoArchiveSettledDuration(s.ArchivePolicy().SettledAfter)
 	if retention <= 0 {
 		s.stopAutoArchiveTimer()
 		return 0
@@ -173,7 +174,7 @@ func (s *Service) rescheduleAutoArchive() {
 		s.stopAutoArchiveTimer()
 		return
 	}
-	retention := AutoArchiveSettledDuration(s.ArchivePolicy().SettledAfter)
+	retention := agentproto.AutoArchiveSettledDuration(s.ArchivePolicy().SettledAfter)
 	if retention <= 0 {
 		s.stopAutoArchiveTimer()
 		return

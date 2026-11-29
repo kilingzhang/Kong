@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"regexp"
 	"strconv"
 	"strings"
@@ -159,14 +160,14 @@ func runAXSettings(ctx context.Context, ready *HostReady, udid string, args []st
 	return checkRunOK(ready.Run(ctx, "xcrun", full, RunOptions{Timeout: 15 * time.Second}), "accessibility")
 }
 
-func RunDeviceAction(ctx context.Context, ready *HostReady, platform Platform, input ActionInput) error {
-	if platform == PlatformIOS {
+func RunDeviceAction(ctx context.Context, ready *HostReady, platform kongproto.Platform, input kongproto.ActionInput) error {
+	if platform == kongproto.PlatformIOS {
 		return runIOSAction(ctx, ready, input)
 	}
 	return runAndroidAction(ctx, ready.Run, input)
 }
 
-func runIOSAction(ctx context.Context, ready *HostReady, input ActionInput) error {
+func runIOSAction(ctx context.Context, ready *HostReady, input kongproto.ActionInput) error {
 	udid := input.DeviceID
 	run := ready.Run
 	switch input.Type {
@@ -307,7 +308,7 @@ func runIOSAction(ctx context.Context, ready *HostReady, input ActionInput) erro
 	}
 }
 
-func runAndroidAction(ctx context.Context, run RunFunc, input ActionInput) error {
+func runAndroidAction(ctx context.Context, run RunFunc, input kongproto.ActionInput) error {
 	serial := input.DeviceID
 	adb := func(args []string, op string) (string, error) {
 		full := append([]string{"-s", serial}, args...)
@@ -453,8 +454,8 @@ func runAndroidAction(ctx context.Context, run RunFunc, input ActionInput) error
 	}
 }
 
-func ReadDeviceDetail(ctx context.Context, ready *HostReady, platform Platform, deviceID string) (DeviceSettings, *ForegroundApp) {
-	if platform == PlatformIOS {
+func ReadDeviceDetail(ctx context.Context, ready *HostReady, platform kongproto.Platform, deviceID string) (kongproto.DeviceSettings, *kongproto.ForegroundApp) {
+	if platform == kongproto.PlatformIOS {
 		return readIOSDetail(ctx, ready, deviceID)
 	}
 	return readAndroidDetail(ctx, ready.Run, deviceID)
@@ -473,7 +474,7 @@ func parseOnOff(v string) *bool {
 	}
 }
 
-func readIOSDetail(ctx context.Context, ready *HostReady, udid string) (DeviceSettings, *ForegroundApp) {
+func readIOSDetail(ctx context.Context, ready *HostReady, udid string) (kongproto.DeviceSettings, *kongproto.ForegroundApp) {
 	var (
 		wg          sync.WaitGroup
 		appearance  string
@@ -511,7 +512,7 @@ func readIOSDetail(ctx context.Context, ready *HostReady, udid string) (DeviceSe
 	}()
 	wg.Wait()
 
-	var s DeviceSettings
+	var s kongproto.DeviceSettings
 	if appearance == "light" || appearance == "dark" {
 		s.Appearance = appearance
 	}
@@ -537,7 +538,7 @@ func readIOSDetail(ctx context.Context, ready *HostReady, udid string) (DeviceSe
 	return s, nil
 }
 
-func readAndroidDetail(ctx context.Context, run RunFunc, serial string) (DeviceSettings, *ForegroundApp) {
+func readAndroidDetail(ctx context.Context, run RunFunc, serial string) (kongproto.DeviceSettings, *kongproto.ForegroundApp) {
 	shellQuiet := func(args ...string) string {
 		full := append([]string{"-s", serial, "shell"}, args...)
 		res := run(ctx, "adb", full, RunOptions{Timeout: 10 * time.Second})
@@ -562,7 +563,7 @@ func readAndroidDetail(ctx context.Context, run RunFunc, serial string) (DeviceS
 	go func() { defer wg.Done(); focusOut = shellQuiet("dumpsys", "window") }()
 	wg.Wait()
 
-	var s DeviceSettings
+	var s kongproto.DeviceSettings
 	if strings.Contains(night, "yes") {
 		s.Appearance = "dark"
 	} else if strings.Contains(night, "no") {
@@ -581,9 +582,9 @@ func readAndroidDetail(ctx context.Context, run RunFunc, serial string) (DeviceS
 	if wifi == "1" || wifi == "0" {
 		s.NetworkEnabled = boolPtr(wifi == "1")
 	}
-	var fg *ForegroundApp
+	var fg *kongproto.ForegroundApp
 	if m := reAndroidFocus.FindStringSubmatch(focusOut); len(m) == 2 && strings.TrimSpace(m[1]) != "" {
-		fg = &ForegroundApp{ID: strings.TrimSpace(m[1])}
+		fg = &kongproto.ForegroundApp{ID: strings.TrimSpace(m[1])}
 	}
 	return s, fg
 }

@@ -5,12 +5,11 @@ package goal
 import (
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"kong/internal/agentsvc"
 )
 
 // ErrInvalidCommand indicates a malformed /goal command or budget flag.
@@ -141,7 +140,7 @@ func CommandStopsActiveRun(cmd *Command, status string) bool {
 	case CommandSet, CommandResume:
 		return true
 	case CommandClear, CommandPause:
-		return agentsvc.NormalizeThreadGoalStatus(status) == StatusActive
+		return agentproto.NormalizeThreadGoalStatus(status) == StatusActive
 	default:
 		return false
 	}
@@ -153,14 +152,14 @@ func ValidateObjective(objective string) error {
 	if trimmed == "" {
 		return fmt.Errorf("%w: goal objective is required", ErrInvalidCommand)
 	}
-	if utf8.RuneCountInString(trimmed) > agentsvc.MaxThreadGoalObjectiveRunes {
-		return fmt.Errorf("%w: goal objective must be at most %d characters", ErrInvalidCommand, agentsvc.MaxThreadGoalObjectiveRunes)
+	if utf8.RuneCountInString(trimmed) > agentproto.MaxThreadGoalObjectiveRunes {
+		return fmt.Errorf("%w: goal objective must be at most %d characters", ErrInvalidCommand, agentproto.MaxThreadGoalObjectiveRunes)
 	}
 	return nil
 }
 
 // FormatStatus formats a concise human-readable summary of GoalState for /goal show.
-func FormatStatus(g *agentsvc.GoalState, now time.Time) string {
+func FormatStatus(g *agentproto.GoalState, now time.Time) string {
 	if g == nil {
 		return "No goal is set."
 	}

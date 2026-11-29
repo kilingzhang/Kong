@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
@@ -14,22 +14,22 @@ import (
 )
 
 func translationEngineDisplayLabel(engine string) string {
-	switch agentsvc.NormalizeEngine(engine) {
-	case agentsvc.EngineClaude:
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineClaude:
 		return "Claude"
-	case agentsvc.EngineCodex:
+	case agentproto.EngineCodex:
 		return "Codex"
-	case agentsvc.EngineAntigravity:
+	case agentproto.EngineAntigravity:
 		return "Antigravity"
-	case agentsvc.EngineOpenCode:
+	case agentproto.EngineOpenCode:
 		return "OpenCode"
-	case agentsvc.EnginePi:
+	case agentproto.EnginePi:
 		return "Pi"
-	case agentsvc.EngineGrok:
+	case agentproto.EngineGrok:
 		return "Grok"
-	case agentsvc.EngineKimi:
+	case agentproto.EngineKimi:
 		return "Kimi"
-	case agentsvc.EngineCursor:
+	case agentproto.EngineCursor:
 		return "Cursor"
 	default:
 		return engine

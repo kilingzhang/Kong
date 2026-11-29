@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"os"
@@ -454,7 +454,7 @@ func (v *agentImageView) hasThumbnail() bool {
 func (a *app) loadAgentImageView(step ui.Element, blockID, projectRoot string, item *agentRenderItem, load bool) *agentImageView {
 	path := item.Query
 	for _, media := range item.Media {
-		if media.Kind == agentsvc.MediaKindLocalImage && media.Path != "" {
+		if media.Kind == agentproto.MediaKindLocalImage && media.Path != "" {
 			path = media.Path
 			break
 		}

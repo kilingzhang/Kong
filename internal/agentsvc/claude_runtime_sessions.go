@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
-	"kong/internal/usagesvc"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 )
 
 // StartClaudeLoginForInstance launches `claude auth login` scoped to a specific Claude instance.
-func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID string) (ClaudeStatus, error) {
+func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -45,8 +46,8 @@ func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID st
 	flowID := fmt.Sprintf("claude-auth-%d", time.Now().UnixNano())
 	flowCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	s.claude.loginFlow = &activeClaudeLoginFlow{flowID: flowID, cancel: cancel}
-	s.claude.authState = ClaudeAuthState{
-		Phase:   ClaudeAuthPhaseStarting,
+	s.claude.authState = agentproto.ClaudeAuthState{
+		Phase:   agentproto.ClaudeAuthPhaseStarting,
 		FlowID:  flowID,
 		Message: "Starting Claude Code sign-in...",
 	}
@@ -60,19 +61,19 @@ func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID st
 	cmd.Env = BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseFailed, "", err.Error())
+		s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseFailed, "", err.Error())
 		return s.maybeBroadcastClaudeStatus(ctx), err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdout.Close()
-		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseFailed, "", err.Error())
+		s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseFailed, "", err.Error())
 		return s.maybeBroadcastClaudeStatus(ctx), err
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdout.Close()
 		_ = stderr.Close()
-		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseFailed, "", err.Error())
+		s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseFailed, "", err.Error())
 		return s.maybeBroadcastClaudeStatus(ctx), err
 	}
 
@@ -87,8 +88,8 @@ func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID st
 			if u := claudeAuthURLRE.FindString(line); u != "" {
 				s.claude.mu.Lock()
 				if s.claude.loginFlow != nil && s.claude.loginFlow.flowID == flowID {
-					s.claude.authState = ClaudeAuthState{
-						Phase:            ClaudeAuthPhaseWaiting,
+					s.claude.authState = agentproto.ClaudeAuthState{
+						Phase:            agentproto.ClaudeAuthPhaseWaiting,
 						FlowID:           flowID,
 						AuthorizationURL: u,
 						Message:          "Complete sign-in in your browser.",
@@ -108,14 +109,14 @@ func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID st
 		<-donePipes
 		waitErr := cmd.Wait()
 		if flowCtx.Err() == context.Canceled {
-			s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseCancelled, "", "Sign-in cancelled.")
+			s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseCancelled, "", "Sign-in cancelled.")
 			return
 		}
 		if waitErr != nil {
-			s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseFailed, "", waitErr.Error())
+			s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseFailed, "", waitErr.Error())
 			return
 		}
-		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseSucceeded, "", "Signed in to Claude Code.")
+		s.finishClaudeLoginFlow(flowID, agentproto.ClaudeAuthPhaseSucceeded, "", "Signed in to Claude Code.")
 		s.claude.mu.Lock()
 		s.cancelClaudeStatusRefreshLocked(instID)
 		s.claude.mu.Unlock()
@@ -130,7 +131,7 @@ func (s *Service) finishClaudeLoginFlow(flowID, phase, authURL, msg string) {
 	if s.claude.loginFlow != nil && s.claude.loginFlow.flowID == flowID {
 		s.claude.loginFlow = nil
 	}
-	s.claude.authState = ClaudeAuthState{
+	s.claude.authState = agentproto.ClaudeAuthState{
 		Phase:            phase,
 		FlowID:           flowID,
 		AuthorizationURL: authURL,
@@ -141,12 +142,12 @@ func (s *Service) finishClaudeLoginFlow(flowID, phase, authURL, msg string) {
 }
 
 // CancelClaudeLogin cancels an in-flight `claude auth login` process.
-func (s *Service) CancelClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
+func (s *Service) CancelClaudeLogin(ctx context.Context) (agentproto.ClaudeStatus, error) {
 	s.claude.mu.Lock()
 	flow := s.claude.loginFlow
 	s.claude.loginFlow = nil
-	s.claude.authState = ClaudeAuthState{
-		Phase:   ClaudeAuthPhaseCancelled,
+	s.claude.authState = agentproto.ClaudeAuthState{
+		Phase:   agentproto.ClaudeAuthPhaseCancelled,
 		Message: "Sign-in cancelled.",
 	}
 	s.claude.mu.Unlock()
@@ -157,12 +158,12 @@ func (s *Service) CancelClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
 }
 
 // LogoutClaude runs `claude auth logout`, closes active Claude sessions, and refreshes status.
-func (s *Service) LogoutClaude(ctx context.Context) (ClaudeStatus, error) {
+func (s *Service) LogoutClaude(ctx context.Context) (agentproto.ClaudeStatus, error) {
 	return s.LogoutClaudeForInstance(ctx, "")
 }
 
 // LogoutClaudeForInstance runs `claude auth logout` scoped to a specific Claude instance.
-func (s *Service) LogoutClaudeForInstance(ctx context.Context, instanceID string) (ClaudeStatus, error) {
+func (s *Service) LogoutClaudeForInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -194,7 +195,7 @@ func (s *Service) LogoutClaudeForInstance(ctx context.Context, instanceID string
 		s.claude.cachedProbe = nil
 		s.claude.probedKey = ""
 		s.claude.probedAt = time.Time{}
-		s.claude.authState = ClaudeAuthState{Phase: ClaudeAuthPhaseIdle}
+		s.claude.authState = agentproto.ClaudeAuthState{Phase: agentproto.ClaudeAuthPhaseIdle}
 		s.saveClaudeConfigLocked()
 	}
 	s.claude.mu.Unlock()
@@ -207,17 +208,17 @@ func (s *Service) LogoutClaudeForInstance(ctx context.Context, instanceID string
 }
 
 // ListClaudeSkills returns managed, user, project, plugin, and active extension Claude Code skills discovered for cwd.
-func (s *Service) ListClaudeSkills(ctx context.Context, cwd string) ([]SkillMeta, error) {
+func (s *Service) ListClaudeSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	return s.ListClaudeSkillsForInstance(ctx, "", cwd)
 }
 
 // ListClaudeSkillsForInstance discovers Claude Code skills via the registered Claude driver,
 // falling back to universal `.agents/skills` and extension skills when running without drivers.
-func (s *Service) ListClaudeSkillsForInstance(ctx context.Context, providerInstanceID, cwd string) ([]SkillMeta, error) {
+func (s *Service) ListClaudeSkillsForInstance(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error) {
 	if s == nil {
 		return nil, nil
 	}
-	if drv, ok := s.DriverForEngine(EngineClaude); ok {
+	if drv, ok := s.DriverForEngine(agentproto.EngineClaude); ok {
 		if sp, ok := drv.(SkillsForInstanceProvider); ok {
 			return sp.ListSkillsForInstance(ctx, providerInstanceID, cwd)
 		}
@@ -231,7 +232,7 @@ func (s *Service) ListClaudeSkillsForInstance(ctx context.Context, providerInsta
 	if len(universalSkills) == 0 && len(extSkills) == 0 {
 		return nil, nil
 	}
-	out := make([]SkillMeta, 0, len(universalSkills)+len(extSkills))
+	out := make([]agentproto.SkillMeta, 0, len(universalSkills)+len(extSkills))
 	seen := make(map[string]bool, len(universalSkills)+len(extSkills))
 	for _, usk := range universalSkills {
 		key := strings.ToLower(usk.Name)
@@ -276,30 +277,30 @@ func (s *Service) PrepareClaudeTurnOpen(sessionID string, cfg *ProviderSessionCo
 }
 
 // HydrateClaudeDriverSession hydrates a Claude session via the unified HistoryProvider contract.
-func (s *Service) HydrateClaudeDriverSession(ctx context.Context, sess Session) (HydrateResult, error) {
+func (s *Service) HydrateClaudeDriverSession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
 	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceClaude)
 }
 
 // LoadClaudeDriverTurns loads persisted Claude turns via the unified HistoryProvider contract.
-func (s *Service) LoadClaudeDriverTurns(_ context.Context, sess Session) (HistorySnapshot, error) {
-	return s.loadLocalHistorySnapshot(localHistoryNamespaceClaude, sess, EngineClaude), nil
+func (s *Service) LoadClaudeDriverTurns(_ context.Context, sess agentproto.Session) (HistorySnapshot, error) {
+	return s.loadLocalHistorySnapshot(localHistoryNamespaceClaude, sess, agentproto.EngineClaude), nil
 }
 
 // ForkClaudeDriverSession forks a Claude session via the unified SessionForkDriver contract.
-func (s *Service) ForkClaudeDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) ForkClaudeDriverSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	return s.forkClaudeSession(ctx, sess, proj, opts)
 }
 
 // CompactClaudeDriverSession triggers native `/compact` via the unified CompactableDriver contract.
-func (s *Service) CompactClaudeDriverSession(ctx context.Context, sess Session) error {
+func (s *Service) CompactClaudeDriverSession(ctx context.Context, sess agentproto.Session) error {
 	return s.compactClaudeSession(ctx, sess)
 }
 
 // compactClaudeSession triggers native `/compact` on Claude Code (matching T3 Code ClaudeAdapterV2.compactThread).
-func (s *Service) compactClaudeSession(ctx context.Context, sess Session) error {
+func (s *Service) compactClaudeSession(ctx context.Context, sess agentproto.Session) error {
 	s.noteCompactionRequested(sess.ID)
-	_, _, err := s.StartTurnWithOptions(ctx, sess.ID, "/compact", TurnOptions{
-		Engine:          EngineClaude,
+	_, _, err := s.StartTurnWithOptions(ctx, sess.ID, "/compact", agentproto.TurnOptions{
+		Engine:          agentproto.EngineClaude,
 		Model:           sess.UserSelection.Model,
 		ReasoningEffort: sess.UserSelection.Effort,
 		RuntimeMode:     sess.RuntimeMode,
@@ -312,10 +313,10 @@ func (s *Service) compactClaudeSession(ctx context.Context, sess Session) error 
 	return nil
 }
 
-func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) forkClaudeSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
@@ -323,7 +324,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 		title = ForkPlaceholderTitle(sess.Title)
 	}
 
-	var forkedTurns []HydrateTurn
+	var forkedTurns []agentproto.HydrateTurn
 	srcHist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	allTurns := srcHist.Turns
 	keepCount := len(allTurns)
@@ -337,7 +338,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 				}
 			}
 		}
-		forkedTurns = make([]HydrateTurn, keepCount)
+		forkedTurns = make([]agentproto.HydrateTurn, keepCount)
 		for i := 0; i < keepCount; i++ {
 			forkedTurns[i] = cloneTurnForBudget(allTurns[i])
 		}
@@ -347,7 +348,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 
 	newNativeThreadID := ""
 	forkHeadUUID := ""
-	var fallbackHandoff *PendingHandoffState
+	var fallbackHandoff *agentproto.PendingHandoffState
 	srcNativeID := sess.ActiveNativeThreadID()
 	instCfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
 	if srcNativeID != "" && !opts.ExcludeTurns {
@@ -359,7 +360,7 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 		// require a completed-turn `--resume-session-at` anchor so we never fork mid-turn onto
 		// an unmatched tool_use block; otherwise fall back to PendingHandoffState below.
 		if !turnBusy || resumeAt != "" {
-			if drv, ok := s.Driver(DriverClaude); ok {
+			if drv, ok := s.Driver(agentproto.DriverClaude); ok {
 				ps, openErr := drv.OpenSession(ctx, ProviderSessionConfig{
 					SessionID:              sess.ID + "-fork-tmp",
 					ProviderInstanceID:     firstNonEmptyString(sess.UserSelection.ProviderInstanceID, "claude:default"),
@@ -392,9 +393,9 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 			// Native fork skipped, failed, or returned the same session ID: preserve portable
 			// conversation context via PendingHandoffState (`full_thread_summary`) instead of
 			// silently starting empty.
-			fallbackHandoff = &PendingHandoffState{
-				FromEngine:  EngineClaude,
-				ToEngine:    EngineClaude,
+			fallbackHandoff = &agentproto.PendingHandoffState{
+				FromEngine:  agentproto.EngineClaude,
+				ToEngine:    agentproto.EngineClaude,
 				Strategy:    "full_thread_summary",
 				CreatedAtMs: time.Now().UnixMilli(),
 			}
@@ -403,10 +404,10 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if fallbackHandoff != nil {
-		if u, uSnap, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
+		if u, uSnap, uErr := s.store.UpdateSession(forked.ID, func(st *agentproto.Session) {
 			st.PendingHandoff = fallbackHandoff
 		}); uErr == nil {
 			forked = u
@@ -454,9 +455,9 @@ func resolveClaudeResumeAtFromHeads(heads []string, keepTurns int) string {
 	return ""
 }
 
-func (s *Service) rollbackClaudeSession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
+func (s *Service) rollbackClaudeSession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
 	if s.isTurnActive(sess.ID) {
-		return HydrateResult{}, errors.New("cannot rollback Claude session while a turn is active")
+		return agentproto.HydrateResult{}, errors.New("cannot rollback Claude session while a turn is active")
 	}
 	if numTurns == 0 {
 		numTurns = 1
@@ -472,9 +473,9 @@ func (s *Service) rollbackClaudeSession(ctx context.Context, sess Session, numTu
 	return s.applyClaudeRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) revertClaudeSession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) revertClaudeSession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
 	if s.isTurnActive(sess.ID) {
-		return HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
+		return agentproto.HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
 	}
 	hist := s.loadLocalHistory(localHistoryNamespaceClaude, sess.ID)
 	keep := -1
@@ -485,19 +486,19 @@ func (s *Service) revertClaudeSession(ctx context.Context, sess Session, beforeT
 		}
 	}
 	if keep < 0 {
-		return HydrateResult{}, errors.New("turn not found in Claude session history")
+		return agentproto.HydrateResult{}, errors.New("turn not found in Claude session history")
 	}
 	return s.applyClaudeRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
+func (s *Service) applyClaudeRewind(ctx context.Context, sess agentproto.Session, hist persistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
 
-	kept := make([]HydrateTurn, keep)
+	kept := make([]agentproto.HydrateTurn, keep)
 	for i := 0; i < keep; i++ {
 		kept[i] = cloneTurnForBudget(hist.Turns[i])
 	}
@@ -520,7 +521,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 	}
 	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
 
-	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Status = "idle"
 		st.AwaitingInput = false
 		st.LastError = ""
@@ -537,15 +538,15 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 }
 
 type externalClaudeScanEntry struct {
-	project Project
+	project agentproto.Project
 	instID  string
 	summary ExternalClaudeThreadSummary
 }
 
-func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID string) []externalClaudeScanEntry {
+func (s *Service) collectExternalClaudeThreads(snap agentproto.IndexSnapshot, projectID string) []externalClaudeScanEntry {
 	projects := snap.Projects
 	if pid := strings.TrimSpace(projectID); pid != "" {
-		var filtered []Project
+		var filtered []agentproto.Project
 		for _, p := range projects {
 			if p.ID == pid {
 				filtered = append(filtered, p)
@@ -600,8 +601,8 @@ func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID str
 		return entries
 	}
 
-	byExact := make(map[string]Project, len(projects)*2)
-	byMainRoot := make(map[string]Project, len(projects))
+	byExact := make(map[string]agentproto.Project, len(projects)*2)
+	byMainRoot := make(map[string]agentproto.Project, len(projects))
 	for _, proj := range projects {
 		if k := canonicalPathKey(proj.RootPath); k != "" {
 			if _, exists := byExact[k]; !exists {
@@ -625,7 +626,7 @@ func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID str
 			}
 		}
 	}
-	matchProject := func(rawCwd string) (Project, bool) {
+	matchProject := func(rawCwd string) (agentproto.Project, bool) {
 		if k := canonicalPathKey(rawCwd); k != "" {
 			if p, ok := byExact[k]; ok {
 				return p, true
@@ -647,7 +648,7 @@ func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID str
 				}
 			}
 		}
-		return Project{}, false
+		return agentproto.Project{}, false
 	}
 	for _, home := range homes {
 		summaries := ListExternalClaudeTranscripts(home.dir, "")
@@ -673,15 +674,15 @@ func (s *Service) collectExternalClaudeThreads(snap IndexSnapshot, projectID str
 
 // ListExternalClaudeThreads lists Claude Code CLI sessions matching tracked Kong project workspaces
 // without importing them.
-func (s *Service) ListExternalClaudeThreads(ctx context.Context, projectID string) ([]ExternalThreadCandidate, error) {
+func (s *Service) ListExternalClaudeThreads(ctx context.Context, projectID string) ([]agentproto.ExternalThreadCandidate, error) {
 	_ = ctx
 	snap := s.store.Snapshot()
-	existingByNative := existingNativeThreadSet(snap, EngineClaude)
+	existingByNative := existingNativeThreadSet(snap, agentproto.EngineClaude)
 	entries := s.collectExternalClaudeThreads(snap, projectID)
-	out := make([]ExternalThreadCandidate, 0, len(entries))
+	out := make([]agentproto.ExternalThreadCandidate, 0, len(entries))
 	for _, entry := range entries {
 		sum := entry.summary
-		out = append(out, ExternalThreadCandidate{
+		out = append(out, agentproto.ExternalThreadCandidate{
 			ThreadID:        strings.TrimSpace(sum.SessionID),
 			Title:           firstNonEmptyString(sum.Title, "Claude Code"),
 			Model:           strings.TrimSpace(sum.Model),
@@ -695,7 +696,7 @@ func (s *Service) ListExternalClaudeThreads(ctx context.Context, projectID strin
 
 // SyncExternalClaudeThreads imports Claude Code CLI sessions from `<CLAUDE_CONFIG_DIR>/projects/`
 // that match tracked Kong project workspaces (or one specific projectID).
-func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID string, includeArchived bool) (int, agentproto.IndexSnapshot, error) {
 	return s.SyncExternalClaudeThreadsSelected(ctx, projectID, includeArchived, nil)
 }
 
@@ -712,7 +713,7 @@ func (s *Service) refreshExistingImportedClaudeSession(entry externalClaudeScanE
 	if existingSess.Status == "running" || s.isTurnActive(existingSess.ID) {
 		return false
 	}
-	if existingSess.NativeThreadIDForEngine(EngineClaude) != sid {
+	if existingSess.NativeThreadIDForEngine(agentproto.EngineClaude) != sid {
 		return false
 	}
 	cfgDir := s.ResolveClaudeConfigDirForInstance(entry.instID)
@@ -729,13 +730,13 @@ func (s *Service) refreshExistingImportedClaudeSession(entry externalClaudeScanE
 		TokenUsage:   prev.TokenUsage,
 		TurnDiff:     prev.TurnDiff,
 	})
-	_, _, _ = s.store.UpdateSession(existingSess.ID, func(st *Session) {
+	_, _, _ = s.store.UpdateSession(existingSess.ID, func(st *agentproto.Session) {
 		st.MessageCount = len(importedTurns)
 		if nowMs > st.UpdatedAt {
 			st.UpdatedAt = nowMs
 		}
 	})
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "session_history_refreshed",
 		SessionID: existingSess.ID,
 		ThreadID:  sid,
@@ -745,7 +746,7 @@ func (s *Service) refreshExistingImportedClaudeSession(entry externalClaudeScanE
 
 // SyncExternalClaudeThreadsSelected imports Claude Code CLI sessions matching tracked project workspaces,
 // optionally restricted to threadIDs when threadIDs is non-nil.
-func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, projectID string, _ bool, threadIDs []string) (int, IndexSnapshot, error) {
+func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, projectID string, _ bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
 	_ = ctx
 	snap := s.store.Snapshot()
 	filterSet, filtered := ThreadIDFilterSet(threadIDs)
@@ -754,7 +755,7 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 	}
 
 	// Check BOTH active and archived sessions so archived imported Claude sessions are never re-imported as duplicates.
-	existingByNative := existingNativeThreadSet(snap, EngineClaude)
+	existingByNative := existingNativeThreadSet(snap, agentproto.EngineClaude)
 	entries := s.collectExternalClaudeThreads(snap, projectID)
 
 	imported := 0
@@ -777,12 +778,12 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 			}
 			continue
 		}
-		sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := s.store.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID:   entry.project.ID,
 			Title:       firstNonEmptyString(sum.Title, "Claude Code"),
-			Engine:      EngineClaude,
+			Engine:      agentproto.EngineClaude,
 			Model:       sum.Model,
-			RuntimeMode: RuntimeModeFullAccess,
+			RuntimeMode: agentproto.RuntimeModeFullAccess,
 		})
 		if err != nil {
 			continue
@@ -800,8 +801,8 @@ func (s *Service) SyncExternalClaudeThreadsSelected(ctx context.Context, project
 		if msgCount < 1 {
 			msgCount = 1
 		}
-		_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.BindProviderThread(DriverClaude, entry.instID, "", sid, nowMs)
+		_, _, _ = s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+			st.BindProviderThread(agentproto.DriverClaude, entry.instID, "", sid, nowMs)
 			st.MessageCount = msgCount
 			st.UpdatedAt = nowMs
 		})
@@ -838,12 +839,12 @@ func (s *Service) ClaudeConfigDirs() []string {
 
 // ClaudeUsageLimitsSnapshots returns all cached Claude account rate-limit snapshots across instances
 // without spawning any subprocesses.
-func (s *Service) ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits {
+func (s *Service) ClaudeUsageLimitsSnapshots() []kongproto.ProviderAccountLimits {
 	s.claude.mu.Lock()
 	defer s.claude.mu.Unlock()
 	seen := make(map[string]bool)
-	var out []usagesvc.ProviderAccountLimits
-	add := func(lim *usagesvc.ProviderAccountLimits) {
+	var out []kongproto.ProviderAccountLimits
+	add := func(lim *kongproto.ProviderAccountLimits) {
 		if lim == nil {
 			return
 		}
@@ -854,7 +855,7 @@ func (s *Service) ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits 
 		seen[key] = true
 		cp := *lim
 		if len(lim.Windows) > 0 {
-			cp.Windows = append([]usagesvc.LimitWindow(nil), lim.Windows...)
+			cp.Windows = append([]kongproto.LimitWindow(nil), lim.Windows...)
 		}
 		out = append(out, cp)
 	}
@@ -870,7 +871,7 @@ func (s *Service) ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits 
 }
 
 // ClaudeConfigSnapshot returns a defensive copy of the current ClaudeCode configuration.
-func (s *Service) ClaudeConfigSnapshot() ClaudeConfig {
+func (s *Service) ClaudeConfigSnapshot() agentproto.ClaudeConfig {
 	s.claude.mu.Lock()
 	defer s.claude.mu.Unlock()
 	return cloneClaudeConfig(s.claude.cfg)
@@ -878,20 +879,20 @@ func (s *Service) ClaudeConfigSnapshot() ClaudeConfig {
 
 // ClaudeConfigForInstance returns the effective ClaudeConfig for a specific named Claude instance
 // (e.g. "claude:work", "work", or "default"), falling back to the active instance configuration.
-func (s *Service) ClaudeConfigForInstance(providerInstanceID string) ClaudeConfig {
+func (s *Service) ClaudeConfigForInstance(providerInstanceID string) agentproto.ClaudeConfig {
 	s.claude.mu.Lock()
 	defer s.claude.mu.Unlock()
 	return cloneClaudeConfig(claudeConfigForInstance(s.claude.cfg, providerInstanceID))
 }
 
-func claudeConfigForInstance(cfg ClaudeConfig, providerInstanceID string) ClaudeConfig {
+func claudeConfigForInstance(cfg agentproto.ClaudeConfig, providerInstanceID string) agentproto.ClaudeConfig {
 	targetID := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(providerInstanceID), "claude:"))
 	if targetID == "" || targetID == cfg.ActiveInstanceID {
 		return cfg
 	}
 	for _, inst := range cfg.Instances {
 		if inst.ID == targetID {
-			return ClaudeConfig{
+			return agentproto.ClaudeConfig{
 				ActiveInstanceID:   inst.ID,
 				Instances:          cfg.Instances,
 				ConfigDir:          inst.ConfigDir,

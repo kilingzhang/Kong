@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -67,10 +67,10 @@ func TestAgentWarningDismissedEventClearsOtherSessionView(t *testing.T) {
 	sv := a.agent.ensureSessionView(otherSession)
 	sv.warnings = []string{warning}
 
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "warning_dismissed",
 		SessionID:  otherSession,
-		WarningKey: agentsvc.SessionWarningKey(warning),
+		WarningKey: agentproto.SessionWarningKey(warning),
 	})
 	if len(sv.warnings) != 0 {
 		t.Fatalf("warning_dismissed should clear the same warning class in another session view, got %v", sv.warnings)

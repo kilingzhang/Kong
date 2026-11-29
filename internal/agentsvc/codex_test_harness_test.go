@@ -5,6 +5,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"sync"
@@ -148,7 +149,7 @@ func m2BaseTransportHandlers(
 	}
 }
 
-func batch1SessionEventWait(t *testing.T, ch <-chan agentsvc.SessionEvent, pred func(agentsvc.SessionEvent) bool) agentsvc.SessionEvent {
+func batch1SessionEventWait(t *testing.T, ch <-chan agentproto.SessionEvent, pred func(agentproto.SessionEvent) bool) agentproto.SessionEvent {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {
@@ -159,7 +160,7 @@ func batch1SessionEventWait(t *testing.T, ch <-chan agentsvc.SessionEvent, pred 
 			}
 		case <-deadline:
 			t.Fatal("timed out waiting for expected session event")
-			return agentsvc.SessionEvent{}
+			return agentproto.SessionEvent{}
 		}
 	}
 }

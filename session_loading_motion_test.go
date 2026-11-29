@@ -3,13 +3,13 @@ package main
 import (
 	"image"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/pixelart"
 )
 
@@ -247,6 +247,6 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
-		_ = agentsvc.Session{}
+		_ = agentproto.Session{}
 	}
 }

@@ -10,9 +10,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/devicesvc"
+	"kong/internal/kongproto"
 )
 
-func seedDeviceUIState(a *app, state devicesvc.ServiceState) *serverDeviceClientState {
+func seedDeviceUIState(a *app, state kongproto.ServiceState) *serverDeviceClientState {
 	st := a.ensureDeviceUIState(localServerID)
 	st.loaded = true
 	st.loading = false
@@ -34,22 +35,22 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 	rpBlk := wl.Blocks[rpID]
 	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
 
-	st := seedDeviceUIState(a, devicesvc.ServiceState{
-		HostStatus:          devicesvc.HostStatusReady,
+	st := seedDeviceUIState(a, kongproto.ServiceState{
+		HostStatus:          kongproto.HostStatusReady,
 		OnboardingCompleted: false,
-		Hosts: []devicesvc.HostSummary{
+		Hosts: []kongproto.HostSummary{
 			{
-				ID:    devicesvc.LocalHostID,
+				ID:    kongproto.LocalHostID,
 				Label: "This machine",
-				Kind:  devicesvc.HostKindLocal,
-				Platforms: []devicesvc.PlatformAvailability{
-					{Platform: devicesvc.PlatformIOS, Available: true},
-					{Platform: devicesvc.PlatformAndroid, Available: false, Reason: "Android SDK not found"},
+				Kind:  kongproto.HostKindLocal,
+				Platforms: []kongproto.PlatformAvailability{
+					{Platform: kongproto.PlatformIOS, Available: true},
+					{Platform: kongproto.PlatformAndroid, Available: false, Reason: "Android SDK not found"},
 				},
 			},
 		},
-		HostStatuses: map[string]devicesvc.HostStatusEntry{
-			devicesvc.LocalHostID: {Status: devicesvc.HostStatusReady},
+		HostStatuses: map[string]kongproto.HostStatusEntry{
+			kongproto.LocalHostID: {Status: kongproto.HostStatusReady},
 		},
 	})
 
@@ -114,31 +115,31 @@ func TestDevicePanelPickerGroupedAndWarnings(t *testing.T) {
 	rpBlk := wl.Blocks[rpID]
 	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
 
-	seedDeviceUIState(a, devicesvc.ServiceState{
-		HostStatus:          devicesvc.HostStatusReady,
+	seedDeviceUIState(a, kongproto.ServiceState{
+		HostStatus:          kongproto.HostStatusReady,
 		OnboardingCompleted: true,
-		Hosts: []devicesvc.HostSummary{
+		Hosts: []kongproto.HostSummary{
 			{
-				ID:    devicesvc.LocalHostID,
+				ID:    kongproto.LocalHostID,
 				Label: "This machine",
-				Kind:  devicesvc.HostKindLocal,
-				Platforms: []devicesvc.PlatformAvailability{
-					{Platform: devicesvc.PlatformIOS, Available: true},
-					{Platform: devicesvc.PlatformAndroid, Available: true},
+				Kind:  kongproto.HostKindLocal,
+				Platforms: []kongproto.PlatformAvailability{
+					{Platform: kongproto.PlatformIOS, Available: true},
+					{Platform: kongproto.PlatformAndroid, Available: true},
 				},
 			},
 		},
-		HostStatuses: map[string]devicesvc.HostStatusEntry{
-			devicesvc.LocalHostID: {
-				Status:              devicesvc.HostStatusReady,
+		HostStatuses: map[string]kongproto.HostStatusEntry{
+			kongproto.LocalHostID: {
+				Status:              kongproto.HostStatusReady,
 				Detail:              "adb timeout probing emulator",
-				IncompletePlatforms: []devicesvc.Platform{devicesvc.PlatformAndroid},
+				IncompletePlatforms: []kongproto.Platform{kongproto.PlatformAndroid},
 			},
 		},
-		Devices: []devicesvc.DeviceSummary{
-			{HostID: devicesvc.LocalHostID, ID: "IOS-SHUT", Platform: devicesvc.PlatformIOS, Name: "iPhone 18", Version: "iOS 27.0", Booted: false},
-			{HostID: devicesvc.LocalHostID, ID: "IOS-RUN", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
-			{HostID: devicesvc.LocalHostID, ID: "AND-1", Platform: devicesvc.PlatformAndroid, Name: "Pixel 9 Pro", Version: "Android 15", Booted: false},
+		Devices: []kongproto.DeviceSummary{
+			{HostID: kongproto.LocalHostID, ID: "IOS-SHUT", Platform: kongproto.PlatformIOS, Name: "iPhone 18", Version: "iOS 27.0", Booted: false},
+			{HostID: kongproto.LocalHostID, ID: "IOS-RUN", Platform: kongproto.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
+			{HostID: kongproto.LocalHostID, ID: "AND-1", Platform: kongproto.PlatformAndroid, Name: "Pixel 9 Pro", Version: "Android 15", Booted: false},
 		},
 	})
 
@@ -185,26 +186,26 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	rpBlk := wl.Blocks[rpID]
 	rp := a.ensureRightPanelPane(rpID)
 
-	st := seedDeviceUIState(a, devicesvc.ServiceState{
-		HostStatus:          devicesvc.HostStatusReady,
+	st := seedDeviceUIState(a, kongproto.ServiceState{
+		HostStatus:          kongproto.HostStatusReady,
 		OnboardingCompleted: true,
-		Devices: []devicesvc.DeviceSummary{
-			{HostID: devicesvc.LocalHostID, ID: "IOS-RUN", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
+		Devices: []kongproto.DeviceSummary{
+			{HostID: kongproto.LocalHostID, ID: "IOS-RUN", Platform: kongproto.PlatformIOS, Name: "iPhone 18 Pro", Version: "iOS 27.0", Booted: true},
 		},
 	})
-	devKey := devicesvc.LocalHostID + "\x00IOS-RUN"
-	st.details[devKey] = &devicesvc.DeviceDetail{
-		HostID:        devicesvc.LocalHostID,
+	devKey := kongproto.LocalHostID + "\x00IOS-RUN"
+	st.details[devKey] = &kongproto.DeviceDetail{
+		HostID:        kongproto.LocalHostID,
 		DeviceID:      "IOS-RUN",
-		Settings:      devicesvc.DeviceSettings{Appearance: "light", TextSize: "default", LiquidGlass: "clear"},
-		ForegroundApp: &devicesvc.ForegroundApp{ID: "com.example.demo", Name: "Demo App"},
+		Settings:      kongproto.DeviceSettings{Appearance: "light", TextSize: "default", LiquidGlass: "clear"},
+		ForegroundApp: &kongproto.ForegroundApp{ID: "com.example.demo", Name: "Demo App"},
 	}
 
 	target := deviceTargetRef{
 		ServerID: localServerID,
-		HostID:   devicesvc.LocalHostID,
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-RUN",
-		Platform: devicesvc.PlatformIOS,
+		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	}
 	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, target)
@@ -295,27 +296,27 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 func TestDeviceSettingsMobileDevicesAndSSHForm(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
-	seedDeviceUIState(a, devicesvc.ServiceState{
-		HostStatus:             devicesvc.HostStatusReady,
+	seedDeviceUIState(a, kongproto.ServiceState{
+		HostStatus:             kongproto.HostStatusReady,
 		OnboardingCompleted:    true,
 		AgentAccessEnabled:     true,
 		SupportsToolInspection: true,
 		SupportsToolUpdate:     true,
-		Hosts: []devicesvc.HostSummary{
+		Hosts: []kongproto.HostSummary{
 			{
-				ID:    devicesvc.LocalHostID,
+				ID:    kongproto.LocalHostID,
 				Label: "This machine",
-				Kind:  devicesvc.HostKindLocal,
-				Platforms: []devicesvc.PlatformAvailability{
-					{Platform: devicesvc.PlatformIOS, Available: true},
+				Kind:  kongproto.HostKindLocal,
+				Platforms: []kongproto.PlatformAvailability{
+					{Platform: kongproto.PlatformIOS, Available: true},
 				},
-				Tools: &devicesvc.ToolVersions{
-					Hub:   devicesvc.ToolVersion{RequiredVersion: devicesvc.DeviceHubVersion, InstalledVersions: []string{devicesvc.DeviceHubVersion}, RunningVersion: devicesvc.DeviceHubVersion},
-					Agent: devicesvc.ToolVersion{RequiredVersion: devicesvc.AgentDeviceVersion, InstalledVersions: []string{"0.20.0"}},
+				Tools: &kongproto.ToolVersions{
+					Hub:   kongproto.ToolVersion{RequiredVersion: devicesvc.DeviceHubVersion, InstalledVersions: []string{devicesvc.DeviceHubVersion}, RunningVersion: devicesvc.DeviceHubVersion},
+					Agent: kongproto.ToolVersion{RequiredVersion: devicesvc.AgentDeviceVersion, InstalledVersions: []string{"0.20.0"}},
 				},
 			},
 		},
-		SSHHosts: []devicesvc.SSHHostConfig{
+		SSHHosts: []kongproto.SSHHostConfig{
 			{ID: "mac-mini", Label: "Mac Mini", Target: "dev@mac-mini.local", Port: 22},
 		},
 	})
@@ -374,42 +375,42 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	rpBlk := wl.Blocks[rpID]
 	rp := a.ensureRightPanelPane(rpID)
 
-	st := seedDeviceUIState(a, devicesvc.ServiceState{
-		HostStatus:          devicesvc.HostStatusReady,
+	st := seedDeviceUIState(a, kongproto.ServiceState{
+		HostStatus:          kongproto.HostStatusReady,
 		SupportsHostRetry:   true,
 		OnboardingCompleted: true,
-		Hosts: []devicesvc.HostSummary{
-			{ID: devicesvc.LocalHostID, Label: "This machine", Kind: devicesvc.HostKindLocal},
+		Hosts: []kongproto.HostSummary{
+			{ID: kongproto.LocalHostID, Label: "This machine", Kind: kongproto.HostKindLocal},
 		},
-		HostStatuses: map[string]devicesvc.HostStatusEntry{
-			devicesvc.LocalHostID: {Status: devicesvc.HostStatusReady, Detail: "Xcode beta runtime notice"},
+		HostStatuses: map[string]kongproto.HostStatusEntry{
+			kongproto.LocalHostID: {Status: kongproto.HostStatusReady, Detail: "Xcode beta runtime notice"},
 		},
-		Devices: []devicesvc.DeviceSummary{
-			{HostID: devicesvc.LocalHostID, ID: "IOS-1", Platform: devicesvc.PlatformIOS, Name: "iPhone 18 Pro", Booted: true},
-			{HostID: devicesvc.LocalHostID, ID: "AND-1", Platform: devicesvc.PlatformAndroid, Name: "Pixel 9", Booted: true},
+		Devices: []kongproto.DeviceSummary{
+			{HostID: kongproto.LocalHostID, ID: "IOS-1", Platform: kongproto.PlatformIOS, Name: "iPhone 18 Pro", Booted: true},
+			{HostID: kongproto.LocalHostID, ID: "AND-1", Platform: kongproto.PlatformAndroid, Name: "Pixel 9", Booted: true},
 		},
-		Sessions: []devicesvc.DeviceSession{
-			{ThreadID: "thread-dev-1", HostID: devicesvc.LocalHostID, DeviceID: "IOS-1", Platform: devicesvc.PlatformIOS},
+		Sessions: []kongproto.DeviceSession{
+			{ThreadID: "thread-dev-1", HostID: kongproto.LocalHostID, DeviceID: "IOS-1", Platform: kongproto.PlatformIOS},
 		},
 		Revision: 2,
 	})
-	st.details[devicesvc.LocalHostID+"\x00IOS-1"] = &devicesvc.DeviceDetail{
-		HostID:   devicesvc.LocalHostID,
+	st.details[kongproto.LocalHostID+"\x00IOS-1"] = &kongproto.DeviceDetail{
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
-		Settings: devicesvc.DeviceSettings{Appearance: "light"},
+		Settings: kongproto.DeviceSettings{Appearance: "light"},
 	}
-	st.details[devicesvc.LocalHostID+"\x00AND-1"] = &devicesvc.DeviceDetail{
-		HostID:   devicesvc.LocalHostID,
+	st.details[kongproto.LocalHostID+"\x00AND-1"] = &kongproto.DeviceDetail{
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "AND-1",
-		Settings: devicesvc.DeviceSettings{Appearance: "dark"},
+		Settings: kongproto.DeviceSettings{Appearance: "dark"},
 	}
 
 	// 1. iOS Workspace + Tools Drawer parity
 	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, deviceTargetRef{
 		ServerID: localServerID,
-		HostID:   devicesvc.LocalHostID,
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
-		Platform: devicesvc.PlatformIOS,
+		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	})
 	var devSurf *rightPanelSurface
@@ -458,9 +459,9 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	// 2. Android Tools Drawer parity (Orientation shown; Clear location, Reset permission, Face ID, Push hidden)
 	devSurf.devView.DeviceTarget = &deviceTargetRef{
 		ServerID: localServerID,
-		HostID:   devicesvc.LocalHostID,
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "AND-1",
-		Platform: devicesvc.PlatformAndroid,
+		Platform: kongproto.PlatformAndroid,
 		Name:     "Pixel 9",
 	}
 	devSurf.devView.DeviceAxOverlay = false
@@ -491,22 +492,22 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	// 3. External session close reconciles open workspace back to picker + renders failed host update banner
 	devSurf.devView.DeviceTarget = &deviceTargetRef{
 		ServerID: localServerID,
-		HostID:   devicesvc.LocalHostID,
+		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
-		Platform: devicesvc.PlatformIOS,
+		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	}
-	a.applyDeviceServiceState(localServerID, devicesvc.ServiceState{
-		HostStatus:          devicesvc.HostStatusFailed,
+	a.applyDeviceServiceState(localServerID, kongproto.ServiceState{
+		HostStatus:          kongproto.HostStatusFailed,
 		SupportsHostRetry:   true,
 		OnboardingCompleted: true,
-		Hosts: []devicesvc.HostSummary{
-			{ID: devicesvc.LocalHostID, Label: "This machine", Kind: devicesvc.HostKindLocal},
+		Hosts: []kongproto.HostSummary{
+			{ID: kongproto.LocalHostID, Label: "This machine", Kind: kongproto.HostKindLocal},
 		},
-		HostStatuses: map[string]devicesvc.HostStatusEntry{
-			devicesvc.LocalHostID: {Status: devicesvc.HostStatusFailed, Detail: "Node 22.12 required"},
+		HostStatuses: map[string]kongproto.HostStatusEntry{
+			kongproto.LocalHostID: {Status: kongproto.HostStatusFailed, Detail: "Node 22.12 required"},
 		},
-		Sessions: []devicesvc.DeviceSession{},
+		Sessions: []kongproto.DeviceSession{},
 		Revision: 3,
 	})
 	if devSurf.devView.DeviceTarget != nil {

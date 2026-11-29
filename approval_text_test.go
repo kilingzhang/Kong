@@ -2,13 +2,12 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"kong/internal/agentsvc"
 )
 
 func TestApprovalTextUndrawnRunesAndEmojiPreservation(t *testing.T) {
@@ -110,11 +109,11 @@ func TestApprovalTextRenderCommandAndMiddleOmissionUI(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run build"}}
-	sv.pendingRequests = []agentsvc.PendingRequest{{
+	sv.pendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-cmd-hidden",
 		SessionID: sess.ID,
 		TurnID:    "t1",
-		Kind:      agentsvc.PendingRequestCommandExecution,
+		Kind:      agentproto.PendingRequestCommandExecution,
 		Command:   "printf 'ok\r\u202E' && echo 👨‍👩‍👧‍👦",
 		Cwd:       h.repoDir,
 	}}

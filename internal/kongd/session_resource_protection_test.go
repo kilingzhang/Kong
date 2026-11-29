@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,6 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
-	"kong/internal/termsvc"
 )
 
 func TestSessionResourcePolicyOverridesPersist(t *testing.T) {
@@ -77,8 +77,8 @@ func isolatedResourceDeps(t *testing.T) ServerDeps {
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return nil, "", fmt.Errorf("no test provider")
 		},
-		ClaudeProbe: func(context.Context, string, string, []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
-			return agentsvc.ClaudeCapabilitiesProbe{}, fmt.Errorf("no test provider")
+		ClaudeProbe: func(context.Context, string, string, []string) (agentproto.ClaudeCapabilitiesProbe, error) {
+			return agentproto.ClaudeCapabilitiesProbe{}, fmt.Errorf("no test provider")
 		},
 	}
 }
@@ -118,20 +118,20 @@ func testSessionIsolation(t *testing.T, budget resourceBudget, command []string)
 		t.Fatal(e)
 	}
 	// An arbitrarily small quota exercises the actual memory sampler without stressing the host.
-	termB, err := srv.terms.Create(termsvc.CreateParams{AgentSessionID: b.ID, ProjectID: proj.ID, Cwd: dir, Command: []string{"/bin/sh", "-c", "while :; do echo tick >> heartbeat; /bin/sleep 0.1; done"}})
+	termB, err := srv.terms.Create(kongproto.CreateParams{AgentSessionID: b.ID, ProjectID: proj.ID, Cwd: dir, Command: []string{"/bin/sh", "-c", "while :; do echo tick >> heartbeat; /bin/sleep 0.1; done"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	termA, err := srv.terms.Create(termsvc.CreateParams{AgentSessionID: a.ID, ProjectID: proj.ID, Cwd: dir, Command: command})
+	termA, err := srv.terms.Create(kongproto.CreateParams{AgentSessionID: a.ID, ProjectID: proj.ID, Cwd: dir, Command: command})
 	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
-	var incident *agentsvc.ResourceProtection
+	var incident *agentproto.ResourceProtection
 	for time.Now().Before(deadline) {
 		s, _, _ := srv.agent.FindSession(a.ID)
 		info, _ := srv.terms.Get(termA.ID)
-		if s.ResourceProtection != nil && s.ResourceProtection.Phase == agentsvc.ResourceProtectionPaused && info.Exited {
+		if s.ResourceProtection != nil && s.ResourceProtection.Phase == agentproto.ResourceProtectionPaused && info.Exited {
 			incident = s.ResourceProtection
 			break
 		}
@@ -221,9 +221,9 @@ func TestSessionResourceToolLimitsAtTerminalLaunch(t *testing.T) {
 	stop := srv.startResourceProtection(t.Context())
 	t.Cleanup(stop)
 	expectedExits := make(map[string]int)
-	launch := func(id string, argv []string, wantExit int) termsvc.SessionInfo {
+	launch := func(id string, argv []string, wantExit int) kongproto.SessionInfo {
 		t.Helper()
-		info, err := srv.terms.Create(termsvc.CreateParams{AgentSessionID: id, Cwd: dir, Command: argv})
+		info, err := srv.terms.Create(kongproto.CreateParams{AgentSessionID: id, Cwd: dir, Command: argv})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +272,7 @@ func TestSessionResourceToolLimitsAtTerminalLaunch(t *testing.T) {
 	launch("A", []string{invalidExecutable}, 125)
 	launch("A", []string{"/bin/cat"}, 125)
 	for id, want := range expectedExits {
-		var info termsvc.SessionInfo
+		var info kongproto.SessionInfo
 		for end := time.Now().Add(7 * time.Second); time.Now().Before(end); {
 			info, _ = srv.terms.Get(id)
 			if info.Exited {

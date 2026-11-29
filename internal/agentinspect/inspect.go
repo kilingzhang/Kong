@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"kong/internal/creation"
 	"kong/internal/daemonctl"
+	"kong/internal/workshopslot"
 )
 
 var ErrUsage = errors.New("invalid inspect usage")
@@ -126,5 +126,5 @@ func fileRelative(stateDir, path string) string {
 }
 
 func creationRoot(stateDir string) string {
-	return creation.RootDir(stateDir)
+	return workshopslot.RootDir(stateDir)
 }

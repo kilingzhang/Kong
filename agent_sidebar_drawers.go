@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -15,7 +15,7 @@ type agentSidebarVirtualRowsArgs struct {
 	p               uiPalette
 	m               UIMetrics
 	tx              locales.Messages
-	sessions        []agentsvc.Session
+	sessions        []agentproto.Session
 	activeSessionID string
 	keyPrefix       string
 	previews        *agentSidebarPreviewRequests
@@ -93,8 +93,8 @@ func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.El
 }
 
 // Keep the focused row in place while it is still in Recents.
-func (a *app) keepActiveSidebarRecent(activeID string, recents []agentsvc.Session) []agentsvc.Session {
-	recentIndex := slices.IndexFunc(recents, func(sess agentsvc.Session) bool { return sess.ID == activeID })
+func (a *app) keepActiveSidebarRecent(activeID string, recents []agentproto.Session) []agentproto.Session {
+	recentIndex := slices.IndexFunc(recents, func(sess agentproto.Session) bool { return sess.ID == activeID })
 	if recentIndex < 0 {
 		a.agent.sidebarShelves.sidebarRecentSessionID = ""
 		return recents
@@ -119,7 +119,7 @@ type agentSidebarSectionArgs struct {
 	sideTones       agentSidebarTones
 	m               UIMetrics
 	tx              locales.Messages
-	sessions        []agentsvc.Session
+	sessions        []agentproto.Session
 	activeSessionID string
 	previews        *agentSidebarPreviewRequests
 	scrollY         float32
@@ -166,7 +166,7 @@ func (a *app) renderAgentRecentsShelf(c *ui.Context, sec agentSidebarSectionArgs
 	}
 }
 
-func (a *app) splitSidebarRecentsByAge(now time.Time, recents []agentsvc.Session) (recent, older []agentsvc.Session) {
+func (a *app) splitSidebarRecentsByAge(now time.Time, recents []agentproto.Session) (recent, older []agentproto.Session) {
 	for _, sess := range recents {
 		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 		if tsMs > 0 && a.sidebarSessionPendingCount(sess) == 0 && !sess.HasUnread && now.Sub(time.UnixMilli(tsMs)) >= 24*time.Hour {
@@ -257,14 +257,14 @@ const (
 	sidebarOrdinarySession
 )
 
-func (a *app) sidebarSessionPendingCount(sess agentsvc.Session) int {
+func (a *app) sidebarSessionPendingCount(sess agentproto.Session) int {
 	if sv := a.agent.sessions[sess.ID]; sv != nil {
 		return max(sess.PendingCount, len(sv.pendingRequests))
 	}
 	return sess.PendingCount
 }
 
-func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority {
+func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriority {
 	switch {
 	case pending > 0:
 		return sidebarNeedsInput
@@ -277,11 +277,11 @@ func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority 
 	}
 }
 
-func agentSessionHasActiveWork(sess agentsvc.Session) bool {
+func agentSessionHasActiveWork(sess agentproto.Session) bool {
 	return sess.HasActiveWork()
 }
 
-func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, scheduled, settled []agentsvc.Session, anyRunning bool) {
+func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, scheduled, settled []agentproto.Session, anyRunning bool) {
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsHiddenChild() {
 			continue
@@ -307,7 +307,7 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 			recents = append(recents, sess)
 		}
 	}
-	slices.SortStableFunc(working, func(a, b agentsvc.Session) int {
+	slices.SortStableFunc(working, func(a, b agentproto.Session) int {
 		if a.UpdatedAt != b.UpdatedAt {
 			if a.UpdatedAt > b.UpdatedAt {
 				return -1
@@ -317,12 +317,12 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 		return strings.Compare(a.ID, b.ID)
 	})
 	// Order keys are scoped to the host that stores them.
-	slices.SortStableFunc(pinned, func(a, b agentsvc.Session) int {
+	slices.SortStableFunc(pinned, func(a, b agentproto.Session) int {
 		ah, _ := splitServerEntityID(a.ID)
 		bh, _ := splitServerEntityID(b.ID)
 		switch {
 		case ah == bh:
-			return agentsvc.ComparePinnedSessions(a, b)
+			return agentproto.ComparePinnedSessions(a, b)
 		case ah == localServerID:
 			return -1
 		case bh == localServerID:
@@ -331,7 +331,7 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 			return strings.Compare(ah, bh)
 		}
 	})
-	slices.SortStableFunc(recents, func(first, second agentsvc.Session) int {
+	slices.SortStableFunc(recents, func(first, second agentproto.Session) int {
 		priorityA := sidebarPriority(first, a.sidebarSessionPendingCount(first))
 		priorityB := sidebarPriority(second, a.sidebarSessionPendingCount(second))
 		if priorityA != priorityB {
@@ -351,7 +351,7 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 		}
 		return strings.Compare(first.ID, second.ID)
 	})
-	slices.SortStableFunc(scheduled, func(first, second agentsvc.Session) int {
+	slices.SortStableFunc(scheduled, func(first, second agentproto.Session) int {
 		runA := agentSessionHasActiveWork(first)
 		runB := agentSessionHasActiveWork(second)
 		if runA != runB {
@@ -379,7 +379,7 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 		}
 		return strings.Compare(first.ID, second.ID)
 	})
-	slices.SortStableFunc(settled, func(a, b agentsvc.Session) int {
+	slices.SortStableFunc(settled, func(a, b agentproto.Session) int {
 		var sa, sb int64
 		if a.SettledAt != nil {
 			sa = *a.SettledAt

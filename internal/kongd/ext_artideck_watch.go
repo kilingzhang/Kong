@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,7 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
@@ -428,7 +428,7 @@ func (m *ExtensionManager) consumeArtideckWatchStream(ctx context.Context, ws *a
 			}
 			wakeMsg, displaySummary := m.formatArtideckWakeMessage(ctx, ws, ev)
 			delivCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			out, err := m.DeliverEvent(delivCtx, m.agent, agentsvc.DeliverExtensionEventInput{
+			out, err := m.DeliverEvent(delivCtx, m.agent, agentproto.DeliverExtensionEventInput{
 				PluginID:       "artideck",
 				Protocol:       1,
 				Host:           "kong",

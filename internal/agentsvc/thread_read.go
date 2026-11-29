@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 )
 
@@ -359,7 +360,7 @@ func buildThreadReadItem(pos int, msg HistoricalMessage, textOffset, maxChars in
 
 // canSessionReadThread enforces lineage-scoped read access: a session may read itself,
 // any ancestor along its ForkedFromID / ParentSessionID chain, or any direct child session.
-func (s *Service) canSessionReadThread(caller Session, targetID string) bool {
+func (s *Service) canSessionReadThread(caller agentproto.Session, targetID string) bool {
 	if caller.ID == targetID {
 		return true
 	}
@@ -394,7 +395,7 @@ func (s *Service) canSessionReadThread(caller Session, targetID string) bool {
 	return false
 }
 
-func (s *Service) loadTurnsForThreadRead(ctx context.Context, target Session) ([]HydrateTurn, error) {
+func (s *Service) loadTurnsForThreadRead(ctx context.Context, target agentproto.Session) ([]agentproto.HydrateTurn, error) {
 	_, proj, _ := s.store.FindSessionAny(target.ID)
 	if len(target.DistinctProviderEngines()) > 1 {
 		buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, target, proj, true)

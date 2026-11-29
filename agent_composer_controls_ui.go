@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strings"
@@ -28,7 +28,7 @@ type composerRenderCtx struct {
 	blk               *UIBlock
 	pv                *agentPaneView
 	sv                *agentSessionView
-	proj              agentsvc.Project
+	proj              agentproto.Project
 	hasProj           bool
 	effEngine         string
 	effModel          string

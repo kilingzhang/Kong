@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -51,20 +51,20 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	gw := newFakeGateway("")
 	gw.Handle("provider.runtime_mode_limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		limitCalls.Add(1)
-		return agentsvc.RuntimeModeLimitsResponse{
-			Driver: agentsvc.EngineClaude,
+		return agentproto.RuntimeModeLimitsResponse{
+			Driver: agentproto.EngineClaude,
 			Cwd:    "/tmp/proj-auto-limit",
 			SupportedModes: []string{
-				agentsvc.RuntimeModeFullAccess,
-				agentsvc.RuntimeModeAuto,
-				agentsvc.RuntimeModeWorkspaceWrite,
-				agentsvc.RuntimeModeReadOnly,
+				agentproto.RuntimeModeFullAccess,
+				agentproto.RuntimeModeAuto,
+				agentproto.RuntimeModeWorkspaceWrite,
+				agentproto.RuntimeModeReadOnly,
 			},
-			Limits: []agentsvc.RuntimeModeLimit{{
-				Mode:     agentsvc.RuntimeModeAuto,
+			Limits: []agentproto.RuntimeModeLimit{{
+				Mode:     agentproto.RuntimeModeAuto,
 				Disabled: true,
 				Reason:   "Disabled by project settings",
-				Source:   agentsvc.RuntimeModeLimitProjectSettings,
+				Source:   agentproto.RuntimeModeLimitProjectSettings,
 			}},
 		}, nil
 	})
@@ -72,26 +72,26 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 
 	// Antigravity omits Auto unless advertised in SupportedRuntimeModes; Codex shows 3 modes.
 	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{Installed: true}
-	agyOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineAntigravity, "/tmp/agy", agentsvc.RuntimeModeFullAccess)
+	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{Installed: true}
+	agyOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
 	for _, opt := range agyOpts {
-		if opt.Value == agentsvc.RuntimeModeAuto {
+		if opt.Value == agentproto.RuntimeModeAuto {
 			t.Fatalf("expected Antigravity without SupportedRuntimeModes to omit auto, got %+v", agyOpts)
 		}
 	}
 	a.agent.providerStat.antigravity.SupportedRuntimeModes = []string{
-		agentsvc.RuntimeModeFullAccess, agentsvc.RuntimeModeAuto, agentsvc.RuntimeModeWorkspaceWrite, agentsvc.RuntimeModeReadOnly,
+		agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeAuto, agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly,
 	}
-	agyOpts, _ = a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineAntigravity, "/tmp/agy", agentsvc.RuntimeModeFullAccess)
-	if len(agyOpts) != 4 || agyOpts[1].Value != agentsvc.RuntimeModeAuto {
+	agyOpts, _ = a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
+	if len(agyOpts) != 4 || agyOpts[1].Value != agentproto.RuntimeModeAuto {
 		t.Fatalf("expected Antigravity with SupportedRuntimeModes to show 4 modes with auto, got %+v", agyOpts)
 	}
-	codexOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentsvc.EngineCodex, "/tmp/codex", agentsvc.RuntimeModeFullAccess)
+	codexOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineCodex, "/tmp/codex", agentproto.RuntimeModeFullAccess)
 	if len(codexOpts) != 3 {
 		t.Fatalf("expected Codex to show 3 modes, got %+v", codexOpts)
 	}
 
-	selected := agentsvc.RuntimeModeWorkspaceWrite
+	selected := agentproto.RuntimeModeWorkspaceWrite
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
@@ -99,7 +99,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 		ui.Row(c).Padding(16).Children(func() {
 			a.agentSandboxSelect(c.Key("test-sandbox-sel"), c.Theme(), p, tones, tx, agentSandboxSelectProps{
 				ServerID:  localServerID,
-				Engine:    agentsvc.EngineClaude,
+				Engine:    agentproto.EngineClaude,
 				Cwd:       "/tmp/proj-auto-limit",
 				Selected:  &selected,
 				Effective: selected,
@@ -136,9 +136,9 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	}
 
 	// agentCycleSandboxMode skips disabled auto mode and advances to workspace-write / read-only.
-	nextMode := a.agentCycleSandboxMode(a.msg(), localServerID, agentsvc.EngineClaude, "/tmp/proj-auto-limit", agentsvc.RuntimeModeFullAccess)
-	if nextMode != agentsvc.RuntimeModeWorkspaceWrite {
-		t.Fatalf("agentCycleSandboxMode skipped past restricted auto = %q, want %q", nextMode, agentsvc.RuntimeModeWorkspaceWrite)
+	nextMode := a.agentCycleSandboxMode(a.msg(), localServerID, agentproto.EngineClaude, "/tmp/proj-auto-limit", agentproto.RuntimeModeFullAccess)
+	if nextMode != agentproto.RuntimeModeWorkspaceWrite {
+		t.Fatalf("agentCycleSandboxMode skipped past restricted auto = %q, want %q", nextMode, agentproto.RuntimeModeWorkspaceWrite)
 	}
 }
 
@@ -165,18 +165,18 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
 	sv.items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
-	req := agentsvc.PendingRequest{
+	req := agentproto.PendingRequest{
 		ID:        "req-opt-q",
 		SessionID: sess.ID,
 		TurnID:    "t1",
-		Kind:      agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{
 			{
 				ID:       "q_opt",
 				Header:   "Question 1",
 				Question: "Pick a deployment tag (optional)",
 				Optional: true,
-				Options: []agentsvc.PendingQuestionOption{
+				Options: []agentproto.PendingQuestionOption{
 					{Label: "canary"},
 					{Label: "stable"},
 				},
@@ -186,14 +186,14 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 				Header:   "Question 2",
 				Question: "Pick required mode",
 				Optional: false,
-				Options: []agentsvc.PendingQuestionOption{
+				Options: []agentproto.PendingQuestionOption{
 					{Label: "fast"},
 					{Label: "safe"},
 				},
 			},
 		},
 	}
-	sv.pendingRequests = []agentsvc.PendingRequest{req}
+	sv.pendingRequests = []agentproto.PendingRequest{req}
 	sv.contentSeq++
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
@@ -287,11 +287,11 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentsvc.AntigravityStatus{
+	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
 		Installed: true,
-		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "Google AI"},
-		AuthConfig: agentsvc.AntigravityAuthConfig{
-			Method:      agentsvc.AntigravityAuthOAuthPersonal,
+		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI"},
+		AuthConfig: agentproto.AntigravityAuthConfig{
+			Method:      agentproto.AntigravityAuthOAuthPersonal,
 			HasAPIKey:   true,
 			GCPProject:  "legacy-gcp-proj",
 			GCPLocation: "us-central1",
@@ -299,11 +299,11 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	}
 
 	// Verify manual compact helper only enables when "compact" / "/compact" is advertised.
-	if a.agentSupportsManualCompactionForServer(localServerID, agentsvc.EngineAntigravity) {
+	if a.agentSupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction disabled for Antigravity before /compact is advertised")
 	}
 	a.agent.providerStat.antigravity.SlashCommands = []string{"plan", "/compact"}
-	if !a.agentSupportsManualCompactionForServer(localServerID, agentsvc.EngineAntigravity) {
+	if !a.agentSupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction enabled for Antigravity when /compact is advertised")
 	}
 
@@ -349,10 +349,10 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
-	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: true,
 		Probed:    true,
-		Models: []agentsvc.ModelOption{{
+		Models: []agentproto.ModelOption{{
 			ID:                     "claude-opus-4-6",
 			DisplayName:            "Claude Opus 4.6",
 			DefaultReasoningEffort: "high",
@@ -364,10 +364,10 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Claude Ultrathink",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 		Model:     "claude-opus-4-6",
 	})
 	if err != nil {
@@ -384,7 +384,7 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	sv.hydration.hydrated = true
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	pv.pickerUI.engineOverride = agentsvc.EngineClaude
+	pv.pickerUI.engineOverride = agentproto.EngineClaude
 	pv.pickerUI.modelOverride = "claude-opus-4-6"
 	pv.pickerUI.effortOverride = "high"
 	pv.draft = "please ultrathink through edge cases"

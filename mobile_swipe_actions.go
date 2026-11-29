@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -170,7 +170,7 @@ func (a *app) mobileSwipeScrollGateActive(c *ui.Context, listSt *mobileSwipeList
 // mobileSwipeRowSpec configures a touch-swipeable session row.
 type mobileSwipeRowSpec struct {
 	rowKey      string
-	sess        agentsvc.Session
+	sess        agentproto.Session
 	turnRunning bool
 	sessRowH    float32
 	sessRadius  float32

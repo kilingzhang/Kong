@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -251,7 +252,7 @@ func accessButtonsByName(tt *testpreview.Tester, name string) []ui.AccessInfo {
 }
 
 func m2MultimodalSeedModels(a *app) {
-	a.agent.providerStat.daemon.Models = []agentsvc.ModelOption{
+	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
 		{
 			ID:                     "text-only",
 			Model:                  "text-only",
@@ -326,7 +327,7 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 		}
 	}
 
-	if pv.media[0].Detail != agentsvc.ImageDetailAuto {
+	if pv.media[0].Detail != agentproto.ImageDetailAuto {
 		t.Fatalf("expected initial image detail auto, got %q", pv.media[0].Detail)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentImageEdit()+" sample.png"); !ok {
@@ -556,7 +557,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	if a.agentVoiceIsRecording(blkID) {
 		t.Fatal("expected recording finished after clicking voice-done")
 	}
-	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalAudio || pv.media[0].DurationMs <= 0 {
+	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalAudio || pv.media[0].DurationMs <= 0 {
 		t.Fatalf("expected 1 MediaKindLocalAudio chip with DurationMs > 0, got %+v", pv.media)
 	}
 	if !tt.HasText(tx.AgentVoiceNoteLabel()) {
@@ -653,7 +654,7 @@ func settleBootstrapTurnIdle(t *testing.T, h *agentTestHarness, a *app, tt *test
 		"threadId": "thr-m2",
 		"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 	})
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.SessionID == sessID && (ev.Type == "session_idle" || ev.Type == "turn_completed")
 	})
 	tt.Frame()
@@ -750,7 +751,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	tt.Command("paste")
 	tt.Frame()
 	pv := a.agent.ensurePaneView(blkID)
-	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalImage {
+	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalImage {
 		t.Fatalf("expected 1 localImage after transfer.PNG paste, got %+v", pv.media)
 	}
 
@@ -759,7 +760,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	tt.SetClipboardData(transfer.TextData(dataImgURI))
 	tt.Command("paste")
 	tt.Frame()
-	if len(pv.media) != 2 || pv.media[1].Kind != agentsvc.MediaKindLocalImage {
+	if len(pv.media) != 2 || pv.media[1].Kind != agentproto.MediaKindLocalImage {
 		t.Fatalf("expected 2nd localImage after data:image/png paste, got %+v", pv.media)
 	}
 
@@ -768,7 +769,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	tt.SetClipboardData(transfer.TextData(dataWavURI))
 	tt.Command("paste")
 	tt.Frame()
-	if len(pv.media) != 3 || pv.media[2].Kind != agentsvc.MediaKindLocalAudio {
+	if len(pv.media) != 3 || pv.media[2].Kind != agentproto.MediaKindLocalAudio {
 		t.Fatalf("expected localAudio after data:audio/wav paste, got %+v", pv.media)
 	}
 
@@ -777,7 +778,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 		t.Fatal("expected DropFiles onto composer card to succeed")
 	}
 	tt.Frame()
-	if len(pv.media) != 4 || pv.media[3].Kind != agentsvc.MediaKindFile {
+	if len(pv.media) != 4 || pv.media[3].Kind != agentproto.MediaKindFile {
 		t.Fatalf("expected file item after DropFiles, got %+v", pv.media)
 	}
 
@@ -795,30 +796,30 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	if !attached || len(pv.media) != 6 {
 		t.Fatalf("expected URL image + local file attached via URIList transfer data (attached=%v), got len=%d: %+v", attached, len(pv.media), pv.media)
 	}
-	if pv.media[4].Kind != agentsvc.MediaKindLocalImage || filepath.Clean(pv.media[4].Path) != filepath.Clean(localDropImg) {
+	if pv.media[4].Kind != agentproto.MediaKindLocalImage || filepath.Clean(pv.media[4].Path) != filepath.Clean(localDropImg) {
 		t.Fatalf("expected local dropped image at index 4, got %+v", pv.media[4])
 	}
-	if pv.media[5].Kind != agentsvc.MediaKindImage || pv.media[5].URL != "https://example.com/chart.png" {
+	if pv.media[5].Kind != agentproto.MediaKindImage || pv.media[5].URL != "https://example.com/chart.png" {
 		t.Fatalf("expected remote image URL at index 5, got %+v", pv.media[5])
 	}
 
 	// Prepare exact media-only send set: [localImage(detail:"high"), localAudio, image(URL)] with empty text.
 	pastedAudioPath := pv.media[2].Path
-	pv.media = []agentsvc.MediaInput{
+	pv.media = []agentproto.MediaInput{
 		{
-			Kind:   agentsvc.MediaKindLocalImage,
+			Kind:   agentproto.MediaKindLocalImage,
 			Path:   localDropImg,
 			Name:   filepath.Base(localDropImg),
-			Detail: agentsvc.ImageDetailHigh,
+			Detail: agentproto.ImageDetailHigh,
 		},
 		{
-			Kind:       agentsvc.MediaKindLocalAudio,
+			Kind:       agentproto.MediaKindLocalAudio,
 			Path:       pastedAudioPath,
 			Name:       "pasted-voice.wav",
 			DurationMs: pv.media[2].DurationMs,
 		},
 		{
-			Kind: agentsvc.MediaKindImage,
+			Kind: agentproto.MediaKindImage,
 			URL:  "https://example.com/chart.png",
 			Name: "chart.png",
 		},
@@ -834,7 +835,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 
 	// Send with empty text!
 	click(t, tt, tx.AgentSend())
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.SessionID == sess.ID && ev.Type == "turn_started"
 	})
 	tt.Frame()
@@ -901,7 +902,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	// During active turn, attach audio without text -> click Queue -> click Steer in queue deck -> assert turn/steer carries localAudio cleanly.
 	a.agentAttachFiles(blkID, steerWAV)
 	tt.Frame()
-	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalAudio {
+	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalAudio {
 		t.Fatalf("expected steer audio attached, got %+v", pv.media)
 	}
 	click(t, tt, tx.AgentQueueButton())
@@ -1107,7 +1108,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		pv := a.agent.ensurePaneView(blkID)
 		a.agentApplyModelOverride(a.msg(), pv, "text-only")
 		a.agentAttachFiles(blkID, pngPath, wavPath, mdPath)
-		pv.media[0].Detail = agentsvc.ImageDetailHigh
+		pv.media[0].Detail = agentproto.ImageDetailHigh
 		tt.Frame()
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
@@ -1196,9 +1197,9 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 			ID:     "u-mm-render-1",
 			TurnID: "turn-mm-render-1",
 			Kind:   "user",
-			Media: []agentsvc.MediaInput{
-				{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "diagram.png", Detail: agentsvc.ImageDetailHigh},
-				{Kind: agentsvc.MediaKindLocalAudio, Path: wavPath, Name: "briefing.wav", DurationMs: 3200},
+			Media: []agentproto.MediaInput{
+				{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "diagram.png", Detail: agentproto.ImageDetailHigh},
+				{Kind: agentproto.MediaKindLocalAudio, Path: wavPath, Name: "briefing.wav", DurationMs: 3200},
 			},
 			Status:    "completed",
 			Completed: true,
@@ -1250,7 +1251,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		pv := a.agent.ensurePaneView(blkID)
 		a.agentApplyModelOverride(a.msg(), pv, "text-only")
 		a.agentAttachFiles(blkID, pngPath, wavPath)
-		pv.media[0].Detail = agentsvc.ImageDetailOriginal
+		pv.media[0].Detail = agentproto.ImageDetailOriginal
 		tt.Frame()
 
 		winRect := ui.Rect{X: 0, Y: 0, W: 720, H: 480}

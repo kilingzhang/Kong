@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"kong/internal/agentproto"
 	"sync"
 	"time"
 )
@@ -11,10 +12,10 @@ import (
 // state previously flattened directly onto Service.
 type claudeRuntimeState struct {
 	mu                sync.Mutex
-	cfg               ClaudeConfig
-	authState         ClaudeAuthState
+	cfg               agentproto.ClaudeConfig
+	authState         agentproto.ClaudeAuthState
 	loginFlow         *activeClaudeLoginFlow
-	cachedProbe       *ClaudeStatus
+	cachedProbe       *agentproto.ClaudeStatus
 	probedAt          time.Time
 	probedKey         string
 	probesByInstance  map[string]*claudeInstanceProbeEntry
@@ -25,8 +26,8 @@ type claudeRuntimeState struct {
 	textOnlyModels    map[string]bool
 	lastErr           string
 	lastBroadcast     string
-	onStatusChanged   func(ClaudeStatus)
-	probeFunc         ClaudeProbeFunc
+	onStatusChanged   func(agentproto.ClaudeStatus)
+	probeFunc         agentproto.ClaudeProbeFunc
 	idleCompactTimers map[string]*time.Timer
 }
 

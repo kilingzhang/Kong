@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -444,7 +444,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 		}
 
 		// Count both regular and Creation Mode running sessions in screensaver HUD.
-		a.agent.index.Sessions = []agentsvc.Session{
+		a.agent.index.Sessions = []agentproto.Session{
 			{ID: "sess-1", Status: "running"},
 		}
 		tt.Frame()
@@ -452,7 +452,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 			t.Fatalf("%s 1-session HUD text missing: %v", lang.code, tt.Texts())
 		}
 
-		a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{ID: "self-1", Status: "running", Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}})
+		a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{ID: "self-1", Status: "running", Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}})
 		tt.Frame()
 		if !tt.HasText(lang.two) {
 			t.Fatalf("%s 2-session HUD text missing (including creation): %v", lang.code, tt.Texts())
@@ -464,7 +464,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 	aPure.subsystems.onboarding.seedOverride = 42
 	aPure.subsystems.screensaver.clockOverride = "23:45"
 	aPure.prefs.Interface.ScreensaverShowHUD = false
-	aPure.agent.index.Sessions = []agentsvc.Session{{ID: "s1", Status: "running"}}
+	aPure.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
 	aPure.startScreensaver()
 	ttPure := newTester(t, aPure)
 	ttPure.SetSize(1120, 720)
@@ -539,10 +539,10 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 
 	aDark := newEmptyFluidTestApp("en", 1, true, motionSnappy)
 	aDark.subsystems.screensaver.clockOverride = "23:45"
-	aDark.agent.index.Sessions = []agentsvc.Session{
+	aDark.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running"},
 		{ID: "s2", Status: "running"},
-		{ID: "self", Status: "running", Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}},
+		{ID: "self", Status: "running", Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}},
 	}
 	save("screensaver-dark-hud-en", aDark, false, true, false)
 
@@ -560,7 +560,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 
 	aApproval := newEmptyFluidTestApp("en", 1, true, motionSnappy)
 	aApproval.subsystems.screensaver.clockOverride = "23:48"
-	aApproval.agent.index.Sessions = []agentsvc.Session{
+	aApproval.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running", PendingCount: 2},
 	}
 	save("screensaver-en-approval", aApproval, false, true, false)
@@ -609,7 +609,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	aCompleted := newEmptyFluidTestApp("zh-Hans", 1, false, motionSnappy)
 	aCompleted.subsystems.onboarding.seedOverride = 42
 	aCompleted.subsystems.screensaver.clockOverride = "09:42"
-	aCompleted.agent.index.Sessions = []agentsvc.Session{{ID: "s1", Status: "running"}}
+	aCompleted.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
 	aCompleted.startScreensaver()
 	ttDone := newTester(t, aCompleted)
 	ttDone.SetSize(1120, 720)
@@ -792,8 +792,8 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, motionSnappy)
 	a.subsystems.onboarding.seedOverride = 42
 	a.subsystems.screensaver.clockOverride = "23:45"
-	a.agent.index.Projects = []agentsvc.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
-	a.agent.index.Sessions = []agentsvc.Session{
+	a.agent.index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
+	a.agent.index.Sessions = []agentproto.Session{
 		{ID: "sess-idle", ProjectID: "p1", Title: "Idle", Status: "idle"},
 		{ID: "sess-need-approval", ProjectID: "p1", Title: "Needs Approval", Status: "running", PendingCount: 2},
 	}
@@ -853,7 +853,7 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 
 	// Completion ripple: running count transitions from 1 -> 0 while screensaver is open.
-	a.agent.index.Sessions = []agentsvc.Session{
+	a.agent.index.Sessions = []agentproto.Session{
 		{ID: "sess-work", ProjectID: "p1", Title: "Working", Status: "running"},
 	}
 	tt.Advance(260 * time.Millisecond)

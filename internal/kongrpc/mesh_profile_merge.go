@@ -2,15 +2,14 @@ package kongrpc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
-	"kong/internal/translate"
 	"kong/internal/transport/meshconn"
 )
 
@@ -215,7 +214,7 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	}
 
 	// Archive
-	p.Archive.AutoArchiveSettledAfter = agentsvc.NormalizeAutoArchiveSettledAfter(p.Archive.AutoArchiveSettledAfter)
+	p.Archive.AutoArchiveSettledAfter = agentproto.NormalizeAutoArchiveSettledAfter(p.Archive.AutoArchiveSettledAfter)
 
 	// Translation display prefs (no URL/model/secret)
 	tr := &p.Translation
@@ -236,7 +235,7 @@ func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	if len(tr.AgentOverrides) > 0 {
 		clean := make(map[string]bool, len(tr.AgentOverrides))
 		for k, v := range tr.AgentOverrides {
-			if nk := agentsvc.NormalizeEngine(k); nk != "" {
+			if nk := agentproto.NormalizeEngine(k); nk != "" {
 				clean[nk] = v
 			}
 		}
@@ -362,7 +361,7 @@ func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 
 	c.Translation.BaseURL = strings.TrimSpace(c.Translation.BaseURL)
 	if c.Translation.BaseURL == "" {
-		c.Translation.BaseURL = translate.DefaultBaseURL
+		c.Translation.BaseURL = kongproto.DefaultTranslateBaseURL
 	}
 	c.Translation.Model = strings.TrimSpace(c.Translation.Model)
 }

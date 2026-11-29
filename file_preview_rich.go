@@ -10,7 +10,7 @@ import (
 	unicodeenc "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -51,7 +51,7 @@ func isAudioPreviewExt(path string) bool {
 	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".opus", ".aiff", ".aif", ".wma", ".mpga":
 		return true
 	}
-	return agentsvc.IsAudioAttachmentExt(path)
+	return agentproto.IsAudioAttachmentExt(path)
 }
 
 func isCSVPreviewExt(path string) bool {

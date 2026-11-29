@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -185,18 +185,18 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 // codexPreviewMedia opens the preview that fits an attachment: images over the
 // chat wherever they come from, other files in the file preview pane, audio
 // with nothing to open inline, and a remote URL in the browser.
-func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentsvc.MediaInput, label string) {
+func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string) {
 	a.agentPreviewMediaAt(a.agentMessageLocation(blockID, projectRoot), m, label)
 }
 
-func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentsvc.MediaInput, label string) {
+func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentproto.MediaInput, label string) {
 	switch m.Kind {
-	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
 			a.openImagePreview(label, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData)
 			return
 		}
-	case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
+	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path == "" && !agentMediaIsHTTPURL(m.URL) {
 			if src := agentMediaItemSource(m); strings.HasPrefix(strings.ToLower(src), "data:audio/") {
 				a.agentToggleAudioPlayback(src)
@@ -207,10 +207,10 @@ func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentsvc.
 	a.agentOpenMediaSource(location, m)
 }
 
-func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentsvc.MediaInput, label string) {
+func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string) {
 	location := a.agentMessageLocation(blockID, projectRoot)
 	switch m.Kind {
-	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
 			target := &agentImageEditTarget{
 				blockID:  blockID,

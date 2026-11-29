@@ -5,6 +5,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -26,8 +27,8 @@ func TestDefaultServiceRegistersUnifiedCodexAndAntigravityDrivers(t *testing.T) 
 		wantName  string
 		wantSteer bool
 	}{
-		{engine: agentsvc.EngineCodex, wantName: agentsvc.DriverCodex, wantSteer: true},
-		{engine: agentsvc.EngineAntigravity, wantName: agentsvc.DriverAntigravity, wantSteer: false},
+		{engine: agentproto.EngineCodex, wantName: agentproto.DriverCodex, wantSteer: true},
+		{engine: agentproto.EngineAntigravity, wantName: agentsvc.DriverAntigravity, wantSteer: false},
 	} {
 		drv, ok := svc.DriverForEngine(tc.engine)
 		if !ok || drv == nil {
@@ -60,33 +61,33 @@ func TestDefaultServiceRegistersUnifiedCodexAndAntigravityDrivers(t *testing.T) 
 		}
 	}
 
-	snap, err := svc.ProviderStatus(context.Background(), agentsvc.EngineAntigravity, agentsvc.ProviderStatusOptions{})
+	snap, err := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{})
 	if err != nil {
 		t.Fatalf("ProviderStatus(antigravity): %v", err)
 	}
-	if snap.Driver != agentsvc.EngineAntigravity {
-		t.Fatalf("snap.Driver = %q, want %q", snap.Driver, agentsvc.EngineAntigravity)
+	if snap.Driver != agentproto.EngineAntigravity {
+		t.Fatalf("snap.Driver = %q, want %q", snap.Driver, agentproto.EngineAntigravity)
 	}
-	if _, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.AntigravityStatus](snap); !ok {
+	if _, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap); !ok {
 		t.Fatalf("expected AntigravityStatus detail payload, got %s", string(snap.Detail))
 	}
 
 	binMap := svc.ProviderBinaryList(context.Background())
-	if _, ok := binMap[agentsvc.EngineCodex]; !ok {
+	if _, ok := binMap[agentproto.EngineCodex]; !ok {
 		t.Fatalf("ProviderBinaryList missing codex entry")
 	}
-	if _, ok := binMap[agentsvc.EngineAntigravity]; !ok {
+	if _, ok := binMap[agentproto.EngineAntigravity]; !ok {
 		t.Fatalf("ProviderBinaryList missing antigravity entry")
 	}
 }
 
 func TestProviderStatusSnapshotDetailRoundTrip(t *testing.T) {
-	codexSnap := agentsvc.BuildCodexProviderStatusSnapshot(agentsvc.DaemonStatus{
+	codexSnap := agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{
 		Running:       true,
 		CodexPath:     "/usr/local/bin/codex",
 		ServerVersion: "0.170.0",
-		Account:       agentsvc.AccountStatus{SignedIn: true},
-		Models:        []agentsvc.ModelOption{{Model: "gpt-5.4", DisplayName: "GPT-5.4"}},
+		Account:       agentproto.AccountStatus{SignedIn: true},
+		Models:        []agentproto.ModelOption{{Model: "gpt-5.4", DisplayName: "GPT-5.4"}},
 	})
 	if !codexSnap.Ready || !codexSnap.Authenticated || len(codexSnap.Models) != 1 {
 		t.Fatalf("unexpected codex snapshot: %+v", codexSnap)
@@ -95,21 +96,21 @@ func TestProviderStatusSnapshotDetailRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded agentsvc.ProviderStatusSnapshot
+	var decoded agentproto.ProviderStatusSnapshot
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	detail, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](decoded)
+	detail, ok := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](decoded)
 	if !ok || detail.CodexPath != "/usr/local/bin/codex" || len(detail.Models) != 1 {
 		t.Fatalf("decoded codex detail mismatch: ok=%v detail=%+v", ok, detail)
 	}
 
-	claudeSnap := agentsvc.BuildClaudeProviderStatusSnapshot("claude:work", agentsvc.ClaudeStatus{
+	claudeSnap := agentproto.BuildClaudeProviderStatusSnapshot("claude:work", agentproto.ClaudeStatus{
 		Installed:  true,
-		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
 		Version:    "2.1.0",
 	})
-	if claudeSnap.Driver != agentsvc.EngineClaude || claudeSnap.InstanceID != "claude:work" || !claudeSnap.Ready {
+	if claudeSnap.Driver != agentproto.EngineClaude || claudeSnap.InstanceID != "claude:work" || !claudeSnap.Ready {
 		t.Fatalf("unexpected claude snapshot: %+v", claudeSnap)
 	}
 	if !codexSnap.HasCapabilities || !codexSnap.Capabilities.SupportsNativeReview || !claudeSnap.HasCapabilities || !claudeSnap.Capabilities.SupportsStopTask {

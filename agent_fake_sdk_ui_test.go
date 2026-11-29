@@ -489,10 +489,10 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 		ctrl.CompleteInterrupted()
 	})
 
-	evCh := make(chan agentsvc.SessionEvent, 128)
+	evCh := make(chan agentproto.SessionEvent, 128)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			evCh <- ev
 		},
 	})
@@ -509,7 +509,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 	a.prefs.Interface.FollowUpBehavior = followUpBehaviorSteer
 	a.motion = int(motionOff)
 	a.setTestAgentService(svc)
-	if st, err := svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentsvc.ProviderStatusOptions{}); err == nil {
+	if st, err := svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {
 		a.applyProviderStatusSnapshot(localServerID, st)
 	}
 
@@ -517,7 +517,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, snap, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Fake Steer Interrupt",
 		Engine:    agentproto.EngineFake,

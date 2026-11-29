@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -22,7 +22,7 @@ type worktreePopoverCtrlArgs struct {
 	tx             locales.Messages
 	blk            *UIBlock
 	pv             *agentPaneView
-	proj           agentsvc.Project
+	proj           agentproto.Project
 	isGitContainer bool
 	metaCtrlH      float32
 	repoPaths      []string
@@ -34,7 +34,7 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 	if pv == nil || blk == nil || len(proj.TrackedRepos) < 2 {
 		return
 	}
-	if pv.wtPicker.wtMode != agentsvc.WorkspaceStrategyWorktree {
+	if pv.wtPicker.wtMode != agentproto.WorkspaceStrategyWorktree {
 		return
 	}
 
@@ -215,15 +215,15 @@ func formatWorktreeElapsed(startedAtMs, finishedAtMs int64, now time.Time) strin
 
 func worktreeSetupStageLabel(tx locales.Messages, stageID string) string {
 	switch stageID {
-	case agentsvc.WorktreeSetupStageFetch:
+	case agentproto.WorktreeSetupStageFetch:
 		return tx.WtSetupStageFetch()
-	case agentsvc.WorktreeSetupStageCheckout:
+	case agentproto.WorktreeSetupStageCheckout:
 		return tx.WtSetupStageCheckout()
-	case agentsvc.WorktreeSetupStageSubmodules:
+	case agentproto.WorktreeSetupStageSubmodules:
 		return tx.WtSetupStageSubmodules()
-	case agentsvc.WorktreeSetupStageSetupScript:
+	case agentproto.WorktreeSetupStageSetupScript:
 		return tx.WtSetupStageScript()
-	case agentsvc.WorktreeSetupStageAgent:
+	case agentproto.WorktreeSetupStageAgent:
 		return tx.WtSetupStageAgent()
 	default:
 		return stageID
@@ -243,9 +243,9 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 		setupTermID = strings.TrimSpace(snap.SetupScript.TerminalID)
 		scriptName = strings.TrimSpace(snap.SetupScript.Name)
 	}
-	running := snap.Phase == agentsvc.WorktreeSetupPhaseRunning
-	failed := snap.Phase == agentsvc.WorktreeSetupPhaseFailed
-	done := snap.Phase == agentsvc.WorktreeSetupPhaseDone
+	running := snap.Phase == agentproto.WorktreeSetupPhaseRunning
+	failed := snap.Phase == agentproto.WorktreeSetupPhaseFailed
+	done := snap.Phase == agentproto.WorktreeSetupPhaseDone
 	detailsOpen := pv != nil && pv.wtPicker.wtSetupDetailsOpen
 
 	renderGhostLink := func(key, label string, danger bool, onClick func()) {
@@ -347,9 +347,9 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 
 func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupCardArgs, elapsed, scriptName string) {
 	p, tones, tx, sess, snap := args.p, args.tones, args.tx, args.sess, args.snap
-	running := snap.Phase == agentsvc.WorktreeSetupPhaseRunning
-	failed := snap.Phase == agentsvc.WorktreeSetupPhaseFailed
-	done := snap.Phase == agentsvc.WorktreeSetupPhaseDone
+	running := snap.Phase == agentproto.WorktreeSetupPhaseRunning
+	failed := snap.Phase == agentproto.WorktreeSetupPhaseFailed
+	done := snap.Phase == agentproto.WorktreeSetupPhaseDone
 	if done {
 		br := strings.TrimSpace(snap.Branch)
 		if br == "" {
@@ -367,7 +367,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 	if failed {
 		headerTitle = tx.WtSetupTitleFailed()
 		headerColor = p.Danger
-	} else if snap.Phase == agentsvc.WorktreeSetupPhaseCancelled {
+	} else if snap.Phase == agentproto.WorktreeSetupPhaseCancelled {
 		headerTitle = tx.WtSetupTitleCancelled()
 		headerColor = tones.Tertiary
 	}
@@ -379,38 +379,38 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
 		for _, st := range snap.Stages {
 			stage := st
-			isPending := stage.Status == agentsvc.WorktreeSetupStatusPending
-			isSkipped := stage.Status == agentsvc.WorktreeSetupStatusSkipped
+			isPending := stage.Status == agentproto.WorktreeSetupStatusPending
+			isSkipped := stage.Status == agentproto.WorktreeSetupStatusSkipped
 			stageLabel := worktreeSetupStageLabel(tx, stage.ID)
-			if stage.ID == agentsvc.WorktreeSetupStageSetupScript && scriptName != "" {
+			if stage.ID == agentproto.WorktreeSetupStageSetupScript && scriptName != "" {
 				stageLabel = scriptName
 			}
 			labelCol := tones.Secondary
-			if stage.Status == agentsvc.WorktreeSetupStatusFailed {
+			if stage.Status == agentproto.WorktreeSetupStatusFailed {
 				labelCol = p.Danger
 			} else if isPending {
 				labelCol = tones.Tertiary.Alpha(0.45)
-			} else if stage.Status == agentsvc.WorktreeSetupStatusRunning {
+			} else if stage.Status == agentproto.WorktreeSetupStatusRunning {
 				labelCol = p.Text
 			}
 
 			ui.Row(c.Key("wt-stage-" + sess.ID + "-" + stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
 					switch stage.Status {
-					case agentsvc.WorktreeSetupStatusDone:
+					case agentproto.WorktreeSetupStatusDone:
 						checkIcon.standardView(c, tones.Tertiary)
-					case agentsvc.WorktreeSetupStatusFailed:
+					case agentproto.WorktreeSetupStatusFailed:
 						statusErrorIcon.standardView(c, p.Danger)
-					case agentsvc.WorktreeSetupStatusRunning:
+					case agentproto.WorktreeSetupStatusRunning:
 						ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent)
-					case agentsvc.WorktreeSetupStatusSkipped:
+					case agentproto.WorktreeSetupStatusSkipped:
 						ui.Box(c).Size(6, 1.5).Radius(1).Background(tones.Tertiary.Alpha(0.5))
 					default:
 						ui.Box(c).Size(5, 5).Radius(3).Border(1, tones.Tertiary.Alpha(0.35))
 					}
 				})
 				ui.Text(c, stageLabel).FontSize(12.5).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
-				if stage.ID == agentsvc.WorktreeSetupStageCheckout && stage.Status == agentsvc.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
+				if stage.ID == agentproto.WorktreeSetupStageCheckout && stage.Status == agentproto.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
 					ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
 						Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 				} else if stage.Detail != "" {
@@ -426,11 +426,11 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 				}
 			})
 
-			if stage.ID == agentsvc.WorktreeSetupStageSetupScript && len(stage.Tail) > 0 &&
-				(stage.Status == agentsvc.WorktreeSetupStatusFailed || stage.Status == agentsvc.WorktreeSetupStatusRunning) {
+			if stage.ID == agentproto.WorktreeSetupStageSetupScript && len(stage.Tail) > 0 &&
+				(stage.Status == agentproto.WorktreeSetupStatusFailed || stage.Status == agentproto.WorktreeSetupStatusRunning) {
 				tailBorder := tones.CardBorder
 				tailText := tones.Secondary
-				if stage.Status == agentsvc.WorktreeSetupStatusFailed {
+				if stage.Status == agentproto.WorktreeSetupStatusFailed {
 					tailBorder = p.Danger.Alpha(0.28)
 					tailText = p.Danger
 				}
@@ -509,7 +509,7 @@ func (a *app) agentCancelWorktreeSetup(blockID, sessionID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var res agentsvc.CancelWorktreeSetupResult
+		var res agentproto.CancelWorktreeSetupResult
 		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.cancel", map[string]any{
 			"session_id": rawSID,
 		}, &res)
@@ -605,7 +605,7 @@ func (a *app) agentContinueWorktreeSetup(sessionID string) {
 	}()
 }
 
-func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(agentsvc.WorktreeSettings, error)) {
+func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(agentproto.WorktreeSettings, error)) {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
 		target = localServerID
@@ -617,14 +617,14 @@ func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(a
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var out agentsvc.WorktreeSettings
+		var out agentproto.WorktreeSettings
 		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
 		mygo.RunOnMain(func() {
 			a.agent.wtPrefsB.wtSettingsLoading = false
 			if err == nil {
 				cp := out
 				if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 				}
 				a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
 				if target == localServerID {
@@ -649,7 +649,7 @@ func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(a
 	}()
 }
 
-func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {
+func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentproto.WorktreeSettings, onDone func(agentproto.WorktreeSettings, error)) {
 	target := strings.TrimSpace(serverID)
 	if target == "" {
 		target = localServerID
@@ -657,7 +657,7 @@ func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentsv
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out agentsvc.WorktreeSettings
+		var out agentproto.WorktreeSettings
 		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.update", map[string]any{
 			"settings": next,
 		}, &out)
@@ -665,7 +665,7 @@ func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentsv
 			if err == nil {
 				cp := out
 				if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 				}
 				a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
 				if target == localServerID {

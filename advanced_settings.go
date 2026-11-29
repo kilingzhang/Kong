@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"reflect"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 )
 
 // settingsDifferFromDefaults reports whether any page holds a value other
@@ -182,19 +182,19 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
 	if integrationsChanged && a.hasControlBackendFor(localServerID) {
-		a.configureCodexBinaryConfig(agentsvc.ProviderBinaryConfig{
-			Mode:               agentsvc.BinaryModeAuto,
-			Channel:            agentsvc.BinaryChannelStable,
-			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,
-			CheckIntervalHours: agentsvc.DefaultBinaryCheckIntervalHours,
+		a.configureCodexBinaryConfig(agentproto.ProviderBinaryConfig{
+			Mode:               agentproto.BinaryModeAuto,
+			Channel:            agentproto.BinaryChannelStable,
+			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
 		})
-		a.configureAntigravityBinaryConfig(agentsvc.ProviderBinaryConfig{
-			Mode:               agentsvc.BinaryModeAuto,
-			Channel:            agentsvc.BinaryChannelStable,
-			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,
-			CheckIntervalHours: agentsvc.DefaultBinaryCheckIntervalHours,
+		a.configureAntigravityBinaryConfig(agentproto.ProviderBinaryConfig{
+			Mode:               agentproto.BinaryModeAuto,
+			Channel:            agentproto.BinaryChannelStable,
+			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
 		})
-		a.configureExternalCLISharedPolicy(agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours)
+		a.configureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
 	}
 	a.syncAgentExperimentalSettings()
 	a.syncAgentArchivePolicySettings()

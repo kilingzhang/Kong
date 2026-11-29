@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"sort"
 	"strings"
@@ -22,7 +22,7 @@ type wireRowDrawCtx struct {
 }
 
 func (a *app) renderWireInspectorTurnStream(
-	c *ui.Context, wd wireRowDrawCtx, turns []agentsvc.CodexWireTurnSummary,
+	c *ui.Context, wd wireRowDrawCtx, turns []agentproto.CodexWireTurnSummary,
 ) {
 	p, tx, blk, st := wd.p, wd.tx, wd.blk, wd.st
 	if st.loading && !st.loadedOnce {
@@ -44,7 +44,7 @@ func (a *app) renderWireInspectorTurnStream(
 		return
 	}
 
-	filtered := make([]agentsvc.CodexWireTurnSummary, 0, len(turns))
+	filtered := make([]agentproto.CodexWireTurnSummary, 0, len(turns))
 	for _, t := range turns {
 		if wireTurnMatchesModel(t, st.modelFilter) && wireTurnMatchesFilter(t, st.filterMode) {
 			filtered = append(filtered, t)
@@ -103,7 +103,7 @@ func (a *app) renderWireInspectorTurnStream(
 }
 
 func (a *app) renderWireTurnHeader(
-	c *ui.Context, wd wireRowDrawCtx, turn agentsvc.CodexWireTurnSummary,
+	c *ui.Context, wd wireRowDrawCtx, turn agentproto.CodexWireTurnSummary,
 	tKey, turnIdxLbl, promptLine, modelText string,
 ) {
 	dark, p, hairline, tx, blk, st, mono, paneW := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
@@ -216,7 +216,7 @@ func (a *app) renderWireTurnHeader(
 	_ = hairline
 }
 
-func (a *app) renderWireTurnBody(c *ui.Context, wd wireRowDrawCtx, turn agentsvc.CodexWireTurnSummary, tKey string) {
+func (a *app) renderWireTurnBody(c *ui.Context, wd wireRowDrawCtx, turn agentproto.CodexWireTurnSummary, tKey string) {
 	p, hairline, tx, blk, st := wd.p, wd.hairline, wd.tx, wd.blk, wd.st
 	ui.Box(c).FillWidth().Height(0.5).Background(hairline)
 	ui.Column(c.Key("wire-turn-body-"+blk.ID+"-"+tKey)).FillWidth().Padding(4, 11, 8, 11).Gap(0).Children(func() {
@@ -266,7 +266,7 @@ func (a *app) renderWireTurnBody(c *ui.Context, wd wireRowDrawCtx, turn agentsvc
 }
 
 func (a *app) renderWireInspectorTurnRow(
-	c *ui.Context, wd wireRowDrawCtx, turn agentsvc.CodexWireTurnSummary, showDivider bool,
+	c *ui.Context, wd wireRowDrawCtx, turn agentproto.CodexWireTurnSummary, showDivider bool,
 ) {
 	dark, p, hairline, tx, blk, st := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st
 	tKey := wireTurnKey(turn)
@@ -498,7 +498,7 @@ func (a *app) renderWirePairedToolRow(
 
 // Level 2 -> Level 4: Clean Timeline Signal Row (RPC, Developer, User, Compaction, Assistant, Reasoning).
 func (a *app) renderWireSingleEntryRow(
-	c *ui.Context, wd wireRowDrawCtx, turnIndex int, entry agentsvc.CodexWireTraceEntry,
+	c *ui.Context, wd wireRowDrawCtx, turnIndex int, entry agentproto.CodexWireTraceEntry,
 ) {
 	dark, p, hairline, tx, blk, st, mono, paneW := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
 	expanded := st.expandedEntries[entry.ID]
@@ -666,7 +666,7 @@ func (a *app) renderWireSingleEntryRow(
 }
 
 func (a *app) renderWireRawSection(
-	c *ui.Context, wd wireRowDrawCtx, sectionKey, heading string, entry agentsvc.CodexWireTraceEntry,
+	c *ui.Context, wd wireRowDrawCtx, sectionKey, heading string, entry agentproto.CodexWireTraceEntry,
 ) {
 	dark, p, hairline, tx, blk, st, mono := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono
 	codeBg := p.Canvas

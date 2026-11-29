@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -193,11 +194,11 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	// 2. Disconnect all clients from B (zero connected clients) and simulate a completed assistant reply on Node B:
 	// server must still translate via mesh borrow and persist the ready overlay in Node B's OverlayStore!
 	cliB.Close(ctx)
-	srvB.translator.ObserveSessionEvent(agentsvc.SessionEvent{
+	srvB.translator.ObserveSessionEvent(agentproto.SessionEvent{
 		SessionID: "sess-b-1",
 		ItemID:    "item-asst-1",
 		Type:      "item_completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "item-asst-1",
 			Kind:   "assistant",
 			Status: "completed",
@@ -206,11 +207,11 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	})
 
 	deadline = time.Now().Add(5 * time.Second)
-	var gotOv agentsvc.TurnItemOverlay
+	var gotOv agentproto.TurnItemOverlay
 	var found bool
 	for time.Now().Before(deadline) {
 		if srvB.overlays != nil {
-			items := []agentsvc.TurnItem{{
+			items := []agentproto.TurnItem{{
 				ID:   "item-asst-1",
 				Kind: "assistant",
 				Text: "I fixed the cache invalidation bug and verified all tests pass.",
@@ -255,7 +256,7 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 	var (
 		mu             sync.Mutex
 		turnStartRaw   []string
-		liveUserEvents []agentsvc.SessionEvent
+		liveUserEvents []agentproto.SessionEvent
 		createDoneCh   = make(chan struct{})
 	)
 	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
@@ -361,14 +362,14 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_session_event":
-				var sev agentsvc.SessionEvent
+				var sev agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil && sev.Item != nil && sev.Item.Kind == "user" {
 					mu.Lock()
 					liveUserEvents = append(liveUserEvents, sev)
 					mu.Unlock()
 				}
 			case "agent_session_events_batch":
-				var batch []agentsvc.SessionEvent
+				var batch []agentproto.SessionEvent
 				if json.Unmarshal(ev.Data, &batch) == nil {
 					mu.Lock()
 					for _, sev := range batch {
@@ -400,16 +401,16 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 	}
 
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cli.Call(ctx, "agent.project.add", map[string]any{"root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 
 	var createOut struct {
-		Session     agentsvc.Session `json:"session"`
-		TurnStarted bool             `json:"turn_started"`
-		TurnID      string           `json:"turn_id"`
+		Session     agentproto.Session `json:"session"`
+		TurnStarted bool               `json:"turn_started"`
+		TurnID      string             `json:"turn_id"`
 	}
 	if _, err := cli.Call(ctx, "agent.session.create", map[string]any{
 		"project_id": projOut.Project.ID,
@@ -442,7 +443,7 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 	}
 
 	deadline := time.Now().Add(4 * time.Second)
-	var hydratedLiveOv *agentsvc.TurnItemOverlay
+	var hydratedLiveOv *agentproto.TurnItemOverlay
 	for time.Now().Before(deadline) {
 		mu.Lock()
 		for _, ev := range liveUserEvents {
@@ -740,7 +741,7 @@ func TestTranslationCancelFlightSuppressesLatePublish(t *testing.T) {
 	if canceled {
 		t.Fatal("expected unrelated flight to stay uncancelled")
 	}
-	if !tp.emitFlightOverlay(flight, "sess", "item", agentsvc.TurnItemOverlay{Status: "translating"}) {
+	if !tp.emitFlightOverlay(flight, "sess", "item", agentproto.TurnItemOverlay{Status: "translating"}) {
 		t.Fatal("expected a live flight to emit progress frames")
 	}
 
@@ -750,10 +751,10 @@ func TestTranslationCancelFlightSuppressesLatePublish(t *testing.T) {
 	if !canceled {
 		t.Fatal("expected cancel to invoke the flight context cancel func")
 	}
-	if tp.emitFlightOverlay(flight, "sess", "item", agentsvc.TurnItemOverlay{Status: "translating"}) {
+	if tp.emitFlightOverlay(flight, "sess", "item", agentproto.TurnItemOverlay{Status: "translating"}) {
 		t.Fatal("canceled flight must not publish progress frames")
 	}
-	if tp.finishFlight(flight, "sess", "item", "hash", agentsvc.TurnItemOverlay{Status: "ready"}) {
+	if tp.finishFlight(flight, "sess", "item", "hash", agentproto.TurnItemOverlay{Status: "ready"}) {
 		t.Fatal("canceled flight must not publish a terminal overlay")
 	}
 }
@@ -1028,7 +1029,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	// retranslate_item with Force=false returns ready overlay synchronously from cache with 0 LLM calls.
-	var retrOv agentsvc.TurnItemOverlay
+	var retrOv agentproto.TurnItemOverlay
 	if _, err := cliA.Call(ctx, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 		SessionID: "sess-cache-1",
 		ItemID:    "item-cache-1",
@@ -1042,18 +1043,18 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	// ObserveSessionEvent in another session also hits cache with 0 LLM calls.
-	srvA.translator.ObserveSessionEvent(agentsvc.SessionEvent{
+	srvA.translator.ObserveSessionEvent(agentproto.SessionEvent{
 		SessionID: "sess-cache-2",
 		ItemID:    "item-cache-2",
 		Type:      "item_completed",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:     "item-cache-2",
 			Kind:   "assistant",
 			Status: "completed",
 			Text:   enReply,
 		},
 	})
-	itemsObs := []agentsvc.TurnItem{{ID: "item-cache-2", Kind: "assistant", Text: enReply}}
+	itemsObs := []agentproto.TurnItem{{ID: "item-cache-2", Kind: "assistant", Text: enReply}}
 	srvA.overlays.HydrateTurnItems("sess-cache-2", itemsObs)
 	if ov := itemsObs[0].ExtensionOverlays[kongrpc.TranslationPluginID]; ov == nil || ov.Status != "ready" || gw.chatCalls.Load() != callsBeforeReply+1 {
 		t.Fatalf("expected ObserveSessionEvent to hydrate from cache with 0 LLM calls, ov=%+v calls=%d", ov, gw.chatCalls.Load())
@@ -1339,13 +1340,13 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	}
 
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cli.Call(ctx, "agent.project.add", map[string]any{"root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createOut struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cli.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID}, &createOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
@@ -1410,9 +1411,9 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 
 	// 3. Failed assistant reply translation persists real error overlay to OverlayStore (survives hydrate).
 	deadline := time.Now().Add(5 * time.Second)
-	var persistedErrOv *agentsvc.TurnItemOverlay
+	var persistedErrOv *agentproto.TurnItemOverlay
 	for time.Now().Before(deadline) {
-		items := []agentsvc.TurnItem{{ID: "item-fc-asst-1", Kind: "assistant", Text: "I can help set up that recorder for you now."}}
+		items := []agentproto.TurnItem{{ID: "item-fc-asst-1", Kind: "assistant", Text: "I can help set up that recorder for you now."}}
 		srv.overlays.HydrateTurnItems(sessID, items)
 		if ov := items[0].ExtensionOverlays[kongrpc.TranslationPluginID]; ov != nil && ov.Status == "error" {
 			persistedErrOv = ov.Clone()
@@ -1428,12 +1429,12 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	// must bypass replay-only fast path and deliver the newer OverlayStore turns.
 	afterZero := uint64(0)
 	ovZero := int64(0)
-	var attachOut agentsvc.HydrateResult
+	var attachOut agentproto.HydrateResult
 	if _, err := cli.Call(ctx, "agent.session.attach", map[string]any{
 		"session_id": sessID,
 		"hydrate":    false,
 		"after_seq":  afterZero,
-		"known_turns": []agentsvc.KnownTurnFingerprint{{
+		"known_turns": []agentproto.KnownTurnFingerprint{{
 			TurnID:         "turn-fc-1",
 			Status:         "completed",
 			ItemCount:      1,
@@ -1645,13 +1646,13 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	}
 
 	var projOut struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cli.Call(ctx, "agent.project.add", map[string]any{"root_path": repoDir}, &projOut); err != nil {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var createOut struct {
-		Session agentsvc.Session `json:"session"`
+		Session agentproto.Session `json:"session"`
 	}
 	if _, err := cli.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID}, &createOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
@@ -1672,7 +1673,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	// 1. Enqueue two Chinese messages while running: zero translation calls, original Chinese preserved in queue.
 	const qPrompt1 = "请执行排队第一条任务"
 	const qPrompt2 = "请立即引导排队第二条"
-	var enq1 agentsvc.EnqueueTurnResult
+	var enq1 agentproto.EnqueueTurnResult
 	if _, err := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
 		"session_id": sessID,
 		"prompt":     qPrompt1,
@@ -1682,7 +1683,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	if enq1.Dispatched || enq1.Queued == nil || enq1.Queued.Prompt != qPrompt1 {
 		t.Fatalf("expected #1 queued untranslated, got %+v", enq1)
 	}
-	var enq2 agentsvc.EnqueueTurnResult
+	var enq2 agentproto.EnqueueTurnResult
 	if _, err := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
 		"session_id": sessID,
 		"prompt":     qPrompt2,
@@ -1697,7 +1698,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	}
 
 	// 2. Steer #2: translates right when steered, sends English to turn/steer, persists user overlay.
-	var steerOut agentsvc.SteerQueuedTurnResult
+	var steerOut agentproto.SteerQueuedTurnResult
 	if _, err := cli.Call(ctx, "agent.turn.queue.steer", map[string]any{
 		"session_id": sessID,
 		"queue_id":   enq2.Queued.ID,
@@ -1713,7 +1714,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	if len(gotSteers) != 1 || !strings.Contains(gotSteers[0], "Second queued steer in English.") {
 		t.Fatalf("expected translated English sent to turn/steer, got %v", gotSteers)
 	}
-	steerItems := []agentsvc.TurnItem{{ID: "u-steer", Kind: "user", Text: "Second queued steer in English."}}
+	steerItems := []agentproto.TurnItem{{ID: "u-steer", Kind: "user", Text: "Second queued steer in English."}}
 	srv.overlays.HydrateTurnItems(sessID, steerItems)
 	if ov := steerItems[0].ExtensionOverlays[kongrpc.TranslationPluginID]; ov == nil || ov.OriginalText != qPrompt2 {
 		t.Fatalf("expected user_translation overlay for steered item, got %+v", ov)
@@ -1743,7 +1744,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	if got := transCalls.Load(); got != 2 {
 		t.Fatalf("expected 2 translation calls after auto-draining #1, got %d", got)
 	}
-	drainItems := []agentsvc.TurnItem{{ID: "u-drain", Kind: "user", Text: "First queued task in English."}}
+	drainItems := []agentproto.TurnItem{{ID: "u-drain", Kind: "user", Text: "First queued task in English."}}
 	srv.overlays.HydrateTurnItems(sessID, drainItems)
 	if ov := drainItems[0].ExtensionOverlays[kongrpc.TranslationPluginID]; ov == nil || ov.OriginalText != qPrompt1 {
 		t.Fatalf("expected user_translation overlay for drained item, got %+v", ov)
@@ -1753,7 +1754,7 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	//    and restore the original Chinese prompt back to the queue.
 	failTrans.Store(true)
 	const qPrompt3 = "排队失败测试保留原文"
-	var enq3 agentsvc.EnqueueTurnResult
+	var enq3 agentproto.EnqueueTurnResult
 	if _, err := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
 		"session_id": sessID,
 		"prompt":     qPrompt3,

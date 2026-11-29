@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -27,7 +26,7 @@ type localServersCacheState struct {
 }
 
 func projectScriptIconRef(icon string) iconRef {
-	switch agentsvc.NormalizeProjectScriptIcon(icon) {
+	switch agentproto.NormalizeProjectScriptIcon(icon) {
 	case "test":
 		return scriptTestIcon
 	case "lint":
@@ -126,7 +125,7 @@ func (a *app) stopWorkspaceDevServer(chatBlk *UIBlock, pid int) {
 	}()
 }
 
-func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agentsvc.ProjectScript) {
+func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agentproto.ProjectScript) {
 	if pv == nil {
 		return
 	}
@@ -138,7 +137,7 @@ func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agents
 		pv.wsGitA.wsScriptEditID = editScript.ID
 		pv.wsGitA.wsScriptName = editScript.Name
 		pv.wsGitA.wsScriptCmd = editScript.Command
-		pv.tdMenusB.tdScriptIcon = agentsvc.NormalizeProjectScriptIcon(editScript.Icon)
+		pv.tdMenusB.tdScriptIcon = agentproto.NormalizeProjectScriptIcon(editScript.Icon)
 		pv.tdMenusB.tdScriptRunOnWorktreeCreate = editScript.RunOnWorktreeCreate
 		pv.tdMenusB.tdScriptAsync = editScript.Async
 	} else {
@@ -194,8 +193,8 @@ func (a *app) saveThreadDetailsScript(args threadDetailsCtrlArgs, isEdit bool) {
 		pv.wsGitA.wsScriptErr = tx.WorkspaceScriptValidationErr()
 		return
 	}
-	icon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
-	next := append([]agentsvc.ProjectScript(nil), proj.Scripts...)
+	icon := agentproto.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
+	next := append([]agentproto.ProjectScript(nil), proj.Scripts...)
 	if isEdit {
 		replaced := false
 		for i := range next {
@@ -210,7 +209,7 @@ func (a *app) saveThreadDetailsScript(args threadDetailsCtrlArgs, isEdit bool) {
 			}
 		}
 		if !replaced {
-			next = append(next, agentsvc.ProjectScript{
+			next = append(next, agentproto.ProjectScript{
 				ID:                  pv.wsGitA.wsScriptEditID,
 				Name:                name,
 				Command:             cmd,
@@ -220,7 +219,7 @@ func (a *app) saveThreadDetailsScript(args threadDetailsCtrlArgs, isEdit bool) {
 			})
 		}
 	} else {
-		next = append(next, agentsvc.ProjectScript{
+		next = append(next, agentproto.ProjectScript{
 			Name:                name,
 			Command:             cmd,
 			Icon:                icon,
@@ -262,7 +261,7 @@ func renderThreadDetailsScriptIconPicker(c *ui.Context, args threadDetailsCtrlAr
 			{"build", tx.TdScriptIconBuild()},
 			{"debug", tx.TdScriptIconDebug()},
 		}
-		curIcon := agentsvc.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
+		curIcon := agentproto.NormalizeProjectScriptIcon(pv.tdMenusB.tdScriptIcon)
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
 			for _, ch := range iconChoices {
 				choice := ch
@@ -389,7 +388,7 @@ func (a *app) renderThreadDetailsScriptFooter(c *ui.Context, args threadDetailsC
 						pv.tdMenusB.tdScriptDeleteConfirm = true
 						return
 					}
-					next := make([]agentsvc.ProjectScript, 0, len(proj.Scripts))
+					next := make([]agentproto.ProjectScript, 0, len(proj.Scripts))
 					for _, sc := range proj.Scripts {
 						if sc.ID != pv.wsGitA.wsScriptEditID {
 							next = append(next, sc)

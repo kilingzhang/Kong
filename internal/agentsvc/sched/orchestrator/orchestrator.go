@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"sync"
@@ -141,7 +142,7 @@ type sessionRuntime struct {
 	lastDeliveredPlanRoleKey string
 
 	userQueuedDelta []string
-	recentCommands  []agentsvc.CommandSummary
+	recentCommands  []agentproto.CommandSummary
 	touchedFiles    []string
 
 	pendingSignal  string
@@ -254,8 +255,8 @@ func (m *Module) SoftGateNotice(sessionID string) (active bool, notice string) {
 }
 
 // ExitPlanModeDescriptor returns the MCP/Codex descriptor for orc_exit_plan_mode({plan, handoff?}).
-func ExitPlanModeDescriptor() agentsvc.ToolDescriptor {
-	return agentsvc.ToolDescriptor{
+func ExitPlanModeDescriptor() agentproto.ToolDescriptor {
+	return agentproto.ToolDescriptor{
 		Name:        ToolExitPlanMode,
 		Description: "Approve the finalized implementation plan and hand off execution to the executor profile.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","minLength":1,"description":"Concrete implementation and verification plan for the executor."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, key decisions/constraints, target files & symbols, verification commands, risks) when executor runs on a different agent runtime."}},"required":["plan"],"additionalProperties":false}`),
@@ -263,8 +264,8 @@ func ExitPlanModeDescriptor() agentsvc.ToolDescriptor {
 }
 
 // EnterPlanModeDescriptor returns the MCP/Codex descriptor for orc_enter_plan_mode({reason, handoff?}).
-func EnterPlanModeDescriptor() agentsvc.ToolDescriptor {
-	return agentsvc.ToolDescriptor{
+func EnterPlanModeDescriptor() agentproto.ToolDescriptor {
+	return agentproto.ToolDescriptor{
 		Name:        ToolEnterPlanMode,
 		Description: "Hand execution back to planner for plan review with a concise summary of completed work, checks run, or blockers.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","minLength":1,"description":"Why execution is handing back to planner (completed, review due, user follow-up, or blocked/two-failure escalation)."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed changes, modified files & functions, verification results, remaining blockers & next step) when planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`),
@@ -272,15 +273,15 @@ func EnterPlanModeDescriptor() agentsvc.ToolDescriptor {
 }
 
 // ToolDescriptors returns both symmetrical Orchestrator control tool descriptors.
-func ToolDescriptors() []agentsvc.ToolDescriptor {
-	return []agentsvc.ToolDescriptor{
+func ToolDescriptors() []agentproto.ToolDescriptor {
+	return []agentproto.ToolDescriptor{
 		ExitPlanModeDescriptor(),
 		EnterPlanModeDescriptor(),
 	}
 }
 
 // ExposeExitPlanMode reports whether orc_exit_plan_mode should be exposed to the model on sess.
-func ExposeExitPlanMode(sess *agentsvc.Session) bool {
+func ExposeExitPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
 	}
@@ -289,7 +290,7 @@ func ExposeExitPlanMode(sess *agentsvc.Session) bool {
 }
 
 // ExposeEnterPlanMode reports whether orc_enter_plan_mode should be exposed to the model on sess.
-func ExposeEnterPlanMode(sess *agentsvc.Session) bool {
+func ExposeEnterPlanMode(sess *agentproto.Session) bool {
 	if !isOrchestratorActive(sess) {
 		return false
 	}
@@ -297,7 +298,7 @@ func ExposeEnterPlanMode(sess *agentsvc.Session) bool {
 }
 
 // RegisterTools registers both Orchestrator control tools, their exposure predicates, and handlers.
-func (m *Module) RegisterTools(register func(desc agentsvc.ToolDescriptor, expose func(*agentsvc.Session) bool, handler ToolHandler)) {
+func (m *Module) RegisterTools(register func(desc agentproto.ToolDescriptor, expose func(*agentproto.Session) bool, handler ToolHandler)) {
 	if register == nil {
 		return
 	}
@@ -318,21 +319,21 @@ func (m *Module) HandleToolCall(ctx context.Context, callerSessionID, toolName s
 }
 
 // Enable explicitly opts session s into two-phase Planner <-> Executor orchestration without modifying s.UserSelection.
-func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) error {
+func (m *Module) Enable(s *agentproto.Session, plannerSlot, executorSlot string) error {
 	if s == nil {
 		return errors.New("session is nil")
 	}
 	planner := strings.TrimSpace(plannerSlot)
 	if planner == "" {
-		planner = agentsvc.ProfileSlotPlanner
+		planner = agentproto.ProfileSlotPlanner
 	}
 	executor := strings.TrimSpace(executorSlot)
 	if executor == "" {
-		executor = agentsvc.ProfileSlotExecutor
+		executor = agentproto.ProfileSlotExecutor
 	}
 
 	preserveLive := false
-	buildState := func(existing *agentsvc.OrchestratorState) *agentsvc.OrchestratorState {
+	buildState := func(existing *agentproto.OrchestratorState) *agentproto.OrchestratorState {
 		if existing != nil && existing.Enabled && strings.TrimSpace(existing.Phase) != "" {
 			preserveLive = true
 			cp := existing.Clone()
@@ -340,7 +341,7 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 			cp.ExecutorSlot = executor
 			return cp
 		}
-		return &agentsvc.OrchestratorState{
+		return &agentproto.OrchestratorState{
 			Enabled:                 true,
 			Phase:                   PhasePlan,
 			PlannerSlot:             planner,
@@ -352,7 +353,7 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 	}
 
 	if m.host != nil {
-		updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			cur.Schedulers.Orchestrator = buildState(cur.Schedulers.Orchestrator)
 		})
 		if err != nil {
@@ -374,7 +375,7 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 		gw.NotifyToolsChanged(s.ID)
 	}
 	if m.host != nil {
-		m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+		m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindEnabled,
 			ReasonCode:  "enabled",
@@ -390,7 +391,7 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 
 // Disable cleanly disables Orchestrator on session s so the next turn immediately returns to
 // s.UserSelection single-model mode without erasing history or mutating s.UserSelection.
-func (m *Module) Disable(s *agentsvc.Session) error {
+func (m *Module) Disable(s *agentproto.Session) error {
 	if s == nil {
 		return errors.New("session is nil")
 	}
@@ -400,7 +401,7 @@ func (m *Module) Disable(s *agentsvc.Session) error {
 	}
 
 	if m.host != nil {
-		updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		updated, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 			if cur.Schedulers.Orchestrator != nil && prevPhase == "" {
 				prevPhase = cur.Schedulers.Orchestrator.Phase
 			}
@@ -420,7 +421,7 @@ func (m *Module) Disable(s *agentsvc.Session) error {
 		gw.NotifyToolsChanged(s.ID)
 	}
 	if m.host != nil {
-		m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+		m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindDisabled,
 			ReasonCode:  "disabled",
@@ -434,7 +435,7 @@ func (m *Module) Disable(s *agentsvc.Session) error {
 
 // ForceReview requests an ordered planner review without hard-killing running subprocesses.
 // During execute, it engages the [plan review due] soft gate (GateToolsUntil(["orc_enter_plan_mode"])).
-func (m *Module) ForceReview(s *agentsvc.Session) error {
+func (m *Module) ForceReview(s *agentproto.Session) error {
 	if s == nil {
 		return errors.New("session is nil")
 	}
@@ -457,7 +458,7 @@ func (m *Module) ForceReview(s *agentsvc.Session) error {
 	if phase != PhasePlanReview {
 		s.Schedulers.Orchestrator.Phase = PhasePlanReview
 		if m.host != nil {
-			_, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+			_, err := m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {
 				if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
 					cur.Schedulers.Orchestrator.Phase = PhasePlanReview
 				}
@@ -507,7 +508,7 @@ func (m *Module) NotifyUserInterjection(sessionID, text string) {
 // BeforeTurnStart yields immediately when Orchestrator is disabled or Swarm CoordinatorPassthrough is set.
 // Otherwise it resolves the active planner or executor profile via host.ResolveProfile, sets TurnPlan.ProfileOverride,
 // and in execute phase injects <plan> with the exact PlanNonEscalationNotice (plus soft-gate guidance if gated).
-func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan *agentsvc.TurnPlan) error {
+func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
 	_ = ctx
 	if s == nil || plan == nil {
 		return nil
@@ -533,9 +534,9 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	var slot string
 	switch phase {
 	case PhaseExecute:
-		slot = slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+		slot = slotOrDefault(orc.ExecutorSlot, agentproto.ProfileSlotExecutor)
 	default:
-		slot = slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
+		slot = slotOrDefault(orc.PlannerSlot, agentproto.ProfileSlotPlanner)
 	}
 
 	resolved, err := m.resolveProfile(slot, *s)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/transport"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ func (s *Session) handleSystemEvent(ev protocol.Event) {
 		s.handleBackgroundTasksChangedFrame(turnID, nativeID, e.Tasks)
 	case protocol.SystemInformationalEvent:
 		if e.ShouldEmitWarning() {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "warning",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
@@ -41,7 +42,7 @@ func (s *Session) handleSystemEvent(ev protocol.Event) {
 		}
 	case protocol.SystemUIPanesEvent:
 		if strings.TrimSpace(e.FocusRequestedID) != "" {
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "warning",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
@@ -150,14 +151,14 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, st protocol.S
 			s.usage.attachmentBudget.BeginCompaction()
 		}
 		s.mu.Unlock()
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			ItemID:    itemID,
 			Status:    "running",
-			Item: &agentsvc.TurnItem{
+			Item: &agentproto.TurnItem{
 				ID:          itemID,
 				Kind:        "compaction",
 				Status:      "running",
@@ -180,7 +181,7 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, st protocol.S
 		if itemID != "" {
 			errTxt := strings.TrimSpace(st.CompactError)
 			finalStatus := st.ResolveCompactionFinalStatus(wasUserInterrupted)
-			s.emitEvent(agentsvc.SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.sessionID,
 				ThreadID:  nativeID,
@@ -188,7 +189,7 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, st protocol.S
 				ItemID:    itemID,
 				Status:    finalStatus,
 				Error:     errTxt,
-				Item: &agentsvc.TurnItem{
+				Item: &agentproto.TurnItem{
 					ID:     itemID,
 					Kind:   "compaction",
 					Text:   errTxt,
@@ -242,7 +243,7 @@ func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tas
 		close(waiter)
 	}
 	if nextBgCount != prevBgCount {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                    "background_tasks_changed",
 			SessionID:               s.sessionID,
 			ThreadID:                nativeID,
@@ -278,12 +279,12 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, cb *protoc
 	ctxWin := s.resolveContextWindowLocked(nil)
 	s.mu.Unlock()
 
-	item := &agentsvc.TurnItem{ID: itemID, Kind: "compaction", Status: "completed"}
+	item := &agentproto.TurnItem{ID: itemID, Kind: "compaction", Status: "completed"}
 	if cb != nil {
 		item.CompactedFromTokens = cb.PreTokens
 		item.CompactedToTokens = cb.PostTokens
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
@@ -293,13 +294,13 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, cb *protoc
 		Item:      item,
 	})
 	if cb != nil && cb.PostTokens > 0 {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "token_usage_updated",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
 			Status:    agentsvc.TokenUsageStatusStepSync,
-			TokenUsage: &agentsvc.TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:           cum.TotalTokens,
 				InputTokens:           cum.InputTokens,
 				CachedInputTokens:     cum.CachedInputTokens,
@@ -373,7 +374,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 		s.registerClaudeSubagentStart(turnID, nativeID, effToolUseID, isForkedSkill, ts)
 	}
 	if nextBgCount != prevBgCount {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                "background_tasks_changed",
 			SessionID:           s.sessionID,
 			ThreadID:            nativeID,
@@ -411,7 +412,7 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 		go func() {
 			defer close(tail.done)
 			transport.TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
-				s.emitEvent(agentsvc.SessionEvent{
+				s.emitEvent(agentproto.SessionEvent{
 					Type:      "command_output_delta",
 					SessionID: s.sessionID,
 					ThreadID:  sessNative,
@@ -434,7 +435,7 @@ func (s *Session) handleTaskProgressFrame(turnID, nativeID string, tp protocol.T
 	}
 	itemID := firstNonEmptyString(strings.TrimSpace(tp.ToolUseID), strings.TrimSpace(tp.TaskID))
 	if itemID != "" && strings.TrimSpace(tp.Description) != "" {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "command_output_delta",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
@@ -492,7 +493,7 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 		close(waiter)
 	}
 	if nextBgCount != prevBgCount {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:                    "background_tasks_changed",
 			SessionID:               s.sessionID,
 			ThreadID:                nativeID,
@@ -530,7 +531,7 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, ar protocol.APIRe
 	}
 	s.mu.Unlock()
 	if msg != "" {
-		s.emitEvent(agentsvc.SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:             "error",
 			SessionID:        s.sessionID,
 			ThreadID:         nativeID,

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -20,13 +21,13 @@ type extensionSkillViewProvider interface {
 //archlint:keep platform-specific helper invoked by package tests
 type antigravitySkillsJSONDoc = customizations.AntigravitySkillsManifest
 
-func toSkillMetas(entries []customizations.SkillEntry) []SkillMeta {
+func toSkillMetas(entries []customizations.SkillEntry) []agentproto.SkillMeta {
 	if len(entries) == 0 {
 		return nil
 	}
-	out := make([]SkillMeta, len(entries))
+	out := make([]agentproto.SkillMeta, len(entries))
 	for i, e := range entries {
-		out[i] = SkillMeta{
+		out[i] = agentproto.SkillMeta{
 			Name:             e.Name,
 			Description:      e.Description,
 			ShortDescription: e.ShortDescription,
@@ -69,11 +70,11 @@ func (s *Service) userHomeDir() string {
 
 // ListUniversalAgentsSkills discovers skills from universal `.agents/skills` directories:
 // repo `<cwd>/.agents/skills` (and `<cwd>/.agent/skills`) plus global `~/.agents/skills`.
-func (s *Service) ListUniversalAgentsSkills(cwd string) []SkillMeta {
+func (s *Service) ListUniversalAgentsSkills(cwd string) []agentproto.SkillMeta {
 	return toSkillMetas(customizations.ScanUniversalAgentsSkills(cwd, s.userHomeDir(), s.envProbes.purePATHOnly))
 }
 
-func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []SkillMeta {
+func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []agentproto.SkillMeta {
 	var sources []ExtensionSkillDirSpec
 	if b := s.ExtensionBridge(); b != nil && b.HasActiveExtensions() {
 		projID, projRoot := s.matchProjectForCwd(projectRoot)
@@ -89,7 +90,7 @@ func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []SkillMeta 
 
 // ListUniversalSkills combines universal `.agents/skills` and active extension skills for cwd.
 // Used as SkillCatalogProvider for engines without a dedicated native catalog (Pi, generic ACP).
-func (s *Service) ListUniversalSkills(_ context.Context, cwd string) ([]SkillMeta, error) {
+func (s *Service) ListUniversalSkills(_ context.Context, cwd string) ([]agentproto.SkillMeta, error) {
 	out := s.ListUniversalAgentsSkills(cwd)
 	seen := make(map[string]bool, len(out))
 	for _, sk := range out {
@@ -177,7 +178,7 @@ func (s *Service) SyncCodexExtensionSkillRoots(ctx context.Context, cwd string) 
 	if s == nil {
 		return
 	}
-	drv, ok := s.DriverForEngine(EngineCodex)
+	drv, ok := s.DriverForEngine(agentproto.EngineCodex)
 	if !ok || drv == nil {
 		return
 	}
@@ -189,12 +190,12 @@ func (s *Service) SyncCodexExtensionSkillRoots(ctx context.Context, cwd string) 
 }
 
 // MergeUnionSkillsWithUniversal combines Codex-returned skills with workspace .gemini/skills, universal .agents/skills, and extensions.
-func (s *Service) MergeUnionSkillsWithUniversal(proj Project, initial []SkillMeta, includeRepoGemini bool) []SkillMeta {
-	var repoGeminiSkills []SkillMeta
+func (s *Service) MergeUnionSkillsWithUniversal(proj agentproto.Project, initial []agentproto.SkillMeta, includeRepoGemini bool) []agentproto.SkillMeta {
+	var repoGeminiSkills []agentproto.SkillMeta
 	if includeRepoGemini {
 		repoGeminiSkills = listSkillDirectory(filepath.Join(proj.RootPath, ".gemini", "skills"), "repo")
 	}
-	out := make([]SkillMeta, 0, len(initial)+len(repoGeminiSkills)+8)
+	out := make([]agentproto.SkillMeta, 0, len(initial)+len(repoGeminiSkills)+8)
 	seenNames := make(map[string]bool, len(initial))
 	for _, sk := range initial {
 		seenNames[sk.Name] = true
@@ -256,12 +257,12 @@ func isInlineSkillTokenRune(r rune) bool {
 // ResolveInlinePromptSkills resolves inline `$skill`, `$plugin:skill`, and `$plugin`
 // tokens (such as `$artideck` or `$artideck:artifacts`) in prompt against active extension
 // and universal `.agents/skills`, merging any hits into skills without duplicates.
-func (s *Service) ResolveInlinePromptSkills(projectID, cwd, prompt string, skills []SkillInput) []SkillInput {
-	out := append([]SkillInput(nil), skills...)
+func (s *Service) ResolveInlinePromptSkills(projectID, cwd, prompt string, skills []agentproto.SkillInput) []agentproto.SkillInput {
+	out := append([]agentproto.SkillInput(nil), skills...)
 	if s == nil || !strings.ContainsRune(prompt, '$') {
 		return out
 	}
-	var extSkills []SkillMeta
+	var extSkills []agentproto.SkillMeta
 	if strings.TrimSpace(projectID) != "" {
 		extSkills = s.ExtensionSkillsForProject(projectID, cwd)
 	} else {
@@ -272,8 +273,8 @@ func (s *Service) ResolveInlinePromptSkills(projectID, cwd, prompt string, skill
 		return out
 	}
 
-	lookup := make(map[string]SkillMeta, (len(extSkills)+len(univSkills))*2)
-	byExt := make(map[string][]SkillMeta)
+	lookup := make(map[string]agentproto.SkillMeta, (len(extSkills)+len(univSkills))*2)
+	byExt := make(map[string][]agentproto.SkillMeta)
 	var extOrder []string
 	for _, sk := range extSkills {
 		if !sk.Enabled || strings.TrimSpace(sk.Name) == "" {
@@ -367,7 +368,7 @@ func (s *Service) ResolveInlinePromptSkills(projectID, cwd, prompt string, skill
 			key := strings.ToLower(strings.TrimSpace(hit.Name)) + "\x00" + cleanP
 			if !seen[key] {
 				seen[key] = true
-				out = append(out, SkillInput{
+				out = append(out, agentproto.SkillInput{
 					Name: strings.TrimSpace(hit.Name),
 					Path: cleanP,
 				})

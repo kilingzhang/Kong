@@ -5,24 +5,25 @@ package agentsvc
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
 
-func (s *Service) handleChildTurnStarted(sess Session, threadID, turnID string) {
+func (s *Service) handleChildTurnStarted(sess agentproto.Session, threadID, turnID string) {
 	sm := subMetaVal(sess)
 	if s.isAncestorTurnInterrupted(sm.ParentThreadID, sm.ParentTurn) {
 		go s.interruptChildThreadByID(threadID, turnID)
-		pSess := Session{ID: sess.Lineage.ParentSessionID}
+		pSess := agentproto.Session{ID: sess.Lineage.ParentSessionID}
 		if sm.ParentThreadID != "" {
-			pSess.BindProviderThread(DriverCodex, "codex:default", "", sm.ParentThreadID, 0)
+			pSess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", sm.ParentThreadID, 0)
 		}
 		s.syncSubagentAndEmit(subagentSyncParams{
 			parentSess:     pSess,
 			parentThreadID: sm.ParentThreadID,
 			parentTurnID:   sm.ParentTurn,
 			childThreadID:  threadID,
-			status:         SubagentStatusInterrupted,
+			status:         agentproto.SubagentStatusInterrupted,
 			completedAtMs:  time.Now().UnixMilli(),
 		})
 		return
@@ -33,12 +34,12 @@ func (s *Service) handleChildTurnStarted(sess Session, threadID, turnID string) 
 		return
 	}
 	nowMs := time.Now().UnixMilli()
-	updated, snap, _, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	updated, snap, _, err := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.Lineage.ParentSessionID,
 		ParentThreadID:  sm.ParentThreadID,
 		ParentTurnID:    sm.ParentTurn,
 		ThreadID:        sess.ActiveNativeThreadID(),
-		Status:          SubagentStatusRunning,
+		Status:          agentproto.SubagentStatusRunning,
 		StartedAtMs:     nowMs,
 	})
 	if err == nil {
@@ -49,7 +50,7 @@ func (s *Service) handleChildTurnStarted(sess Session, threadID, turnID string) 
 	go s.backfillChildTurnInput(sess.ID, threadID, turnID)
 }
 
-func formatSubagentProgressLine(ti TurnItem) string {
+func formatSubagentProgressLine(ti agentproto.TurnItem) string {
 	switch ti.Kind {
 	case "command":
 		for _, act := range ti.Actions {
@@ -69,7 +70,7 @@ func formatSubagentProgressLine(ti TurnItem) string {
 			}
 		}
 		if cmd := strings.TrimSpace(ti.Command); cmd != "" {
-			return "Running " + CleanSubagentResultPreview(cmd, 96)
+			return "Running " + agentproto.CleanSubagentResultPreview(cmd, 96)
 		}
 	case "file_change":
 		if len(ti.Changes) > 0 && strings.TrimSpace(ti.Changes[0].Path) != "" {
@@ -86,13 +87,13 @@ func formatSubagentProgressLine(ti TurnItem) string {
 		}
 	case "web_search":
 		if q := strings.TrimSpace(ti.Query); q != "" {
-			return "Searching " + CleanSubagentResultPreview(q, 80)
+			return "Searching " + agentproto.CleanSubagentResultPreview(q, 80)
 		}
 	}
 	return ""
 }
 
-func (s *Service) reportSubagentProgress(childSess Session, ti TurnItem) {
+func (s *Service) reportSubagentProgress(childSess agentproto.Session, ti agentproto.TurnItem) {
 	childTID := childSess.ActiveNativeThreadID()
 	if !childSess.IsSubagent() || childTID == "" {
 		return
@@ -116,7 +117,7 @@ func (s *Service) reportSubagentProgress(childSess Session, ti TurnItem) {
 		}
 		s.subagents.subagentEntries[childTID] = entry
 	}
-	if IsSubagentSettledStatus(childSM.Status) || IsSubagentSettledStatus(entry.item.Status) {
+	if agentproto.IsSubagentSettledStatus(childSM.Status) || agentproto.IsSubagentSettledStatus(entry.item.Status) {
 		s.subagents.subagentMu.Unlock()
 		return
 	}
@@ -134,7 +135,7 @@ func (s *Service) reportSubagentProgress(childSess Session, ti TurnItem) {
 
 	if parentSessID != "" {
 		tiCopy := cloneTurnItem(item)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  parentSessID,
 			ThreadID:   parentTID,
@@ -148,7 +149,7 @@ func (s *Service) reportSubagentProgress(childSess Session, ti TurnItem) {
 	}
 }
 
-func extractFinalSubagentReply(items []TurnItem, errMsg string) string {
+func extractFinalSubagentReply(items []agentproto.TurnItem, errMsg string) string {
 	for i := len(items) - 1; i >= 0; i-- {
 		if items[i].Kind == "assistant" && strings.TrimSpace(items[i].Text) != "" {
 			return strings.TrimSpace(items[i].Text)
@@ -157,20 +158,20 @@ func extractFinalSubagentReply(items []TurnItem, errMsg string) string {
 	return strings.TrimSpace(errMsg)
 }
 
-func (s *Service) handleChildTurnCompleted(sess Session, turnStatus string, completedItems []TurnItem, errMsg string) {
-	subStatus := SubagentStatusCompleted
+func (s *Service) handleChildTurnCompleted(sess agentproto.Session, turnStatus string, completedItems []agentproto.TurnItem, errMsg string) {
+	subStatus := agentproto.SubagentStatusCompleted
 	switch turnStatus {
 	case "interrupted":
-		subStatus = SubagentStatusInterrupted
+		subStatus = agentproto.SubagentStatusInterrupted
 	case "failed":
-		subStatus = SubagentStatusFailed
+		subStatus = agentproto.SubagentStatusFailed
 	}
 	rawResult := extractFinalSubagentReply(completedItems, errMsg)
-	storedResult := CleanSubagentResultPreview(rawResult, subagentResultMaxChars)
+	storedResult := agentproto.CleanSubagentResultPreview(rawResult, subagentResultMaxChars)
 	nowMs := time.Now().UnixMilli()
 	sm := subMetaVal(sess)
 
-	updated, snap, changed, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	updated, snap, changed, err := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.Lineage.ParentSessionID,
 		ParentThreadID:  sm.ParentThreadID,
 		ParentTurnID:    sm.ParentTurn,
@@ -187,7 +188,7 @@ func (s *Service) handleChildTurnCompleted(sess Session, turnStatus string, comp
 	}
 	s.emitParentSubagentSnapshot(sess)
 
-	if subStatus == SubagentStatusCompleted || subStatus == SubagentStatusFailed {
+	if subStatus == agentproto.SubagentStatusCompleted || subStatus == agentproto.SubagentStatusFailed {
 		s.maybeWakeIdleParentForSubagent(sess, subStatus, rawResult)
 	}
 }
@@ -195,19 +196,19 @@ func (s *Service) handleChildTurnCompleted(sess Session, turnStatus string, comp
 func (s *Service) setSubagentWaitingState(subagentSessionID string, waiting bool) {
 	sess, _, ok := s.store.FindSessionAny(subagentSessionID)
 	sm := subMetaVal(sess)
-	if !ok || !sess.IsSubagent() || IsSubagentSettledStatus(sm.Status) {
+	if !ok || !sess.IsSubagent() || agentproto.IsSubagentSettledStatus(sm.Status) {
 		return
 	}
-	nextStatus := SubagentStatusRunning
+	nextStatus := agentproto.SubagentStatusRunning
 	if waiting {
-		if sm.Status == SubagentStatusWaiting {
+		if sm.Status == agentproto.SubagentStatusWaiting {
 			return
 		}
-		nextStatus = SubagentStatusWaiting
-	} else if sm.Status != SubagentStatusWaiting {
+		nextStatus = agentproto.SubagentStatusWaiting
+	} else if sm.Status != agentproto.SubagentStatusWaiting {
 		return
 	}
-	updated, snap, changed, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	updated, snap, changed, err := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: sess.Lineage.ParentSessionID,
 		ParentThreadID:  sm.ParentThreadID,
 		ParentTurnID:    sm.ParentTurn,
@@ -223,11 +224,11 @@ func (s *Service) setSubagentWaitingState(subagentSessionID string, waiting bool
 	s.emitParentSubagentSnapshot(updated)
 }
 
-func (s *Service) updateSubagentTitleAndEmit(sess Session, newTitle string) {
+func (s *Service) updateSubagentTitleAndEmit(sess agentproto.Session, newTitle string) {
 	if !sess.IsSubagent() || strings.TrimSpace(newTitle) == "" {
 		return
 	}
-	if updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+	if updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 		st.Title = strings.TrimSpace(newTitle)
 		st.TitleAuto = false
 		st.TitlePending = false
@@ -238,7 +239,7 @@ func (s *Service) updateSubagentTitleAndEmit(sess Session, newTitle string) {
 	s.emitParentSubagentSnapshot(sess)
 }
 
-func (s *Service) emitParentSubagentSnapshot(childSess Session) {
+func (s *Service) emitParentSubagentSnapshot(childSess agentproto.Session) {
 	childTID := childSess.ActiveNativeThreadID()
 	if !childSess.IsSubagent() || childTID == "" {
 		return
@@ -262,7 +263,7 @@ func (s *Service) emitParentSubagentSnapshot(childSess Session) {
 	parentTID := firstNonEmptyString(entry.parentThreadID, childSM.ParentThreadID)
 	parentTurnID := firstNonEmptyString(entry.parentTurnID, childSM.ParentTurn)
 	progress := ""
-	if !IsSubagentSettledStatus(childSM.Status) {
+	if !agentproto.IsSubagentSettledStatus(childSM.Status) {
 		progress = entry.lastProgress
 	}
 	item := buildSubagentMetaAndItem(childSess, entry, "", progress)
@@ -277,7 +278,7 @@ func (s *Service) emitParentSubagentSnapshot(childSess Session) {
 
 	if parentSessID != "" {
 		tiCopy := cloneTurnItem(item)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       eventType,
 			SessionID:  parentSessID,
 			ThreadID:   parentTID,
@@ -296,7 +297,7 @@ func (s *Service) interruptChildThreadByID(childThreadID, explicitTurnID string)
 	if childTID == "" {
 		return
 	}
-	drv, _ := s.DriverForEngine(EngineCodex)
+	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	ctrl, ok := drv.(SubagentTurnController)
 	if !ok || ctrl == nil {
 		return
@@ -315,11 +316,11 @@ func (s *Service) interruptChildThreadByID(childThreadID, explicitTurnID string)
 	_ = ctrl.InterruptChildThreadTurn(rpcCtx, childTID, turnID)
 }
 
-func (s *Service) interruptSubagentChild(ctx context.Context, child Session) error {
+func (s *Service) interruptSubagentChild(ctx context.Context, child agentproto.Session) error {
 	if !child.IsSubagent() {
 		return nil
 	}
-	if child.EffectiveEngine() == EngineClaude {
+	if child.EffectiveEngine() == agentproto.EngineClaude {
 		childSM := subMetaVal(child)
 		taskID := ""
 		if strings.HasPrefix(childSM.SubagentID, "claude:") {
@@ -343,13 +344,13 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 	nowMs := time.Now().UnixMilli()
 	childSM := subMetaVal(child)
 	childTID := child.ActiveNativeThreadID()
-	updated, snap, changed, _ := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	updated, snap, changed, _ := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: child.Lineage.ParentSessionID,
 		ParentThreadID:  childSM.ParentThreadID,
 		ParentTurnID:    childSM.ParentTurn,
 		ThreadID:        childTID,
 		SubagentID:      childSM.SubagentID,
-		Status:          SubagentStatusInterrupted,
+		Status:          agentproto.SubagentStatusInterrupted,
 		CompletedAtMs:   nowMs,
 	})
 	if changed {
@@ -368,7 +369,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 				it.Subagents[0].ThreadID = tid
 			}
 			s.persistUpdatedSubagentTurnItem(child.Lineage.ParentSessionID, childSM.ParentTurn, it)
-			s.emitEvent(SessionEvent{
+			s.emitEvent(agentproto.SessionEvent{
 				Type:       "subagent_updated",
 				SessionID:  child.Lineage.ParentSessionID,
 				ThreadID:   childSM.ParentThreadID,
@@ -384,7 +385,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 	if childTID == "" || turnID == "" {
 		return nil
 	}
-	drv, _ := s.DriverForEngine(EngineCodex)
+	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	ctrl, ok := drv.(SubagentTurnController)
 	if !ok || ctrl == nil {
 		return nil
@@ -394,7 +395,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child Session) err
 	return ctrl.InterruptChildThreadTurn(rpcCtx, childTID, turnID)
 }
 
-func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, outcome, rawResult string) {
+func (s *Service) maybeWakeIdleParentForSubagent(childSess agentproto.Session, outcome, rawResult string) {
 	childTID := childSess.ActiveNativeThreadID()
 	if s.subagents.disableSubagentParentWake || !childSess.IsSubagent() || childTID == "" {
 		return
@@ -433,22 +434,22 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, outcome, raw
 	s.subagents.wokenSubagents[wakeKey] = nowMs
 	s.subagents.subagentMu.Unlock()
 
-	title := FormatSubagentDisplayTitle(childSM.AgentPath, childSM.Role, childSess.Title, childTID)
+	title := agentproto.FormatSubagentDisplayTitle(childSM.AgentPath, childSM.Role, childSess.Title, childTID)
 	rawBody := firstNonEmptyString(rawResult, childSM.Result)
-	promptPreview := CleanSubagentResultPreview(rawBody, 1200)
+	promptPreview := agentproto.CleanSubagentResultPreview(rawBody, 1200)
 	wakePrompt := formatSubagentIdleWakePrompt(title, outcome, promptPreview)
 
-	var wakeMeta SubagentStateMeta
+	var wakeMeta agentproto.SubagentStateMeta
 	if built := buildSubagentMetaAndItem(childSess, nil, "", ""); len(built.Subagents) > 0 {
 		wakeMeta = built.Subagents[0]
 	}
 	wakeMeta.Title = title
-	wakeMeta.Status = firstNonEmptyString(outcome, wakeMeta.Status, SubagentStatusCompleted)
-	if resPreview := CleanSubagentResultPreview(rawBody, subagentPreviewMaxRunes); resPreview != "" {
+	wakeMeta.Status = firstNonEmptyString(outcome, wakeMeta.Status, agentproto.SubagentStatusCompleted)
+	if resPreview := agentproto.CleanSubagentResultPreview(rawBody, subagentPreviewMaxRunes); resPreview != "" {
 		wakeMeta.Result = resPreview
 	}
 
-	go func(parentID, prompt string, meta SubagentStateMeta) {
+	go func(parentID, prompt string, meta agentproto.SubagentStateMeta) {
 		// Brief yield lets turn_completed bookkeeping finish settling before checking idle again.
 		time.Sleep(150 * time.Millisecond)
 		latest, _, ok := s.store.FindSession(parentID)
@@ -461,11 +462,11 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess Session, outcome, raw
 		wakeCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		metaCopy := cloneWakeSubagentMeta(meta)
-		_, _, _ = s.StartTurnWithOptions(wakeCtx, parentID, prompt, TurnOptions{
+		_, _, _ = s.StartTurnWithOptions(wakeCtx, parentID, prompt, agentproto.TurnOptions{
 			RuntimeMode:     latest.RuntimeMode,
 			IsSchedulerTurn: true,
 			SkipTranslation: true,
-			subagentWake:    &metaCopy,
+			SubagentWake:    &metaCopy,
 		})
 	}(rootParent.ID, wakePrompt, wakeMeta)
 }
@@ -566,7 +567,7 @@ func (f *foldedSubagentTurnState) mergeChild(slot int, childTID string, apply fu
 
 // ApplyFoldedSubagentTurns normalizes extracted raw subagent activity/collab records and existing
 // Kind:"subagent" items into deduplicated canonical Kind:"subagent" timeline items.
-func (s *Service) ApplyFoldedSubagentTurns(parentSess Session, rolloutPath string, turns []HydrateTurn, extracted []FoldedSubagentTurn) {
+func (s *Service) ApplyFoldedSubagentTurns(parentSess agentproto.Session, rolloutPath string, turns []agentproto.HydrateTurn, extracted []FoldedSubagentTurn) {
 	if parentSess.IsSubagent() || len(turns) == 0 {
 		return
 	}
@@ -580,7 +581,7 @@ func (s *Service) ApplyFoldedSubagentTurns(parentSess Session, rolloutPath strin
 		rolloutPath: rolloutPath,
 	}
 	var (
-		latestSnap   IndexSnapshot
+		latestSnap   agentproto.IndexSnapshot
 		indexChanged bool
 	)
 	for tIdx := range turns {
@@ -620,34 +621,34 @@ func (s *Service) ApplyFoldedSubagentTurns(parentSess Session, rolloutPath strin
 				}
 				if rec.HasState {
 					status := rec.Status
-					if rec.PreserveSettledStatus && (f.status == SubagentStatusCompleted || f.status == SubagentStatusFailed) {
+					if rec.PreserveSettledStatus && (f.status == agentproto.SubagentStatusCompleted || f.status == agentproto.SubagentStatusFailed) {
 						status = f.status
 					}
-					if status != "" && (!IsSubagentSettledStatus(f.status) || IsSubagentSettledStatus(status)) {
+					if status != "" && (!agentproto.IsSubagentSettledStatus(f.status) || agentproto.IsSubagentSettledStatus(status)) {
 						f.status = status
 					}
 					if strings.TrimSpace(rec.Result) != "" {
 						f.result = strings.TrimSpace(rec.Result)
 					}
-					if IsSubagentSettledStatus(f.status) && rec.CompletedAtMs > 0 && f.end == 0 {
+					if agentproto.IsSubagentSettledStatus(f.status) && rec.CompletedAtMs > 0 && f.end == 0 {
 						f.end = rec.CompletedAtMs
 					}
 				} else {
-					if rec.CompletedAtMs > 0 && (!rec.IsSpawn || IsSubagentSettledStatus(rec.Status)) && f.end == 0 {
+					if rec.CompletedAtMs > 0 && (!rec.IsSpawn || agentproto.IsSubagentSettledStatus(rec.Status)) && f.end == 0 {
 						f.end = rec.CompletedAtMs
 					}
 					if rec.LoadPrompts {
 						switch rec.Status {
-						case SubagentStatusRunning:
+						case agentproto.SubagentStatusRunning:
 							if f.status == "" {
-								f.status = SubagentStatusRunning
+								f.status = agentproto.SubagentStatusRunning
 							}
-						case SubagentStatusCompleted:
-							if f.status == "" || !IsSubagentSettledStatus(f.status) {
-								f.status = SubagentStatusCompleted
+						case agentproto.SubagentStatusCompleted:
+							if f.status == "" || !agentproto.IsSubagentSettledStatus(f.status) {
+								f.status = agentproto.SubagentStatusCompleted
 							}
-						case SubagentStatusInterrupted:
-							f.status = SubagentStatusInterrupted
+						case agentproto.SubagentStatusInterrupted:
+							f.status = agentproto.SubagentStatusInterrupted
 						}
 					} else if rec.Status != "" && f.status == "" {
 						f.status = rec.Status
@@ -687,8 +688,8 @@ func (s *Service) ApplyFoldedSubagentTurns(parentSess Session, rolloutPath strin
 	}
 }
 
-func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTurn, st *foldedSubagentTurnState, latestSnap *IndexSnapshot, indexChanged *bool) {
-	insertAtSlot := make(map[int][]TurnItem)
+func (s *Service) applyFoldedSubagentsToTurn(parentSess agentproto.Session, turn *agentproto.HydrateTurn, st *foldedSubagentTurnState, latestSnap *agentproto.IndexSnapshot, indexChanged *bool) {
+	insertAtSlot := make(map[int][]agentproto.TurnItem)
 	for _, childTID := range st.slotOrder {
 		f := st.byChild[childTID]
 		s.registerChildThread(st.parentTID, childTID)
@@ -698,16 +699,16 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTu
 		if (!found || f.path != "" || f.model != "" || cleanPrompt != "" || f.result != "") && parentSess.ID != "" {
 			status := f.status
 			if status == "" {
-				if IsSubagentSettledStatus(childSM.Status) {
+				if agentproto.IsSubagentSettledStatus(childSM.Status) {
 					status = childSM.Status
 				} else if turn.Status != "inProgress" && turn.Status != "running" {
-					status = SubagentStatusCompleted
+					status = agentproto.SubagentStatusCompleted
 				} else {
-					status = SubagentStatusRunning
+					status = agentproto.SubagentStatusRunning
 				}
 			}
-			title := FormatSubagentDisplayTitle(f.path, childSM.Role, childSess.Title, childTID)
-			upserted, snap, changed, err := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+			title := agentproto.FormatSubagentDisplayTitle(f.path, childSM.Role, childSess.Title, childTID)
+			upserted, snap, changed, err := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 				ParentSessionID: parentSess.ID,
 				ParentThreadID:  st.parentTID,
 				ParentTurnID:    turn.TurnID,
@@ -715,12 +716,12 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTu
 				SubagentID:      "codex:" + childTID,
 				AgentPath:       f.path,
 				Title:           title,
-				Origin:          SubagentOriginProviderNative,
+				Origin:          agentproto.SubagentOriginProviderNative,
 				Status:          status,
 				Model:           f.model,
 				ReasoningEffort: f.effort,
 				Prompt:          cleanPrompt,
-				Result:          CleanSubagentResultPreview(f.result, subagentResultMaxChars),
+				Result:          agentproto.CleanSubagentResultPreview(f.result, subagentResultMaxChars),
 				StartedAtMs:     f.start,
 				CompletedAtMs:   f.end,
 			})
@@ -733,24 +734,24 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTu
 			}
 		}
 		if childSess.ActiveNativeThreadID() == "" {
-			childSess = Session{
-				Lineage: SessionLineage{Kind: LineageKindSubagent},
-				ProviderSubagent: &ProviderSubagentMeta{
-					Origin:     SubagentOriginProviderNative,
+			childSess = agentproto.Session{
+				Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent},
+				ProviderSubagent: &agentproto.ProviderSubagentMeta{
+					Origin:     agentproto.SubagentOriginProviderNative,
 					SubagentID: "codex:" + childTID,
 					AgentPath:  f.path,
-					Status:     firstNonEmptyString(f.status, SubagentStatusCompleted),
+					Status:     firstNonEmptyString(f.status, agentproto.SubagentStatusCompleted),
 					Prompt:     cleanPrompt,
 					Result:     f.result,
 				},
-				UserSelection: ExecutionProfile{
-					Driver:             DriverCodex,
+				UserSelection: agentproto.ExecutionProfile{
+					Driver:             agentproto.DriverCodex,
 					ProviderInstanceID: "codex:default",
 					Model:              firstNonEmptyString(f.model, parentSess.UserSelection.Model),
 					Effort:             firstNonEmptyString(f.effort, parentSess.UserSelection.Effort),
 				},
 			}
-			childSess.BindProviderThread(DriverCodex, "codex:default", "", childTID, f.start)
+			childSess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", childTID, f.start)
 		}
 		item := buildSubagentMetaAndItem(childSess, nil, f.prompt, "")
 		if item.StartedAtMs == 0 && f.start > 0 {
@@ -765,7 +766,7 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess Session, turn *HydrateTu
 		insertAtSlot[f.slot] = append(insertAtSlot[f.slot], item)
 	}
 
-	rebuilt := make([]TurnItem, 0, len(turn.Items))
+	rebuilt := make([]agentproto.TurnItem, 0, len(turn.Items))
 	for idx, it := range turn.Items {
 		if inserted := insertAtSlot[idx]; len(inserted) > 0 {
 			rebuilt = append(rebuilt, inserted...)

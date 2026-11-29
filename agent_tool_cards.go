@@ -7,7 +7,7 @@ import (
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -215,7 +215,7 @@ func (a *app) agentCardColors(t *ui.Theme, p uiPalette, tones agentTones) agentC
 }
 
 func agentToolFileIcon(path string) iconRef {
-	if agentsvc.IsAudioAttachmentExt(path) {
+	if agentproto.IsAudioAttachmentExt(path) {
 		return agentAudioWaveIcon
 	}
 	if isImageFileExt(path) {
@@ -811,7 +811,7 @@ func (a *app) agentResolveClickableFile(blockID, projectRoot, rawPath string, li
 	return tgt, true
 }
 
-func classifyAgentCommandCard(item *agentRenderItem) (string, *agentsvc.CommandActionMeta) {
+func classifyAgentCommandCard(item *agentRenderItem) (string, *agentproto.CommandActionMeta) {
 	if len(item.Actions) == 0 {
 		return "command", nil
 	}

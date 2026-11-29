@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -84,9 +84,9 @@ func TestTitleEventsReportOutcomes(t *testing.T) {
 
 	a.pendingToasts = nil
 	a.pendingToastCloses = nil
-	a.handleAgentTitleEvent(agentsvc.TitleEvent{
-		Kind:      agentsvc.TitleEventSingle,
-		Status:    agentsvc.TitleStatusFailed,
+	a.handleAgentTitleEvent(agentproto.TitleEvent{
+		Kind:      agentproto.TitleEventSingle,
+		Status:    agentproto.TitleStatusFailed,
 		SessionID: "sess-1",
 		Error:     "sample failed",
 	})
@@ -104,19 +104,19 @@ func TestTitleRegenBlockedReasonOrderAndToast(t *testing.T) {
 
 	cases := []struct {
 		name       string
-		mutate     func(*agentsvc.Session)
+		mutate     func(*agentproto.Session)
 		turnActive bool
 		want       string
 	}{
-		{"pending wins over running", func(s *agentsvc.Session) { s.TitlePending = true }, true, tx.AgentTitleRegenBlockedPending()},
-		{"running", func(*agentsvc.Session) {}, true, tx.AgentTitleRegenBlockedRunning()},
-		{"archived", func(s *agentsvc.Session) { s.ArchivedAt = &archivedAt }, false, tx.AgentTitleRegenBlockedArchived()},
-		{"creation mode", func(s *agentsvc.Session) { s.Lineage.Role = agentsvc.SessionRoleCreation }, false, tx.AgentTitleRegenBlockedCreation()},
-		{"no thread", func(s *agentsvc.Session) { s.SetActiveNativeThreadID("") }, false, tx.AgentTitleRegenBlockedNoThread()},
-		{"available", func(*agentsvc.Session) {}, false, ""},
+		{"pending wins over running", func(s *agentproto.Session) { s.TitlePending = true }, true, tx.AgentTitleRegenBlockedPending()},
+		{"running", func(*agentproto.Session) {}, true, tx.AgentTitleRegenBlockedRunning()},
+		{"archived", func(s *agentproto.Session) { s.ArchivedAt = &archivedAt }, false, tx.AgentTitleRegenBlockedArchived()},
+		{"creation mode", func(s *agentproto.Session) { s.Lineage.Role = agentproto.SessionRoleCreation }, false, tx.AgentTitleRegenBlockedCreation()},
+		{"no thread", func(s *agentproto.Session) { s.SetActiveNativeThreadID("") }, false, tx.AgentTitleRegenBlockedNoThread()},
+		{"available", func(*agentproto.Session) {}, false, ""},
 	}
 	for _, tc := range cases {
-		sess := agentsvc.Session{ID: "sess-1"}
+		sess := agentproto.Session{ID: "sess-1"}
 		sess.SetActiveNativeThreadID("thr-1")
 		tc.mutate(&sess)
 		if got := agentTitleRegenBlockedReason(tx, sess, tc.turnActive); got != tc.want {

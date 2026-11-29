@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,7 +143,7 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	}
 	defer svc.Close()
 
-	svc.wt.worktreeTurnDispatcher = func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error {
+	svc.wt.worktreeTurnDispatcher = func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 		sess, _, _ := svc.FindSession(sessionID)
 		dispatchedMu.Lock()
 		dispatched = append(dispatched, struct {
@@ -163,13 +164,13 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	}
 
 	// 1. Happy path: async worktree launch renames temporary branch and dispatches turn.
-	sess, _, err := svc.LaunchSessionWithWorkspace(context.Background(), LaunchSessionWithWorkspaceOptions{
-		Create: CreateSessionOptions{
+	sess, _, err := svc.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{
+		Create: agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Async test",
 		},
-		Strategy: WorkspaceStrategy{
-			Type:    WorkspaceStrategyWorktree,
+		Strategy: agentproto.WorkspaceStrategy{
+			Type:    agentproto.WorkspaceStrategyWorktree,
 			BaseRef: "main",
 		},
 		InitialPrompt: "Build async launch flow",
@@ -181,7 +182,7 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		snap := svc.WorktreeSetupSnapshot(sess.ID)
-		if snap != nil && snap.Phase == WorktreeSetupPhaseDone {
+		if snap != nil && snap.Phase == agentproto.WorktreeSetupPhaseDone {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -204,13 +205,13 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 
 	// 2. Work locally mid-setup: cancels slow worktree acquire and rebinds SAME session_id to local.
 	wtMgr.acquireDelay = 500 * time.Millisecond
-	sess2, _, err := svc.LaunchSessionWithWorkspace(context.Background(), LaunchSessionWithWorkspaceOptions{
-		Create: CreateSessionOptions{
+	sess2, _, err := svc.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{
+		Create: agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Work locally test",
 		},
-		Strategy: WorkspaceStrategy{
-			Type:    WorkspaceStrategyWorktree,
+		Strategy: agentproto.WorkspaceStrategy{
+			Type:    agentproto.WorkspaceStrategyWorktree,
 			BaseRef: "main",
 		},
 		InitialPrompt: "Switch to local quickly",
@@ -236,13 +237,13 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	dispatchedMu.Unlock()
 
 	// 3. Cancel mid-setup deletes empty session and returns prompt for draft restoration.
-	sess3, _, err := svc.LaunchSessionWithWorkspace(context.Background(), LaunchSessionWithWorkspaceOptions{
-		Create: CreateSessionOptions{
+	sess3, _, err := svc.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{
+		Create: agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Cancel test",
 		},
-		Strategy: WorkspaceStrategy{
-			Type:    WorkspaceStrategyWorktree,
+		Strategy: agentproto.WorkspaceStrategy{
+			Type:    agentproto.WorkspaceStrategyWorktree,
 			BaseRef: "main",
 		},
 		InitialPrompt: "Restore my draft please",
@@ -268,7 +269,7 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	failOnce.Store(true)
 	failingPTY := &fakeFailingSetupPTY{exitCode: 1}
 	svc.SetWorktreeSetupPTY(failingPTY)
-	if _, _, err := svc.SetProjectScripts(proj.ID, []ProjectScript{{
+	if _, _, err := svc.SetProjectScripts(proj.ID, []agentproto.ProjectScript{{
 		ID:                  "setup-1",
 		Name:                "Setup Deps",
 		Command:             "exit 1",
@@ -278,13 +279,13 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 		t.Fatalf("SetProjectScripts: %v", err)
 	}
 
-	sess4, _, err := svc.LaunchSessionWithWorkspace(context.Background(), LaunchSessionWithWorkspaceOptions{
-		Create: CreateSessionOptions{
+	sess4, _, err := svc.LaunchSessionWithWorkspace(context.Background(), agentproto.LaunchSessionWithWorkspaceOptions{
+		Create: agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Setup fail test",
 		},
-		Strategy: WorkspaceStrategy{
-			Type:    WorkspaceStrategyWorktree,
+		Strategy: agentproto.WorkspaceStrategy{
+			Type:    agentproto.WorkspaceStrategyWorktree,
 			BaseRef: "main",
 			Branch:  "feat/setup-fail",
 		},
@@ -296,12 +297,12 @@ func TestAsyncWorktreeLaunchCancelWorkLocallyAndRetry(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		snap := svc.WorktreeSetupSnapshot(sess4.ID)
-		if snap != nil && snap.Phase == WorktreeSetupPhaseFailed {
+		if snap != nil && snap.Phase == agentproto.WorktreeSetupPhaseFailed {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if snap := svc.WorktreeSetupSnapshot(sess4.ID); snap == nil || snap.Phase != WorktreeSetupPhaseFailed {
+	if snap := svc.WorktreeSetupSnapshot(sess4.ID); snap == nil || snap.Phase != agentproto.WorktreeSetupPhaseFailed {
 		t.Fatalf("expected failed setup snapshot, got %+v", snap)
 	}
 	if err := svc.ContinueAfterSetupFailure(context.Background(), sess4.ID); err != nil {

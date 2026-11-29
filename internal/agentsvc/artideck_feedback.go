@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,8 +31,8 @@ func normalizeExtensionWorkspace(root string) string {
 	return root
 }
 
-func artideckFeedback(in DeliverExtensionEventInput, sid, workspace string, nowMs int64) (*ArtifactFeedbackReceipt, bool, error) {
-	if !IsArtideckPluginID(in.PluginID) || in.Protocol != 1 {
+func artideckFeedback(in agentproto.DeliverExtensionEventInput, sid, workspace string, nowMs int64) (*agentproto.ArtifactFeedbackReceipt, bool, error) {
+	if !agentproto.IsArtideckPluginID(in.PluginID) || in.Protocol != 1 {
 		return nil, false, nil
 	}
 	if in.Host != "kong" || in.Session != sid || workspace == "" {
@@ -78,9 +79,9 @@ func artideckFeedback(in DeliverExtensionEventInput, sid, workspace string, nowM
 		summary = projectArtideckReviewBrief(brief)
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		ArtideckPluginID, sid, workspace, raw.Artifact, raw.Type, raw.Round, raw.Submit,
+		agentproto.ArtideckPluginID, sid, workspace, raw.Artifact, raw.Type, raw.Round, raw.Submit,
 	}, "\x00")))
-	return &ArtifactFeedbackReceipt{
+	return &agentproto.ArtifactFeedbackReceipt{
 		EventID: "extevt-" + hex.EncodeToString(sum[:16]), EventType: in.Type,
 		SubmissionID: raw.Submit, RoundID: raw.Round, Count: count, Summary: summary, SubmittedAtMs: nowMs,
 	}, raw.Withdrawn, nil
@@ -176,8 +177,8 @@ func readArtideckDocumentTitle(workspace, ref string) string {
 	}
 }
 
-func sameExtensionArtifact(card, target *ArtifactCardMeta) bool {
-	if card == nil || target == nil || CanonicalArtideckPluginID(card.PluginID) != CanonicalArtideckPluginID(target.PluginID) || card.Kind != target.Kind ||
+func sameExtensionArtifact(card, target *agentproto.ArtifactCardMeta) bool {
+	if card == nil || target == nil || agentproto.CanonicalArtideckPluginID(card.PluginID) != agentproto.CanonicalArtideckPluginID(target.PluginID) || card.Kind != target.Kind ||
 		(card.ProjectRoot != target.ProjectRoot &&
 			normalizeExtensionWorkspace(card.ProjectRoot) != normalizeExtensionWorkspace(target.ProjectRoot)) {
 		return false
@@ -197,7 +198,7 @@ func (s *Service) persistExtensionNotice(sessionID string, notice persistedSched
 	ev := notice.Item.ExtensionEvent
 	for _, rec := range records {
 		if rec.Item != nil && rec.Item.ExtensionEvent != nil &&
-			CanonicalArtideckPluginID(rec.Item.ExtensionEvent.PluginID) == CanonicalArtideckPluginID(ev.PluginID) &&
+			agentproto.CanonicalArtideckPluginID(rec.Item.ExtensionEvent.PluginID) == agentproto.CanonicalArtideckPluginID(ev.PluginID) &&
 			rec.Item.ExtensionEvent.EventID == ev.EventID {
 			return updated, rec, nil
 		}
@@ -245,7 +246,7 @@ func (s *Service) clearExtensionWake(sessionID string, eventIDs map[string]bool)
 	return s.savePersistedSchedulerEventsLocked(sessionID, records)
 }
 
-func (s *Service) persistExtensionArtifact(sessionID, turnID string, item TurnItem, requestReview bool) (persistedSchedulerEvent, error) {
+func (s *Service) persistExtensionArtifact(sessionID, turnID string, item agentproto.TurnItem, requestReview bool) (persistedSchedulerEvent, error) {
 	s.sched.schedEventsMu.Lock()
 	defer s.sched.schedEventsMu.Unlock()
 	records := slices.Clone(s.loadPersistedSchedulerEventsLocked(sessionID))
@@ -283,7 +284,7 @@ func (s *Service) persistExtensionArtifact(sessionID, turnID string, item TurnIt
 
 // extensionWorkspace verifies the origin of watcher events and restores the
 // actual project root on cards emitted from a linked worktree.
-func extensionWorkspace(session Session, project Project, provided string) string {
+func extensionWorkspace(session agentproto.Session, project agentproto.Project, provided string) string {
 	root := normalizeExtensionWorkspace(project.RootPath)
 	worktree := normalizeExtensionWorkspace(session.WorktreePath)
 	origin := normalizeExtensionWorkspace(provided)
@@ -341,8 +342,8 @@ func ResolveArtideckReviewRef(workspace, ref string) string {
 
 // artideckReviewReopened inspects the runtime's latest review state when an
 // existing artifact is announced again. Reopening never changes old notices.
-func artideckReviewReopened(card *ArtifactCardMeta) bool {
-	if !IsArtideckPluginID(card.PluginID) || card.Feedback == nil {
+func artideckReviewReopened(card *agentproto.ArtifactCardMeta) bool {
+	if !agentproto.IsArtideckPluginID(card.PluginID) || card.Feedback == nil {
 		return false
 	}
 	ref := ResolveArtideckReviewRef(card.ProjectRoot, card.Kind+"/"+card.Slug)

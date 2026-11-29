@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -130,7 +131,7 @@ func m2BaseSendHandler(h *agentTestHarness, custom func(h *agentTestHarness, tr 
 	}
 }
 
-func pumpWithAdvance(h *agentTestHarness, a *app, tt *testpreview.Tester, d time.Duration) []agentsvc.SessionEvent {
+func pumpWithAdvance(h *agentTestHarness, a *app, tt *testpreview.Tester, d time.Duration) []agentproto.SessionEvent {
 	evs := h.pump(a, tt)
 	if d > 0 {
 		tt.Advance(d)
@@ -142,7 +143,7 @@ func pumpWithAdvance(h *agentTestHarness, a *app, tt *testpreview.Tester, d time
 	return evs
 }
 
-func waitForPendingReqUI(t *testing.T, h *agentTestHarness, a *app, tt *testpreview.Tester, sessID string) agentsvc.PendingRequest {
+func waitForPendingReqUI(t *testing.T, h *agentTestHarness, a *app, tt *testpreview.Tester, sessID string) agentproto.PendingRequest {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -155,10 +156,10 @@ func waitForPendingReqUI(t *testing.T, h *agentTestHarness, a *app, tt *testprev
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for pending request in UI on session %s", sessID)
-	return agentsvc.PendingRequest{}
+	return agentproto.PendingRequest{}
 }
 
-func waitForEventMatching(t *testing.T, h *agentTestHarness, a *app, tt *testpreview.Tester, match func(agentsvc.SessionEvent) bool) agentsvc.SessionEvent {
+func waitForEventMatching(t *testing.T, h *agentTestHarness, a *app, tt *testpreview.Tester, match func(agentproto.SessionEvent) bool) agentproto.SessionEvent {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -171,10 +172,10 @@ func waitForEventMatching(t *testing.T, h *agentTestHarness, a *app, tt *testpre
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for matching codex SessionEvent")
-	return agentsvc.SessionEvent{}
+	return agentproto.SessionEvent{}
 }
 
-func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentTestHarness, *app, *testpreview.Tester, agentsvc.Project, agentsvc.Session, string) {
+func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentTestHarness, *app, *testpreview.Tester, agentproto.Project, agentproto.Session, string) {
 	t.Helper()
 	var h *agentTestHarness
 	h = newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
@@ -188,11 +189,11 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
+	a.agent.providerStat.daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true},
-		Models: []agentsvc.ModelOption{
+		Account:   agentproto.AccountStatus{SignedIn: true},
+		Models: []agentproto.ModelOption{
 			{
 				ID:                     "gpt-5.4",
 				Model:                  "gpt-5.4",
@@ -341,7 +342,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if cmdDec.Decision != "accept" {
 		t.Fatalf("expected accept decision on Allow once click, got %#v", cmdDec.Decision)
 	}
-	evResolved := waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	evResolved := waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqCmd.ID
 	})
 	if evResolved.Outcome != "accepted" || evResolved.HandlerAttribution != "user" {
@@ -408,7 +409,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 	click(t, tt, tx.AgentReqDecline())
 	<-humanCh
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqHuman.ID
 	})
 
@@ -465,7 +466,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 	click(t, tt, tx.AgentReqAllowOnce())
 	<-fcCh
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqFC.ID
 	})
 	// Close file preview split so timeline pane gets full width back for later sub-steps.
@@ -519,7 +520,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		if permDec.Scope == nil || string(*permDec.Scope) != tc.wantScope {
 			t.Fatalf("expected GrantScope %q, got %#v", tc.wantScope, permDec.Scope)
 		}
-		waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+		waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 			return ev.Type == "request_resolved" && ev.RequestID == reqPerm.ID
 		})
 	}
@@ -659,7 +660,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if err := json.Unmarshal(resUI.resp.Result, &uiDec); err != nil {
 		t.Fatal(err)
 	}
-	evUIResolved := waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	evUIResolved := waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqUI.ID
 	})
 	if uiDec.Answers == nil || !slices.Contains(uiDec.Answers["q1"].Answers, "custom-canary") || !slices.Equal(uiDec.Answers["q2"].Answers, []string{secretVal}) {
@@ -719,21 +720,21 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if mcpDec.Action != "accept" {
 		t.Fatalf("expected MCP accept action, got %v", mcpDec.Action)
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqMCP.ID
 	})
 
 	// --- 1g. M3 Attribution: ForwardedToDispatcher deck pill & HandlerAttribution="dispatcher" tool badge ---
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:                    "req-disp-1",
 			SessionID:             sess.ID,
 			ThreadID:              "thr-m2",
 			TurnID:                "turn-m2-1",
 			ItemID:                "cmd-disp-1",
-			Kind:                  agentsvc.PendingRequestCommandExecution,
+			Kind:                  agentproto.PendingRequestCommandExecution,
 			Command:               "go test ./...",
 			ForwardedToDispatcher: true,
 		},
@@ -744,26 +745,26 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		t.Fatalf("expected Forwarded to Dispatcher pill on deck, texts=%v", tt.Texts())
 	}
 	// Resolve via dispatcher attribution and assert "by Dispatcher" badge on settled tool card.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sess.ID,
 		TurnID:    "turn-m2-1",
 		ItemID:    "cmd-disp-1",
 		Status:    "command",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:      "cmd-disp-1",
 			Kind:    "command",
 			Command: "go test ./...",
 			Status:  "inProgress",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		TurnID:    "turn-m2-1",
 		ItemID:    "cmd-disp-1",
 		Status:    "command",
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:      "cmd-disp-1",
 			Kind:    "command",
 			Command: "go test ./...",
@@ -771,7 +772,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 			Status:  "completed",
 		},
 	})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:               "request_resolved",
 		SessionID:          sess.ID,
 		RequestID:          "req-disp-1",
@@ -831,32 +832,32 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatalf("missing composer placeholder %q", inputLabel)
 	}
 
-	req := agentsvc.PendingRequest{
+	req := agentproto.PendingRequest{
 		ID:        "req-motion-ui",
 		SessionID: sess.ID,
 		ThreadID:  "thr-m2",
 		TurnID:    "turn-m2-1",
 		ItemID:    "ui-motion-1",
-		Kind:      agentsvc.PendingRequestUserInput,
-		Questions: []agentsvc.PendingQuestion{
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{
 			{
 				ID:       "mq1",
 				Header:   "Phase 1",
 				Question: "Choose target",
-				Options:  []agentsvc.PendingQuestionOption{{Label: "Alpha", Description: "Fast"}, {Label: "Zero", Description: "Baseline"}},
+				Options:  []agentproto.PendingQuestionOption{{Label: "Alpha", Description: "Fast"}, {Label: "Zero", Description: "Baseline"}},
 			},
 			{
 				ID:       "mq2",
 				Header:   "Phase 2",
 				Question: "Choose safety level",
-				Options:  []agentsvc.PendingQuestionOption{{Label: "Beta", Description: "Safe"}, {Label: "Gamma", Description: "Full"}},
+				Options:  []agentproto.PendingQuestionOption{{Label: "Beta", Description: "Safe"}, {Label: "Gamma", Description: "Full"}},
 			},
 		},
 	}
 
 	// Open deck under MotionOff -> 0 transition frames, settled immediately with 0 pending frames.
 	a.motion = int(motionOff)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
 	hdrOpenOff, hasHdr := tt.Find(tx.AgentAskingQuestions(2))
 	if !hasHdr {
@@ -881,7 +882,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatalf("expected question header on step 2")
 	}
 	// Also test ReduceMotion=true (with motionSnappy) -> immediate snap & zero pending frames once settled.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
 	tt.Frame()
 	if tt.HasText(tx.AgentAskingQuestions(2)) {
 		t.Fatal("expected immediate close under motionOff in 0 transition frames")
@@ -890,7 +891,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	// Under Natural motion, verify open animates over >0 frames and then settles with 0 idle RequestFrame loops.
 	a.motion = int(motionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
 	if _, ok := tt.Find(tx.AgentAskingQuestions(2)); !ok {
 		t.Fatal("expected request deck visible while animating open")
@@ -919,7 +920,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 
 	// Confirm ReduceMotion snaps close in 0 transition frames & leaves zero idle RequestFrame loop.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
 	tt.Frame()
 	if tt.HasText(tx.AgentAskingQuestions(2)) {
 		t.Fatal("expected ReduceMotion=true to close deck in 0 transition frames")
@@ -927,7 +928,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	// Idle settled state (note turn running spinner may still animate; switch session idle to test zero idle frame loop!).
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
@@ -1497,10 +1498,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	} {
 		win := ratio.ctxWin
 		total := ratio.last * 3
-		a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		a.applyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "token_usage_updated",
 			SessionID: sess.ID,
-			TokenUsage: &agentsvc.TokenUsageSnapshot{
+			TokenUsage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:               total,
 				InputTokens:               total - 10000,
 				CachedInputTokens:         5000,
@@ -1522,10 +1523,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 
 	// Regression: cumulative TotalTokens > ModelContextWindow must show actual Last occupancy (15%, not 100%).
 	win475k := int64(475000)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               594476,
 			InputTokens:               593604,
 			CachedInputTokens:         444160,
@@ -1692,10 +1693,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.SetPreferences(ui.Preferences{})
 
 	// Post-compaction zero-last scenario must show 0%, 475K tokens free, cumulative Cache hit 75%, keep the last measured 38.5 tokens/s, and never 100%.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               594476,
 			InputTokens:               593604,
 			CachedInputTokens:         444160,
@@ -1717,10 +1718,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// A fresh measurement replaces the retained rate.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               594476,
 			InputTokens:               593604,
 			CachedInputTokens:         444160,
@@ -1743,10 +1744,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// Switching SpeedModel without a new measurement clears stale speed, while keeping same/empty SpeedModel retains it.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:           594476,
 			InputTokens:           593604,
 			CachedInputTokens:     444160,
@@ -1769,10 +1770,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	// Un-broken-down ACP usage_update (only LastTurnTotalTokens + ModelContextWindow, no LastInputTokens)
 	// must show occupancy and "—" for breakdown rows instead of fabricating 100% uncached / 0% cache hit.
 	win1M := int64(1048576)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:         318757,
 			LastTurnTotalTokens: 318757,
 			ModelContextWindow:  &win1M,
@@ -1790,10 +1791,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// Restore 15% state so popover Compact button remains visible and clickable.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               594476,
 			InputTokens:               593604,
 			CachedInputTokens:         444160,
@@ -1811,11 +1812,11 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	click(t, tt, tx.AgentCompactAction())
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "turn_completed" && ev.SessionID == sess.ID && ev.TurnID == "turn-compact-1"
 	})
 	runSlash("/compact", "/compact")
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "turn_completed" && ev.SessionID == sess.ID && ev.TurnID == "turn-compact-2"
 	})
 	mu.Lock()
@@ -1882,7 +1883,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Ship fix with chips @codex_ui.go ")
 	tt.Key(0, ui.KeyEnter)
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "turn_started" && ev.SessionID == sess.ID
 	})
 	tt.Frame()
@@ -1944,16 +1945,16 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		}
 	}
 	tt.SetSize(1024, 680)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:        "req-i18n",
 			SessionID: sess.ID,
 			ThreadID:  "thr-m2",
 			TurnID:    "turn-m2-send",
 			ItemID:    "cmd-i18n",
-			Kind:      agentsvc.PendingRequestCommandExecution,
+			Kind:      agentproto.PendingRequestCommandExecution,
 			Command:   "go vet ./...",
 		},
 	})
@@ -2068,10 +2069,10 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	)
 	sv.contentSeq++
 	winCtx := int64(200000)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               158000,
 			InputTokens:               122000,
 			CachedInputTokens:         24000,
@@ -2099,24 +2100,24 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	}
 
 	// Scene 1: Approval & Question card deck + Steered timeline.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:                    "render-q-1",
 			SessionID:             sess.ID,
 			ThreadID:              "thr-m2",
 			TurnID:                "turn-m2-q",
 			ItemID:                "render-item-q",
-			Kind:                  agentsvc.PendingRequestUserInput,
+			Kind:                  agentproto.PendingRequestUserInput,
 			ForwardedToDispatcher: true,
-			Questions: []agentsvc.PendingQuestion{
+			Questions: []agentproto.PendingQuestion{
 				{
 					ID:       "rq1",
 					Header:   "Verification scope",
 					Question: "Which verification target should run after UI adjustments?",
 					IsOther:  true,
-					Options: []agentsvc.PendingQuestionOption{
+					Options: []agentproto.PendingQuestionOption{
 						{Label: "Headless UI Suite", Description: "Fast CI=true ui.Tester verification"},
 						{Label: "Full Package Test", Description: "All Go unit + integration packages"},
 					},
@@ -2159,7 +2160,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-01-approval-deck-steered-"+cfg.suffix)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-q-1", Outcome: "cancelled"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-q-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 
 	// Scene 2: Smart @ / $ popup + pasted image thumbnail chips.
@@ -2173,7 +2174,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Command("paste")
 	tt.Frame()
-	pv.selectedSkills = []agentsvc.SkillInput{{Name: "audit", Path: filepath.Join(h.repoDir, "SKILL.md")}}
+	pv.selectedSkills = []agentproto.SkillInput{{Name: "audit", Path: filepath.Join(h.repoDir, "SKILL.md")}}
 	tt.Type("Inspect @cod")
 	tt.Frame()
 	for _, cfg := range configs {
@@ -2190,15 +2191,15 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	tt.Frame()
 
 	// Scene 3: Context ring popover Open + Sidebar pending badge (keep 1 pending request for badge).
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:        "render-badge-1",
 			SessionID: sess.ID,
 			ThreadID:  "thr-m2",
 			TurnID:    "turn-m2-1",
-			Kind:      agentsvc.PendingRequestCommandExecution,
+			Kind:      agentproto.PendingRequestCommandExecution,
 			Command:   "go vet ./...",
 		},
 	})
@@ -2220,10 +2221,10 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 
 	// Scene 3b: Rich 64% multi-segment Context Window V2 card with hovered Cached slice (lift + halo + gliding pill + telemetry).
 	win475k := int64(475000)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
-		TokenUsage: &agentsvc.TokenUsageSnapshot{
+		TokenUsage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:               942000,
 			InputTokens:               918000,
 			CachedInputTokens:         685000,
@@ -2258,7 +2259,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		pv.reqDeck.contextPopoverOpen = false
 		tt.Frame()
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-badge-1", Outcome: "cancelled"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-badge-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
@@ -2283,16 +2284,16 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	tt.Frame()
 
 	// Scene 5: Command approval with ProposedExecpolicyAmendment + Suggested rule + Always allow rule.
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:                  "render-rule-1",
 			SessionID:           sess.ID,
 			ThreadID:            "thr-m2",
 			TurnID:              "turn-m2-1",
 			ItemID:              "render-cmd-rule",
-			Kind:                agentsvc.PendingRequestCommandExecution,
+			Kind:                agentproto.PendingRequestCommandExecution,
 			Reason:              "Run full test suite and save rule for matching test commands.",
 			Command:             "go test ./internal/codexsvc/...",
 			Cwd:                 h.repoDir,
@@ -2310,32 +2311,32 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-05-cmd-rule-amendment-"+cfg.suffix)
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-rule-1", Outcome: "cancelled"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-rule-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 
 	// Scene 6: MCP Dynamic Form Elicitation card.
 	minPort := 1.0
 	maxPort := 65535.0
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
-		Request: &agentsvc.PendingRequest{
+		Request: &agentproto.PendingRequest{
 			ID:              "render-mcp-form-1",
 			SessionID:       sess.ID,
 			ThreadID:        "thr-m2",
 			TurnID:          "turn-m2-1",
-			Kind:            agentsvc.PendingRequestMcpElicitation,
+			Kind:            agentproto.PendingRequestMcpElicitation,
 			ServerName:      "deploy-mcp",
 			ElicitationMode: "form",
 			Reason:          "Configure deployment parameters",
-			ElicitationFields: []agentsvc.ElicitationField{
+			ElicitationFields: []agentproto.ElicitationField{
 				{
 					Name:     "environment",
 					Title:    "Environment",
 					Type:     "string",
 					Required: true,
 					Default:  []string{"staging"},
-					Options: []agentsvc.ElicitationOption{
+					Options: []agentproto.ElicitationOption{
 						{Value: "staging", Label: "Staging"},
 						{Value: "prod", Label: "Production"},
 					},
@@ -2361,7 +2362,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 					Type:     "array",
 					Required: true,
 					Default:  []string{"read"},
-					Options: []agentsvc.ElicitationOption{
+					Options: []agentproto.ElicitationOption{
 						{Value: "read", Label: "Read"},
 						{Value: "write", Label: "Write"},
 					},
@@ -2429,7 +2430,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if decRule.Decision.AcceptWithExecpolicyAmendment == nil || !slices.Equal(decRule.Decision.AcceptWithExecpolicyAmendment.ExecpolicyAmendment, []string{"go", "test", "./..."}) {
 		t.Fatalf("expected AcceptWithExecpolicyAmendmentDecision on click, got %#v (%s)", decRule.Decision, string(resRule.resp.Result))
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqRule.ID
 	})
 	tt.Advance(350 * time.Millisecond)
@@ -2517,7 +2518,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if decNet.Decision.ApplyNetworkPolicyAmendment == nil || decNet.Decision.ApplyNetworkPolicyAmendment.NetworkPolicyAmendment.Host != "pkg.go.dev" {
 		t.Fatalf("expected ApplyNetworkPolicyAmendmentDecision, got %#v", decNet.Decision)
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqNet.ID
 	})
 	tt.Advance(350 * time.Millisecond)
@@ -2546,7 +2547,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	}
 	click(t, tt, tx.AgentReqAllowOnce())
 	<-humCh
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqHum.ID
 	})
 	tt.Advance(350 * time.Millisecond)
@@ -2670,7 +2671,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if len(scopesWire) != 2 || scopesWire[0] != "read" || scopesWire[1] != "write" {
 		t.Fatalf("expected scopes=[read write], got %+v", formWire.Content["scopes"])
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqForm.ID
 	})
 	tt.Advance(350 * time.Millisecond)
@@ -2705,10 +2706,10 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if r := <-liveCmdCh; r.err != nil {
 		t.Fatal(r.err)
 	}
-	evLiveCmd := waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	evLiveCmd := waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqLiveCmd.ID
 	})
-	if evLiveCmd.Outcome != "acceptedWithRule" || evLiveCmd.RequestKind != agentsvc.PendingRequestCommandExecution {
+	if evLiveCmd.Outcome != "acceptedWithRule" || evLiveCmd.RequestKind != agentproto.PendingRequestCommandExecution {
 		t.Fatalf("expected acceptedWithRule/commandExecution resolution, got %+v", evLiveCmd)
 	}
 
@@ -2775,7 +2776,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if r := <-liveMcpCh; r.err != nil {
 		t.Fatal(r.err)
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqLiveMcp.ID
 	})
 	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
@@ -2852,7 +2853,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 		})
 		oaiCh <- rpcResp{r, e}
 	}()
-	var reqOAI agentsvc.PendingRequest
+	var reqOAI agentproto.PendingRequest
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.pump(a, tt)
@@ -2895,14 +2896,14 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if oaiWire.Action != "accept" || oaiWire.Content["api_token"] != secretVal {
 		t.Fatalf("unexpected openaiForm secret submission: %+v", oaiWire)
 	}
-	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
+	waitForEventMatching(t, h, a, tt, func(ev agentproto.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqOAI.ID
 	})
 	tt.Frame()
 	if tt.HasText("Enter provider secret token") {
 		t.Fatal("expected settled openaiForm deck to snap closed in 0 transition frames under motionOff")
 	}
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
+	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()

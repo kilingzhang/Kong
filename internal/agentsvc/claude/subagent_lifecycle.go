@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 )
@@ -77,7 +77,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 	}
 
 	sub := s.tasks.subagents[taskID]
-	reopen := sub != nil && agentsvc.IsSubagentSettledStatus(sub.status)
+	reopen := sub != nil && agentproto.IsSubagentSettledStatus(sub.status)
 	if sub == nil {
 		sub = &claudeSubagentRecord{
 			taskID:          taskID,
@@ -90,7 +90,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 			role:            role,
 			model:           pending.model,
 			effort:          pending.effort,
-			status:          agentsvc.SubagentStatusRunning,
+			status:          agentproto.SubagentStatusRunning,
 			prompt:          prompt,
 			outputFile:      strings.TrimSpace(ts.OutputFile),
 			startedAtMs:     startedAtMs,
@@ -136,7 +136,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 		if out := strings.TrimSpace(ts.OutputFile); out != "" {
 			sub.outputFile = out
 		}
-		sub.status = agentsvc.SubagentStatusRunning
+		sub.status = agentproto.SubagentStatusRunning
 		sub.completedAtMs = 0
 		sub.stopRequestedAtMs = 0
 		sub.transcriptFinished = false
@@ -149,7 +149,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 	if sub.taskType == "local_workflow" {
 		sub.workflow = mergeWorkflowProgress(sub.workflow, sub.workflowName, pending.runHandles, nil, nil)
 	}
-	var initItems []agentsvc.TurnItem
+	var initItems []agentproto.TurnItem
 	if openText := firstNonEmptyString(sub.prompt, sub.title); openText != "" {
 		openID := "sub-prompt-" + taskID
 		source := ""
@@ -161,21 +161,21 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 			initItems = append(initItems, it)
 		}
 	}
-	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, agentsvc.SubagentStatusRunning)
+	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, agentproto.SubagentStatusRunning)
 	hasWorkflowAgents := sub.workflow != nil && len(sub.workflow.Agents) > 0
 	s.mu.Unlock()
 
 	if snapItem != nil && len(snapItem.Subagents) > 0 {
 		childID := s.upsertClaudeSubagentChildSession(taskID, snapTurn, snapNative, snapItem.Subagents[0], reopen)
 		if childID != "" {
-			s.syncClaudeSubagentChildSessionTranscript(taskID, childID, initItems, agentsvc.SubagentStatusRunning, startedAtMs, 0, reopen)
+			s.syncClaudeSubagentChildSessionTranscript(taskID, childID, initItems, agentproto.SubagentStatusRunning, startedAtMs, 0, reopen)
 		}
 		if hasWorkflowAgents {
 			s.projectClaudeWorkflowMembers(taskID)
 		}
 		s.mu.Lock()
 		if cur := s.tasks.subagents[taskID]; cur != nil {
-			snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, agentsvc.SubagentStatusRunning)
+			snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, agentproto.SubagentStatusRunning)
 		}
 		s.mu.Unlock()
 		if childID != "" && snapItem != nil && len(snapItem.Subagents) > 0 {
@@ -238,13 +238,13 @@ func (s *Session) onClaudeSubagentAssistantFrame(parentID, msgUUID, msgModel str
 		sub.effort = sub.projector.effort
 		metaChanged = true
 	}
-	status := firstNonEmptyString(sub.status, agentsvc.SubagentStatusRunning)
+	status := firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning)
 	childID := sub.childSessionID
 	startedAtMs := sub.startedAtMs
 	completedAtMs := sub.completedAtMs
 	taskID := sub.taskID
 	var snapTurn, snapNative string
-	var snapItem *agentsvc.TurnItem
+	var snapItem *agentproto.TurnItem
 	if metaChanged {
 		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(sub, status)
 	}
@@ -288,7 +288,7 @@ func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawConten
 	changedItems := sub.projector.applyEntry(entry, sub.stopRequestedAtMs)
 	taskID := sub.taskID
 	childID := sub.childSessionID
-	status := firstNonEmptyString(sub.status, agentsvc.SubagentStatusRunning)
+	status := firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning)
 	startedAtMs := sub.startedAtMs
 	completedAtMs := sub.completedAtMs
 	s.mu.Unlock()
@@ -306,7 +306,7 @@ func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, na
 
 	s.mu.Lock()
 	sub, effTurn := s.resolveClaudeSubagentTurnLocked(tid, tuID, fallbackTurnID)
-	if sub != nil && agentsvc.IsSubagentSettledStatus(sub.status) {
+	if sub != nil && agentproto.IsSubagentSettledStatus(sub.status) {
 		s.mu.Unlock()
 		return effTurn, true
 	}
@@ -327,7 +327,7 @@ func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, na
 			launchTurnID:    fallbackTurnID,
 			nativeSessionID: firstNonEmptyString(nativeID, s.nativeThreadID),
 			taskType:        "local_workflow",
-			status:          agentsvc.SubagentStatusRunning,
+			status:          agentproto.SubagentStatusRunning,
 			startedAtMs:     time.Now().UnixMilli(),
 			projector:       newClaudeTranscriptProjector(),
 		}
@@ -359,7 +359,7 @@ func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, na
 		s.mu.Unlock()
 		return effTurn, true
 	}
-	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, agentsvc.SubagentStatusRunning)
+	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, agentproto.SubagentStatusRunning)
 	needCoordinatorCreate := sub.childSessionID == ""
 	hasMembers := sub.workflow != nil && len(sub.workflow.Agents) > 0
 	realTaskID := sub.taskID
@@ -373,7 +373,7 @@ func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, na
 	}
 	s.mu.Lock()
 	if cur := s.tasks.subagents[realTaskID]; cur != nil {
-		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, agentsvc.SubagentStatusRunning)
+		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, agentproto.SubagentStatusRunning)
 	}
 	s.mu.Unlock()
 	if snapItem != nil && len(snapItem.Subagents) > 0 {
@@ -401,7 +401,7 @@ func (s *Session) onClaudeWorkflowRunHandles(toolUseID string, handles *protocol
 	}
 	sub.taskType = "local_workflow"
 	sub.workflow = mergeWorkflowProgress(sub.workflow, sub.workflowName, agentHandles, nil, nil)
-	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, firstNonEmptyString(sub.status, agentsvc.SubagentStatusRunning))
+	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning))
 	realTaskID := sub.taskID
 	hasMembers := sub.workflow != nil && len(sub.workflow.Agents) > 0
 	s.mu.Unlock()
@@ -410,7 +410,7 @@ func (s *Session) onClaudeWorkflowRunHandles(toolUseID string, handles *protocol
 		s.projectClaudeWorkflowMembers(realTaskID)
 		s.mu.Lock()
 		if cur := s.tasks.subagents[realTaskID]; cur != nil {
-			snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, firstNonEmptyString(cur.status, agentsvc.SubagentStatusRunning))
+			snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, firstNonEmptyString(cur.status, agentproto.SubagentStatusRunning))
 		}
 		s.mu.Unlock()
 	}
@@ -462,12 +462,12 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 		s.mu.Unlock()
 		return effTurn
 	}
-	wasSettled := agentsvc.IsSubagentSettledStatus(sub.status)
+	wasSettled := agentproto.IsSubagentSettledStatus(sub.status)
 	switch {
-	case wasSettled && sub.status == agentsvc.SubagentStatusInterrupted:
-		normStatus = agentsvc.SubagentStatusInterrupted
-	case normStatus == agentsvc.SubagentStatusFailed && sub.stopRequestedAtMs > 0 && sub.status != agentsvc.SubagentStatusFailed:
-		normStatus = agentsvc.SubagentStatusInterrupted
+	case wasSettled && sub.status == agentproto.SubagentStatusInterrupted:
+		normStatus = agentproto.SubagentStatusInterrupted
+	case normStatus == agentproto.SubagentStatusFailed && sub.stopRequestedAtMs > 0 && sub.status != agentproto.SubagentStatusFailed:
+		normStatus = agentproto.SubagentStatusInterrupted
 	case wasSettled:
 		normStatus = sub.status
 	}
@@ -499,7 +499,7 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 	if sub.projector == nil {
 		sub.projector = newClaudeTranscriptProjector()
 	}
-	var changedItems []agentsvc.TurnItem
+	var changedItems []agentproto.TurnItem
 	if txPath != "" && !sub.transcriptFinished {
 		changedItems = append(changedItems, projectClaudeTranscriptFileInto(txPath, sub.projector)...)
 		sub.transcriptFinished = true
@@ -511,7 +511,7 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 		}
 	}
 	toolEndStatus := "interrupted"
-	if normStatus == agentsvc.SubagentStatusFailed {
+	if normStatus == agentproto.SubagentStatusFailed {
 		toolEndStatus = "failed"
 	}
 	changedItems = append(changedItems, sub.projector.settleOpenTools(completedAtMs, toolEndStatus)...)
@@ -537,7 +537,7 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 	}
 	s.mu.Lock()
 	var snapTurn, snapNative string
-	var snapItem *agentsvc.TurnItem
+	var snapItem *agentproto.TurnItem
 	if cur := s.tasks.subagents[tid]; cur != nil {
 		childID = cur.childSessionID
 		snapTurn, snapNative, snapItem = cloneClaudeSubagentSnapshot(cur, normStatus)
@@ -611,7 +611,7 @@ func (s *Session) onClaudeSubagentToolResultSettle(toolUseID string, isError boo
 		s.mu.Unlock()
 		return
 	}
-	alreadySettled := agentsvc.IsSubagentSettledStatus(sub.status)
+	alreadySettled := agentproto.IsSubagentSettledStatus(sub.status)
 	resolvedID := sub.taskID
 	s.mu.Unlock()
 	if alreadySettled {
@@ -644,7 +644,7 @@ func (s *Session) finalizeRunningSubagentsOnExit(nativeID string, graceful bool)
 	s.mu.Lock()
 	var activeIDs []string
 	for tid, sub := range s.tasks.subagents {
-		if sub != nil && !agentsvc.IsSubagentSettledStatus(sub.status) {
+		if sub != nil && !agentproto.IsSubagentSettledStatus(sub.status) {
 			activeIDs = append(activeIDs, tid)
 		}
 	}

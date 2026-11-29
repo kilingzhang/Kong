@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"math"
@@ -43,7 +43,7 @@ type threadDetailsCtrlArgs struct {
 	pv          *agentPaneView
 	sid         string
 	root        string
-	proj        agentsvc.Project
+	proj        agentproto.Project
 	hasProj     bool
 	sum         kongrpc.FSGitSummaryOutput
 	sumLoading  bool
@@ -87,19 +87,19 @@ type threadDetailsCardLayoutState struct {
 	tones           agentTones
 	sid             string
 	root            string
-	proj            agentsvc.Project
+	proj            agentproto.Project
 	sum             kongrpc.FSGitSummaryOutput
-	sess            agentsvc.Session
+	sess            agentproto.Session
 	sv              *agentSessionView
 	servers         []localDevServerEntry
-	orcState        *agentsvc.OrchestratorState
-	goalState       *agentsvc.GoalState
+	orcState        *agentproto.OrchestratorState
+	goalState       *agentproto.GoalState
 	schedSrvID      string
-	boundSchedTasks []agentsvc.ScheduledTask
+	boundSchedTasks []agentproto.ScheduledTask
 	schedTZ         string
-	parentSess      agentsvc.Session
-	childSubagents  []agentsvc.Session
-	sideChats       []agentsvc.Session
+	parentSess      agentproto.Session
+	childSubagents  []agentproto.Session
+	sideChats       []agentproto.Session
 	vis             threadDetailsCardVisFlags
 	extraVis        threadDetailsCardExtraVisFlags
 	dataFlags       threadDetailsCardDataFlags

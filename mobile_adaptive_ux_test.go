@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,7 +27,7 @@ import (
 	"kong/internal/agentsvc/codex"
 )
 
-func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Service, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
+func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Service, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
 	t.Helper()
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -1293,7 +1294,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(imgBuf.Bytes())
-	a.agentPreviewMedia(blk.ID, "", agentsvc.MediaInput{Kind: agentsvc.MediaKindImage, URL: dataURL}, "gesture-sample.png")
+	a.agentPreviewMedia(blk.ID, "", agentproto.MediaInput{Kind: agentproto.MediaKindImage, URL: dataURL}, "gesture-sample.png")
 	tt.Frame()
 	tt.Frame()
 	if !a.agent.mediaModals.imagePreview.open {
@@ -1384,7 +1385,7 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			}
 
 			// 4. With 2 queued turns + multiline draft + IME, queue auto-collapses so live stream stays readable.
-			sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{
+			sv.schedUI.queuedTurns = []agentproto.QueuedTurn{
 				{ID: "q-1", Prompt: "Queued follow-up #1 checking compact collapsed bar."},
 				{ID: "q-2", Prompt: "Queued follow-up #2 checking stacked card layout."},
 			}
@@ -1553,7 +1554,7 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	// 3. Model Picker sheet with 16 models: scroll down then back up inside model list must NOT dismiss sheet.
 	a.agent.providerStat.daemon.Models = nil
 	for i := 1; i <= 16; i++ {
-		a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentsvc.ModelOption{
+		a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
 			ID:               fmt.Sprintf("gpt-5.%d-codex", i),
 			Model:            fmt.Sprintf("gpt-5.%d-codex", i),
 			DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),

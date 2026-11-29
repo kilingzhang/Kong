@@ -1,9 +1,9 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"github.com/egoist/mygo/ui"
@@ -33,11 +33,11 @@ func (a *app) renderAgentNotificationRow(
 	if it == nil {
 		return
 	}
-	if it.Source == agentsvc.TurnItemSourceSubagentWake || len(it.Subagents) > 0 {
+	if it.Source == agentproto.TurnItemSourceSubagentWake || len(it.Subagents) > 0 {
 		a.renderAgentSubagentNotificationRow(c, t, p, tones, tx, blockID, it)
 		return
 	}
-	status := firstNonEmptyString(it.Status, agentsvc.SubagentStatusCompleted)
+	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
 	label := strings.TrimSpace(it.Text)
 	if label == "" {
 		label = agentSubagentStatusLabel(tx, status)
@@ -70,7 +70,7 @@ func (a *app) renderAgentSubagentNotificationRow(
 ) {
 	meta, sess := agentSubagentMetaForItem(a, it)
 	title := formatAgentSubagentDisplayTitle(meta, sess)
-	status := firstNonEmptyString(it.Status, meta.Status, agentsvc.SubagentStatusCompleted)
+	status := firstNonEmptyString(it.Status, meta.Status, agentproto.SubagentStatusCompleted)
 	statusLabel := agentSubagentStatusLabel(tx, status)
 
 	model := meta.Model
@@ -97,9 +97,9 @@ func (a *app) renderAgentSubagentNotificationRow(
 	}
 
 	previewSource := firstNonEmptyString(it.Text, fallbackResult)
-	preview := agentsvc.CleanSubagentResultPreview(previewSource, 160)
-	tooltipPreview := agentsvc.CleanSubagentResultPreview(previewSource, 280)
-	promptPreview := agentsvc.CleanSubagentResultPreview(promptSource, 220)
+	preview := agentproto.CleanSubagentResultPreview(previewSource, 160)
+	tooltipPreview := agentproto.CleanSubagentResultPreview(previewSource, 280)
+	promptPreview := agentproto.CleanSubagentResultPreview(promptSource, 220)
 	_, _, elapsedMs, _ := agentSubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
 	elapsedLabel := formatAgentWorkDuration(elapsedMs)
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs)
@@ -113,7 +113,7 @@ func (a *app) renderAgentSubagentNotificationRow(
 	rowKey := "subagent-notif-" + firstNonEmptyString(agentItemKey(it), targetID, "item")
 
 	borderCol := tones.CardBorder
-	if status == agentsvc.SubagentStatusFailed {
+	if status == agentproto.SubagentStatusFailed {
 		borderCol = p.Danger.Alpha(0.28)
 	}
 
@@ -176,7 +176,7 @@ func (a *app) renderAgentSubagentNotificationRow(
 				detailLine = statusLabel
 			}
 			detailColor := tones.Secondary
-			if status == agentsvc.SubagentStatusFailed {
+			if status == agentproto.SubagentStatusFailed {
 				detailColor = p.Danger
 			}
 			ui.Text(c, detailLine).FontSize(a.scaledDocFont(11.5)).TextColor(detailColor).
@@ -186,7 +186,7 @@ func (a *app) renderAgentSubagentNotificationRow(
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if preview != "" {
 				statusCol := tones.Tertiary
-				if status == agentsvc.SubagentStatusFailed {
+				if status == agentproto.SubagentStatusFailed {
 					statusCol = p.Danger
 				}
 				ui.Text(c, statusLabel).FontSize(a.scaledDocFont(11.5)).TextColor(statusCol).SingleLine().Shrink(0)

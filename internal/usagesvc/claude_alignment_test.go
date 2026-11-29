@@ -3,6 +3,7 @@ package usagesvc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,40 +14,40 @@ import (
 )
 
 func TestWindowLimitsModelAndHubPoolResetAt(t *testing.T) {
-	if !WindowLimitsModel("five_hour", "claude-sonnet-4-6") {
+	if !kongproto.WindowLimitsModel("five_hour", "claude-sonnet-4-6") {
 		t.Fatal("five_hour must apply to all models")
 	}
-	if !WindowLimitsModel("seven_day_opus", "claude-opus-4-6") {
+	if !kongproto.WindowLimitsModel("seven_day_opus", "claude-opus-4-6") {
 		t.Fatal("seven_day_opus must match claude-opus-4-6")
 	}
-	if WindowLimitsModel("seven_day_opus", "claude-sonnet-4-6") {
+	if kongproto.WindowLimitsModel("seven_day_opus", "claude-sonnet-4-6") {
 		t.Fatal("seven_day_opus must NOT block claude-sonnet-4-6")
 	}
-	if WindowLimitsModel("seven_day_opus", "") {
+	if kongproto.WindowLimitsModel("seven_day_opus", "") {
 		t.Fatal("seven_day_opus must return false when modelID is empty")
 	}
 
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	accounts := []ProviderAccountLimits{
+	accounts := []kongproto.ProviderAccountLimits{
 		{
-			Driver: ProviderClaude,
-			Windows: []LimitWindow{
+			Driver: kongproto.ProviderClaude,
+			Windows: []kongproto.LimitWindow{
 				{ID: "five_hour", UsedPercent: 100, ResetsAt: "2026-11-23T14:00:00Z"},
 			},
 		},
 		{
-			Driver: ProviderClaude,
-			Windows: []LimitWindow{
+			Driver: kongproto.ProviderClaude,
+			Windows: []kongproto.LimitWindow{
 				{ID: "five_hour", UsedPercent: 100, ResetsAt: "2026-11-23T13:00:00Z"},
 			},
 		},
 	}
-	if got := HubPoolResetAt(accounts, "claude-opus-4-6", now); got != "2026-11-23T13:00:00Z" {
+	if got := kongproto.HubPoolResetAt(accounts, "claude-opus-4-6", now); got != "2026-11-23T13:00:00Z" {
 		t.Fatalf("expected earliest pool reset 13:00:00Z, got %q", got)
 	}
 	// If one account is not limited, pool is not exhausted -> returns "".
 	accounts[1].Windows[0].UsedPercent = 40
-	if got := HubPoolResetAt(accounts, "claude-opus-4-6", now); got != "" {
+	if got := kongproto.HubPoolResetAt(accounts, "claude-opus-4-6", now); got != "" {
 		t.Fatalf("expected empty reset when one account has capacity, got %q", got)
 	}
 }
@@ -98,24 +99,24 @@ func TestConsumeClaudeResetCreditIdempotencyAndCacheInvalidation(t *testing.T) {
 	seededAt := time.Now().Add(-30 * time.Second)
 	svc.mu.Lock()
 	svc.quotas.claudeLimitsAt = seededAt
-	svc.quotas.claudeLastLimits = []ProviderAccountLimits{{
-		Driver: ProviderClaude,
-		Windows: []LimitWindow{
-			{ID: "five_hour", Kind: LimitWindowSession, Label: "Session", UsedPercent: 100},
+	svc.quotas.claudeLastLimits = []kongproto.ProviderAccountLimits{{
+		Driver: kongproto.ProviderClaude,
+		Windows: []kongproto.LimitWindow{
+			{ID: "five_hour", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 100},
 		},
-		ResetCredits: &ResetCredits{
+		ResetCredits: &kongproto.ResetCredits{
 			AvailableCount: 1,
 			NextCreditID:   "grant_abc_1",
-			Options:        []ResetCreditOption{{CreditID: "grant_abc_1", Label: "5-hour reset", AvailableCount: 1}},
+			Options:        []kongproto.ResetCreditOption{{CreditID: "grant_abc_1", Label: "5-hour reset", AvailableCount: 1}},
 		},
 	}}
 	svc.mu.Unlock()
 
 	ctx := context.Background()
-	if _, err := svc.ConsumeResetCredit(ctx, ConsumeResetCreditInput{Driver: ProviderClaude}); err == nil {
+	if _, err := svc.ConsumeResetCredit(ctx, kongproto.ConsumeResetCreditInput{Driver: kongproto.ProviderClaude}); err == nil {
 		t.Fatal("expected first unconfirmed attempt to return error")
 	}
-	res, err := svc.ConsumeResetCredit(ctx, ConsumeResetCreditInput{Driver: ProviderClaude})
+	res, err := svc.ConsumeResetCredit(ctx, kongproto.ConsumeResetCreditInput{Driver: kongproto.ProviderClaude})
 	if err != nil || res.Outcome != "reset" {
 		t.Fatalf("expected second retry to succeed with outcome=reset, got res=%+v err=%v", res, err)
 	}
@@ -140,16 +141,16 @@ func TestConsumeClaudeResetCreditIdempotencyAndCacheInvalidation(t *testing.T) {
 func TestClaudePoolSuppressionIgnoresModelScopedAndResetCreditsZeroLive(t *testing.T) {
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	// Model-scoped seven_day_opus at 100% must NOT suppress five_hour session window.
-	pools := CollectLimitPools([]HostLimitAccount{{
+	pools := kongproto.CollectLimitPools([]kongproto.HostLimitAccount{{
 		ServerID: "local",
-		Account: ProviderAccountLimits{
-			Driver:     ProviderClaude,
+		Account: kongproto.ProviderAccountLimits{
+			Driver:     kongproto.ProviderClaude,
 			AccountKey: "u@example.com",
 			Email:      "u@example.com",
 			CheckedAt:  now.Format(time.RFC3339),
-			Windows: []LimitWindow{
-				{ID: "five_hour", Kind: LimitWindowSession, Label: "Session", UsedPercent: 30, WindowDurationMins: 300, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
-				{ID: "seven_day_opus", Kind: LimitWindowWeekly, Label: "Weekly · Opus", UsedPercent: 100, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
+			Windows: []kongproto.LimitWindow{
+				{ID: "five_hour", Kind: kongproto.LimitWindowSession, Label: "Session", UsedPercent: 30, WindowDurationMins: 300, ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339)},
+				{ID: "seven_day_opus", Kind: kongproto.LimitWindowWeekly, Label: "Weekly · Opus", UsedPercent: 100, WindowDurationMins: 10080, ResetsAt: now.Add(48 * time.Hour).Format(time.RFC3339)},
 			},
 		},
 	}}, now)

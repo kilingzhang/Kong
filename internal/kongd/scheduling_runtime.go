@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +87,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		LazyHTTP:         true,
 		DisableHTTP:      opts.DisableMCPHTTP,
 		WorktreeEligible: svc.IsSessionEligibleForWorktreeMCP,
-		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+		SessionLookup: func(sessionID string) (*agentproto.Session, bool) {
 			sess, _, ok := svc.FindSessionAny(sessionID)
 			if !ok {
 				return nil, false
@@ -150,7 +151,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			ResolveScopedLimitName:         svc.ClaudeScopedLimitName,
 			ResolveScopedLimitForInstance:  svc.ClaudeScopedLimitNameForInstance,
 			PluginDirsProvider:             svc.ClaudeRuntimePluginDirs,
-			ModelCatalog:                   agentsvc.BuiltInClaudeModels(),
+			ModelCatalog:                   agentproto.BuiltInClaudeModels(),
 			OnRateLimitEvent:               svc.HandleClaudeRateLimitEvent,
 			OnRateLimitEventForInstance:    svc.HandleClaudeRateLimitEventForInstance,
 			OnUnreadSteer:                  svc.RequeueClaudeUnreadSteer,
@@ -171,7 +172,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			Service:              svc,
 			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context) string {
-				return svc.ResolveExternalCLIBinaryPath(ctx, agentsvc.EnginePi)
+				return svc.ResolveExternalCLIBinaryPath(ctx, agentproto.EnginePi)
 			},
 		}),
 		remote.NewDriver(remote.Options{
@@ -284,7 +285,7 @@ func registerBuiltInControlTools(
 		return svc.HandleWorktreeHandoffMCP(ctx, caller.SessionID, args)
 	})
 
-	exposeScheduledTaskTools := func(sess *agentsvc.Session) bool {
+	exposeScheduledTaskTools := func(sess *agentproto.Session) bool {
 		if sess == nil || sess.IsHiddenChild() || strings.TrimSpace(sess.Lineage.ParentSessionID) != "" {
 			return false
 		}
@@ -486,7 +487,7 @@ func handleSchedulingSlashCommand(
 					sess.Schedulers.Orchestrator.ExecutorSlot,
 				)
 			}
-			svc.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+			svc.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 				Module:      orchestrator.ModuleID,
 				EventKind:   "orchestrator_status",
 				Title:       "Orchestrator status",
@@ -537,7 +538,7 @@ func applySwarmSlashCommand(
 				detail = fmt.Sprintf("Swarm %s: %d members, head #%d", snap.SwarmID, len(snap.Members), snap.HeadSeq)
 			}
 		}
-		svc.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
+		svc.EmitSchedulerEvent(sessionID, agentproto.SchedulerEventMeta{
 			Module:      swarm.ModuleID,
 			EventKind:   "swarm_status",
 			Title:       "Swarm status",
@@ -639,11 +640,11 @@ func applySwarmSlashCommand(
 
 // SwarmBoardDeltaNotification is the wire payload for dirty-checked cursor-paged `agent/swarmBoardDelta` notifications.
 type SwarmBoardDeltaNotification struct {
-	SessionID string                   `json:"session_id"`
-	Delta     agentsvc.SwarmBoardDelta `json:"delta"`
+	SessionID string                     `json:"session_id"`
+	Delta     agentproto.SwarmBoardDelta `json:"delta"`
 }
 
-func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentsvc.SwarmBoardDelta) (SwarmBoardDeltaNotification, []byte, bool) {
+func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentproto.SwarmBoardDelta) (SwarmBoardDeltaNotification, []byte, bool) {
 	notif := SwarmBoardDeltaNotification{
 		SessionID: sessionID,
 		Delta:     delta,
@@ -661,7 +662,7 @@ func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentsvc.
 	// so the client cursor never skips dropped messages.
 	trimmed := delta
 	if len(delta.Messages) > 0 {
-		trimmed.Messages = append([]agentsvc.SwarmBoardMessage(nil), delta.Messages...)
+		trimmed.Messages = append([]agentproto.SwarmBoardMessage(nil), delta.Messages...)
 	}
 	for len(raw) > swarm.MaxBoardDeltaBytes && len(trimmed.Messages) > 0 {
 		trimmed.Messages = trimmed.Messages[:len(trimmed.Messages)-1]
@@ -683,7 +684,7 @@ func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentsvc.
 	return notif, raw, true
 }
 
-func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
+func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
 	if sessionID == "" || strings.TrimSpace(delta.SwarmID) == "" {
 		return
 	}
@@ -801,7 +802,7 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 
 type remoteEventSub struct {
 	sessionID string
-	handler   func(agentsvc.SessionEvent)
+	handler   func(agentproto.SessionEvent)
 }
 
 type remoteControlClientAdapter struct {
@@ -818,7 +819,7 @@ func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, pa
 	return err
 }
 
-func (a *remoteControlClientAdapter) SubscribeSessionEvents(remoteSessionID string, handler func(agentsvc.SessionEvent)) func() {
+func (a *remoteControlClientAdapter) SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) func() {
 	if handler == nil {
 		return func() {}
 	}
@@ -851,12 +852,12 @@ func (a *remoteControlClientAdapter) Close(ctx context.Context) error {
 func (a *remoteControlClientAdapter) onEvent(ev kongrpc.SequencedEvent) {
 	switch ev.Type {
 	case "agent_session_event":
-		var sev agentsvc.SessionEvent
+		var sev agentproto.SessionEvent
 		if json.Unmarshal(ev.Data, &sev) == nil {
 			a.dispatch(sev)
 		}
 	case "agent_session_events_batch":
-		var batch []agentsvc.SessionEvent
+		var batch []agentproto.SessionEvent
 		if json.Unmarshal(ev.Data, &batch) == nil {
 			for _, sev := range batch {
 				a.dispatch(sev)
@@ -865,9 +866,9 @@ func (a *remoteControlClientAdapter) onEvent(ev kongrpc.SequencedEvent) {
 	}
 }
 
-func (a *remoteControlClientAdapter) dispatch(sev agentsvc.SessionEvent) {
+func (a *remoteControlClientAdapter) dispatch(sev agentproto.SessionEvent) {
 	a.mu.RLock()
-	var matched []func(agentsvc.SessionEvent)
+	var matched []func(agentproto.SessionEvent)
 	for _, sub := range a.subs {
 		if sub.sessionID == "" || sub.sessionID == sev.SessionID {
 			matched = append(matched, sub.handler)

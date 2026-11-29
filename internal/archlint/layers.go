@@ -28,21 +28,22 @@ type pkgRole struct {
 }
 
 var foundationAllowedEdges = map[string]map[string]bool{
+	"internal/agentproto":          {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":            {"internal/promptref": true},
 	"internal/pixelart":            {"internal/cosmos": true},
-	"internal/pathfmt":             {"internal/kongproto": true},
+	"internal/pathfmt":             {"internal/kongproto": true, "internal/agentproto": true},
+	"internal/workshopslot":        {"internal/kongproto": true},
 	"internal/translate":           {"internal/kongproto": true},
 	"internal/daemonctl":           {"internal/kongproto": true, "internal/pathfmt": true, "internal/applecloud": true, "internal/fdlimit": true, "internal/resourcediag": true},
 	"internal/transport/remotertp": {"internal/kongproto": true},
 	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
-	"internal/creation":            {"internal/archlint": true, "internal/creation": true},
+	"internal/creation":            {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
-	"internal/agentproto": true,
-	"internal/kongproto":  true,
-	"locales":             true,
+	"internal/kongproto": true,
+	"locales":            true,
 }
 
 var foundationUIPkgs = map[string]bool{
@@ -58,6 +59,7 @@ var foundationUIPkgs = map[string]bool{
 }
 
 var foundationInfraPkgs = map[string]bool{
+	"internal/agentproto":      true,
 	"internal/applecloud":      true,
 	"internal/archlint":        true,
 	"internal/binmgr":          true,
@@ -78,6 +80,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/resourcediag":    true,
 	"internal/speech":          true,
 	"internal/translate":       true,
+	"internal/workshopslot":    true,
 }
 
 var domainPkgs = map[string]bool{
@@ -358,15 +361,16 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 			fmt.Sprintf("L1 领域包仅可依赖 L0 基础原语（同域之间默认隔离）；请通过 L1 接口或 L3 组装层协作，勿直接导入 %s。", dstPkg), true
 
 	case layerWire:
-		if dstPkg == "internal/kongdb" {
-			return fmt.Sprintf("L1-Wire 协议客户端包 %s 禁止导入服务端数据库 internal/kongdb", srcPkg),
-				"控制面协议与客户端传输包不得依赖服务端数据库；数据库查询请通过服务端钩子注册。", true
+		if dstPkg == "internal/kongdb" || dstPkg == "internal/archlint" ||
+			dstPkg == "internal/creation" || strings.HasPrefix(dstPkg, "internal/creation/") {
+			return fmt.Sprintf("L1-Wire 协议客户端包 %s 禁止导入服务端实现包 %s", srcPkg, dstPkg),
+				"控制面协议与客户端传输包不得依赖服务端数据库、代码验证或构建引擎包；共享类型请置于 internal/kongproto 或 internal/agentproto。", true
 		}
-		if dst.layer == layerFoundation || dst.layer == layerDomain {
+		if dst.layer == layerFoundation {
 			return "", "", false
 		}
 		return fmt.Sprintf("L1-Wire 协议层越界：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
-			fmt.Sprintf("internal/kongrpc 仅可依赖 L0（kongdb 除外）与 L1 领域契约，严禁导入驱动或服务端/客户端实现 %s。", dstPkg), true
+			fmt.Sprintf("internal/kongrpc 仅可依赖 L0（kongdb/archlint/creation 除外），严禁导入领域核心、驱动或服务端/客户端实现 %s。", dstPkg), true
 
 	case layerDriver:
 		if dst.layer == layerFoundation || dstPkg == "internal/agentsvc" {
@@ -409,11 +413,15 @@ func validateClientEdge(srcPkg, dstPkg string, dst pkgRole) (string, string, boo
 		return fmt.Sprintf("L3-Client 客户端分支 %s 禁止导入服务端数据库包 internal/kongdb", srcPkg),
 			"客户端本地持久化请使用 internal/clientcache 或 OS Keychain（mygo.Secrets），业务数据库仅归属服务端。", true
 	}
-	if dst.layer == layerFoundation || dst.layer == layerDomain || dst.layer == layerWire || dst.layer == layerClient {
+	if dstPkg == "internal/archlint" || dstPkg == "internal/creation" || strings.HasPrefix(dstPkg, "internal/creation/") {
+		return fmt.Sprintf("L3-Client 客户端分支 %s 禁止导入服务端专用包 %s", srcPkg, dstPkg),
+			"客户端状态与 SDK 层仅可依赖 L0 协议/路径工具、L1-Wire 或同分支 L3-Client。", true
+	}
+	if dst.layer == layerFoundation || dst.layer == layerWire || dst.layer == layerClient {
 		return "", "", false
 	}
 	return fmt.Sprintf("L3-Client 分支隔离违规：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
-		fmt.Sprintf("客户端层仅可依赖 L0（kongdb 除外）、L1 契约模型、L1-Wire (internal/kongrpc) 或同分支 L3-Client，严禁引入 %s。", dstPkg), true
+		fmt.Sprintf("客户端层仅可依赖 L0（kongdb/archlint/creation 除外）、L1-Wire (internal/kongrpc) 或同分支 L3-Client，严禁引入 %s。", dstPkg), true
 }
 
 func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (string, string, bool) {
@@ -441,9 +449,17 @@ func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 		return "L4 UI 入口（main）禁止直接导入服务端守护进程包 internal/kongd",
 			"UI 必须通过 internal/kongrpc 与 internal/client/gateway 交互，不得链入 kongd 服务端实现。", true
 	}
+	if dstPkg == "internal/archlint" || dstPkg == "internal/creation" || strings.HasPrefix(dstPkg, "internal/creation/") {
+		return fmt.Sprintf("L4 UI 入口（main）禁止直接导入服务端包 %s", dstPkg),
+			"UI 请通过 internal/kongproto、internal/workshopslot 与 gateway.Client RPC 交互，勿链入服务端构建与静态检查实现。", true
+	}
 	if dst.isCLI {
 		return fmt.Sprintf("L4 UI 入口（main）禁止导入 CLI 入口包 %s", dstPkg),
 			"CLI 逻辑统一经由 ./cmd/kong 执行，UI 入口不得导入 internal/servercli。", true
+	}
+	if dst.layer == layerDomain {
+		return fmt.Sprintf("L4 UI 入口（main）禁止直接导入 L1 领域核心 %s", dstPkg),
+			"UI 只能引用 internal/agentproto、internal/kongproto 等 L0 契约，通过 internal/client/* 与 internal/kongrpc 访问服务端能力。", true
 	}
 	if dst.layer == layerDriver {
 		return fmt.Sprintf("L4 UI 入口（main）禁止跨层直连服务端驱动 %s", dstPkg),

@@ -1,7 +1,7 @@
 package kongrpc
 
 import (
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 )
 
@@ -121,6 +121,6 @@ type PluginIssueViewTicketOutput struct {
 
 // PluginDeliverEventRPCInput wraps agentsvc.DeliverExtensionEventInput with plugin identification.
 type PluginDeliverEventRPCInput struct {
-	PluginID string                              `json:"plugin_id"`
-	Event    agentsvc.DeliverExtensionEventInput `json:"event"`
+	PluginID string                                `json:"plugin_id"`
+	Event    agentproto.DeliverExtensionEventInput `json:"event"`
 }

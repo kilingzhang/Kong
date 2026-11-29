@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 )
 
@@ -110,8 +111,8 @@ func (tc *Toolchain) InstalledAgentDeviceEntry(versions []string) string {
 	return ""
 }
 
-func (tc *Toolchain) InspectVersions(runningHub, runningAgent string) *ToolVersions {
-	inspect := func(spec toolSpec, running string) ToolVersion {
+func (tc *Toolchain) InspectVersions(runningHub, runningAgent string) *kongproto.ToolVersions {
+	inspect := func(spec toolSpec, running string) kongproto.ToolVersion {
 		dir := filepath.Join(tc.baseDir, "device", "tools", spec.name)
 		entries, err := os.ReadDir(dir)
 		var installed []string
@@ -132,13 +133,13 @@ func (tc *Toolchain) InspectVersions(runningHub, runningAgent string) *ToolVersi
 		if installed == nil {
 			installed = []string{}
 		}
-		return ToolVersion{
+		return kongproto.ToolVersion{
 			RequiredVersion:   spec.version,
 			InstalledVersions: installed,
 			RunningVersion:    running,
 		}
 	}
-	return &ToolVersions{
+	return &kongproto.ToolVersions{
 		Hub:   inspect(hubSpec, runningHub),
 		Agent: inspect(agentDeviceSpec, runningAgent),
 	}

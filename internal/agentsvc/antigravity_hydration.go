@@ -7,13 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) error {
+func (s *Service) interruptAntigravityTurn(ctx context.Context, sess agentproto.Session) error {
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	_, queued := s.activeOrRequestInterrupt(sess.ID)
 	threadID := sess.ActiveNativeThreadID()
@@ -60,7 +61,7 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 	return nil
 }
 
-func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
+func (s *Service) steerAntigravityTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
 	s.resetSchedulerLoopCount(sess.ID)
 	threadID := sess.ActiveNativeThreadID()
 	s.agy.rt.mu.Lock()
@@ -87,28 +88,28 @@ func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts S
 		case <-time.After(waitGrace):
 			s.recycleAntigravityClientIf(ts.client, threadID)
 		case <-ctx.Done():
-			return Session{}, "", false, ctx.Err()
+			return agentproto.Session{}, "", false, ctx.Err()
 		}
 	}
-	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.ToTurnOptions())
 	return startedSess, startedTurn, false, err
 }
 
-func (s *Service) loadAntigravityPersistedHistory(sess Session) HistorySnapshot {
+func (s *Service) loadAntigravityPersistedHistory(sess agentproto.Session) HistorySnapshot {
 	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
-	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
-	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == SubagentOriginProviderNative
+	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(agentproto.EngineAntigravity), hist.ThreadID)
+	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == agentproto.SubagentOriginProviderNative
 	if isNativeSubagent && threadID != "" {
 		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
 			sanitizeAntigravityTurnsControlComments(importedTurns)
 			hist.Turns = importedTurns
 			hist.ThreadID = threadID
-			if IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
+			if agentproto.IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
 				s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
 			}
 		}
 	}
-	turns := make([]HydrateTurn, len(hist.Turns))
+	turns := make([]agentproto.HydrateTurn, len(hist.Turns))
 	for i, t := range hist.Turns {
 		turns[i] = cloneTurnForBudget(t)
 	}
@@ -122,20 +123,20 @@ func (s *Service) loadAntigravityPersistedHistory(sess Session) HistorySnapshot 
 	}
 }
 
-func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (HydrateResult, error) {
+func (s *Service) hydrateAntigravitySession(ctx context.Context, sess agentproto.Session) (agentproto.HydrateResult, error) {
 	_ = ctx
 	s.FlushSession(sess.ID)
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 
-	res := HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:         sess,
 		ActiveTurnID:    s.activeTurn(sess.ID),
 		PendingRequests: s.PendingRequests(sess.ID),
 		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
 		QueuedTurns:     s.QueuedTurns(sess.ID),
 		TokenUsage:      s.tokenUsageForSession(sess.ID),
-		Goal:            cloneGoal(sess.Schedulers.Goal),
+		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
 
@@ -171,7 +172,7 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	return res, nil
 }
 
-func (s *Service) hydrateExternalAntigravityTranscript(threadID, externalAppDir string) []HydrateTurn {
+func (s *Service) hydrateExternalAntigravityTranscript(threadID, externalAppDir string) []agentproto.HydrateTurn {
 	if !isSafeAntigravityThreadID(threadID) {
 		return nil
 	}
@@ -209,17 +210,17 @@ func (s *Service) summarizeAntigravitySubagentTranscript(conversationID string) 
 		for j := len(turns[i].Items) - 1; j >= 0; j-- {
 			it := turns[i].Items[j]
 			if it.Kind == "assistant" && strings.TrimSpace(it.Text) != "" {
-				return CleanSubagentResultPreview(it.Text, 400)
+				return agentproto.CleanSubagentResultPreview(it.Text, 400)
 			}
 		}
 		if strings.TrimSpace(turns[i].ErrorMessage) != "" {
-			return CleanSubagentResultPreview(turns[i].ErrorMessage, 400)
+			return agentproto.CleanSubagentResultPreview(turns[i].ErrorMessage, 400)
 		}
 	}
 	return ""
 }
 
-func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
+func parseAntigravityTranscriptJSONL(path, threadID string) []agentproto.HydrateTurn {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -229,8 +230,8 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 
-	var turns []HydrateTurn
-	var cur *HydrateTurn
+	var turns []agentproto.HydrateTurn
+	var cur *agentproto.HydrateTurn
 	stepSeq := 0
 
 	flushTurn := func() {
@@ -265,7 +266,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 			// Skip opening launch-prompt envelope (step_index 0), matching T3 Code AntigravityChildWork.ts.
 			continue
 		case "USER_INPUT":
-			cleanUserText := unwrapAntigravityTranscriptUserText(row.Content)
+			cleanUserText := agentproto.UnwrapAntigravityTranscriptUserText(row.Content)
 			cleanUserText, media := extractInlineTranscriptAttachments(cleanUserText)
 			if strings.TrimSpace(cleanUserText) == "" && len(media) == 0 {
 				continue
@@ -276,11 +277,11 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 				tsMs = t.UnixMilli()
 			}
 			turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-			cur = &HydrateTurn{
+			cur = &agentproto.HydrateTurn{
 				TurnID:      turnID,
 				Status:      "completed",
 				StartedAtMs: tsMs,
-				Items: []TurnItem{{
+				Items: []agentproto.TurnItem{{
 					ID:          fmt.Sprintf("%s-u-%d", turnID, stepSeq),
 					Kind:        "user",
 					Text:        truncateUTF8Bytes(cleanUserText, maxHydrateItemTextBytes),
@@ -292,10 +293,10 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 		case "PLANNER_RESPONSE":
 			if cur == nil {
 				turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-				cur = &HydrateTurn{TurnID: turnID, Status: "completed"}
+				cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "completed"}
 			}
 			if strings.TrimSpace(row.Thinking) != "" {
-				cur.Items = append(cur.Items, TurnItem{
+				cur.Items = append(cur.Items, agentproto.TurnItem{
 					ID:          fmt.Sprintf("%s-th-%d", cur.TurnID, stepSeq),
 					Kind:        "thought",
 					ThoughtText: truncateUTF8Bytes(row.Thinking, maxHydrateItemTextBytes),
@@ -311,7 +312,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 				cur.Items = append(cur.Items, buildTranscriptToolTurnItem(tcID, tc.Name, rawArgs))
 			}
 			if cleanContent := stripAntigravityControlComments(row.Content); strings.TrimSpace(cleanContent) != "" {
-				cur.Items = append(cur.Items, TurnItem{
+				cur.Items = append(cur.Items, agentproto.TurnItem{
 					ID:     fmt.Sprintf("%s-a-%d", cur.TurnID, stepSeq),
 					Kind:   "assistant",
 					Text:   truncateUTF8Bytes(cleanContent, maxHydrateItemTextBytes),
@@ -326,7 +327,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 			if strings.TrimSpace(row.Error) != "" {
 				if cur == nil {
 					turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
-					cur = &HydrateTurn{TurnID: turnID, Status: "failed"}
+					cur = &agentproto.HydrateTurn{TurnID: turnID, Status: "failed"}
 				}
 				cur.Status = "failed"
 				cur.ErrorMessage = truncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
@@ -337,7 +338,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 	return turns
 }
 
-func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnItem {
+func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) agentproto.TurnItem {
 	decoded := decodeAntigravityTranscriptArgs(rawArgs)
 	argVal := func(keys ...string) string {
 		for _, k := range keys {
@@ -356,40 +357,40 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 	switch lower {
 	case "read_file", "view_file", "client_view_file":
 		if pathVal != "" {
-			return TurnItem{
+			return agentproto.TurnItem{
 				ID:      id,
 				Kind:    "command",
 				Command: "Read " + filepath.Base(pathVal),
-				Actions: []CommandActionMeta{{Kind: "read", Path: pathVal, Name: filepath.Base(pathVal)}},
+				Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: pathVal, Name: filepath.Base(pathVal)}},
 				Status:  "completed",
 			}
 		}
 	case "list_dir", "find_by_name", "list_files":
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:      id,
 			Kind:    "command",
 			Command: firstNonEmptyString("List "+filepath.Base(pathVal), name),
-			Actions: []CommandActionMeta{{Kind: "list_files", Path: pathVal, Name: filepath.Base(pathVal)}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "list_files", Path: pathVal, Name: filepath.Base(pathVal)}},
 			Status:  "completed",
 		}
 	case "grep_search", "search_files":
 		q := firstNonEmptyString(queryVal, pathVal, name)
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:      id,
 			Kind:    "command",
 			Command: "Search " + q,
-			Actions: []CommandActionMeta{{Kind: "search", Query: q, Path: pathVal}},
+			Actions: []agentproto.CommandActionMeta{{Kind: "search", Query: q, Path: pathVal}},
 			Status:  "completed",
 		}
 	case "search_web":
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:     id,
 			Kind:   "web_search",
 			Query:  firstNonEmptyString(queryVal, name),
 			Status: "completed",
 		}
 	case "read_url_content", "open_page":
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:     id,
 			Kind:   "web_search",
 			Source: "open_page",
@@ -400,53 +401,53 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 		role := argVal("Role", "role")
 		prompt := argVal("Prompt", "prompt")
 		model := argVal("Model", "model")
-		return TurnItem{
+		return agentproto.TurnItem{
 			ID:       id,
 			Kind:     "subagent",
 			ToolName: "invoke_subagent",
 			Text:     role,
 			Status:   "completed",
-			Subagents: []SubagentStateMeta{{
+			Subagents: []agentproto.SubagentStateMeta{{
 				SubagentID: "antigravity:" + id,
 				Role:       role,
 				Title:      firstNonEmptyString(role, "Antigravity subagent"),
-				Origin:     SubagentOriginProviderNative,
+				Origin:     agentproto.SubagentOriginProviderNative,
 				Model:      model,
-				Status:     SubagentStatusCompleted,
+				Status:     agentproto.SubagentStatusCompleted,
 				Message:    prompt,
 			}},
 		}
 	case "run_command":
 		if cmdVal != "" {
-			return TurnItem{
+			return agentproto.TurnItem{
 				ID:      id,
 				Kind:    "command",
-				Command: UnwrapShellCommand(cmdVal),
+				Command: agentproto.UnwrapShellCommand(cmdVal),
 				Status:  "completed",
 			}
 		}
 	case "write_to_file", "write_file":
 		if pathVal != "" {
-			return TurnItem{
+			return agentproto.TurnItem{
 				ID:      id,
 				Kind:    "file_change",
-				Changes: []FileChangeMeta{{Path: pathVal, Kind: "add"}},
+				Changes: []agentproto.FileChangeMeta{{Path: pathVal, Kind: "add"}},
 				Status:  "completed",
 			}
 		}
 	case "edit_file", "replace_file_content", "multi_replace_file_content":
 		if pathVal != "" {
-			return TurnItem{
+			return agentproto.TurnItem{
 				ID:      id,
 				Kind:    "file_change",
-				Changes: []FileChangeMeta{{Path: pathVal, Kind: "update"}},
+				Changes: []agentproto.FileChangeMeta{{Path: pathVal, Kind: "update"}},
 				Status:  "completed",
 			}
 		}
 	case "update_steps":
 		if entries, ok := extractAntigravityUpdateStepsPlan(rawArgs); ok {
 			if planText := formatAntigravityPlanLines(entries); planText != "" {
-				return TurnItem{
+				return agentproto.TurnItem{
 					ID:     id,
 					Kind:   "plan",
 					Source: "checklist",
@@ -456,7 +457,7 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 			}
 		}
 	}
-	return TurnItem{
+	return agentproto.TurnItem{
 		ID:      id,
 		Kind:    "command",
 		Command: firstNonEmptyString(name, "tool"),
@@ -465,16 +466,16 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 	}
 }
 
-func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
+func (s *Service) forkAntigravitySession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	effModel := strings.TrimSpace(opts.Model)
-	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
+	if effModel == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		effModel = sess.UserSelection.Model
 	}
 	effEffort := strings.TrimSpace(opts.ReasoningEffort)
-	if effEffort == "" && sess.EffectiveEngine() == EngineAntigravity {
+	if effEffort == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
 		effEffort = sess.UserSelection.Effort
 	}
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
@@ -502,7 +503,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if newNativeThreadID != "" {
 		s.bindAntigravityResourceMarker(forked.ID, newNativeThreadID)
@@ -541,7 +542,7 @@ func (s *Service) tryNativeAntigravityFork(ctx context.Context, sessionID, proje
 	return strings.TrimSpace(res.SessionID)
 }
 
-func turnHasUserInitiatedItem(t HydrateTurn) bool {
+func turnHasUserInitiatedItem(t agentproto.HydrateTurn) bool {
 	for _, it := range t.Items {
 		if it.Kind == "user" && it.Phase != "steer" {
 			return true
@@ -550,7 +551,7 @@ func turnHasUserInitiatedItem(t HydrateTurn) bool {
 	return false
 }
 
-func countAntigravityUserTurns(turns []HydrateTurn) int {
+func countAntigravityUserTurns(turns []agentproto.HydrateTurn) int {
 	n := 0
 	for _, t := range turns {
 		if turnHasUserInitiatedItem(t) {
@@ -560,7 +561,7 @@ func countAntigravityUserTurns(turns []HydrateTurn) int {
 	return n
 }
 
-func (s *Service) rollbackAntigravitySession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
+func (s *Service) rollbackAntigravitySession(ctx context.Context, sess agentproto.Session, numTurns uint32) (agentproto.HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
 	}

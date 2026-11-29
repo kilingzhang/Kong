@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -46,7 +46,7 @@ type agentTimelineGroupState struct {
 }
 
 type agentAnsweredUserInput struct {
-	Questions []agentsvc.PendingQuestion
+	Questions []agentproto.PendingQuestion
 	Answers   map[string][]string
 	At        time.Time
 	TurnID    string
@@ -229,7 +229,7 @@ func groupAgentTurnSegments(items []*agentRenderItem, activeTurnID string) []age
 			})
 			continue
 		}
-		if it.Kind == agentsvc.TurnItemKindNotification {
+		if it.Kind == agentproto.TurnItemKindNotification {
 			flush()
 			segs = append(segs, agentTurnSegment{
 				turnID:           it.TurnID,
@@ -284,11 +284,11 @@ func agentTraceItemHasBody(it *agentRenderItem) bool {
 		return strings.TrimSpace(it.Text) != ""
 	case "scheduler_event":
 		return !isSuppressedGoalTimelineEvent(it)
-	case agentsvc.TurnItemKindExtensionArtifact:
+	case agentproto.TurnItemKindExtensionArtifact:
 		return it.ArtifactCard != nil
-	case agentsvc.TurnItemKindExtensionEvent:
+	case agentproto.TurnItemKindExtensionEvent:
 		return it.ExtensionEvent != nil
-	case agentsvc.TurnItemKindAnsweredInput:
+	case agentproto.TurnItemKindAnsweredInput:
 		return it.AnsweredInput != nil && len(it.AnsweredInput.Questions) > 0
 	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent",
 		"review_entered", "review_exited", "image_gen", "hook_prompt", "hook", "sleep", "tool_output", "unknown_item":
@@ -405,7 +405,7 @@ func agentCommandStepTarget(projectRoot string, item *agentRenderItem) (string, 
 			}
 		}
 	}
-	if cmd := firstSingleLine(agentsvc.UnwrapShellCommand(item.Command)); cmd != "" {
+	if cmd := firstSingleLine(agentproto.UnwrapShellCommand(item.Command)); cmd != "" {
 		return "command", cmd
 	}
 	return "", ""
@@ -838,7 +838,7 @@ func agentAdvanceCollapsedTurnBookkeeping(sv *agentSessionView, turn []agentTurn
 		}
 		_ = agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
 		for _, it := range seg.traceItems {
-			if it != nil && it.Kind == agentsvc.TurnItemKindAnsweredInput {
+			if it != nil && it.Kind == agentproto.TurnItemKindAnsweredInput {
 				markAnsweredInputItemSeen(seenAnswered, it)
 			}
 		}

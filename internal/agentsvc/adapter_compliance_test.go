@@ -6,6 +6,7 @@ package agentsvc_test
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -126,8 +127,8 @@ func TestAdapterCompliance(t *testing.T) {
 		wantDevInstr      bool
 	}{
 		{
-			name:              agentsvc.DriverCodex,
-			wantSessionDriver: agentsvc.DriverCodex,
+			name:              agentproto.DriverCodex,
+			wantSessionDriver: agentproto.DriverCodex,
 			drv:               codex.NewDriver(codex.Options{Service: svc}),
 			instanceID:        "codex:default",
 			wantModels:        true,
@@ -137,8 +138,8 @@ func TestAdapterCompliance(t *testing.T) {
 			wantDevInstr:      true,
 		},
 		{
-			name:              agentsvc.DriverFake,
-			wantSessionDriver: agentsvc.DriverFake,
+			name:              agentproto.DriverFake,
+			wantSessionDriver: agentproto.DriverFake,
 			drv:               fake.NewDemoDriver(svc, tmp, 5*time.Millisecond),
 			instanceID:        "fake:default",
 			wantModels:        true,
@@ -147,19 +148,19 @@ func TestAdapterCompliance(t *testing.T) {
 			wantModelSwitch:   true,
 		},
 		{
-			name:              agentsvc.DriverClaude,
-			wantSessionDriver: agentsvc.DriverClaude,
-			drv:               claude.NewDriver(claude.Options{Service: svc, ExecutablePath: filepath.Join(tmp, "missing-claude"), ModelCatalog: []agentsvc.ModelOption{{ID: "claude-opus-4-6", Model: "claude-opus-4-6", DisplayName: "Claude Opus 4.6"}}}),
+			name:              agentproto.DriverClaude,
+			wantSessionDriver: agentproto.DriverClaude,
+			drv:               claude.NewDriver(claude.Options{Service: svc, ExecutablePath: filepath.Join(tmp, "missing-claude"), ModelCatalog: []agentproto.ModelOption{{ID: "claude-opus-4-6", Model: "claude-opus-4-6", DisplayName: "Claude Opus 4.6"}}}),
 			instanceID:        "claude:default",
 			wantModels:        true,
 			wantSteerCap:      true,
 			wantModelSwitch:   true,
 		},
 		{
-			name:              agentsvc.DriverACP,
-			wantSessionDriver: agentsvc.DriverACP,
-			drv: acp.NewDriver(acp.Options{Service: svc, Backends: map[string]acp.BackendConfig{acp.BackendPi: {ExecutablePath: filepath.Join(tmp, "missing-pi")}}, ModelCatalogProvider: func(_ context.Context, _ string) ([]agentsvc.ModelOption, error) {
-				return []agentsvc.ModelOption{{ID: "pi-1", Model: "pi-1"}}, nil
+			name:              agentproto.DriverACP,
+			wantSessionDriver: agentproto.DriverACP,
+			drv: acp.NewDriver(acp.Options{Service: svc, Backends: map[string]acp.BackendConfig{acp.BackendPi: {ExecutablePath: filepath.Join(tmp, "missing-pi")}}, ModelCatalogProvider: func(_ context.Context, _ string) ([]agentproto.ModelOption, error) {
+				return []agentproto.ModelOption{{ID: "pi-1", Model: "pi-1"}}, nil
 			}}),
 			instanceID:      "acp:pi",
 			wantModels:      true,
@@ -167,7 +168,7 @@ func TestAdapterCompliance(t *testing.T) {
 		},
 		{
 			name:              agentsvc.DriverAntigravity,
-			wantSessionDriver: agentsvc.DriverACP,
+			wantSessionDriver: agentproto.DriverACP,
 			drv:               antigravity.NewDriver(antigravity.Options{Service: svc}),
 			instanceID:        "acp:antigravity",
 			canOpenOffline:    true,
@@ -194,7 +195,7 @@ func TestAdapterCompliance(t *testing.T) {
 				SessionID:          "sess-comp-" + tc.name,
 				ProviderInstanceID: tc.instanceID,
 				Cwd:                workDir,
-				RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
+				RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
 			})
 			if tc.canOpenOffline {
 				if oErr != nil || ps == nil {
@@ -219,21 +220,21 @@ func TestAdapterCompliance(t *testing.T) {
 
 type complianceEventRecorder struct {
 	mu          sync.Mutex
-	events      []agentsvc.SessionEvent
+	events      []agentproto.SessionEvent
 	steps       []agentsvc.StepEvent
 	thoughtCh   chan struct{}
 	thoughtOnce sync.Once
-	turnDoneCh  chan agentsvc.SessionEvent
+	turnDoneCh  chan agentproto.SessionEvent
 }
 
 func newComplianceRecorder() *complianceEventRecorder {
 	return &complianceEventRecorder{
 		thoughtCh:  make(chan struct{}, 1),
-		turnDoneCh: make(chan agentsvc.SessionEvent, 8),
+		turnDoneCh: make(chan agentproto.SessionEvent, 8),
 	}
 }
 
-func (r *complianceEventRecorder) onEvent(ev agentsvc.SessionEvent) {
+func (r *complianceEventRecorder) onEvent(ev agentproto.SessionEvent) {
 	r.mu.Lock()
 	r.events = append(r.events, ev)
 	r.mu.Unlock()
@@ -254,10 +255,10 @@ func (r *complianceEventRecorder) onStep(st agentsvc.StepEvent) {
 	r.mu.Unlock()
 }
 
-func (r *complianceEventRecorder) snapshot() ([]agentsvc.SessionEvent, []agentsvc.StepEvent) {
+func (r *complianceEventRecorder) snapshot() ([]agentproto.SessionEvent, []agentsvc.StepEvent) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]agentsvc.SessionEvent(nil), r.events...), append([]agentsvc.StepEvent(nil), r.steps...)
+	return append([]agentproto.SessionEvent(nil), r.events...), append([]agentsvc.StepEvent(nil), r.steps...)
 }
 
 func waitForSignal(t *testing.T, ch <-chan struct{}, label string) {
@@ -269,7 +270,7 @@ func waitForSignal(t *testing.T, ch <-chan struct{}, label string) {
 	}
 }
 
-func waitForTurnCompleted(t *testing.T, ch <-chan agentsvc.SessionEvent, skipInterrupted bool) agentsvc.SessionEvent {
+func waitForTurnCompleted(t *testing.T, ch <-chan agentproto.SessionEvent, skipInterrupted bool) agentproto.SessionEvent {
 	t.Helper()
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
@@ -282,7 +283,7 @@ func waitForTurnCompleted(t *testing.T, ch <-chan agentsvc.SessionEvent, skipInt
 			return ev
 		case <-timer.C:
 			t.Fatalf("timed out waiting for turn_completed")
-			return agentsvc.SessionEvent{}
+			return agentproto.SessionEvent{}
 		}
 	}
 }
@@ -296,7 +297,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 	t.Helper()
 	return []complianceDriverFixture{
 		{
-			name: agentsvc.DriverFake,
+			name: agentproto.DriverFake,
 			openScenarioSess: func(t *testing.T, rec *complianceEventRecorder) (agentsvc.ProviderSession, string, func()) {
 				drv := fake.NewDriverWithOptions(fake.Options{ComplianceMode: true})
 				sessID := "sess-comp-fake"
@@ -304,7 +305,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 					SessionID:          sessID,
 					ProviderInstanceID: "fake:default",
 					Cwd:                workDir,
-					RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
+					RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
 					OnEvent:            rec.onEvent,
 					OnStep:             rec.onStep,
 				})
@@ -315,7 +316,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 			},
 		},
 		{
-			name: agentsvc.DriverCodex,
+			name: agentproto.DriverCodex,
 			openScenarioSess: func(t *testing.T, rec *complianceEventRecorder) (agentsvc.ProviderSession, string, func()) {
 				peer := newComplianceCodexPeer()
 				svc, err := agentsvc.New(agentsvc.Options{
@@ -341,7 +342,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 					SessionID:          sess.ID,
 					ProviderInstanceID: "codex:default",
 					Cwd:                workDir,
-					RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
+					RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
 					OnEvent:            rec.onEvent,
 					OnStep:             rec.onStep,
 				})
@@ -352,7 +353,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 			},
 		},
 		{
-			name: agentsvc.DriverClaude,
+			name: agentproto.DriverClaude,
 			openScenarioSess: func(t *testing.T, rec *complianceEventRecorder) (agentsvc.ProviderSession, string, func()) {
 				drv := claude.NewDriver(claude.Options{
 					ExecutablePath:   "/usr/local/bin/claude",
@@ -361,7 +362,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 					StdioFactory:     complianceClaudePipeFactory(),
 					BootTimeout:      5 * time.Second,
 					InterruptGrace:   2 * time.Second,
-					ModelCatalog: []agentsvc.ModelOption{
+					ModelCatalog: []agentproto.ModelOption{
 						{ID: "claude-sonnet-4-6", Model: "claude-sonnet-4-6", DisplayName: "Claude Sonnet 4.6"},
 					},
 				})
@@ -370,8 +371,8 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 					SessionID:          sessID,
 					ProviderInstanceID: "claude:default",
 					Cwd:                workDir,
-					RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
-					Profile:            agentsvc.ExecutionProfile{Model: "claude-sonnet-4-6"},
+					RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
+					Profile:            agentproto.ExecutionProfile{Model: "claude-sonnet-4-6"},
 					OnEvent:            rec.onEvent,
 					OnStep:             rec.onStep,
 				})
@@ -382,7 +383,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 			},
 		},
 		{
-			name: agentsvc.DriverACP,
+			name: agentproto.DriverACP,
 			openScenarioSess: func(t *testing.T, rec *complianceEventRecorder) (agentsvc.ProviderSession, string, func()) {
 				drv := acp.NewDriver(acp.Options{
 					KongExecutable: "/usr/local/bin/kong",
@@ -393,7 +394,7 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 					SessionID:          sessID,
 					ProviderInstanceID: "acp:pi",
 					Cwd:                workDir,
-					RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
+					RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
 					OnEvent:            rec.onEvent,
 					OnStep:             rec.onStep,
 				})
@@ -438,7 +439,7 @@ func TestAdapterComplianceStreamingSemantics(t *testing.T) {
 					firstThought   = -1
 					secondThought  = -1
 					assistantStart = -1
-					cmdItem        *agentsvc.TurnItem
+					cmdItem        *agentproto.TurnItem
 					assistantText  strings.Builder
 				)
 				for i, ev := range events {
@@ -551,7 +552,7 @@ func TestAdapterComplianceStreamingSemantics(t *testing.T) {
 				}); err != nil {
 					t.Fatalf("SteerTurn: %v", err)
 				}
-				done := waitForTurnCompleted(t, rec.turnDoneCh, fx.name == agentsvc.DriverACP)
+				done := waitForTurnCompleted(t, rec.turnDoneCh, fx.name == agentproto.DriverACP)
 				if done.Status != "completed" {
 					t.Fatalf("steered turn_completed.Status = %q, want completed (err=%q)", done.Status, done.Error)
 				}

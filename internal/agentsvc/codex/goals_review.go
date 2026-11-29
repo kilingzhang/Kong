@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 )
 
 // GetThreadGoal reads and persists the current GoalState for sess.
-func (d *Driver) GetThreadGoal(ctx context.Context, sess agentsvc.Session) (*agentsvc.GoalState, error) {
+func (d *Driver) GetThreadGoal(ctx context.Context, sess agentproto.Session) (*agentproto.GoalState, error) {
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || d.svc == nil || d.svc.HasRegisteredSlashHandlers() {
 		return agentsvc.CloneGoalState(sess.Schedulers.Goal), nil
@@ -39,12 +40,12 @@ func (d *Driver) GetThreadGoal(ctx context.Context, sess agentsvc.Session) (*age
 }
 
 // SetThreadGoal creates or updates a session's GoalState and syncs Thread.GoalSet on Codex.
-func (d *Driver) SetThreadGoal(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.ThreadGoalSetOptions) (*agentsvc.GoalState, string, error) {
+func (d *Driver) SetThreadGoal(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ThreadGoalSetOptions) (*agentproto.GoalState, string, error) {
 	if d.svc == nil || d.svc.HasRegisteredSlashHandlers() {
 		nowMs := time.Now().UnixMilli()
 		next := agentsvc.CloneGoalState(sess.Schedulers.Goal)
 		if next == nil {
-			next = &agentsvc.GoalState{CreatedAt: nowMs}
+			next = &agentproto.GoalState{CreatedAt: nowMs}
 		}
 		if obj := strings.TrimSpace(opts.Objective); obj != "" {
 			next.Objective = obj
@@ -76,12 +77,12 @@ func (d *Driver) SetThreadGoal(ctx context.Context, sess agentsvc.Session, proj 
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	threadID, _, _, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentsvc.NormalizeRuntimeMode(sess.RuntimeMode))
+	threadID, _, _, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentproto.NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return nil, "", err
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
-		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentsvc.Session) bool {
+		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 			return true
 		})
@@ -122,7 +123,7 @@ func (d *Driver) SetThreadGoal(ctx context.Context, sess agentsvc.Session, proj 
 }
 
 // ClearThreadGoal clears the upstream goal on Codex app-server.
-func (d *Driver) ClearThreadGoal(ctx context.Context, sess agentsvc.Session) error {
+func (d *Driver) ClearThreadGoal(ctx context.Context, sess agentproto.Session) error {
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || d.svc == nil || d.svc.HasRegisteredSlashHandlers() {
 		return nil
@@ -159,14 +160,14 @@ func (d *Driver) InjectCompactionItems(ctx context.Context, threadID string, ite
 }
 
 // InjectThreadItems appends raw Responses API items onto sess's thread (starting/resuming if needed).
-func (d *Driver) InjectThreadItems(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, items []json.RawMessage) (string, error) {
+func (d *Driver) InjectThreadItems(ctx context.Context, sess agentproto.Session, proj agentproto.Project, items []json.RawMessage) (string, error) {
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
 		return "", err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	threadID, _, _, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentsvc.NormalizeRuntimeMode(sess.RuntimeMode))
+	threadID, _, _, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentproto.NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return "", err
 	}
@@ -183,23 +184,23 @@ func (d *Driver) InjectThreadItems(ctx context.Context, sess agentsvc.Session, p
 }
 
 // StartReview launches a native Codex inline code review turn.
-func (d *Driver) StartReview(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.ReviewStartOptions) (agentsvc.Session, string, error) {
+func (d *Driver) StartReview(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ReviewStartOptions) (agentproto.Session, string, error) {
 	if _, err := os.Stat(proj.RootPath); err != nil {
-		return agentsvc.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
+		return agentproto.Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
 	}
 	target, err := buildReviewTarget(opts)
 	if err != nil {
-		return agentsvc.Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return agentsvc.Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	threadID, resolvedModel, resolvedEffort, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentsvc.NormalizeRuntimeMode(sess.RuntimeMode))
+	threadID, resolvedModel, resolvedEffort, err := d.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, agentproto.NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
-		return agentsvc.Session{}, "", err
+		return agentproto.Session{}, "", err
 	}
 	doStart := func() (string, error) {
 		resp, err := proc.Client.Review.Start(rpcCtx, protocol.ReviewStartParams{
@@ -219,7 +220,7 @@ func (d *Driver) StartReview(ctx context.Context, sess agentsvc.Session, proj ag
 	return d.svc.RunInlineReviewStart(sess.ID, threadID, resolvedModel, resolvedEffort, doStart)
 }
 
-func buildReviewTarget(opts agentsvc.ReviewStartOptions) (protocol.ReviewTargetWrapper, error) {
+func buildReviewTarget(opts agentproto.ReviewStartOptions) (protocol.ReviewTargetWrapper, error) {
 	switch strings.TrimSpace(opts.TargetKind) {
 	case "", "uncommittedChanges":
 		return protocol.ReviewTargetWrapper{Value: &protocol.UncommittedChangesReviewTarget{}}, nil
@@ -250,7 +251,7 @@ func buildReviewTarget(opts agentsvc.ReviewStartOptions) (protocol.ReviewTargetW
 	}
 }
 
-func convertProtocolGoal(g *protocol.ThreadGoal) *agentsvc.GoalState {
+func convertProtocolGoal(g *protocol.ThreadGoal) *agentproto.GoalState {
 	if g == nil {
 		return nil
 	}
@@ -258,7 +259,7 @@ func convertProtocolGoal(g *protocol.ThreadGoal) *agentsvc.GoalState {
 	if g.TokenBudget != nil && *g.TokenBudget > 0 {
 		maxTokens = *g.TokenBudget
 	}
-	return &agentsvc.GoalState{
+	return &agentproto.GoalState{
 		Objective:       g.Objective,
 		Status:          string(g.Status),
 		MaxTokens:       maxTokens,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 	})
 	drainInitialAgentTurn(t, starts)
 
-	markInterrupted := func() agentsvc.IndexSnapshot {
+	markInterrupted := func() agentproto.IndexSnapshot {
 		snap := a.agent.index
 		for i := range snap.Sessions {
 			if snap.Sessions[i].ID == sess.ID {
@@ -91,9 +92,9 @@ func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
 	startedAt := time.Now()
 	now := startedAt.Add(time.Second).UnixMilli()
 	archivedAt := now
-	validLocal := agentsvc.Session{ID: "sess-ok", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
-	validRemote := agentsvc.Session{ID: "@gpu-box/sess-remote", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
-	a.agent.index.Sessions = []agentsvc.Session{
+	validLocal := agentproto.Session{ID: "sess-ok", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
+	validRemote := agentproto.Session{ID: "@gpu-box/sess-remote", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
+	a.agent.index.Sessions = []agentproto.Session{
 		validLocal,
 		validRemote,
 		{ID: "sess-manual-stop", Status: "interrupted", UpdatedAt: now},
@@ -103,8 +104,8 @@ func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
 		{ID: "sess-approval", Status: "interrupted", InterruptedByRestart: true, PendingApprovalCount: 1, UpdatedAt: now},
 		{ID: "sess-awaiting-input", Status: "interrupted", InterruptedByRestart: true, AwaitingInput: true, UpdatedAt: now},
 		{ID: "sess-archived", Status: "interrupted", InterruptedByRestart: true, ArchivedAt: &archivedAt, UpdatedAt: now},
-		{ID: "sess-sidechat", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting}},
-		{ID: "sess-creation", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}},
+		{ID: "sess-sidechat", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting}},
+		{ID: "sess-creation", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}},
 		{ID: "sess-stale", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: startedAt.Add(-10 * time.Second).UnixMilli()},
 	}
 

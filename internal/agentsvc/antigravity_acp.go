@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/resourcediag"
 	"net/url"
 	"os"
@@ -261,13 +262,13 @@ type agyReadTextFileResponse struct {
 }
 
 type agyACPClientOptions struct {
-	Spec            AntigravitySpawnSpec
+	Spec            agentproto.AntigravitySpawnSpec
 	ResourceEvent   func(resourcediag.Event)
 	ClientVersion   string
 	RuntimeVersion  string
 	ClientFileReads bool
 	ReleaseLease    func()
-	ConnFactory     AntigravityConnFactory
+	ConnFactory     agentproto.AntigravityConnFactory
 	OnAuthURL       func(authURL, redirectURI, state string)
 	OnSessionUpdate func(agySessionNotification)
 	OnPermission    func(ctx context.Context, req agyPermissionRequest) (any, error)
@@ -291,8 +292,8 @@ type agyNotifQueueItem struct {
 }
 
 type agyACPClient struct {
-	spec            AntigravitySpawnSpec
-	pipes           AntigravityStdioPipes
+	spec            agentproto.AntigravitySpawnSpec
+	pipes           agentproto.AntigravityStdioPipes
 	releaseLease    func()
 	stderrTail      *stderrTail
 	initRes         agyInitResult
@@ -326,7 +327,7 @@ type agyNotifQueueState struct {
 }
 
 func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*agyACPClient, error) {
-	var pipes AntigravityStdioPipes
+	var pipes agentproto.AntigravityStdioPipes
 	var err error
 	if opts.ConnFactory != nil {
 		pipes, err = opts.ConnFactory(ctx, opts.Spec)
@@ -339,7 +340,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		}
 		return nil, err
 	}
-	pipes.Wait = TrackResourceProcess(opts.ResourceEvent, EngineAntigravity, "", pipes.PID, pipes.Wait)
+	pipes.Wait = TrackResourceProcess(opts.ResourceEvent, agentproto.EngineAntigravity, "", pipes.PID, pipes.Wait)
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	c := &agyACPClient{
@@ -459,7 +460,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	return c, nil
 }
 
-func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
+func spawnAntigravityStdioProcess(spec agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 	cmd := exec.Command(spec.ExecutablePath, spec.Args...)
 	hideCmdWindow(cmd)
 	if spec.Dir != "" {
@@ -468,26 +469,26 @@ func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPi
 	cmd.Env = spec.Env
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
-		return AntigravityStdioPipes{}, err
+		return agentproto.AntigravityStdioPipes{}, err
 	}
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
-		return AntigravityStdioPipes{}, err
+		return agentproto.AntigravityStdioPipes{}, err
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
-		return AntigravityStdioPipes{}, err
+		return agentproto.AntigravityStdioPipes{}, err
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdinPipe.Close()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
-		return AntigravityStdioPipes{}, err
+		return agentproto.AntigravityStdioPipes{}, err
 	}
-	return AntigravityStdioPipes{
+	return agentproto.AntigravityStdioPipes{
 		PID:    cmd.Process.Pid,
 		Stdin:  stdinPipe,
 		Stdout: stdoutPipe,
@@ -517,7 +518,7 @@ func antigravityClientInfo(clientVer string) map[string]any {
 // releases before 1.5.1 offer non-Gemini models only to allowlisted clients such as Zed.
 func antigravityClientInfoForRuntime(runtimeVer, clientVer string) map[string]any {
 	norm := normalizeAntigravityVersionString(runtimeVer)
-	if sv, ok := parseSemverToken(norm); ok && sv.AtLeast(1, 5, 1) {
+	if sv, ok := agentproto.ParseSemverToken(norm); ok && sv.AtLeast(1, 5, 1) {
 		return antigravityClientInfo(clientVer)
 	}
 	return map[string]any{
@@ -566,7 +567,7 @@ func writeAntigravityBrowserCaptureScriptWithFile(tmpDir, captureFile string) (s
 // native Go `agy` CLI (`open` on macOS / `xdg-open` on Linux, which ignore $BROWSER and discard stderr)
 // and older Python harnesses (`$BROWSER`), writing the captured Google OAuth URL atomically to a file.
 // Only used on disposable interactive login processes; never applied to coding sessions.
-func installAntigravityLoginBrowserLauncher(spec *AntigravitySpawnSpec) (string, error) {
+func installAntigravityLoginBrowserLauncher(spec *agentproto.AntigravitySpawnSpec) (string, error) {
 	if spec == nil || spec.TmpDir == "" {
 		return "", nil
 	}

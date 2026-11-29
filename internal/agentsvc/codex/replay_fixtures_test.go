@@ -4,6 +4,7 @@ package codex
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,21 +31,21 @@ func loadReplayTranscript(t *testing.T, scenario string) *replay.Transcript {
 
 type recordedDriverRun struct {
 	mu          sync.Mutex
-	events      []agentsvc.SessionEvent
+	events      []agentproto.SessionEvent
 	steps       []agentsvc.StepEvent
 	approvals   []agentsvc.ApprovalRequest
-	turnDoneCh  chan agentsvc.SessionEvent
-	turnStartCh chan agentsvc.SessionEvent
+	turnDoneCh  chan agentproto.SessionEvent
+	turnStartCh chan agentproto.SessionEvent
 }
 
 func newRecordedDriverRun() *recordedDriverRun {
 	return &recordedDriverRun{
-		turnDoneCh:  make(chan agentsvc.SessionEvent, 16),
-		turnStartCh: make(chan agentsvc.SessionEvent, 16),
+		turnDoneCh:  make(chan agentproto.SessionEvent, 16),
+		turnStartCh: make(chan agentproto.SessionEvent, 16),
 	}
 }
 
-func (r *recordedDriverRun) onEvent(ev agentsvc.SessionEvent) {
+func (r *recordedDriverRun) onEvent(ev agentproto.SessionEvent) {
 	r.mu.Lock()
 	r.events = append(r.events, ev)
 	r.mu.Unlock()
@@ -68,43 +69,43 @@ func (r *recordedDriverRun) onStep(st agentsvc.StepEvent) {
 	r.mu.Unlock()
 }
 
-func (r *recordedDriverRun) onApproval(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+func (r *recordedDriverRun) onApproval(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 	r.mu.Lock()
 	r.approvals = append(r.approvals, req)
 	r.mu.Unlock()
-	if req.Kind == agentsvc.PendingRequestUserInput || req.IsUserInput {
-		return agentsvc.RequestDecision{
+	if req.Kind == agentproto.PendingRequestUserInput || req.IsUserInput {
+		return agentproto.RequestDecision{
 			Action: "answered",
 			Answers: map[string][]string{
 				"schema_preference": {"Strict schemas (Recommended)"},
 			},
 		}, nil
 	}
-	return agentsvc.RequestDecision{Action: "accept"}, nil
+	return agentproto.RequestDecision{Action: "accept"}, nil
 }
 
-func (r *recordedDriverRun) waitTurnStart(ctx context.Context) (agentsvc.SessionEvent, error) {
+func (r *recordedDriverRun) waitTurnStart(ctx context.Context) (agentproto.SessionEvent, error) {
 	select {
 	case ev := <-r.turnStartCh:
 		return ev, nil
 	case <-ctx.Done():
-		return agentsvc.SessionEvent{}, ctx.Err()
+		return agentproto.SessionEvent{}, ctx.Err()
 	}
 }
 
-func (r *recordedDriverRun) waitTurnDone(ctx context.Context) (agentsvc.SessionEvent, error) {
+func (r *recordedDriverRun) waitTurnDone(ctx context.Context) (agentproto.SessionEvent, error) {
 	select {
 	case ev := <-r.turnDoneCh:
 		return ev, nil
 	case <-ctx.Done():
-		return agentsvc.SessionEvent{}, ctx.Err()
+		return agentproto.SessionEvent{}, ctx.Err()
 	}
 }
 
-func (r *recordedDriverRun) snapshot() ([]agentsvc.SessionEvent, []agentsvc.StepEvent, []agentsvc.ApprovalRequest) {
+func (r *recordedDriverRun) snapshot() ([]agentproto.SessionEvent, []agentsvc.StepEvent, []agentsvc.ApprovalRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	evs := append([]agentsvc.SessionEvent(nil), r.events...)
+	evs := append([]agentproto.SessionEvent(nil), r.events...)
 	sts := append([]agentsvc.StepEvent(nil), r.steps...)
 	aps := append([]agentsvc.ApprovalRequest(nil), r.approvals...)
 	return evs, sts, aps
@@ -192,8 +193,8 @@ func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 		SessionID:          "sess-" + scenario,
 		ProviderInstanceID: "codex:default",
 		Cwd:                "/tmp/codex-replay-" + scenario,
-		RuntimeMode:        agentsvc.RuntimeModeWorkspaceWrite,
-		Profile:            agentsvc.ExecutionProfile{Driver: agentsvc.DriverCodex, Model: "gpt-6-luna"},
+		RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
+		Profile:            agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, Model: "gpt-6-luna"},
 		OnEvent:            rec.onEvent,
 		OnStep:             rec.onStep,
 		OnApproval:         rec.onApproval,
@@ -310,7 +311,7 @@ func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 		if _, err := rec.waitTurnDone(ctx); err != nil {
 			t.Fatalf("waitTurnDone fork: %v", err)
 		}
-		hyd, err := drv.HydrateSession(ctx, agentsvc.Session{ID: forkCfg.SessionID}, agentsvc.Project{}, nil)
+		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: forkCfg.SessionID}, agentproto.Project{}, nil)
 		if err != nil {
 			t.Fatalf("HydrateSession fork: %v", err)
 		}
@@ -351,7 +352,7 @@ func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 	assertPeerClean(t, peer0)
 
 	if scenario == "simple" || scenario == "multi_turn" {
-		hyd, err := drv.HydrateSession(ctx, agentsvc.Session{ID: openCfg.SessionID}, agentsvc.Project{}, nil)
+		hyd, err := drv.HydrateSession(ctx, agentproto.Session{ID: openCfg.SessionID}, agentproto.Project{}, nil)
 		if err != nil {
 			t.Fatalf("HydrateSession: %v", err)
 		}
@@ -371,7 +372,7 @@ func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 func assertStandaloneScenarioInvariants(
 	t *testing.T,
 	scenario string,
-	evs []agentsvc.SessionEvent,
+	evs []agentproto.SessionEvent,
 	sts []agentsvc.StepEvent,
 	aps []agentsvc.ApprovalRequest,
 ) {
@@ -437,7 +438,7 @@ func assertStandaloneScenarioInvariants(
 			t.Fatalf("expected turn_plan_updated")
 		}
 	case "tool_call_read_only_on_request":
-		if len(aps) < 1 || aps[0].Kind != agentsvc.PendingRequestCommandExecution || aps[0].Command == "" {
+		if len(aps) < 1 || aps[0].Kind != agentproto.PendingRequestCommandExecution || aps[0].Command == "" {
 			t.Fatalf("expected command approval request, got %+v", aps)
 		}
 		foundCmd := false
@@ -451,7 +452,7 @@ func assertStandaloneScenarioInvariants(
 			t.Fatalf("expected completed StepKindCommand with ExitCode=0")
 		}
 	case "plan_questions":
-		if len(aps) < 1 || aps[0].Kind != agentsvc.PendingRequestUserInput || !aps[0].IsUserInput {
+		if len(aps) < 1 || aps[0].Kind != agentproto.PendingRequestUserInput || !aps[0].IsUserInput {
 			t.Fatalf("expected user input approval request, got %+v", aps)
 		}
 	case "subagent":
@@ -530,14 +531,14 @@ func TestCodexThinDriverWithServiceUnifiedLifecycle(t *testing.T) {
 			defer func() { _ = drv.Close() }()
 
 			var (
-				reqCh  = make(chan agentsvc.SessionEvent, 8)
-				doneCh = make(chan agentsvc.SessionEvent, 8)
+				reqCh  = make(chan agentproto.SessionEvent, 8)
+				doneCh = make(chan agentproto.SessionEvent, 8)
 			)
 			svc, err := agentsvc.New(agentsvc.Options{
 				StateDir:     t.TempDir(),
 				PurePATHOnly: true,
-				Drivers:      map[string]agentsvc.ProviderDriver{agentsvc.DriverCodex: drv},
-				OnSessionEvent: func(ev agentsvc.SessionEvent) {
+				Drivers:      map[string]agentsvc.ProviderDriver{agentproto.DriverCodex: drv},
+				OnSessionEvent: func(ev agentproto.SessionEvent) {
 					switch ev.Type {
 					case "request_opened":
 						reqCh <- ev
@@ -558,16 +559,16 @@ func TestCodexThinDriverWithServiceUnifiedLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatalf("AddProject: %v", err)
 			}
-			runtimeMode := agentsvc.RuntimeModeFullAccess
+			runtimeMode := agentproto.RuntimeModeFullAccess
 			if scenario == "tool_call_read_only_on_request" {
-				runtimeMode = agentsvc.RuntimeModeWorkspaceWrite
+				runtimeMode = agentproto.RuntimeModeWorkspaceWrite
 			}
-			sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+			sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 				ProjectID:   proj.ID,
 				Title:       "Unified " + scenario,
 				Model:       "gpt-6-luna",
 				RuntimeMode: runtimeMode,
-				Engine:      agentsvc.EngineCodex,
+				Engine:      agentproto.EngineCodex,
 			})
 			if err != nil {
 				t.Fatalf("CreateSessionWithOptions: %v", err)
@@ -580,7 +581,7 @@ func TestCodexThinDriverWithServiceUnifiedLifecycle(t *testing.T) {
 			if scenario == "tool_call_read_only_on_request" {
 				select {
 				case reqEv := <-reqCh:
-					if err := svc.RespondRequest(ctx, sess.ID, reqEv.RequestID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
+					if err := svc.RespondRequest(ctx, sess.ID, reqEv.RequestID, agentproto.RequestDecision{Action: "accept"}); err != nil {
 						t.Fatalf("RespondRequest: %v", err)
 					}
 				case <-ctx.Done():

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"sync"
 	"testing"
 	"time"
@@ -15,21 +16,21 @@ func TestAutoArchiveSettledPolicyNormalization(t *testing.T) {
 		want string
 		dur  time.Duration
 	}{
-		{"", AutoArchiveSettled3d, 3 * 24 * time.Hour},
-		{"unknown", AutoArchiveSettled3d, 3 * 24 * time.Hour},
-		{"3d", AutoArchiveSettled3d, 3 * 24 * time.Hour},
-		{"3", AutoArchiveSettled3d, 3 * 24 * time.Hour},
-		{"7d", AutoArchiveSettled7d, 7 * 24 * time.Hour},
-		{"30d", AutoArchiveSettled30d, 30 * 24 * time.Hour},
-		{"off", AutoArchiveSettledOff, 0},
-		{"Never", AutoArchiveSettledOff, 0},
-		{"0", AutoArchiveSettledOff, 0},
+		{"", agentproto.AutoArchiveSettled3d, 3 * 24 * time.Hour},
+		{"unknown", agentproto.AutoArchiveSettled3d, 3 * 24 * time.Hour},
+		{"3d", agentproto.AutoArchiveSettled3d, 3 * 24 * time.Hour},
+		{"3", agentproto.AutoArchiveSettled3d, 3 * 24 * time.Hour},
+		{"7d", agentproto.AutoArchiveSettled7d, 7 * 24 * time.Hour},
+		{"30d", agentproto.AutoArchiveSettled30d, 30 * 24 * time.Hour},
+		{"off", agentproto.AutoArchiveSettledOff, 0},
+		{"Never", agentproto.AutoArchiveSettledOff, 0},
+		{"0", agentproto.AutoArchiveSettledOff, 0},
 	}
 	for _, tc := range cases {
-		if got := NormalizeAutoArchiveSettledAfter(tc.in); got != tc.want {
+		if got := agentproto.NormalizeAutoArchiveSettledAfter(tc.in); got != tc.want {
 			t.Errorf("NormalizeAutoArchiveSettledAfter(%q) = %q, want %q", tc.in, got, tc.want)
 		}
-		if got := AutoArchiveSettledDuration(tc.in); got != tc.dur {
+		if got := agentproto.AutoArchiveSettledDuration(tc.in); got != tc.dur {
 			t.Errorf("AutoArchiveSettledDuration(%q) = %v, want %v", tc.in, got, tc.dur)
 		}
 	}
@@ -70,8 +71,8 @@ func TestAutoArchiveSettledSessionsThresholdsAndExclusions(t *testing.T) {
 	}
 	defer func() { _ = svc.Close() }()
 
-	if got := svc.ArchivePolicy().SettledAfter; got != AutoArchiveSettled3d {
-		t.Fatalf("default policy = %q, want %q", got, AutoArchiveSettled3d)
+	if got := svc.ArchivePolicy().SettledAfter; got != agentproto.AutoArchiveSettled3d {
+		t.Fatalf("default policy = %q, want %q", got, agentproto.AutoArchiveSettled3d)
 	}
 
 	proj, _, err := svc.AddProject("Demo", repoDir)
@@ -100,7 +101,7 @@ func TestAutoArchiveSettledSessionsThresholdsAndExclusions(t *testing.T) {
 	}
 
 	// Create a hidden child sidechat under sSettledOld to verify it archives with its parent.
-	child, _, err := svc.CreateSideChat(CreateSideChatOptions{
+	child, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{
 		ParentSessionID: sSettledOld.ID,
 		Title:           "Child sidechat",
 	})
@@ -157,7 +158,7 @@ func TestAutoArchiveSettledSessionsThresholdsAndExclusions(t *testing.T) {
 	}
 
 	// Switch policy to 7d: advancing 4 more days (sSettledMid age = 5d) must NOT archive it.
-	if got := svc.ConfigureArchivePolicy(context.Background(), ArchivePolicyConfig{SettledAfter: AutoArchiveSettled7d}); got.SettledAfter != AutoArchiveSettled7d {
+	if got := svc.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled7d}); got.SettledAfter != agentproto.AutoArchiveSettled7d {
 		t.Fatalf("ConfigureArchivePolicy(7d) = %+v", got)
 	}
 	advance(4 * 24 * time.Hour)
@@ -166,7 +167,7 @@ func TestAutoArchiveSettledSessionsThresholdsAndExclusions(t *testing.T) {
 	}
 
 	// Switching policy back to 3d immediately archives sSettledMid (which is already 5d old).
-	svc.ConfigureArchivePolicy(context.Background(), ArchivePolicyConfig{SettledAfter: AutoArchiveSettled3d})
+	svc.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled3d})
 	if _, _, ok := svc.FindSession(sSettledMid.ID); ok {
 		t.Fatal("expected switching policy from 7d to 3d to immediately archive 5d-old settled session")
 	}
@@ -199,7 +200,7 @@ func TestAutoArchivePolicyPersistsAcrossRestartAndHonorsOffAnd30d(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc1.ConfigureArchivePolicy(context.Background(), ArchivePolicyConfig{SettledAfter: AutoArchiveSettledOff})
+	svc1.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettledOff})
 	if _, _, err := svc1.SetSessionSettled(sess.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -220,15 +221,15 @@ func TestAutoArchivePolicyPersistsAcrossRestartAndHonorsOffAnd30d(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := svc2.ArchivePolicy().SettledAfter; got != AutoArchiveSettledOff {
-		t.Fatalf("persisted policy after restart = %q, want %q", got, AutoArchiveSettledOff)
+	if got := svc2.ArchivePolicy().SettledAfter; got != agentproto.AutoArchiveSettledOff {
+		t.Fatalf("persisted policy after restart = %q, want %q", got, agentproto.AutoArchiveSettledOff)
 	}
 	if _, _, ok := svc2.FindSession(sess.ID); !ok {
 		t.Fatal("session should remain unarchived while policy is off")
 	}
 
 	// Switch to 30d -> 40d-old settled session archives immediately.
-	svc2.ConfigureArchivePolicy(context.Background(), ArchivePolicyConfig{SettledAfter: AutoArchiveSettled30d})
+	svc2.ConfigureArchivePolicy(context.Background(), agentproto.ArchivePolicyConfig{SettledAfter: agentproto.AutoArchiveSettled30d})
 	if _, _, ok := svc2.FindSession(sess.ID); ok {
 		t.Fatal("expected 40d-old settled session to archive immediately under 30d policy")
 	}
@@ -242,7 +243,7 @@ func TestAutoArchivePolicyPersistsAcrossRestartAndHonorsOffAnd30d(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer func() { _ = svc3.Close() }()
-	if got := svc3.ArchivePolicy().SettledAfter; got != AutoArchiveSettled30d {
-		t.Fatalf("persisted policy = %q, want %q", got, AutoArchiveSettled30d)
+	if got := svc3.ArchivePolicy().SettledAfter; got != agentproto.AutoArchiveSettled30d {
+		t.Fatalf("persisted policy = %q, want %q", got, agentproto.AutoArchiveSettled30d)
 	}
 }

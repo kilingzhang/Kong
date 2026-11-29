@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -29,15 +29,15 @@ func TestQuickPaletteKeyboardScrollsIntoView(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
 		RootPath: t.TempDir(),
 	}
-	sessions := make([]agentsvc.Session, 18)
+	sessions := make([]agentproto.Session, 18)
 	for i := range sessions {
 		ts := int64(1700000000 + i)
-		sessions[i] = agentsvc.Session{
+		sessions[i] = agentproto.Session{
 			ID:        fmt.Sprintf("sess-%02d", i+1),
 			ProjectID: proj.ID,
 			Title:     fmt.Sprintf("Session %02d", i+1),
@@ -46,8 +46,8 @@ func TestQuickPaletteKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
 		Sessions: sessions,
 	})
 
@@ -107,15 +107,15 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	proj := agentsvc.Project{
+	proj := agentproto.Project{
 		ID:       "proj-1",
 		Name:     "Kong",
 		RootPath: t.TempDir(),
 	}
-	sessions := make([]agentsvc.Session, 24)
+	sessions := make([]agentproto.Session, 24)
 	for i := range sessions {
 		ts := int64(1700000000 + i)
-		sessions[i] = agentsvc.Session{
+		sessions[i] = agentproto.Session{
 			ID:        fmt.Sprintf("match-sess-%02d", i+1),
 			ProjectID: proj.ID,
 			Title:     fmt.Sprintf("Match Session %02d", i+1),
@@ -124,8 +124,8 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{proj},
+	a.applyAgentIndex(agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{proj},
 		Sessions: sessions,
 	})
 
@@ -167,10 +167,10 @@ func TestProjectFilterKeyboardScrollsIntoView(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	baseDir := t.TempDir()
-	projects := make([]agentsvc.Project, 16)
+	projects := make([]agentproto.Project, 16)
 	for i := range projects {
 		ts := int64(1700000000 + i)
-		projects[i] = agentsvc.Project{
+		projects[i] = agentproto.Project{
 			ID:        fmt.Sprintf("proj-%02d", i+1),
 			Name:      fmt.Sprintf("Project %02d", i+1),
 			RootPath:  filepath.Join(baseDir, fmt.Sprintf("proj-%02d", i+1)),
@@ -178,7 +178,7 @@ func TestProjectFilterKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: projects})
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: projects})
 
 	tt := newTester(t, a)
 	tt.Frame()

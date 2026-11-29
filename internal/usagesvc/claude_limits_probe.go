@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
 	"os"
@@ -281,7 +282,7 @@ func claudePlanDisplay(subType string) string {
 	}
 }
 
-func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
+func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 	if s.getenv("CLAUDE_USAGE_LIMITS_DISABLE") == "1" {
 		return nil
 	}
@@ -299,7 +300,7 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 	allowNet := s.allowNetworkFetch || s.httpClient != nil || s.claudeBin != ""
 	client := s.httpClient
 	if !refresh && !s.quotas.claudeLimitsAt.IsZero() && now.Sub(s.quotas.claudeLimitsAt) < claudeLimitsCacheTTL && s.quotas.claudeLastLimits != nil {
-		cached := append([]ProviderAccountLimits(nil), s.quotas.claudeLastLimits...)
+		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.claudeLastLimits...)
 		s.mu.Unlock()
 		return cached
 	}
@@ -318,7 +319,7 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 
 	var usageMap map[string]any
 	var subType string
-	var credits *ResetCredits
+	var credits *kongproto.ResetCredits
 	var probeErr string
 
 	if token != "" {
@@ -387,8 +388,8 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 		if email == "" {
 			return nil
 		}
-		out := []ProviderAccountLimits{{
-			Driver:            ProviderClaude,
+		out := []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderClaude,
 			AccountKey:        email,
 			Email:             email,
 			WorkspaceID:       orgUUID,
@@ -414,8 +415,8 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 	if acctKey == "" {
 		acctKey = "claude-default"
 	}
-	acct := ProviderAccountLimits{
-		Driver:       ProviderClaude,
+	acct := kongproto.ProviderAccountLimits{
+		Driver:       kongproto.ProviderClaude,
 		AccountKey:   acctKey,
 		Email:        email,
 		WorkspaceID:  orgUUID,
@@ -427,7 +428,7 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 		ZeroSpendCap: zeroCap,
 		Redeemable:   credits != nil && credits.NextCreditID != "" && token != "",
 	}
-	out := []ProviderAccountLimits{acct}
+	out := []kongproto.ProviderAccountLimits{acct}
 	s.mu.Lock()
 	s.quotas.claudeLastLimits = out
 	s.quotas.claudeLimitsAt = now
@@ -462,71 +463,14 @@ func (s *Service) effectiveClaudeCLIVersion(ctx context.Context) string {
 	return claudeUsageCLIVersion
 }
 
-// WindowLimitsModel reports whether a Claude rate-limit window restricts `modelID`
-// (matching T3 Code claudeUsageLimits.ts `windowLimitsModel`): generic windows (`five_hour`,
-// `seven_day`, `monthly_spend`) apply to every model, whereas model-scoped weekly buckets
-// (`seven_day_opus`, `seven_day_sonnet`, `seven_day_fable`, etc.) only block matching models.
-func WindowLimitsModel(windowID, modelID string) bool {
-	wid := strings.ToLower(strings.TrimSpace(windowID))
-	if wid == "" || wid == "five_hour" || wid == "seven_day" || wid == "monthly_spend" {
-		return true
-	}
-	if !strings.HasPrefix(wid, "seven_day_") {
-		return true
-	}
-	scope := strings.TrimPrefix(wid, "seven_day_")
-	if scope == "" || scope == "all" || scope == "overall" {
-		return true
-	}
-	m := strings.ToLower(strings.TrimSpace(modelID))
-	if m == "" {
-		return false
-	}
-	// Normalize punctuation so "claude-opus-4-6" matches "opus" or "opus_4_6".
-	normModel := strings.NewReplacer("-", "_", ".", "_", "/", "_").Replace(m)
-	return strings.Contains(normModel, scope)
-}
-
-// HubPoolResetAt computes the earliest recovery timestamp across a pool of routed accounts
-// when all accounts matching `modelID` are currently rate-limited (matching T3 Code `hubPoolResetAt`).
-func HubPoolResetAt(accounts []ProviderAccountLimits, modelID string, now time.Time) string {
-	var earliest time.Time
-	for _, acct := range accounts {
-		var acctReset time.Time
-		acctLimited := false
-		for _, w := range acct.Windows {
-			if w.UsedPercent < 100 || !WindowLimitsModel(w.ID, modelID) {
-				continue
-			}
-			acctLimited = true
-			if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(w.ResetsAt)); err == nil && ts.After(now) {
-				if acctReset.IsZero() || ts.After(acctReset) {
-					acctReset = ts
-				}
-			}
-		}
-		if !acctLimited {
-			// At least one account in the pool is not limited.
-			return ""
-		}
-		if !acctReset.IsZero() && (earliest.IsZero() || acctReset.Before(earliest)) {
-			earliest = acctReset
-		}
-	}
-	if earliest.IsZero() {
-		return ""
-	}
-	return earliest.UTC().Format(time.RFC3339)
-}
-
 // Note: caller ConsumeResetCredit already holds s.redeemMu.
-func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, requestID string) (ConsumeResetCreditResult, error) {
+func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, requestID string) (kongproto.ConsumeResetCreditResult, error) {
 	cfgDir := filepath.Clean(s.claudeConfigDir())
 	creditID = strings.TrimSpace(creditID)
 	s.mu.Lock()
-	var knownCredits *ResetCredits
+	var knownCredits *kongproto.ResetCredits
 	for _, acct := range s.quotas.claudeLastLimits {
-		if acct.Driver == ProviderClaude && acct.ResetCredits != nil {
+		if acct.Driver == kongproto.ProviderClaude && acct.ResetCredits != nil {
 			knownCredits = acct.ResetCredits
 			break
 		}
@@ -536,7 +480,7 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 		creditID = strings.TrimSpace(knownCredits.NextCreditID)
 	}
 	if creditID == "" {
-		return ConsumeResetCreditResult{Outcome: "noCredit"}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: "noCredit"}, nil
 	}
 	if knownCredits != nil && len(knownCredits.Options) > 0 {
 		validOpt := false
@@ -547,7 +491,7 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 			}
 		}
 		if !validOpt && knownCredits.NextCreditID != creditID {
-			return ConsumeResetCreditResult{Outcome: "noCredit"}, nil
+			return kongproto.ConsumeResetCreditResult{Outcome: "noCredit"}, nil
 		}
 	}
 
@@ -578,13 +522,13 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 
 	if !claudeGrantIDRE.MatchString(creditID) || !claudeRequestIDRE.MatchString(requestID) {
 		clearPending()
-		return ConsumeResetCreditResult{}, errors.New("Claude returned a malformed reset credit.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude returned a malformed reset credit.")
 	}
 	token := s.claudeDirectOAuthToken()
 	_, orgUUID, _ := s.claudeAccountMeta()
 	if token == "" || orgUUID == "" {
 		clearPending()
-		return ConsumeResetCreditResult{}, errors.New("Sign in to Claude again to redeem resets.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Sign in to Claude again to redeem resets.")
 	}
 	client := s.httpClient
 	if client == nil {
@@ -600,7 +544,7 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		clearPending()
-		return ConsumeResetCreditResult{}, err
+		return kongproto.ConsumeResetCreditResult{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -609,25 +553,25 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 	resp, err := client.Do(req)
 	if err != nil {
 		// Unsettled network error: retain request_id for idempotent retry.
-		return ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
 		clearPending()
-		return ConsumeResetCreditResult{}, errors.New("Claude is rate limiting resets. Try again soon.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude is rate limiting resets. Try again soon.")
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		clearPending()
-		return ConsumeResetCreditResult{}, errors.New("Sign in to Claude again to redeem resets.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Sign in to Claude again to redeem resets.")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
 	}
 	var resBody struct {
 		Result string `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&resBody); err != nil {
-		return ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude could not redeem the reset.")
 	}
 	switch resBody.Result {
 	case "reset":
@@ -635,25 +579,25 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 		invalidateLimits()
 		// Post-redemption confirmation refresh (up to 4 attempts, 1s backoff) so limits reflect the reset.
 		s.refreshClaudeLimitsAfterRedemption(ctx)
-		return ConsumeResetCreditResult{Outcome: "reset"}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: "reset"}, nil
 	case "not_limited":
 		clearPending()
 		invalidateLimits()
-		return ConsumeResetCreditResult{Outcome: "nothingToReset"}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: "nothingToReset"}, nil
 	case "already_used":
 		clearPending()
 		invalidateLimits()
-		return ConsumeResetCreditResult{Outcome: "alreadyRedeemed"}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: "alreadyRedeemed"}, nil
 	case "ineligible":
 		clearPending()
 		invalidateLimits()
-		return ConsumeResetCreditResult{Outcome: "noCredit"}, nil
+		return kongproto.ConsumeResetCreditResult{Outcome: "noCredit"}, nil
 	case "cooldown":
 		clearPending()
-		return ConsumeResetCreditResult{}, errors.New("Claude resets are cooling down. Try again later.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude resets are cooling down. Try again later.")
 	default:
 		// Unconfirmed: keep request_id so retry is idempotent.
-		return ConsumeResetCreditResult{}, errors.New("Claude could not confirm the reset. If you are still limited in a moment, try again.")
+		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude could not confirm the reset. If you are still limited in a moment, try again.")
 	}
 }
 

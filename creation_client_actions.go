@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/hostsys"
-	"kong/internal/creation"
 	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"strconv"
 	"strings"
@@ -27,11 +28,11 @@ func (a *app) adaptCreationMigration(featureID string, autoSend bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
-			Project agentsvc.Project        `json:"project"`
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
-			Feature creation.FeaturePatch   `json:"feature"`
-			Prompt  string                  `json:"prompt"`
+			Project agentproto.Project        `json:"project"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+			Feature kongproto.FeaturePatch    `json:"feature"`
+			Prompt  string                    `json:"prompt"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.migration.adapt", map[string]any{
 			"feature_id": featureID,
@@ -73,7 +74,7 @@ func (a *app) defaultCreationVersionName() (string, bool) {
 		if sess.IsCreation() {
 			title := strings.TrimSpace(sess.Title)
 			switch title {
-			case "", "创造模式", "Creation Mode", agentsvc.CreationProjectName:
+			case "", "创造模式", "Creation Mode", agentproto.CreationProjectName:
 			default:
 				return title, true
 			}
@@ -90,9 +91,9 @@ func (a *app) runCreationPromoteAndSwitch(meta creationBundleMeta, stateDir, fix
 
 		hostKey, extraEnv, err := loadOrCreateCreationHostKey(meta.BundleID)
 		var targetSlot string
-		var receipt *creation.GateReceipt
+		var receipt *kongproto.GateReceipt
 		if err == nil {
-			promoteOpts := creation.PromoteOptions{
+			promoteOpts := workshopslot.PromoteOptions{
 				StateDir:      stateDir,
 				HostKey:       hostKey,
 				HostBinary:    meta.HostBinary,
@@ -103,17 +104,17 @@ func (a *app) runCreationPromoteAndSwitch(meta creationBundleMeta, stateDir, fix
 				TeamID:        meta.TeamID,
 				ExtraHostEnv:  extraEnv,
 			}
-			targetSlot, receipt, err = creation.PromotePendingWithCanary(ctx, promoteOpts)
+			targetSlot, receipt, err = workshopslot.PromotePendingWithCanary(ctx, promoteOpts)
 			if err != nil && strings.Contains(err.Error(), "verify_failed_host_key") && len(extraEnv) == 0 {
 				if rbErr := rebindCreationHostKey(meta.BundleID, hostKey); rbErr == nil {
-					targetSlot, receipt, err = creation.PromotePendingWithCanary(ctx, promoteOpts)
+					targetSlot, receipt, err = workshopslot.PromotePendingWithCanary(ctx, promoteOpts)
 				}
 			}
 		}
 
 		versionID := strings.TrimSpace(fixedVersionID)
 		if err == nil && receipt != nil && (autoSave || versionID == "") {
-			if saved, sErr := creation.SaveVersion(stateDir, creation.SaveVersionRequest{
+			if saved, sErr := workshopslot.SaveVersion(stateDir, kongproto.SaveVersionRequest{
 				Name:          saveName,
 				SourceSlot:    targetSlot,
 				NameIsDefault: nameIsDefault,
@@ -181,8 +182,8 @@ func (a *app) saveCreationVersion(sourceSlot, name string, forceNew bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
-			Version *creation.SavedVersion  `json:"version"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Version *kongproto.SavedVersion  `json:"version"`
+			Status  kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.version.save", map[string]any{
 			"source_slot":     strings.TrimSpace(sourceSlot),
@@ -202,7 +203,7 @@ func (a *app) saveCreationVersion(sourceSlot, name string, forceNew bool) {
 				a.creation.modals.savingCurrentOpen = false
 				a.creation.modals.savingCurrentDraft = ""
 				a.creation.modals.savingCurrentSlot = ""
-				if strings.TrimSpace(sourceSlot) == creation.SlotPending {
+				if strings.TrimSpace(sourceSlot) == kongproto.SlotPending {
 					a.creation.modals.pendingVersionName = ""
 				}
 			}
@@ -228,8 +229,8 @@ func (a *app) renameCreationVersion(versionID, newName string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Version *creation.SavedVersion  `json:"version"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Version *kongproto.SavedVersion  `json:"version"`
+			Status  kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.version.rename", map[string]any{
 			"version_id": versionID,
@@ -265,7 +266,7 @@ func (a *app) deleteCreationVersion(versionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Status creation.StatusSnapshot `json:"status"`
+			Status kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.version.delete", map[string]any{
 			"version_id": versionID,
@@ -307,9 +308,9 @@ func (a *app) developFromCreationVersion(versionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session        `json:"session"`
-			Index   *agentsvc.IndexSnapshot `json:"index,omitempty"`
-			Status  creation.StatusSnapshot `json:"status"`
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+			Status  kongproto.StatusSnapshot  `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.version.checkout", payload, &out)
 		a.runOnCreationMain(func() {
@@ -351,7 +352,7 @@ func (a *app) developFromCreationVersion(versionID string) {
 	}()
 }
 
-func (a *app) switchToSavedCreationVersion(v creation.SavedVersion) {
+func (a *app) switchToSavedCreationVersion(v kongproto.SavedVersion) {
 	if a.creation.applying {
 		return
 	}
@@ -380,10 +381,10 @@ func (a *app) switchToSavedCreationVersion(v creation.SavedVersion) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var out struct {
-			ReadyForHotswap bool                    `json:"ready_for_hotswap"`
-			Rebuilding      bool                    `json:"rebuilding"`
-			VersionID       string                  `json:"version_id"`
-			Status          creation.StatusSnapshot `json:"status"`
+			ReadyForHotswap bool                     `json:"ready_for_hotswap"`
+			Rebuilding      bool                     `json:"rebuilding"`
+			VersionID       string                   `json:"version_id"`
+			Status          kongproto.StatusSnapshot `json:"status"`
 		}
 		_, err := gw.CallNode(ctx, "", "creation.version.stage_activate", payload, &out)
 		a.runOnCreationMain(func() {
@@ -427,7 +428,7 @@ func (a *app) revertToFactoryBuild() {
 	a.creation.applying = true
 	a.creation.applyErr = ""
 	a.invalidateAllWindows()
-	if err := a.switchCreationSlot(creation.SlotFactory, "factory", "user_revert", true); err != nil {
+	if err := a.switchCreationSlot(kongproto.SlotFactory, "factory", "user_revert", true); err != nil {
 		a.creation.applying = false
 		a.creation.applyErr = err.Error()
 		a.openCreationPopoverOnFocusedPane()
@@ -455,11 +456,11 @@ func (a *app) switchCreationSlot(targetSlot, buildID, reason string, serverChang
 
 func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reason string, serverChanged bool) error {
 	stateDir := a.agentStateDir()
-	snapPath := creation.UISnapshotPath(stateDir)
+	snapPath := workshopslot.UISnapshotPath(stateDir)
 	if err := a.saveCreationUISnapshot(snapPath); err != nil {
 		return fmt.Errorf("save ui snapshot: %w", err)
 	}
-	if err := creation.SetActiveSlotWithVersion(stateDir, targetSlot, reason, buildID, versionID); err != nil {
+	if err := workshopslot.SetActiveSlotWithVersion(stateDir, targetSlot, reason, buildID, versionID); err != nil {
 		return fmt.Errorf("activate slot %s: %w", targetSlot, err)
 	}
 	a.creation.switchingToSlot = targetSlot
@@ -616,7 +617,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		SettingsSelected: a.settings.selected,
 		SettingsSubpage:  a.settings.subpage,
 	}
-	return creation.WriteJSONAtomic(path, snap)
+	return workshopslot.WriteJSONAtomic(path, snap)
 }
 
 func (a *app) restoreCreationUISnapshot(path string) {
@@ -625,7 +626,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		return
 	}
 	var snap uiContinuitySnapshot
-	if err := creation.ReadJSONFile(path, &snap); err != nil {
+	if err := workshopslot.ReadJSONFile(path, &snap); err != nil {
 		return
 	}
 	_ = os.Remove(path)

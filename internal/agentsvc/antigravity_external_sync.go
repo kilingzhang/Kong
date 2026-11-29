@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-func (s *Service) revertAntigravitySession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
+func (s *Service) revertAntigravitySession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
 	hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 	sanitizeAntigravityTurnsControlComments(hist.Turns)
 	keep := -1
@@ -26,12 +27,12 @@ func (s *Service) revertAntigravitySession(ctx context.Context, sess Session, be
 		}
 	}
 	if keep < 0 {
-		return HydrateResult{}, errors.New("turn not found in Antigravity session history")
+		return agentproto.HydrateResult{}, errors.New("turn not found in Antigravity session history")
 	}
 	return s.applyAntigravityRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
+func (s *Service) applyAntigravityRewind(ctx context.Context, sess agentproto.Session, hist persistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -77,11 +78,11 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 }
 
 type matchedAntigravityParent struct {
-	project Project
+	project agentproto.Project
 	summary usagesvc.AntigravityConversationSummary
 }
 
-func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectID string) ([]matchedAntigravityParent, []usagesvc.AntigravityConversationSummary, error) {
+func (s *Service) collectExternalAntigravityThreads(snap agentproto.IndexSnapshot, projectID string) ([]matchedAntigravityParent, []usagesvc.AntigravityConversationSummary, error) {
 	projByPath, _, err := ExternalTargetProjectsByPath(snap, projectID)
 	if err != nil {
 		return nil, nil, err
@@ -103,7 +104,7 @@ func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectI
 			children = append(children, sum)
 			continue
 		}
-		var matchedProj *Project
+		var matchedProj *agentproto.Project
 		for _, wp := range sum.WorkspacePaths {
 			if p, ok := LookupExternalProjectByCwd(projByPath, wp); ok {
 				pCopy := p
@@ -123,7 +124,7 @@ func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectI
 }
 
 // ListExternalAntigravityThreads lists Antigravity conversations matching tracked project workspaces without importing them.
-func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) ([]ExternalThreadCandidate, error) {
+func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error) {
 	_ = ctx
 	_ = includeArchived
 
@@ -132,9 +133,9 @@ func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID 
 	if err != nil {
 		return nil, err
 	}
-	existing := existingNativeThreadSet(snap, EngineAntigravity)
+	existing := existingNativeThreadSet(snap, agentproto.EngineAntigravity)
 	seen := make(map[string]bool, len(parents))
-	out := make([]ExternalThreadCandidate, 0, len(parents))
+	out := make([]agentproto.ExternalThreadCandidate, 0, len(parents))
 	for _, item := range parents {
 		sum := item.summary
 		cid := strings.TrimSpace(sum.ConversationID)
@@ -142,9 +143,9 @@ func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID 
 			continue
 		}
 		seen[cid] = true
-		preview := strings.TrimSpace(unwrapAntigravityTranscriptUserText(sum.Preview))
+		preview := strings.TrimSpace(agentproto.UnwrapAntigravityTranscriptUserText(sum.Preview))
 		title := firstNonEmptyString(sum.Title, deriveSessionTitle(preview), "Antigravity Session")
-		out = append(out, ExternalThreadCandidate{
+		out = append(out, agentproto.ExternalThreadCandidate{
 			ThreadID:        cid,
 			Title:           title,
 			Preview:         preview,
@@ -158,13 +159,13 @@ func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID 
 }
 
 // SyncExternalAntigravityThreads discovers Antigravity conversations across ~/.gemini/antigravity* and imports matching workspaces.
-func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) (int, IndexSnapshot, error) {
+func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID string, includeArchived bool) (int, agentproto.IndexSnapshot, error) {
 	return s.SyncExternalAntigravityThreadsSelected(ctx, projectID, includeArchived, nil)
 }
 
 // SyncExternalAntigravityThreadsSelected discovers Antigravity conversations across ~/.gemini/antigravity*
 // and imports matching workspaces, optionally restricted to threadIDs when threadIDs is non-nil.
-func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, IndexSnapshot, error) {
+func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
 	_ = ctx
 	_ = includeArchived
 
@@ -172,7 +173,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 	filterSet, filtered := ThreadIDFilterSet(threadIDs)
 	if filtered && len(filterSet) == 0 {
 		if _, _, err := ExternalTargetProjectsByPath(snap, projectID); err != nil {
-			return 0, IndexSnapshot{}, err
+			return 0, agentproto.IndexSnapshot{}, err
 		}
 		return 0, s.Index(), nil
 	}
@@ -180,7 +181,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 	parents, children, err := s.collectExternalAntigravityThreads(snap, projectID)
 	if err != nil {
 		if errors.Is(err, ErrProjectNotFound) {
-			return 0, IndexSnapshot{}, err
+			return 0, agentproto.IndexSnapshot{}, err
 		}
 		return 0, s.Index(), err
 	}
@@ -191,8 +192,8 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 		if filtered && !filterSet[strings.TrimSpace(sum.ConversationID)] {
 			continue
 		}
-		title := firstNonEmptyString(sum.Title, deriveSessionTitle(unwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
-		rec := ThreadImportRecord{
+		title := firstNonEmptyString(sum.Title, deriveSessionTitle(agentproto.UnwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
+		rec := agentproto.ThreadImportRecord{
 			ThreadID:    sum.ConversationID,
 			Title:       title,
 			TitleAuto:   sum.Title == "",
@@ -200,7 +201,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 			UpdatedAtMs: sum.LastModifiedMs,
 			Status:      "idle",
 		}
-		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(item.project.ID, rec, EngineAntigravity)
+		impSess, changed, iErr := s.store.ImportExternalThreadWithEngine(item.project.ID, rec, agentproto.EngineAntigravity)
 		if iErr == nil {
 			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, impSess.ID)
 			dirty := false
@@ -227,7 +228,7 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 				if msgCount == 0 {
 					msgCount = len(hist.Turns)
 				}
-				_, _, _ = s.store.UpdateSession(impSess.ID, func(st *Session) {
+				_, _, _ = s.store.UpdateSession(impSess.ID, func(st *agentproto.Session) {
 					st.MessageCount = msgCount
 				})
 			}
@@ -242,25 +243,25 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 			continue
 		}
 		parentSess, _, ok := s.store.FindSessionByThreadIDAny(ch.ParentConversationID)
-		if !ok || parentSess.EffectiveEngine() != EngineAntigravity {
+		if !ok || parentSess.EffectiveEngine() != agentproto.EngineAntigravity {
 			continue
 		}
-		title := firstNonEmptyString(ch.Title, FormatSubagentDisplayTitle("", ch.AgentName, unwrapAntigravityTranscriptUserText(ch.Preview), ch.ConversationID))
-		childSess, _, changed, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+		title := firstNonEmptyString(ch.Title, agentproto.FormatSubagentDisplayTitle("", ch.AgentName, agentproto.UnwrapAntigravityTranscriptUserText(ch.Preview), ch.ConversationID))
+		childSess, _, changed, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 			ParentSessionID: parentSess.ID,
 			ParentThreadID:  ch.ParentConversationID,
 			ThreadID:        ch.ConversationID,
 			SubagentID:      "antigravity:" + ch.ConversationID,
 			Role:            ch.AgentName,
 			Title:           title,
-			Origin:          SubagentOriginProviderNative,
-			Status:          SubagentStatusCompleted,
+			Origin:          agentproto.SubagentOriginProviderNative,
+			Status:          agentproto.SubagentStatusCompleted,
 			StartedAtMs:     ch.CreatedAtMs,
 			CompletedAtMs:   ch.LastModifiedMs,
 		})
 		if uErr == nil {
-			_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-				st.UserSelection.Driver = DriverACP
+			_, _, _ = s.store.UpdateSession(childSess.ID, func(st *agentproto.Session) {
+				st.UserSelection.Driver = agentproto.DriverACP
 				st.UserSelection.ProviderInstanceID = "acp:antigravity"
 			})
 			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, childSess.ID)
@@ -366,7 +367,7 @@ func (s *Service) recordAntigravityClientReadRefused(activeTurn *agyActiveTurnSt
 	activeTurn.mu.Unlock()
 }
 
-func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUpdate, item *TurnItem) {
+func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUpdate, item *agentproto.TurnItem) {
 	if ts == nil || item == nil || item.Status == "completed" {
 		return
 	}
@@ -403,12 +404,12 @@ func osUserHomeDir() string {
 	return h
 }
 
-func listSkillDirectory(dir, scope string) []SkillMeta {
+func listSkillDirectory(dir, scope string) []agentproto.SkillMeta {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	var out []SkillMeta
+	var out []agentproto.SkillMeta
 	for _, entry := range entries {
 		skillPath := filepath.Join(dir, entry.Name(), "SKILL.md")
 		raw, rErr := os.ReadFile(skillPath)
@@ -424,7 +425,7 @@ func listSkillDirectory(dir, scope string) []SkillMeta {
 			runes := []rune(shortDesc)
 			shortDesc = strings.TrimSpace(string(runes[:99])) + "…"
 		}
-		out = append(out, SkillMeta{
+		out = append(out, agentproto.SkillMeta{
 			Name:             name,
 			Description:      desc,
 			ShortDescription: shortDesc,
@@ -469,7 +470,7 @@ func parseSkillFrontmatter(content, fallbackName string) (name, description stri
 	return name, description
 }
 
-func fuzzySearchWorkspaceFilesLocal(rootPath, query string, limit int) []FuzzyFileHit {
+func fuzzySearchWorkspaceFilesLocal(rootPath, query string, limit int) []agentproto.FuzzyFileHit {
 	cleanQuery := strings.ToLower(strings.TrimSpace(query))
 	if cleanQuery == "" {
 		return listShallowWorkspaceFiles(rootPath, limit)
@@ -483,7 +484,7 @@ func fuzzySearchWorkspaceFilesLocal(rootPath, query string, limit int) []FuzzyFi
 	const maxVisited = 256
 	const maxDepth = 6
 
-	var hits []FuzzyFileHit
+	var hits []agentproto.FuzzyFileHit
 	for len(queue) > 0 && visitedDirs < maxVisited && len(hits) < limit*4 {
 		frame := queue[0]
 		queue = queue[1:]
@@ -518,7 +519,7 @@ func fuzzySearchWorkspaceFilesLocal(rootPath, query string, limit int) []FuzzyFi
 				relPath = filepath.ToSlash(filepath.Join(frame.rel, name))
 			}
 			if score, indices, matched := matchSubsequenceScore(relPath, cleanQuery); matched {
-				hits = append(hits, FuzzyFileHit{
+				hits = append(hits, agentproto.FuzzyFileHit{
 					Root:     rootPath,
 					Path:     relPath,
 					FileName: name,

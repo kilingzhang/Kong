@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"path/filepath"
 	"slices"
@@ -46,7 +46,7 @@ type leafHeaderCtx struct {
 	win              *WorkspaceWindow
 	layer            *WindowLayer
 	blk              *UIBlock
-	companionSess    agentsvc.Session
+	companionSess    agentproto.Session
 	creationPV       *agentPaneView
 	creationHdr      creationHeaderLayout
 	hdrIconColor     ui.Color
@@ -265,7 +265,7 @@ func (a *app) bindPhoneLeafHeaderSwipe(c *ui.Context, hdr ui.Element, hc *leafHe
 	}
 }
 
-func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj agentsvc.Project, hasProj bool) {
+func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj agentproto.Project, hasProj bool) {
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
 	blk := hc.blk
 	leafW, creationW := hc.leafW, hc.creationW

@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,20 +56,20 @@ func TestExternalEngineModelsDiskCacheAndBinaryResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineCursor, ProviderBinaryConfig{
-		Mode:             BinaryModeCustom,
+	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), agentproto.EngineCursor, agentproto.ProviderBinaryConfig{
+		Mode:             agentproto.BinaryModeCustom,
 		CustomBinaryPath: cursorBin,
 	}); err != nil {
 		svc.Close()
 		t.Fatalf("ConfigureExternalCLIBinary: %v", err)
 	}
 
-	if gotPath := svc.ResolveExternalCLIBinaryPath(context.Background(), EngineCursor); gotPath != cursorBin {
+	if gotPath := svc.ResolveExternalCLIBinaryPath(context.Background(), agentproto.EngineCursor); gotPath != cursorBin {
 		svc.Close()
 		t.Fatalf("ResolveExternalCLIBinaryPath = %q, want %q", gotPath, cursorBin)
 	}
 
-	models, err := svc.ExternalEngineModels(context.Background(), EngineCursor, true)
+	models, err := svc.ExternalEngineModels(context.Background(), agentproto.EngineCursor, true)
 	if err != nil {
 		svc.Close()
 		t.Fatalf("ExternalEngineModels: %v", err)
@@ -86,7 +87,7 @@ func TestExternalEngineModelsDiskCacheAndBinaryResolution(t *testing.T) {
 	}
 	defer svc2.Close()
 
-	cachedModels, err := svc2.ExternalEngineModels(context.Background(), EngineCursor, false)
+	cachedModels, err := svc2.ExternalEngineModels(context.Background(), agentproto.EngineCursor, false)
 	if err != nil {
 		t.Fatalf("ExternalEngineModels after restart: %v", err)
 	}
@@ -107,35 +108,35 @@ func TestDetectExternalCLIAuthStatus(t *testing.T) {
 	emptyEnv := []string{"HOME=" + home}
 
 	// Unauthenticated baseline when HOME is empty and no API key env is set.
-	if got := detectExternalCLIAuthStatus(EngineGrok, emptyEnv); got != ExternalCLIAuthUnauthenticated {
-		t.Fatalf("grok empty auth = %q, want %q", got, ExternalCLIAuthUnauthenticated)
+	if got := detectExternalCLIAuthStatus(agentproto.EngineGrok, emptyEnv); got != agentproto.ExternalCLIAuthUnauthenticated {
+		t.Fatalf("grok empty auth = %q, want %q", got, agentproto.ExternalCLIAuthUnauthenticated)
 	}
-	if got := detectExternalCLIAuthStatus(EngineOpenCode, emptyEnv); got != ExternalCLIAuthUnauthenticated {
-		t.Fatalf("opencode empty auth = %q, want %q", got, ExternalCLIAuthUnauthenticated)
+	if got := detectExternalCLIAuthStatus(agentproto.EngineOpenCode, emptyEnv); got != agentproto.ExternalCLIAuthUnauthenticated {
+		t.Fatalf("opencode empty auth = %q, want %q", got, agentproto.ExternalCLIAuthUnauthenticated)
 	}
-	if got := detectExternalCLIAuthStatus(EnginePi, emptyEnv); got != ExternalCLIAuthUnauthenticated {
-		t.Fatalf("pi empty auth = %q, want %q", got, ExternalCLIAuthUnauthenticated)
+	if got := detectExternalCLIAuthStatus(agentproto.EnginePi, emptyEnv); got != agentproto.ExternalCLIAuthUnauthenticated {
+		t.Fatalf("pi empty auth = %q, want %q", got, agentproto.ExternalCLIAuthUnauthenticated)
 	}
-	if got := detectExternalCLIAuthStatus(EngineKimi, emptyEnv); got != ExternalCLIAuthUnauthenticated {
-		t.Fatalf("kimi empty auth = %q, want %q", got, ExternalCLIAuthUnauthenticated)
+	if got := detectExternalCLIAuthStatus(agentproto.EngineKimi, emptyEnv); got != agentproto.ExternalCLIAuthUnauthenticated {
+		t.Fatalf("kimi empty auth = %q, want %q", got, agentproto.ExternalCLIAuthUnauthenticated)
 	}
 	// Cursor on macOS may store tokens in Keychain, so empty files must remain "" (unknown), not unauthenticated.
-	wantCursorEmpty := ExternalCLIAuthUnauthenticated
+	wantCursorEmpty := agentproto.ExternalCLIAuthUnauthenticated
 	if runtime.GOOS == "darwin" {
 		wantCursorEmpty = ""
 	}
-	if got := detectExternalCLIAuthStatus(EngineCursor, emptyEnv); got != wantCursorEmpty {
+	if got := detectExternalCLIAuthStatus(agentproto.EngineCursor, emptyEnv); got != wantCursorEmpty {
 		t.Fatalf("cursor empty auth = %q, want %q", got, wantCursorEmpty)
 	}
 
 	// Env API keys mark drivers authenticated without touching disk.
-	if got := detectExternalCLIAuthStatus(EngineGrok, append(emptyEnv, "XAI_API_KEY=xai-test")); got != ExternalCLIAuthAuthenticated {
+	if got := detectExternalCLIAuthStatus(agentproto.EngineGrok, append(emptyEnv, "XAI_API_KEY=xai-test")); got != agentproto.ExternalCLIAuthAuthenticated {
 		t.Fatalf("grok env auth = %q, want authenticated", got)
 	}
-	if got := detectExternalCLIAuthStatus(EngineCursor, append(emptyEnv, "CURSOR_API_KEY=cur-test")); got != ExternalCLIAuthAuthenticated {
+	if got := detectExternalCLIAuthStatus(agentproto.EngineCursor, append(emptyEnv, "CURSOR_API_KEY=cur-test")); got != agentproto.ExternalCLIAuthAuthenticated {
 		t.Fatalf("cursor env auth = %q, want authenticated", got)
 	}
-	if got := detectExternalCLIAuthStatus(EnginePi, append(emptyEnv, "ANTHROPIC_API_KEY=sk-ant-test")); got != ExternalCLIAuthAuthenticated {
+	if got := detectExternalCLIAuthStatus(agentproto.EnginePi, append(emptyEnv, "ANTHROPIC_API_KEY=sk-ant-test")); got != agentproto.ExternalCLIAuthAuthenticated {
 		t.Fatalf("pi env auth = %q, want authenticated", got)
 	}
 
@@ -154,8 +155,8 @@ func TestDetectExternalCLIAuthStatus(t *testing.T) {
 	mustWrite(".pi/agent/auth.json", `{"anthropic":{"type":"oauth","refresh":"r-123"}}`)
 	mustWrite(".kimi/config.toml", "[providers.moonshot]\napi_key = \"sk-kimi-123\"\n")
 
-	for _, drv := range []string{EngineGrok, EngineOpenCode, EnginePi, EngineKimi} {
-		if got := detectExternalCLIAuthStatus(drv, emptyEnv); got != ExternalCLIAuthAuthenticated {
+	for _, drv := range []string{agentproto.EngineGrok, agentproto.EngineOpenCode, agentproto.EnginePi, agentproto.EngineKimi} {
+		if got := detectExternalCLIAuthStatus(drv, emptyEnv); got != agentproto.ExternalCLIAuthAuthenticated {
 			t.Fatalf("%s file auth = %q, want authenticated", drv, got)
 		}
 	}

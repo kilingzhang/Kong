@@ -2,24 +2,25 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"kong/internal/agentproto"
 	"testing"
 )
 
 func TestIndexSnapshotUnmarshalKeepsV2Sessions(t *testing.T) {
-	in := IndexSnapshot{
-		Projects: []Project{{ID: "proj-1", Name: "Demo", RootPath: "/tmp/demo"}},
-		Sessions: []Session{{
+	in := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Demo", RootPath: "/tmp/demo"}},
+		Sessions: []agentproto.Session{{
 			ID:        "sess-v2",
 			ProjectID: "proj-1",
-			Lineage:   SessionLineage{Kind: LineageKindRoot},
-			SideChat:  &SideChatState{CompletedTurnID: "turn-1"},
-			UserSelection: ExecutionProfile{
-				ID:                 ProfileSlotInherit,
+			Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+			SideChat:  &agentproto.SideChatState{CompletedTurnID: "turn-1"},
+			UserSelection: agentproto.ExecutionProfile{
+				ID:                 agentproto.ProfileSlotInherit,
 				ProviderInstanceID: "codex:default",
-				Driver:             DriverCodex,
+				Driver:             agentproto.DriverCodex,
 			},
-			RuntimeMode:     RuntimeModeWorkspaceWrite,
-			ProviderThreads: []ProviderThreadBinding{{Ref: "pt-1", Driver: DriverCodex, ProviderInstanceID: "codex:default", NativeThreadID: "thr-1"}},
+			RuntimeMode:     agentproto.RuntimeModeWorkspaceWrite,
+			ProviderThreads: []agentproto.ProviderThreadBinding{{Ref: "pt-1", Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default", NativeThreadID: "thr-1"}},
 			ActiveThreadRef: "pt-1",
 			Status:          "idle",
 		}},
@@ -29,7 +30,7 @@ func TestIndexSnapshotUnmarshalKeepsV2Sessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out IndexSnapshot
+	var out agentproto.IndexSnapshot
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("unmarshal v2 index: %v", err)
 	}
@@ -37,10 +38,10 @@ func TestIndexSnapshotUnmarshalKeepsV2Sessions(t *testing.T) {
 		t.Fatalf("unexpected v2 snapshot: %+v", out)
 	}
 	got := out.Sessions[0]
-	if got.Lineage.Kind != LineageKindRoot || got.SideChat == nil || got.SideChat.CompletedTurnID != "turn-1" {
+	if got.Lineage.Kind != agentproto.LineageKindRoot || got.SideChat == nil || got.SideChat.CompletedTurnID != "turn-1" {
 		t.Fatalf("v2 side chat was altered: %+v", got)
 	}
-	if got.ActiveNativeThreadID() != "thr-1" || got.RuntimeMode != RuntimeModeWorkspaceWrite {
+	if got.ActiveNativeThreadID() != "thr-1" || got.RuntimeMode != agentproto.RuntimeModeWorkspaceWrite {
 		t.Fatalf("v2 session was altered: %+v", got)
 	}
 }
@@ -53,7 +54,7 @@ func TestIndexSnapshotUnmarshalRejectsCorruptV2Sessions(t *testing.T) {
   "revision": 9
 }`)
 
-	var snap IndexSnapshot
+	var snap agentproto.IndexSnapshot
 	err := json.Unmarshal(raw, &snap)
 	if err == nil {
 		t.Fatalf("corrupt v2 session must not decode: %+v", snap.Sessions)
@@ -61,20 +62,20 @@ func TestIndexSnapshotUnmarshalRejectsCorruptV2Sessions(t *testing.T) {
 }
 
 func TestSessionUnmarshalKeepsV2(t *testing.T) {
-	in := Session{
+	in := agentproto.Session{
 		ID:        "sess-v2",
 		ProjectID: "proj-1",
-		Lineage:   SessionLineage{Kind: LineageKindRoot},
-		SideChat:  &SideChatState{MergeBackPending: true},
-		UserSelection: ExecutionProfile{
-			ID:                 ProfileSlotInherit,
+		Lineage:   agentproto.SessionLineage{Kind: agentproto.LineageKindRoot},
+		SideChat:  &agentproto.SideChatState{MergeBackPending: true},
+		UserSelection: agentproto.ExecutionProfile{
+			ID:                 agentproto.ProfileSlotInherit,
 			ProviderInstanceID: "codex:default",
-			Driver:             DriverCodex,
+			Driver:             agentproto.DriverCodex,
 		},
-		RuntimeMode: RuntimeModeWorkspaceWrite,
-		ProviderThreads: []ProviderThreadBinding{{
+		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		ProviderThreads: []agentproto.ProviderThreadBinding{{
 			Ref:                "pt-1",
-			Driver:             DriverCodex,
+			Driver:             agentproto.DriverCodex,
 			ProviderInstanceID: "codex:default",
 			NativeThreadID:     "thr-1",
 		}},
@@ -85,7 +86,7 @@ func TestSessionUnmarshalKeepsV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out Session
+	var out agentproto.Session
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("unmarshal v2 session: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestSessionUnmarshalRejectsMixedV2AndLegacyShapes(t *testing.T) {
   "status": "idle"
 }`)
 
-	var sess Session
+	var sess agentproto.Session
 	if err := json.Unmarshal(raw, &sess); err == nil {
 		t.Fatalf("legacy side_chat bool must be rejected: %+v", sess)
 	}

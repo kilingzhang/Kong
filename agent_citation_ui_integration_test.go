@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,8 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestAgentCitationCardRevealsSource(t *testing.T) {
@@ -119,11 +118,11 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	sv.items = []*agentRenderItem{{
 		ID: "u1", Kind: "user", Text: original, Completed: true, Status: "completed", optimistic: true,
 	}}
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: "t1",
-			Items: []agentsvc.TurnItem{{
+			Items: []agentproto.TurnItem{{
 				ID: "u1", Kind: "user", Text: expanded,
 			}},
 		}},
@@ -167,7 +166,7 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 			sv.items = append(sv.items, pending)
 			sv.indexRenderItem(pending)
 			originalKey := agentItemKey(pending)
-			item := agentsvc.TurnItem{ID: "confirmed-user", Kind: "user", Phase: delivery.phase, Text: wire}
+			item := agentproto.TurnItem{ID: "confirmed-user", Kind: "user", Phase: delivery.phase, Text: wire}
 
 			checkEcho := func(event string) {
 				t.Helper()
@@ -181,14 +180,14 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 				if event == "item_completed" {
 					text = ""
 				}
-				a.applyAgentSessionEvent(agentsvc.SessionEvent{
+				a.applyAgentSessionEvent(agentproto.SessionEvent{
 					Type: event, SessionID: sessionID, TurnID: turnID, ItemID: item.ID, Phase: item.Phase, Item: &item,
 					Text: text,
 				})
 				checkEcho(event)
 			}
-			items := []agentsvc.TurnItem{item}
-			a.applyAgentSessionEvent(agentsvc.SessionEvent{
+			items := []agentproto.TurnItem{item}
+			a.applyAgentSessionEvent(agentproto.SessionEvent{
 				Type: "turn_completed", SessionID: sessionID, TurnID: turnID, Status: "completed", TurnItems: items,
 			})
 			checkEcho("turn_completed")
@@ -299,11 +298,11 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	sv.items = []*agentRenderItem{item}
 	sv.indexRenderItem(item)
 
-	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+	a.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
-		Turns: []agentsvc.HydrateTurn{{
+		Turns: []agentproto.HydrateTurn{{
 			TurnID: turnID, Status: "running",
-			Items: []agentsvc.TurnItem{{ID: "user-1", Kind: "user", Text: wire, Status: "completed"}},
+			Items: []agentproto.TurnItem{{ID: "user-1", Kind: "user", Text: wire, Status: "completed"}},
 		}},
 	})
 
@@ -327,12 +326,12 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 	a := newApp()
 	const sessionID = "citation-queue"
 	sv := a.agent.ensureSessionView(sessionID)
-	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "queued_turn_dispatched",
 		SessionID: sessionID,
 		ItemID:    "queued-1",
 		Text:      wire,
-		Item:      &agentsvc.TurnItem{ID: "queued-1", Kind: "user", Text: wire, Status: "completed"},
+		Item:      &agentproto.TurnItem{ID: "queued-1", Kind: "user", Text: wire, Status: "completed"},
 	})
 
 	var got string

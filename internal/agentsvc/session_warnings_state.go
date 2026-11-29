@@ -3,7 +3,10 @@
 // Active spec: docs/specs/scheduling-and-sessions.md
 package agentsvc
 
-import "strings"
+import (
+	"kong/internal/agentproto"
+	"strings"
+)
 
 func (s *Service) setSessionTurnDiff(sessionID, diff string) (string, bool) {
 	if sessionID == "" {
@@ -60,7 +63,7 @@ func (s *Service) appendSessionWarning(sessionID, msg string) bool {
 			return false
 		}
 	}
-	key := sessionWarningKey(clean)
+	key := agentproto.SessionWarningKey(clean)
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
 	if s.turnRT.warningsBySession == nil {
@@ -71,7 +74,7 @@ func (s *Service) appendSessionWarning(sessionID, msg string) bool {
 	}
 	list := s.turnRT.warningsBySession[sessionID]
 	for _, existing := range list {
-		if sessionWarningKey(existing) == key {
+		if agentproto.SessionWarningKey(existing) == key {
 			return false
 		}
 	}
@@ -102,7 +105,7 @@ func (s *Service) DismissSessionWarning(sessionID, msg string) bool {
 	if sessionID == "" || clean == "" {
 		return false
 	}
-	key := sessionWarningKey(clean)
+	key := agentproto.SessionWarningKey(clean)
 	persistent := persistentWarningKey(key)
 	if persistent && s.store != nil {
 		if _, err := s.store.AddDismissedWarning(key); err != nil {
@@ -131,7 +134,7 @@ func (s *Service) DismissSessionWarning(sessionID, msg string) bool {
 		for sid, list := range s.turnRT.warningsBySession {
 			kept := make([]string, 0, len(list))
 			for _, existing := range list {
-				if sessionWarningKey(existing) == key {
+				if agentproto.SessionWarningKey(existing) == key {
 					affected[sid] = true
 					continue
 				}
@@ -147,7 +150,7 @@ func (s *Service) DismissSessionWarning(sessionID, msg string) bool {
 		list := s.turnRT.warningsBySession[sessionID]
 		kept := make([]string, 0, len(list))
 		for _, existing := range list {
-			if sessionWarningKey(existing) == key {
+			if agentproto.SessionWarningKey(existing) == key {
 				continue
 			}
 			kept = append(kept, existing)
@@ -168,7 +171,7 @@ func (s *Service) DismissSessionWarning(sessionID, msg string) bool {
 				threadID = sess.ActiveNativeThreadID()
 			}
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "warning_dismissed",
 			SessionID:  sid,
 			ThreadID:   threadID,
@@ -204,13 +207,13 @@ func (s *Service) clearSessionWarnings(sessionID string) {
 func (s *Service) broadcastGlobalWarning(evType, msg string) {
 	snap := s.store.Snapshot()
 	for _, sess := range snap.Sessions {
-		if sess.EffectiveEngine() != EngineCodex {
+		if sess.EffectiveEngine() != agentproto.EngineCodex {
 			continue
 		}
 		if !s.appendSessionWarning(sess.ID, msg) {
 			continue
 		}
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      evType,
 			SessionID: sess.ID,
 			ThreadID:  sess.ActiveNativeThreadID(),

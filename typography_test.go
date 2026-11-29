@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/agentproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -242,15 +242,15 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	if err := os.WriteFile(sampleFile, []byte("package demo\n\nfunc hello() string {\n\treturn \"world\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proj := agentsvc.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
-	sess := agentsvc.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Typography Session", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
+	sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Typography Session", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "User prompt paragraph spanning multiple words for height and line spacing measurement."},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1200, ThoughtSummary: "Reviewing typography"},
-		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "sed -n '1,4p' sample.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "sample.go"}}, Output: "1: package demo\n2: func hello() {}"},
+		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "sed -n '1,4p' sample.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "sample.go"}}, Output: "1: package demo\n2: func hello() {}"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: "Assistant response paragraph one.\n\nAssistant response paragraph two with `inlineCode` and a prose line long enough to wrap naturally in the pane.\n\n```go\nfunc scaled() {}\n```"},
 	}
 	sv.disclosures.expandedThoughts["t1"] = true
@@ -439,9 +439,9 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 
 	repoDir := t.TempDir()
-	proj := agentsvc.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
-	sess := agentsvc.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Scroll & Shortcuts", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
+	sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Scroll & Shortcuts", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	var longBuf strings.Builder
 	for i := 1; i <= 45; i++ {
@@ -613,9 +613,9 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	if err := os.WriteFile(sampleFile, []byte("深夜改完最后一行代码，手还停在键盘上。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	proj := agentsvc.Project{ID: "proj-w", Name: "Kong", RootPath: repoDir}
-	sess := agentsvc.Session{ID: "sess-w", ProjectID: proj.ID, Title: "随便思考点啥", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+	proj := agentproto.Project{ID: "proj-w", Name: "Kong", RootPath: repoDir}
+	sess := agentproto.Session{ID: "sess-w", ProjectID: proj.ID, Title: "随便思考点啥", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	const sampleLine = "程序已经跑通了，你却又点开一个文件。那里有个变量名不太顺眼，还有一段逻辑似乎能再短一点。"
 	sv := a.agent.ensureSessionView(sess.ID)
@@ -625,7 +625,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	}
 	sv.items = []*agentRenderItem{
 		{ID: "uw0", TurnID: "tw0", Kind: "user", Completed: true, Status: "completed", Text: "写到文件里"},
-		{ID: "cw1", TurnID: "tw0", Kind: "command", Completed: true, Status: "completed", DurationMs: 250, Command: "test ! -e late-night.txt", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "late-night.txt"}}, Output: "ok"},
+		{ID: "cw1", TurnID: "tw0", Kind: "command", Completed: true, Status: "completed", DurationMs: 250, Command: "test ! -e late-night.txt", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "late-night.txt"}}, Output: "ok"},
 		{ID: "uw1", TurnID: "tw1", Kind: "user", Completed: true, Status: "completed", Text: "检查长句换行与宽列显示"},
 		{ID: "rw1", TurnID: "tw1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1100, ThoughtSummary: "检查文件", ThoughtText: "检查文件匹配内容"},
 		{ID: "aw1", TurnID: "tw1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1500, Text: scrollLines.String() + "\n" + sampleLine},
@@ -856,9 +856,9 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 	a.prefs.Interface.FontSize = 15
 	a.prefs.Interface.ContentMaxWidth = 840
 
-	proj := agentsvc.Project{ID: "proj-read", Name: "Kong", RootPath: t.TempDir()}
-	sess := agentsvc.Session{ID: "sess-read", ProjectID: proj.ID, Title: "阅读排版验证", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+	proj := agentproto.Project{ID: "proj-read", Name: "Kong", RootPath: t.TempDir()}
+	sess := agentproto.Session{ID: "sess-read", ProjectID: proj.ID, Title: "阅读排版验证", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
+	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	sentAt := time.Date(2026, 11, 16, 14, 30, 0, 0, time.Local).UnixMilli()
 	sv := a.agent.ensureSessionView(sess.ID)

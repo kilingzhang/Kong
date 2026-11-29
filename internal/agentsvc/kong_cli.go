@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -412,7 +413,7 @@ func (s *Service) clearKongCLIErrorLocked() {
 	s.kongCLI.errDetail = ""
 }
 
-func (s *Service) reconcileKongCLIErrorLocked(st *KongCLICommandState) {
+func (s *Service) reconcileKongCLIErrorLocked(st *agentproto.KongCLICommandState) {
 	if st == nil || s.kongCLI.errKind == "" {
 		return
 	}

@@ -4,20 +4,22 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"kong/internal/kongproto"
+	"kong/internal/workshopslot"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func seedBuiltPendingSlot(t *testing.T, stateDir, buildID, bundleVersion, srcSHA, dylibPayload string, serverChanged bool) *GateReceipt {
+func seedBuiltPendingSlot(t *testing.T, stateDir, buildID, bundleVersion, srcSHA, dylibPayload string, serverChanged bool) *kongproto.GateReceipt {
 	t.Helper()
-	pendingDir := SlotDir(stateDir, SlotPending)
+	pendingDir := workshopslot.SlotDir(stateDir, kongproto.SlotPending)
 	_ = os.RemoveAll(pendingDir)
-	if err := EnsurePrivateDir(pendingDir); err != nil {
+	if err := workshopslot.EnsurePrivateDir(pendingDir); err != nil {
 		t.Fatal(err)
 	}
 	dylibBytes := []byte(dylibPayload)
-	if err := WriteBytesAtomic(filepath.Join(pendingDir, "libKongCore.dylib"), dylibBytes, 0700); err != nil {
+	if err := workshopslot.WriteBytesAtomic(filepath.Join(pendingDir, "libKongCore.dylib"), dylibBytes, 0700); err != nil {
 		t.Fatal(err)
 	}
 	dSum := sha256.Sum256(dylibBytes)
@@ -26,7 +28,7 @@ func seedBuiltPendingSlot(t *testing.T, stateDir, buildID, bundleVersion, srcSHA
 	var srvSHA string
 	if serverChanged {
 		srvBytes := []byte("kong-" + buildID)
-		if err := WriteBytesAtomic(filepath.Join(pendingDir, "kong"), srvBytes, 0700); err != nil {
+		if err := workshopslot.WriteBytesAtomic(filepath.Join(pendingDir, "kong"), srvBytes, 0700); err != nil {
 			t.Fatal(err)
 		}
 		sSum := sha256.Sum256(srvBytes)
@@ -41,7 +43,7 @@ func seedBuiltPendingSlot(t *testing.T, stateDir, buildID, bundleVersion, srcSHA
 	for _, d := range deltas {
 		changed = append(changed, d.Path)
 	}
-	receipt := &GateReceipt{
+	receipt := &kongproto.GateReceipt{
 		V:             1,
 		BuildID:       buildID,
 		BaseVersion:   bundleVersion,
@@ -55,10 +57,10 @@ func seedBuiltPendingSlot(t *testing.T, stateDir, buildID, bundleVersion, srcSHA
 		ChangedFiles:  changed,
 		BuiltAt:       "2026-11-16T15:00:00Z",
 	}
-	if err := WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), receipt); err != nil {
+	if err := workshopslot.WriteJSONAtomic(filepath.Join(pendingDir, "receipt.json"), receipt); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteJSONAtomic(SlotSourceDeltasPath(stateDir, SlotPending), deltas); err != nil {
+	if err := workshopslot.WriteJSONAtomic(workshopslot.SlotSourceDeltasPath(stateDir, kongproto.SlotPending), deltas); err != nil {
 		t.Fatal(err)
 	}
 	return receipt
@@ -84,8 +86,8 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 
 	// 1. Modify ui.go + add helper file, build pending, and save as V1 ("极简侧边栏").
-	uiPath := filepath.Join(RepoDir(stateDir), "ui.go")
-	extraPath := filepath.Join(RepoDir(stateDir), "sidebar_compact.go")
+	uiPath := filepath.Join(workshopslot.RepoDir(stateDir), "ui.go")
+	extraPath := filepath.Join(workshopslot.RepoDir(stateDir), "sidebar_compact.go")
 	if err := os.WriteFile(uiPath, []byte("package main\n\nconst sidebarStyle = \"compact\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +96,9 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 	r1 := seedBuiltPendingSlot(t, stateDir, "sd-v1", "1.0.0", shaV1, "dylib-v1-bytes", false)
 
-	v1, err := SaveVersion(stateDir, SaveVersionRequest{
+	v1, err := workshopslot.SaveVersion(stateDir, kongproto.SaveVersionRequest{
 		Name:       "极简侧边栏",
-		SourceSlot: SlotPending,
+		SourceSlot: kongproto.SlotPending,
 		SetWorking: true,
 	})
 	if err != nil {
@@ -107,10 +109,10 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 
 	// Saving again with the same BuildID and NameIsDefault=true deduplicates and keeps custom name.
-	v1Dup, err := SaveVersion(stateDir, SaveVersionRequest{
+	v1Dup, err := workshopslot.SaveVersion(stateDir, kongproto.SaveVersionRequest{
 		Name:          "合集 15:30",
 		NameIsDefault: true,
-		SourceSlot:    SlotPending,
+		SourceSlot:    kongproto.SlotPending,
 	})
 	if err != nil {
 		t.Fatalf("dedup SaveVersion V1: %v", err)
@@ -120,7 +122,7 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 
 	// Rename V1.
-	renamed, err := RenameSavedVersion(stateDir, v1.ID, "超紧凑侧边栏")
+	renamed, err := workshopslot.RenameSavedVersion(stateDir, v1.ID, "超紧凑侧边栏")
 	if err != nil {
 		t.Fatalf("RenameSavedVersion: %v", err)
 	}
@@ -129,7 +131,7 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 
 	// 2. Start from Factory ("factory") -> removes extraPath and restores baseline ui.go cleanly.
-	if _, err := CheckoutSavedVersion(stateDir, SlotFactory); err != nil {
+	if _, err := CheckoutSavedVersion(stateDir, kongproto.SlotFactory); err != nil {
 		t.Fatalf("CheckoutSavedVersion factory: %v", err)
 	}
 	if _, err := os.Stat(extraPath); !os.IsNotExist(err) {
@@ -142,19 +144,19 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	if diffs, err := WorktreeDiff(stateDir); err != nil || len(diffs) != 0 {
 		t.Fatalf("expected clean factory worktree, diffs=%+v err=%v", diffs, err)
 	}
-	if wv, err := ActiveWorkingVersion(stateDir); err != nil || wv != nil {
+	if wv, err := workshopslot.ActiveWorkingVersion(stateDir); err != nil || wv != nil {
 		t.Fatalf("expected nil working version on factory, got wv=%+v err=%v", wv, err)
 	}
 
 	// 3. Edit theme.go from factory baseline and save V2 ("暖色大字版", serverChanged=true).
-	themePath := filepath.Join(RepoDir(stateDir), "theme.go")
+	themePath := filepath.Join(workshopslot.RepoDir(stateDir), "theme.go")
 	if err := os.WriteFile(themePath, []byte("package main\n\nconst themeMode = \"warm\"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	r2 := seedBuiltPendingSlot(t, stateDir, "sd-v2", "1.0.0", shaV1, "dylib-v2-bytes", true)
-	v2, err := SaveVersion(stateDir, SaveVersionRequest{
+	v2, err := workshopslot.SaveVersion(stateDir, kongproto.SaveVersionRequest{
 		Name:       "暖色大字版",
-		SourceSlot: SlotPending,
+		SourceSlot: kongproto.SlotPending,
 		SetWorking: true,
 	})
 	if err != nil {
@@ -201,7 +203,7 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	if err != nil || needsRebuild || stagedRec == nil || stagedRec.BuildID != r2.BuildID {
 		t.Fatalf("StageSavedVersionToPending failed: rec=%+v rebuild=%v err=%v", stagedRec, needsRebuild, err)
 	}
-	stagedDylibSHA, err := FileSHA256(filepath.Join(SlotDir(stateDir, SlotPending), "libKongCore.dylib"))
+	stagedDylibSHA, err := workshopslot.FileSHA256(filepath.Join(workshopslot.SlotDir(stateDir, kongproto.SlotPending), "libKongCore.dylib"))
 	if err != nil || stagedDylibSHA != r2.DylibSHA256 {
 		t.Fatalf("staged dylib mismatch: %q vs %q err=%v", stagedDylibSHA, r2.DylibSHA256, err)
 	}
@@ -211,7 +213,7 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 		t.Fatalf("expected NeedsRebuild=true after bundle upgrade, got rebuild=%v err=%v", upgRebuild, err)
 	}
 
-	versions, idx, err := ListSavedVersions(stateDir, "2.0.0", "deadbeef")
+	versions, idx, err := workshopslot.ListSavedVersions(stateDir, "2.0.0", "deadbeef")
 	if err != nil || len(versions) != 2 || idx.WorkingVersionID != v1.ID {
 		t.Fatalf("unexpected ListSavedVersions: %+v idx=%+v err=%v", versions, idx, err)
 	}
@@ -220,20 +222,20 @@ func TestSavedVersionsSaveRenameCheckoutStageAndDelete(t *testing.T) {
 	}
 
 	// 6. Deleting an active version clears active.json VersionID cleanly while keeping active slot alive.
-	if err := SetActiveSlotWithVersion(stateDir, SlotA, "creation", r1.BuildID, v1.ID); err != nil {
+	if err := workshopslot.SetActiveSlotWithVersion(stateDir, kongproto.SlotA, "creation", r1.BuildID, v1.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteSavedVersion(stateDir, v1.ID); err != nil {
+	if err := workshopslot.DeleteSavedVersion(stateDir, v1.ID); err != nil {
 		t.Fatalf("DeleteSavedVersion V1: %v", err)
 	}
-	activeAfter, err := ReadActiveSlotState(stateDir)
-	if err != nil || activeAfter.ActiveSlot != SlotA || activeAfter.BuildID != r1.BuildID || activeAfter.VersionID != "" {
+	activeAfter, err := workshopslot.ReadActiveSlotState(stateDir)
+	if err != nil || activeAfter.ActiveSlot != kongproto.SlotA || activeAfter.BuildID != r1.BuildID || activeAfter.VersionID != "" {
 		t.Fatalf("expected active slot preserved with cleared VersionID, got %+v err=%v", activeAfter, err)
 	}
-	if _, err := os.Stat(VersionDir(stateDir, v1.ID)); !os.IsNotExist(err) {
+	if _, err := os.Stat(workshopslot.VersionDir(stateDir, v1.ID)); !os.IsNotExist(err) {
 		t.Fatalf("expected V1 dir removed, err=%v", err)
 	}
-	if wv, _ := ActiveWorkingVersion(stateDir); wv != nil {
+	if wv, _ := workshopslot.ActiveWorkingVersion(stateDir); wv != nil {
 		t.Fatalf("expected working version cleared after deleting V1, got %+v", wv)
 	}
 }
@@ -257,13 +259,14 @@ func TestSaveVersionPrunesOldCachedBinaries(t *testing.T) {
 	}
 
 	var savedIDs []string
-	total := maxCachedVersionBinary + 2
+	const maxCached = 10
+	total := maxCached + 2
 	for i := 1; i <= total; i++ {
-		_ = os.WriteFile(filepath.Join(RepoDir(stateDir), "ui.go"), []byte(fmt.Sprintf("package main\nconst v = %d\n", i)), 0644)
+		_ = os.WriteFile(filepath.Join(workshopslot.RepoDir(stateDir), "ui.go"), []byte(fmt.Sprintf("package main\nconst v = %d\n", i)), 0644)
 		seedBuiltPendingSlot(t, stateDir, fmt.Sprintf("sd-%02d", i), "1.0.0", sha, fmt.Sprintf("dylib-%d", i), false)
-		v, err := SaveVersion(stateDir, SaveVersionRequest{
+		v, err := workshopslot.SaveVersion(stateDir, kongproto.SaveVersionRequest{
 			Name:       fmt.Sprintf("Ver %d", i),
-			SourceSlot: SlotPending,
+			SourceSlot: kongproto.SlotPending,
 		})
 		if err != nil {
 			t.Fatalf("SaveVersion %d: %v", i, err)
@@ -271,7 +274,7 @@ func TestSaveVersionPrunesOldCachedBinaries(t *testing.T) {
 		savedIDs = append(savedIDs, v.ID)
 	}
 
-	versions, _, err := ListSavedVersions(stateDir, "1.0.0", sha)
+	versions, _, err := workshopslot.ListSavedVersions(stateDir, "1.0.0", sha)
 	if err != nil || len(versions) != total {
 		t.Fatalf("expected all %d version metadata entries preserved, got %d err=%v", total, len(versions), err)
 	}
@@ -281,11 +284,11 @@ func TestSaveVersionPrunesOldCachedBinaries(t *testing.T) {
 			cachedCount++
 		}
 	}
-	if cachedCount != maxCachedVersionBinary {
-		t.Fatalf("expected %d cached binaries after prune, got %d", maxCachedVersionBinary, cachedCount)
+	if cachedCount != maxCached {
+		t.Fatalf("expected %d cached binaries after prune, got %d", maxCached, cachedCount)
 	}
 	// Oldest two should still exist cleanly as metadata-only (NeedsRebuild=true).
-	oldest, err := GetSavedVersion(stateDir, savedIDs[0])
+	oldest, err := workshopslot.GetSavedVersion(stateDir, savedIDs[0])
 	if err != nil || oldest.ArtifactCached || !oldest.NeedsRebuild {
 		t.Fatalf("expected oldest version metadata kept with ArtifactCached=false, got %+v err=%v", oldest, err)
 	}

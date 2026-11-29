@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,7 +29,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(s.agent.ListScheduledTasks())
 
 	case "agent.scheduled_tasks.upsert":
-		var in agentsvc.ScheduledTaskUpsertInput
+		var in agentproto.ScheduledTaskUpsertInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
@@ -39,7 +40,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(map[string]any{"task": task})
 
 	case "agent.scheduled_tasks.set_enabled":
-		var in agentsvc.ScheduledTaskSetEnabledInput
+		var in agentproto.ScheduledTaskSetEnabledInput
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
@@ -50,7 +51,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(map[string]any{"task": task})
 
 	case "agent.scheduled_tasks.delete":
-		var in agentsvc.ScheduledTaskDeleteInput
+		var in agentproto.ScheduledTaskDeleteInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
@@ -60,7 +61,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(map[string]any{"id": strings.TrimSpace(in.ID)})
 
 	case "agent.scheduled_tasks.run_now":
-		var in agentsvc.ScheduledTaskRunNowInput
+		var in agentproto.ScheduledTaskRunNowInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
@@ -71,7 +72,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(res)
 
 	case "agent.scheduled_tasks.rotate_webhook_token":
-		var in agentsvc.ScheduledTaskRotateWebhookTokenInput
+		var in agentproto.ScheduledTaskRotateWebhookTokenInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
@@ -82,7 +83,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(map[string]any{"task": task})
 
 	case "agent.scheduled_tasks.webhook_deliveries.list":
-		var in agentsvc.ScheduledTaskListWebhookDeliveriesInput
+		var in agentproto.ScheduledTaskListWebhookDeliveriesInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
@@ -93,7 +94,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(res)
 
 	case "agent.scheduled_tasks.webhook_deliveries.get":
-		var in agentsvc.ScheduledTaskGetWebhookDeliveryInput
+		var in agentproto.ScheduledTaskGetWebhookDeliveryInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.DeliveryID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id and delivery_id are required")
 		}
@@ -104,7 +105,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(res)
 
 	case "agent.scheduled_tasks.webhook_deliveries.delete":
-		var in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput
+		var in agentproto.ScheduledTaskDeleteWebhookDeliveriesInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}

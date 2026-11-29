@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -534,31 +535,31 @@ func (m *ExtensionManager) NotifyTurnSettled(in agentsvc.ExtensionSettledInput) 
 func (m *ExtensionManager) DeliverEvent(
 	ctx context.Context,
 	agentSvc *agentsvc.Service,
-	in agentsvc.DeliverExtensionEventInput,
-) (agentsvc.DeliverExtensionEventOutput, error) {
+	in agentproto.DeliverExtensionEventInput,
+) (agentproto.DeliverExtensionEventOutput, error) {
 	if agentSvc == nil {
-		return agentsvc.DeliverExtensionEventOutput{}, errors.New("agent service unavailable")
+		return agentproto.DeliverExtensionEventOutput{}, errors.New("agent service unavailable")
 	}
-	pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
+	pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
 	if pid == "" {
-		pid = agentsvc.ArtideckPluginID
+		pid = agentproto.ArtideckPluginID
 	}
 	m.mu.RLock()
 	rec, ok := m.index.Items[pid]
 	m.mu.RUnlock()
 	if !ok || !rec.Enabled {
 		// Uninstalling or disabled: return Unsubscribe=true so cmd-comment-watch exits cleanly with code 10!
-		return agentsvc.DeliverExtensionEventOutput{
+		return agentproto.DeliverExtensionEventOutput{
 			SessionClosed: true,
 			Unsubscribe:   true,
 		}, nil
 	}
 	if !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermSessionReviewWake) {
-		return agentsvc.DeliverExtensionEventOutput{}, fmt.Errorf("extension %q lacks %s permission", pid, kongrpc.ExtPermSessionReviewWake)
+		return agentproto.DeliverExtensionEventOutput{}, fmt.Errorf("extension %q lacks %s permission", pid, kongrpc.ExtPermSessionReviewWake)
 	}
 	_, project, found := agentSvc.FindSessionAny(in.NormalizedSessionID())
 	if found && !rec.EffectiveEnabledForProject(project.ID) {
-		return agentsvc.DeliverExtensionEventOutput{SessionClosed: true, Unsubscribe: true}, nil
+		return agentproto.DeliverExtensionEventOutput{SessionClosed: true, Unsubscribe: true}, nil
 	}
 	in.PluginID = pid
 	if drv := m.driver(pid); drv != nil {
@@ -576,20 +577,20 @@ func (m *ExtensionManager) DeliverEvent(
 func (m *ExtensionManager) NotifyArtifact(
 	ctx context.Context,
 	agentSvc *agentsvc.Service,
-	in agentsvc.NotifyArtifactInput,
-) (agentsvc.NotifyArtifactOutput, error) {
+	in agentproto.NotifyArtifactInput,
+) (agentproto.NotifyArtifactOutput, error) {
 	if agentSvc == nil {
-		return agentsvc.NotifyArtifactOutput{}, nil
+		return agentproto.NotifyArtifactOutput{}, nil
 	}
-	pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
+	pid := agentproto.CanonicalArtideckPluginID(in.PluginID)
 	if pid == "" {
-		pid = agentsvc.ArtideckPluginID
+		pid = agentproto.ArtideckPluginID
 	}
 	m.mu.RLock()
 	rec, ok := m.index.Items[pid]
 	m.mu.RUnlock()
 	if !ok || !rec.Enabled {
-		return agentsvc.NotifyArtifactOutput{}, nil
+		return agentproto.NotifyArtifactOutput{}, nil
 	}
 	in.PluginID = pid
 	if in.Artifact.PluginID == "" {

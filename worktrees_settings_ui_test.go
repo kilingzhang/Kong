@@ -1,12 +1,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
@@ -41,33 +41,33 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	// Include duplicate folder names, a Creation Mode project, AND a remote-machine project
 	// to verify machine filtering, Creation exclusion, and duplicate-name disambiguation!
-	projA := agentsvc.Project{ID: "proj-alpha", Name: "Alpha", RootPath: "/tmp/work/Alpha"}
-	projDup1 := agentsvc.Project{ID: "proj-dup-1", Name: "07", RootPath: "/tmp/team-a/07"}
-	projDup2 := agentsvc.Project{ID: "proj-dup-2", Name: "07", RootPath: "/tmp/team-b/07"}
-	projRemote := agentsvc.Project{ID: "@srv-remote-1/proj-rem-1", Name: "07", RootPath: "/Users/dev/07"}
-	projCreation := agentsvc.Project{
+	projA := agentproto.Project{ID: "proj-alpha", Name: "Alpha", RootPath: "/tmp/work/Alpha"}
+	projDup1 := agentproto.Project{ID: "proj-dup-1", Name: "07", RootPath: "/tmp/team-a/07"}
+	projDup2 := agentproto.Project{ID: "proj-dup-2", Name: "07", RootPath: "/tmp/team-b/07"}
+	projRemote := agentproto.Project{ID: "@srv-remote-1/proj-rem-1", Name: "07", RootPath: "/Users/dev/07"}
+	projCreation := agentproto.Project{
 		ID:       "proj-creation",
 		Name:     "CreationModeProj",
 		RootPath: "/tmp/kong",
-		Meta:     map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
+		Meta:     map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
-	a.agent.index.Projects = []agentsvc.Project{projA, projDup1, projDup2, projRemote, projCreation}
+	a.agent.index.Projects = []agentproto.Project{projA, projDup1, projDup2, projRemote, projCreation}
 
-	def := agentsvc.DefaultWorktreeSettings()
+	def := agentproto.DefaultWorktreeSettings()
 	def.FastCheckout = true
 	a.agent.wtPrefsA.worktreeSettings = &def
 
-	var savedSettings []agentsvc.WorktreeSettings
+	var savedSettings []agentproto.WorktreeSettings
 	var cleanRanForProject string
 	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
-		onSettingsSaved: func(next agentsvc.WorktreeSettings) {
+		onSettingsSaved: func(next agentproto.WorktreeSettings) {
 			savedSettings = append(savedSettings, next)
 		},
-		onRunCleanupNow: func(projectID string) agentsvc.WorktreeCleanupReport {
+		onRunCleanupNow: func(projectID string) agentproto.WorktreeCleanupReport {
 			cleanRanForProject = projectID
-			return agentsvc.WorktreeCleanupReport{
-				Removed: []agentsvc.WorktreeCleanupEntry{{Path: "/tmp/wt/a", Reason: "unchanged"}},
-				Kept:    []agentsvc.WorktreeCleanupEntry{{Path: "/tmp/wt/b", Reason: "dirty:uncommitted-changes"}},
+			return agentproto.WorktreeCleanupReport{
+				Removed: []agentproto.WorktreeCleanupEntry{{Path: "/tmp/wt/a", Reason: "unchanged"}},
+				Kept:    []agentproto.WorktreeCleanupEntry{{Path: "/tmp/wt/b", Reason: "dirty:uncommitted-changes"}},
 			}
 		},
 	}
@@ -134,7 +134,7 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	// 3. Switch Branch Naming mode via native Select to Static prefix -> Branch prefix field appears.
 	selectOptionInSettingsSelect(t, tt, tx.WtSetBranchModeLabel(), tx.WtSetBranchModeStatic())
-	if savedSettings[len(savedSettings)-1].BranchNamingMode != agentsvc.BranchNamingStatic {
+	if savedSettings[len(savedSettings)-1].BranchNamingMode != agentproto.BranchNamingStatic {
 		t.Fatalf("expected BranchNamingMode=static, got %q", savedSettings[len(savedSettings)-1].BranchNamingMode)
 	}
 	if !tt.HasText(tx.WtSetBranchPrefixLabel()) {
@@ -159,11 +159,11 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		t.Fatalf("expected project cleanup policy row")
 	}
 	selectOptionInSettingsSelect(t, tt, tx.WtSetCleanupModeLabel(), tx.WtSetCleanupModeOff())
-	if savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID].CleanupMode != agentsvc.WorktreeCleanupModeOff {
+	if savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID].CleanupMode != agentproto.WorktreeCleanupModeOff {
 		t.Fatalf("expected project cleanup mode=off, got %+v", savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID])
 	}
 	selectOptionInSettingsSelect(t, tt, tx.WtSetCleanupModeLabel(), tx.WtSetCleanupModeCustom())
-	if savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID].CleanupMode != agentsvc.WorktreeCleanupModeCustom {
+	if savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID].CleanupMode != agentproto.WorktreeCleanupModeCustom {
 		t.Fatalf("expected project cleanup mode=custom, got %+v", savedSettings[len(savedSettings)-1].ProjectOverrides[projA.ID])
 	}
 }

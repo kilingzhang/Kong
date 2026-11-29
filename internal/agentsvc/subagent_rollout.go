@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"os"
 	"slices"
 	"strings"
@@ -125,7 +126,7 @@ func readRolloutSubagentInputRecords(rolloutPath, subagentPath string) []rollout
 			}
 			recipient := strings.TrimSpace(am.Recipient)
 			author := strings.TrimSpace(am.Author)
-			if isRootAgentPath(recipient) {
+			if agentproto.IsRootAgentPath(recipient) {
 				continue
 			}
 			if targetPath != "" {
@@ -258,7 +259,7 @@ func matchingRolloutTurnInputs(recs []rolloutSubagentInputRecord, turnID string)
 	return out
 }
 
-func findMatchingTurnUserItem(items []TurnItem, id, text string) int {
+func findMatchingTurnUserItem(items []agentproto.TurnItem, id, text string) int {
 	trimmed := strings.TrimSpace(text)
 	for i := range items {
 		it := &items[i]
@@ -272,7 +273,7 @@ func findMatchingTurnUserItem(items []TurnItem, id, text string) int {
 	return -1
 }
 
-func findMatchingTurnUserItemWithInput(items []TurnItem, live TurnItem) int {
+func findMatchingTurnUserItemWithInput(items []agentproto.TurnItem, live agentproto.TurnItem) int {
 	if idx := findMatchingTurnUserItem(items, live.ID, live.Text); idx >= 0 {
 		return idx
 	}
@@ -288,7 +289,7 @@ func findMatchingTurnUserItemWithInput(items []TurnItem, live TurnItem) int {
 	return -1
 }
 
-func turnHasPrimaryUserItem(items []TurnItem) bool {
+func turnHasPrimaryUserItem(items []agentproto.TurnItem) bool {
 	for i := range items {
 		if items[i].Kind == "user" && items[i].Phase != "steer" {
 			return true
@@ -297,7 +298,7 @@ func turnHasPrimaryUserItem(items []TurnItem) bool {
 	return false
 }
 
-func insertPrimaryUserItem(items []TurnItem, item TurnItem) []TurnItem {
+func insertPrimaryUserItem(items []agentproto.TurnItem, item agentproto.TurnItem) []agentproto.TurnItem {
 	insertAt := 0
 	for insertAt < len(items) && items[insertAt].Kind == "user" && items[insertAt].Phase != "steer" {
 		insertAt++
@@ -306,7 +307,7 @@ func insertPrimaryUserItem(items []TurnItem, item TurnItem) []TurnItem {
 }
 
 func (s *Service) readSubagentThreadHeader(ctx context.Context, childThreadID string) (SubagentThreadHeader, bool) {
-	drv, _ := s.DriverForEngine(EngineCodex)
+	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	ctrl, ok := drv.(SubagentTurnController)
 	if !ok || ctrl == nil {
 		return SubagentThreadHeader{}, false
@@ -321,7 +322,7 @@ func (s *Service) emitChildTurnInputItemIfMissing(sessionID, threadID string, re
 	}
 	var (
 		turnID string
-		item   TurnItem
+		item   agentproto.TurnItem
 		emit   bool
 	)
 	s.streams.streamMu.Lock()
@@ -350,7 +351,7 @@ func (s *Service) emitChildTurnInputItemIfMissing(sessionID, threadID string, re
 			}
 		}
 		if !dup {
-			item = TurnItem{
+			item = agentproto.TurnItem{
 				ID:          itemID,
 				Kind:        "user",
 				Text:        text,
@@ -369,7 +370,7 @@ func (s *Service) emitChildTurnInputItemIfMissing(sessionID, threadID string, re
 
 	if emit {
 		itemCopy := cloneTurnItem(item)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: sessionID,
 			ThreadID:  threadID,
@@ -409,7 +410,7 @@ func (s *Service) backfillChildTurnInput(sessionID, childThreadID, turnID string
 		matched = matchingRolloutTurnInputs(recs, turnID)
 	}
 	if len(recs) > 0 && strings.TrimSpace(childSM.Prompt) == "" {
-		if updated, snap, changed, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+		if updated, snap, changed, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 			ParentSessionID: childSess.Lineage.ParentSessionID,
 			ParentThreadID:  childSM.ParentThreadID,
 			ParentTurnID:    childSM.ParentTurn,
@@ -432,14 +433,14 @@ func (s *Service) backfillChildTurnInput(sessionID, childThreadID, turnID string
 	}
 }
 
-func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, Session) {
+func (s *Service) hydrateSubagentInputItemsFromRollout(sess agentproto.Session, rolloutPath, activeTurnID string, turns []agentproto.HydrateTurn) ([]agentproto.HydrateTurn, agentproto.Session) {
 	if !sess.IsSubagent() {
 		return turns, sess
 	}
 	sm := subMetaVal(sess)
 	recs := readRolloutSubagentInputRecords(rolloutPath, sm.AgentPath)
 	if len(recs) > 0 && strings.TrimSpace(sm.Prompt) == "" {
-		if updated, snap, changed, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+		if updated, snap, changed, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 			ParentSessionID: sess.Lineage.ParentSessionID,
 			ParentThreadID:  sm.ParentThreadID,
 			ParentTurnID:    sm.ParentTurn,
@@ -479,7 +480,7 @@ func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath
 				if targetTurnID == activeTurnID {
 					st = "inProgress"
 				}
-				turns = append(turns, HydrateTurn{
+				turns = append(turns, agentproto.HydrateTurn{
 					TurnID: targetTurnID,
 					Status: st,
 				})
@@ -489,7 +490,7 @@ func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath
 				continue
 			}
 			itemID := firstNonEmptyString(rec.id, fmt.Sprintf("subagent-in-%s-%d", targetTurnID, idx))
-			turns[turnIdx].Items = insertPrimaryUserItem(turns[turnIdx].Items, TurnItem{
+			turns[turnIdx].Items = insertPrimaryUserItem(turns[turnIdx].Items, agentproto.TurnItem{
 				ID:          itemID,
 				Kind:        "user",
 				Text:        text,
@@ -506,13 +507,13 @@ func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath
 			if activeTurnID != "" {
 				st = "inProgress"
 			}
-			turns = append(turns, HydrateTurn{
+			turns = append(turns, agentproto.HydrateTurn{
 				TurnID: firstNonEmptyString(activeTurnID, "subagent-turn-"+sess.ID),
 				Status: st,
 			})
 		}
 		if !turnHasPrimaryUserItem(turns[0].Items) {
-			turns[0].Items = insertPrimaryUserItem(turns[0].Items, TurnItem{
+			turns[0].Items = insertPrimaryUserItem(turns[0].Items, agentproto.TurnItem{
 				ID:          "subagent-prompt-" + sess.ID,
 				Kind:        "user",
 				Text:        fallbackPrompt,
@@ -576,13 +577,13 @@ func (s *Service) backfillSubagentThreadMeta(childThreadID string) {
 	if name := strings.TrimSpace(hdr.Name); name != "" {
 		title = name
 	} else if agentPath != "" || resolvedRole != "" {
-		title = FormatSubagentDisplayTitle(agentPath, resolvedRole, childSess.Title, childThreadID)
+		title = agentproto.FormatSubagentDisplayTitle(agentPath, resolvedRole, childSess.Title, childThreadID)
 	}
 
 	var recs []rolloutSubagentInputRecord
 	if rolloutPath := strings.TrimSpace(hdr.Path); rolloutPath != "" {
 		recs = readRolloutSubagentInputRecords(rolloutPath, targetPath)
-		if len(recs) == 0 && IsSubagentActiveStatus(childSM.Status) {
+		if len(recs) == 0 && agentproto.IsSubagentActiveStatus(childSM.Status) {
 			select {
 			case <-ctx.Done():
 			case <-time.After(120 * time.Millisecond):
@@ -595,7 +596,7 @@ func (s *Service) backfillSubagentThreadMeta(childThreadID string) {
 		firstPrompt = recs[0].text
 	}
 
-	updated, snap, changed, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	updated, snap, changed, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: childSess.Lineage.ParentSessionID,
 		ParentThreadID:  childSM.ParentThreadID,
 		ParentTurnID:    childSM.ParentTurn,
@@ -644,7 +645,7 @@ func (s *Service) backfillSubagentThreadMeta(childThreadID string) {
 		}
 		s.subagents.subagentMu.Unlock()
 		tiCopy := cloneTurnItem(item)
-		s.emitEvent(SessionEvent{
+		s.emitEvent(agentproto.SessionEvent{
 			Type:       "subagent_updated",
 			SessionID:  parentSessID,
 			ThreadID:   parentTID,

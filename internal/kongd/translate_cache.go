@@ -6,12 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/citation"
 	"kong/internal/kongdb"
 	"kong/internal/kongrpc"
@@ -29,7 +29,7 @@ type translationCacheEntry struct {
 	Learning          bool
 	Translated        string
 	ReadingText       string
-	Phrases           []agentsvc.TranslationPhrase
+	Phrases           []agentproto.TranslationPhrase
 	BatchTranslated   []string
 	ProviderKey       string
 	Model             string
@@ -40,7 +40,7 @@ type translationCacheEntry struct {
 func (e translationCacheEntry) clone() translationCacheEntry {
 	out := e
 	if len(e.Phrases) > 0 {
-		out.Phrases = append([]agentsvc.TranslationPhrase(nil), e.Phrases...)
+		out.Phrases = append([]agentproto.TranslationPhrase(nil), e.Phrases...)
 	}
 	if len(e.BatchTranslated) > 0 {
 		out.BatchTranslated = append([]string(nil), e.BatchTranslated...)
@@ -309,7 +309,7 @@ func (tp *translatePlugin) storeAnalyzeChinese(
 	text string,
 	learning bool,
 	translated, readingText string,
-	phrases []agentsvc.TranslationPhrase,
+	phrases []agentproto.TranslationPhrase,
 	provKey, model string,
 ) {
 	if tp == nil || tp.cache == nil || strings.TrimSpace(text) == "" || strings.TrimSpace(translated) == "" {

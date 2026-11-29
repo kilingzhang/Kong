@@ -1,11 +1,11 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/locales"
 
 	"kong/internal/pathfmt"
@@ -33,7 +33,7 @@ type historyImportState struct {
 	loadedGen       uint64
 	loadSeq         uint64
 	loadErr         string
-	candidates      []agentsvc.ExternalThreadCandidate
+	candidates      []agentproto.ExternalThreadCandidate
 	selected        map[string]bool
 	query           string
 }
@@ -201,7 +201,7 @@ type historyImportActionsArgs struct {
 	tx          locales.Messages
 	target      string
 	st          *historyImportState
-	filtered    []agentsvc.ExternalThreadCandidate
+	filtered    []agentproto.ExternalThreadCandidate
 	selectedIDs []string
 	ready       bool
 }
@@ -271,7 +271,7 @@ func (a *app) historyImportCandidateList(
 	card ui.Color,
 	tx locales.Messages,
 	st *historyImportState,
-	filtered []agentsvc.ExternalThreadCandidate,
+	filtered []agentproto.ExternalThreadCandidate,
 ) {
 	switch {
 	case st.loading && len(st.candidates) == 0:
@@ -363,7 +363,7 @@ func (a *app) historyImportCandidateRow(
 	p uiPalette,
 	tx locales.Messages,
 	st *historyImportState,
-	cand agentsvc.ExternalThreadCandidate,
+	cand agentproto.ExternalThreadCandidate,
 ) {
 	t := c.Theme()
 	title := strings.TrimSpace(cand.Title)
@@ -428,7 +428,7 @@ func (a *app) historyImportCandidateRow(
 	})
 }
 
-func historyImportCandidateMeta(c *ui.Context, tx locales.Messages, cand agentsvc.ExternalThreadCandidate) string {
+func historyImportCandidateMeta(c *ui.Context, tx locales.Messages, cand agentproto.ExternalThreadCandidate) string {
 	var parts []string
 	ts := cand.UpdatedAtMs
 	if ts <= 0 {
@@ -446,12 +446,12 @@ func historyImportCandidateMeta(c *ui.Context, tx locales.Messages, cand agentsv
 	return strings.Join(parts, " · ")
 }
 
-func historyImportFilteredCandidates(candidates []agentsvc.ExternalThreadCandidate, query string) []agentsvc.ExternalThreadCandidate {
+func historyImportFilteredCandidates(candidates []agentproto.ExternalThreadCandidate, query string) []agentproto.ExternalThreadCandidate {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return candidates
 	}
-	out := make([]agentsvc.ExternalThreadCandidate, 0, len(candidates))
+	out := make([]agentproto.ExternalThreadCandidate, 0, len(candidates))
 	for _, cand := range candidates {
 		haystack := strings.Join([]string{cand.Title, cand.Preview, cand.Model, cand.ThreadID}, " ")
 		if strings.Contains(strings.ToLower(haystack), q) {
@@ -461,7 +461,7 @@ func historyImportFilteredCandidates(candidates []agentsvc.ExternalThreadCandida
 	return out
 }
 
-func historyImportSelectedIDs(candidates []agentsvc.ExternalThreadCandidate, selected map[string]bool) []string {
+func historyImportSelectedIDs(candidates []agentproto.ExternalThreadCandidate, selected map[string]bool) []string {
 	if len(selected) == 0 || len(candidates) == 0 {
 		return nil
 	}
@@ -476,7 +476,7 @@ func historyImportSelectedIDs(candidates []agentsvc.ExternalThreadCandidate, sel
 
 // historyImportProjectOptions lists the projects a history import can target,
 // qualified by host when remote servers are configured.
-func historyImportImportable(proj agentsvc.Project) bool {
+func historyImportImportable(proj agentproto.Project) bool {
 	return !proj.IsCreation() && proj.ArchivedAt == nil
 }
 
@@ -580,7 +580,7 @@ func (a *app) historyImportLoadFor(serverID string) {
 	st.loadErr = ""
 	a.invalidateAllWindows()
 
-	onLoaded := func(threads []agentsvc.ExternalThreadCandidate, err error) {
+	onLoaded := func(threads []agentproto.ExternalThreadCandidate, err error) {
 		if st.loadSeq != seq {
 			return
 		}

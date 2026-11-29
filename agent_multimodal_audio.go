@@ -12,7 +12,7 @@ import (
 	_ "github.com/egoist/mygo/audio/mp3"
 	_ "github.com/egoist/mygo/audio/mp4"
 	_ "github.com/egoist/mygo/audio/vorbis"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/client/voice"
 	"kong/internal/kongrpc"
 	"kong/internal/mobilevoice"
@@ -146,15 +146,15 @@ func (v *agentVoiceState) cancelGuide() {
 }
 
 func agentIsImagePath(p string) bool {
-	return agentsvc.IsImageAttachmentExt(p) || strings.EqualFold(filepath.Ext(strings.TrimSpace(p)), ".svg")
+	return agentproto.IsImageAttachmentExt(p) || strings.EqualFold(filepath.Ext(strings.TrimSpace(p)), ".svg")
 }
 
 func agentIsRasterImagePath(p string) bool {
-	return agentsvc.IsImageAttachmentExt(p)
+	return agentproto.IsImageAttachmentExt(p)
 }
 
 func agentIsAudioPath(p string) bool {
-	return agentsvc.IsAudioAttachmentExt(p)
+	return agentproto.IsAudioAttachmentExt(p)
 }
 
 func decodeAgentDataURI(raw string) (mimeType string, ext string, isImage bool, isAudio bool, data []byte, ok bool) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -77,12 +78,12 @@ func (s *Service) scanOpenCode(
 	mtimeSinceMs int64,
 	retentionCutoffMs int64,
 	forceRefresh bool,
-) []UsageSource {
+) []kongproto.UsageSource {
 	roots := s.openCodeDataDirs()
 	if len(roots) == 0 {
 		return nil
 	}
-	out := make([]UsageSource, 0, len(roots))
+	out := make([]kongproto.UsageSource, 0, len(roots))
 	for _, root := range roots {
 		if ctx.Err() != nil {
 			break
@@ -103,7 +104,7 @@ type openCodeRootAcc struct {
 	agg        *aggregator
 	seenDedupe map[string]bool
 	sessions   map[string]struct{}
-	src        *UsageSource
+	src        *kongproto.UsageSource
 	found      bool
 	hadErr     bool
 }
@@ -145,14 +146,14 @@ func (s *Service) scanOpenCodeRoot(
 	mtimeSinceMs int64,
 	retentionCutoffMs int64,
 	forceRefresh bool,
-) UsageSource {
-	src := UsageSource{
-		Fingerprint: SourceFingerprint{
+) kongproto.UsageSource {
+	src := kongproto.UsageSource{
+		Fingerprint: kongproto.SourceFingerprint{
 			HostID:           s.hostID,
-			Provider:         ProviderOpenCode,
+			Provider:         kongproto.ProviderOpenCode,
 			ResolvedHomePath: root,
 		},
-		Status: SourceStatusMissing,
+		Status: kongproto.SourceStatusMissing,
 	}
 
 	info, err := os.Stat(root)
@@ -160,7 +161,7 @@ func (s *Service) scanOpenCodeRoot(
 		if os.IsNotExist(err) {
 			return src
 		}
-		src.Status = SourceStatusFailed
+		src.Status = kongproto.SourceStatusFailed
 		src.Message = err.Error()
 		return src
 	}
@@ -171,7 +172,7 @@ func (s *Service) scanOpenCodeRoot(
 
 	dbNames, err := collectOpenCodeDBNames(root)
 	if err != nil {
-		src.Status = SourceStatusPartial
+		src.Status = kongproto.SourceStatusPartial
 		src.Message = err.Error()
 		return src
 	}
@@ -262,10 +263,10 @@ func (s *Service) scanOpenCodeRoot(
 	}
 	src.DistinctSessions = len(acc.sessions)
 	if acc.hadErr {
-		src.Status = SourceStatusPartial
+		src.Status = kongproto.SourceStatusPartial
 		src.Message = msgErr
 	} else {
-		src.Status = SourceStatusOK
+		src.Status = kongproto.SourceStatusOK
 	}
 	return src
 }

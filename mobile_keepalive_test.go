@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"iter"
+	"kong/internal/agentproto"
 	"log"
 	"net"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/mobilekeepalive"
 	"kong/internal/testpreview"
@@ -506,14 +506,14 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	recordEvent := func(ev kongrpc.SequencedEvent) {
 		switch ev.Type {
 		case "agent_session_event":
-			var sev agentsvc.SessionEvent
+			var sev agentproto.SessionEvent
 			if json.Unmarshal(ev.Data, &sev) == nil && sev.Item != nil && sev.Item.SchedulerEvent != nil {
 				evMu.Lock()
 				seenTitles = append(seenTitles, sev.Item.SchedulerEvent.Title)
 				evMu.Unlock()
 			}
 		case "agent_session_events_batch":
-			var batch []agentsvc.SessionEvent
+			var batch []agentproto.SessionEvent
 			if json.Unmarshal(ev.Data, &batch) == nil {
 				evMu.Lock()
 				for _, sev := range batch {
@@ -556,7 +556,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	repoDir := t.TempDir()
 	var projResp struct {
-		Project agentsvc.Project `json:"project"`
+		Project agentproto.Project `json:"project"`
 	}
 	if _, err := cli.Call(context.Background(), "agent.project.add", map[string]any{
 		"name":      "FastResumeProj",
@@ -565,8 +565,8 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		t.Fatalf("agent.project.add: %v", err)
 	}
 	var sessResp struct {
-		Session agentsvc.Session       `json:"session"`
-		Index   agentsvc.IndexSnapshot `json:"index"`
+		Session agentproto.Session       `json:"session"`
+		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	if _, err := cli.Call(context.Background(), "agent.session.create", map[string]any{
 		"project_id": projResp.Project.ID,
@@ -609,7 +609,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	}, "initial session attach")
 
 	// 1. Confirm live session events arrive before the blackhole.
-	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+	srv.AgentService().EmitSchedulerEvent(sid, agentproto.SchedulerEventMeta{
 		Module:    "goal",
 		EventKind: "goal_set",
 		Title:     "before-drop",
@@ -627,7 +627,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	// 2. Blackhole existing TCP flow and emit a missed event while disconnected.
 	proxy.BlackholeExisting()
-	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+	srv.AgentService().EmitSchedulerEvent(sid, agentproto.SchedulerEventMeta{
 		Module:    "goal",
 		EventKind: "goal_updated",
 		Title:     "missed-during-drop",
@@ -657,7 +657,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	}, "replayed event after fast resume")
 
 	// 4. Subsequent live events must continue streaming on the resumed controlConn.
-	srv.AgentService().EmitSchedulerEvent(sid, agentsvc.SchedulerEventMeta{
+	srv.AgentService().EmitSchedulerEvent(sid, agentproto.SchedulerEventMeta{
 		Module:    "goal",
 		EventKind: "goal_completed",
 		Title:     "live-after-resume",

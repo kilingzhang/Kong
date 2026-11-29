@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"math"
 	"strconv"
 	"strings"
@@ -20,17 +21,17 @@ const (
 
 // UsageRecord is one normalized token/cost usage event extracted from a transcript.
 type UsageRecord struct {
-	Provider                    ProviderKind `json:"p"`
-	TimestampMs                 int64        `json:"ts"`
-	Model                       string       `json:"m"`
-	RateModel                   string       `json:"rm,omitempty"`
-	SessionID                   string       `json:"sid,omitempty"`
-	Totals                      TokenTotals  `json:"t"`
-	CacheCreation1hTokens       int64        `json:"c1h,omitempty"`
-	ReportedCostUSD             *float64     `json:"cost,omitempty"`
-	Speed                       Speed        `json:"sp,omitempty"`
-	DedupeKey                   string       `json:"dk,omitempty"`
-	UnresolvedServiceTierTurnID string       `json:"utid,omitempty"`
+	Provider                    kongproto.ProviderKind `json:"p"`
+	TimestampMs                 int64                  `json:"ts"`
+	Model                       string                 `json:"m"`
+	RateModel                   string                 `json:"rm,omitempty"`
+	SessionID                   string                 `json:"sid,omitempty"`
+	Totals                      kongproto.TokenTotals  `json:"t"`
+	CacheCreation1hTokens       int64                  `json:"c1h,omitempty"`
+	ReportedCostUSD             *float64               `json:"cost,omitempty"`
+	Speed                       kongproto.Speed        `json:"sp,omitempty"`
+	DedupeKey                   string                 `json:"dk,omitempty"`
+	UnresolvedServiceTierTurnID string                 `json:"utid,omitempty"`
 }
 
 // codexTokenUsage mirrors Codex rollout usage objects.
@@ -69,7 +70,7 @@ type agentUnreportedRequest struct {
 	TimestampMs       int64           `json:"ts"`
 	Model             string          `json:"m"`
 	TurnID            string          `json:"tid,omitempty"`
-	Speed             Speed           `json:"sp"`
+	Speed             kongproto.Speed `json:"sp"`
 	SawThreadSettings bool            `json:"sts"`
 	Usage             agentTokenUsage `json:"u"`
 }
@@ -77,7 +78,7 @@ type agentUnreportedRequest struct {
 // CodexScanState persists carry-forward rollout attribution across incremental reads.
 type AgentScanState struct {
 	Model                  string                   `json:"model,omitempty"`
-	Speed                  Speed                    `json:"speed,omitempty"`
+	Speed                  kongproto.Speed          `json:"speed,omitempty"`
 	SessionID              string                   `json:"sessionId,omitempty"`
 	LastUsageSignature     string                   `json:"lastUsageSig,omitempty"`
 	LastCumulativeUsage    *agentTokenUsage         `json:"lastCumUsage,omitempty"`
@@ -95,7 +96,7 @@ type AgentScanState struct {
 }
 
 func initialAgentScanState() AgentScanState {
-	return AgentScanState{Speed: SpeedStandard}
+	return AgentScanState{Speed: kongproto.SpeedStandard}
 }
 
 // PiScanState carries the active session ID across Pi JSONL lines.
@@ -323,15 +324,15 @@ func readAgentRawUsageObj(m *agentRawUsage) (agentTokenUsage, bool) {
 	return u, true
 }
 
-func agentSpeedFromTier(raw any) Speed {
+func agentSpeedFromTier(raw any) kongproto.Speed {
 	s, _ := raw.(string)
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "priority", "fast":
-		return SpeedFast
+		return kongproto.SpeedFast
 	case "ultrafast":
-		return SpeedUltrafast
+		return kongproto.SpeedUltrafast
 	default:
-		return SpeedStandard
+		return kongproto.SpeedStandard
 	}
 }
 
@@ -453,7 +454,7 @@ type agentUsageRecordInput struct {
 	TimestampMs       int64
 	Model             string
 	TurnID            string
-	Speed             Speed
+	Speed             kongproto.Speed
 	SawThreadSettings bool
 	DedupeKey         string
 }
@@ -462,14 +463,14 @@ func agentBuildRecord(state *AgentScanState, in agentUsageRecordInput) UsageReco
 	u, tsMs, model, turnID := in.Usage, in.TimestampMs, in.Model, in.TurnID
 	speed, sawThreadSettings, dedupeKey := in.Speed, in.SawThreadSettings, in.DedupeKey
 	if speed == "" {
-		speed = SpeedStandard
+		speed = kongproto.SpeedStandard
 	}
 	rec := UsageRecord{
-		Provider:    ProviderCodex,
+		Provider:    kongproto.ProviderCodex,
 		TimestampMs: tsMs,
 		Model:       model,
 		SessionID:   state.SessionID,
-		Totals: TokenTotals{
+		Totals: kongproto.TokenTotals{
 			// Codex reports input_tokens inclusive of cached and cache-write tokens.
 			UncachedInputTokens: max(0, u.InputTokens-u.CachedInputTokens-u.CacheWriteInputTokens),
 			CachedInputTokens:   u.CachedInputTokens,
@@ -571,20 +572,20 @@ func parseClaudeLine(line []byte) []UsageRecord {
 	if msg.ID != "" || rec.RequestID != "" {
 		dedupeKey = msg.ID + ":" + rec.RequestID
 	}
-	sp := SpeedStandard
+	sp := kongproto.SpeedStandard
 	if usage.Speed == "fast" {
-		sp = SpeedFast
+		sp = kongproto.SpeedFast
 	}
 	var c1h int64
 	if usage.Split != nil {
 		c1h = rawNonNegInt64(usage.Split.Ephemeral1h)
 	}
 	execRec := UsageRecord{
-		Provider:    ProviderClaude,
+		Provider:    kongproto.ProviderClaude,
 		TimestampMs: tsMs,
 		Model:       model,
 		SessionID:   rec.SessionID,
-		Totals: TokenTotals{
+		Totals: kongproto.TokenTotals{
 			UncachedInputTokens: rawNonNegInt64(usage.InputTokens),
 			CachedInputTokens:   rawNonNegInt64(usage.CacheRead),
 			CacheCreationTokens: rawNonNegInt64(usage.CacheCreation),
@@ -613,11 +614,11 @@ func parseClaudeLine(line []byte) []UsageRecord {
 			advC1h = rawNonNegInt64(iter.Split.Ephemeral1h)
 		}
 		out = append(out, UsageRecord{
-			Provider:    ProviderClaude,
+			Provider:    kongproto.ProviderClaude,
 			TimestampMs: tsMs,
 			Model:       iter.Model,
 			SessionID:   rec.SessionID,
-			Totals: TokenTotals{
+			Totals: kongproto.TokenTotals{
 				UncachedInputTokens: rawNonNegInt64(iter.InputTokens),
 				CachedInputTokens:   rawNonNegInt64(iter.CacheRead),
 				CacheCreationTokens: rawNonNegInt64(iter.CacheCreation),

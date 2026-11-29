@@ -1,6 +1,9 @@
 package agentsvc
 
-import "strings"
+import (
+	"kong/internal/agentproto"
+	"strings"
+)
 
 func isSettledTurnStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
@@ -11,17 +14,17 @@ func isSettledTurnStatus(status string) bool {
 	}
 }
 
-func turnHasActiveItems(t HydrateTurn) bool {
+func turnHasActiveItems(t agentproto.HydrateTurn) bool {
 	for _, it := range t.Items {
 		if strings.EqualFold(strings.TrimSpace(it.Status), "running") {
 			return true
 		}
 		if it.Kind == "subagent" {
-			if IsSubagentActiveStatus(it.Status) {
+			if agentproto.IsSubagentActiveStatus(it.Status) {
 				return true
 			}
 			for _, sub := range it.Subagents {
-				if IsSubagentActiveStatus(sub.Status) {
+				if agentproto.IsSubagentActiveStatus(sub.Status) {
 					return true
 				}
 			}
@@ -30,7 +33,7 @@ func turnHasActiveItems(t HydrateTurn) bool {
 	return false
 }
 
-func turnOverlayVersion(t HydrateTurn) int64 {
+func turnOverlayVersion(t agentproto.HydrateTurn) int64 {
 	var maxVer int64
 	for _, it := range t.Items {
 		for _, ov := range it.ExtensionOverlays {
@@ -54,7 +57,7 @@ func turnOverlayVersion(t HydrateTurn) int64 {
 // re-hydration into a turn-level incremental delta. If any rollback/revert or
 // mismatch is detected, res is left untouched so the client receives the full
 // authoritative window.
-func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerprint) {
+func TrimHydrateResultForKnownTurns(res *agentproto.HydrateResult, known []agentproto.KnownTurnFingerprint) {
 	if res == nil || len(res.Turns) == 0 || len(known) == 0 {
 		return
 	}
@@ -120,6 +123,6 @@ func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerp
 	if matched == len(res.Turns) {
 		res.Turns = nil
 	} else {
-		res.Turns = append([]HydrateTurn(nil), res.Turns[matched:]...)
+		res.Turns = append([]agentproto.HydrateTurn(nil), res.Turns[matched:]...)
 	}
 }

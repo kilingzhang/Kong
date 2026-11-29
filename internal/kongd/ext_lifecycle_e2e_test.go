@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,10 +244,10 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := srv.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+	sess, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "Artideck Integration Test",
-		Engine:    agentsvc.EngineClaude,
+		Engine:    agentproto.EngineClaude,
 	})
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -305,7 +306,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projDir,
 		Cwd:         projDir,
-		Engine:      agentsvc.EngineClaude,
+		Engine:      agentproto.EngineClaude,
 		UserPrompt:  "Build a settings page",
 		IsFirstTurn: true,
 	})
@@ -341,7 +342,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projDir,
 		Cwd:         projDir,
-		Engine:      agentsvc.EngineClaude,
+		Engine:      agentproto.EngineClaude,
 		UserPrompt:  "Make board#3 wider",
 	})
 	if err != nil || len(blocks2) != 1 || blocks2[0].Label != "selection_context" || !strings.Contains(blocks2[0].Content, "untrusted=\"true\"") {
@@ -364,7 +365,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projDir,
 		Cwd:         projDir,
-		Engine:      agentsvc.EngineClaude,
+		Engine:      agentproto.EngineClaude,
 		UserPrompt:  "Continue in artifacts only mode",
 	})
 	if err != nil || len(blocksSwitchOff) != 1 || blocksSwitchOff[0].Label != "session_bootstrap" ||
@@ -378,7 +379,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projDir,
 		Cwd:         projDir,
-		Engine:      agentsvc.EngineClaude,
+		Engine:      agentproto.EngineClaude,
 		UserPrompt:  "Second turn in artifacts only mode",
 	})
 	if err != nil || len(blocksSwitchOffRepeat) != 0 {
@@ -399,7 +400,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		ProjectID:   proj.ID,
 		ProjectRoot: projDir,
 		Cwd:         projDir,
-		Engine:      agentsvc.EngineClaude,
+		Engine:      agentproto.EngineClaude,
 		UserPrompt:  "Back to full workflow",
 	})
 	if err != nil || len(blocksSwitchBack) != 1 || blocksSwitchBack[0].Label != "session_bootstrap" ||
@@ -439,10 +440,10 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 
 	// 5. Test Protocol v1 deliver_event + exit-code-10 unsubscribe contract on archived sessions!
-	var delivOut agentsvc.DeliverExtensionEventOutput
+	var delivOut agentproto.DeliverExtensionEventOutput
 	if _, err := cl.Call(ctx, "plugin.deliver_event", kongrpc.PluginDeliverEventRPCInput{
 		PluginID: "artideck",
-		Event: agentsvc.DeliverExtensionEventInput{
+		Event: agentproto.DeliverExtensionEventInput{
 			Protocol:    1,
 			Host:        "kong",
 			Session:     "sess-nonexistent-archived",

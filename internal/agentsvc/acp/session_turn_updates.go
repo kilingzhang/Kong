@@ -5,6 +5,7 @@
 package acp
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 			durMs = completedAtMs - meta.StartedAtMs
 		}
 	}
-	item := &agentsvc.TurnItem{
+	item := &agentproto.TurnItem{
 		ID:            toolCallID,
 		Kind:          meta.ItemKind,
 		ToolName:      meta.ToolName,
@@ -122,7 +123,7 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		CompletedAtMs: completedAtMs,
 		DurationMs:    durMs,
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       evType,
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
@@ -204,7 +205,7 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativ
 		s.turnUsageUpdateSnap.OutputTokens = max(s.turnUsageUpdateSnap.OutputTokens, outTok)
 		s.turnUsageUpdateSnap.ReasoningOutputTokens = max(s.turnUsageUpdateSnap.ReasoningOutputTokens, reasonTok)
 	}
-	cum := agentsvc.TokenUsageSnapshot{
+	cum := agentproto.TokenUsageSnapshot{
 		TotalTokens:           s.cumUsage.TotalTokens + s.turnUsageUpdateSnap.TotalTokens,
 		InputTokens:           s.cumUsage.InputTokens + s.turnUsageUpdateSnap.InputTokens,
 		CachedInputTokens:     s.cumUsage.CachedInputTokens + s.turnUsageUpdateSnap.CachedInputTokens,
@@ -213,7 +214,7 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativ
 	}
 	s.mu.Unlock()
 
-	snap := &agentsvc.TokenUsageSnapshot{
+	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:           cum.TotalTokens,
 		InputTokens:           cum.InputTokens,
 		CachedInputTokens:     cum.CachedInputTokens,
@@ -228,7 +229,7 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativ
 		snap.LastOutputTokens = outTok
 		snap.LastReasoningOutputTokens = reasonTok
 	}
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:       "token_usage_updated",
 		SessionID:  s.sessionID,
 		ThreadID:   nativeID,
@@ -256,13 +257,13 @@ func (s *Session) handleSessionPlanUpdate(upd protocol.PlanUpdate, turnID, nativ
 		planID = "acp-plan"
 	}
 	nowMs := time.Now().UnixMilli()
-	s.emitEvent(agentsvc.SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
 		ItemID:    planID,
-		Item: &agentsvc.TurnItem{
+		Item: &agentproto.TurnItem{
 			ID:            planID,
 			Kind:          "plan",
 			Source:        "checklist",

@@ -5,6 +5,7 @@ package swarm
 import (
 	"context"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
@@ -55,7 +56,7 @@ type Module struct {
 	mu               sync.Mutex
 	failureTrack     map[string]*verifyFailureState
 	waiters          map[string]map[string]waitSubscription
-	priorOrc         map[string]*agentsvc.OrchestratorState
+	priorOrc         map[string]*agentproto.OrchestratorState
 	p4WakeWatermark  map[string]int64
 	p4AlertWatermark map[string]string
 }
@@ -86,7 +87,7 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		contextMaxBytes:  ctxMax,
 		failureTrack:     make(map[string]*verifyFailureState),
 		waiters:          make(map[string]map[string]waitSubscription),
-		priorOrc:         make(map[string]*agentsvc.OrchestratorState),
+		priorOrc:         make(map[string]*agentproto.OrchestratorState),
 		p4WakeWatermark:  make(map[string]int64),
 		p4AlertWatermark: make(map[string]string),
 	}
@@ -114,7 +115,7 @@ func (m *Module) DeriveSnapshot(swarmID string) (BoardSnapshot, error) {
 
 // ReadBoardDelta returns a cursor-paged SwarmBoardDelta strictly bounded to <= 32 KiB per frame,
 // enriched with live member statuses from host.
-func (m *Module) ReadBoardDelta(swarmID string, afterSeq int64, maxBytes int) (agentsvc.SwarmBoardDelta, error) {
+func (m *Module) ReadBoardDelta(swarmID string, afterSeq int64, maxBytes int) (agentproto.SwarmBoardDelta, error) {
 	return m.board.ReadBoardDelta(swarmID, afterSeq, maxBytes, m.memberRuntimeLookup)
 }
 
@@ -153,23 +154,23 @@ func (m *Module) StartCollaboration(ctx context.Context, coordSessionID string, 
 	if priorOrcOn {
 		plannerSlot := strings.TrimSpace(coordSess.Schedulers.Orchestrator.PlannerSlot)
 		if plannerSlot == "" {
-			plannerSlot = agentsvc.ProfileSlotPlanner
+			plannerSlot = agentproto.ProfileSlotPlanner
 		}
 		if resolved, err := m.host.ResolveProfile(plannerSlot, coordSess, nil); err == nil {
 			coordProfile = resolved
 		}
 	}
 
-	plan := agentsvc.SwarmPlan{
+	plan := agentproto.SwarmPlan{
 		Goal:    strings.TrimSpace(opts.Goal),
 		Mode:    mode,
 		Tasks:   slices.Clone(opts.Tasks),
 		Threads: slices.Clone(opts.Threads),
 	}
 	coordRec := MemberRecord{
-		Name:        agentsvc.SessionRoleCoordinator,
+		Name:        agentproto.SessionRoleCoordinator,
 		SessionID:   coordSess.ID,
-		Role:        agentsvc.SessionRoleCoordinator,
+		Role:        agentproto.SessionRoleCoordinator,
 		Mode:        mode,
 		Profile:     coordProfile,
 		CreatedAtMs: m.nowFn().UnixMilli(),
@@ -179,12 +180,12 @@ func (m *Module) StartCollaboration(ctx context.Context, coordSessionID string, 
 		return "", err
 	}
 
-	_, err := m.host.UpdateSession(coordSessionID, func(s *agentsvc.Session) {
+	_, err := m.host.UpdateSession(coordSessionID, func(s *agentproto.Session) {
 		s.Lineage.SwarmID = swarmID
-		s.Lineage.Role = agentsvc.SessionRoleCoordinator
-		s.Schedulers.Swarm = &agentsvc.SwarmBinding{
+		s.Lineage.Role = agentproto.SessionRoleCoordinator
+		s.Schedulers.Swarm = &agentproto.SwarmBinding{
 			SwarmID:                swarmID,
-			MemberName:             agentsvc.SessionRoleCoordinator,
+			MemberName:             agentproto.SessionRoleCoordinator,
 			Mode:                   mode,
 			CoordinatorPassthrough: priorOrcOn,
 			PriorOrchestratorOn:    priorOrcOn,
@@ -199,7 +200,7 @@ func (m *Module) StartCollaboration(ctx context.Context, coordSessionID string, 
 	if gw := m.host.Gateway(); gw != nil {
 		gw.NotifyToolsChanged(coordSessionID)
 	}
-	m.host.EmitSchedulerEvent(coordSessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(coordSessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   "swarm_started",
 		Title:       "Swarm collaboration started",
@@ -239,7 +240,7 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 	}
 
 	for _, rec := range members {
-		if rec.Role == agentsvc.SessionRoleCoordinator || rec.SessionID == coordSessionID {
+		if rec.Role == agentproto.SessionRoleCoordinator || rec.SessionID == coordSessionID {
 			continue
 		}
 		if !rec.Killed {
@@ -276,12 +277,12 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 	m.board.Limiter().ResetSwarm(swarmID)
 	_ = m.board.SetNeedsYouAlert(swarmID, "")
 
-	_, err := m.host.UpdateSession(coordSessionID, func(s *agentsvc.Session) {
+	_, err := m.host.UpdateSession(coordSessionID, func(s *agentproto.Session) {
 		s.Schedulers.Swarm = nil
 		if s.Lineage.SwarmID == swarmID {
 			s.Lineage.SwarmID = ""
 		}
-		if s.Lineage.Role == agentsvc.SessionRoleCoordinator {
+		if s.Lineage.Role == agentproto.SessionRoleCoordinator {
 			s.Lineage.Role = ""
 		}
 		// Only restore saved Orchestrator metadata when Orchestrator is still enabled on the session;
@@ -297,7 +298,7 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 	if gw := m.host.Gateway(); gw != nil {
 		gw.NotifyToolsChanged(coordSessionID)
 	}
-	m.host.EmitSchedulerEvent(coordSessionID, agentsvc.SchedulerEventMeta{
+	m.host.EmitSchedulerEvent(coordSessionID, agentproto.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   "swarm_ended",
 		Title:       "Swarm collaboration ended",
@@ -312,7 +313,7 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 // BeforeTurnStart injects role brief + unread board slice (afterSeq = LastReadSeq).
 // When Coordinator has Orchestrator co-enabled, it sets CoordinatorPassthrough = true and resolves
 // the planner slot directly so Coordinator does not detour through exit_plan_mode per board message.
-func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan *agentsvc.TurnPlan) error {
+func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
 	if s == nil || s.Schedulers.Swarm == nil || strings.TrimSpace(s.Schedulers.Swarm.SwarmID) == "" {
 		return nil
 	}
@@ -343,7 +344,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 			if m.host != nil && plan != nil {
 				plannerSlot := strings.TrimSpace(s.Schedulers.Orchestrator.PlannerSlot)
 				if plannerSlot == "" {
-					plannerSlot = agentsvc.ProfileSlotPlanner
+					plannerSlot = agentproto.ProfileSlotPlanner
 				}
 				if resolved, err := m.host.ResolveProfile(plannerSlot, *s, nil); err == nil {
 					cp := resolved.Clone()
@@ -387,14 +388,14 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 }
 
 // OnApprovalRequest passes through interactive approval requests; soft-gating belongs to Orchestrator.
-func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
+func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 }
 
 // OnStepObserved tracks consecutive verification command failures on Adaptive scoped_edit workers.
 // On the 2nd consecutive failure, it hot-promotes the worker in memory by instantiating
 // s.Schedulers.Orchestrator at Phase="plan_review" and calling MCPGateway.NotifyToolsChanged.
-func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step agentsvc.StepEvent) error {
+func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step agentsvc.StepEvent) error {
 	if s == nil || s.Schedulers.Swarm == nil || strings.TrimSpace(s.Schedulers.Swarm.SwarmID) == "" {
 		return nil
 	}
@@ -479,17 +480,17 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	}
 
 	// Hot-promote child session in memory without restarting or changing its Session.ID.
-	orc := &agentsvc.OrchestratorState{
+	orc := &agentproto.OrchestratorState{
 		Enabled:                true,
 		Phase:                  "plan_review",
-		PlannerSlot:            agentsvc.ProfileSlotPlanner,
-		ExecutorSlot:           agentsvc.ProfileSlotExecutor,
+		PlannerSlot:            agentproto.ProfileSlotPlanner,
+		ExecutorSlot:           agentproto.ProfileSlotExecutor,
 		ConsecutiveCmdFailures: count,
 	}
 	s.Schedulers.Orchestrator = orc
 
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(sess *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(sess *agentproto.Session) {
 			sess.Schedulers.Orchestrator = orc.Clone()
 		})
 	}
@@ -501,13 +502,13 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 		if gw := m.host.Gateway(); gw != nil {
 			gw.NotifyToolsChanged(s.ID)
 		}
-		m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
+		m.host.EmitSchedulerEvent(s.ID, agentproto.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   "two_failure_escalation",
 			FromPhase:   "execute",
 			ToPhase:     "plan_review",
-			FromSlot:    agentsvc.ProfileSlotExecutor,
-			ToSlot:      agentsvc.ProfileSlotPlanner,
+			FromSlot:    agentproto.ProfileSlotExecutor,
+			ToSlot:      agentproto.ProfileSlotPlanner,
 			Title:       fmt.Sprintf("Worker @%s promoted to Orchestrator plan_review", binding.MemberName),
 			Detail:      fmt.Sprintf("%d consecutive verification failures on %q", count, normCmd),
 			CreatedAtMs: m.nowFn().UnixMilli(),
@@ -523,7 +524,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 // OnTurnSettled implements P3 Swarm ParkGuard (GuardPrioritySwarmPark = 31).
 // If unread mentions targeting this member arrived after LastReadSeq, it idempotently blocks parking
 // at most once per maxMentionSeq (recording LastParkBlockedSeq) and returns SettledContinueTurn.
-func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	if s == nil || s.Schedulers.Swarm == nil || strings.TrimSpace(s.Schedulers.Swarm.SwarmID) == "" {
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
@@ -574,7 +575,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	// Record idempotency watermark before returning SettledContinueTurn.
 	binding.LastParkBlockedSeq = maxMentionSeq
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(sess *agentsvc.Session) {
+		_, _ = m.host.UpdateSession(s.ID, func(sess *agentproto.Session) {
 			if sess.Schedulers.Swarm != nil && maxMentionSeq > sess.Schedulers.Swarm.LastParkBlockedSeq {
 				sess.Schedulers.Swarm.LastParkBlockedSeq = maxMentionSeq
 			}

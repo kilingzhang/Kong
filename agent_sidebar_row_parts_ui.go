@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -39,8 +39,8 @@ type sidebarRowRenderCtx struct {
 	surf           agentSurfaceSpec
 	sideTones      agentSidebarTones
 	statusColors   sidebarSessionColors
-	sess           agentsvc.Session
-	proj           agentsvc.Project
+	sess           agentproto.Session
+	proj           agentproto.Project
 	previews       *agentSidebarPreviewRequests
 	keyPrefix      string
 	title          string
@@ -73,7 +73,7 @@ type sidebarRowRenderCtx struct {
 
 func (a *app) renderSidebarSessionRenameRow(
 	c *ui.Context, m UIMetrics, tx locales.Messages,
-	sess agentsvc.Session, keyPrefix, renameSource string, sessRowH float32,
+	sess agentproto.Session, keyPrefix, renameSource string, sessRowH float32,
 ) {
 	if a.agent.sidebarShelves.sidebarHoverCardID == sess.ID {
 		a.agent.sidebarShelves.sidebarHoverCardID = ""
@@ -779,7 +779,7 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 		ui.Text(c, formatSidebarDuration(tx, elapsed)).
 			FontSize(metaFontSize).FontWeight(500).FontFeatures("tnum").
 			TextColor(statusColors.running).SingleLine().Shrink(0)
-		if goal != nil && agentsvc.NormalizeThreadGoalStatus(goal.Status) == "active" {
+		if goal != nil && agentproto.NormalizeThreadGoalStatus(goal.Status) == "active" {
 			agentGoalIcon.standardView(c, statusColors.running).
 				Label(tx.AgentGoalTitle()).Tooltip(tx.AgentGoalTitle()).Shrink(0)
 		}

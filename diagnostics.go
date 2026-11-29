@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"io"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"log"
 	"os"
@@ -35,7 +35,7 @@ const (
 // codexSessionCopyID returns the canonical Session ID copied from session context menus.
 // When an upstream Codex thread ID is assigned, it matches `codex resume <id>`;
 // before the first turn starts, it falls back to Kong's local session ID.
-func agentSessionCopyID(sess agentsvc.Session) string {
+func agentSessionCopyID(sess agentproto.Session) string {
 	if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
 		return tid
 	}

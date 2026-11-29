@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -42,7 +43,7 @@ type WorktreeSetupScriptInput struct {
 	Branch         string
 	BaseRef        string
 	TrackedRepos   []string
-	Script         ProjectScript
+	Script         agentproto.ProjectScript
 	OnOutputLine   func(line string)
 }
 
@@ -73,13 +74,13 @@ func NewWorktreeSetupScriptRunner(pty SetupScriptPTY) *WorktreeSetupScriptRunner
 }
 
 // FindWorktreeSetupScript returns the first ProjectScript marked RunOnWorktreeCreate, if any.
-func FindWorktreeSetupScript(scripts []ProjectScript) (ProjectScript, bool) {
+func FindWorktreeSetupScript(scripts []agentproto.ProjectScript) (agentproto.ProjectScript, bool) {
 	for _, sc := range scripts {
 		if sc.RunOnWorktreeCreate && strings.TrimSpace(sc.Command) != "" {
 			return sc, true
 		}
 	}
-	return ProjectScript{}, false
+	return agentproto.ProjectScript{}, false
 }
 
 // Start launches input.Script inside a new persistent PTY bound to input.SessionID.

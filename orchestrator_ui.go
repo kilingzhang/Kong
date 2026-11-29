@@ -1,27 +1,27 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"strings"
 
-	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
-func (a *app) effectiveSessionOrchestrator(sv *agentSessionView, sess agentsvc.Session) *agentsvc.OrchestratorState {
+func (a *app) effectiveSessionOrchestrator(sv *agentSessionView, sess agentproto.Session) *agentproto.OrchestratorState {
 	if sv != nil && sv.orchestrator != nil {
 		return sv.orchestrator
 	}
 	return sess.Schedulers.Orchestrator
 }
 
-func isOrchestratorSessionRunning(sv *agentSessionView, sess agentsvc.Session) bool {
+func isOrchestratorSessionRunning(sv *agentSessionView, sess agentproto.Session) bool {
 	if sv != nil && strings.TrimSpace(sv.status) != "" {
 		return strings.EqualFold(strings.TrimSpace(sv.status), "running")
 	}
 	return strings.EqualFold(strings.TrimSpace(sess.Status), "running")
 }
 
-func orchestratorHasCompletedRound(sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+func orchestratorHasCompletedRound(sv *agentSessionView, sess agentproto.Session, orc *agentproto.OrchestratorState) bool {
 	if orc != nil && strings.TrimSpace(orc.ActivePlan) != "" {
 		return true
 	}
@@ -31,7 +31,7 @@ func orchestratorHasCompletedRound(sv *agentSessionView, sess agentsvc.Session, 
 	return sess.MessageCount > 0
 }
 
-func orchestratorSessionStatusLabel(tx locales.Messages, sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) string {
+func orchestratorSessionStatusLabel(tx locales.Messages, sv *agentSessionView, sess agentproto.Session, orc *agentproto.OrchestratorState) string {
 	if orc == nil || !orc.Enabled {
 		return tx.SchedOrcPhaseInactive()
 	}
@@ -44,7 +44,7 @@ func orchestratorSessionStatusLabel(tx locales.Messages, sv *agentSessionView, s
 	return orchestratorPhaseLabel(tx, orc)
 }
 
-func orchestratorPhaseLabel(tx locales.Messages, orc *agentsvc.OrchestratorState) string {
+func orchestratorPhaseLabel(tx locales.Messages, orc *agentproto.OrchestratorState) string {
 	if orc == nil || !orc.Enabled {
 		return tx.SchedOrcPhaseInactive()
 	}
@@ -74,7 +74,7 @@ func (a *app) availableComposerOrchestrations(tx locales.Messages) []composerMod
 	}
 }
 
-func (a *app) activePaneOrchestration(blk *UIBlock, pv *agentPaneView, sv *agentSessionView) (string, *agentsvc.OrchestratorState) {
+func (a *app) activePaneOrchestration(blk *UIBlock, pv *agentPaneView, sv *agentSessionView) (string, *agentproto.OrchestratorState) {
 	if blk != nil && blk.SessionID != "" {
 		sess, _ := a.agentFindSession(blk.SessionID)
 		if orc := a.effectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
@@ -98,7 +98,7 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 		if blk != nil && blk.SessionID != "" {
 			sv := a.agent.ensureSessionView(blk.SessionID)
 			pv.pendingOrchestrationID = ""
-			a.triggerOrchestratorEnable(blk.SessionID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+			a.triggerOrchestratorEnable(blk.SessionID, sv, agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor)
 			a.ensureOrchestratorSplitOpen(blk.ID, blk.SessionID)
 		} else {
 			pv.pendingOrchestrationID = orchestrationIDOrchestrator
@@ -113,17 +113,17 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 
 func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, plannerSlot, executorSlot string) {
 	if strings.TrimSpace(plannerSlot) == "" {
-		plannerSlot = agentsvc.ProfileSlotPlanner
+		plannerSlot = agentproto.ProfileSlotPlanner
 	}
 	if strings.TrimSpace(executorSlot) == "" {
-		executorSlot = agentsvc.ProfileSlotExecutor
+		executorSlot = agentproto.ProfileSlotExecutor
 	}
 	if sv != nil {
 		phase := "plan"
 		if sv.orchestrator != nil && sv.orchestrator.Enabled && strings.TrimSpace(sv.orchestrator.Phase) != "" {
 			phase = sv.orchestrator.Phase
 		}
-		sv.orchestrator = &agentsvc.OrchestratorState{
+		sv.orchestrator = &agentproto.OrchestratorState{
 			Enabled:      true,
 			Phase:        phase,
 			PlannerSlot:  plannerSlot,
@@ -155,11 +155,11 @@ func (a *app) triggerOrchestratorDisable(sessionID string, sv *agentSessionView)
 func (a *app) triggerOrchestratorForceReview(sessionID string, sv *agentSessionView) {
 	if sv != nil {
 		if sv.orchestrator == nil {
-			sv.orchestrator = &agentsvc.OrchestratorState{
+			sv.orchestrator = &agentproto.OrchestratorState{
 				Enabled:      true,
 				Phase:        "plan_review",
-				PlannerSlot:  agentsvc.ProfileSlotPlanner,
-				ExecutorSlot: agentsvc.ProfileSlotExecutor,
+				PlannerSlot:  agentproto.ProfileSlotPlanner,
+				ExecutorSlot: agentproto.ProfileSlotExecutor,
 			}
 		} else {
 			cp := sv.orchestrator.Clone()
@@ -295,10 +295,10 @@ func (a *app) handleAgentOrchestratorCommand(blockID, action, plannerSlot, execu
 	sess, _ := a.agentFindSession(blk.SessionID)
 	orc := a.effectiveSessionOrchestrator(sv, sess)
 	if plannerSlot == "" {
-		plannerSlot = agentsvc.ProfileSlotPlanner
+		plannerSlot = agentproto.ProfileSlotPlanner
 	}
 	if executorSlot == "" {
-		executorSlot = agentsvc.ProfileSlotExecutor
+		executorSlot = agentproto.ProfileSlotExecutor
 	}
 	switch action {
 	case "enable":
@@ -354,9 +354,9 @@ func (a *app) handleAgentSwarmCommand(blockID, action, argText, mode string) {
 				}
 			})
 		} else {
-			a.applyAgentSwarmBoardDelta(sessionID, agentsvc.SwarmBoardDelta{
+			a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
 				SwarmID: "swarm-" + sessionID,
-				Plan: &agentsvc.SwarmPlan{
+				Plan: &agentproto.SwarmPlan{
 					Goal: argText,
 					Mode: mode,
 				},

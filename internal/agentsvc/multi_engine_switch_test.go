@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,9 +27,9 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-neon",
 	})
 	if err != nil {
@@ -36,12 +37,12 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	}
 
 	// Bind 3 distinct engines on the same Session (Antigravity, Claude, OpenCode ACP).
-	updated, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
-		st.BindProviderThread(DriverClaude, "claude:default", "", "claude-thr-1", 2000)
-		st.BindProviderThread(DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
-		st.UserSelection = NormalizeExecutionProfile(ExecutionProfile{
-			Driver:             DriverACP,
+	updated, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 2000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
+		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverACP,
 			ProviderInstanceID: "acp:opencode",
 			Model:              "opencode/zen",
 		})
@@ -51,16 +52,16 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	if got := updated.NativeThreadIDForEngine(EngineAntigravity); got != "agy-thr-1" {
+	if got := updated.NativeThreadIDForEngine(agentproto.EngineAntigravity); got != "agy-thr-1" {
 		t.Fatalf("NativeThreadIDForEngine(antigravity) = %q, want agy-thr-1", got)
 	}
-	if got := updated.NativeThreadIDForEngine(EngineClaude); got != "claude-thr-1" {
+	if got := updated.NativeThreadIDForEngine(agentproto.EngineClaude); got != "claude-thr-1" {
 		t.Fatalf("NativeThreadIDForEngine(claude) = %q, want claude-thr-1", got)
 	}
-	if got := updated.NativeThreadIDForEngine(EngineOpenCode); got != "oc-thr-1" {
+	if got := updated.NativeThreadIDForEngine(agentproto.EngineOpenCode); got != "oc-thr-1" {
 		t.Fatalf("NativeThreadIDForEngine(opencode) = %q, want oc-thr-1", got)
 	}
-	if got := updated.NativeThreadIDForEngine(EngineCodex); got != "" {
+	if got := updated.NativeThreadIDForEngine(agentproto.EngineCodex); got != "" {
 		t.Fatalf("NativeThreadIDForEngine(codex) = %q, want empty", got)
 	}
 
@@ -68,12 +69,12 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-1-agy",
 				Status:      "completed",
 				StartedAtMs: 1000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u1", Kind: "user", Text: "First prompt on Antigravity", StartedAtMs: 1000},
 					{ID: "a1", Kind: "assistant", Text: "Antigravity answer 1", StartedAtMs: 1050},
 				},
@@ -82,7 +83,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 				TurnID:      "turn-3-agy",
 				Status:      "completed",
 				StartedAtMs: 3000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u3", Kind: "user", Text: "Back to Antigravity", StartedAtMs: 3000},
 					{ID: "a3", Kind: "assistant", Text: "Antigravity answer 3", StartedAtMs: 3050},
 				},
@@ -92,12 +93,12 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-2-claude",
 				Status:      "completed",
 				StartedAtMs: 2000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u2", Kind: "user", Text: "Second prompt on Claude", StartedAtMs: 2000},
 					{ID: "a2", Kind: "assistant", Text: "Claude answer 2", StartedAtMs: 2050},
 				},
@@ -107,12 +108,12 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	svc.saveLocalHistory(localHistoryNamespaceACP, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-4-oc",
 				Status:      "completed",
 				StartedAtMs: 4000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u4", Kind: "user", Text: "Fourth prompt on OpenCode", StartedAtMs: 4000},
 					{ID: "a4", Kind: "assistant", Text: "OpenCode answer 4", StartedAtMs: 4050},
 				},
@@ -192,16 +193,16 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 		Model:     "gemini-4-neon",
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
 		st.MessageCount = 1
 	})
 	if err != nil {
@@ -210,12 +211,12 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-1",
 				Status:      "completed",
 				StartedAtMs: 1000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u1", Kind: "user", Text: "Let us design the widget API", StartedAtMs: 1000},
 					{ID: "a1", Kind: "assistant", Text: "Agreed, let us use a streaming endpoint", StartedAtMs: 1050},
 				},
@@ -224,7 +225,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	})
 
 	// 1. First switch Antigravity -> Claude (no warm runtime available): fallback carries full_thread_summary!
-	claudeProfile := NormalizeExecutionProfile(ExecutionProfile{Driver: DriverClaude, ProviderInstanceID: "claude:default", Model: "claude-opus-4-6"})
+	claudeProfile := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default", Model: "claude-opus-4-6"})
 	decisionToClaude := svc.hooks.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: claudeProfile, Cwd: workspace})
 	if decisionToClaude.Kind != TransitionCreateWithHandoff || decisionToClaude.ResumeNativeThreadID != "" {
 		t.Fatalf("expected fresh create_with_handoff to Claude, got %+v", decisionToClaude)
@@ -242,8 +243,8 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	}
 
 	// 2. Claude completes turn 2, then user switches BACK to Antigravity -> delta_since_target_last_seen!
-	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverClaude, "claude:default", "", "claude-thr-2", 2000)
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-2", 2000)
 		st.UserSelection = claudeProfile
 		st.MessageCount = 2
 	})
@@ -253,12 +254,12 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-2",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-2",
 				Status:      "completed",
 				StartedAtMs: 2000,
-				Items: []TurnItem{
+				Items: []agentproto.TurnItem{
 					{ID: "u2", Kind: "user", Text: "Claude write the auth middleware", StartedAtMs: 2000},
 					{ID: "a2", Kind: "assistant", Text: "Auth middleware added in auth.go", StartedAtMs: 2050},
 				},
@@ -266,7 +267,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 		},
 	})
 
-	agyProfile := NormalizeExecutionProfile(ExecutionProfile{Driver: DriverACP, ProviderInstanceID: "acp:antigravity", Model: "gemini-4-neon"})
+	agyProfile := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity", Model: "gemini-4-neon"})
 	decisionBackAgy := svc.hooks.switcher.Evaluate(sess, LiveSessionSnapshot{}, TargetTurnConfig{Profile: agyProfile, Cwd: workspace})
 	if decisionBackAgy.Kind != TransitionCreateWithHandoff || decisionBackAgy.ResumeNativeThreadID != "agy-thr-1" {
 		t.Fatalf("expected return to Antigravity with ResumeNativeThreadID=agy-thr-1, got %+v", decisionBackAgy)
@@ -298,9 +299,9 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID:       proj.ID,
-		Engine:          EngineCodex,
+		Engine:          agentproto.EngineCodex,
 		Model:           "gpt-5.4",
 		ReasoningEffort: "medium",
 	})
@@ -309,23 +310,23 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 	}
 
 	// 1. Untouched empty session allows engine + model + effort update in place (same Session.ID).
-	updated, _, err := svc.SetSessionSelection(sess.ID, EngineClaude, "claude-opus-4-6", "high", "")
+	updated, _, err := svc.SetSessionSelection(sess.ID, agentproto.EngineClaude, "claude-opus-4-6", "high", "")
 	if err != nil {
 		t.Fatalf("SetSessionSelection on empty session: %v", err)
 	}
-	if updated.ID != sess.ID || updated.EffectiveEngine() != EngineClaude || updated.UserSelection.Model != "claude-opus-4-6" || updated.UserSelection.Effort != "high" {
+	if updated.ID != sess.ID || updated.EffectiveEngine() != agentproto.EngineClaude || updated.UserSelection.Model != "claude-opus-4-6" || updated.UserSelection.Effort != "high" {
 		t.Fatalf("unexpected empty-session selection: %+v", updated.UserSelection)
 	}
 
 	// 2. Started session: same-engine model/effort persists immediately.
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverClaude, "claude:default", "", "claude-thr-1", 1000)
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 1000)
 		st.MessageCount = 1
 	})
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	updated, _, err = svc.SetSessionSelection(sess.ID, EngineClaude, "claude-sonnet-4-6", "low", "default")
+	updated, _, err = svc.SetSessionSelection(sess.ID, agentproto.EngineClaude, "claude-sonnet-4-6", "low", "default")
 	if err != nil {
 		t.Fatalf("SetSessionSelection same-engine on started session: %v", err)
 	}
@@ -334,11 +335,11 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 	}
 
 	// 3. Started session: cross-engine SetSessionSelection is rejected (must apply on next sent turn).
-	if _, _, err := svc.SetSessionSelection(sess.ID, EngineCodex, "gpt-5.4", "high", ""); err == nil {
+	if _, _, err := svc.SetSessionSelection(sess.ID, agentproto.EngineCodex, "gpt-5.4", "high", ""); err == nil {
 		t.Fatal("expected error for cross-engine SetSessionSelection on started session")
 	}
 	cur, _, ok := svc.FindSession(sess.ID)
-	if !ok || cur.EffectiveEngine() != EngineClaude || cur.UserSelection.Model != "claude-sonnet-4-6" {
+	if !ok || cur.EffectiveEngine() != agentproto.EngineClaude || cur.UserSelection.Model != "claude-sonnet-4-6" {
 		t.Fatalf("started session must remain untouched after rejected cross-engine set, got %+v", cur.UserSelection)
 	}
 }
@@ -350,7 +351,7 @@ type crossEngineSteerMockDriver struct {
 	hasBgTasks      bool
 	interruptCalls  int
 	startedPrompts  []string
-	startedHandoffs []*HandoffBundle
+	startedHandoffs []*agentproto.HandoffBundle
 	startedModels   []string
 	activeSessions  map[string]*crossEngineSteerMockSession
 	onStartEmitPart string
@@ -380,10 +381,10 @@ func (d *crossEngineSteerMockDriver) OpenSession(_ context.Context, cfg Provider
 	d.mu.Unlock()
 	return s, nil
 }
-func (d *crossEngineSteerMockDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+func (d *crossEngineSteerMockDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
 	return nil, nil
 }
-func (d *crossEngineSteerMockDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+func (d *crossEngineSteerMockDriver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
 	return nil, nil
 }
 func (d *crossEngineSteerMockDriver) Close() error { return nil }
@@ -446,20 +447,20 @@ func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderT
 	s.mu.Unlock()
 
 	if s.cfg.OnEvent != nil {
-		s.cfg.OnEvent(SessionEvent{
+		s.cfg.OnEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: s.cfg.SessionID,
 			ThreadID:  s.NativeThreadID(),
 			TurnID:    turnID,
 		})
 		if partText != "" {
-			s.cfg.OnEvent(SessionEvent{
+			s.cfg.OnEvent(agentproto.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.cfg.SessionID,
 				ThreadID:  s.NativeThreadID(),
 				TurnID:    turnID,
 				ItemID:    turnID + "-partial",
-				Item: &TurnItem{
+				Item: &agentproto.TurnItem{
 					ID:     turnID + "-partial",
 					Kind:   "assistant",
 					Text:   partText,
@@ -491,7 +492,7 @@ func (s *crossEngineSteerMockSession) finishTurn(status string) {
 	if tid == "" || s.cfg.OnEvent == nil {
 		return
 	}
-	s.cfg.OnEvent(SessionEvent{
+	s.cfg.OnEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.cfg.SessionID,
 		ThreadID:  s.NativeThreadID(),
@@ -514,8 +515,8 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		var (
 			mu              sync.Mutex
 			statuses        []string
-			switchEvs       []SchedulerEventMeta
-			turnEnded       []SessionEvent
+			switchEvs       []agentproto.SchedulerEventMeta
+			turnEnded       []agentproto.SessionEvent
 			minActiveTurns  atomic.Int64
 			idleDipObserved atomic.Bool
 			recordStat      atomic.Bool
@@ -540,7 +541,7 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		var err error
 		svc, err = New(Options{
 			StateDir: t.TempDir(),
-			OnIndexChanged: func(snap IndexSnapshot) {
+			OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 				if !recordStat.Load() {
 					return
 				}
@@ -551,13 +552,13 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 				}
 				mu.Unlock()
 			},
-			OnSessionEvent: func(ev SessionEvent) {
+			OnSessionEvent: func(ev agentproto.SessionEvent) {
 				observeActive()
 				mu.Lock()
 				if ev.Type == "turn_completed" {
 					turnEnded = append(turnEnded, ev)
 				}
-				if ev.Type == "scheduler_event" && ev.SchedulerEvent != nil && ev.SchedulerEvent.EventKind == EventKindProviderSwitch {
+				if ev.Type == "scheduler_event" && ev.SchedulerEvent != nil && ev.SchedulerEvent.EventKind == agentproto.EventKindProviderSwitch {
 					switchEvs = append(switchEvs, *ev.SchedulerEvent)
 				}
 				mu.Unlock()
@@ -569,11 +570,11 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		defer func() { _ = svc.Close() }()
 
 		claudeDrv := &crossEngineSteerMockDriver{
-			name:            DriverClaude,
+			name:            agentproto.DriverClaude,
 			onStartEmitPart: "Claude partial analysis before steer",
 		}
 		acpDrv := &crossEngineSteerMockDriver{
-			name: DriverACP,
+			name: agentproto.DriverACP,
 			onOpenHook: func() {
 				observeActive()
 				time.Sleep(15 * time.Millisecond)
@@ -592,9 +593,9 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineClaude,
+			Engine:    agentproto.EngineClaude,
 			Model:     "claude-opus-4-6",
 		})
 		if err != nil {
@@ -602,24 +603,24 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 
 		ctx := context.Background()
-		if _, turn1, err := svc.StartTurnWithOptions(ctx, sess.ID, "Investigate logs", TurnOptions{}); err != nil || turn1 == "" {
+		if _, turn1, err := svc.StartTurnWithOptions(ctx, sess.ID, "Investigate logs", agentproto.TurnOptions{}); err != nil || turn1 == "" {
 			t.Fatalf("StartTurnWithOptions turn1: turn=%q err=%v", turn1, err)
 		}
 
 		// Queue a priority same-engine item #1 and a cross-engine Antigravity item #2.
-		q1, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+		q1, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID: sess.ID,
 			Prompt:    "Follow up after handoff",
-			Engine:    EngineClaude,
+			Engine:    agentproto.EngineClaude,
 			Priority:  true,
 		})
 		if err != nil || q1.Queued == nil {
 			t.Fatalf("EnqueueTurn q1: res=%+v err=%v", q1, err)
 		}
-		q2, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+		q2, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID: sess.ID,
 			Prompt:    "Take over on Gemini now",
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 			Model:     "gemini-4-neon",
 		})
 		if err != nil || q2.Queued == nil {
@@ -653,7 +654,7 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		if res.Steered {
 			t.Fatalf("expected Steered=false for cross-engine handoff turn")
 		}
-		if res.TurnID == "" || res.Session.EffectiveEngine() != EngineAntigravity {
+		if res.TurnID == "" || res.Session.EffectiveEngine() != agentproto.EngineAntigravity {
 			t.Fatalf("expected active session switched to antigravity with new turn, got engine=%q turn=%q", res.Session.EffectiveEngine(), res.TurnID)
 		}
 		if len(res.QueuedTurns) != 1 || res.QueuedTurns[0].ID != q1.Queued.ID {
@@ -670,7 +671,7 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 
 		acpDrv.mu.Lock()
 		agyPrompts := append([]string(nil), acpDrv.startedPrompts...)
-		agyHandoffs := append([]*HandoffBundle(nil), acpDrv.startedHandoffs...)
+		agyHandoffs := append([]*agentproto.HandoffBundle(nil), acpDrv.startedHandoffs...)
 		agyModels := append([]string(nil), acpDrv.startedModels...)
 		agySess := acpDrv.activeSessions[sess.ID]
 		acpDrv.mu.Unlock()
@@ -695,7 +696,7 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 			mu.Unlock()
 			t.Fatalf("expected interrupted turn_completed with WillContinue=true, got %+v", turnEnded)
 		}
-		if len(switchEvs) != 1 || switchEvs[0].FromPhase != EngineClaude || switchEvs[0].ToPhase != EngineAntigravity {
+		if len(switchEvs) != 1 || switchEvs[0].FromPhase != agentproto.EngineClaude || switchEvs[0].ToPhase != agentproto.EngineAntigravity {
 			mu.Unlock()
 			t.Fatalf("expected provider_switch event claude->antigravity, got %+v", switchEvs)
 		}
@@ -738,8 +739,8 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 		defer func() { _ = svc.Close() }()
 
-		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude}
-		acpDrv := &crossEngineSteerMockDriver{name: DriverACP, onStartEmitPart: "Gemini draft"}
+		claudeDrv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude}
+		acpDrv := &crossEngineSteerMockDriver{name: agentproto.DriverACP, onStartEmitPart: "Gemini draft"}
 		svc.RegisterDriver(claudeDrv)
 		svc.RegisterDriver(acpDrv)
 
@@ -747,9 +748,9 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 			Model:     "gemini-4-neon",
 		})
 		if err != nil {
@@ -757,19 +758,19 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 
 		ctx := context.Background()
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Draft with Gemini", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Draft with Gemini", agentproto.TurnOptions{}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
-		gotSess, turn2, steered, err := svc.SteerTurnDetailed(ctx, StartTurnOptions{
+		gotSess, turn2, steered, err := svc.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{
 			SessionID: sess.ID,
 			Prompt:    "Switch directly to Claude",
-			Engine:    EngineClaude,
+			Engine:    agentproto.EngineClaude,
 			Model:     "claude-opus-4-6",
 		})
 		if err != nil {
 			t.Fatalf("SteerTurnDetailed cross-engine: %v", err)
 		}
-		if steered || turn2 == "" || gotSess.EffectiveEngine() != EngineClaude {
+		if steered || turn2 == "" || gotSess.EffectiveEngine() != agentproto.EngineClaude {
 			t.Fatalf("unexpected direct cross-engine steer result: engine=%q turn=%q steered=%v", gotSess.EffectiveEngine(), turn2, steered)
 		}
 		acpDrv.mu.Lock()
@@ -787,8 +788,8 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 		defer func() { _ = svc.Close() }()
 
-		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude, hasBgTasks: true}
-		acpDrv := &crossEngineSteerMockDriver{name: DriverACP}
+		claudeDrv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude, hasBgTasks: true}
+		acpDrv := &crossEngineSteerMockDriver{name: agentproto.DriverACP}
 		svc.RegisterDriver(claudeDrv)
 		svc.RegisterDriver(acpDrv)
 
@@ -796,22 +797,22 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineClaude,
+			Engine:    agentproto.EngineClaude,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
 		}
 
 		ctx := context.Background()
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Run background agent", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Run background agent", agentproto.TurnOptions{}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
-		enq, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+		enq, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID: sess.ID,
 			Prompt:    "Switch to Gemini",
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 		})
 		if err != nil || enq.Queued == nil {
 			t.Fatalf("EnqueueTurn: %v", err)
@@ -837,8 +838,8 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 		defer func() { _ = svc.Close() }()
 
-		claudeDrv := &crossEngineSteerMockDriver{name: DriverClaude}
-		acpDrv := &crossEngineSteerMockDriver{name: DriverACP, startErr: errors.New("target engine unavailable")}
+		claudeDrv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude}
+		acpDrv := &crossEngineSteerMockDriver{name: agentproto.DriverACP, startErr: errors.New("target engine unavailable")}
 		svc.RegisterDriver(claudeDrv)
 		svc.RegisterDriver(acpDrv)
 
@@ -846,22 +847,22 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AddProject: %v", err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 			ProjectID: proj.ID,
-			Engine:    EngineClaude,
+			Engine:    agentproto.EngineClaude,
 		})
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
 		}
 
 		ctx := context.Background()
-		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running turn", TurnOptions{}); err != nil {
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running turn", agentproto.TurnOptions{}); err != nil {
 			t.Fatalf("StartTurnWithOptions: %v", err)
 		}
-		enq, err := svc.EnqueueTurn(ctx, StartTurnOptions{
+		enq, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID: sess.ID,
 			Prompt:    "Switch to broken target",
-			Engine:    EngineAntigravity,
+			Engine:    agentproto.EngineAntigravity,
 		})
 		if err != nil || enq.Queued == nil {
 			t.Fatalf("EnqueueTurn: %v", err)
@@ -895,20 +896,20 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,
-		Engine:    EngineAntigravity,
+		Engine:    agentproto.EngineAntigravity,
 	})
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
 
-	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
-		st.BindProviderThread(DriverClaude, "claude:default", "", "claude-thr-1", 2000)
-		st.BindProviderThread(DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
-		st.UserSelection = NormalizeExecutionProfile(ExecutionProfile{
-			Driver:             DriverACP,
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-1", 1000)
+		st.BindProviderThread(agentproto.DriverClaude, "claude:default", "", "claude-thr-1", 2000)
+		st.BindProviderThread(agentproto.DriverACP, "acp:opencode", "", "oc-thr-1", 4000)
+		st.UserSelection = agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverACP,
 			ProviderInstanceID: "acp:opencode",
 		})
 		st.MessageCount = 4
@@ -920,60 +921,60 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-1-agy",
 				Status:      "completed",
 				StartedAtMs: 1000,
-				Items:       []TurnItem{{ID: "u1", Kind: "user", Text: "Turn 1", StartedAtMs: 1000}},
+				Items:       []agentproto.TurnItem{{ID: "u1", Kind: "user", Text: "Turn 1", StartedAtMs: 1000}},
 			},
 			{
 				TurnID:      "turn-3-agy",
 				Status:      "completed",
 				StartedAtMs: 3000,
-				Items:       []TurnItem{{ID: "u3", Kind: "user", Text: "Turn 3", StartedAtMs: 3000}},
+				Items:       []agentproto.TurnItem{{ID: "u3", Kind: "user", Text: "Turn 3", StartedAtMs: 3000}},
 			},
 		},
 	})
 	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-2-claude",
 				Status:      "completed",
 				StartedAtMs: 2000,
-				Items:       []TurnItem{{ID: "u2", Kind: "user", Text: "Turn 2", StartedAtMs: 2000}},
+				Items:       []agentproto.TurnItem{{ID: "u2", Kind: "user", Text: "Turn 2", StartedAtMs: 2000}},
 			},
 		},
 	})
 	svc.saveLocalHistory(localHistoryNamespaceACP, sess.ID, persistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
-		Turns: []HydrateTurn{
+		Turns: []agentproto.HydrateTurn{
 			{
 				TurnID:      "turn-4-oc",
 				Status:      "completed",
 				StartedAtMs: 4000,
-				Items:       []TurnItem{{ID: "u4", Kind: "user", Text: "Turn 4", StartedAtMs: 4000}},
+				Items:       []agentproto.TurnItem{{ID: "u4", Kind: "user", Text: "Turn 4", StartedAtMs: 4000}},
 			},
 		},
 	})
-	svc.EmitSchedulerEvent(sess.ID, SchedulerEventMeta{
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
 		Module:       "switch",
-		EventKind:    EventKindProviderSwitch,
+		EventKind:    agentproto.EventKindProviderSwitch,
 		ReasonCode:   "full_thread_summary",
-		FromPhase:    EngineAntigravity,
-		ToPhase:      EngineClaude,
+		FromPhase:    agentproto.EngineAntigravity,
+		ToPhase:      agentproto.EngineClaude,
 		TargetTurnID: "turn-2-claude",
 		CreatedAtMs:  1999,
 	})
-	svc.EmitSchedulerEvent(sess.ID, SchedulerEventMeta{
+	svc.EmitSchedulerEvent(sess.ID, agentproto.SchedulerEventMeta{
 		Module:       "switch",
-		EventKind:    EventKindProviderSwitch,
+		EventKind:    agentproto.EventKindProviderSwitch,
 		ReasonCode:   "full_thread_summary",
-		FromPhase:    EngineAntigravity,
-		ToPhase:      EngineOpenCode,
+		FromPhase:    agentproto.EngineAntigravity,
+		ToPhase:      agentproto.EngineOpenCode,
 		TargetTurnID: "turn-4-oc",
 		CreatedAtMs:  3999,
 	})

@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -72,7 +72,7 @@ type liveActivityPusher struct {
 	mu            sync.Mutex
 	closed        bool
 	devices       map[string]*liveActivityDeviceRecord
-	lastSnap      agentsvc.IndexSnapshot
+	lastSnap      agentproto.IndexSnapshot
 	hasSnap       bool
 	debounceTimer *time.Timer
 	retryTimer    *time.Timer
@@ -442,7 +442,7 @@ func (p *liveActivityPusher) Status() kongrpc.LiveActivityStatusOutput {
 
 // NotifyIndex updates the cached agent index snapshot and schedules an
 // event-driven push check (0 work when no devices are registered).
-func (p *liveActivityPusher) NotifyIndex(snap agentsvc.IndexSnapshot) {
+func (p *liveActivityPusher) NotifyIndex(snap agentproto.IndexSnapshot) {
 	if p == nil {
 		return
 	}
@@ -459,7 +459,7 @@ func (p *liveActivityPusher) NotifyIndex(snap agentsvc.IndexSnapshot) {
 
 // NotifySessionEvent reacts only to high-level lifecycle transitions (never
 // token-by-token stream deltas) so idle and streaming CPU overhead stay minimal.
-func (p *liveActivityPusher) NotifySessionEvent(ev agentsvc.SessionEvent) {
+func (p *liveActivityPusher) NotifySessionEvent(ev agentproto.SessionEvent) {
 	if p == nil {
 		return
 	}

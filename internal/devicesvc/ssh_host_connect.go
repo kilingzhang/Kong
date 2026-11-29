@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"net"
 	"net/netip"
 	"os/exec"
@@ -87,7 +88,7 @@ func (h *SSHHost) connectLocked(ctx context.Context) (*HostReady, error) {
 		return nil, err
 	}
 	if h.onStatus != nil {
-		h.onStatus(HostStatusStarting, "")
+		h.onStatus(kongproto.HostStatusStarting, "")
 	}
 	var started sshStartedPayload
 	if err := json.Unmarshal([]byte(raw), &started); err != nil {
@@ -194,7 +195,7 @@ func (h *SSHHost) connectLocked(ctx context.Context) (*HostReady, error) {
 			},
 			AgentDevice: agentEP,
 		}
-		ready.Devices = NewHubOperations(h.cfg.ID, hubOrigin, h.httpClient, h.runRemote, func(c context.Context, p Platform) bool {
+		ready.Devices = NewHubOperations(h.cfg.ID, hubOrigin, h.httpClient, h.runRemote, func(c context.Context, p kongproto.Platform) bool {
 			h.mu.RLock()
 			for _, pa := range h.summary.Platforms {
 				if pa.Platform == p && pa.Available {
@@ -220,7 +221,7 @@ func (h *SSHHost) connectLocked(ctx context.Context) (*HostReady, error) {
 		h.ready = ready
 		h.mu.Unlock()
 		if h.onStatus != nil {
-			h.onStatus(HostStatusReady, "")
+			h.onStatus(kongproto.HostStatusReady, "")
 		}
 		go h.monitorTunnel(done, ready)
 		return ready, nil
@@ -274,7 +275,7 @@ reconnect:
 		return
 	}
 	if h.onStatus != nil {
-		h.onStatus(HostStatusStarting, "Reconnecting to device host…")
+		h.onStatus(kongproto.HostStatusStarting, "Reconnecting to device host…")
 	}
 	h.opMu.Lock()
 	h.closeTunnelLocked()
@@ -299,7 +300,7 @@ reconnect:
 			return
 		}
 		if h.onStatus != nil {
-			h.onStatus(HostStatusFailed, err.Error())
+			h.onStatus(kongproto.HostStatusFailed, err.Error())
 		}
 		delay = min(delay*2, 30*time.Second)
 	}
@@ -321,13 +322,13 @@ func (h *SSHHost) EnsureReady(ctx context.Context, onPhase PhaseCallback) (*Host
 	}
 	if onPhase != nil {
 		if s.HubInstalled {
-			onPhase(HostStatusStarting, "")
+			onPhase(kongproto.HostStatusStarting, "")
 		} else {
-			var hubVer *ToolVersion
+			var hubVer *kongproto.ToolVersion
 			if s.Tools != nil {
 				hubVer = &s.Tools.Hub
 			}
-			onPhase(HostStatusInstalling, ToolInstallMessage("device hub", hubVer))
+			onPhase(kongproto.HostStatusInstalling, kongproto.ToolInstallMessage("device hub", hubVer))
 		}
 	}
 	return h.connectLocked(ctx)
@@ -347,13 +348,13 @@ func (h *SSHHost) EnsureAgentReady(ctx context.Context, onPhase PhaseCallback) (
 	h.mu.RUnlock()
 	if onPhase != nil {
 		if s.AgentDeviceInstalled {
-			onPhase(HostStatusStarting, "")
+			onPhase(kongproto.HostStatusStarting, "")
 		} else {
-			var agentVer *ToolVersion
+			var agentVer *kongproto.ToolVersion
 			if s.Tools != nil {
 				agentVer = &s.Tools.Agent
 			}
-			onPhase(HostStatusInstalling, ToolInstallMessage("agent tools", agentVer))
+			onPhase(kongproto.HostStatusInstalling, kongproto.ToolInstallMessage("agent tools", agentVer))
 		}
 	}
 	h.wantsAgent = true
@@ -393,8 +394,8 @@ func (h *SSHHost) Stop(ctx context.Context) {
 }
 
 // ValidateSSHHostConfig validates an SSH host configuration before saving.
-func ValidateSSHHostConfig(cfg SSHHostConfig) error {
-	if strings.TrimSpace(cfg.ID) == "" || cfg.ID == LocalHostID {
+func ValidateSSHHostConfig(cfg kongproto.SSHHostConfig) error {
+	if strings.TrimSpace(cfg.ID) == "" || cfg.ID == kongproto.LocalHostID {
 		return fmt.Errorf("invalid SSH host id %q", cfg.ID)
 	}
 	if strings.TrimSpace(cfg.Label) == "" {
@@ -411,7 +412,7 @@ func ValidateSSHHostConfig(cfg SSHHostConfig) error {
 }
 
 // Ensure filepath is used if needed for identity file normalization.
-func normalizeSSHHostConfig(cfg SSHHostConfig) SSHHostConfig {
+func normalizeSSHHostConfig(cfg kongproto.SSHHostConfig) kongproto.SSHHostConfig {
 	cfg.Kind = "ssh"
 	cfg.ID = strings.TrimSpace(cfg.ID)
 	cfg.Label = strings.TrimSpace(cfg.Label)
@@ -525,7 +526,7 @@ func isLocalSSHConfig(
 // IsLocalSSHHost returns true if the configured SSH host resolves directly to
 // the current machine on port 22 without ProxyCommand/ProxyJump, matching T3 Code's
 // localSshDeviceHost deduplication.
-func IsLocalSSHHost(ctx context.Context, cfg SSHHostConfig) bool {
+func IsLocalSSHHost(ctx context.Context, cfg kongproto.SSHHostConfig) bool {
 	sshBin, err := exec.LookPath("ssh")
 	if err != nil {
 		return false

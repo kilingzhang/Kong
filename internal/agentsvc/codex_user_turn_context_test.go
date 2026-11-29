@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -163,7 +164,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "session_bootstrap", Content: "using-ryugi bootstrap instructions"},
 		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 1</kong_extension_context>`},
 	)
-	turnOpts1 := agentsvc.ExportToTurnOptions(agentsvc.StartTurnOptions{
+	turnOpts1 := agentsvc.ExportToTurnOptions(agentproto.StartTurnOptions{
 		SessionID:    sess.ID,
 		Prompt:       "First prompt",
 		ExtraContext: "Reply in English.",
@@ -178,7 +179,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	bridge.setBlocks(
 		agentsvc.ExtensionContextBlock{PluginID: "artideck", Label: "selection_context", Content: `<kong_extension_context plugin="artideck" label="selection_context">Unread 2</kong_extension_context>`},
 	)
-	_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Second prompt", agentsvc.TurnOptions{})
+	_, turn2, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Second prompt", agentproto.TurnOptions{})
 	if err != nil {
 		t.Fatalf("turn 2: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 
 	// Turn 3: no extension blocks, ExtraContext via EnqueueTurn path.
 	bridge.setBlocks()
-	enq, err := svc.EnqueueTurn(context.Background(), agentsvc.StartTurnOptions{
+	enq, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{
 		SessionID:    sess.ID,
 		Prompt:       "Third prompt",
 		ExtraContext: "Another per-turn hint.",
@@ -220,7 +221,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		!strings.Contains(turnInputTexts[0], "Reply in English.") {
 		t.Fatalf("turn 1 missing expected UserTurnContext:\n%s", turnInputTexts[0])
 	}
-	if got := agentsvc.StripConversationContext(turnInputTexts[0], sess); got != "First prompt" {
+	if got := agentproto.StripConversationContext(turnInputTexts[0], sess); got != "First prompt" {
 		t.Fatalf("turn 1 stripped prompt = %q, want %q", got, "First prompt")
 	}
 
@@ -229,7 +230,7 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		strings.Contains(turnInputTexts[1], "Reply in English.") {
 		t.Fatalf("turn 2 unexpected UserTurnContext:\n%s", turnInputTexts[1])
 	}
-	if got := agentsvc.StripConversationContext(turnInputTexts[1], sess); got != "Second prompt" {
+	if got := agentproto.StripConversationContext(turnInputTexts[1], sess); got != "Second prompt" {
 		t.Fatalf("turn 2 stripped prompt = %q, want %q", got, "Second prompt")
 	}
 
@@ -237,14 +238,14 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 		!strings.Contains(turnInputTexts[2], "Another per-turn hint.") {
 		t.Fatalf("turn 3 unexpected UserTurnContext:\n%s", turnInputTexts[2])
 	}
-	if got := agentsvc.StripConversationContext(turnInputTexts[2], sess); got != "Third prompt" {
+	if got := agentproto.StripConversationContext(turnInputTexts[2], sess); got != "Third prompt" {
 		t.Fatalf("turn 3 stripped prompt = %q, want %q", got, "Third prompt")
 	}
 }
 
 func TestStripConversationContextHandlesSideChatWrappingUserTurnContext(t *testing.T) {
-	sess := agentsvc.Session{
-		SideChat: &agentsvc.SideChatState{
+	sess := agentproto.Session{
+		SideChat: &agentproto.SideChatState{
 			ForkedFromParent: true,
 			ContextFraming:   agentsvc.TestSideChatFraming,
 			MergeBackPrefix:  agentsvc.TestMakeMergeBackPrefix("side digest"),
@@ -256,13 +257,13 @@ func TestStripConversationContextHandlesSideChatWrappingUserTurnContext(t *testi
 
 	// Side-chat framing wrapping UserTurnContext (Codex first side-chat turn).
 	sideWrapped := agentsvc.TestSideChatFraming + agentsvc.TestConversationContextSeparator + userTurnPrompt
-	if got := agentsvc.StripConversationContext(sideWrapped, sess); got != "What changed?" {
+	if got := agentproto.StripConversationContext(sideWrapped, sess); got != "What changed?" {
 		t.Fatalf("side-chat wrapped StripConversationContext = %q, want %q", got, "What changed?")
 	}
 
 	// Merge-back prefix wrapping UserTurnContext (Codex merge-back turn).
 	mergeWrapped := agentsvc.TestMakeMergeBackPrefix("side digest") + agentsvc.TestConversationContextSeparator + userTurnPrompt
-	if got := agentsvc.StripConversationContext(mergeWrapped, sess); got != "What changed?" {
+	if got := agentproto.StripConversationContext(mergeWrapped, sess); got != "What changed?" {
 		t.Fatalf("merge-back wrapped StripConversationContext = %q, want %q", got, "What changed?")
 	}
 }

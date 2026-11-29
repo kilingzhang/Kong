@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"strings"
@@ -513,7 +513,7 @@ func (a *app) renderAgentExtensionArtifactCard(c *ui.Context, args extensionArti
 		kindBadge = "ARTIFACT"
 	}
 	pluginLabel := strings.TrimSpace(card.PluginName)
-	if pluginLabel == "" || (agentsvc.IsArtideckPluginID(card.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+	if pluginLabel == "" || (agentproto.IsArtideckPluginID(card.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
 		pluginLabel = "Artideck"
 	}
 	title := strings.TrimSpace(card.Title)
@@ -562,7 +562,7 @@ func (a *app) renderAgentExtensionEventCard(
 	}
 	ev := item.ExtensionEvent
 	pluginLabel := strings.TrimSpace(ev.PluginName)
-	if pluginLabel == "" || (agentsvc.IsArtideckPluginID(ev.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+	if pluginLabel == "" || (agentproto.IsArtideckPluginID(ev.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
 		pluginLabel = "Artideck"
 	}
 

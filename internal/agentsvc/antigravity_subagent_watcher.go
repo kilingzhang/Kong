@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,7 @@ func antigravitySiblingDBPath(parentDBPath, childConvID string) string {
 func (s *Service) upsertAntigravityChildSubagentSession(
 	parentSessionID, parentThreadID, parentTurnID string,
 	fallbackStartMs int64,
-	sub *SubagentStateMeta,
+	sub *agentproto.SubagentStateMeta,
 ) (created bool, changed bool) {
 	if s == nil || sub == nil || strings.TrimSpace(sub.ThreadID) == "" || strings.TrimSpace(parentSessionID) == "" {
 		return false, false
@@ -42,21 +43,21 @@ func (s *Service) upsertAntigravityChildSubagentSession(
 	convID := strings.TrimSpace(sub.ThreadID)
 	status := strings.ToLower(strings.TrimSpace(sub.Status))
 	if status == "" {
-		status = SubagentStatusRunning
+		status = agentproto.SubagentStatusRunning
 	}
 	if sub.SubagentID == "" || !strings.Contains(sub.SubagentID, convID) {
 		sub.SubagentID = "antigravity:" + convID
 	}
 	if sub.Title == "" {
-		sub.Title = FormatSubagentDisplayTitle("", sub.Role, sub.Message, convID)
+		sub.Title = agentproto.FormatSubagentDisplayTitle("", sub.Role, sub.Message, convID)
 	}
 	startMs := firstNonZeroInt64(sub.StartedAtMs, fallbackStartMs)
 	completedMs := sub.CompletedAtMs
-	if IsSubagentSettledStatus(status) && completedMs <= 0 {
+	if agentproto.IsSubagentSettledStatus(status) && completedMs <= 0 {
 		completedMs = time.Now().UnixMilli()
 		sub.CompletedAtMs = completedMs
 	}
-	childSess, _, wasCreated, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	childSess, _, wasCreated, uErr := s.store.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSessionID,
 		ParentThreadID:  parentThreadID,
 		ParentTurnID:    parentTurnID,
@@ -64,7 +65,7 @@ func (s *Service) upsertAntigravityChildSubagentSession(
 		SubagentID:      sub.SubagentID,
 		Role:            sub.Role,
 		Title:           sub.Title,
-		Origin:          SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Model:           sub.Model,
 		Status:          status,
 		Prompt:          sub.Message,
@@ -77,9 +78,9 @@ func (s *Service) upsertAntigravityChildSubagentSession(
 	}
 	prevSessID := sub.SessionID
 	sub.SessionID = childSess.ID
-	if childSess.UserSelection.Driver != DriverACP || childSess.UserSelection.ProviderInstanceID != "acp:antigravity" {
-		_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-			st.UserSelection.Driver = DriverACP
+	if childSess.UserSelection.Driver != agentproto.DriverACP || childSess.UserSelection.ProviderInstanceID != "acp:antigravity" {
+		_, _, _ = s.store.UpdateSession(childSess.ID, func(st *agentproto.Session) {
+			st.UserSelection.Driver = agentproto.DriverACP
 			st.UserSelection.ProviderInstanceID = "acp:antigravity"
 		})
 	}
@@ -89,7 +90,7 @@ func (s *Service) upsertAntigravityChildSubagentSession(
 func (s *Service) syncAntigravitySubagentSessions(
 	parentSessionID, parentThreadID, parentTurnID string,
 	fallbackStartMs int64,
-	it *TurnItem,
+	it *agentproto.TurnItem,
 ) (anyCreated bool, anyChanged bool) {
 	if it == nil || len(it.Subagents) == 0 {
 		return false, false
@@ -109,38 +110,38 @@ func (s *Service) syncAntigravitySubagentSessions(
 	return anyCreated, anyChanged
 }
 
-func computeAggregateAntigravitySubagentStatus(subs []SubagentStateMeta) (status string, anyActive bool, allWaiting bool) {
+func computeAggregateAntigravitySubagentStatus(subs []agentproto.SubagentStateMeta) (status string, anyActive bool, allWaiting bool) {
 	if len(subs) == 0 {
-		return SubagentStatusCompleted, false, false
+		return agentproto.SubagentStatusCompleted, false, false
 	}
 	var runningCount, waitingCount, failedCount, interruptedCount, completedCount int
 	for _, sub := range subs {
 		switch strings.ToLower(strings.TrimSpace(sub.Status)) {
-		case SubagentStatusSpawning, SubagentStatusRunning, "":
+		case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning, "":
 			runningCount++
-		case SubagentStatusWaiting:
+		case agentproto.SubagentStatusWaiting:
 			waitingCount++
-		case SubagentStatusFailed:
+		case agentproto.SubagentStatusFailed:
 			failedCount++
-		case SubagentStatusInterrupted:
+		case agentproto.SubagentStatusInterrupted:
 			interruptedCount++
 		default:
 			completedCount++
 		}
 	}
 	if runningCount > 0 {
-		return SubagentStatusRunning, true, false
+		return agentproto.SubagentStatusRunning, true, false
 	}
 	if waitingCount > 0 {
-		return SubagentStatusWaiting, true, true
+		return agentproto.SubagentStatusWaiting, true, true
 	}
 	if failedCount > 0 && completedCount == 0 {
-		return SubagentStatusFailed, false, false
+		return agentproto.SubagentStatusFailed, false, false
 	}
 	if interruptedCount > 0 && completedCount == 0 && failedCount == 0 {
-		return SubagentStatusInterrupted, false, false
+		return agentproto.SubagentStatusInterrupted, false, false
 	}
-	return SubagentStatusCompleted, false, false
+	return agentproto.SubagentStatusCompleted, false, false
 }
 
 func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRef) {
@@ -178,7 +179,7 @@ func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRe
 		pollOnce := func() (bool, time.Duration) {
 			s.agy.rt.mu.Lock()
 			stillActive := s.agy.rt.detachedTools[ts.threadID] != nil && s.agy.rt.detachedTools[ts.threadID][ts.toolCallID] == ref
-			var itemSnapshot TurnItem
+			var itemSnapshot agentproto.TurnItem
 			var startedAt time.Time
 			var prevStalledMs int64
 			if stillActive {
@@ -251,14 +252,14 @@ func isAntigravitySubagentPlaceholderTitle(s string) bool {
 func (s *Service) reconcileAntigravitySubagentFromDB(
 	dbPath string,
 	turnStartedAtMs int64,
-	it *TurnItem,
+	it *agentproto.TurnItem,
 	launches []usagesvc.AntigravitySubagentLaunch,
 	used map[string]bool,
 ) bool {
 	if it == nil || len(launches) == 0 {
 		return false
 	}
-	bound := s.bindAntigravitySubagentLaunches(it, turnStartedAtMs, SubagentStatusRunning, launches, used)
+	bound := s.bindAntigravitySubagentLaunches(it, turnStartedAtMs, agentproto.SubagentStatusRunning, launches, used)
 	if !bound && !hasAntigravityAsyncChildThreads(*it) {
 		return false
 	}
@@ -272,7 +273,7 @@ func (s *Service) reconcileAntigravitySubagentFromDB(
 		if childID == "" {
 			continue
 		}
-		if sub.Status == SubagentStatusFailed || sub.Status == SubagentStatusInterrupted || sub.Status == "declined" {
+		if sub.Status == agentproto.SubagentStatusFailed || sub.Status == agentproto.SubagentStatusInterrupted || sub.Status == "declined" {
 			continue
 		}
 		if settledSwarm, swarmSt := applyAntigravitySwarmMemberSettlement(swarmMembers, sub, nowMs); settledSwarm {
@@ -288,9 +289,9 @@ func (s *Service) reconcileAntigravitySubagentFromDB(
 		st := inspectAntigravityConversationStateFn(childDB, -1)
 		if st.Known && !st.Busy {
 			if st.Failed {
-				sub.Status = SubagentStatusFailed
+				sub.Status = agentproto.SubagentStatusFailed
 			} else {
-				sub.Status = SubagentStatusCompleted
+				sub.Status = agentproto.SubagentStatusCompleted
 			}
 			if sub.CompletedAtMs <= 0 {
 				sub.CompletedAtMs = nowMs
@@ -306,12 +307,12 @@ func (s *Service) reconcileAntigravitySubagentFromDB(
 			childStart := time.UnixMilli(firstNonZeroInt64(sub.StartedAtMs, it.StartedAtMs, turnStartedAtMs))
 			if st.Busy || agyDetachedSubagentSpawnGrace <= 0 || now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
 				anyActive = true
-				sub.Status = SubagentStatusRunning
+				sub.Status = agentproto.SubagentStatusRunning
 				sub.CompletedAtMs = 0
 				continue
 			}
 		}
-		sub.Status = SubagentStatusCompleted
+		sub.Status = agentproto.SubagentStatusCompleted
 		if sub.CompletedAtMs <= 0 {
 			sub.CompletedAtMs = nowMs
 		}
@@ -336,7 +337,7 @@ func (s *Service) reconcileAntigravitySubagentFromDB(
 }
 
 func (s *Service) bindAntigravitySubagentLaunches(
-	it *TurnItem,
+	it *agentproto.TurnItem,
 	turnStartedAtMs int64,
 	defaultStatus string,
 	launches []usagesvc.AntigravitySubagentLaunch,
@@ -398,8 +399,8 @@ func (s *Service) bindAntigravitySubagentLaunches(
 		}
 	}
 	for unbound < len(matched) {
-		it.Subagents = append(it.Subagents, SubagentStateMeta{
-			Origin:      SubagentOriginProviderNative,
+		it.Subagents = append(it.Subagents, agentproto.SubagentStateMeta{
+			Origin:      agentproto.SubagentOriginProviderNative,
 			Status:      defaultStatus,
 			StartedAtMs: firstNonZeroInt64(it.StartedAtMs, turnStartedAtMs),
 		})
@@ -418,7 +419,7 @@ func (s *Service) bindAntigravitySubagentLaunches(
 		it.Subagents[j].ThreadID = ln.ConversationID
 		it.Subagents[j].SubagentID = "antigravity:" + ln.ConversationID
 		if it.Subagents[j].Origin == "" {
-			it.Subagents[j].Origin = SubagentOriginProviderNative
+			it.Subagents[j].Origin = agentproto.SubagentOriginProviderNative
 		}
 		if it.Subagents[j].Role == "" && ln.Role != "" {
 			it.Subagents[j].Role = ln.Role
@@ -427,7 +428,7 @@ func (s *Service) bindAntigravitySubagentLaunches(
 			it.Subagents[j].Message = ln.Prompt
 		}
 		if isAntigravitySubagentPlaceholderTitle(it.Subagents[j].Title) {
-			it.Subagents[j].Title = FormatSubagentDisplayTitle("", it.Subagents[j].Role, firstNonEmptyString(ln.Prompt, it.Subagents[j].Message), ln.ConversationID)
+			it.Subagents[j].Title = agentproto.FormatSubagentDisplayTitle("", it.Subagents[j].Role, firstNonEmptyString(ln.Prompt, it.Subagents[j].Message), ln.ConversationID)
 		}
 		if it.Subagents[j].Status == "" {
 			it.Subagents[j].Status = defaultStatus
@@ -454,7 +455,7 @@ type antigravitySubagentEnrichInput struct {
 	turnID          string
 	turnStartedAtMs int64
 	terminalStatus  string
-	item            *TurnItem
+	item            *agentproto.TurnItem
 	launches        []usagesvc.AntigravitySubagentLaunch
 	used            map[string]bool
 }

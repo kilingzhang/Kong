@@ -7,6 +7,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"path"
 	"path/filepath"
 	"sort"
@@ -17,18 +18,18 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func convertMemoryCitation(mc *protocol.MemoryCitation) *agentsvc.MemoryCitationMeta {
+func convertMemoryCitation(mc *protocol.MemoryCitation) *agentproto.MemoryCitationMeta {
 	if mc == nil || (len(mc.Entries) == 0 && len(mc.ThreadIDs) == 0) {
 		return nil
 	}
-	out := &agentsvc.MemoryCitationMeta{}
+	out := &agentproto.MemoryCitationMeta{}
 	for _, e := range mc.Entries {
 		p := strings.TrimSpace(e.Path)
 		note := strings.TrimSpace(e.Note)
 		if p == "" && note == "" {
 			continue
 		}
-		out.Entries = append(out.Entries, agentsvc.MemoryCitationEntryMeta{
+		out.Entries = append(out.Entries, agentproto.MemoryCitationEntryMeta{
 			Path:      p,
 			LineStart: int(e.LineStart),
 			LineEnd:   int(e.LineEnd),
@@ -60,11 +61,11 @@ func webSearchActionKind(wrapper *protocol.WebSearchActionWrapper) string {
 	}
 }
 
-func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWrapper) []agentsvc.MediaInput {
+func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWrapper) []agentproto.MediaInput {
 	if len(items) == 0 {
 		return nil
 	}
-	var out []agentsvc.MediaInput
+	var out []agentproto.MediaInput
 	for _, w := range items {
 		switch v := w.Value.(type) {
 		case *protocol.InputImageDynamicToolCallOutputContentItem:
@@ -77,9 +78,9 @@ func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWr
 			}
 			low := strings.ToLower(u)
 			if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "data:") {
-				out = append(out, agentsvc.MediaInput{Kind: agentsvc.MediaKindImage, URL: u})
+				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindImage, URL: u})
 			} else {
-				out = append(out, agentsvc.MediaInput{Kind: agentsvc.MediaKindLocalImage, Path: u, Name: baseNameURI(u)})
+				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindLocalImage, Path: u, Name: baseNameURI(u)})
 			}
 		case *protocol.InputAudioDynamicToolCallOutputContentItem:
 			if v == nil {
@@ -91,62 +92,62 @@ func extractDynamicToolMedia(items []protocol.DynamicToolCallOutputContentItemWr
 			}
 			low := strings.ToLower(u)
 			if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "data:") {
-				out = append(out, agentsvc.MediaInput{Kind: agentsvc.MediaKindAudio, URL: u})
+				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindAudio, URL: u})
 			} else {
-				out = append(out, agentsvc.MediaInput{Kind: agentsvc.MediaKindLocalAudio, Path: u, Name: baseNameURI(u)})
+				out = append(out, agentproto.MediaInput{Kind: agentproto.MediaKindLocalAudio, Path: u, Name: baseNameURI(u)})
 			}
 		}
 	}
 	return out
 }
 
-func convertCommandActions(actions []protocol.CommandActionWrapper) []agentsvc.CommandActionMeta {
+func convertCommandActions(actions []protocol.CommandActionWrapper) []agentproto.CommandActionMeta {
 	if len(actions) == 0 {
 		return nil
 	}
-	out := make([]agentsvc.CommandActionMeta, 0, len(actions))
+	out := make([]agentproto.CommandActionMeta, 0, len(actions))
 	for _, w := range actions {
 		switch a := w.Value.(type) {
 		case *protocol.ReadCommandAction:
-			out = append(out, agentsvc.CommandActionMeta{
+			out = append(out, agentproto.CommandActionMeta{
 				Kind:    "read",
 				Name:    a.Name,
 				Path:    a.Path,
-				Command: agentsvc.UnwrapShellCommand(a.Command),
+				Command: agentproto.UnwrapShellCommand(a.Command),
 			})
 		case *protocol.ListFilesCommandAction:
-			out = append(out, agentsvc.CommandActionMeta{
+			out = append(out, agentproto.CommandActionMeta{
 				Kind:    "list_files",
 				Path:    derefStr(a.Path),
-				Command: agentsvc.UnwrapShellCommand(a.Command),
+				Command: agentproto.UnwrapShellCommand(a.Command),
 			})
 		case *protocol.SearchCommandAction:
-			out = append(out, agentsvc.CommandActionMeta{
+			out = append(out, agentproto.CommandActionMeta{
 				Kind:    "search",
 				Query:   derefStr(a.Query),
 				Path:    derefStr(a.Path),
-				Command: agentsvc.UnwrapShellCommand(a.Command),
+				Command: agentproto.UnwrapShellCommand(a.Command),
 			})
 		case *protocol.UnknownCommandAction:
-			out = append(out, agentsvc.CommandActionMeta{
+			out = append(out, agentproto.CommandActionMeta{
 				Kind:    "unknown",
-				Command: agentsvc.UnwrapShellCommand(a.Command),
+				Command: agentproto.UnwrapShellCommand(a.Command),
 			})
 		}
 	}
 	return out
 }
 
-func convertFileChanges(changes []protocol.FileUpdateChange) []agentsvc.FileChangeMeta {
+func convertFileChanges(changes []protocol.FileUpdateChange) []agentproto.FileChangeMeta {
 	out, _ := convertFileChangesWithLimit(changes, maxItemOutputBytes)
 	return out
 }
 
-func convertFileChangesWithLimit(changes []protocol.FileUpdateChange, diffCap int) ([]agentsvc.FileChangeMeta, bool) {
+func convertFileChangesWithLimit(changes []protocol.FileUpdateChange, diffCap int) ([]agentproto.FileChangeMeta, bool) {
 	if len(changes) == 0 {
 		return nil, false
 	}
-	out := make([]agentsvc.FileChangeMeta, 0, len(changes))
+	out := make([]agentproto.FileChangeMeta, 0, len(changes))
 	anyTrunc := false
 	for _, ch := range changes {
 		kind := "update"
@@ -164,7 +165,7 @@ func convertFileChangesWithLimit(changes []protocol.FileUpdateChange, diffCap in
 		if trunc {
 			anyTrunc = true
 		}
-		out = append(out, agentsvc.FileChangeMeta{
+		out = append(out, agentproto.FileChangeMeta{
 			Path:      ch.Path,
 			Kind:      kind,
 			MovePath:  movePath,

@@ -5,13 +5,13 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -170,7 +170,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	// 3. Server-side drafts + workspace layout + bootstrap delivery.
 	var putOut DraftPutOutput
 	if _, err := cli.Call(ctx, "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{
+		Draft: agentproto.ComposerDraft{
 			Key:       "sess:s-1",
 			SessionID: "s-1",
 			Draft:     "hello from server draft",
@@ -186,7 +186,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	// No-op draft.put reports changed=false.
 	var putNoop DraftPutOutput
 	if _, err := cli.Call(ctx, "draft.put", DraftPutInput{
-		Draft: agentsvc.ComposerDraft{
+		Draft: agentproto.ComposerDraft{
 			Key:       "sess:s-1",
 			SessionID: "s-1",
 			Draft:     "hello from server draft",
@@ -343,7 +343,7 @@ func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {
 	_ = srv.saveMeshProfileLocked(mp)
 	srv.docs.configMu.Unlock()
 	_ = srv.SetTranslationAPIKey("secret-key")
-	_, _, _ = srv.agent.PutDraft(agentsvc.ComposerDraft{Key: "session:s1", Draft: "hello"})
+	_, _, _ = srv.agent.PutDraft(agentproto.ComposerDraft{Key: "session:s1", Draft: "hello"})
 	_ = srv.agent.Close()
 	if srv.db != nil {
 		_ = srv.db.Close()

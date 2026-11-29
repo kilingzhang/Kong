@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"time"
@@ -34,16 +35,16 @@ type codexHydrateFetchResult struct {
 // HydrateSession reconstructs live and persisted history, runtime telemetry, and unread/goal state.
 func (d *Driver) HydrateSession(
 	ctx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
-	known []agentsvc.KnownTurnFingerprint,
-) (agentsvc.HydrateResult, error) {
+	sess agentproto.Session,
+	proj agentproto.Project,
+	known []agentproto.KnownTurnFingerprint,
+) (agentproto.HydrateResult, error) {
 	if d.svc == nil {
 		snap, err := d.LoadPersistedTurns(ctx, sess, proj, agentsvc.HistoryLoadOptions{AllowSpawn: true})
 		if err != nil {
-			return agentsvc.HydrateResult{}, err
+			return agentproto.HydrateResult{}, err
 		}
-		res := agentsvc.HydrateResult{
+		res := agentproto.HydrateResult{
 			Session:    sess,
 			Turns:      snap.Turns,
 			TokenUsage: snap.TokenUsage,
@@ -59,7 +60,7 @@ func (d *Driver) HydrateSession(
 	sessionID := sess.ID
 	sess.PendingCount = d.svc.PendingCountForSession(sessionID)
 	preSeq, preActive := d.svc.StreamSeq(sessionID)
-	res := agentsvc.HydrateResult{
+	res := agentproto.HydrateResult{
 		Session:         sess,
 		ActiveTurnID:    d.svc.ActiveTurnForSession(sessionID),
 		PendingRequests: d.svc.PendingRequests(sessionID),
@@ -92,7 +93,7 @@ func (d *Driver) HydrateSession(
 			return d.svc.HydrateWithoutProviderHistory(res), nil
 		}
 		d.svc.DiagEvent("agent", "thread.hydrate_error", fields)
-		return agentsvc.HydrateResult{}, fmt.Errorf("hydrate thread %s: %w", threadID, err)
+		return agentproto.HydrateResult{}, fmt.Errorf("hydrate thread %s: %w", threadID, err)
 	}
 
 	if fetched.preview != "" && strings.TrimSpace(fetched.threadName) == "" && !res.Session.IsSideChat() && !res.Session.IsCreation() && !res.Session.TitleAuto {
@@ -176,11 +177,11 @@ func (d *Driver) HydrateSession(
 }
 
 // LoadPersistedTurns reads converted turns from Codex app-server (best effort for multi-engine history).
-func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
+func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
 	if d.svc == nil {
 		return d.loadStandaloneTurns(ctx, sess)
 	}
-	threadID := strings.TrimSpace(sess.NativeThreadIDForEngine(agentsvc.EngineCodex))
+	threadID := strings.TrimSpace(sess.NativeThreadIDForEngine(agentproto.EngineCodex))
 	if threadID == "" {
 		return agentsvc.HistorySnapshot{}, nil
 	}
@@ -207,7 +208,7 @@ func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, 
 	}, nil
 }
 
-func (d *Driver) loadStandaloneTurns(ctx context.Context, sess agentsvc.Session) (agentsvc.HistorySnapshot, error) {
+func (d *Driver) loadStandaloneTurns(ctx context.Context, sess agentproto.Session) (agentsvc.HistorySnapshot, error) {
 	threadID := strings.TrimSpace(sess.ActiveNativeThreadID())
 	reg := d.resolveSessionByIDOrThread(sess.ID, threadID)
 	if threadID == "" && reg != nil {
@@ -247,10 +248,10 @@ func (d *Driver) loadStandaloneTurns(ctx context.Context, sess agentsvc.Session)
 
 func (d *Driver) fetchThreadTurnsForHydrate(
 	rpcCtx context.Context,
-	sess agentsvc.Session,
-	proj agentsvc.Project,
+	sess agentproto.Session,
+	proj agentproto.Project,
 	threadID string,
-	known []agentsvc.KnownTurnFingerprint,
+	known []agentproto.KnownTurnFingerprint,
 	allowSpawn bool,
 ) (codexHydrateFetchResult, error) {
 	var (
@@ -287,7 +288,7 @@ func (d *Driver) fetchThreadTurnsForHydrate(
 		if profile.UsePaginatedHydration {
 			resumeParams.ExcludeTurns = protocol.Ptr(true)
 		}
-		if sess.EffectiveEngine() == agentsvc.EngineCodex {
+		if sess.EffectiveEngine() == agentproto.EngineCodex {
 			if sess.UserSelection.Model != "" {
 				resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
 			}
@@ -357,7 +358,7 @@ func isSettledProtocolTurnStatus(status string) bool {
 	}
 }
 
-func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []agentsvc.KnownTurnFingerprint) int {
+func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []agentproto.KnownTurnFingerprint) int {
 	n := len(newestFirst)
 	if n == 0 || len(known) == 0 {
 		return 0
@@ -398,7 +399,7 @@ func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []agentsvc
 	return matched
 }
 
-func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, threadID string, known []agentsvc.KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
+func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, threadID string, known []agentproto.KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
 	const (
 		pageLimit   = uint32(50)
 		maxPages    = 20

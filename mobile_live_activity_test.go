@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"kong/internal/agentproto"
 	"strings"
 	"sync"
 	"testing"
 
-	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 )
@@ -102,7 +102,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 	// 3. Approval needed on sess2 preempts running sess1 (highest priority).
 	sv2 := a.agent.ensureSessionView(sess2.ID)
-	sv2.pendingRequests = []agentsvc.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
+	sv2.pendingRequests = []agentproto.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
 	a.syncMobileLiveActivity()
 
 	fake.mu.Lock()
@@ -273,7 +273,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 	// 9. Both server-qualified escaped and unqualified remote session deep links resolve to @host/sess ID.
 	remoteID := "@host:mac-b/sess-remote-42"
-	a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{
+	a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{
 		ID:        remoteID,
 		ProjectID: proj.ID,
 		Title:     "Remote Task",
@@ -462,9 +462,9 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	// without flashing a misleading "completed" banner and survives rebuildMergedAgentIndex.
 	remoteSID := "host:win-box"
 	remoteSessID := "@" + remoteSID + "/sess-win-1"
-	remoteSnap := agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "proj-win", Name: "ComfyUI-aki"}},
-		Sessions: []agentsvc.Session{{
+	remoteSnap := agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-win", Name: "ComfyUI-aki"}},
+		Sessions: []agentproto.Session{{
 			ID:            "sess-win-1",
 			ProjectID:     "proj-win",
 			Title:         "Reply with ONLY: WIN_OK",
@@ -473,7 +473,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			LastUnreadKey: "turn:fail-1",
 		}},
 	}
-	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{})
+	a.recordLocalAgentIndex(agentproto.IndexSnapshot{})
 	a.recordServerAgentIndex(remoteSID, remoteSnap)
 
 	fake.mu.Lock()
@@ -520,9 +520,9 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 		return origFallback(ctx, nodeID, method, params)
 	}
 
-	unreadErrSnap := agentsvc.IndexSnapshot{
+	unreadErrSnap := agentproto.IndexSnapshot{
 		Projects: snap.Projects,
-		Sessions: []agentsvc.Session{{
+		Sessions: []agentproto.Session{{
 			ID:            sess2.ID,
 			ProjectID:     proj.ID,
 			Title:         "Unread Error Task",

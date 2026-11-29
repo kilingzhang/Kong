@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -116,7 +116,7 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 							}
 							answers := buildAgentUserInputAnswers(req, pv)
 							st.triggerBurst(c, disableMotion)
-							a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+							a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 								Action:             "accept",
 								Answers:            answers,
 								HandlerAttribution: "user",
@@ -231,7 +231,7 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 			Key: "q-cancel", Label: tx.AgentReqCancel(),
 			Disabled: submitting, DisableMotion: disableMotion,
 			OnClick: func() {
-				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "cancel",
 					HandlerAttribution: "user",
 				})
@@ -288,7 +288,7 @@ func (a *app) renderAgentUserInputFooter(c *ui.Context, rc agentReqRenderCtx) {
 					OnClick: func() {
 						answers := buildAgentUserInputAnswers(req, pv)
 						st.triggerBurst(c, disableMotion)
-						a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+						a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 							Action:             "accept",
 							Answers:            answers,
 							HandlerAttribution: "user",
@@ -342,8 +342,8 @@ func formatMcpRangeIntHint(tx locales.Messages, minPtr, maxPtr *int) string {
 	return formatMcpRangeFloatHint(tx, minF, maxF)
 }
 
-func seedAgentMcpFormDefaults(req agentsvc.PendingRequest, pv *agentPaneView) {
-	if pv == nil || req.Kind != agentsvc.PendingRequestMcpElicitation || len(req.ElicitationFields) == 0 {
+func seedAgentMcpFormDefaults(req agentproto.PendingRequest, pv *agentPaneView) {
+	if pv == nil || req.Kind != agentproto.PendingRequestMcpElicitation || len(req.ElicitationFields) == 0 {
 		return
 	}
 	if pv.reqDeck.reqDraftAnswers == nil {
@@ -369,7 +369,7 @@ func seedAgentMcpFormDefaults(req agentsvc.PendingRequest, pv *agentPaneView) {
 	}
 }
 
-func validateAgentMcpField(tx locales.Messages, f agentsvc.ElicitationField, vals []string) (bool, string) {
+func validateAgentMcpField(tx locales.Messages, f agentproto.ElicitationField, vals []string) (bool, string) {
 	switch f.Type {
 	case "boolean":
 		if len(vals) > 0 {
@@ -456,7 +456,7 @@ func validateAgentMcpField(tx locales.Messages, f agentsvc.ElicitationField, val
 	}
 }
 
-func isAgentMcpFormValid(tx locales.Messages, req agentsvc.PendingRequest, pv *agentPaneView) bool {
+func isAgentMcpFormValid(tx locales.Messages, req agentproto.PendingRequest, pv *agentPaneView) bool {
 	if len(req.ElicitationFields) == 0 {
 		return true
 	}
@@ -478,7 +478,7 @@ func isAgentMcpFormValid(tx locales.Messages, req agentsvc.PendingRequest, pv *a
 	return true
 }
 
-func buildAgentMcpFormAnswers(req agentsvc.PendingRequest, pv *agentPaneView) map[string][]string {
+func buildAgentMcpFormAnswers(req agentproto.PendingRequest, pv *agentPaneView) map[string][]string {
 	out := make(map[string][]string, len(req.ElicitationFields))
 	var draft map[string][]string
 	if pv != nil {
@@ -546,7 +546,7 @@ type agentMcpCardArgs struct {
 	blk           *UIBlock
 	pv            *agentPaneView
 	st            *agentDeckUIState
-	req           agentsvc.PendingRequest
+	req           agentproto.PendingRequest
 	queueLen      int
 	disableMotion bool
 	closing       bool
@@ -706,7 +706,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					return
 				}
 				playTouchHapticLight(c)
-				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "cancel",
 					HandlerAttribution: "user",
 				})
@@ -735,7 +735,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					return
 				}
 				playTouchHapticWarning(c)
-				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "decline",
 					HandlerAttribution: "user",
 				})
@@ -765,7 +765,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					}
 					playTouchHapticSelection(c)
 					st.triggerBurst(c, disableMotion)
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 						Action:             "acceptForSession",
 						HandlerAttribution: "user",
 					})
@@ -815,7 +815,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					answers = buildAgentMcpFormAnswers(req, pv)
 				}
 				st.triggerBurst(c, disableMotion)
-				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+				a.agentRespondRequest(sessionID, req.ID, agentproto.RequestDecision{
 					Action:             "accept",
 					Answers:            answers,
 					HandlerAttribution: "user",

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -121,7 +121,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		a.ensurePaneComposerDraftRestored(blk, pv, proj.ID)
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
 	} else if strings.TrimSpace(sess.UserSelection.Model) == "" && strings.TrimSpace(sess.UserSelection.Effort) == "" &&
-		agentsvc.NormalizeRuntimeMode(sess.RuntimeMode) != agentsvc.RuntimeModeReadOnly {
+		agentproto.NormalizeRuntimeMode(sess.RuntimeMode) != agentproto.RuntimeModeReadOnly {
 		// An untouched empty session shows the same New Session surface as a
 		// draft, so it can use the project's remembered model and effort.
 		a.syncEmptySessionComposerSelection(blk, pv, proj.ID)
@@ -146,9 +146,9 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 	effSandbox := pv.pickerUI.sandboxOverride
 	if effSandbox == "" {
 		if hasSession && sess.RuntimeMode != "" {
-			effSandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
+			effSandbox = agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			effSandbox = agentsvc.RuntimeModeFullAccess
+			effSandbox = agentproto.RuntimeModeFullAccess
 		}
 	}
 
@@ -247,7 +247,7 @@ type agentBottomSheetOpenKey struct {
 	ptr *string
 }
 
-func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, proj agentsvc.Project) ui.Element {
+func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
 	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.canOpenInLocalHostShell(projSID)
 	projDisplay := a.projectDisplayName(tx, proj)

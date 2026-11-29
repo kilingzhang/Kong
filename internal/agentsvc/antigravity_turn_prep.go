@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/usagesvc"
 	"os"
 	"path/filepath"
@@ -21,11 +22,11 @@ type agyPromptPrepInput struct {
 	resolvedModel    string
 	resolvedEffort   string
 	effRuntime       string
-	opts             TurnOptions
+	opts             agentproto.TurnOptions
 	cleanAttachments []string
-	cleanMedia       []MediaInput
-	cleanSkills      []SkillInput
-	cleanMentions    []MentionInput
+	cleanMedia       []agentproto.MediaInput
+	cleanSkills      []agentproto.SkillInput
+	cleanMentions    []agentproto.MentionInput
 }
 
 type agyPromptPrepResult struct {
@@ -52,7 +53,7 @@ type agyTurnSessionCommit struct {
 	autoTitle            string
 	mergeBackPrefix      string
 	deliveredSideContext string
-	opts                 TurnOptions
+	opts                 agentproto.TurnOptions
 	isSlashCmd           bool
 	deliverContext       bool
 }
@@ -63,13 +64,13 @@ type agyTurnStartMeta struct {
 	nowMs            int64
 	turnStartedAt    int64
 	cleanAttachments []string
-	cleanMedia       []MediaInput
-	cleanSkills      []SkillInput
-	cleanMentions    []MentionInput
+	cleanMedia       []agentproto.MediaInput
+	cleanSkills      []agentproto.SkillInput
+	cleanMentions    []agentproto.MentionInput
 }
 
 func (s *Service) recordAntigravityStartError(sessionID string, err error) {
-	_, snap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
+	_, snap, _ := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 		st.Status = "error"
 		st.LastError = err.Error()
 		st.LastErrorActionURL = ""
@@ -77,10 +78,10 @@ func (s *Service) recordAntigravityStartError(sessionID string, err error) {
 	s.notifyIndexChanged(snap)
 }
 
-func (s *Service) ensureAntigravitySideChatSeed(ctx context.Context, sess Session) Session {
+func (s *Service) ensureAntigravitySideChatSeed(ctx context.Context, sess agentproto.Session) agentproto.Session {
 	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
 		framing, full := s.buildSideChatContext(ctx, sess)
-		if updatedSide, _, sErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+		if updatedSide, _, sErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 			sc := st.EnsureSideChatState()
 			sc.ContextFraming = framing
 			sc.ContextDigest = full
@@ -114,13 +115,13 @@ func (s *Service) supersedeAntigravityOutOfTurn(ctx context.Context, threadID st
 }
 
 func deriveAntigravityAutoTitle(
-	existing string, opts TurnOptions, trimmedPrompt string,
-	cleanMedia []MediaInput, cleanMentions []MentionInput, cleanSkills []SkillInput,
+	existing string, opts agentproto.TurnOptions, trimmedPrompt string,
+	cleanMedia []agentproto.MediaInput, cleanMentions []agentproto.MentionInput, cleanSkills []agentproto.SkillInput,
 ) string {
 	if strings.TrimSpace(existing) != "" {
 		return existing
 	}
-	titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed, trimmedPrompt)
+	titleSeed := firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed, trimmedPrompt)
 	if titleSeed == "" && len(cleanMedia) > 0 {
 		basePath := ""
 		if cleanMedia[0].Path != "" {
@@ -136,7 +137,7 @@ func deriveAntigravityAutoTitle(
 }
 
 func (s *Service) prepareAntigravityContextualPrompt(
-	sess Session, proj Project, client *agyACPClient, in agyPromptPrepInput,
+	sess agentproto.Session, proj agentproto.Project, client *agyACPClient, in agyPromptPrepInput,
 ) (agyPromptPrepResult, error) {
 	prompt, threadID, prevThreadID := in.prompt, in.threadID, in.prevThreadID
 	effModel, effEffort := in.effModel, in.effEffort
@@ -173,14 +174,14 @@ func (s *Service) prepareAntigravityContextualPrompt(
 			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
 		}
 		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
-			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
-			providerPrompt = neutralizeAntigravitySlashCommands(mergeBackPrefix, allSlashCmds) + conversationContextSeparator + providerPrompt
+			mergeBackPrefix = agentproto.MakeMergeBackPrefix(sess.SideChat.MergeBackDigest)
+			providerPrompt = neutralizeAntigravitySlashCommands(mergeBackPrefix, allSlashCmds) + agentproto.ConversationContextSeparator + providerPrompt
 		}
 		if !contextAlreadyDelivered {
-			if sideContext := sideChatInlineContext(sess); sideContext != "" {
+			if sideContext := agentproto.SideChatInlineContext(sess); sideContext != "" {
 				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
 				if bounded != "" {
-					providerPrompt = neutralizeAntigravitySlashCommands(bounded, allSlashCmds) + conversationContextSeparator + providerPrompt
+					providerPrompt = neutralizeAntigravitySlashCommands(bounded, allSlashCmds) + agentproto.ConversationContextSeparator + providerPrompt
 					deliveredSideContext = bounded
 					deliverContext = true
 				}
@@ -189,7 +190,7 @@ func (s *Service) prepareAntigravityContextualPrompt(
 			// Native thread rotated (e.g. fallback from stale external thread): carry budgeted portable history.
 			hist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)
 			if handoffCtx := BuildPortableHistoryHandoff("full_thread_summary", sess.ID, hist.Turns, liveBudgetIn); strings.TrimSpace(handoffCtx) != "" {
-				providerPrompt = neutralizeAntigravitySlashCommands(handoffCtx, allSlashCmds) + conversationContextSeparator + providerPrompt
+				providerPrompt = neutralizeAntigravitySlashCommands(handoffCtx, allSlashCmds) + agentproto.ConversationContextSeparator + providerPrompt
 			}
 		}
 
@@ -204,7 +205,7 @@ func (s *Service) prepareAntigravityContextualPrompt(
 			sandboxMode:      effRuntime,
 			hasMcp:           sessMeta.hasMcp,
 			creationFallback: creationFallbackNeeded && creationFallbackText != "",
-			appendPrompt:     strings.TrimSpace(opts.appendPrompt),
+			appendPrompt:     strings.TrimSpace(opts.AppendPrompt),
 		}
 		safeAppendContext := opts.AppendContext
 		if len(opts.AppendContext) > 0 {
@@ -291,8 +292,8 @@ func (s *Service) prepareAntigravityContextualPrompt(
 
 func (s *Service) commitAntigravityTurnSession(
 	sessionID string, pending *pendingTurnStart, cmt agyTurnSessionCommit,
-) (Session, error) {
-	sess := Session{ID: sessionID}
+) (agentproto.Session, error) {
+	sess := agentproto.Session{ID: sessionID}
 	threadID, turnID := cmt.threadID, cmt.turnID
 	nowMs, turnStartedAt := cmt.nowMs, cmt.turnStartedAt
 	persistedRuntime, effModel, effEffort := cmt.persistedRuntime, cmt.effModel, cmt.effEffort
@@ -300,13 +301,13 @@ func (s *Service) commitAntigravityTurnSession(
 	mergeBackPrefix, deliveredSideContext := cmt.mergeBackPrefix, cmt.deliveredSideContext
 	opts, isSlashCmd, deliverContext := cmt.opts, cmt.isSlashCmd, cmt.deliverContext
 	persistUserSelection := opts.ProfileOverride == nil
-	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-		engineChanged := st.EffectiveEngine() != EngineAntigravity
+	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		engineChanged := st.EffectiveEngine() != agentproto.EngineAntigravity
 		if persistUserSelection {
-			st.UserSelection.Driver = DriverACP
+			st.UserSelection.Driver = agentproto.DriverACP
 			st.UserSelection.ProviderInstanceID = "acp:antigravity"
 		}
-		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
@@ -315,7 +316,7 @@ func (s *Service) commitAntigravityTurnSession(
 		st.SettledAt = nil
 		st.LastError = ""
 		st.LastErrorActionURL = ""
-		if strings.TrimSpace(opts.runtimeModeOverride) == "" {
+		if strings.TrimSpace(opts.RuntimeModeOverride) == "" {
 			st.RuntimeMode = persistedRuntime
 		}
 		if persistUserSelection {
@@ -376,7 +377,7 @@ func (s *Service) commitAntigravityTurnSession(
 	})
 	if err != nil {
 		s.abortTurnStart(sess.ID, pending)
-		return Session{}, err
+		return agentproto.Session{}, err
 	}
 	updated.PendingCount = s.pendingCountForSession(sess.ID)
 	s.notifyIndexChanged(snap)
@@ -385,7 +386,7 @@ func (s *Service) commitAntigravityTurnSession(
 }
 
 func (s *Service) registerAndEmitAntigravityTurnStart(
-	client *agyACPClient, sess Session, proj Project, prompt string, opts TurnOptions,
+	client *agyACPClient, sess agentproto.Session, proj agentproto.Project, prompt string, opts agentproto.TurnOptions,
 	prep agyPromptPrepResult, meta agyTurnStartMeta,
 ) (*agyActiveTurnState, context.Context, context.CancelFunc) {
 	threadID, turnID, nowMs, turnStartedAt := meta.threadID, meta.turnID, meta.nowMs, meta.turnStartedAt
@@ -403,14 +404,14 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 		}
 	}
 
-	userItem := TurnItem{
+	userItem := agentproto.TurnItem{
 		ID:          newID("user"),
 		Kind:        "user",
 		Text:        truncateUTF8Bytes(prompt, maxHydrateItemTextBytes),
 		Attachments: append([]string(nil), cleanAttachments...),
-		Media:       append([]MediaInput(nil), cleanMedia...),
-		Skills:      append([]SkillInput(nil), cleanSkills...),
-		Mentions:    append([]MentionInput(nil), cleanMentions...),
+		Media:       append([]agentproto.MediaInput(nil), cleanMedia...),
+		Skills:      append([]agentproto.SkillInput(nil), cleanSkills...),
+		Mentions:    append([]agentproto.MentionInput(nil), cleanMentions...),
 		StartedAtMs: nowMs,
 		Status:      "completed",
 	}
@@ -427,7 +428,7 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 		preStepIdx:             preStepIdx,
 		lastUsageStepIdx:       preStepIdx,
 		dbPath:                 dbPath,
-		items:                  []TurnItem{cloneTurnItem(userItem)},
+		items:                  []agentproto.TurnItem{cloneTurnItem(userItem)},
 		toolIdxByID:            make(map[string]int),
 		editPatchCache:         make(map[string]agyCachedEditDiff),
 		pendingInstState:       pendingInstState,
@@ -439,7 +440,7 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 		},
 		doneCh: make(chan struct{}),
 	}
-	turnState.resourceDiagnosticID = opts.resourceDiagnosticID
+	turnState.resourceDiagnosticID = opts.ResourceDiagnosticID
 	turnState.ctrl.steerGen.Store(1)
 	turnState.cancelPrompt = newAntigravityPromptCancelFunc(client, turnState, threadID, promptCancel, promptQueuedCh)
 	turnState.touchActivity()
@@ -451,7 +452,7 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 	s.agy.rt.activeTurns[threadID] = turnState
 	s.agy.rt.mu.Unlock()
 
-	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
+	s.emitResourceSessionEvent(agentproto.EngineAntigravity, agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -459,7 +460,7 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 		Status:    "inProgress",
 	})
 	userCopy := cloneTurnItem(userItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -470,7 +471,7 @@ func (s *Service) registerAndEmitAntigravityTurnStart(
 		Item:      &userCopy,
 	})
 	userDoneCopy := cloneTurnItem(userItem)
-	s.emitEvent(SessionEvent{
+	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		ThreadID:  threadID,

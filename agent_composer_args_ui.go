@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/locales"
 )
 
@@ -18,7 +18,7 @@ type agentComposerDeckArgs struct {
 	blockID       string
 	pv            *agentPaneView
 	sv            *agentSessionView
-	sess          agentsvc.Session
+	sess          agentproto.Session
 	projectRoot   string
 	effModel      string
 	effEngine     string
@@ -91,7 +91,7 @@ type agentMemoryCiteArgs struct {
 	serverID    string
 	threadID    string
 	count       int
-	cit         *agentsvc.MemoryCitationMeta
+	cit         *agentproto.MemoryCitationMeta
 	card        *agentMemoryCitationCard
 	sheet       bool
 }
@@ -99,7 +99,7 @@ type agentMemoryCiteArgs struct {
 type agentComposerTriggerArgs struct {
 	blk         *UIBlock
 	pv          *agentPaneView
-	proj        agentsvc.Project
+	proj        agentproto.Project
 	hasProj     bool
 	effModel    string
 	shownEffort string
@@ -121,9 +121,9 @@ type agentTurnEnqueueReq struct {
 	sandboxMode     string
 	serviceTier     string
 	attachments     []string
-	media           []agentsvc.MediaInput
-	skills          []agentsvc.SkillInput
-	mentions        []agentsvc.MentionInput
+	media           []agentproto.MediaInput
+	skills          []agentproto.SkillInput
+	mentions        []agentproto.MentionInput
 	priority        bool
 	skipTranslation bool
 }
@@ -172,7 +172,7 @@ type agentUserInputCardArgs struct {
 	pv            *agentPaneView
 	sv            *agentSessionView
 	st            *agentDeckUIState
-	req           agentsvc.PendingRequest
+	req           agentproto.PendingRequest
 	disableMotion bool
 	closing       bool
 }
@@ -317,8 +317,8 @@ type agentNewSessionPaneArgs struct {
 	tx         locales.Messages
 	blk        *UIBlock
 	pv         *agentPaneView
-	proj       agentsvc.Project
-	sess       agentsvc.Session
+	proj       agentproto.Project
+	sess       agentproto.Session
 	hasSession bool
 	paneW      float32
 }
@@ -369,7 +369,7 @@ type agentCompanionHeaderArgs struct {
 	tx               locales.Messages
 	wl               *workspaceLayout
 	blk              *UIBlock
-	sess             agentsvc.Session
+	sess             agentproto.Session
 	leafW            float32
 	headerActionTone ui.Color
 	showUnzoom       bool
@@ -383,7 +383,7 @@ type agentComposerSkillPreviewArgs struct {
 	tx        locales.Messages
 	blk       *UIBlock
 	pv        *agentPaneView
-	proj      agentsvc.Project
+	proj      agentproto.Project
 	hasProj   bool
 	popupOpen bool
 	local     *agentComposerSmartLocal
@@ -409,7 +409,7 @@ type agentComposerPaneArgs struct {
 	tx    locales.Messages
 	blk   *UIBlock
 	pv    *agentPaneView
-	sess  agentsvc.Session
+	sess  agentproto.Session
 	paneW float32
 }
 
@@ -481,6 +481,6 @@ type worktreeSetupCardArgs struct {
 	tx    locales.Messages
 	blk   *UIBlock
 	pv    *agentPaneView
-	sess  agentsvc.Session
-	snap  *agentsvc.WorktreeSetupSnapshot
+	sess  agentproto.Session
+	snap  *agentproto.WorktreeSetupSnapshot
 }

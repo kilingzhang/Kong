@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
@@ -16,9 +16,9 @@ import (
 func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
 	runLocal := func() {
 		switch driver {
-		case agentsvc.EngineCodex:
+		case agentproto.EngineCodex:
 			a.runCodexBinaryRPC(method, payload, timeout)
-		case agentsvc.EngineAntigravity:
+		case agentproto.EngineAntigravity:
 			a.runAntigravityBinaryRPC(method, payload, timeout)
 		default:
 			a.runExternalCLIBinaryRPC(driver, method, payload, timeout)
@@ -32,9 +32,9 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 	clearBusy := func(sid string) {
 		if st := a.remoteDeviceSettings(sid); st != nil {
 			switch driver {
-			case agentsvc.EngineCodex:
+			case agentproto.EngineCodex:
 				st.codexAgyBins.codexBinaryBusy = false
-			case agentsvc.EngineAntigravity:
+			case agentproto.EngineAntigravity:
 				st.codexAgyBins.agyBinaryBusy = false
 			default:
 				if st.extKongBins.extCLIBusy != nil {
@@ -52,9 +52,9 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 		gens[sid] = a.serverGenFor(sid)
 		if st := a.remoteDeviceSettings(sid); st != nil {
 			switch driver {
-			case agentsvc.EngineCodex:
+			case agentproto.EngineCodex:
 				st.codexAgyBins.codexBinaryBusy = true
-			case agentsvc.EngineAntigravity:
+			case agentproto.EngineAntigravity:
 				st.codexAgyBins.agyBinaryBusy = true
 			default:
 				if st.extKongBins.extCLIBusy == nil {
@@ -79,9 +79,9 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			})
 			return fmt.Errorf("offline")
 		}
-		var out agentsvc.ProviderBinaryState
+		var out agentproto.ProviderBinaryState
 		_, err := a.callServerNode(ctx, sid, method, payload, &out)
-		var refreshed agentsvc.ProviderBinaryState
+		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -98,7 +98,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			}
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				switch driver {
-				case agentsvc.EngineCodex:
+				case agentproto.EngineCodex:
 					if err == nil {
 						if shouldApplyBinaryRPCState(st.codexAgyBins.codexBinary, out) {
 							a.applyRemoteCodexBinaryState(sid, st, out)
@@ -109,7 +109,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 							next = refreshed
 						}
 						if next.Driver == "" {
-							next.Driver = agentsvc.EngineCodex
+							next.Driver = agentproto.EngineCodex
 						}
 						if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
 							next.ErrorKind = "rpc_failed"
@@ -117,7 +117,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 						}
 						a.applyRemoteCodexBinaryState(sid, st, next)
 					}
-				case agentsvc.EngineAntigravity:
+				case agentproto.EngineAntigravity:
 					if err == nil {
 						if shouldApplyBinaryRPCState(st.codexAgyBins.agyBinary, out) {
 							a.applyRemoteAntigravityBinaryState(sid, st, out)
@@ -128,7 +128,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 							next = refreshed
 						}
 						if next.Driver == "" {
-							next.Driver = agentsvc.EngineAntigravity
+							next.Driver = agentproto.EngineAntigravity
 						}
 						if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
 							next.ErrorKind = "rpc_failed"
@@ -138,7 +138,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 					}
 				default:
 					if st.extKongBins.extCLIs == nil {
-						st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
+						st.extKongBins.extCLIs = make(map[string]agentproto.ProviderBinaryState)
 					}
 					cur := st.extKongBins.extCLIs[driver]
 					if err == nil {
@@ -172,7 +172,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 }
 
 func (a *app) configureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
-	autoUpdate := policy == agentsvc.BinaryUpdatePolicyAuto
+	autoUpdate := policy == agentproto.BinaryUpdatePolicyAuto
 	sids := a.settingsMutationServerIDs()
 	if slices.Contains(sids, localServerID) {
 		a.prefs.Integrations.RuntimeUpdatePolicy = policy
@@ -197,20 +197,20 @@ func (a *app) resetRemoteRuntimePolicies(serverID string) {
 	if sid == localServerID {
 		return
 	}
-	a.configureRemoteRuntimePolicies([]string{sid}, agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours, true)
+	a.configureRemoteRuntimePolicies([]string{sid}, agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours, true)
 }
 
 func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, intervalHours float64, resetBinaryMode bool) {
-	autoUpdate := policy == agentsvc.BinaryUpdatePolicyAuto
+	autoUpdate := policy == agentproto.BinaryUpdatePolicyAuto
 	type binCfgSnapshot struct {
-		codex agentsvc.ProviderBinaryConfig
-		agy   agentsvc.ProviderBinaryConfig
+		codex agentproto.ProviderBinaryConfig
+		agy   agentproto.ProviderBinaryConfig
 	}
 	snaps := make(map[string]binCfgSnapshot, len(remoteIDs))
 	for _, sid := range remoteIDs {
-		codexCfg := agentsvc.ProviderBinaryConfig{
-			Mode:               agentsvc.BinaryModeAuto,
-			Channel:            agentsvc.BinaryChannelStable,
+		codexCfg := agentproto.ProviderBinaryConfig{
+			Mode:               agentproto.BinaryModeAuto,
+			Channel:            agentproto.BinaryChannelStable,
 			AutoUpdateEngines:  autoUpdate,
 			UpdatePolicy:       policy,
 			CheckIntervalHours: intervalHours,
@@ -242,13 +242,13 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 			return fmt.Errorf("offline")
 		}
 		snap := snaps[sid]
-		var cOut agentsvc.ProviderBinaryState
-		if _, err := a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineCodex, "config": snap.codex}, &cOut); err != nil {
+		var cOut agentproto.ProviderBinaryState
+		if _, err := a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
 			return err
 		}
-		var aOut agentsvc.ProviderBinaryState
-		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineAntigravity, "config": snap.agy}, &aOut)
-		var extMap map[string]agentsvc.ProviderBinaryState
+		var aOut agentproto.ProviderBinaryState
+		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
+		var extMap map[string]agentproto.ProviderBinaryState
 		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,

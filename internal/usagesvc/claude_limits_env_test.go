@@ -2,6 +2,7 @@ package usagesvc
 
 import (
 	"context"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -105,8 +106,8 @@ func TestProbeClaudeLimitsSkipsNonOfficialChannelsAndUnsupportedCLI(t *testing.T
 		// Seed stale cached limits to verify switching to a non-official channel clears them too.
 		svc.mu.Lock()
 		svc.quotas.claudeLimitsAt = time.Now()
-		svc.quotas.claudeLastLimits = []ProviderAccountLimits{{
-			Driver:            ProviderClaude,
+		svc.quotas.claudeLastLimits = []kongproto.ProviderAccountLimits{{
+			Driver:            kongproto.ProviderClaude,
 			AccountKey:        "stale@example.com",
 			UnavailableReason: "probeFailed",
 			Message:           "Claude CLI usage probe failed",

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"mime"
 	"net/url"
 	"os"
@@ -100,9 +101,9 @@ func decodeAntigravityTextAttachment(raw []byte) (string, bool) {
 
 type antigravityPromptBuildInput struct {
 	prompt           string
-	media            []MediaInput
-	skills           []SkillInput
-	mentions         []MentionInput
+	media            []agentproto.MediaInput
+	skills           []agentproto.SkillInput
+	mentions         []agentproto.MentionInput
 	caps             agyInitResult
 	runtimeVer       string
 	modelID          string
@@ -154,7 +155,7 @@ func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]
 		mimeType := detectAntigravityMimeType(m.Path, m.MimeType)
 
 		switch {
-		case m.Kind == MediaKindLocalImage || strings.HasPrefix(mimeType, "image/"):
+		case m.Kind == agentproto.MediaKindLocalImage || strings.HasPrefix(mimeType, "image/"):
 			if !caps.AgentCapabilities.PromptCapabilities.Image || !isAntigravityNativeImageMime(mimeType) {
 				textParts = append(textParts, fmt.Sprintf("[Image: %s]", m.Path))
 				continue
@@ -173,7 +174,7 @@ func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]
 				"data":     base64.StdEncoding.EncodeToString(raw),
 			})
 
-		case m.Kind == MediaKindLocalAudio || strings.HasPrefix(mimeType, "audio/"):
+		case m.Kind == agentproto.MediaKindLocalAudio || strings.HasPrefix(mimeType, "audio/"):
 			if !caps.AgentCapabilities.PromptCapabilities.Audio || !isAntigravityNativeAudioMime(mimeType) || sz > agyMaxAudioBytes || totalBytes+sz > agyMaxTotalMediaBytes {
 				textParts = append(textParts, fmt.Sprintf("[Audio: %s]", m.Path))
 				continue

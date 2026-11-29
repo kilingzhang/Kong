@@ -4,6 +4,7 @@ package claude
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ type replayRecordedPerm struct {
 }
 
 type replayHarnessResult struct {
-	events            []agentsvc.SessionEvent
+	events            []agentproto.SessionEvent
 	steps             []agentsvc.StepEvent
 	approvalRequests  []agentsvc.ApprovalRequest
 	approvalResponses []replayRecordedPerm
@@ -35,13 +36,13 @@ type replayHarnessResult struct {
 func segmentRuntimeMode(seg *replay.Segment, meta replay.Metadata) string {
 	switch replay.SegmentPermissionMode(seg, meta) {
 	case "plan":
-		return agentsvc.RuntimeModeReadOnly
+		return agentproto.RuntimeModeReadOnly
 	case "acceptEdits":
-		return agentsvc.RuntimeModeWorkspaceWrite
+		return agentproto.RuntimeModeWorkspaceWrite
 	case "auto":
-		return agentsvc.RuntimeModeAuto
+		return agentproto.RuntimeModeAuto
 	default:
-		return agentsvc.RuntimeModeFullAccess
+		return agentproto.RuntimeModeFullAccess
 	}
 }
 
@@ -57,7 +58,7 @@ func runClaudeReplayScenario(t *testing.T, fixturePath string) replayHarnessResu
 		mu              sync.Mutex
 		res             replayHarnessResult
 		nextFactory     transport.ProcessFactory
-		turnDoneCh      = make(chan agentsvc.SessionEvent, 64)
+		turnDoneCh      = make(chan agentproto.SessionEvent, 64)
 		expectedPerms   = replay.CollectExpectedPermBehaviors(tr)
 		permCursor      int
 		permMismatchErr error
@@ -133,9 +134,9 @@ func runClaudeReplayScenario(t *testing.T, fixturePath string) replayHarnessResu
 				SessionID:          "replay-" + tr.Scenario,
 				ProviderInstanceID: "claude:default",
 				Cwd:                workDir,
-				Profile:            agentsvc.ExecutionProfile{Model: tr.Metadata.Model},
+				Profile:            agentproto.ExecutionProfile{Model: tr.Metadata.Model},
 				RuntimeMode:        segmentRuntimeMode(st.Segment, tr.Metadata),
-				OnEvent: func(ev agentsvc.SessionEvent) {
+				OnEvent: func(ev agentproto.SessionEvent) {
 					mu.Lock()
 					res.events = append(res.events, ev)
 					if ev.Type == "turn_completed" {
@@ -154,7 +155,7 @@ func runClaudeReplayScenario(t *testing.T, fixturePath string) replayHarnessResu
 					res.steps = append(res.steps, st)
 					mu.Unlock()
 				},
-				OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+				OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
 					mu.Lock()
 					res.approvalRequests = append(res.approvalRequests, req)
 					action := "accept"
@@ -165,7 +166,7 @@ func runClaudeReplayScenario(t *testing.T, fixturePath string) replayHarnessResu
 						permCursor++
 					}
 					mu.Unlock()
-					return agentsvc.RequestDecision{Action: action}, nil
+					return agentproto.RequestDecision{Action: action}, nil
 				},
 			})
 			if err != nil {
@@ -205,7 +206,7 @@ func executeReplaySegment(
 	seg *replay.Segment,
 	peer *replay.Peer,
 	sess *Session,
-	turnDoneCh chan agentsvc.SessionEvent,
+	turnDoneCh chan agentproto.SessionEvent,
 ) {
 	t.Helper()
 	actions := replay.SegmentActions(seg)

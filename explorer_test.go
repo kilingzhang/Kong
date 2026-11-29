@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
@@ -161,7 +161,7 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	if err := os.WriteFile(eventPath, []byte("# Event\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.syncExplorersAfterFileChange(s1.ID, []agentsvc.FileChangeMeta{{Path: eventPath, Kind: "add"}}, true)
+	a.syncExplorersAfterFileChange(s1.ID, []agentproto.FileChangeMeta{{Path: eventPath, Kind: "add"}}, true)
 	tt.Frame()
 	if !tt.HasText("event.md") {
 		t.Fatalf("file change did not refresh Explorer: %v", tt.Texts())

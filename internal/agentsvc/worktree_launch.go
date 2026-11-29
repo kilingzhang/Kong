@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,9 +17,9 @@ type worktreeLaunchState struct {
 	sessionID       string
 	projectID       string
 	projectRoot     string
-	strategy        WorkspaceStrategy
+	strategy        agentproto.WorkspaceStrategy
 	initialPrompt   string
-	initialTurnOpts TurnOptions
+	initialTurnOpts agentproto.TurnOptions
 
 	cancelFn       context.CancelFunc
 	doneCh         chan struct{}
@@ -43,16 +44,16 @@ type worktreeManagedPathChecker interface {
 }
 
 type worktreeSettingsHolder interface {
-	WorktreeSettingsSnapshot() WorktreeSettings
-	UpdateWorktreeSettingsSnapshot(WorktreeSettings) (WorktreeSettings, error)
-	ResolveWorktreeSettingsForProject(projectID string) ResolvedWorktreeSettings
+	WorktreeSettingsSnapshot() agentproto.WorktreeSettings
+	UpdateWorktreeSettingsSnapshot(agentproto.WorktreeSettings) (agentproto.WorktreeSettings, error)
+	ResolveWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings
 }
 
 // ErrWorkspaceConflict is returned when an optimistic CAS workspace update detects a concurrent change.
 var ErrWorkspaceConflict = errors.New("session workspace changed concurrently")
 
 // UpdateSessionWorkspace updates worktree/branch fields on sessionID atomically with optional CAS checks.
-func (s *Store) UpdateSessionWorkspace(sessionID string, patch SessionWorkspacePatch) (Session, IndexSnapshot, error) {
+func (s *Store) UpdateSessionWorkspace(sessionID string, patch agentproto.SessionWorkspacePatch) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -65,18 +66,18 @@ func (s *Store) UpdateSessionWorkspace(sessionID string, patch SessionWorkspaceP
 		}
 	}
 	if idx < 0 {
-		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
 	target := &s.sessions[idx]
 
 	if patch.ExpectedWorktreePath != nil && strings.TrimSpace(target.WorktreePath) != strings.TrimSpace(*patch.ExpectedWorktreePath) {
-		return Session{}, IndexSnapshot{}, ErrWorkspaceConflict
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrWorkspaceConflict
 	}
 	if patch.ExpectedBranch != nil && strings.TrimSpace(target.Branch) != strings.TrimSpace(*patch.ExpectedBranch) {
-		return Session{}, IndexSnapshot{}, ErrWorkspaceConflict
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrWorkspaceConflict
 	}
 
-	prev := cloneSession(*target)
+	prev := agentproto.CloneSession(*target)
 	if patch.WorktreePath != nil {
 		target.WorktreePath = strings.TrimSpace(*patch.WorktreePath)
 	}
@@ -94,27 +95,27 @@ func (s *Store) UpdateSessionWorkspace(sessionID string, patch SessionWorkspaceP
 	if err := s.saveLocked(); err != nil {
 		s.sessions[idx] = prev
 		s.revision--
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	return cloneSession(*target), s.snapshotLocked(), nil
+	return agentproto.CloneSession(*target), s.snapshotLocked(), nil
 }
 
 // ListSessionsByWorktreePath returns all sessions (optionally including archived) bound to worktreePath.
-func (s *Store) ListSessionsByWorktreePath(worktreePath string, includeArchived bool) []Session {
+func (s *Store) ListSessionsByWorktreePath(worktreePath string, includeArchived bool) []agentproto.Session {
 	want := normalizeWorktreePathKey(worktreePath)
 	if want == "" {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []Session
+	var out []agentproto.Session
 	for _, sess := range s.sessions {
 		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
 		if isArchived && !includeArchived {
 			continue
 		}
 		if normalizeWorktreePathKey(sess.WorktreePath) == want {
-			out = append(out, cloneSession(sess))
+			out = append(out, agentproto.CloneSession(sess))
 		}
 	}
 	return out
@@ -140,14 +141,14 @@ func (s *Service) SetWorktreeSetupPTY(pty SetupScriptPTY) {
 }
 
 // SetOnWorktreeSetupChanged registers a listener for live WorktreeSetupSnapshot updates.
-func (s *Service) SetOnWorktreeSetupChanged(cb func(sessionID string, snap *WorktreeSetupSnapshot)) {
+func (s *Service) SetOnWorktreeSetupChanged(cb func(sessionID string, snap *agentproto.WorktreeSetupSnapshot)) {
 	s.wt.worktreeLaunchMu.Lock()
 	s.wt.onWorktreeSetupChanged = cb
 	s.wt.worktreeLaunchMu.Unlock()
 }
 
 // WorktreeSetupSnapshot returns the active or recently-retained worktree setup snapshot for sessionID.
-func (s *Service) WorktreeSetupSnapshot(sessionID string) *WorktreeSetupSnapshot {
+func (s *Service) WorktreeSetupSnapshot(sessionID string) *agentproto.WorktreeSetupSnapshot {
 	if s.wt.worktreeSetupTracker == nil {
 		return nil
 	}
@@ -155,32 +156,32 @@ func (s *Service) WorktreeSetupSnapshot(sessionID string) *WorktreeSetupSnapshot
 }
 
 // FindProject looks up an active project by ID.
-func (s *Service) FindProject(projectID string) (Project, bool) {
+func (s *Service) FindProject(projectID string) (agentproto.Project, bool) {
 	if s == nil || s.store == nil {
-		return Project{}, false
+		return agentproto.Project{}, false
 	}
 	return s.store.FindProject(projectID)
 }
 
 // UpdateSessionWorkspace atomically updates a session's workspace/branch fields and broadcasts the index snapshot.
-func (s *Service) UpdateSessionWorkspace(sessionID string, patch SessionWorkspacePatch) (Session, IndexSnapshot, error) {
+func (s *Service) UpdateSessionWorkspace(sessionID string, patch agentproto.SessionWorkspacePatch) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sess, snap, err := s.store.UpdateSessionWorkspace(sessionID, patch)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	s.notifyIndexChanged(snap)
 	return sess, snap, nil
 }
 
 // ResolveWorktreeSettings resolves effective WorktreeSettings for projectID.
-func (s *Service) ResolveWorktreeSettings(projectID string) ResolvedWorktreeSettings {
+func (s *Service) ResolveWorktreeSettings(projectID string) agentproto.ResolvedWorktreeSettings {
 	if mgr := s.Worktrees(); mgr != nil {
 		if holder, ok := mgr.(worktreeSettingsHolder); ok {
 			return holder.ResolveWorktreeSettingsForProject(projectID)
 		}
 	}
-	def := DefaultWorktreeSettings()
-	return ResolvedWorktreeSettings{
+	def := agentproto.DefaultWorktreeSettings()
+	return agentproto.ResolvedWorktreeSettings{
 		WorktreesDirectory:          def.WorktreesDirectory,
 		FastCheckout:                def.FastCheckout,
 		NewWorktreesStartFromOrigin: def.NewWorktreesStartFromOrigin,
@@ -193,17 +194,17 @@ func (s *Service) ResolveWorktreeSettings(projectID string) ResolvedWorktreeSett
 }
 
 // WorktreeSettings returns the host-wide WorktreeSettings.
-func (s *Service) WorktreeSettings() WorktreeSettings {
+func (s *Service) WorktreeSettings() agentproto.WorktreeSettings {
 	if mgr := s.Worktrees(); mgr != nil {
 		if holder, ok := mgr.(worktreeSettingsHolder); ok {
 			return holder.WorktreeSettingsSnapshot()
 		}
 	}
-	return DefaultWorktreeSettings()
+	return agentproto.DefaultWorktreeSettings()
 }
 
 // UpdateWorktreeSettings persists host-wide WorktreeSettings.
-func (s *Service) UpdateWorktreeSettings(next WorktreeSettings) (WorktreeSettings, error) {
+func (s *Service) UpdateWorktreeSettings(next agentproto.WorktreeSettings) (agentproto.WorktreeSettings, error) {
 	if mgr := s.Worktrees(); mgr != nil {
 		if holder, ok := mgr.(worktreeSettingsHolder); ok {
 			return holder.UpdateWorktreeSettingsSnapshot(next)
@@ -213,19 +214,19 @@ func (s *Service) UpdateWorktreeSettings(next WorktreeSettings) (WorktreeSetting
 }
 
 // LaunchSessionWithWorkspace creates a session and starts its workspace setup according to opts.Strategy.
-func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSessionWithWorkspaceOptions) (Session, IndexSnapshot, error) {
+func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts agentproto.LaunchSessionWithWorkspaceOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	strategy := opts.Strategy
 	if strategy.Type == "" {
-		strategy.Type = WorkspaceStrategyLocal
+		strategy.Type = agentproto.WorkspaceStrategyLocal
 	}
 
 	createOpts := opts.Create
-	if strategy.Type == WorkspaceStrategyExistingWorktree && strings.TrimSpace(strategy.WorktreePath) != "" {
+	if strategy.Type == agentproto.WorkspaceStrategyExistingWorktree && strings.TrimSpace(strategy.WorktreePath) != "" {
 		createOpts.WorktreePath = strings.TrimSpace(strategy.WorktreePath)
 	}
 	sess, snap, err := s.CreateSessionWithOptions(createOpts)
 	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	proj, ok := s.store.FindProject(sess.ProjectID)
 	if !ok {
@@ -233,9 +234,9 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSes
 	}
 
 	switch strategy.Type {
-	case WorkspaceStrategyLocal:
+	case agentproto.WorkspaceStrategyLocal:
 		if b := currentGitBranchQuick(ctx, proj.RootPath); b != "" {
-			sess, snap, _ = s.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{Branch: &b})
+			sess, snap, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{Branch: &b})
 		}
 		if strings.TrimSpace(opts.InitialPrompt) != "" {
 			if err := s.dispatchWorktreeInitialTurn(ctx, sess.ID, opts.InitialPrompt, opts.InitialTurnOpts); err != nil {
@@ -244,14 +245,14 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSes
 		}
 		return sess, snap, nil
 
-	case WorkspaceStrategyExistingWorktree:
+	case agentproto.WorkspaceStrategyExistingWorktree:
 		wtPath := strings.TrimSpace(strategy.WorktreePath)
 		br := strings.TrimSpace(strategy.Branch)
 		if br == "" && wtPath != "" {
 			br = currentGitBranchQuick(ctx, wtPath)
 		}
 		if wtPath != "" || br != "" {
-			sess, snap, _ = s.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+			sess, snap, _ = s.UpdateSessionWorkspace(sess.ID, agentproto.SessionWorkspacePatch{
 				WorktreePath: &wtPath,
 				Branch:       &br,
 			})
@@ -263,7 +264,7 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSes
 		}
 		return sess, snap, nil
 
-	case WorkspaceStrategyWorktree:
+	case agentproto.WorkspaceStrategyWorktree:
 		if s.Worktrees() == nil {
 			return sess, snap, errors.New("worktree manager is unavailable")
 		}
@@ -289,7 +290,7 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSes
 			SessionID: sess.ID,
 			Branch:    strings.TrimSpace(strategy.Branch),
 			BaseRef:   strings.TrimSpace(strategy.BaseRef),
-			Stages:    WorktreeSetupStageOrder,
+			Stages:    agentproto.WorktreeSetupStageOrder,
 			Cancel:    cancel,
 		})
 
@@ -301,7 +302,7 @@ func (s *Service) LaunchSessionWithWorkspace(ctx context.Context, opts LaunchSes
 	}
 }
 
-func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchState, proj Project) {
+func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchState, proj agentproto.Project) {
 	defer close(st.doneCh)
 
 	resolved := s.ResolveWorktreeSettings(proj.ID)
@@ -336,20 +337,20 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 
 	// Stage 1: Fetch
 	if st.strategy.StartFromOrigin {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageFetch, WorktreeSetupStatusRunning, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageFetch, agentproto.WorktreeSetupStatusRunning, "")
 	} else {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageFetch, WorktreeSetupStatusSkipped, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageFetch, agentproto.WorktreeSetupStatusSkipped, "")
 	}
 
 	// Stage 2: Checkout (+ Stage 3 Submodules)
-	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusRunning, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageCheckout, agentproto.WorktreeSetupStatusRunning, "")
 	wtMgr := s.Worktrees()
 	branchExistedBefore := gitBranchExistsLocal(proj.RootPath, branch)
 	lease, err := wtMgr.Acquire(ctx, WorktreeAcquireOptions{
 		ProjectID:         proj.ID,
 		ProjectRoot:       proj.RootPath,
 		SessionID:         st.sessionID,
-		Origin:            WorktreeOriginSession,
+		Origin:            agentproto.WorktreeOriginSession,
 		Branch:            branch,
 		BaseRef:           strings.TrimSpace(st.strategy.BaseRef),
 		StartFromOrigin:   st.strategy.StartFromOrigin,
@@ -357,23 +358,23 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 			return
 		}
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusFailed, err.Error())
-		s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, err.Error())
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageCheckout, agentproto.WorktreeSetupStatusFailed, err.Error())
+		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
 		s.deleteLaunchState(st.sessionID, st)
 		return
 	}
 
 	if st.strategy.StartFromOrigin {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageFetch, WorktreeSetupStatusDone, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageFetch, agentproto.WorktreeSetupStatusDone, "")
 	}
-	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusDone, "")
-	if resolved.WorktreeSubmodules == WorktreeSubmodulesNone {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSubmodules, WorktreeSetupStatusSkipped, "none")
+	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageCheckout, agentproto.WorktreeSetupStatusDone, "")
+	if resolved.WorktreeSubmodules == agentproto.WorktreeSubmodulesNone {
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSubmodules, agentproto.WorktreeSetupStatusSkipped, "none")
 	} else {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSubmodules, WorktreeSetupStatusDone, resolved.WorktreeSubmodules)
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSubmodules, agentproto.WorktreeSetupStatusDone, resolved.WorktreeSubmodules)
 	}
 
 	st.mu.Lock()
@@ -385,18 +386,18 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 	st.mu.Unlock()
 	if aborted {
 		s.cleanupSetupWorktree(st)
-		s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 		return
 	}
 
 	wtPath := lease.Path
 	wtLeaseID := lease.ID
 	wtBranch := lease.Branch
-	s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *WorktreeSetupSnapshot) {
+	s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *agentproto.WorktreeSetupSnapshot) {
 		snap.WorktreePath = wtPath
 		snap.Branch = wtBranch
 	})
-	_, _, _ = s.UpdateSessionWorkspace(st.sessionID, SessionWorkspacePatch{
+	_, _, _ = s.UpdateSessionWorkspace(st.sessionID, agentproto.SessionWorkspacePatch{
 		WorktreePath:    &wtPath,
 		WorktreeLeaseID: &wtLeaseID,
 		Branch:          &wtBranch,
@@ -420,7 +421,7 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 					if updater, ok := wtMgr.(worktreeLeaseBranchUpdater); ok {
 						updater.UpdateLeaseBranch(lease.ID, renamed)
 					}
-					s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *WorktreeSetupSnapshot) {
+					s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *agentproto.WorktreeSetupSnapshot) {
 						snap.Branch = renamed
 					})
 					s.syncRenamedBranchAcrossSessions(wtPath, lease.Branch, renamed)
@@ -428,7 +429,7 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 			}
 		case <-ctx.Done():
 			s.cleanupSetupWorktree(st)
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 			return
 		}
 	}
@@ -439,41 +440,41 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 	if st.cancelled || st.switchingLocal || st.turnDispatched || ctx.Err() != nil {
 		st.mu.Unlock()
 		s.cleanupSetupWorktree(st)
-		s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 		return
 	}
 	st.turnDispatched = true
 	st.mu.Unlock()
 
 	s.wt.worktreeSetupTracker.MarkUncancellable(st.sessionID)
-	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusRunning, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusRunning, "")
 
 	if strings.TrimSpace(st.initialPrompt) != "" {
 		if err := s.dispatchWorktreeInitialTurn(context.Background(), st.sessionID, st.initialPrompt, st.initialTurnOpts); err != nil {
 			st.mu.Lock()
 			st.turnDispatched = false
 			st.mu.Unlock()
-			s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusFailed, err.Error())
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, err.Error())
+			s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusFailed, err.Error())
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
 			return
 		}
 	}
-	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusDone, "")
-	s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseDone, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageAgent, agentproto.WorktreeSetupStatusDone, "")
+	s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseDone, "")
 	s.deleteLaunchState(st.sessionID, st)
 }
 
-func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeLaunchState, proj Project, wtPath, wtBranch string) bool {
+func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeLaunchState, proj agentproto.Project, wtPath, wtBranch string) bool {
 	script, hasScript := FindWorktreeSetupScript(proj.Scripts)
 	s.wt.worktreeLaunchMu.Lock()
 	pty := s.wt.worktreeSetupPTY
 	s.wt.worktreeLaunchMu.Unlock()
 	if !hasScript || pty == nil {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusSkipped, "")
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusSkipped, "")
 		return true
 	}
 
-	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusRunning, "")
+	s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusRunning, "")
 	runner := NewWorktreeSetupScriptRunner(pty)
 	run, err := runner.Start(ctx, WorktreeSetupScriptInput{
 		SessionID:    st.sessionID,
@@ -483,16 +484,16 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 		BaseRef:      strings.TrimSpace(st.strategy.BaseRef),
 		Script:       script,
 		OnOutputLine: func(line string) {
-			s.wt.worktreeSetupTracker.AppendTail(st.sessionID, WorktreeSetupStageSetupScript, line)
+			s.wt.worktreeSetupTracker.AppendTail(st.sessionID, agentproto.WorktreeSetupStageSetupScript, line)
 		},
 	})
 	if err != nil {
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusFailed, err.Error())
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusFailed, err.Error())
 		if !script.Async {
 			st.mu.Lock()
 			st.failedSetup = true
 			st.mu.Unlock()
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, err.Error())
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, err.Error())
 			return false
 		}
 		return true
@@ -500,8 +501,8 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 	st.mu.Lock()
 	st.setupTermID = run.TerminalID
 	st.mu.Unlock()
-	s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *WorktreeSetupSnapshot) {
-		snap.SetupScript = &WorktreeSetupScriptMeta{
+	s.wt.worktreeSetupTracker.Update(st.sessionID, func(snap *agentproto.WorktreeSetupSnapshot) {
+		snap.SetupScript = &agentproto.WorktreeSetupScriptMeta{
 			Name:       run.ScriptName,
 			Command:    run.Command,
 			TerminalID: run.TerminalID,
@@ -513,13 +514,13 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 		go func() {
 			comp := <-run.Done
 			if comp.ExitCode != nil && *comp.ExitCode == 0 {
-				s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusDone, "exited with 0")
+				s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusDone, "exited with 0")
 			} else {
 				detail := "setup script failed"
 				if comp.ExitCode != nil {
 					detail = fmt.Sprintf("exited with %d", *comp.ExitCode)
 				}
-				s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusFailed, detail)
+				s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusFailed, detail)
 			}
 		}()
 		return true
@@ -529,7 +530,7 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 	case comp := <-run.Done:
 		if ctx.Err() != nil {
 			s.cleanupSetupWorktree(st)
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 			return false
 		}
 		if comp.ExitCode == nil || *comp.ExitCode != 0 {
@@ -537,18 +538,18 @@ func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeL
 			if comp.ExitCode != nil {
 				detail = fmt.Sprintf("Setup script exited with %d", *comp.ExitCode)
 			}
-			s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusFailed, detail)
+			s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusFailed, detail)
 			st.mu.Lock()
 			st.failedSetup = true
 			st.mu.Unlock()
-			s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, detail)
+			s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseFailed, detail)
 			return false
 		}
-		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSetupScript, WorktreeSetupStatusDone, "exited with 0")
+		s.wt.worktreeSetupTracker.SetStageStatus(st.sessionID, agentproto.WorktreeSetupStageSetupScript, agentproto.WorktreeSetupStatusDone, "exited with 0")
 		return true
 	case <-ctx.Done():
 		s.cleanupSetupWorktree(st)
-		s.wt.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
+		s.wt.worktreeSetupTracker.Finish(st.sessionID, agentproto.WorktreeSetupPhaseCancelled, "")
 		return false
 	}
 }

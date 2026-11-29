@@ -5,6 +5,7 @@ package termsvc
 import (
 	"fmt"
 	"github.com/egoist/mygo/plugins/terminal"
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 	"os"
 	"path/filepath"
@@ -56,14 +57,14 @@ type session struct {
 	nextRawTapID          uint64
 }
 
-func (s *session) snapshotInfo() SessionInfo {
+func (s *session) snapshotInfo() kongproto.SessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.infoLocked()
 }
 
-func (s *session) infoLocked() SessionInfo {
-	return SessionInfo{
+func (s *session) infoLocked() kongproto.SessionInfo {
+	return kongproto.SessionInfo{
 		ID:             s.id,
 		ProjectID:      s.projectID,
 		AgentSessionID: s.agentSessionID,
@@ -324,7 +325,7 @@ func (s *session) readPTY(p ptyReadParams) {
 	for _, sub := range subs {
 		sub.enqueueMeta(info)
 	}
-	s.svc.emitEvent(Event{
+	s.svc.emitEvent(kongproto.Event{
 		TerminalID: s.id,
 		Kind:       "exited",
 		ExitCode:   code,
@@ -365,7 +366,7 @@ func (s *session) handleTitle(title string) {
 	for _, sub := range subs {
 		sub.enqueueMeta(info)
 	}
-	s.svc.emitEvent(Event{
+	s.svc.emitEvent(kongproto.Event{
 		TerminalID: s.id,
 		Kind:       "title",
 		Title:      title,
@@ -387,7 +388,7 @@ func (s *session) handleBell() {
 	for _, sub := range subs {
 		sub.enqueueMeta(info)
 	}
-	s.svc.emitEvent(Event{
+	s.svc.emitEvent(kongproto.Event{
 		TerminalID: s.id,
 		Kind:       "bell",
 	})
@@ -402,7 +403,7 @@ func (s *session) handleNotify(title, body string) {
 	s.updatedAt = time.Now().UTC()
 	s.mu.Unlock()
 
-	s.svc.emitEvent(Event{
+	s.svc.emitEvent(kongproto.Event{
 		TerminalID: s.id,
 		Kind:       "notify",
 		Title:      title,
@@ -429,7 +430,7 @@ func (s *session) checkCwd(term *terminal.Terminal) {
 	for _, sub := range subs {
 		sub.enqueueMeta(info)
 	}
-	s.svc.emitEvent(Event{
+	s.svc.emitEvent(kongproto.Event{
 		TerminalID: s.id,
 		Kind:       "cwd",
 		Cwd:        dir,
@@ -445,7 +446,7 @@ func (s *session) notifyMirrors() {
 	}
 }
 
-func (s *session) resize(cols, rows, cellW, cellH int) (SessionInfo, bool) {
+func (s *session) resize(cols, rows, cellW, cellH int) (kongproto.SessionInfo, bool) {
 	cols = max(cols, 1)
 	rows = max(rows, 1)
 
@@ -540,11 +541,11 @@ func (s *session) sendInput(p []byte) {
 	}
 }
 
-func (s *session) restart(newCwd string, newCmd []string) (SessionInfo, error) {
+func (s *session) restart(newCwd string, newCmd []string) (kongproto.SessionInfo, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	cwdInput := strings.TrimSpace(newCwd)
 	if cwdInput == "" {
@@ -563,7 +564,7 @@ func (s *session) restart(newCwd string, newCmd []string) (SessionInfo, error) {
 
 	cwd, err := resolveCwd(cwdInput)
 	if err != nil {
-		return SessionInfo{}, fmt.Errorf("%w: %v", ErrInvalidParams, err)
+		return kongproto.SessionInfo{}, fmt.Errorf("%w: %v", ErrInvalidParams, err)
 	}
 
 	// Stop existing PTY + terminal and reset attached mirrors under mirrorMu so
@@ -573,7 +574,7 @@ func (s *session) restart(newCwd string, newCmd []string) (SessionInfo, error) {
 	if s.closed {
 		s.mu.Unlock()
 		s.mirrorMu.Unlock()
-		return SessionInfo{}, ErrSessionNotFound
+		return kongproto.SessionInfo{}, ErrSessionNotFound
 	}
 	oldTerm := s.term
 	oldProc := s.proc
@@ -597,7 +598,7 @@ func (s *session) restart(newCwd string, newCmd []string) (SessionInfo, error) {
 	terminateProcessAndTerm(oldTerm, oldProc, oldReadDone)
 
 	if err := s.startProcess(cwd, cmdArgs, true); err != nil {
-		return SessionInfo{}, err
+		return kongproto.SessionInfo{}, err
 	}
 
 	s.mu.Lock()

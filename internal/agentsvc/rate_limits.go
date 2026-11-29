@@ -4,10 +4,12 @@ package agentsvc
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"reflect"
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/usagesvc"
 )
 
@@ -23,13 +25,13 @@ func (s *Service) StateDir() string {
 }
 
 // recordTurnSpeed stores inference speed for a session turn when available.
-func (s *Service) recordTurnSpeed(sessionID, turnID string, speed usagesvc.Speed) {
+func (s *Service) recordTurnSpeed(sessionID, turnID string, speed kongproto.Speed) {
 	if sessionID == "" || turnID == "" || speed == "" {
 		return
 	}
 	s.tokens.turnSpeedMu.Lock()
 	if s.tokens.turnSpeedByKey == nil {
-		s.tokens.turnSpeedByKey = make(map[turnKey]usagesvc.Speed)
+		s.tokens.turnSpeedByKey = make(map[turnKey]kongproto.Speed)
 	}
 	if len(s.tokens.turnSpeedByKey) > 2048 {
 		clear(s.tokens.turnSpeedByKey)
@@ -39,7 +41,7 @@ func (s *Service) recordTurnSpeed(sessionID, turnID string, speed usagesvc.Speed
 }
 
 // ResolveTurnSpeed returns the recorded inference speed for a session turn when available.
-func (s *Service) ResolveTurnSpeed(sessionID, turnID, _ string) usagesvc.Speed {
+func (s *Service) ResolveTurnSpeed(sessionID, turnID, _ string) kongproto.Speed {
 	if sessionID == "" || turnID == "" {
 		return ""
 	}
@@ -66,28 +68,28 @@ func isoFromEpochSeconds(sec int64) string {
 	return time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
-func kindForDurationMins(mins int64) usagesvc.LimitWindowKind {
+func kindForDurationMins(mins int64) kongproto.LimitWindowKind {
 	if mins >= agentMonthMins {
-		return usagesvc.LimitWindowMonthly
+		return kongproto.LimitWindowMonthly
 	}
 	if mins >= agentWeekMins {
-		return usagesvc.LimitWindowWeekly
+		return kongproto.LimitWindowWeekly
 	}
-	return usagesvc.LimitWindowSession
+	return kongproto.LimitWindowSession
 }
 
-func labelForWindowKind(kind usagesvc.LimitWindowKind) string {
+func labelForWindowKind(kind kongproto.LimitWindowKind) string {
 	switch kind {
-	case usagesvc.LimitWindowWeekly:
+	case kongproto.LimitWindowWeekly:
 		return "Weekly"
-	case usagesvc.LimitWindowMonthly:
+	case kongproto.LimitWindowMonthly:
 		return "Monthly"
 	default:
 		return "Session"
 	}
 }
 
-func limitsDataToWindows(data CodexRateLimitsData) []usagesvc.LimitWindow {
+func limitsDataToWindows(data CodexRateLimitsData) []kongproto.LimitWindow {
 	if !data.HasSnapshot {
 		return nil
 	}
@@ -97,7 +99,7 @@ func limitsDataToWindows(data CodexRateLimitsData) []usagesvc.LimitWindow {
 		primaryFallback = agentMonthMins
 	}
 
-	var windows []usagesvc.LimitWindow
+	var windows []kongproto.LimitWindow
 	addWindow := func(id string, w *CodexRateLimitWindowData, fallbackMins int64) {
 		if w == nil {
 			return
@@ -107,11 +109,11 @@ func limitsDataToWindows(data CodexRateLimitsData) []usagesvc.LimitWindow {
 			mins = w.WindowDurationMins
 		}
 		kind := kindForDurationMins(mins)
-		windows = append(windows, usagesvc.LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:                 id,
 			Kind:               kind,
 			Label:              labelForWindowKind(kind),
-			UsedPercent:        usagesvc.ClampPercent(w.UsedPercent),
+			UsedPercent:        kongproto.ClampPercent(w.UsedPercent),
 			WindowDurationMins: mins,
 			ResetsAt:           isoFromEpochSecondsPtr(w.ResetsAt),
 		})
@@ -124,18 +126,18 @@ func limitsDataToWindows(data CodexRateLimitsData) []usagesvc.LimitWindow {
 		if data.IndividualResetsAt != nil {
 			resetsAt = isoFromEpochSeconds(*data.IndividualResetsAt)
 		}
-		windows = append(windows, usagesvc.LimitWindow{
+		windows = append(windows, kongproto.LimitWindow{
 			ID:          "individual",
-			Kind:        usagesvc.LimitWindowMonthly,
+			Kind:        kongproto.LimitWindowMonthly,
 			Label:       "Monthly credit limit",
-			UsedPercent: usagesvc.ClampPercent(100.0 - *data.IndividualRemainingPercent),
+			UsedPercent: kongproto.ClampPercent(100.0 - *data.IndividualRemainingPercent),
 			ResetsAt:    resetsAt,
 		})
 	}
 	return windows
 }
 
-func limitsDataToResetCredits(rc *CodexResetCreditsData) *usagesvc.ResetCredits {
+func limitsDataToResetCredits(rc *CodexResetCreditsData) *kongproto.ResetCredits {
 	if rc == nil {
 		return nil
 	}
@@ -146,7 +148,7 @@ func limitsDataToResetCredits(rc *CodexResetCreditsData) *usagesvc.ResetCredits 
 	if rc.AvailableCount <= 0 && earliest == 0 {
 		return nil
 	}
-	return &usagesvc.ResetCredits{
+	return &kongproto.ResetCredits{
 		AvailableCount: max(0, rc.AvailableCount),
 		NextExpiresAt:  isoFromEpochSeconds(earliest),
 	}
@@ -166,16 +168,16 @@ func isChatGPTSharingPlan(workspaceName, planType string) bool {
 	return false
 }
 
-func limitsDataToCredits(c *CodexRateLimitCreditsData) *usagesvc.AccountCredits {
+func limitsDataToCredits(c *CodexRateLimitCreditsData) *kongproto.AccountCredits {
 	if c == nil {
 		return nil
 	}
-	cand := &usagesvc.AccountCredits{
+	cand := &kongproto.AccountCredits{
 		HasCredits: c.HasCredits,
 		Unlimited:  c.Unlimited,
-		Balance:    usagesvc.NormalizeCreditsBalance(strings.TrimSpace(c.Balance)),
+		Balance:    kongproto.NormalizeCreditsBalance(strings.TrimSpace(c.Balance)),
 	}
-	if !usagesvc.HasDisplayableCredits(cand) {
+	if !kongproto.HasDisplayableCredits(cand) {
 		return nil
 	}
 	return cand
@@ -188,14 +190,14 @@ func (s *Service) clearCodexRateLimits() {
 	s.codex.limits.mu.Unlock()
 }
 
-func (s *Service) buildProviderLimitsLocked(now time.Time) usagesvc.ProviderAccountLimits {
+func (s *Service) buildProviderLimitsLocked(now time.Time) kongproto.ProviderAccountLimits {
 	d := s.codex.limits.data
 	checkedAt := d.CheckedAt
 	if checkedAt.IsZero() {
 		checkedAt = now
 	}
-	out := usagesvc.ProviderAccountLimits{
-		Driver:              usagesvc.ProviderCodex,
+	out := kongproto.ProviderAccountLimits{
+		Driver:              kongproto.ProviderCodex,
 		WorkspaceID:         d.AccountID,
 		AuthMode:            d.AuthMode,
 		Email:               strings.TrimSpace(d.Email),
@@ -218,10 +220,10 @@ func (s *Service) buildProviderLimitsLocked(now time.Time) usagesvc.ProviderAcco
 	}
 	out.AccountKey = key
 
-	if d.Error != "" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+	if d.Error != "" && len(out.Windows) == 0 && !kongproto.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "probeFailed"
 		out.Message = d.Error
-	} else if d.AuthMode != "" && d.AuthMode != "chatgpt" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+	} else if d.AuthMode != "" && d.AuthMode != "chatgpt" && len(out.Windows) == 0 && !kongproto.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "apiKey"
 	}
 	return out
@@ -283,7 +285,7 @@ func (s *Service) reportCodexRateLimits(data CodexRateLimitsData) {
 	// Do not broadcast unprobed partial notifications (missing email, accountId, and resetCredits):
 	// matches T3 Code, which waits for a full account/read + account/rateLimits/read probe to establish identity.
 	shouldBroadcast := changed && s.codex.limits.probed
-	var lim usagesvc.ProviderAccountLimits
+	var lim kongproto.ProviderAccountLimits
 	if shouldBroadcast {
 		lim = s.buildProviderLimitsLocked(s.codex.limits.data.CheckedAt)
 	}
@@ -296,7 +298,7 @@ func (s *Service) reportCodexRateLimits(data CodexRateLimitsData) {
 }
 
 // UsageLimits returns current Codex account quota limits, probing the active Codex driver when refresh is true or uncached.
-func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.ProviderAccountLimits {
+func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.ProviderAccountLimits {
 	now := time.Now().UTC()
 	s.codex.limits.mu.Lock()
 	hasCached := s.codex.limits.probed && !s.codex.limits.data.CheckedAt.IsZero() && (len(limitsDataToWindows(s.codex.limits.data)) > 0 || s.codex.limits.data.AuthMode != "")
@@ -307,7 +309,7 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 	}
 	s.codex.limits.mu.Unlock()
 
-	drv, _ := s.DriverForEngine(EngineCodex)
+	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	arp, ok := drv.(AccountRateLimitsProvider)
 	if !ok || arp == nil {
 		s.codex.limits.mu.Lock()
@@ -317,8 +319,8 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 			return out
 		}
 		s.codex.limits.mu.Unlock()
-		return usagesvc.ProviderAccountLimits{
-			Driver:            usagesvc.ProviderCodex,
+		return kongproto.ProviderAccountLimits{
+			Driver:            kongproto.ProviderCodex,
 			AccountKey:        "codex-default",
 			CheckedAt:         now.Format(time.RFC3339),
 			UnavailableReason: "unavailable",
@@ -338,8 +340,8 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 			return out
 		}
 		s.codex.limits.mu.Unlock()
-		return usagesvc.ProviderAccountLimits{
-			Driver:            usagesvc.ProviderCodex,
+		return kongproto.ProviderAccountLimits{
+			Driver:            kongproto.ProviderCodex,
 			AccountKey:        "codex-default",
 			CheckedAt:         now.Format(time.RFC3339),
 			UnavailableReason: "unavailable",
@@ -419,7 +421,7 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 
 // ConsumeResetCredit redeems one Codex reset credit using idempotencyKey and refreshes limits.
 func (s *Service) ConsumeResetCredit(ctx context.Context, requestID string) (string, error) {
-	drv, _ := s.DriverForEngine(EngineCodex)
+	drv, _ := s.DriverForEngine(agentproto.EngineCodex)
 	arp, ok := drv.(AccountRateLimitsProvider)
 	if !ok || arp == nil {
 		return "", ErrUnsupportedCapability

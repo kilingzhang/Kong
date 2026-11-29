@@ -3,12 +3,11 @@ package main
 import (
 	"context"
 	"errors"
-
-	"kong/internal/agentsvc"
+	"kong/internal/agentproto"
 )
 
-func (a *app) providerListExternalThreads(driver, projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
-	finish := func(threads []agentsvc.ExternalThreadCandidate, err error) {
+func (a *app) providerListExternalThreads(driver, projectID string, done func(threads []agentproto.ExternalThreadCandidate, err error)) {
+	finish := func(threads []agentproto.ExternalThreadCandidate, err error) {
 		if done != nil {
 			done(threads, err)
 		}
@@ -24,7 +23,7 @@ func (a *app) providerListExternalThreads(driver, projectID string, done func(th
 		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
 		defer cancel()
 		var out struct {
-			Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
+			Threads []agentproto.ExternalThreadCandidate `json:"threads"`
 		}
 		_, err := a.callAgentRPC(ctx, sid, "provider.external_sessions.list", map[string]any{
 			"driver":           driver,
@@ -71,8 +70,8 @@ func (a *app) providerSyncExternalThreads(driver, projectID string, threadIDs []
 		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
 		defer cancel()
 		var out struct {
-			Imported int                     `json:"imported"`
-			Index    *agentsvc.IndexSnapshot `json:"index,omitempty"`
+			Imported int                       `json:"imported"`
+			Index    *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
 		params := map[string]any{
 			"driver":           driver,

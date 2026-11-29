@@ -3,13 +3,12 @@
 package main
 
 import (
+	"kong/internal/agentproto"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"kong/internal/agentsvc"
 )
 
 func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
@@ -123,7 +122,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 
 	// 5. With queued turns while pinned at bottom, the composer's own queue deck
 	// already shows the queued turns, so no duplicate floating "1 条排队" pill appears.
-	sv.schedUI.queuedTurns = []agentsvc.QueuedTurn{{ID: "q1", Prompt: "follow up"}}
+	sv.schedUI.queuedTurns = []agentproto.QueuedTurn{{ID: "q1", Prompt: "follow up"}}
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	qLabel := tx.MobileFloatingQueuedCount("1")
 	if _, ok := tt.AccessByRole(ui.RoleButton, qLabel); ok {
@@ -134,10 +133,10 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// 6. Active subagent count + scrolled-up Jump-to-Latest renders two distinct
 	// rounded glass capsules in both Light and Dark themes.
 	sv.schedUI.queuedTurns = nil
-	a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{
+	a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{
 		ID:      "sub-1",
 		Status:  "running",
-		Lineage: agentsvc.SessionLineage{ParentSessionID: sess.ID, Kind: agentsvc.LineageKindSubagent},
+		Lineage: agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: agentproto.LineageKindSubagent},
 	})
 	pv.creating.pinnedBottom = false
 	pv.scroll.Y = 0

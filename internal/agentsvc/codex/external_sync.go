@@ -6,6 +6,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"kong/internal/agentproto"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 )
 
 // ListExternalThreads discovers upstream Codex conversations matching tracked Kong workspaces.
-func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentsvc.ExternalThreadCandidate, error) {
+func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error) {
 	if d.svc == nil {
 		return nil, errors.New("codex host service unavailable")
 	}
@@ -31,9 +32,9 @@ func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, incl
 	if err != nil {
 		return nil, err
 	}
-	existing := agentsvc.ExistingNativeThreadSet(snap, agentsvc.EngineCodex)
+	existing := agentsvc.ExistingNativeThreadSet(snap, agentproto.EngineCodex)
 	seen := make(map[string]int)
-	var out []agentsvc.ExternalThreadCandidate
+	var out []agentproto.ExternalThreadCandidate
 
 	fetchScope := func(cwd *string, archived bool) error {
 		var cursor *string
@@ -62,7 +63,7 @@ func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, incl
 					continue
 				}
 				name := strings.TrimSpace(derefStr(th.Name))
-				cand := agentsvc.ExternalThreadCandidate{
+				cand := agentproto.ExternalThreadCandidate{
 					ThreadID:        tid,
 					Title:           firstNonEmpty(name, th.Preview),
 					Preview:         strings.TrimSpace(th.Preview),
@@ -101,14 +102,14 @@ func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, incl
 }
 
 // SyncExternalThreads imports upstream Codex conversations matching tracked Kong workspaces.
-func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentsvc.IndexSnapshot, error) {
+func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
 	if d.svc == nil {
-		return 0, agentsvc.IndexSnapshot{}, errors.New("codex host service unavailable")
+		return 0, agentproto.IndexSnapshot{}, errors.New("codex host service unavailable")
 	}
 	snap := d.svc.StoreSnapshot()
 	projByPath, targetProjects, err := agentsvc.ExternalTargetProjectsByPath(snap, projectID)
 	if err != nil {
-		return 0, agentsvc.IndexSnapshot{}, err
+		return 0, agentproto.IndexSnapshot{}, err
 	}
 	filterSet, filtered := agentsvc.ThreadIDFilterSet(threadIDs)
 	if filtered && len(filterSet) == 0 {
@@ -117,7 +118,7 @@ func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, incl
 
 	proc, _, _, err := d.ensureProcess(ctx)
 	if err != nil {
-		return 0, agentsvc.IndexSnapshot{}, err
+		return 0, agentproto.IndexSnapshot{}, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -156,7 +157,7 @@ func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, incl
 					continue
 				}
 				name := strings.TrimSpace(derefStr(th.Name))
-				rec := agentsvc.ThreadImportRecord{
+				rec := agentproto.ThreadImportRecord{
 					ThreadID:    th.ID,
 					Title:       firstNonEmpty(name, th.Preview),
 					TitleAuto:   name == "",
@@ -216,9 +217,9 @@ func (d *Driver) importExternalSubagentThread(th protocol.Thread, archived, filt
 	}
 	agentPath, role, nickname := extractSubagentMetaFromThread(th)
 	name := strings.TrimSpace(derefStr(th.Name))
-	title := firstNonEmpty(name, agentsvc.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), th.Preview, th.ID))
+	title := firstNonEmpty(name, agentproto.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), th.Preview, th.ID))
 	status := subagentStatusFromThreadStatus(th.Status.Value)
-	opts := agentsvc.UpsertSubagentSessionOptions{
+	opts := agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSess.ID,
 		ParentThreadID:  parentThreadID,
 		ThreadID:        th.ID,
@@ -226,7 +227,7 @@ func (d *Driver) importExternalSubagentThread(th protocol.Thread, archived, filt
 		AgentPath:       agentPath,
 		Role:            firstNonEmpty(role, nickname),
 		Title:           title,
-		Origin:          agentsvc.SubagentOriginProviderNative,
+		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          status,
 		Model:           derefStr(th.Model),
 		StartedAtMs:     agentsvc.UnixSecOrMsToMs(th.CreatedAt),
@@ -234,7 +235,7 @@ func (d *Driver) importExternalSubagentThread(th protocol.Thread, archived, filt
 	if th.ReasoningEffort != nil {
 		opts.ReasoningEffort = string(*th.ReasoningEffort)
 	}
-	if agentsvc.IsSubagentSettledStatus(status) {
+	if agentproto.IsSubagentSettledStatus(status) {
 		completedAt := agentsvc.UnixSecOrMsToMs(th.UpdatedAt)
 		if completedAt <= 0 {
 			completedAt = agentsvc.UnixSecOrMsToMs(th.CreatedAt)

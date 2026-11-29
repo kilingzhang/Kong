@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
@@ -208,8 +208,8 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	// 7. Deliver-event for closed/nonexistent session -> MUST return exit code 10 (Unsubscribe) for Artideck cmd-comment-watch.cjs!
 	protoV1 := `{"protocol":1,"host":"kong","session":"sess-nonexistent-closed","project":"/tmp/demo","artifact":"document/spec","type":"comment_batch","wakeMessage":"LGTM"}`
 	rcUnsub, _, _ := runServerCLIWithIO(t, protoV1, "plugin", "deliver-event", "--state-dir", stateDir, "--plugin", "artideck")
-	if rcUnsub != agentsvc.ExitCodeExtensionUnsubscribe {
-		t.Fatalf("expected exit code %d (Unsubscribe) for closed session, got %d", agentsvc.ExitCodeExtensionUnsubscribe, rcUnsub)
+	if rcUnsub != agentproto.ExitCodeExtensionUnsubscribe {
+		t.Fatalf("expected exit code %d (Unsubscribe) for closed session, got %d", agentproto.ExitCodeExtensionUnsubscribe, rcUnsub)
 	}
 
 	// Use the managed monitor's command and pin delivery to its owning daemon.
@@ -243,7 +243,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	if rc != 0 || !strings.Contains(receipt, `"delivered":true`) {
 		t.Fatalf("managed watcher delivery failed (rc=%d): %s %s", rc, receipt, detail)
 	}
-	var response agentsvc.DeliverExtensionEventOutput
+	var response agentproto.DeliverExtensionEventOutput
 	if err := json.Unmarshal([]byte(receipt), &response); err != nil || response.SessionID != session.ID {
 		t.Fatalf("watcher used wrong session: %s (%v)", receipt, err)
 	}
@@ -253,8 +253,8 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 
 	// Verify notify-artifact --prepare + --hook-json with --project-dir and ANTIGRAVITY_CONVERSATION_ID
-	if _, err := srv.AgentService().UpdateSession(session.ID, func(st *agentsvc.Session) {
-		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "75979b49-bcca-4c35-b794-fd94232355e7", 1)
+	if _, err := srv.AgentService().UpdateSession(session.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "75979b49-bcca-4c35-b794-fd94232355e7", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -293,8 +293,8 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.AgentService().UpdateSession(spacedSess.ID, func(st *agentsvc.Session) {
-		st.BindProviderThread(agentsvc.DriverACP, "acp:antigravity", "", "spaced-conv-id-123", 1)
+	if _, err := srv.AgentService().UpdateSession(spacedSess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "spaced-conv-id-123", 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
