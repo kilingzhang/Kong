@@ -390,7 +390,7 @@ func (a *app) toggleInlineMarkdownVideo(cardKey, path string, modTime time.Time)
 		if iv.player.Playing() {
 			iv.player.Pause()
 		} else {
-			a.agentStopAudioPlayback()
+			a.voice().StopAudioPlayback()
 			a.explorer().PauseAllVideoPreviews()
 			iv.player.Play()
 		}
@@ -398,7 +398,7 @@ func (a *app) toggleInlineMarkdownVideo(cardKey, path string, modTime time.Time)
 		return
 	}
 
-	a.agentStopAudioPlayback()
+	a.voice().StopAudioPlayback()
 	a.explorer().PauseAllVideoPreviews()
 	a.closeInlineMarkdownVideo()
 

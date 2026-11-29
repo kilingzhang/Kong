@@ -83,7 +83,7 @@ func TestAgentPreviewAnimatedGIF(t *testing.T) {
 
 func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	a.prefs.Interface.Scheme = 1
@@ -190,7 +190,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 
 func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
@@ -283,7 +283,7 @@ func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 
 func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(true)
@@ -378,7 +378,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 
 func TestAgentFilePreviewImageCentered(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	tt.SetDark(false)

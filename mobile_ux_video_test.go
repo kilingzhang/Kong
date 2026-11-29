@@ -758,10 +758,10 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// 4. Activate Mobile Voice Dictation live waveform inside composer, then return to Session List to inspect Global Floating Voice Pill!
 		okSvc := newReadyFakeMobileVoiceService("Polished mobile layout and gestures")
 		okSvc.prepLocale = "en-US"
-		a.agent.mediaModals.voice.dictationServiceFactory = func() (mobilevoice.Service, error) {
+		a.voice().DictationServiceFactory = func() (mobilevoice.Service, error) {
 			return okSvc, nil
 		}
-		a.agentStartVoiceDictation(blk.ID)
+		a.voice().StartVoiceDictation(blk.ID)
 		rec.hold(24)
 
 		// Navigate back to Session List while voice dictation stays active -> Right-edge Global Floating Voice Pill appears!
@@ -769,7 +769,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(20)
 		rec.tapAccess(tx.MobileVoiceExpandPill(), 24)
 		rec.tapAccess(tx.MobileVoiceCollapsePill(), 16)
-		a.agentCancelVoiceDictation(blk.ID)
+		a.voice().CancelVoiceDictation(blk.ID)
 		rec.hold(10)
 	})
 }

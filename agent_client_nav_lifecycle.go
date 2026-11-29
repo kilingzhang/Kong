@@ -467,7 +467,7 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 }
 
 func (a *app) agentArchiveSession(sessionID string) {
-	a.agentStopAllAudioAndRecording()
+	a.voice().StopAllAudioAndRecording()
 	sid, _ := splitServerEntityID(sessionID)
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)

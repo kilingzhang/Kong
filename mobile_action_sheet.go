@@ -191,7 +191,7 @@ func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn 
 			label:    tx.AgentVoiceAudioNote(),
 			subtitle: tx.AgentVoiceAudioNoteSubtitle(),
 			icon:     &voiceIc,
-			run:      func() { a.agentToggleVoiceRecord(blockID) },
+			run:      func() { a.voice().ToggleVoiceRecord(blockID) },
 		})
 	}
 	a.attachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, tx.AgentAttachFiles(), items)

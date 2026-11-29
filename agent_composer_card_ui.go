@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/voice"
 	"kong/internal/pixelart"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -26,11 +27,11 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 		barRow.Opacity(barOpacity)
 	}
 	barRow.Children(func() {
-		if a.agentVoiceIsDictating(blk.ID) {
-			a.renderMobileDictationToolbar(c, agentComposerDeckArgs{t: t, p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: fc.barHeight, disableMotion: fc.disableMotion})
+		if a.voice().IsDictating(blk.ID) {
+			a.voice().RenderMobileDictationToolbar(c, voiceui.ToolbarArgs{Theme: t, Palette: p, Surf: surf, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, BarHeight: fc.barHeight, DisableMotion: fc.disableMotion})
 			return
 		}
-		if a.agentVoiceIsRecording(blk.ID) {
+		if a.voice().VoiceIsRecording(blk.ID) {
 			a.renderAgentVoiceRecordingBar(c, agentComposerDeckArgs{p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: fc.barHeight, disableMotion: fc.disableMotion})
 			return
 		}
@@ -78,10 +79,10 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 			})
 		}
 
-		if voice.Supported() || a.agentVoiceDictationSupported() {
+		if voice.Supported() || a.voice().DictationSupported() {
 			voiceLbl := tx.AgentVoiceRecord()
 			if !a.isDesktopPlatform() {
-				voiceLbl = a.agentMobileVoiceLabel(tx)
+				voiceLbl = a.voice().MobileVoiceLabel(tx)
 			}
 			voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
 				Size(fc.iconTarget, fc.iconTarget).Radius(7).Center().Shrink(0).
@@ -100,9 +101,9 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 			voiceBtn.OnClick(func() {
 				if !a.isDesktopPlatform() {
 					a.touchHapticSelection(c)
-					a.agentToggleMobileVoice(blk.ID)
+					a.voice().ToggleMobileVoice(blk.ID)
 				} else {
-					a.agentToggleVoiceRecord(blk.ID)
+					a.voice().ToggleVoiceRecord(blk.ID)
 				}
 			})
 		}
@@ -138,8 +139,8 @@ func (a *app) renderComposerInputRow(
 	var popupOpen bool
 	var trig agentComposerTrigger
 	var trigItems []agentComposerPopupItem
-	voiceDictating := a.agentVoiceIsDictating(blk.ID)
-	voiceLocked := a.agentVoiceBlocksSubmission(blk.ID)
+	voiceDictating := a.voice().IsDictating(blk.ID)
+	voiceLocked := a.voice().BlocksSubmission(blk.ID)
 	inputRowGap := float32(6)
 	if fc.vpFlags.compactCapsuleInline {
 		inputRowGap = 2
@@ -147,7 +148,7 @@ func (a *app) renderComposerInputRow(
 	inputRow := ui.Row(c.Key("composer-input-row-" + blk.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(inputRowGap)
 	inputRow.Children(func() {
 		if fc.vpFlags.compactCapsuleInline && voiceDictating {
-			a.renderMobileDictationToolbar(c, agentComposerDeckArgs{t: t, p: p, surf: surf, tones: tones, tx: tx, blk: blk, barHeight: compactBtnSize, disableMotion: fc.disableMotion})
+			a.voice().RenderMobileDictationToolbar(c, voiceui.ToolbarArgs{Theme: t, Palette: p, Surf: surf, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, BarHeight: compactBtnSize, DisableMotion: fc.disableMotion})
 			return
 		}
 		if fc.vpFlags.compactCapsuleInline {
@@ -232,10 +233,10 @@ func (a *app) renderComposerInputRow(
 		})
 
 		if fc.vpFlags.compactCapsuleInline {
-			if voice.Supported() || a.agentVoiceDictationSupported() {
+			if voice.Supported() || a.voice().DictationSupported() {
 				voiceLbl := tx.AgentVoiceRecord()
 				if !a.isDesktopPlatform() {
-					voiceLbl = a.agentMobileVoiceLabel(tx)
+					voiceLbl = a.voice().MobileVoiceLabel(tx)
 				}
 				voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
 					Size(compactBtnSize, compactBtnSize).Radius(compactBtnSize / 2).Center().Shrink(0).
@@ -250,9 +251,9 @@ func (a *app) renderComposerInputRow(
 				voiceBtn.OnClick(func() {
 					a.touchHapticSelection(c)
 					if !a.isDesktopPlatform() {
-						a.agentToggleMobileVoice(blk.ID)
+						a.voice().ToggleMobileVoice(blk.ID)
 					} else {
-						a.agentToggleVoiceRecord(blk.ID)
+						a.voice().ToggleVoiceRecord(blk.ID)
 					}
 				})
 			}

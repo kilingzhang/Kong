@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -141,4 +142,102 @@ func SplitServerEntityID(qualified string) (serverID, rawID string) {
 		return LocalServerID, s
 	}
 	return NormalizeServerID(s[1:slash]), s[slash+1:]
+}
+
+// DecodeDataURI parses a base64 `data:` URI for supported image or audio MIME types.
+func DecodeDataURI(raw string) (mimeType string, ext string, isImage bool, isAudio bool, data []byte, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
+		return "", "", false, false, nil, false
+	}
+	header, payload, found := strings.Cut(trimmed[5:], ",")
+	if !found {
+		return "", "", false, false, nil, false
+	}
+	parts := strings.Split(header, ";")
+	mimeType = strings.ToLower(strings.TrimSpace(parts[0]))
+	hasBase64 := false
+	for _, p := range parts[1:] {
+		if strings.EqualFold(strings.TrimSpace(p), "base64") {
+			hasBase64 = true
+			break
+		}
+	}
+	if !hasBase64 || mimeType == "" || strings.TrimSpace(payload) == "" {
+		return "", "", false, false, nil, false
+	}
+	switch mimeType {
+	case "image/png":
+		ext, isImage = ".png", true
+	case "image/jpeg", "image/jpg":
+		ext, isImage = ".jpg", true
+	case "image/webp":
+		ext, isImage = ".webp", true
+	case "image/gif":
+		ext, isImage = ".gif", true
+	case "image/bmp", "image/x-bmp":
+		ext, isImage = ".bmp", true
+	case "image/tiff":
+		ext, isImage = ".tif", true
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		ext, isAudio = ".wav", true
+	case "audio/mpeg", "audio/mp3":
+		ext, isAudio = ".mp3", true
+	case "audio/mp4", "audio/m4a", "audio/x-m4a":
+		ext, isAudio = ".m4a", true
+	case "audio/aac", "audio/x-aac":
+		ext, isAudio = ".aac", true
+	case "audio/ogg", "audio/vorbis":
+		ext, isAudio = ".ogg", true
+	case "audio/flac", "audio/x-flac":
+		ext, isAudio = ".flac", true
+	default:
+		return mimeType, "", false, false, nil, false
+	}
+
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, payload)
+	decoded, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return "", "", false, false, nil, false
+		}
+	}
+	if len(decoded) == 0 {
+		return "", "", false, false, nil, false
+	}
+	return mimeType, ext, isImage, isAudio, decoded, true
+}
+
+// SanitizeOwnerKey normalizes a block or session owner identifier into a safe
+// single path segment for local media/recording files.
+func SanitizeOwnerKey(ownerKey string) string {
+	raw := strings.TrimSpace(ownerKey)
+	if raw == "" || raw == "." || raw == ".." {
+		return "draft"
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' {
+			b.WriteByte(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := b.String()
+	for strings.Contains(clean, "..") {
+		clean = strings.ReplaceAll(clean, "..", "_")
+	}
+	clean = strings.TrimLeft(clean, ".")
+	if clean == "" {
+		return "draft"
+	}
+	return clean
 }

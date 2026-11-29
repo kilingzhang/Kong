@@ -6,6 +6,7 @@ import (
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
@@ -97,7 +98,7 @@ type appFeatureSubsystems struct {
 	selectionActions   chatSelectionActionRegistry
 	simDevices         *simdevices.Controller
 	translation        translationPluginRuntime
-	speech             speechRuntime
+	voice              *voiceui.Controller
 	uiDispatch         uiMainDispatchState
 	devices            *devicesui.Controller
 	wireInspector      *wireinspector.Controller

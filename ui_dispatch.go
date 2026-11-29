@@ -244,3 +244,14 @@ func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
 		}
 	}
 }
+
+func (a *app) agentRunOnMain(fn func()) {
+	if fn == nil {
+		return
+	}
+	if a != nil && a.winLifecycle.runtimeReady {
+		mygo.RunOnMain(fn)
+		return
+	}
+	fn()
+}

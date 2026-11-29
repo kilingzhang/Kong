@@ -385,7 +385,7 @@ func (a *app) configureLifecycle() {
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.flushComposerDraftsNow()
-		a.closeSpeechRuntime()
+		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
 		a.stopAppleCloudRuntime()
 		a.shutdownRemoteHub()

@@ -776,7 +776,7 @@ func (a *app) agentLoadImageCandidatesForServer(sid, cacheKey string, isDataURI,
 
 	if isDataURI {
 		decodeDataURI := func(uri string) agentThumbEntry {
-			_, ext, isImg, _, data, ok := decodeAgentDataURI(uri)
+			_, ext, isImg, _, data, ok := kit.DecodeDataURI(uri)
 			if !ok || !isImg || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 				return agentThumbEntry{loaded: true, checkedAt: time.Now()}
 			}

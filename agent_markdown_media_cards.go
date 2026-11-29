@@ -137,7 +137,7 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 		if player.Playing() {
 			player.Pause()
 		} else {
-			a.agentStopAudioPlayback()
+			a.voice().StopAudioPlayback()
 			a.explorer().PauseAllVideoPreviews()
 			player.Play()
 		}
@@ -225,7 +225,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 			if player.Playing() {
 				player.Pause()
 			} else {
-				a.agentStopAudioPlayback()
+				a.voice().StopAudioPlayback()
 				a.explorer().PauseAllVideoPreviews()
 				player.Play()
 			}
@@ -543,11 +543,11 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 		return
 	}
 
-	resolvedSrc := a.agentResolvedAudioSource(serverID, item.resolved)
-	loadingRemote := a.agentRemoteAudioLoading(serverID, item.resolved)
-	active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
+	resolvedSrc := a.voice().ResolvedAudioSource(serverID, item.resolved)
+	loadingRemote := a.voice().RemoteAudioLoading(serverID, item.resolved)
+	active, playing, pos, dur, _ := a.voice().AudioPlaybackState(resolvedSrc)
 	if (!remoteFS || resolvedSrc != item.resolved || isDataURI) && dur <= 0 {
-		if meta := a.agentProbeAudioMeta(resolvedSrc); meta.Duration > 0 {
+		if meta := a.voice().ProbeAudioMeta(resolvedSrc); meta.Duration > 0 {
 			dur = meta.Duration
 		}
 	}
@@ -576,7 +576,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 				playBtn.Background(p.Accent.Alpha(0.92))
 			}
 			playBtn.OnClick(func() {
-				a.agentToggleAudioPlaybackForServer(serverID, item.resolved)
+				a.voice().ToggleAudioPlaybackForServer(serverID, item.resolved)
 			})
 		}
 		playBtn.Children(func() {
@@ -627,7 +627,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 				if !ok || b.W <= 0 {
 					return
 				}
-				a.agentSeekAudioPlayback(float64(px) / float64(b.W))
+				a.voice().SeekAudioPlayback(float64(px) / float64(b.W))
 			})
 		})
 

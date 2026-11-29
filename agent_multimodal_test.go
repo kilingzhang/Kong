@@ -293,7 +293,7 @@ func m2MultimodalSeedModels(a *app) {
 
 func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
@@ -398,9 +398,9 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Toggle play & click scrub cleanly.
 	tt.ClickAt(playBtnRect.X+playBtnRect.W/2, playBtnRect.Y+playBtnRect.H/2)
 	tt.Frame()
-	active, playing, _, dur, playErr := a.agentAudioPlaybackState(wavPath)
+	active, playing, _, dur, playErr := a.voice().AudioPlaybackState(wavPath)
 	if playErr == "" {
-		if !active || !playing || dur <= 0 || !a.agentHasActiveAudioPlayback() {
+		if !active || !playing || dur <= 0 || !a.voice().HasActiveAudioPlayback() {
 			t.Fatalf("expected active audio playback after play click: active=%v playing=%v dur=%v", active, playing, dur)
 		}
 		requireButtonByAccessOrText(t, tt, tx.AgentAudioStop())
@@ -410,13 +410,13 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	tt.ClickAt(scrubRect.X+scrubRect.W*0.75, scrubRect.Y+scrubRect.H/2)
 	tt.Frame()
 	if playErr == "" {
-		_, _, posAfterScrub, _, _ := a.agentAudioPlaybackState(wavPath)
+		_, _, posAfterScrub, _, _ := a.voice().AudioPlaybackState(wavPath)
 		if posAfterScrub <= 0 {
 			t.Fatalf("expected positive seek position after scrubbing at 75%%, got %v", posAfterScrub)
 		}
 		click(t, tt, tx.AgentAudioStop())
 		tt.Frame()
-		if a.agentHasActiveAudioPlayback() {
+		if a.voice().HasActiveAudioPlayback() {
 			t.Fatal("expected playback stopped after toggling fp-audio-play stop button")
 		}
 	}
@@ -428,7 +428,7 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 
 func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 
@@ -436,7 +436,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 		mu        sync.Mutex
 		recorders []*mockVoiceRecorder
 	)
-	a.agent.mediaModals.voiceRecorderFactory = func() voice.Recorder {
+	a.voice().RecorderFactory = func() voice.Recorder {
 		rec := newMockVoiceRecorder(1600)
 		mu.Lock()
 		recorders = append(recorders, rec)
@@ -457,7 +457,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	// Start recording via voice-btn-*.
 	click(t, tt, tx.AgentVoiceRecord())
 	tt.Frame()
-	if !a.agentVoiceIsRecording(blkID) {
+	if !a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected a.codexVoiceIsRecording(blkID) == true after clicking voice-btn")
 	}
 
@@ -521,7 +521,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agentVoiceIsRecording(blkID) {
+	if a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected recording stopped after Escape in composer-in")
 	}
 	if _, err := os.Stat(rec1Path); !os.IsNotExist(err) {
@@ -541,7 +541,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	cancelBtnPath := recCancelBtn.outPath
 	click(t, tt, tx.AgentVoiceCancel())
 	tt.Frame()
-	if a.agentVoiceIsRecording(blkID) {
+	if a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected recording stopped after clicking voice-cancel")
 	}
 	if _, err := os.Stat(cancelBtnPath); !os.IsNotExist(err) {
@@ -560,7 +560,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	click(t, tt, tx.AgentVoiceDone())
 	tt.Frame()
 
-	if a.agentVoiceIsRecording(blkID) {
+	if a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected recording finished after clicking voice-done")
 	}
 	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalAudio || pv.media[0].DurationMs <= 0 {
@@ -574,18 +574,18 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	audioPath := pv.media[0].Path
 	click(t, tt, tx.AgentAudioPlay())
 	tt.Frame()
-	active, playing, _, _, playErr := a.agentAudioPlaybackState(audioPath)
+	active, playing, _, _, playErr := a.voice().AudioPlaybackState(audioPath)
 	if !active {
 		t.Fatalf("expected active voice chip playback state after clicking play (err=%q)", playErr)
 	}
 	if playErr == "" {
-		if !playing || !a.agentHasActiveAudioPlayback() {
+		if !playing || !a.voice().HasActiveAudioPlayback() {
 			t.Fatalf("expected playing=true on voice chip playback: active=%v playing=%v", active, playing)
 		}
 		requireButtonByAccessOrText(t, tt, tx.AgentAudioStop())
 		click(t, tt, tx.AgentAudioStop())
 		tt.Frame()
-		if a.agentHasActiveAudioPlayback() {
+		if a.voice().HasActiveAudioPlayback() {
 			t.Fatal("expected chip-play stop to pause/stop active voice chip playback")
 		}
 		requireButtonByAccessOrText(t, tt, tx.AgentAudioPlay())
@@ -615,7 +615,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 
 	a.agentArchiveSession(sess.ID)
 	tt.Frame()
-	if a.agentHasActiveAudioPlayback() || a.agentVoiceIsRecording(blkID) {
+	if a.voice().HasActiveAudioPlayback() || a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected archive/session cleanup to stop audio playback & recording")
 	}
 
@@ -625,13 +625,13 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 	mu.Lock()
 	rec4 := recorders[len(recorders)-1]
 	mu.Unlock()
-	if !a.agentVoiceIsRecording(blkID) {
+	if !a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected recording active before codexStopAllAudioAndRecording")
 	}
 	rec4Path := rec4.outPath
-	a.agentStopAllAudioAndRecording()
+	a.voice().StopAllAudioAndRecording()
 	tt.Frame()
-	if a.agentVoiceIsRecording(blkID) {
+	if a.voice().VoiceIsRecording(blkID) {
 		t.Fatal("expected codexStopAllAudioAndRecording to stop active recording")
 	}
 	if _, err := os.Stat(rec4Path); !os.IsNotExist(err) {
@@ -723,7 +723,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 		}
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.motion = int(kit.MotionOff)
 	settleBootstrapTurnIdle(t, h, a, tt, sess.ID)
 	tx := a.msg()
@@ -953,7 +953,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 
 func TestAgentM2MultimodalModalityMismatchAndPickerBadges(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	a.motion = int(kit.MotionOff)
 	tx := a.msg()
 	m2MultimodalSeedModels(a)
@@ -1087,7 +1087,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 	// Scenario A: Glass Dark — image + audio + file chips + modality warning + idle MotionOff zero frame loop.
 	{
 		h, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-		defer a.agentStopAllAudioAndRecording()
+		defer a.voice().StopAllAudioAndRecording()
 		a.material = 0
 		a.prefs.Interface.Material = 0
 		a.prefs.Interface.Scheme = 2
@@ -1157,21 +1157,21 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 	// Scenario B: Glass Light — ΔH = 0 live recording strip + 18-bar wave.
 	{
 		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-		defer a.agentStopAllAudioAndRecording()
+		defer a.voice().StopAllAudioAndRecording()
 		a.material = 0
 		a.prefs.Interface.Material = 0
 		a.prefs.Interface.Scheme = 1
 		tt.SetDark(false)
 		a.motion = int(kit.MotionOff)
 		rec := newMockVoiceRecorder(2500)
-		a.agent.mediaModals.voiceRecorderFactory = func() voice.Recorder { return rec }
+		a.voice().RecorderFactory = func() voice.Recorder { return rec }
 
 		click(t, tt, a.msg().AgentVoiceRecord())
 		tt.Frame()
 		rec.SetProgress(2300*time.Millisecond, 0.72)
 		tt.Advance(250 * time.Millisecond)
 		tt.Frame()
-		if !a.agentVoiceIsRecording(blkID) {
+		if !a.voice().VoiceIsRecording(blkID) {
 			t.Fatal("expected active voice recording for glass light snapshot")
 		}
 		saveMMRenderSnapshot(t, tt, "codex_mm_voice_recording_glass_light.png")
@@ -1180,7 +1180,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 	// Scenario C: Classic Dark — timeline user bubble gallery + audio pill + FilePreview audio player side by side + en<->zh-Hans audio player check.
 	{
 		_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-		defer a.agentStopAllAudioAndRecording()
+		defer a.voice().StopAllAudioAndRecording()
 		a.material = 1
 		a.prefs.Interface.Material = 1
 		a.prefs.Interface.Scheme = 2
@@ -1232,7 +1232,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 	// Scenario D: Classic Light Narrow 720x480 + zh-Hans + Animation Style: Off / ReduceMotion + zero overlap/clipping.
 	{
 		h, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-		defer a.agentStopAllAudioAndRecording()
+		defer a.voice().StopAllAudioAndRecording()
 		a.material = 1
 		a.prefs.Interface.Material = 1
 		a.prefs.Interface.Scheme = 1

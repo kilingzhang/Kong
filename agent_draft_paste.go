@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 func cloneAgentStrings(in []string) []string {
@@ -343,32 +344,6 @@ func (a *app) agentStateDir() string {
 	return filepath.Join(os.TempDir(), "kong-state")
 }
 
-func sanitizeAgentPastedOwnerKey(ownerKey string) string {
-	raw := strings.TrimSpace(ownerKey)
-	if raw == "" || raw == "." || raw == ".." {
-		return "draft"
-	}
-	var b strings.Builder
-	b.Grow(len(raw))
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' {
-			b.WriteByte(ch)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	clean := b.String()
-	for strings.Contains(clean, "..") {
-		clean = strings.ReplaceAll(clean, "..", "_")
-	}
-	clean = strings.TrimLeft(clean, ".")
-	if clean == "" {
-		return "draft"
-	}
-	return clean
-}
-
 func (a *app) agentSavePastedBytes(ownerKey, prefix, ext string, raw []byte) (string, error) {
 	if len(raw) == 0 {
 		return "", errors.New("pasted payload is empty")
@@ -380,7 +355,7 @@ func (a *app) agentSavePastedBytes(ownerKey, prefix, ext string, raw []byte) (st
 	if prefix == "" {
 		prefix = "paste"
 	}
-	cleanKey := sanitizeAgentPastedOwnerKey(ownerKey)
+	cleanKey := kit.SanitizeOwnerKey(ownerKey)
 	dir := filepath.Join(a.agentStateDir(), "pasted-images", cleanKey)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -424,7 +399,7 @@ func (a *app) agentCleanupSessionPastedImages(sessionID string) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	cleanKey := sanitizeAgentPastedOwnerKey(sessionID)
+	cleanKey := kit.SanitizeOwnerKey(sessionID)
 	if cleanKey == "" || cleanKey == "draft" {
 		return
 	}
@@ -681,7 +656,7 @@ func (a *app) agentAttachMedia(blockID string, items ...agentproto.MediaInput) {
 			continue
 		}
 		if item.Kind == agentproto.MediaKindLocalAudio && item.DurationMs <= 0 && item.Path != "" {
-			if meta := a.agentProbeAudioMeta(item.Path); meta.Duration > 0 {
+			if meta := a.voice().ProbeAudioMeta(item.Path); meta.Duration > 0 {
 				item.DurationMs = meta.Duration.Milliseconds()
 			}
 		}
@@ -707,11 +682,15 @@ func (a *app) agentAttachDataURI(blockID, raw string) bool {
 	if a == nil || blockID == "" {
 		return false
 	}
-	mimeType, ext, isImage, isAudio, data, ok := decodeAgentDataURI(raw)
+	mimeType, ext, isImage, isAudio, data, ok := kit.DecodeDataURI(raw)
 	if !ok || (!isImage && !isAudio) || len(data) == 0 {
 		return false
 	}
-	savedPath, err := a.agentSavePastedBytes(a.agentVoiceOwnerKey(blockID), "pasted", ext, data)
+	ownerKey := kit.SanitizeOwnerKey(blockID)
+	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		ownerKey = kit.SanitizeOwnerKey(blk.SessionID)
+	}
+	savedPath, err := a.agentSavePastedBytes(ownerKey, "pasted", ext, data)
 	if err != nil {
 		return false
 	}
@@ -726,7 +705,7 @@ func (a *app) agentAttachDataURI(blockID, raw string) bool {
 		return true
 	}
 	var durMs int64
-	if meta := a.agentProbeAudioMeta(savedPath); meta.Duration > 0 {
+	if meta := a.voice().ProbeAudioMeta(savedPath); meta.Duration > 0 {
 		durMs = meta.Duration.Milliseconds()
 	}
 	a.agentAttachMedia(blockID, agentproto.MediaInput{

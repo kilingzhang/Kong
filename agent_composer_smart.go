@@ -666,3 +666,107 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 		pv.triggerUI.composerTriggerShown = ""
 	}
 }
+
+func agentIsImagePath(p string) bool {
+	return agentproto.IsImageAttachmentExt(p) || strings.EqualFold(filepath.Ext(strings.TrimSpace(p)), ".svg")
+}
+
+func agentIsRasterImagePath(p string) bool {
+	return agentproto.IsImageAttachmentExt(p)
+}
+
+func agentIsAudioPath(p string) bool {
+	return agentproto.IsAudioAttachmentExt(p)
+}
+
+func agentSliceHasModality(modalities []string, target string) bool {
+	target = strings.ToLower(strings.TrimSpace(target))
+	if target == "" {
+		return false
+	}
+	for _, raw := range modalities {
+		if strings.EqualFold(strings.TrimSpace(raw), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv *agentPaneView, modelID string) string {
+	if a == nil || pv == nil {
+		return ""
+	}
+	modalities := a.modelModalitiesForEngine(serverID, engine, modelID)
+	if len(modalities) == 0 {
+		return ""
+	}
+	hasAudioMod := agentSliceHasModality(modalities, "audio")
+	hasImageMod := agentSliceHasModality(modalities, "image")
+
+	hasAudioDraft := false
+	hasImageDraft := false
+	for _, m := range pv.media {
+		switch m.Kind {
+		case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
+			hasAudioDraft = true
+		case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
+			hasImageDraft = true
+		}
+	}
+	for _, att := range pv.attachments {
+		if agentIsAudioPath(att) {
+			hasAudioDraft = true
+		} else if agentIsRasterImagePath(att) {
+			hasImageDraft = true
+		}
+	}
+
+	if hasAudioDraft && !hasAudioMod {
+		return "audio"
+	}
+	if hasImageDraft && !hasImageMod {
+		return "image"
+	}
+	return ""
+}
+
+func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentModelID, modality string) (agentproto.ModelOption, bool) {
+	_ = currentModelID
+	if a == nil {
+		return agentproto.ModelOption{}, false
+	}
+	models := a.modelsForEngine(serverID, engine)
+	if len(models) == 0 {
+		return agentproto.ModelOption{}, false
+	}
+	target := strings.ToLower(strings.TrimSpace(modality))
+	if target == "" {
+		return agentproto.ModelOption{}, false
+	}
+
+	for _, m := range models {
+		if m.IsDefault && agentSliceHasModality(m.InputModalities, target) {
+			return m, true
+		}
+	}
+
+	hasAnyExplicit := false
+	for _, m := range models {
+		if len(m.InputModalities) > 0 {
+			hasAnyExplicit = true
+			if agentSliceHasModality(m.InputModalities, target) {
+				return m, true
+			}
+		}
+	}
+
+	if !hasAnyExplicit {
+		for _, m := range models {
+			if m.IsDefault {
+				return m, true
+			}
+		}
+		return models[0], true
+	}
+	return agentproto.ModelOption{}, false
+}

@@ -411,7 +411,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		finish(false)
 		return
 	}
-	a.agentStopAllAudioAndRecording()
+	a.voice().StopAllAudioAndRecording()
 	sid, _ := splitServerEntityID(sessionID)
 	deletedIDs := map[string]bool{sessionID: true}
 	for added := true; added; {

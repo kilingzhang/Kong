@@ -503,7 +503,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if !a.promptSuggestionsEnabledForSession(blk.SessionID) {
 		return ""
 	}
-	if pv.creating.creatingSession || a.agentVoiceIsActive(blk.ID) {
+	if pv.creating.creatingSession || a.voice().IsActive(blk.ID) {
 		return ""
 	}
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0 {

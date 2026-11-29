@@ -85,7 +85,7 @@ func (a *app) mobileComposerCompactResting(
 	if len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0 {
 		return keepExpanded()
 	}
-	if a.agentVoiceIsRecording(blk.ID) {
+	if a.voice().VoiceIsRecording(blk.ID) {
 		return keepExpanded()
 	}
 	if sv != nil && (len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0) {

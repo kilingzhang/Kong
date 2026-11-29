@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -598,20 +599,20 @@ func (a *app) handleComposerTextKey(
 	trig agentComposerTrigger, trigItems []agentComposerPopupItem,
 ) bool {
 	tx, blk, pv, sv := fc.tx, fc.blk, fc.pv, fc.sv
-	if a.agentVoiceBlocksSubmission(blk.ID) {
+	if a.voice().BlocksSubmission(blk.ID) {
 		if k.Key == ui.KeyEscape {
-			if a.agentVoiceIsDictating(blk.ID) {
-				a.agentCancelVoiceDictation(blk.ID)
+			if a.voice().IsDictating(blk.ID) {
+				a.voice().CancelVoiceDictation(blk.ID)
 			} else {
-				a.agentCancelVoiceRecord(blk.ID)
+				a.voice().CancelVoiceRecord(blk.ID)
 			}
 			return true
 		}
 		if agentComposerSubmitKey(k, fc.vpFlags.touchTargets) || agentComposerAlternateSubmitKey(k, fc.vpFlags.touchTargets) {
-			if a.agentVoiceDictationPhase(blk.ID) == voicePhaseRecording {
-				a.agentFinishVoiceDictation(blk.ID)
-			} else if a.agentVoiceIsRecording(blk.ID) {
-				a.agentFinishVoiceRecord(blk.ID)
+			if a.voice().DictationPhase(blk.ID) == voiceui.PhaseRecording {
+				a.voice().FinishVoiceDictation(blk.ID)
+			} else if a.voice().VoiceIsRecording(blk.ID) {
+				a.voice().FinishVoiceRecord(blk.ID)
 			}
 			return true
 		}

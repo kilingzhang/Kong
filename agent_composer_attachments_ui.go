@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -54,7 +55,7 @@ func renderAgentHighlightedFilePath(c *ui.Context, p kit.Palette, tones agentTon
 }
 
 func (a *app) agentScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {
-	if a == nil || c == nil || !a.agentHasActiveAudioPlayback() {
+	if a == nil || c == nil || !a.voice().HasActiveAudioPlayback() {
 		return
 	}
 	interval := 75 * time.Millisecond
@@ -154,7 +155,7 @@ func (a *app) agentMediaDuration(m agentproto.MediaInput) time.Duration {
 		return time.Duration(m.DurationMs) * time.Millisecond
 	}
 	if m.Path != "" {
-		if meta := a.agentProbeAudioMeta(m.Path); meta.Duration > 0 {
+		if meta := a.voice().ProbeAudioMeta(m.Path); meta.Duration > 0 {
 			return meta.Duration
 		}
 	}
@@ -223,7 +224,7 @@ func (a *app) handleAgentComposerPaste(c *ui.Context, blk *UIBlock) func(text st
 			return false
 		}
 		if pngBytes, err := d.Read(transfer.PNG); err == nil && len(pngBytes) > 0 {
-			ownerKey := a.agentVoiceOwnerKey(blk.ID)
+			ownerKey := a.voiceHostOwnerKey(blk.ID)
 			if savedPath, err := a.agentSavePastedImage(ownerKey, pngBytes); err == nil && savedPath != "" {
 				a.agentAttachFiles(blk.ID, savedPath)
 				return true
@@ -365,9 +366,9 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 	src := agentMediaItemSource(m)
 	displayName := agentMediaDisplayName(tx, m)
 	sid := a.blockWorkspaceServerIDByID(blk.ID)
-	resolvedSrc := a.agentResolvedAudioSource(sid, src)
-	loadingRemote := a.agentRemoteAudioLoading(sid, src)
-	active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
+	resolvedSrc := a.voice().ResolvedAudioSource(sid, src)
+	loadingRemote := a.voice().RemoteAudioLoading(sid, src)
+	active, playing, pos, dur, _ := a.voice().AudioPlaybackState(resolvedSrc)
 	if dur <= 0 {
 		dur = a.agentMediaDuration(m)
 	}
@@ -394,7 +395,7 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 			} else if playBtn.Hovered() {
 				playBtn.Background(p.Accent.Alpha(0.22))
 			}
-			playBtn.OnClick(func() { a.agentToggleAudioPlaybackForServer(sid, src) })
+			playBtn.OnClick(func() { a.voice().ToggleAudioPlaybackForServer(sid, src) })
 		}
 		playBtn.Children(func() { playIcon.StandardView(c, p.Accent) })
 		kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
@@ -490,7 +491,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 	c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec,
 	tx locales.Messages, blk *UIBlock, pv *agentPaneView, effModel string,
 ) {
-	a.renderAgentComposerDictationError(c, p, surf, tx, blk)
+	a.voice().RenderComposerDictationError(c, voiceui.DictationErrorArgs{Palette: p, Surf: surf, Tx: tx, BlockID: blk.ID})
 	if pv.triggerUI.micDenied || pv.triggerUI.micDeniedMsg != "" {
 		msg := pv.triggerUI.micDeniedMsg
 		if pv.triggerUI.micDenied {
@@ -525,7 +526,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 			})
 			settingsBtn.OnClick(func() {
-				a.agentOpenMicSettings()
+				a.voice().OpenMicSettings()
 			})
 
 			dismissSize := float32(20)
@@ -607,12 +608,12 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	if disableMotion {
 		c.After(250 * time.Millisecond)
 	} else {
-		c.After(agentVoiceSampleInterval)
+		c.After(voiceui.SampleInterval)
 	}
 	dark := c.Theme().Dark
 	primary, _, tertiary := kit.PixelAccents(dark, p)
-	elapsed := a.agentVoiceElapsed(blk.ID, c.Now())
-	levels := a.agentVoiceLevels(blk.ID)
+	elapsed := a.voice().VoiceElapsed(blk.ID, c.Now())
+	levels := a.voice().VoiceLevels(blk.ID)
 
 	ui.Box(c.Key("voice-dot-"+blk.ID)).Size(8, 8).Center().Shrink(0).Children(func() {
 		kit.RenderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
@@ -700,7 +701,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	})
 	cancelBtn.OnClick(func() {
 		a.touchHapticLight(c)
-		a.agentCancelVoiceRecord(blk.ID)
+		a.voice().CancelVoiceRecord(blk.ID)
 	})
 
 	doneBtn := ui.ButtonBase(c.Key("voice-done-"+blk.ID)).
@@ -717,7 +718,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	})
 	doneBtn.OnClick(func() {
 		a.touchHapticMedium(c)
-		a.agentFinishVoiceRecord(blk.ID)
+		a.voice().FinishVoiceRecord(blk.ID)
 	})
 }
 

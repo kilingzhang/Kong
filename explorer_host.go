@@ -125,12 +125,7 @@ func (h *explorerHost) InvalidateCodeLinkCachesForServer(serverID string) {
 }
 
 func (h *explorerHost) CacheRemoteAudioPath(key, localPath string) {
-	h.a.agent.statCaches.remoteAudioMu.Lock()
-	if h.a.agent.statCaches.remoteAudioCache == nil {
-		h.a.agent.statCaches.remoteAudioCache = make(map[string]string)
-	}
-	h.a.agent.statCaches.remoteAudioCache[key] = localPath
-	h.a.agent.statCaches.remoteAudioMu.Unlock()
+	h.a.voice().CacheRemoteAudioPath(key, localPath)
 }
 
 // WorkspacePort
@@ -488,23 +483,23 @@ func (h *explorerHost) PauseInlineMarkdownVideo() {
 }
 
 func (h *explorerHost) ProbeAudioMeta(source string) explorer.AudioMeta {
-	return explorer.AudioMeta(h.a.agentProbeAudioMeta(source))
+	return explorer.AudioMeta(h.a.voice().ProbeAudioMeta(source))
 }
 
 func (h *explorerHost) AudioPlaybackState(source string) (active, playing bool, pos, dur time.Duration, errMsg string) {
-	return h.a.agentAudioPlaybackState(source)
+	return h.a.voice().AudioPlaybackState(source)
 }
 
 func (h *explorerHost) ToggleAudioPlayback(source string) {
-	h.a.agentToggleAudioPlayback(source)
+	h.a.voice().ToggleAudioPlayback(source)
 }
 
 func (h *explorerHost) SeekAudioPlayback(frac float64) {
-	h.a.agentSeekAudioPlayback(frac)
+	h.a.voice().SeekAudioPlayback(frac)
 }
 
 func (h *explorerHost) StopAudioPlayback() {
-	h.a.agentStopAudioPlayback()
+	h.a.voice().StopAudioPlayback()
 }
 
 func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {

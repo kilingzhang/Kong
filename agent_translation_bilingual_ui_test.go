@@ -198,7 +198,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	fake := &fakeSpeechService{}
-	a.subsystems.speech.factory = func() (speech.Service, error) {
+	a.voice().Speech.Factory = func() (speech.Service, error) {
 		return fake, nil
 	}
 	gw := newFakeGateway("host:tr-speak")

@@ -583,7 +583,7 @@ func (a *app) ensureMainWindow() *mygo.Window {
 		w.Invalidate()
 	})
 	w.OnClosed(func() {
-		a.agentStopAllAudioAndRecording()
+		a.voice().StopAllAudioAndRecording()
 		if a.win == w {
 			a.win = nil
 			a.subsystems.extUI.CloseMobilePreview()

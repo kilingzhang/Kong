@@ -4,8 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/voice"
-	"sync"
 	"time"
 )
 
@@ -128,11 +126,6 @@ type agentFrontendCaches struct {
 	skillsLoading           map[string]bool
 	skillsCacheGen          map[string]uint64
 	runtimeModeLimits       map[string]*agentRuntimeModeLimitEntry
-	audioMetaMu             sync.Mutex
-	audioMetaCache          map[string]agentAudioMeta
-	remoteAudioMu           sync.Mutex
-	remoteAudioCache        map[string]string
-	remoteAudioLoading      map[string]bool
 }
 
 type agentWorktreeDraftState struct {
@@ -191,12 +184,9 @@ type agentMediaOverlayState struct {
 	stopTaskConfirmKey    string
 	stopTaskConfirmAt     time.Time
 	imageEditorOriginals  map[string]agentproto.MediaInput
-	voiceRecorderFactory  func() voice.Recorder
-	voice                 agentVoiceState
 	streamHaptics         mobileStreamHapticsState
 	outbox                mobileOutboxState
 	reviewComments        mobileReviewCommentState
-	audioPlayback         agentAudioPlaybackState
 	inlineVideo           agentInlineVideoState
 	inlineMediaStats      map[string]agentInlineMediaStat
 }

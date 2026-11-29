@@ -6,6 +6,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/prefs"
 	"kong/internal/translate"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
@@ -457,8 +458,8 @@ func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectio
 				speakText = pop.translation
 			}
 		}
-		if hasSpeakableText(speakText) {
-			speaking := a.isSpeakingText(speakText)
+		if voiceui.HasSpeakableText(speakText) {
+			speaking := a.voice().IsSpeakingText(speakText)
 			speakTip := tx.ChatSelectionSpeak()
 			speakBg := p.SurfaceSubtle
 			speakBorder := tones.CardBorder
@@ -488,7 +489,7 @@ func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectio
 				}
 			})
 			speakBtn.OnClick(func() {
-				a.toggleSpeakText(c, speakText, speakLang)
+				a.voice().ToggleSpeakText(c, speakText, speakLang)
 			})
 		}
 		if !pop.loading && pop.translation != "" {

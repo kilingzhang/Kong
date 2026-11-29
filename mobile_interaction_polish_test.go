@@ -1377,7 +1377,7 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 				t.Fatalf("composer toolbar overlap on 375pt (%s): attach=%+v plus=%+v accept=%+v dismiss=%+v send=%+v",
 					lang, attachBtn.Bounds, plusBtn.Bounds, acceptBtn.Bounds, dismissBtn.Bounds, sendBtn.Bounds)
 			}
-			if voiceBtn, ok := tt.AccessByRole(ui.RoleButton, a.agentMobileVoiceLabel(tx)); ok {
+			if voiceBtn, ok := tt.AccessByRole(ui.RoleButton, a.voice().MobileVoiceLabel(tx)); ok {
 				if mobileRectsOverlap(voiceBtn.Bounds, acceptBtn.Bounds) || voiceBtn.Bounds.W < 36 {
 					t.Fatalf("voice button clipped or overlapped by suggestion pill (%s): voice=%+v accept=%+v",
 						lang, voiceBtn.Bounds, acceptBtn.Bounds)
@@ -1394,8 +1394,8 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			if err := rec.Start(filepath.Join(t.TempDir(), "voice.wav")); err != nil {
 				t.Fatalf("start mock voice recorder: %v", err)
 			}
-			a.agent.mediaModals.voice.recorder = rec
-			a.agent.mediaModals.voice.blockID = blk.ID
+			a.voice().Dictation.Recorder = rec
+			a.voice().Dictation.BlockID = blk.ID
 			tt.Frame()
 			tt.Frame()
 			saveMobileRenderPNG(t, dir, "compact-375-voice-recording-bar-"+lang, tt)

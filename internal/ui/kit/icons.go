@@ -367,6 +367,16 @@ var (
 				`</svg>`,
 		)),
 	}
+	MicIcon = IconRef{
+		Symbol: "mic",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/>` +
+				`<path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2.25M5.5 14.5h5"/>` +
+				`</svg>`,
+		)),
+	}
 	SpeakerQuietIcon = IconRef{
 		Symbol: "speaker.fill",
 		SVG: ui.MustParseSVG([]byte(

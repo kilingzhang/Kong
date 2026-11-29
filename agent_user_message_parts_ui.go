@@ -165,15 +165,15 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 			for idx, audItem := range audioItems {
 				m := audItem
 				src := agentMediaItemSource(m)
-				resolvedSrc := a.agentResolvedAudioSource(location.serverID, src)
-				loadingRemote := a.agentRemoteAudioLoading(location.serverID, src)
+				resolvedSrc := a.voice().ResolvedAudioSource(location.serverID, src)
+				loadingRemote := a.voice().RemoteAudioLoading(location.serverID, src)
 				label := agentMediaDisplayName(tx, m)
-				active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
+				active, playing, pos, dur, _ := a.voice().AudioPlaybackState(resolvedSrc)
 				if dur <= 0 {
 					dur = a.agentMediaDuration(m)
 				}
 				if dur <= 0 && resolvedSrc != "" && resolvedSrc != src {
-					if meta := a.agentProbeAudioMeta(resolvedSrc); meta.Duration > 0 {
+					if meta := a.voice().ProbeAudioMeta(resolvedSrc); meta.Duration > 0 {
 						dur = meta.Duration
 					}
 				}
@@ -210,7 +210,7 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 							playBtn.Background(p.Accent.Alpha(0.92))
 						}
 						playBtn.OnClick(func() {
-							a.agentToggleAudioPlaybackForServer(location.serverID, src)
+							a.voice().ToggleAudioPlaybackForServer(location.serverID, src)
 						})
 					}
 					playBtn.Children(func() {

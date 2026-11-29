@@ -80,7 +80,7 @@ func countMatchingPixels(img *image.RGBA, area image.Rectangle, pred func(color.
 
 func TestAgentImageEditorEntryPoints(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseImagePreview()
 	defer a.media().CloseEditor()
 	a.material = 1
@@ -181,7 +181,7 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 
 func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	a.material = 1
 	a.prefs.Interface.Material = 1
@@ -386,7 +386,7 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 
 func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	a.motion = int(kit.MotionOff)
 
@@ -458,7 +458,7 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 
 func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	a.material = 1
 	a.prefs.Interface.Material = 1
@@ -551,7 +551,7 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 
 func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	a.material = 1
 	a.prefs.Interface.Material = 1
@@ -650,7 +650,7 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 
 func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	a.material = 1
 	a.prefs.Interface.Material = 1
@@ -756,7 +756,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 
 func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
-	defer a.agentStopAllAudioAndRecording()
+	defer a.voice().StopAllAudioAndRecording()
 	defer a.media().CloseEditor()
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile

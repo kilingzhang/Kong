@@ -445,9 +445,9 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		}
 	}
 
-	if blk.SessionID != sessionID && a.agentVoiceIsActive(blk.ID) {
-		a.agentCancelVoiceRecord(blk.ID)
-		a.agentCancelVoiceDictation(blk.ID)
+	if blk.SessionID != sessionID && a.voice().IsActive(blk.ID) {
+		a.voice().CancelVoiceRecord(blk.ID)
+		a.voice().CancelVoiceDictation(blk.ID)
 	}
 	if blk.SessionID != "" && blk.SessionID != sessionID {
 		prevSV := a.agent.ensureSessionView(blk.SessionID)

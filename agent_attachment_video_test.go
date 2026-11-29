@@ -381,7 +381,7 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if !strings.HasSuffix(snap.LocalMediaPath, ".wav") {
 		t.Fatalf("cached audio path = %q, want .wav suffix", snap.LocalMediaPath)
 	}
-	if meta := a.agentProbeAudioMeta(snap.LocalMediaPath); meta.Err != "" || meta.SampleRate != 16000 {
+	if meta := a.voice().ProbeAudioMeta(snap.LocalMediaPath); meta.Err != "" || meta.SampleRate != 16000 {
 		t.Fatalf("probed cached remote audio = %+v, want 16000 Hz with no error", meta)
 	}
 	if tt.HasText(a.msg().FilePreviewBinaryTitle()) {
@@ -393,15 +393,15 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if err := os.WriteFile(wavPath2, wavBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.agentResolvedAudioSource("mac-host", wavPath2); got != wavPath2 {
+	if got := a.voice().ResolvedAudioSource("mac-host", wavPath2); got != wavPath2 {
 		t.Fatalf("expected uncached remote audio to return raw path before fetch, got %q", got)
 	}
-	a.agentToggleAudioPlaybackForServer("mac-host", wavPath2)
-	resolvedInline := a.agentResolvedAudioSource("mac-host", wavPath2)
+	a.voice().ToggleAudioPlaybackForServer("mac-host", wavPath2)
+	resolvedInline := a.voice().ResolvedAudioSource("mac-host", wavPath2)
 	if resolvedInline == wavPath2 || !strings.HasSuffix(resolvedInline, ".wav") {
 		t.Fatalf("expected remote inline audio to cache locally, got %q", resolvedInline)
 	}
-	a.agentStopAudioPlayback()
+	a.voice().StopAudioPlayback()
 
 	// 2. Remote PDF (.pdf): cached locally, classified as fileKindPDF, no Finder button.
 	pdfPath := filepath.Join(remoteDir, "report.pdf")

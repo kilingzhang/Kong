@@ -433,7 +433,6 @@ func newAgentFrontendState() agentFrontendState {
 			skillsLoading:           make(map[string]bool),
 			skillsCacheGen:          make(map[string]uint64),
 			runtimeModeLimits:       make(map[string]*agentRuntimeModeLimitEntry),
-			audioMetaCache:          make(map[string]agentAudioMeta),
 		},
 		binExtB: agentExtCLIBinUIState{
 			extBinaries:               make(map[string]agentproto.ProviderBinaryState),

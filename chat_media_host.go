@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -15,6 +17,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	mediaui "kong/internal/ui/chat/media"
+	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	shellui "kong/internal/ui/shell"
 	"kong/locales"
@@ -68,12 +71,22 @@ func (h *mediaHost) ReadEditorSourceBytes(serverID string, m agentproto.MediaInp
 	return h.a.readImageEditorSourceBytes(serverID, m)
 }
 
+func (a *app) voiceHostOwnerKey(blockID string) string {
+	owner := blockID
+	if a != nil {
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+			owner = blk.SessionID
+		}
+	}
+	return kit.SanitizeOwnerKey(owner)
+}
+
 func (h *mediaHost) BlockWorkspaceServerID(blockID string) string {
 	return h.a.blockWorkspaceServerIDByID(blockID)
 }
 
 func (h *mediaHost) VoiceOwnerKey(blockID string) string {
-	return h.a.agentVoiceOwnerKey(blockID)
+	return h.a.voiceHostOwnerKey(blockID)
 }
 
 func (h *mediaHost) SavePastedBytes(ownerKey, prefix, ext string, data []byte) (string, error) {
@@ -104,7 +117,7 @@ func (h *mediaHost) ReplaceFeedbackAttachment(attID string, pngBytes []byte, pre
 	return h.a.shell().ReplaceFeedbackAttachmentImage(attID, pngBytes, previewBmp)
 }
 
-func (h *mediaHost) StopAudioPlayback()          { h.a.agentStopAudioPlayback() }
+func (h *mediaHost) StopAudioPlayback()          { h.a.voice().StopAudioPlayback() }
 func (h *mediaHost) PauseInlineMarkdownVideo()   { h.a.pauseInlineMarkdownVideo() }
 func (h *mediaHost) PauseExplorerVideoPreviews() { h.a.explorer().PauseAllVideoPreviews() }
 func (h *mediaHost) SyncInlineVideoState(muted, loop bool) {
@@ -121,7 +134,7 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 		return nil, "", errors.New("empty image source")
 	}
 	if len(src) >= 11 && strings.EqualFold(src[:11], "data:image/") {
-		_, ext, isImg, _, data, ok := decodeAgentDataURI(src)
+		_, ext, isImg, _, data, ok := kit.DecodeDataURI(src)
 		if !ok || !isImg || len(data) == 0 {
 			return nil, "", errors.New("invalid image data uri")
 		}
@@ -359,7 +372,7 @@ func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentprot
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path == "" && !agentMediaIsHTTPURL(m.URL) {
 			if src := agentMediaItemSource(m); strings.HasPrefix(strings.ToLower(src), "data:audio/") {
-				a.agentToggleAudioPlayback(src)
+				a.voice().ToggleAudioPlayback(src)
 				return
 			}
 		}
@@ -412,7 +425,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			return nil, os.ErrNotExist
 		}
 		if len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/") {
-			_, ext, isImg, _, data, ok := decodeAgentDataURI(trimmed)
+			_, ext, isImg, _, data, ok := kit.DecodeDataURI(trimmed)
 			if !ok || !isImg || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 				return nil, os.ErrNotExist
 			}
@@ -446,5 +459,307 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			return decodeMarkdownImageBytes(filepath.Ext(pth), data)
 		}
 		return nil, os.ErrNotExist
+	}
+}
+
+func (a *app) voice() *voiceui.Controller {
+	if a != nil && a.subsystems.voice == nil {
+		a.subsystems.voice = voiceui.New(&voiceHost{a: a})
+	}
+	if a == nil {
+		return voiceui.New(nil)
+	}
+	return a.subsystems.voice
+}
+
+type voiceHost struct {
+	a *app
+}
+
+func (h *voiceHost) RuntimeReady() bool       { return h.a != nil && h.a.winLifecycle.runtimeReady }
+func (h *voiceHost) RunOnMain(fn func())      { h.a.agentRunOnMain(fn) }
+func (h *voiceHost) InvalidateAllWindows()    { h.a.invalidateAllWindows() }
+func (h *voiceHost) StateDir() string         { return h.a.agentStateDir() }
+func (h *voiceHost) Window() *mygo.Window     { return h.a.win }
+func (h *voiceHost) IsDesktopPlatform() bool  { return h.a.isDesktopPlatform() }
+func (h *voiceHost) GlassMaterial() bool      { return h.a.material == 0 }
+func (h *voiceHost) BottomInset() float32     { return h.a.viewport.HWBottom }
+func (h *voiceHost) PreferBuiltInMic() bool   { return h.a.prefs.Interface.VoicePreferBuiltInMic }
+func (h *voiceHost) UseTouchUI(c *ui.Context) bool {
+	return h.a.useTouchUI(c)
+}
+func (h *voiceHost) MotionDisabled(c *ui.Context) bool {
+	return h.a.agentMotionDisabled(c)
+}
+func (h *voiceHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *voiceHost) Msg() locales.Messages               { return h.a.msg() }
+func (h *voiceHost) AgentTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return kit.AgentTones(h.a.agentChatTones(t, p))
+}
+func (h *voiceHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *voiceHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
+func (h *voiceHost) TouchHapticMedium(c *ui.Context)    { h.a.touchHapticMedium(c) }
+func (h *voiceHost) PauseAllVideoPreviews()             { h.a.explorer().PauseAllVideoPreviews() }
+func (h *voiceHost) UsesGatewayFS(serverID string) bool { return h.a.usesGatewayFS(serverID) }
+func (h *voiceHost) CanOpenInLocalHostShell(serverID string) bool {
+	return h.a.canOpenInLocalHostShell(serverID)
+}
+func (h *voiceHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *voiceHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error) {
+	return h.a.callServerNode(ctx, serverID, method, in, out)
+}
+func (h *voiceHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
+	return h.a.fetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
+}
+func (h *voiceHost) VoiceOwnerKey(blockID string) string {
+	return h.a.voiceHostOwnerKey(blockID)
+}
+func (h *voiceHost) VoiceDraftOwnerKey(blockID string) string {
+	if h.a == nil || blockID == "" {
+		return ""
+	}
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		return blockID + ":" + blk.SessionID
+	}
+	return blockID + ":draft"
+}
+func (h *voiceHost) VoiceDraftSnapshot(blockID string) voiceui.DraftSnapshot {
+	pv := h.a.agent.ensurePaneView(blockID)
+	nRunes := utf8.RuneCountInString(pv.draft)
+	selStart, selEnd := nRunes, nRunes
+	if pv.triggerUI.composerSelTracked {
+		selStart = max(0, min(pv.triggerUI.composerSelStart, nRunes))
+		selEnd = max(selStart, min(pv.triggerUI.composerSelEnd, nRunes))
+	}
+	return voiceui.DraftSnapshot{
+		BlockID:  blockID,
+		OwnerKey: h.VoiceDraftOwnerKey(blockID),
+		Text:     pv.draft,
+		SelStart: selStart,
+		SelEnd:   selEnd,
+	}
+}
+func (h *voiceHost) CollectContextualTerms(blockID string) []string {
+	if h.a == nil || blockID == "" {
+		return nil
+	}
+	const maxTerms = 48
+	out := make([]string, 0, 16)
+	seen := make(map[string]bool, 32)
+	add := func(raw string) {
+		if len(out) >= maxTerms {
+			return
+		}
+		term := strings.TrimSpace(raw)
+		term = strings.Trim(term, "`'\"()[]{}<>.,;:!?")
+		if len(term) < 2 || len(term) > 64 {
+			return
+		}
+		key := strings.ToLower(term)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, term)
+	}
+	extractCodeTokens := func(text string) {
+		if text == "" || len(out) >= maxTerms {
+			return
+		}
+		fields := strings.FieldsFunc(text, func(r rune) bool {
+			return unicode.IsSpace(r) || strings.ContainsRune(",;()[]{}<>\"'`!?，。；、（）【】", r)
+		})
+		for _, tok := range fields {
+			if len(out) >= maxTerms {
+				return
+			}
+			clean := strings.Trim(tok, ".:/\\-_")
+			if len(clean) < 3 || len(clean) > 64 {
+				continue
+			}
+			hasDot := strings.ContainsRune(clean, '.')
+			hasUnderscore := strings.ContainsRune(clean, '_')
+			hasSlash := strings.ContainsRune(clean, '/')
+			hasInnerUpper := false
+			for i, r := range clean {
+				if i > 0 && unicode.IsUpper(r) && unicode.Is(unicode.Latin, r) {
+					hasInnerUpper = true
+					break
+				}
+			}
+			if hasSlash {
+				add(filepath.Base(clean))
+				continue
+			}
+			if hasDot || hasUnderscore || hasInnerUpper {
+				add(clean)
+			}
+		}
+	}
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		if proj, ok := h.a.agentPaneProject(blk); ok {
+			add(proj.Name)
+			if proj.RootPath != "" {
+				add(filepath.Base(proj.RootPath))
+			}
+			if branch, isRepo := h.a.agentGitBranchForProject(proj); isRepo {
+				add(branch)
+			}
+		}
+		if blk.SessionID != "" {
+			if sess, ok := h.a.agentFindSession(blk.SessionID); ok {
+				extractCodeTokens(sess.Title)
+			}
+		}
+	}
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		for _, m := range pv.mentions {
+			add(m.Name)
+			if m.Path != "" {
+				add(filepath.Base(m.Path))
+			}
+		}
+		for _, att := range pv.attachments {
+			add(filepath.Base(att))
+		}
+		for _, sk := range pv.selectedSkills {
+			add(sk.Name)
+		}
+		extractCodeTokens(pv.draft)
+	}
+	return out
+}
+func (h *voiceHost) ApplyTranscribedDraft(commit voiceui.DraftCommit) {
+	pv := h.a.agent.ensurePaneView(commit.BlockID)
+	pv.draft = commit.Result.Text
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{
+		Start:    commit.Result.StartRune,
+		End:      commit.Result.EndRune,
+		Text:     commit.Result.Insertion,
+		HasPre:   true,
+		PreText:  commit.PreText,
+		PostText: commit.Result.Text,
+	}
+	pv.triggerUI.composerSelStart = commit.Result.CursorRune
+	pv.triggerUI.composerSelEnd = commit.Result.CursorRune
+	pv.triggerUI.composerSelTracked = true
+}
+func (h *voiceHost) AttachRecordedAudio(blockID, path string, durMs int64) {
+	h.a.agentAttachMedia(blockID, agentproto.MediaInput{
+		Kind:       agentproto.MediaKindLocalAudio,
+		Path:       path,
+		Name:       filepath.Base(path),
+		DurationMs: durMs,
+		MimeType:   "audio/wav",
+	})
+}
+func (h *voiceHost) ClearMicDenied(blockID string) {
+	if blockID == "" {
+		for _, pv := range h.a.agent.panes {
+			if pv != nil {
+				pv.triggerUI.micDenied = false
+				pv.triggerUI.micDeniedMsg = ""
+			}
+		}
+		return
+	}
+	pv := h.a.agent.ensurePaneView(blockID)
+	pv.triggerUI.micDenied = false
+	pv.triggerUI.micDeniedMsg = ""
+}
+func (h *voiceHost) SetMicDenied(blockID string, denied bool, errMsg string) {
+	pv := h.a.agent.ensurePaneView(blockID)
+	if denied {
+		pv.triggerUI.micDenied = true
+	}
+	pv.triggerUI.micDeniedMsg = errMsg
+}
+func (h *voiceHost) VoiceThreadTitle(tx locales.Messages, blockID string) string {
+	if h.a == nil || blockID == "" {
+		return tx.MobileVoiceReturnToThread()
+	}
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		if sess, ok := h.a.agentFindSession(blk.SessionID); ok {
+			if title := strings.TrimSpace(sess.Title); title != "" {
+				return title
+			}
+		}
+	}
+	return tx.MobileVoiceReturnToThread()
+}
+func (h *voiceHost) IsComposerBlockVisibleOnScreen(voiceBlockID string) bool {
+	if h.a == nil || voiceBlockID == "" {
+		return false
+	}
+	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.agent.paletteNav.paletteOpen {
+		return false
+	}
+	win := h.a.ensureLayout().activeWindow()
+	if win == nil || win.FocusedBlockID != voiceBlockID {
+		return false
+	}
+	if h.a.usesPhoneSessionRoot() {
+		return !h.a.compactNavA.phoneOnSessionList && !h.a.canPopCompactPane()
+	}
+	if h.a.compactNavA.compactWorkspace {
+		return !h.a.compactNavA.compactSidebarOpen && !h.a.canPopCompactPane()
+	}
+	return true
+}
+func (h *voiceHost) NavigateToVoiceBlock(voiceBlockID string) {
+	if h.a == nil || voiceBlockID == "" {
+		return
+	}
+	h.a.settings.Window.InWindowOpen = false
+	h.a.usage.Open = false
+	h.a.agent.paletteNav.paletteOpen = false
+	h.a.compactNavA.compactSidebarOpen = false
+	h.a.enterPhoneThreadView()
+	if h.a.canPopCompactPane() {
+		h.a.popToPrimaryPane()
+	}
+	if w := h.a.ensureLayout().activeWindow(); w != nil {
+		w.FocusedBlockID = voiceBlockID
+	}
+	h.a.voice().Dictation.FloatingExpanded = false
+	h.a.markVisibleActiveSessionRead()
+	h.a.invalidateAllWindows()
+}
+
+var _ voiceui.Host = (*voiceHost)(nil)
+
+// builtInSpeakSelectionAction registers the on-device "Speak" / "Stop" action
+// into Kong's floating text-selection toolbar without clearing the selection.
+func builtInSpeakSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+	if a == nil || !voiceui.HasSpeakableText(sel.Text) {
+		return nil
+	}
+	if a.voice().IsSpeakingText(sel.Text) {
+		lbl := tx.ChatSelectionStopSpeaking()
+		return &chatSelectionAction{
+			ID:      "speak",
+			Label:   lbl,
+			Tooltip: tx.ChatSelectionStopSpeakingTip(),
+			Icon:    &kit.SpeakerMutedIcon,
+			Accent:  true,
+			Order:   25,
+			OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, _ chatSelectionContext) {
+				a.voice().StopSpeech(c)
+			},
+		}
+	}
+	lbl := tx.ChatSelectionSpeak()
+	return &chatSelectionAction{
+		ID:      "speak",
+		Label:   lbl,
+		Tooltip: lbl,
+		Icon:    &kit.SpeakerLoudIcon,
+		Accent:  false,
+		Order:   25,
+		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {
+			a.voice().ToggleSpeakText(c, selCtx.Text, "")
+		},
 	}
 }
