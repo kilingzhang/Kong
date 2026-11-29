@@ -2,7 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
-	"strconv"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -203,7 +203,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 	var hasCompletionDetail bool
 	if vis.isComplete {
 		if _, meta := agentMergedGoalCompletedEvent(sv, goal); meta != nil {
-			_, resolvedDetail := resolveSchedulerEventCopy(tx, meta, meta.Title, meta.Detail)
+			_, resolvedDetail := orchestratorui.ResolveSchedulerEventCopy(tx, meta, meta.Title, meta.Detail)
 			if s, e, ok := parseGoalCompletedDetail(resolvedDetail); ok {
 				compSummary, compEvidence, hasCompletionDetail = s, e, true
 			} else if strings.TrimSpace(resolvedDetail) != "" {
@@ -563,93 +563,6 @@ func (a *app) hasAttachedServerForSession(sessionID string) bool {
 		sid = localServerID
 	}
 	return a.hasControlBackendFor(sid)
-}
-
-// localizeGoalStatusEventDetail extracts only optional budget constraints from
-// backend FormatStatus strings ("Goal (Status: active | Turns: 0/12 ...): <objective>")
-// so goal_set / goal_resumed timeline strips don't redundantly repeat the objective
-// already shown in the user's /goal message and the Goal status card.
-func localizeGoalStatusEventDetail(tx locales.Messages, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "Goal (") {
-		return trimmed
-	}
-	closeIdx := strings.Index(trimmed, "): ")
-	if closeIdx < 0 {
-		return ""
-	}
-	metaPart := trimmed[len("Goal ("):closeIdx]
-	var budgetParts []string
-	for _, seg := range strings.Split(metaPart, "|") {
-		part := strings.TrimSpace(seg)
-		switch {
-		case strings.HasPrefix(part, "Turns: "):
-			val := strings.TrimSpace(strings.TrimPrefix(part, "Turns: "))
-			if usedStr, maxStr, ok := strings.Cut(val, "/"); ok {
-				used, errU := strconv.Atoi(strings.TrimSpace(usedStr))
-				maxV, errM := strconv.Atoi(strings.TrimSpace(maxStr))
-				if errU == nil && errM == nil && maxV > 0 {
-					budgetParts = append(budgetParts, tx.AgentGoalTurnsBudgetFmt(used, maxV))
-				}
-			}
-		case strings.HasPrefix(part, "Tokens: "):
-			val := strings.TrimSpace(strings.TrimPrefix(part, "Tokens: "))
-			if usedStr, maxStr, ok := strings.Cut(val, "/"); ok {
-				used, errU := strconv.ParseInt(strings.TrimSpace(usedStr), 10, 64)
-				maxV, errM := strconv.ParseInt(strings.TrimSpace(maxStr), 10, 64)
-				if errU == nil && errM == nil && maxV > 0 {
-					budgetParts = append(budgetParts, tx.AgentGoalUsageBudgetFmt(
-						formatAgentTokenCount(used),
-						formatAgentTokenCount(maxV),
-					))
-				}
-			}
-		case strings.HasPrefix(part, "Remaining: "):
-			if rem := strings.TrimSpace(strings.TrimPrefix(part, "Remaining: ")); rem != "" {
-				budgetParts = append(budgetParts, rem)
-			}
-		}
-	}
-	return strings.Join(budgetParts, " · ")
-}
-
-// localizeGoalPausedEventDetail maps raw backend pause reasons into concise
-// localized text and drops empty boilerplate like "paused by user".
-func localizeGoalPausedEventDetail(tx locales.Messages, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	low := strings.ToLower(trimmed)
-	switch {
-	case trimmed == "", low == "paused by user", low == "user_paused":
-		return ""
-	case strings.HasPrefix(trimmed, "Goal ("):
-		return localizeGoalStatusEventDetail(tx, trimmed)
-	case strings.HasPrefix(low, "turn budget reached ("):
-		inner := strings.TrimSuffix(strings.TrimPrefix(low, "turn budget reached ("), ")")
-		inner = strings.TrimSpace(strings.TrimSuffix(inner, "turns"))
-		if usedStr, maxStr, ok := strings.Cut(inner, "/"); ok {
-			used, errU := strconv.Atoi(strings.TrimSpace(usedStr))
-			maxV, errM := strconv.Atoi(strings.TrimSpace(maxStr))
-			if errU == nil && errM == nil {
-				return tx.SchedGoalEventTurnsBudgetReachedFmt(used, maxV)
-			}
-		}
-	case strings.HasPrefix(low, "token budget reached ("):
-		inner := strings.TrimSuffix(strings.TrimPrefix(low, "token budget reached ("), ")")
-		inner = strings.TrimSpace(strings.TrimSuffix(inner, "tokens"))
-		if usedStr, maxStr, ok := strings.Cut(inner, "/"); ok {
-			used, errU := strconv.ParseInt(strings.TrimSpace(usedStr), 10, 64)
-			maxV, errM := strconv.ParseInt(strings.TrimSpace(maxStr), 10, 64)
-			if errU == nil && errM == nil {
-				return tx.SchedGoalEventTokensBudgetReachedFmt(
-					formatAgentTokenCount(used),
-					formatAgentTokenCount(maxV),
-				)
-			}
-		}
-	case strings.HasPrefix(low, "time budget deadline reached"):
-		return tx.SchedGoalEventTimeBudgetReached()
-	}
-	return trimmed
 }
 
 // parseGoalCompletedDetail extracts structured Summary and Evidence sections

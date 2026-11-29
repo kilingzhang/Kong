@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"slices"
 	"sort"
 	"strings"
@@ -58,16 +59,7 @@ type AgentSwarmPostResult struct {
 }
 
 // agentSwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
-type agentSwarmBoardView struct {
-	SwarmID              string
-	LastSeq              int64
-	HasMore              bool
-	Plan                 *agentproto.SwarmPlan
-	Members              []agentproto.SwarmMemberStatus
-	Messages             []agentproto.SwarmBoardMessage
-	NeedsYouReason       string
-	WaitingOnCoordinator []string
-}
+type agentSwarmBoardView = orchestratorui.SwarmBoardView
 
 func qualifyAgentSwarmDeltaNotification(serverID string, notif AgentSwarmBoardDeltaNotification) AgentSwarmBoardDeltaNotification {
 	if serverID == "" || serverID == localServerID {
@@ -99,7 +91,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.Sessi
 	// Keep live Orchestrator phase and soft-gate banner synced with backend scheduler events.
 	switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
 	case "soft_gate":
-		_, notice := resolveSchedulerEventCopy(a.msg(), &meta, meta.Title, meta.Detail)
+		_, notice := orchestratorui.ResolveSchedulerEventCopy(a.msg(), &meta, meta.Title, meta.Detail)
 		if notice == "" {
 			notice = a.msg().SchedOrcSoftGateBanner()
 		}
@@ -768,4 +760,165 @@ func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort st
 			}
 		})
 	})
+}
+
+func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, plannerSlot, executorSlot string) {
+	if strings.TrimSpace(plannerSlot) == "" {
+		plannerSlot = agentproto.ProfileSlotPlanner
+	}
+	if strings.TrimSpace(executorSlot) == "" {
+		executorSlot = agentproto.ProfileSlotExecutor
+	}
+	if sv != nil {
+		phase := "plan"
+		if sv.orchestrator != nil && sv.orchestrator.Enabled && strings.TrimSpace(sv.orchestrator.Phase) != "" {
+			phase = sv.orchestrator.Phase
+		}
+		sv.orchestrator = &agentproto.OrchestratorState{
+			Enabled: true, Phase: phase, PlannerSlot: plannerSlot, ExecutorSlot: executorSlot,
+		}
+		if !strings.EqualFold(phase, "execute") {
+			sv.schedUI.orchestratorSoftGateNotice = ""
+		}
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentOrchestratorEnable(sessionID, plannerSlot, executorSlot, nil)
+	}
+}
+
+func (a *app) triggerOrchestratorDisable(sessionID string, sv *agentSessionView) {
+	if sv != nil {
+		sv.orchestrator = nil
+		sv.schedUI.orchestratorSoftGateNotice = ""
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentOrchestratorDisable(sessionID, nil)
+	}
+}
+
+func (a *app) triggerOrchestratorForceReview(sessionID string, sv *agentSessionView) {
+	if sv != nil {
+		if sv.orchestrator == nil {
+			sv.orchestrator = &agentproto.OrchestratorState{
+				Enabled: true, Phase: "plan_review", PlannerSlot: agentproto.ProfileSlotPlanner, ExecutorSlot: agentproto.ProfileSlotExecutor,
+			}
+		} else {
+			cp := sv.orchestrator.Clone()
+			cp.Phase = "plan_review"
+			sv.orchestrator = cp
+		}
+		sv.schedUI.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentOrchestratorForceReview(sessionID, nil)
+	}
+}
+
+func (a *app) triggerSwarmSetMode(sessionID, mode string) {
+	if strings.ToLower(strings.TrimSpace(mode)) == "strict" {
+		mode = "strict"
+	} else {
+		mode = "adaptive"
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.schedUI.swarmBoard != nil {
+		if sv.schedUI.swarmBoard.Plan == nil {
+			sv.schedUI.swarmBoard.Plan = &agentproto.SwarmPlan{}
+		}
+		sv.schedUI.swarmBoard.Plan.Mode = mode
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentSwarmSetMode(sessionID, mode, nil)
+	}
+}
+
+func (a *app) triggerSwarmStop(sessionID string) {
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.schedUI.swarmBoard != nil {
+		sv.schedUI.swarmBoard = nil
+		sv.contentSeq++
+	}
+	wl := a.ensureLayout()
+	for _, win := range wl.Windows {
+		if sb := a.findSwarmBoardBlockInWindow(win, sessionID); sb != nil {
+			wl.closeBlock(sb.ID)
+		}
+	}
+	a.invalidateAllWindows()
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentSwarmStop(sessionID, nil)
+	}
+}
+
+func (a *app) triggerSwarmPost(sessionID, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentSwarmPost(sessionID, text, nil)
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.schedUI.swarmBoard == nil {
+		return
+	}
+	nextSeq := sv.schedUI.swarmBoard.LastSeq + 1
+	a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
+		SwarmID: sv.schedUI.swarmBoard.SwarmID,
+		LastSeq: nextSeq,
+		Messages: []agentproto.SwarmBoardMessage{{
+			Seq: nextSeq, SwarmID: sv.schedUI.swarmBoard.SwarmID, Sender: "user", Kind: "message", Text: text, CreatedAtMs: time.Now().UnixMilli(),
+		}},
+	})
+	a.invalidateAllWindows()
+}
+
+func (a *app) triggerSwarmMemberKill(sessionID, name string) {
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.schedUI.swarmBoard != nil {
+		for i := range sv.schedUI.swarmBoard.Members {
+			if sv.schedUI.swarmBoard.Members[i].Name == name {
+				sv.schedUI.swarmBoard.Members[i].DerivedStatus = "killed"
+				break
+			}
+		}
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentSwarmMemberKill(sessionID, name, nil)
+	}
+}
+
+func (a *app) triggerSwarmMemberModel(sessionID, name, profileID string) {
+	sv := a.agent.ensureSessionView(sessionID)
+	var picked agentproto.ExecutionProfile
+	for _, prof := range a.settings.ExecutionProfilesList() {
+		if prof.ID == profileID {
+			picked = prof
+			break
+		}
+	}
+	if sv.schedUI.swarmBoard != nil && picked.ID != "" {
+		for i := range sv.schedUI.swarmBoard.Members {
+			if sv.schedUI.swarmBoard.Members[i].Name == name {
+				sv.schedUI.swarmBoard.Members[i].Profile = picked.Clone()
+				break
+			}
+		}
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentSwarmMemberModel(sessionID, name, profileID, picked.Model, picked.Effort, nil)
+	}
 }

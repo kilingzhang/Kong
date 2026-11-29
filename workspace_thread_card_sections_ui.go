@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -126,7 +127,14 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 				a.styleThreadDetailsRow(c, orcRow, p, surf, false, false)
 				orcRow.Children(func() {
 					kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
-					ui.Text(c, tx.SchedOrcPaneTitle()+" · "+orchestratorSessionStatusLabel(tx, sv, sess, orcState)).
+					viewStatus := ""
+					hasItems := false
+					if sv != nil {
+						viewStatus = sv.status
+						hasItems = len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0
+					}
+					statusLbl := orchestratorui.SessionStatusLabel(tx, viewStatus, sess.Status, hasItems, sess.MessageCount, orcState)
+					ui.Text(c, tx.SchedOrcPaneTitle()+" · "+statusLbl).
 						FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})

@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	outboxui "kong/internal/ui/chat/outbox"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"math"
 	"path/filepath"
 	"slices"
@@ -271,13 +272,14 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 	// Bare "/swarm" opens the Swarm Board companion split directly when already active on a bound session.
 	// All other /swarm and /orchestrator (/orc) commands forward to kongd's authoritative slash router
 	// whenever attached to a server or starting from a draft pane (so /swarm <goal> starts the Coordinator turn).
-	if orcAction, orcPlanner, orcExecutor, ok := parseAgentOrchestratorCommand(prompt); ok {
+	if orcAction, orcPlanner, orcExecutor, ok := orchestratorui.ParseOrchestratorCommand(prompt); ok {
 		if blk.SessionID != "" && !a.hasAttachedServerForSession(blk.SessionID) {
-			a.handleAgentOrchestratorCommand(blockID, orcAction, orcPlanner, orcExecutor)
+			a.agent.ensurePaneView(blockID).draft = ""
+			a.orchestrator().HandleOrchestratorCommand(blockID, blk.SessionID, orcAction, orcPlanner, orcExecutor, orchestrationIDOrchestrator)
 			return
 		}
 	}
-	if swarmAction, swarmArg, swarmMode, ok := parseAgentSwarmCommand(prompt); ok {
+	if swarmAction, swarmArg, swarmMode, ok := orchestratorui.ParseSwarmCommand(prompt); ok {
 		if swarmAction == "open" && blk.SessionID != "" {
 			pv := a.agent.ensurePaneView(blockID)
 			pv.draft = ""
@@ -285,7 +287,8 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 			return
 		}
 		if blk.SessionID != "" && !a.hasAttachedServerForSession(blk.SessionID) {
-			a.handleAgentSwarmCommand(blockID, swarmAction, swarmArg, swarmMode)
+			a.agent.ensurePaneView(blockID).draft = ""
+			a.orchestrator().HandleSwarmCommand(blockID, blk.SessionID, swarmAction, swarmArg, swarmMode)
 			return
 		}
 	}

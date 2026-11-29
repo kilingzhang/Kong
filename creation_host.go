@@ -14,8 +14,10 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
+	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	"kong/internal/workbench"
 	"kong/internal/workshopslot"
 	"kong/locales"
 )
@@ -493,4 +495,230 @@ func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
 		a.agent.scheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})
 	}
 	return a.agent.scheduledTasks
+}
+
+func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIBlock) orchestratorui.PaneBlockArgs {
+	tx := a.msg()
+	sessID := blk.OwnerSessionID
+	if sessID == "" {
+		sessID = blk.SessionID
+	}
+	var sv *agentSessionView
+	var sess agentproto.Session
+	var orc *agentproto.OrchestratorState
+	var st *orchestratorPaneUIState
+	var hasItems bool
+	var softGate string
+	var events []agentproto.SchedulerEventMeta
+	var renderPlan func()
+	if sessID != "" {
+		sv = a.agent.ensureSessionView(sessID)
+		sess, _ = a.agentFindSession(sessID)
+		orc = a.effectiveSessionOrchestrator(sv, sess)
+		st = a.ensureOrchestratorPaneUIState(sessID)
+		hasItems = len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0
+		softGate = sv.schedUI.orchestratorSoftGateNotice
+		events = sv.schedUI.schedulerEvents
+		if orc != nil && orc.Enabled && strings.TrimSpace(orc.ActivePlan) != "" {
+			pv := a.agent.ensurePaneView(blk.ID)
+			projectRoot := ""
+			if proj, ok := a.agentFindProject(sess.ProjectID); ok {
+				projectRoot = proj.RootPath
+			}
+			mdOpts := a.agentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, agentMarkdownChatStyle)
+			planText := strings.TrimSpace(orc.ActivePlan)
+			renderPlan = func() {
+				workbench.RenderMarkdown(c, planText, mdOpts, false)
+			}
+		}
+	}
+	viewStatus := ""
+	if sv != nil {
+		viewStatus = sv.status
+	}
+	return orchestratorui.PaneBlockArgs{
+		Palette: p, BlockID: blk.ID, OwnerSessionID: blk.OwnerSessionID, SessionID: blk.SessionID,
+		ViewStatus: viewStatus, SessStatus: sess.Status, HasItemsOrEvents: hasItems, MessageCount: sess.MessageCount,
+		SoftGateNotice: softGate, SchedulerEvents: events, Orc: orc, State: st, RenderPlan: renderPlan,
+	}
+}
+
+func (a *app) swarmBoardArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIBlock, fadeContent bool) orchestratorui.SwarmBoardBlockArgs {
+	sessID := blk.OwnerSessionID
+	if sessID == "" {
+		sessID = blk.SessionID
+	}
+	sv := a.agent.ensureSessionView(sessID)
+	st := a.ensureSwarmBoardUIState(sessID)
+	return orchestratorui.SwarmBoardBlockArgs{
+		Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(c), BlockID: blk.ID, SessionID: sessID,
+		ContentSeq: sv.contentSeq, FadeContent: fadeContent, DisableMotion: a.agentMotionDisabled(c),
+		MotionMode: kit.MotionMode(a.motion), Board: sv.schedUI.swarmBoard, State: st,
+	}
+}
+
+func (a *app) findOrchestratorBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
+	return a.findCompanionBlockByKind(win, blockKindOrchestrator, sessionID)
+}
+
+func (a *app) findSwarmBoardBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
+	return a.findCompanionBlockByKind(win, blockKindSwarmBoard, sessionID)
+}
+
+func (a *app) findCompanionBlockByKind(win *WorkspaceWindow, kind, sessionID string) *UIBlock {
+	if win == nil || sessionID == "" {
+		return nil
+	}
+	wl := a.ensureLayout()
+	var ids []string
+	for _, layer := range win.Layers {
+		collectLeafBlockIDs(layer.Layout, &ids)
+	}
+	for _, id := range ids {
+		if blk := wl.Blocks[id]; blk != nil && blk.Kind == kind && (blk.OwnerSessionID == sessionID || blk.SessionID == sessionID) {
+			return blk
+		}
+	}
+	return nil
+}
+
+func (a *app) ensureCompanionSplitOpen(
+	chatBlockID, sessionID, kind string, splitPct float32,
+	findExisting func(*WorkspaceWindow, string) *UIBlock, focusExisting bool, onOpened func(),
+) string {
+	if strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	if chatBlockID != "" {
+		for _, w := range wl.Windows {
+			var wIDs []string
+			for _, l := range w.Layers {
+				collectLeafBlockIDs(l.Layout, &wIDs)
+			}
+			for _, id := range wIDs {
+				if id == chatBlockID {
+					win = w
+					break
+				}
+			}
+		}
+	}
+	if win == nil {
+		return ""
+	}
+	if existing := findExisting(win, sessionID); existing != nil {
+		if onOpened != nil {
+			onOpened()
+		}
+		if focusExisting {
+			win.FocusedBlockID = existing.ID
+		}
+		a.invalidateAllWindows()
+		return existing.ID
+	}
+	targetChatID := chatBlockID
+	if targetChatID == "" {
+		var ids []string
+		for _, layer := range win.Layers {
+			collectLeafBlockIDs(layer.Layout, &ids)
+		}
+		for _, id := range ids {
+			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
+				targetChatID = blk.ID
+				break
+			}
+		}
+	}
+	if targetChatID == "" {
+		return ""
+	}
+	newID := wl.splitBlockSideWithPercent(targetChatID, "right", kind, splitPct)
+	if newID == "" {
+		return ""
+	}
+	if newBlk := wl.Blocks[newID]; newBlk != nil {
+		newBlk.Companion = true
+		newBlk.SessionID = sessionID
+		newBlk.OwnerSessionID = sessionID
+		newBlk.OwnerChatBlockID = targetChatID
+		if chatBlk := wl.Blocks[targetChatID]; chatBlk != nil {
+			newBlk.ServerID = chatBlk.ServerID
+			newBlk.ProjectID = chatBlk.ProjectID
+		}
+	}
+	if onOpened != nil {
+		onOpened()
+	}
+	a.invalidateAllWindows()
+	return newID
+}
+
+func (a *app) ensureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
+	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindOrchestrator, orchestratorui.OrchestratorSplitPct, a.findOrchestratorBlockInWindow, true, func() {
+		a.ensureOrchestratorPaneUIState(sessionID).Dismissed = false
+	})
+}
+
+func (a *app) maybeAutoOpenOrchestratorSplit(sessionID string) {
+	if strings.TrimSpace(sessionID) == "" || a.ensureOrchestratorPaneUIState(sessionID).Dismissed {
+		return
+	}
+	a.autoOpenCompanionSplit(sessionID, blockKindOrchestrator, a.findOrchestratorBlockInWindow, a.ensureOrchestratorSplitOpen)
+}
+
+func (a *app) closeOrchestratorPaneBlock(blk *UIBlock) {
+	if blk == nil || blk.Kind != blockKindOrchestrator {
+		return
+	}
+	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
+		a.ensureOrchestratorPaneUIState(sessID).Dismissed = true
+	}
+}
+
+func (a *app) ensureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
+	return a.ensureCompanionSplitOpen(chatBlockID, sessionID, blockKindSwarmBoard, orchestratorui.SwarmBoardGoldenSplitPct, a.findSwarmBoardBlockInWindow, false, func() {
+		a.ensureSwarmBoardUIState(sessionID).DismissedSwarmID = ""
+	})
+}
+
+func (a *app) maybeAutoOpenSwarmBoardSplit(sessionID, swarmID string) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(swarmID) == "" {
+		return
+	}
+	if a.ensureSwarmBoardUIState(sessionID).DismissedSwarmID == swarmID {
+		return
+	}
+	a.autoOpenCompanionSplit(sessionID, blockKindSwarmBoard, a.findSwarmBoardBlockInWindow, a.ensureSwarmBoardSplitOpen)
+}
+
+func (a *app) autoOpenCompanionSplit(sessionID, _ string, find func(*WorkspaceWindow, string) *UIBlock, open func(string, string) string) {
+	wl := a.ensureLayout()
+	for _, win := range wl.Windows {
+		if find(win, sessionID) != nil {
+			return
+		}
+		var ids []string
+		for _, layer := range win.Layers {
+			collectLeafBlockIDs(layer.Layout, &ids)
+		}
+		for _, id := range ids {
+			if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindAgentChat && !blk.Companion && blk.SessionID == sessionID {
+				open(blk.ID, sessionID)
+				return
+			}
+		}
+	}
+}
+
+func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
+	if blk == nil || blk.Kind != blockKindSwarmBoard {
+		return
+	}
+	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
+		if sv := a.agent.sessions[sessID]; sv != nil && sv.schedUI.swarmBoard != nil {
+			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.schedUI.swarmBoard.SwarmID
+		}
+	}
 }

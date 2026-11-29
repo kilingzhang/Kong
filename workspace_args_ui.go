@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -35,16 +34,6 @@ type floatingLayerRenderArgs struct {
 	win *WorkspaceWindow
 	fl  *WindowLayer
 	z   int
-}
-
-type orchestratorTopStripArgs struct {
-	p     kit.Palette
-	tones agentTones
-	tx    locales.Messages
-	blk   *UIBlock
-	sv    *agentSessionView
-	sess  agentproto.Session
-	orc   *agentproto.OrchestratorState
 }
 
 type phoneRootNavArgs struct {

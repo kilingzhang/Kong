@@ -13,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	extensionsui "kong/internal/ui/extensions"
@@ -670,4 +671,136 @@ func (h *translationHost) IsTextSpeakable(text string) bool { return voiceui.Has
 func (h *translationHost) IsSpeakingText(text string) bool  { return h.a.voice().IsSpeakingText(text) }
 func (h *translationHost) ToggleSpeakText(c *ui.Context, text, lang string) {
 	h.a.voice().ToggleSpeakText(c, text, lang)
+}
+
+func (a *app) orchestrator() *orchestratorui.Controller {
+	if a != nil && a.subsystems.orchestrator == nil {
+		a.subsystems.orchestrator = orchestratorui.New(&orchestratorHost{a: a})
+	}
+	if a == nil {
+		return orchestratorui.New(nil)
+	}
+	return a.subsystems.orchestrator
+}
+
+func isInternalSchedulerHandoffPrompt(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	if _, ok := extensionsui.ParseExtensionEventMessage(trimmed); ok {
+		return false
+	}
+	return resourceDiagnosticPromptIncident(trimmed) != "" || orchestratorui.IsSchedulerHandoffPromptPrefix(trimmed)
+}
+
+type orchestratorHost struct {
+	a *app
+}
+
+func (h *orchestratorHost) Messages() locales.Messages { return h.a.msg() }
+func (h *orchestratorHost) PlanRunIcon() kit.IconRef   { return agentPlanRunIcon }
+func (h *orchestratorHost) SlotProfileDetail(tx locales.Messages, slotID string) (string, string) {
+	want := strings.ToLower(strings.TrimSpace(slotID))
+	if want == "" {
+		want = agentproto.ProfileSlotPlanner
+	}
+	for _, prof := range h.a.settings.ExecutionProfilesList() {
+		if strings.ToLower(strings.TrimSpace(prof.ID)) == want {
+			modelLabel := h.a.settings.ProfileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
+			effortLabel := ""
+			if eff := strings.TrimSpace(prof.Effort); eff != "" {
+				effortLabel = kit.AgentEffortLabel(tx, eff)
+			}
+			return modelLabel, effortLabel
+		}
+	}
+	if want == agentproto.ProfileSlotExecutor {
+		return tx.SchedProfilesSlotExecutor(), ""
+	}
+	return tx.SchedProfilesSlotPlanner(), ""
+}
+func (h *orchestratorHost) ExecutionProfiles() []agentproto.ExecutionProfile {
+	return h.a.settings.ExecutionProfilesList()
+}
+func (h *orchestratorHost) LoadScreenshotImage(path string) ui.ImageSource {
+	if thumb := h.a.agentLoadImageThumb(path); thumb != nil && thumb.ok {
+		return thumb.src
+	}
+	return nil
+}
+func (h *orchestratorHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
+	return h.a.ensureOrchestratorSplitOpen(chatBlockID, sessionID)
+}
+func (h *orchestratorHost) TriggerOrchestratorEnable(sessionID, plannerSlot, executorSlot string) {
+	h.a.triggerOrchestratorEnable(sessionID, h.a.agent.ensureSessionView(sessionID), plannerSlot, executorSlot)
+}
+func (h *orchestratorHost) TriggerOrchestratorDisable(sessionID string) {
+	h.a.triggerOrchestratorDisable(sessionID, h.a.agent.ensureSessionView(sessionID))
+}
+func (h *orchestratorHost) TriggerOrchestratorForceReview(sessionID string) {
+	h.a.triggerOrchestratorForceReview(sessionID, h.a.agent.ensureSessionView(sessionID))
+}
+func (h *orchestratorHost) SessionOrchestratorEnabled(sessionID string) bool {
+	sv := h.a.agent.ensureSessionView(sessionID)
+	sess, _ := h.a.agentFindSession(sessionID)
+	orc := h.a.effectiveSessionOrchestrator(sv, sess)
+	return orc != nil && orc.Enabled
+}
+func (h *orchestratorHost) SetDraftPendingOrchestration(blockID, orchID string) {
+	pv := h.a.agent.ensurePaneView(blockID)
+	if after, ok := strings.CutPrefix(orchID, "toggle:"); ok {
+		if pv.pendingOrchestrationID != "" {
+			pv.pendingOrchestrationID = ""
+		} else {
+			pv.pendingOrchestrationID = after
+		}
+	} else {
+		pv.pendingOrchestrationID = orchID
+	}
+	h.a.invalidateAllWindows()
+}
+func (h *orchestratorHost) OpenOrchestrationPicker(blockID string) {
+	pv := h.a.agent.ensurePaneView(blockID)
+	pv.pickerUI.modelPickerOpen = true
+	pv.pickerUI.modelListOpen = true
+	pv.pickerUI.modelPickerScope = composerScopeOrchestration
+	h.a.invalidateAllWindows()
+}
+func (h *orchestratorHost) EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
+	return h.a.ensureSwarmBoardSplitOpen(chatBlockID, sessionID)
+}
+func (h *orchestratorHost) TriggerSwarmSetMode(sessionID, mode string) {
+	h.a.triggerSwarmSetMode(sessionID, mode)
+}
+func (h *orchestratorHost) TriggerSwarmStop(sessionID string) { h.a.triggerSwarmStop(sessionID) }
+func (h *orchestratorHost) TriggerSwarmPost(sessionID, text string) {
+	h.a.triggerSwarmPost(sessionID, text)
+}
+func (h *orchestratorHost) TriggerSwarmMemberKill(sessionID, name string) {
+	h.a.triggerSwarmMemberKill(sessionID, name)
+}
+func (h *orchestratorHost) TriggerSwarmMemberModel(sessionID, name, profileID string) {
+	h.a.triggerSwarmMemberModel(sessionID, name, profileID)
+}
+func (h *orchestratorHost) SwarmBoardJumpToSeq(sessionID string, seq int64) {
+	h.a.swarmBoardJumpToSeq(sessionID, seq)
+}
+func (h *orchestratorHost) RequestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int64) {
+	h.a.requestSwarmBoardDeltaOnce(sessionID, swarmID, afterSeq)
+}
+func (h *orchestratorHost) StartSwarm(blockID, sessionID, goal, mode string) {
+	if h.a.hasAttachedServerForSession(sessionID) {
+		h.a.agentSwarmStart(sessionID, goal, mode, func(_ AgentSwarmStartResult, err error) {
+			if err == nil {
+				h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
+			}
+		})
+		return
+	}
+	h.a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
+		SwarmID: "swarm-" + sessionID,
+		Plan:    &agentproto.SwarmPlan{Goal: goal, Mode: mode},
+	})
+	h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 }

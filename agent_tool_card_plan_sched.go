@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -616,31 +617,6 @@ func isSuppressedGoalTimelineEvent(it *agentRenderItem) bool {
 	return strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_set")
 }
 
-func providerSwitchEngineDisplayLabel(tx locales.Messages, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	switch agentproto.NormalizeEngine(trimmed) {
-	case agentproto.EngineAntigravity:
-		return tx.ComposerEngineAntigravity()
-	case agentproto.EngineClaude:
-		return tx.ComposerEngineClaude()
-	case agentproto.EngineOpenCode:
-		return tx.ComposerEngineOpenCode()
-	case agentproto.EngineGrok:
-		return tx.ComposerEngineGrok()
-	case agentproto.EnginePi:
-		return tx.ComposerEnginePi()
-	case agentproto.EngineKimi:
-		return tx.ComposerEngineKimi()
-	case agentproto.EngineCursor:
-		return tx.ComposerEngineCursor()
-	default:
-		return tx.ComposerEngineCodex()
-	}
-}
-
 // renderAgentSchedulerEventCard renders a chronological 26pt collapsible card
 // for phase handoffs, soft-gate escalations, scoped_edit hot promotions,
 // failover switches, and goal lifecycle milestones. Zero animation timers are
@@ -731,7 +707,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 			}
 		}
 	}
-	title, detail = resolveSchedulerEventCopy(tx, meta, title, detail)
+	title, detail = orchestratorui.ResolveSchedulerEventCopy(tx, meta, title, detail)
 	if title == "" {
 		title = schedulerEventKindLabel(tx, eventKind)
 	}

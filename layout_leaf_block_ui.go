@@ -144,9 +144,9 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 		case blockKindTerminal:
 			a.term.RenderBlock(c, t, p, m, a.terminalBlockMeta(blk), fadeContent)
 		case blockKindSwarmBoard:
-			a.renderSwarmBoardBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.orchestrator().RenderSwarmBoardBlock(c, a.swarmBoardArgs(c, t, p, blk, fadeContent))
 		case blockKindOrchestrator:
-			a.renderOrchestratorPaneBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.orchestrator().RenderPaneBlock(c, a.orchestratorPaneArgs(c, t, p, blk))
 		case blockKindWireInspector:
 			a.wireInspector().RenderBlock(c, t, p, m, wireinspector.BlockRef{
 				ID:             blk.ID,

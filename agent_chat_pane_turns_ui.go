@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	outboxui "kong/internal/ui/chat/outbox"
+	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
 	devicesui "kong/internal/ui/devices" 
 	"kong/internal/ui/kit"
@@ -218,7 +219,17 @@ func (a *app) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 		ui.Row(c.Key("chat-orc-strip-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
 			ui.Box(c.Key("chat-orc-strip-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
-				a.renderAgentOrchestratorTopStrip(c, orchestratorTopStripArgs{p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess, orc: orc})
+				viewStatus := ""
+				hasItems := false
+				if sv != nil {
+					viewStatus = sv.status
+					hasItems = len(sv.items) > 0 || len(sv.schedUI.schedulerEvents) > 0
+				}
+				a.orchestrator().RenderTopStrip(c, orchestratorui.TopStripArgs{
+					Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID, SessionID: sess.ID,
+					ViewStatus: viewStatus, SessStatus: sess.Status, HasItemsOrEvents: hasItems,
+					MessageCount: sess.MessageCount, Orc: orc,
+				})
 			})
 		})
 	}

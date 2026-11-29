@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	orchestratorui "kong/internal/ui/orchestrator"
 )
 
 func saveSchedulingRenderSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
@@ -442,13 +443,13 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		Detail:      "[plan review due] Reached review cadence (12/12 invocations since handoff). Finish reporting completed steps, checks run, and remaining work, then call orc_enter_plan_mode.",
 		CreatedAtMs: 1795104240000,
 	})
-	a.ensureOrchestratorPaneUIState(sess.ID).activeTab = 1
+	a.ensureOrchestratorPaneUIState(sess.ID).ActiveTab = 1
 	tt.Frame()
 	if _, ok := tt.Find("orc_enter_plan_mode"); ok {
 		t.Fatalf("expected internal English prompt marker never to leak into Handoff Log UI")
 	}
 	saveSchedulingRenderSnapshot(t, tt, "03f-orchestrator-handoff-log-zh")
-	a.ensureOrchestratorPaneUIState(sess.ID).activeTab = 0
+	a.ensureOrchestratorPaneUIState(sess.ID).ActiveTab = 0
 
 	tt.SetDark(true)
 	tt.Frame()
@@ -1133,7 +1134,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Screenshot comparison slider")
 	}
-	origPos := st.sliderPos
+	origPos := st.SliderPos
 	midX := sliderR.X + sliderR.W*0.5
 	midY := sliderR.Y + sliderR.H*0.5
 	dragDX := float32(60)
@@ -1145,19 +1146,19 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	tt.Release(midX+dragDX, midY)
 	tt.Frame()
 	expectedDelta := dragDX / sliderR.W
-	gotDelta := st.sliderPos - origPos
+	gotDelta := st.SliderPos - origPos
 	if gotDelta <= 0.05 || math.Abs(float64(gotDelta-expectedDelta)) > 0.08 {
-		t.Fatalf("expected ~1:1 slider drag delta %.2f, got %.2f (orig=%.2f now=%.2f sliderW=%.1f)", expectedDelta, gotDelta, origPos, st.sliderPos, sliderR.W)
+		t.Fatalf("expected ~1:1 slider drag delta %.2f, got %.2f (orig=%.2f now=%.2f sliderW=%.1f)", expectedDelta, gotDelta, origPos, st.SliderPos, sliderR.W)
 	}
 
 	saveSchedulingRenderSnapshot(t, tt, "05-swarm-board-split-en")
 
 	// 5. Test TrackScroll frame-zero unpinning on Swarm Board across all 3 inputs:
 	// mouse wheel up, small trackpad swipe up, and scrollbar drag up.
-	if st.scroll.MaxY < 60 {
-		t.Fatalf("expected scrollable Swarm Board log MaxY >= 60, got %.1f", st.scroll.MaxY)
+	if st.Scroll.MaxY < 60 {
+		t.Fatalf("expected scrollable Swarm Board log MaxY >= 60, got %.1f", st.Scroll.MaxY)
 	}
-	if !st.pinnedBottom {
+	if !st.PinnedBottom {
 		t.Fatalf("expected Swarm Board initially pinned to bottom")
 	}
 	sbBounds := sbBlk.lastBounds
@@ -1172,13 +1173,13 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	tt.Wheel(scrollX, scrollY, 0, -140)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if st.pinnedBottom {
+	if st.PinnedBottom {
 		t.Fatalf("Swarm Board wheel up failed to unpin at frame zero")
 	}
-	tt.Wheel(scrollX, scrollY, 0, st.scroll.MaxY+600)
+	tt.Wheel(scrollX, scrollY, 0, st.Scroll.MaxY+600)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if !st.pinnedBottom {
+	if !st.PinnedBottom {
 		t.Fatalf("Swarm Board wheel down failed to re-pin")
 	}
 
@@ -1189,12 +1190,12 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if st.pinnedBottom {
+	if st.PinnedBottom {
 		t.Fatalf("Swarm Board small trackpad swipe up failed to unpin")
 	}
-	tt.Scroll(scrollX, scrollY, 0, st.scroll.MaxY+600)
+	tt.Scroll(scrollX, scrollY, 0, st.Scroll.MaxY+600)
 	tt.Frame()
-	if !st.pinnedBottom {
+	if !st.PinnedBottom {
 		t.Fatalf("Swarm Board trackpad swipe down failed to re-pin")
 	}
 
@@ -1213,26 +1214,26 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	tt.Release(trackX, thumbY-110)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if st.pinnedBottom {
+	if st.PinnedBottom {
 		t.Fatalf("Swarm Board scrollbar drag up failed to unpin")
 	}
 
-	// 6. Test #seq jump actually scrolls to #2 and clears pendingJumpSeq.
-	st.pinnedBottom = true
-	st.scroll.Y = st.scroll.MaxY
+	// 6. Test #seq jump actually scrolls to #2 and clears PendingJumpSeq.
+	st.PinnedBottom = true
+	st.Scroll.Y = st.Scroll.MaxY
 	tt.Frame()
-	beforeJumpY := st.scroll.Y
+	beforeJumpY := st.Scroll.Y
 	a.swarmBoardJumpToSeq(sess.ID, 2)
 	tt.Frame()
 	tt.Frame()
-	if st.highlightSeq != 2 {
-		t.Fatalf("expected highlightSeq=2 after jump, got %d", st.highlightSeq)
+	if st.HighlightSeq != 2 {
+		t.Fatalf("expected highlightSeq=2 after jump, got %d", st.HighlightSeq)
 	}
-	if st.pendingJumpSeq != 0 {
-		t.Fatalf("expected pendingJumpSeq cleared after jump resolution, got %d", st.pendingJumpSeq)
+	if st.PendingJumpSeq != 0 {
+		t.Fatalf("expected pendingJumpSeq cleared after jump resolution, got %d", st.PendingJumpSeq)
 	}
-	if st.scroll.Y >= beforeJumpY-40 {
-		t.Fatalf("expected scroll.Y to jump upward toward #2, before=%.1f after=%.1f", beforeJumpY, st.scroll.Y)
+	if st.Scroll.Y >= beforeJumpY-40 {
+		t.Fatalf("expected scroll.Y to jump upward toward #2, before=%.1f after=%.1f", beforeJumpY, st.Scroll.Y)
 	}
 
 	// 7. Test bilingual zh-Hans rendering and export PNG snapshot.
@@ -1435,9 +1436,9 @@ func TestSchedulingSlashCommandParsingAndForwarding(t *testing.T) {
 		{"/swarm refactor storage --strict", "start", "refactor storage", "strict"},
 	}
 	for _, tc := range casesSwarm {
-		act, arg, mode, ok := parseAgentSwarmCommand(tc.prompt)
+		act, arg, mode, ok := orchestratorui.ParseSwarmCommand(tc.prompt)
 		if !ok || act != tc.wantAction || arg != tc.wantArg || mode != tc.wantMode {
-			t.Fatalf("parseAgentSwarmCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, arg, mode, ok, tc.wantAction, tc.wantArg, tc.wantMode)
+			t.Fatalf("ParseSwarmCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, arg, mode, ok, tc.wantAction, tc.wantArg, tc.wantMode)
 		}
 	}
 
@@ -1455,9 +1456,9 @@ func TestSchedulingSlashCommandParsingAndForwarding(t *testing.T) {
 		{"/orc review", "force_review", "", ""},
 	}
 	for _, tc := range casesOrc {
-		act, pl, ex, ok := parseAgentOrchestratorCommand(tc.prompt)
+		act, pl, ex, ok := orchestratorui.ParseOrchestratorCommand(tc.prompt)
 		if !ok || act != tc.wantAction || pl != tc.wantPlan || ex != tc.wantExec {
-			t.Fatalf("parseAgentOrchestratorCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, pl, ex, ok, tc.wantAction, tc.wantPlan, tc.wantExec)
+			t.Fatalf("ParseOrchestratorCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, pl, ex, ok, tc.wantAction, tc.wantPlan, tc.wantExec)
 		}
 	}
 }

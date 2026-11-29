@@ -213,30 +213,6 @@ type agentMinimalWorkRenderArgs struct {
 	elapsedMs        int64
 }
 
-type swarmMemberSpriteOpts struct {
-	size          float32
-	dark          bool
-	p             kit.Palette
-	role          string
-	archetype     string
-	status        string
-	disableMotion bool
-}
-
-type swarmBoardPanelArgs struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         agentTones
-	tx            locales.Messages
-	blk           *UIBlock
-	sessID        string
-	vb            *agentSwarmBoardView
-	sv            *agentSessionView
-	st            *swarmBoardUIState
-	shots         []swarmScreenshotEntry
-	disableMotion bool
-}
-
 type citationToolbarArgs struct {
 	t     *ui.Theme
 	p     kit.Palette

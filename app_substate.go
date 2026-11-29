@@ -11,6 +11,7 @@ import (
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
+	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
@@ -105,6 +106,7 @@ type appFeatureSubsystems struct {
 	devices            *devicesui.Controller
 	wireInspector      *wireinspector.Controller
 	approvals          *approvalsui.Controller
+	orchestrator       *orchestratorui.Controller
 	gitPanel           *gitpanel.Controller
 	markdown           *markdownui.Controller
 	media              *mediaui.Controller

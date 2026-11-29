@@ -384,8 +384,8 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	}
 
 	// 4. Swarm board screenshot loader shares the same content-hash invalidation.
-	st := &swarmBoardUIState{seqHandles: make(map[int64]ui.Handle)}
-	swarmFirst := a.loadSwarmScreenshotImage(st, imgPath)
+	host := &orchestratorHost{a: a}
+	swarmFirst := host.LoadScreenshotImage(imgPath)
 	if swarmFirst == nil || swarmFirst != entryUpdated.src {
 		t.Fatalf("expected swarm screenshot loader to use hash-validated thumb cache")
 	}
@@ -395,7 +395,7 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	if err := os.Chtimes(imgPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	swarmSecond := a.loadSwarmScreenshotImage(st, imgPath)
+	swarmSecond := host.LoadScreenshotImage(imgPath)
 	if swarmSecond == nil || swarmSecond == swarmFirst {
 		t.Fatalf("expected swarm screenshot loader to refresh when file content hash changes")
 	}
