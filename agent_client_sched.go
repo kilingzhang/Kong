@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"slices"
 	"sort"
@@ -11,10 +12,7 @@ import (
 )
 
 // AgentSwarmBoardDeltaNotification matches kongd's dirty-checked cursor-paged `agent/swarmBoardDelta` event frame.
-type AgentSwarmBoardDeltaNotification struct {
-	SessionID string                     `json:"session_id"`
-	Delta     agentproto.SwarmBoardDelta `json:"delta"`
-}
+type AgentSwarmBoardDeltaNotification = agentchat.SwarmBoardDeltaNotification
 
 // AgentGoalActionResult captures responses from agent.goal.{set,pause,resume,clear,status}.
 type AgentGoalActionResult struct {
@@ -60,26 +58,6 @@ type AgentSwarmPostResult struct {
 
 // agentSwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
 type agentSwarmBoardView = orchestratorui.SwarmBoardView
-
-func qualifyAgentSwarmDeltaNotification(serverID string, notif AgentSwarmBoardDeltaNotification) AgentSwarmBoardDeltaNotification {
-	if serverID == "" || serverID == localServerID {
-		return notif
-	}
-	if notif.SessionID != "" {
-		notif.SessionID = qualifyServerEntityID(serverID, notif.SessionID)
-	}
-	for i := range notif.Delta.Members {
-		if notif.Delta.Members[i].SessionID != "" {
-			notif.Delta.Members[i].SessionID = qualifyServerEntityID(serverID, notif.Delta.Members[i].SessionID)
-		}
-	}
-	for i := range notif.Delta.Messages {
-		if notif.Delta.Messages[i].SenderSessionID != "" {
-			notif.Delta.Messages[i].SenderSessionID = qualifyServerEntityID(serverID, notif.Delta.Messages[i].SenderSessionID)
-		}
-	}
-	return notif
-}
 
 func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if sv == nil || ev.SchedulerEvent == nil {
@@ -339,17 +317,17 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentproto.Execut
 	if sid == "" {
 		sid = localServerID
 	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
 			Profiles []agentproto.ExecutionProfile `json:"profiles"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.profile.list", map[string]any{}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.profile.list", map[string]any{}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -373,20 +351,20 @@ func (a *app) agentUpsertProfile(serverID string, profile agentproto.ExecutionPr
 	if sid == "" {
 		sid = localServerID
 	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
 			Profile agentproto.ExecutionProfile `json:"profile"`
 			Index   *agentproto.IndexSnapshot   `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.profile.upsert", map[string]any{
 			"profile": profile,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -398,7 +376,7 @@ func (a *app) agentUpsertProfile(serverID string, profile agentproto.ExecutionPr
 						r.extCatalogState.profilesLoaded = true
 					}
 				}
-				a.recordMutationAgentIndex(sid, out.Index)
+				a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -410,18 +388,18 @@ func (a *app) agentUpsertProfile(serverID string, profile agentproto.ExecutionPr
 
 func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.goal.pause", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.goal.pause", map[string]any{
 			"session_id": sessionID,
 			"reason":     reason,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -438,13 +416,13 @@ func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActi
 
 func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.goal.resume", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.goal.resume", map[string]any{
 			"session_id": sessionID,
 			"max_turns":  maxTurns,
 			"max_tokens": maxTokens,
@@ -452,7 +430,7 @@ func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, m
 			"start_turn": startTurn,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -469,15 +447,15 @@ func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, m
 
 func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentGoalActionResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.goal.clear", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.goal.clear", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -494,19 +472,19 @@ func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult
 
 func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.enable", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.orchestrator.enable", map[string]any{
 			"session_id":    sessionID,
 			"planner_slot":  plannerSlot,
 			"executor_slot": executorSlot,
 		}, &out)
 		a.agentRunMain(func() {
-			if sid == localServerID && a.serverGenFor(sid) != gen {
+			if sid == localServerID && a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -525,15 +503,15 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 
 func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.disable", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.orchestrator.disable", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -552,15 +530,15 @@ func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrches
 
 func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentOrchestratorStatusResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.force_review", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.orchestrator.force_review", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -579,19 +557,19 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 
 func (a *app) agentSwarmStart(sessionID, goalText, mode string, onDone func(AgentSwarmStartResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out AgentSwarmStartResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.start", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.start", map[string]any{
 			"session_id": sessionID,
 			"goal":       goalText,
 			"mode":       mode,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -607,14 +585,14 @@ func (a *app) agentSwarmStart(sessionID, goalText, mode string, onDone func(Agen
 
 func (a *app) agentSwarmStop(sessionID string, onDone func(error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.stop", map[string]any{"session_id": sessionID}, nil)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.stop", map[string]any{"session_id": sessionID}, nil)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -629,18 +607,18 @@ func (a *app) agentSwarmStop(sessionID string, onDone func(error)) {
 
 func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.mode", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.mode", map[string]any{
 			"session_id": sessionID,
 			"mode":       mode,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -655,19 +633,19 @@ func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmMa
 
 func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, onDone func(agentproto.SwarmBoardDelta, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out agentproto.SwarmBoardDelta
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.board.delta", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.board.delta", map[string]any{
 			"session_id": sessionID,
 			"swarm_id":   swarmID,
 			"after_seq":  afterSeq,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil && sessionID != "" {
@@ -683,18 +661,18 @@ func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, on
 
 func (a *app) agentSwarmPost(sessionID, text string, onDone func(AgentSwarmPostResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmPostResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.post", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.post", map[string]any{
 			"session_id": sessionID,
 			"text":       text,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -709,18 +687,18 @@ func (a *app) agentSwarmPost(sessionID, text string, onDone func(AgentSwarmPostR
 
 func (a *app) agentSwarmMemberKill(sessionID, name string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.member.kill", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.member.kill", map[string]any{
 			"session_id": sessionID,
 			"name":       name,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
@@ -735,13 +713,13 @@ func (a *app) agentSwarmMemberKill(sessionID, name string, onDone func(AgentSwar
 
 func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort string, onDone func(AgentSwarmManageResult, error)) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out AgentSwarmManageResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.member.model", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.swarm.member.model", map[string]any{
 			"session_id": sessionID,
 			"name":       name,
 			"profile":    profileID,
@@ -749,7 +727,7 @@ func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort st
 			"effort":     effort,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {

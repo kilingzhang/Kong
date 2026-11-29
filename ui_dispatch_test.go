@@ -236,7 +236,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	a := newApp()
 	a.winLifecycle.runtimeReady = true
 	stateDir := t.TempDir()
-	a.server.cfg.StateDir = stateDir
+	a.server.Cfg.StateDir = stateDir
 	a.shell().Diag.HostProbed = true
 	t.Cleanup(a.shell().CloseDiagnostics)
 	entered := make(chan struct{})

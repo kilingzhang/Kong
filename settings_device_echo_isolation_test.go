@@ -33,8 +33,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.BaseURL = "https://local-translate.example/v1"
 	a.prefs.Translation.Model = "local-translate-model"
-	a.gw.mu.Lock()
-	a.gw.nodeConfigs[localServerID] = kongproto.NodeConfig{
+	a.gw.Mu.Lock()
+	a.gw.NodeConfigs[localServerID] = kongproto.NodeConfig{
 		Version: 2,
 		Integrations: kongproto.NodeIntegrationsConfig{
 			FavoriteModels: []string{
@@ -48,7 +48,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			Model:   "local-translate-model",
 		},
 	}
-	a.gw.nodeConfigs["dev-host"] = kongproto.NodeConfig{
+	a.gw.NodeConfigs["dev-host"] = kongproto.NodeConfig{
 		Version: 2,
 		Integrations: kongproto.NodeIntegrationsConfig{
 			FavoriteModels: []string{
@@ -61,10 +61,10 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			Model:   "dev-translate-model",
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:     true,
 		Version:     "0.1.0-local",
 		APIRevision: kongproto.APIRevision,
@@ -112,7 +112,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			{ID: "proj-local", Name: "LocalRepo", RootPath: "/tmp/local-repo"},
 		},
 	}
-	a.recordServerAgentIndex(localServerID, localIdx)
+	a.gwMgr().RecordServerAgentIndex(localServerID, localIdx)
 	a.scheduledTasks().ApplyList(localServerID, agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
 		Tasks: []agentproto.ScheduledTask{
@@ -129,20 +129,20 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	})
 
 	// Remote "dev" host
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "dev-host", Label: "dev", Endpoints: []string{"https://10.0.0.2:8421"}},
 	}
-	a.gw.nodes["dev-host"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		connected:     true,
-		transportKind: "lan",
-		status: kongproto.ServerStatus{
+	a.gw.Nodes["dev-host"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Connected:     true,
+		TransportKind: "lan",
+		Status: kongproto.ServerStatus{
 			Running: true,
 			Version: "0.9.9-dev",
 		},
-		providers: meshNodeProviderSnapshots{
-			claudeStatus: agentproto.ClaudeStatus{
+		Providers: meshNodeProviderSnapshots{
+			ClaudeStatus: agentproto.ClaudeStatus{
 				Installed:  true,
 				AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
 				Probed:     true,
@@ -156,17 +156,17 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 					},
 				},
 			},
-			claudeLoaded: true,
+			ClaudeLoaded: true,
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	remoteIdx := agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "proj-dev", Name: "DevRepo", RootPath: "/srv/dev-repo"},
 		},
 	}
-	a.recordServerAgentIndex("dev-host", remoteIdx)
+	a.gwMgr().RecordServerAgentIndex("dev-host", remoteIdx)
 	a.scheduledTasks().ApplyList("dev-host", agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
 		Tasks: []agentproto.ScheduledTask{
@@ -276,13 +276,13 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
 		tt.Frame()
-		for _, fav := range a.favoriteModelsForServer("dev-host") {
+		for _, fav := range a.gwMgr().FavoriteModelsForServer("dev-host") {
 			if fav == "claude:dev-claude-model" {
-				t.Fatalf("expected claude:dev-claude-model removed from dev-host favorites, got %v", a.favoriteModelsForServer("dev-host"))
+				t.Fatalf("expected claude:dev-claude-model removed from dev-host favorites, got %v", a.gwMgr().FavoriteModelsForServer("dev-host"))
 			}
 		}
-		if len(a.favoriteModelsForServer(localServerID)) != 2 {
-			t.Fatalf("toggling dev-host favorite mutated local favorites: %v", a.favoriteModelsForServer(localServerID))
+		if len(a.gwMgr().FavoriteModelsForServer(localServerID)) != 2 {
+			t.Fatalf("toggling dev-host favorite mutated local favorites: %v", a.gwMgr().FavoriteModelsForServer(localServerID))
 		}
 	}
 	_ = devSt
@@ -362,7 +362,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	if a.translation().BaseURLDraft != "https://local-translate.example/v1" {
 		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.translation().BaseURLDraft)
 	}
-	if nc, ok := a.nodeConfigFor("dev-host"); !ok || nc.Translation.BaseURL != "https://dev-translate.example/v1" {
+	if nc, ok := a.gwMgr().NodeConfigFor("dev-host"); !ok || nc.Translation.BaseURL != "https://dev-translate.example/v1" {
 		t.Fatalf("dev-host NodeConfig translation mutated: ok=%v nc=%+v", ok, nc.Translation)
 	}
 }
@@ -426,7 +426,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2 // Local is Dark
 	a.prefs.Interface.ShellTheme = "Use theme"
-	a.server.prefsSync.draft.IrohRelays = []kongproto.CustomIrohRelay{
+	a.server.PrefsSync.Draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-local", Name: "Local Relay", URL: "https://local-relay.example", Enabled: true},
 	}
 	localCustom := settingsui.NewImportedTheme("Local Custom Dark")
@@ -481,13 +481,13 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 
 	// Simulate async NodeConfig translation load transition (not loaded -> loaded):
-	a.gw.mu.Lock()
-	delete(a.gw.nodeConfigs, "dev-host")
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	delete(a.gw.NodeConfigs, "dev-host")
+	a.gw.Mu.Unlock()
 	a.translation().DraftsInitialized = false
 	a.translation().EnsureSettingsDrafts("dev-host", &a.prefs.Translation)
-	a.gw.mu.Lock()
-	a.gw.nodeConfigs["dev-host"] = kongproto.NodeConfig{
+	a.gw.Mu.Lock()
+	a.gw.NodeConfigs["dev-host"] = kongproto.NodeConfig{
 		Version: 2,
 		Translation: kongproto.NodeTranslationServiceConfig{
 			Enabled: true,
@@ -495,7 +495,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 			Model:   "dev-async-model",
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	a.translation().EnsureSettingsDrafts("dev-host", &a.prefs.Translation)
 	if a.translation().BaseURLDraft != "https://dev-async.example/v1" || a.translation().ModelDraft != "dev-async-model" {
 		t.Fatalf("translation drafts stayed stale after async NodeConfig load: base=%q model=%q",
@@ -555,8 +555,8 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 
 	// 1. Favorites on dev-host read dev-host's per-node NodeConfig only, filtering out
 	//    stale/Mac-only models while never showing local-only favorites.
-	a.gw.mu.Lock()
-	localNC := a.gw.nodeConfigs[localServerID]
+	a.gw.Mu.Lock()
+	localNC := a.gw.NodeConfigs[localServerID]
 	localNC.Integrations.FavoriteModels = []string{
 		"codex:local-codex-model",
 		"codex:__default__",
@@ -564,15 +564,15 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 		"antigravity:mac-only-agy",
 		"orchestration:orchestrator",
 	}
-	a.gw.nodeConfigs[localServerID] = localNC
-	devNC := a.gw.nodeConfigs["dev-host"]
+	a.gw.NodeConfigs[localServerID] = localNC
+	devNC := a.gw.NodeConfigs["dev-host"]
 	devNC.Integrations.FavoriteModels = []string{
 		"codex:dev-codex-model",
 		"claude:dev-claude-model",
 		"antigravity:mac-only-agy",
 	}
-	a.gw.nodeConfigs["dev-host"] = devNC
-	a.gw.mu.Unlock()
+	a.gw.NodeConfigs["dev-host"] = devNC
+	a.gw.Mu.Unlock()
 	favs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex)
 	if len(favs) != 2 {
 		t.Fatalf("dev-host favorites = %+v, want 2 valid dev-host models only", favs)
@@ -584,11 +584,11 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 
 	// 2. Model picker renders calm Loading indicator when engine catalog is actively fetching.
-	a.gw.mu.Lock()
-	a.gw.nodes["dev-host"].providers.daemonStatus = agentproto.DaemonStatus{}
-	a.gw.nodes["dev-host"].providers.daemonLoaded = false
-	a.gw.nodes["dev-host"].providers.daemonLoading = true
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes["dev-host"].Providers.DaemonStatus = agentproto.DaemonStatus{}
+	a.gw.Nodes["dev-host"].Providers.DaemonLoaded = false
+	a.gw.Nodes["dev-host"].Providers.DaemonLoading = true
+	a.gw.Mu.Unlock()
 
 	if !a.modelCatalogLoadingForEngine("dev-host", agentproto.EngineCodex) {
 		t.Fatal("expected modelCatalogLoadingForEngine(dev-host, codex) == true while daemonLoading")
@@ -608,24 +608,24 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 
 	// 3. External CLI model cache failure must NOT permanently lock extModelsLoaded=true,
 	//    and clearExternalEngineModelsCacheForServer must clear retry cooldown for that server only.
-	a.ensureExtCLIMaps()
-	devKey := a.externalEngineModelsKey("dev-host", agentproto.EngineCursor)
-	localKey := a.externalEngineModelsKey(localServerID, agentproto.EngineCursor)
-	a.agent.binExtB.extModelsLoaded[localKey] = true
-	a.agent.binExtB.extModelsFailedAt[devKey] = tt.Now()
-	if a.agent.binExtB.extModelsLoaded[devKey] {
+	a.gwMgr().EnsureExtCLIMaps()
+	devKey := a.gwMgr().ExternalEngineModelsKey("dev-host", agentproto.EngineCursor)
+	localKey := a.gwMgr().ExternalEngineModelsKey(localServerID, agentproto.EngineCursor)
+	a.agent.binExtB.ExtModelsLoaded[localKey] = true
+	a.agent.binExtB.ExtModelsFailedAt[devKey] = tt.Now()
+	if a.agent.binExtB.ExtModelsLoaded[devKey] {
 		t.Fatal("failed ext CLI fetch must not mark extModelsLoaded=true")
 	}
 	a.clearExternalEngineModelsCacheForServer("dev-host")
-	if _, ok := a.agent.binExtB.extModelsFailedAt[devKey]; ok {
+	if _, ok := a.agent.binExtB.ExtModelsFailedAt[devKey]; ok {
 		t.Fatal("clearExternalEngineModelsCacheForServer did not clear dev-host failedAt")
 	}
-	if !a.agent.binExtB.extModelsLoaded[localKey] {
+	if !a.agent.binExtB.ExtModelsLoaded[localKey] {
 		t.Fatal("clearExternalEngineModelsCacheForServer cleared local server cache")
 	}
 
 	// 4. Remote provider_status_changed push must update dev-host without touching local.
-	a.handleMeshNodeEvent("dev-host", kongrpc.SequencedEvent{
+	a.gwMgr().HandleMeshNodeEvent("dev-host", kongrpc.SequencedEvent{
 		Type: "provider_status_changed",
 		Data: []byte(`{"driver":"codex","running":true,"detail":{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}}`),
 	})
@@ -648,31 +648,31 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", IsDefault: true},
 		},
 	}
-	a.gw.mu.Lock()
-	localNC := a.gw.nodeConfigs[localServerID]
+	a.gw.Mu.Lock()
+	localNC := a.gw.NodeConfigs[localServerID]
 	localNC.Integrations.FavoriteModels = []string{
 		"antigravity:gemini-4-carbon",
 		"codex:local-codex-model",
 		"codex:__default__",
 		"orchestration:orchestrator",
 	}
-	a.gw.nodeConfigs[localServerID] = localNC
-	devNC := a.gw.nodeConfigs["dev-host"]
+	a.gw.NodeConfigs[localServerID] = localNC
+	devNC := a.gw.NodeConfigs["dev-host"]
 	devNC.Integrations.FavoriteModels = []string{
 		"codex:dev-codex-model",
 	}
-	a.gw.nodeConfigs["dev-host"] = devNC
-	a.gw.mu.Unlock()
+	a.gw.NodeConfigs["dev-host"] = devNC
+	a.gw.Mu.Unlock()
 	a.prefs.Interface.FavoriteModels = append([]string(nil), localNC.Integrations.FavoriteModels...)
 
 	// 1. Before dev-host catalogs finish loading, switching to @dev-host/proj-dev must NOT
 	//    leak local Mac favorites or show uninstalled Antigravity.
-	a.gw.mu.Lock()
-	devNode := a.gw.nodes["dev-host"]
-	devNode.providers = meshNodeProviderSnapshots{}
-	a.gw.mu.Unlock()
-	a.ensureExtCLIMaps()
-	a.agent.binExtB.extBinariesServerLoaded["dev-host"] = true
+	a.gw.Mu.Lock()
+	devNode := a.gw.Nodes["dev-host"]
+	devNode.Providers = meshNodeProviderSnapshots{}
+	a.gw.Mu.Unlock()
+	a.gwMgr().EnsureExtCLIMaps()
+	a.agent.binExtB.ExtBinariesServerLoaded["dev-host"] = true
 
 	remoteProjID := qualifyServerEntityID("dev-host", "proj-dev")
 	wl := a.ensureLayout()
@@ -731,9 +731,9 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 	}
 
 	// 3. Favorites on dev-host must show ONLY Dev Codex Model (even while SWR daemonLoading is true).
-	a.gw.mu.Lock()
-	a.gw.nodes["dev-host"].providers.daemonLoading = true
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes["dev-host"].Providers.DaemonLoading = true
+	a.gw.Mu.Unlock()
 	favRail, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavorites())
 	if !ok {
 		t.Fatalf("missing Favorites button in dev-host picker rail, texts=%v", tt.Texts())

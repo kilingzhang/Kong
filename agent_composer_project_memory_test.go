@@ -108,7 +108,7 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 		t.Fatalf("expected read-only sandbox, got %q", pv.pickerUI.sandboxOverride)
 	}
 
-	sel, ok := a.composerSelectionForProject(projA.ID)
+	sel, ok := a.gwMgr().ComposerSelectionForProject(projA.ID)
 	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" {
 		t.Fatalf("expected project A selection remembered, got %+v (ok=%v)", sel, ok)
 	}
@@ -185,7 +185,7 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.setTestGateway(gw)
-	sel, ok := b.composerSelectionForProject("proj-1")
+	sel, ok := b.gwMgr().ComposerSelectionForProject("proj-1")
 	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" {
 		t.Fatalf("expected project selection restored from MeshProfile, got %+v (ok=%v)", sel, ok)
 	}
@@ -196,7 +196,7 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.setTestGateway(gw)
-	if _, ok := c.composerSelectionForProject("proj-1"); ok {
+	if _, ok := c.gwMgr().ComposerSelectionForProject("proj-1"); ok {
 		t.Fatal("expected cleared project selection to be dropped from MeshProfile")
 	}
 }
@@ -272,8 +272,8 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	a.motion = int(kit.MotionOff)
 
 	host := kongproto.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
 
 	remoteSnap := agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
@@ -296,11 +296,11 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	remoteSessID := qualifyServerEntityID(host.ID, "sess-remote")
 
 	// 1. Remote cache arrives before local index: default upgrades to local once local arrives.
-	a.recordServerAgentIndex(host.ID, remoteSnap)
+	a.gwMgr().RecordServerAgentIndex(host.ID, remoteSnap)
 	if a.agent.sidebarSearch.SelectedProjectID != remoteProjID {
 		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.sidebarSearch.SelectedProjectID)
 	}
-	a.recordLocalAgentIndex(localSnap)
+	a.gwMgr().RecordLocalAgentIndex(localSnap)
 	if a.agent.sidebarSearch.SelectedProjectID != "proj-kong" {
 		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.sidebarSearch.SelectedProjectID)
 	}
@@ -315,7 +315,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 
 	// 3. Changing project in New Session remembers the choice even after viewing a remote session.
 	a.agentSelectProjectForPane(blk.ID, "proj-mygo")
-	if got := a.rememberedNewSessionProjectID(); got != "proj-mygo" {
+	if got := a.gwMgr().RememberedNewSessionProjectID(); got != "proj-mygo" {
 		t.Fatalf("expected remembered project proj-mygo, got %q", got)
 	}
 	a.bindActivePaneToSession(remoteSessID)
@@ -337,25 +337,25 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 		t.Fatal(err)
 	}
 	b.setTestGateway(gw)
-	if got := b.rememberedNewSessionProjectID(); got != remoteProjID {
+	if got := b.gwMgr().RememberedNewSessionProjectID(); got != remoteProjID {
 		t.Fatalf("expected persisted LastProjectID %q after restart, got %q", remoteProjID, got)
 	}
 	if prefs.DifferFromDefaults(b.prefs) {
 		t.Fatal("composer last project memory should not count as modified settings")
 	}
-	b.gw.hosts = []kongproto.HostRecord{host}
-	b.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
-	b.recordLocalAgentIndex(localSnap)
+	b.gw.Hosts = []kongproto.HostRecord{host}
+	b.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
+	b.gwMgr().RecordLocalAgentIndex(localSnap)
 	if b.agent.sidebarSearch.SelectedProjectID != "proj-kong" {
 		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.sidebarSearch.SelectedProjectID)
 	}
-	b.recordServerAgentIndex(host.ID, remoteSnap)
+	b.gwMgr().RecordServerAgentIndex(host.ID, remoteSnap)
 	if b.agent.sidebarSearch.SelectedProjectID != remoteProjID {
 		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.sidebarSearch.SelectedProjectID)
 	}
 
 	// 5. If the remembered project disappears, New Session falls back to a local project.
-	b.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{})
+	b.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{})
 	b.triggerShortcutNewSession()
 	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
 	if proj, ok := b.agentPaneProject(blkB); !ok || proj.ID != "proj-kong" {
@@ -363,9 +363,9 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	}
 
 	// 6. Resetting all settings preserves LastProjectID memory.
-	b.setRememberedNewSessionProjectID("proj-mygo")
+	b.gwMgr().SetRememberedNewSessionProjectID("proj-mygo")
 	b.resetAllSettings(time.Now())
-	if got := b.rememberedNewSessionProjectID(); got != "proj-mygo" {
+	if got := b.gwMgr().RememberedNewSessionProjectID(); got != "proj-mygo" {
 		t.Fatalf("expected resetAllSettings to preserve LastProjectID proj-mygo, got %q", got)
 	}
 }

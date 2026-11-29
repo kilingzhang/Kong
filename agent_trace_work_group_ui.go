@@ -669,7 +669,7 @@ func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locale
 		return
 	}
 
-	canReveal := a.canOpenInLocalHostShell(a.blockWorkspaceServerIDByID(blockID))
+	canReveal := a.gwMgr().CanOpenInLocalHostShell(a.blockWorkspaceServerIDByID(blockID))
 	el.ContextMenu(func(menu *ui.Menu) {
 		if hasTarget {
 			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {

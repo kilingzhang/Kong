@@ -87,7 +87,7 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	}
 	dst := filepath.Join(root, "bundle.zip")
 	a := newApp()
-	a.server.cfg.StateDir = stateDir
+	a.server.Cfg.StateDir = stateDir
 	a.prefs.Developer.Enabled = true
 	a.shell().Diag.HostProbed = true
 	a.shell().Diag.OSVersion = "test"
@@ -148,7 +148,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	gw.bootstrap.MeshProfile.Developer.Enabled = false
 
 	a := newApp()
-	a.server.cfg.StateDir = stateDir
+	a.server.Cfg.StateDir = stateDir
 	a.shell().Diag.CrashDir = crashDir
 	a.setTestGateway(gw)
 	defer a.shell().CloseDiagnostics()
@@ -694,7 +694,7 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(tmp, "preferences.json"))
 
 	a := newApp()
-	a.server.cfg.StateDir = tmp
+	a.server.Cfg.StateDir = tmp
 	defer a.shell().CloseDiagnostics()
 
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
@@ -799,7 +799,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(tmp, "preferences.json"))
 
 	a := newApp()
-	a.server.cfg.StateDir = tmp
+	a.server.Cfg.StateDir = tmp
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.HeaderBehavior = "Always show"
 	defer a.shell().CloseDiagnostics()
@@ -1063,7 +1063,7 @@ func TestDiagnosticLoggingDefaultsOn(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(stateDir, "preferences.json"))
 
 	a := newApp()
-	a.server.cfg.StateDir = stateDir
+	a.server.Cfg.StateDir = stateDir
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}

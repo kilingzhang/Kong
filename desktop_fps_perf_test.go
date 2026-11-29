@@ -215,7 +215,7 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
-	a.markArchivedSessionsStale(localServerID, true)
+	a.gwMgr().MarkArchivedSessionsStale(localServerID, true)
 	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	a.settings.NavigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
@@ -327,7 +327,7 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 		})
 	}
 	a.agent.index.ArchivedSessions = archived
-	a.markArchivedSessionsStale(localServerID, true)
+	a.gwMgr().MarkArchivedSessionsStale(localServerID, true)
 	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	a.settings.NavigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}

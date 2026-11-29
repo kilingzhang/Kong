@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -97,19 +98,7 @@ type agentAgyBinUIState struct {
 	extBinaryLoading bool
 }
 
-type agentExtCLIBinUIState struct {
-	extBinaries               map[string]agentproto.ProviderBinaryState
-	extBinaryLoaded           map[string]bool
-	extBinaryReqBusy          map[string]bool
-	extBinariesByServer       map[string]map[string]agentproto.ProviderBinaryState
-	extBinariesServerLoaded   map[string]bool
-	extBinariesServerLoading  map[string]bool
-	extBinariesServerFailedAt map[string]time.Time
-	extModels                 map[string][]agentproto.ModelOption
-	extModelsLoaded           map[string]bool
-	extModelsLoading          map[string]bool
-	extModelsFailedAt         map[string]time.Time
-}
+type agentExtCLIBinUIState = gateway.ExtCLIBinState
 
 type agentMediaOverlayState struct {
 	rollbackConfirm       agentRollbackConfirm

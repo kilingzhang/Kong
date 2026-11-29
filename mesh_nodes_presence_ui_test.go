@@ -50,46 +50,46 @@ func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
 		AuthError:  "HTTP 401 unauthorized",
 	}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{stoppedRec, sleepingRec, restartingRec, offlineRec, authRec}
-	a.gw.nodes["h-stopped"] = &meshNodeState{serverConnState: serverConnState{
-		record: stoppedRec,
-		presence: hostPresenceView{
-			state:      kongproto.NodePresenceStopped,
-			lastSeenMs: now.Add(-15 * time.Minute).UnixMilli(),
-			dormant:    true,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{stoppedRec, sleepingRec, restartingRec, offlineRec, authRec}
+	a.gw.Nodes["h-stopped"] = &meshNodeState{ServerConnState: serverConnState{
+		Record: stoppedRec,
+		Presence: hostPresenceView{
+			State:      kongproto.NodePresenceStopped,
+			LastSeenMs: now.Add(-15 * time.Minute).UnixMilli(),
+			Dormant:    true,
 		},
-		lastErr: "unexpected EOF",
+		LastErr: "unexpected EOF",
 	}}
-	a.gw.nodes["h-sleeping"] = &meshNodeState{serverConnState: serverConnState{
-		record: sleepingRec,
-		presence: hostPresenceView{
-			state:      kongproto.NodePresenceSleeping,
-			lastSeenMs: now.Add(-2 * time.Hour).UnixMilli(),
-			dormant:    true,
+	a.gw.Nodes["h-sleeping"] = &meshNodeState{ServerConnState: serverConnState{
+		Record: sleepingRec,
+		Presence: hostPresenceView{
+			State:      kongproto.NodePresenceSleeping,
+			LastSeenMs: now.Add(-2 * time.Hour).UnixMilli(),
+			Dormant:    true,
 		},
-		lastErr: "connection reset",
+		LastErr: "connection reset",
 	}}
-	a.gw.nodes["h-restarting"] = &meshNodeState{serverConnState: serverConnState{
-		record:   restartingRec,
-		presence: hostPresenceView{state: kongproto.NodePresenceRestarting},
+	a.gw.Nodes["h-restarting"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:   restartingRec,
+		Presence: hostPresenceView{State: kongproto.NodePresenceRestarting},
 	}}
-	a.gw.nodes["h-offline"] = &meshNodeState{serverConnState: serverConnState{
-		record: offlineRec,
-		presence: hostPresenceView{
-			state:      kongproto.NodePresenceOffline,
-			lastSeenMs: now.Add(-20 * time.Minute).UnixMilli(),
-			dormant:    true,
+	a.gw.Nodes["h-offline"] = &meshNodeState{ServerConnState: serverConnState{
+		Record: offlineRec,
+		Presence: hostPresenceView{
+			State:      kongproto.NodePresenceOffline,
+			LastSeenMs: now.Add(-20 * time.Minute).UnixMilli(),
+			Dormant:    true,
 		},
-		lastErr: "dial tcp 10.0.0.5:8421: i/o timeout",
+		LastErr: "dial tcp 10.0.0.5:8421: i/o timeout",
 	}}
-	a.gw.nodes["h-auth"] = &meshNodeState{serverConnState: serverConnState{
-		record:     authRec,
-		authFailed: true,
-		authErr:    "HTTP 401 unauthorized",
-		lastErr:    "HTTP 401 unauthorized",
+	a.gw.Nodes["h-auth"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:     authRec,
+		AuthFailed: true,
+		AuthErr:    "HTTP 401 unauthorized",
+		LastErr:    "HTTP 401 unauthorized",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	view := func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
@@ -161,17 +161,17 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	studioRec := kongproto.HostRecord{ID: "host-studio", Label: "Mac Studio", Endpoints: []string{"https://studio.ts.test"}}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{studioRec}
-	a.gw.nodes["host-studio"] = &meshNodeState{serverConnState: serverConnState{
-		record: studioRec,
-		presence: hostPresenceView{
-			state:      kongproto.NodePresenceStopped,
-			lastSeenMs: time.Now().Add(-12 * time.Minute).UnixMilli(),
-			dormant:    true,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{studioRec}
+	a.gw.Nodes["host-studio"] = &meshNodeState{ServerConnState: serverConnState{
+		Record: studioRec,
+		Presence: hostPresenceView{
+			State:      kongproto.NodePresenceStopped,
+			LastSeenMs: time.Now().Add(-12 * time.Minute).UnixMilli(),
+			Dormant:    true,
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	deskBlk := &UIBlock{ID: "blk-desk", ServerID: "host-studio"}
 	deskView := func(c *ui.Context) {
@@ -202,17 +202,17 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	}
 	saveSnapshot(t, deskTester, "devices-presence-chat-strip-desktop")
 
-	a.gw.mu.Lock()
-	a.gw.nodes["host-studio"].presence.state = kongproto.NodePresenceSleeping
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes["host-studio"].Presence.State = kongproto.NodePresenceSleeping
+	a.gw.Mu.Unlock()
 	deskTester.Frame()
 	if !textsContainSubstr(deskTester.Texts(), "Mac Studio is sleeping · Viewing cached history") {
 		t.Fatalf("expected sleeping chat banner, got %v", deskTester.Texts())
 	}
 
-	a.gw.mu.Lock()
-	a.gw.nodes["host-studio"].presence.state = kongproto.NodePresenceOffline
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes["host-studio"].Presence.State = kongproto.NodePresenceOffline
+	a.gw.Mu.Unlock()
 	deskTester.Frame()
 	if !textsContainSubstr(deskTester.Texts(), "Mac Studio is offline · Viewing cached history") {
 		t.Fatalf("expected offline chat banner, got %v", deskTester.Texts())
@@ -223,9 +223,9 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	mob.prefs.Interface.Language = "en"
 	mob.prefs.Interface.Motion = int(kit.MotionOff)
 	mob.motion = int(kit.MotionOff)
-	mob.server.connected = false
-	mob.server.connecting = false
-	mob.server.lastErr = ""
+	mob.server.Connected = false
+	mob.server.Connecting = false
+	mob.server.LastErr = ""
 
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap_gateways.json"), nil)
 	_ = store.Put(gateway.BootstrapGateway{
@@ -257,16 +257,16 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	})
 	_ = store.SetSelectedGatewayID("icloud:hostid-studio")
 
-	mob.gw.mu.Lock()
-	mob.gw.bootstrapStore = store
-	mob.gw.activeGatewayID = "icloud:hostid-studio"
-	mob.gw.activeGatewayLabel = "Mac Studio"
-	mob.gw.ingressPresence = hostPresenceView{
-		state:      kongproto.NodePresenceStopped,
-		lastSeenMs: time.Now().Add(-8 * time.Minute).UnixMilli(),
-		dormant:    true,
+	mob.gw.Mu.Lock()
+	mob.gw.BootstrapStore = store
+	mob.gw.ActiveGatewayID = "icloud:hostid-studio"
+	mob.gw.ActiveGatewayLabel = "Mac Studio"
+	mob.gw.IngressPresence = hostPresenceView{
+		State:      kongproto.NodePresenceStopped,
+		LastSeenMs: time.Now().Add(-8 * time.Minute).UnixMilli(),
+		Dormant:    true,
 	}
-	mob.gw.mu.Unlock()
+	mob.gw.Mu.Unlock()
 	cm := mob.cloudMesh()
 	cm.Mu.Lock()
 	cm.Registry = []cloudmesh.CloudRegistryHost{{
@@ -335,44 +335,44 @@ func TestWakeIdleRemoteHostConnectSkipsStoppedAndProbesUncertainOnce(t *testing.
 	gw := newFakeGateway("host:local")
 	a.setTestGateway(gw)
 
-	a.gw.mu.Lock()
-	a.gw.nodes["host-stopped"] = &meshNodeState{serverConnState: serverConnState{
-		record:   kongproto.HostRecord{ID: "host-stopped"},
-		presence: hostPresenceView{state: kongproto.NodePresenceStopped, dormant: true},
+	a.gw.Mu.Lock()
+	a.gw.Nodes["host-stopped"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:   kongproto.HostRecord{ID: "host-stopped"},
+		Presence: hostPresenceView{State: kongproto.NodePresenceStopped, Dormant: true},
 	}}
-	a.gw.nodes["host-sleeping"] = &meshNodeState{serverConnState: serverConnState{
-		record:   kongproto.HostRecord{ID: "host-sleeping"},
-		presence: hostPresenceView{state: kongproto.NodePresenceSleeping, dormant: true},
+	a.gw.Nodes["host-sleeping"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:   kongproto.HostRecord{ID: "host-sleeping"},
+		Presence: hostPresenceView{State: kongproto.NodePresenceSleeping, Dormant: true},
 	}}
-	a.gw.nodes["host-disabled"] = &meshNodeState{serverConnState: serverConnState{
-		record:   kongproto.HostRecord{ID: "host-disabled", Disabled: true},
-		presence: hostPresenceView{state: kongproto.NodePresenceOffline, dormant: true},
+	a.gw.Nodes["host-disabled"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:   kongproto.HostRecord{ID: "host-disabled", Disabled: true},
+		Presence: hostPresenceView{State: kongproto.NodePresenceOffline, Dormant: true},
 	}}
-	a.gw.nodes["host-auth"] = &meshNodeState{serverConnState: serverConnState{
-		record:     kongproto.HostRecord{ID: "host-auth"},
-		authFailed: true,
-		presence:   hostPresenceView{state: kongproto.NodePresenceOffline, dormant: true},
+	a.gw.Nodes["host-auth"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:     kongproto.HostRecord{ID: "host-auth"},
+		AuthFailed: true,
+		Presence:   hostPresenceView{State: kongproto.NodePresenceOffline, Dormant: true},
 	}}
-	a.gw.nodes["host-connected"] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongproto.HostRecord{ID: "host-connected"},
-		connected: true,
-		presence:  hostPresenceView{state: kongproto.NodePresenceOnline},
+	a.gw.Nodes["host-connected"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    kongproto.HostRecord{ID: "host-connected"},
+		Connected: true,
+		Presence:  hostPresenceView{State: kongproto.NodePresenceOnline},
 	}}
-	a.gw.nodes["host-uncertain"] = &meshNodeState{serverConnState: serverConnState{
-		record:   kongproto.HostRecord{ID: "host-uncertain"},
-		presence: hostPresenceView{state: kongproto.NodePresenceOffline, dormant: true},
+	a.gw.Nodes["host-uncertain"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:   kongproto.HostRecord{ID: "host-uncertain"},
+		Presence: hostPresenceView{State: kongproto.NodePresenceOffline, Dormant: true},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	for _, id := range []string{"host-stopped", "host-sleeping", "host-disabled", "host-auth", "host-connected"} {
-		a.wakeIdleRemoteHostConnect(id)
+		a.gwMgr().WakeIdleRemoteHostConnect(id)
 	}
 	time.Sleep(40 * time.Millisecond)
 	if n := gw.CallCount("mesh.peers.reconcile"); n != 0 {
 		t.Fatalf("expected 0 reconcile calls for skipped host states, got %d (%+v)", n, gw.Calls())
 	}
 
-	a.wakeIdleRemoteHostConnect("host-uncertain")
+	a.gwMgr().WakeIdleRemoteHostConnect("host-uncertain")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && gw.CallCount("mesh.peers.reconcile") == 0 {
 		time.Sleep(15 * time.Millisecond)
@@ -382,7 +382,7 @@ func TestWakeIdleRemoteHostConnectSkipsStoppedAndProbesUncertainOnce(t *testing.
 	}
 
 	// Second immediate session click must stay throttled.
-	a.wakeIdleRemoteHostConnect("host-uncertain")
+	a.gwMgr().WakeIdleRemoteHostConnect("host-uncertain")
 	time.Sleep(40 * time.Millisecond)
 	if n := gw.CallCount("mesh.peers.reconcile"); n != 1 {
 		t.Fatalf("expected throttle to suppress repeat reconcile call, got %d", n)

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -194,18 +195,18 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.applyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
+	restarted.gwMgr().ApplyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
 
 	if meshSetCalls != 0 || nodeSetCalls != 0 {
 		t.Fatalf("expected 0 config set calls during restart bootstrap, got mesh=%d node=%d (gw profile=%+v)", meshSetCalls, nodeSetCalls, gw.bootstrap.MeshProfile)
 	}
-	if !slices.Equal(restarted.favoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels) {
-		t.Fatalf("favorites lost after restart: got %v, want %v", restarted.favoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels)
+	if !slices.Equal(restarted.gwMgr().FavoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels) {
+		t.Fatalf("favorites lost after restart: got %v, want %v", restarted.gwMgr().FavoriteModelsForServer(localServerID), savedNC.Integrations.FavoriteModels)
 	}
-	if got := restarted.rememberedNewSessionProjectID(); got != "proj-kong" {
+	if got := restarted.gwMgr().RememberedNewSessionProjectID(); got != "proj-kong" {
 		t.Fatalf("last project lost after restart: got %q, want proj-kong", got)
 	}
-	sel, ok := restarted.composerSelectionForProject("proj-kong")
+	sel, ok := restarted.gwMgr().ComposerSelectionForProject("proj-kong")
 	if !ok || sel.Engine != "antigravity" || sel.Model != "gemini-4-neon" || sel.Effort != "high" {
 		t.Fatalf("composer selection lost after restart: ok=%v sel=%+v", ok, sel)
 	}
@@ -227,14 +228,14 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	}
 	beforeMesh := meshSetCalls
 	beforeNode := nodeSetCalls
-	secondRestart.applyConnectedGateway(gw, boot2, localServerID, "Local", "local", 0)
+	secondRestart.gwMgr().ApplyConnectedGateway(gw, boot2, localServerID, "Local", "local", 0)
 	if meshSetCalls != beforeMesh || nodeSetCalls != beforeNode {
 		t.Fatalf("expected no config set on second restart, got +mesh=%d +node=%d", meshSetCalls-beforeMesh, nodeSetCalls-beforeNode)
 	}
 	if !secondRestart.isFavoriteEngineModel("claude", "claude-opus-4-6") || !secondRestart.isFavoriteEngineModel("antigravity", "gemini-4-neon") {
-		t.Fatalf("favorites did not survive second restart: %v", secondRestart.favoriteModelsForServer(localServerID))
+		t.Fatalf("favorites did not survive second restart: %v", secondRestart.gwMgr().FavoriteModelsForServer(localServerID))
 	}
-	sel2, ok := secondRestart.composerSelectionForProject("proj-kong")
+	sel2, ok := secondRestart.gwMgr().ComposerSelectionForProject("proj-kong")
 	if !ok || sel2.Engine != "claude" || sel2.Model != "claude-opus-4-6" || sel2.Effort != "medium" {
 		t.Fatalf("updated composer selection did not survive second restart: ok=%v sel=%+v", ok, sel2)
 	}
@@ -273,9 +274,9 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Gateway attached, but applyBootstrapV2 has NOT run yet (e.g. cold connect or Lite bootstrap).
-	a.setActiveGateway(gw, localServerID, "Local", "local", 0)
-	a.server.connected = true
-	a.acceptServerStatus(kongproto.ServerStatus{
+	a.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
+	a.server.Connected = true
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{
 		Settings: kongproto.ServerSettings{
 			IrohRelays:   relays,
 			IrohRelayURL: "https://198.51.100.20:7842/",
@@ -435,15 +436,15 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
+	a.gwMgr().ApplyConnectedGateway(gw, boot, localServerID, "Local", "local", 0)
 
 	// 1. Cross-device composer selection lookup restores remote project's selection saved locally on the peer,
 	//    and restores a local project's selection saved while controlled remotely from another peer.
-	sel, ok := a.composerSelectionForProject(remoteProjID)
+	sel, ok := a.gwMgr().ComposerSelectionForProject(remoteProjID)
 	if !ok || sel.Engine != "claude" || sel.Model != "codemaker/deepseek-flash[1m]" || sel.Effort != "max" {
 		t.Fatalf("expected cross-device fallback selection for remote project, got ok=%v sel=%+v", ok, sel)
 	}
-	localSel, ok := a.composerSelectionForProject("proj-local-mac")
+	localSel, ok := a.gwMgr().ComposerSelectionForProject("proj-local-mac")
 	if !ok || localSel.Engine != "antigravity" || localSel.Model != "gemini-4-carbon" {
 		t.Fatalf("expected peer-qualified fallback selection for local project, got ok=%v sel=%+v", ok, localSel)
 	}
@@ -467,13 +468,13 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	// falsely lock extBinariesServerLoaded=true or leave extBinariesServerLoading stuck.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		a.ensureExtCLIMaps()
-		if extListAttempts.Load() >= 1 && !a.agent.binExtB.extBinariesServerLoading[remoteNodeID] {
+		a.gwMgr().EnsureExtCLIMaps()
+		if extListAttempts.Load() >= 1 && !a.agent.binExtB.ExtBinariesServerLoading[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] {
+	if a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] {
 		t.Fatal("failed cli.runtime.list must NOT mark extBinariesServerLoaded=true")
 	}
 
@@ -494,14 +495,14 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		a.ensureExtCLIMaps()
-		if a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] {
+		a.gwMgr().EnsureExtCLIMaps()
+		if a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !a.agent.binExtB.extBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.extBinariesByServer[remoteNodeID][agentproto.EngineCursor].Installed {
-		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.binExtB.extBinariesServerLoaded[remoteNodeID], a.agent.binExtB.extBinariesByServer[remoteNodeID])
+	if !a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.ExtBinariesByServer[remoteNodeID][agentproto.EngineCursor].Installed {
+		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID], a.agent.binExtB.ExtBinariesByServer[remoteNodeID])
 	}
 
 	// Retry Antigravity via scope switch -> second attempt succeeds!
@@ -512,7 +513,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 }
 
 func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {
-	a.setComposerSelectionForProjectFull(projectID, prefs.ComposerProjectSelection{
+	a.gwMgr().SetComposerSelectionForProjectFull(projectID, prefs.ComposerProjectSelection{
 		Engine: engine,
 		Model:  model,
 		Effort: effort,
@@ -520,11 +521,11 @@ func (a *app) setComposerSelectionForProject(projectID, engine, model, effort st
 }
 
 func (a *app) isFavoriteEngineModel(engine, slug string) bool {
-	return a.isFavoriteEngineModelForServer(localServerID, engine, slug)
+	return a.gwMgr().IsFavoriteEngineModelForServer(localServerID, engine, slug)
 }
 
 func (a *app) toggleFavoriteEngineModel(engine, slug string) {
-	a.toggleFavoriteEngineModelForServer(localServerID, engine, slug)
+	a.gwMgr().ToggleFavoriteEngineModelForServer(localServerID, engine, slug)
 }
 
 func (a *app) isFavoriteModel(slug string) bool {
@@ -536,7 +537,7 @@ func (a *app) toggleFavoriteModel(slug string) {
 }
 
 func preferencesPath() string {
-	dir := clientDataDir()
+	dir := gateway.ClientDataDir()
 	if dir == "" {
 		return ""
 	}

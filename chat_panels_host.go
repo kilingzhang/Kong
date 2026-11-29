@@ -163,18 +163,18 @@ func (h *wireInspectorHost) IsRuntimeReady() bool {
 
 func (h *wireInspectorHost) HasControlBackendForSession(sessionID string) bool {
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return h.a.hasControlBackendFor(ownerSID)
+	return h.a.gwMgr().HasControlBackendFor(ownerSID)
 }
 
 func (h *wireInspectorHost) ServerGenForSession(sessionID string) uint64 {
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return h.a.serverGenFor(ownerSID)
+	return h.a.gwMgr().ServerGenFor(ownerSID)
 }
 
 func (h *wireInspectorHost) CallWireTrace(ctx context.Context, sessionID string, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error) {
 	ownerSID, _ := splitServerEntityID(sessionID)
 	var res agentproto.CodexWireTraceSnapshot
-	_, err := h.a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
+	_, err := h.a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
 		"session_id":   sessionID,
 		"after_offset": afterOffset,
 		"limit":        limit,
@@ -185,7 +185,7 @@ func (h *wireInspectorHost) CallWireTrace(ctx context.Context, sessionID string,
 func (h *wireInspectorHost) CallWireTraceTurn(ctx context.Context, sessionID string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
 	ownerSID, _ := splitServerEntityID(sessionID)
 	var res agentproto.CodexWireTurnDetailResult
-	_, err := h.a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
+	_, err := h.a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
 		"session_id": sessionID,
 		"turn_index": turnIndex,
 	}, &res)
@@ -193,7 +193,7 @@ func (h *wireInspectorHost) CallWireTraceTurn(ctx context.Context, sessionID str
 }
 
 func (h *wireInspectorHost) RunAsyncRPC(fn func()) {
-	h.a.runAgentRPC(fn)
+	h.a.gwMgr().RunAgentRPC(fn)
 }
 
 func (h *wireInspectorHost) InvalidateAllWindows() {
@@ -531,7 +531,7 @@ func (h *outboxHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
 func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *outboxHost) AgentStateDir() string   { return h.a.agentStateDir() }
 func (h *outboxHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *outboxHost) BumpSessionContentSeq(sessionID string) {
 	if sv := h.a.agent.sessions[sessionID]; sv != nil {
@@ -598,7 +598,7 @@ func (h *outboxHost) TranslationEnabledFor(sessionID, engine string) bool {
 	return h.a.translation().EnabledFor(sessionID, engine)
 }
 func (h *outboxHost) IsTranslationError(err error) bool { return translationui.IsSendError(err) }
-func (h *outboxHost) FormatError(err error) string      { return h.a.formatAppError(err) }
+func (h *outboxHost) FormatError(err error) string      { return h.a.gwMgr().FormatAppError(err) }
 func (h *outboxHost) ContentFontSize() float32          { return h.a.contentFontSize() }
 func (h *outboxHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
 func (h *outboxHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }

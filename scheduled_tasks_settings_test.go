@@ -47,7 +47,7 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	click(t, tt, "Scheduled tasks")
@@ -279,7 +279,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 			s.CreatedAt = nowMs
 		}
 	}
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 	tt.Frame()
 
 	// Verify bucket classification: both scheduled sessions go into scheduled, not recents/working/older.
@@ -343,7 +343,7 @@ func TestSidebarScheduledDrawerPlacementAndToggle(t *testing.T) {
 			snap.Sessions[i].SettledAt = &settledAt
 		}
 	}
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 	tt.Frame()
 	_, _, _, scheduledAfter, settledAfter, _ := a.sidebarUI().ShelfBucketsFull()
 	if len(scheduledAfter) != 1 || scheduledAfter[0].ID != schedRun.ID {
@@ -514,7 +514,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 
 	models := make([]agentproto.ModelOption, 0, 12)
 	for i := 0; i < 12; i++ {
@@ -788,7 +788,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	click(t, tt, "Scheduled tasks")

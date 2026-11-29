@@ -15,8 +15,8 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.agent.stateDir = stateDir
 	a.setTestGateway(nil) // force disconnected state so offline outbox is exercised
-	a.server.connected = false
-	a.server.client = nil
+	a.server.Connected = false
+	a.server.Client = nil
 
 	// 1. Submitting while disconnected queues durably into outbox instead of losing the prompt,
 	// including when cached session status is still "running" and with attachments.
@@ -108,8 +108,8 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.agent.stateDir = stateDir
 	a.setTestGateway(nil)
-	a.server.connected = false
-	a.server.client = nil
+	a.server.Connected = false
+	a.server.Client = nil
 
 	// Simulate a brand-new titled session whose first turn has not reached a
 	// provider thread yet (0 threads, 0 server items, status=idle) and fell into

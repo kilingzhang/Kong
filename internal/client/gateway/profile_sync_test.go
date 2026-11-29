@@ -25,14 +25,14 @@ func (c *stubGatewayClient) CallNodeRaw(context.Context, string, string, any) (j
 func (c *stubGatewayClient) Bootstrap(context.Context) (kongrpc.BootstrapOutput, error) {
 	return kongrpc.BootstrapOutput{}, nil
 }
-func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error)      { return nil, nil }
-func (c *stubGatewayClient) PrepareExtensionHTTPRequest(*http.Request)       {}
-func (c *stubGatewayClient) RawClient() *kongrpc.Client                      { return nil }
-func (c *stubGatewayClient) HostID() string                                  { return "host:local" }
-func (c *stubGatewayClient) Endpoint() string                                { return "" }
-func (c *stubGatewayClient) Connected() bool                                 { return true }
-func (c *stubGatewayClient) SupportsFeature(string) bool                     { return true }
-func (c *stubGatewayClient) Close(context.Context) error                     { return nil }
+func (c *stubGatewayClient) DialRaw(context.Context) (net.Conn, error) { return nil, nil }
+func (c *stubGatewayClient) PrepareExtensionHTTPRequest(*http.Request) {}
+func (c *stubGatewayClient) RawClient() *kongrpc.Client                { return nil }
+func (c *stubGatewayClient) HostID() string                            { return "host:local" }
+func (c *stubGatewayClient) Endpoint() string                          { return "" }
+func (c *stubGatewayClient) Connected() bool                           { return true }
+func (c *stubGatewayClient) SupportsFeature(string) bool               { return true }
+func (c *stubGatewayClient) Close(context.Context) error               { return nil }
 
 type fakeProfileSyncHost struct {
 	gw      Client
@@ -42,11 +42,11 @@ type fakeProfileSyncHost struct {
 	favs    []string
 }
 
-func (h *fakeProfileSyncHost) Gateway() Client                           { return h.gw }
-func (h *fakeProfileSyncHost) Prefs() *prefs.Preferences               { return &h.prefs }
-func (h *fakeProfileSyncHost) IsInlineTestGateway() bool                 { return true }
-func (h *fakeProfileSyncHost) RunAgentRPC(fn func())                     { fn() }
-func (h *fakeProfileSyncHost) PostUIUpdate(fn func())                    { fn() }
+func (h *fakeProfileSyncHost) Gateway() Client           { return h.gw }
+func (h *fakeProfileSyncHost) Prefs() *prefs.Preferences { return &h.prefs }
+func (h *fakeProfileSyncHost) IsInlineTestGateway() bool { return true }
+func (h *fakeProfileSyncHost) RunAgentRPC(fn func())     { fn() }
+func (h *fakeProfileSyncHost) PostUIUpdate(fn func())    { fn() }
 func (h *fakeProfileSyncHost) TargetNodeID(id string) string {
 	if id == LocalServerID {
 		return ""
@@ -60,10 +60,12 @@ func (h *fakeProfileSyncHost) NodeConfigFor(id string) (kongproto.NodeConfig, bo
 	nc, ok := h.configs[id]
 	return nc, ok
 }
-func (h *fakeProfileSyncHost) HasControlBackendFor(string) bool     { return true }
-func (h *fakeProfileSyncHost) OnFavoriteModelsUpdated(f []string)   { h.favs = append([]string(nil), f...) }
+func (h *fakeProfileSyncHost) HasControlBackendFor(string) bool { return true }
+func (h *fakeProfileSyncHost) OnFavoriteModelsUpdated(f []string) {
+	h.favs = append([]string(nil), f...)
+}
 func (h *fakeProfileSyncHost) OnMeshProfileAppliedLive(kongproto.MeshProfile) { h.applied++ }
-func (h *fakeProfileSyncHost) InvalidateSettingsAndAllWindows()     {}
+func (h *fakeProfileSyncHost) InvalidateSettingsAndAllWindows()               {}
 
 func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 	var methods []string

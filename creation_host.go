@@ -37,8 +37,8 @@ func (h *creationHost) BootFallbackReason() string {
 func (h *creationHost) UpgradedFromSlot() string { return h.a.subsystems.launchOpts.UpgradedFromSlot }
 func (h *creationHost) CoreBuildID() string      { return CoreBuildID }
 func (h *creationHost) StateDir() string         { return h.a.agentStateDir() }
-func (h *creationHost) ServerGen() uint64        { return h.a.server.gen }
-func (h *creationHost) ServerConnected() bool    { return h.a.server.connected }
+func (h *creationHost) ServerGen() uint64        { return h.a.server.Gen }
+func (h *creationHost) ServerConnected() bool    { return h.a.server.Connected }
 func (h *creationHost) GatewayAvailable() bool   { return h.a.gateway() != nil }
 func (h *creationHost) RuntimeReady() bool       { return h.a.winLifecycle.runtimeReady }
 func (h *creationHost) WithMetalHUDLaunchEnv(env []string) []string {
@@ -48,21 +48,21 @@ func (h *creationHost) WithMetalHUDLaunchEnv(env []string) []string {
 func (h *creationHost) CallLocalNode(ctx context.Context, method string, params, out any) error {
 	gw := h.a.gateway()
 	if gw == nil {
-		return hostNotConnectedError{serverID: localServerID}
+		return hostNotConnectedError{ServerID: localServerID}
 	}
 	_, err := gw.CallNode(ctx, "", method, params, out)
 	return err
 }
 
 func (h *creationHost) RunOnMain(fn func()) { mygo.RunOnMain(fn) }
-func (h *creationHost) ConnectServerAsync() { h.a.connectServerAsync() }
+func (h *creationHost) ConnectServerAsync() { h.a.gwMgr().ConnectServerAsync() }
 func (h *creationHost) Tx(c *ui.Context) locales.Messages {
 	return h.a.tx(c)
 }
 func (h *creationHost) Msg() locales.Messages { return h.a.msg() }
 func (h *creationHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *creationHost) RecordLocalMutationAgentIndex(idx *agentproto.IndexSnapshot) {
-	h.a.recordLocalMutationAgentIndex(idx)
+	h.a.gwMgr().RecordLocalMutationAgentIndex(idx)
 }
 
 func (h *creationHost) SwitchToWorkspaceSession(sessionID, draft string) {
@@ -161,11 +161,11 @@ func (h *creationHost) SaveUISnapshot(path string) error {
 }
 
 func (h *creationHost) DisconnectServerClient() {
-	h.a.disconnectServerClient()
+	h.a.gwMgr().DisconnectServerClient()
 }
 
 func (h *creationHost) StopLocalServerForce(ctx context.Context) {
-	_ = daemonctl.Stop(ctx, h.a.server.cfg, daemonctl.StopOptions{Force: true})
+	_ = daemonctl.Stop(ctx, h.a.server.Cfg, daemonctl.StopOptions{Force: true})
 }
 
 func (h *creationHost) AllowQuitAndExit() {
@@ -404,12 +404,12 @@ func (h *externalThreadsHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
 func (h *externalThreadsHost) EnsureServerReadyForAction(sid string) {
-	h.a.ensureServerReadyForAction(sid)
+	h.a.gwMgr().EnsureServerReadyForAction(sid)
 }
-func (h *externalThreadsHost) ServerGenFor(sid string) uint64 { return h.a.serverGenFor(sid) }
-func (h *externalThreadsHost) RunAgentRPC(fn func())          { h.a.runAgentRPC(fn) }
+func (h *externalThreadsHost) ServerGenFor(sid string) uint64 { return h.a.gwMgr().ServerGenFor(sid) }
+func (h *externalThreadsHost) RunAgentRPC(fn func())          { h.a.gwMgr().RunAgentRPC(fn) }
 func (h *externalThreadsHost) CallAgentRPC(ctx context.Context, sid, method string, params, out any) (string, error) {
-	return h.a.callAgentRPC(ctx, sid, method, params, out)
+	return h.a.gwMgr().CallAgentRPC(ctx, sid, method, params, out)
 }
 func (h *externalThreadsHost) RunOnMain(fn func())    { h.a.agentRunOnMain(fn) }
 func (h *externalThreadsHost) InterruptedErr() string { return h.a.msg().HistoryImportInterrupted() }
@@ -425,7 +425,7 @@ func (h *externalThreadsHost) FinishPendingOp(opKey string) {
 	h.a.finishAgentPendingOp(opKey)
 }
 func (h *externalThreadsHost) RecordMutationAgentIndex(sid string, idx *agentproto.IndexSnapshot) {
-	h.a.recordMutationAgentIndex(sid, idx)
+	h.a.gwMgr().RecordMutationAgentIndex(sid, idx)
 }
 func (h *externalThreadsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 
@@ -445,28 +445,28 @@ func (h *scheduledTasksHost) QualifyServerEntityID(sid, raw string) string {
 	return qualifyServerEntityID(sid, raw)
 }
 func (h *scheduledTasksHost) HasControlBackendFor(sid string) bool {
-	return h.a.hasControlBackendFor(sid)
+	return h.a.gwMgr().HasControlBackendFor(sid)
 }
 func (h *scheduledTasksHost) ServerIDs() []string {
 	ids := make([]string, 0, 4)
-	hasLocal := h.a.hasControlBackendFor(localServerID)
-	h.a.gw.mu.RLock()
-	hasHosts := len(h.a.gw.hosts) > 0
+	hasLocal := h.a.gwMgr().HasControlBackendFor(localServerID)
+	h.a.gw.Mu.RLock()
+	hasHosts := len(h.a.gw.Hosts) > 0
 	if hasLocal || (h.a.isDesktopPlatform() && !hasHosts) {
 		ids = append(ids, localServerID)
 	}
-	for sid, conn := range h.a.gw.nodes {
-		if sid == "" || sid == localServerID || conn == nil || conn.Summary.IsIngress || !conn.connected {
+	for sid, conn := range h.a.gw.Nodes {
+		if sid == "" || sid == localServerID || conn == nil || conn.Summary.IsIngress || !conn.Connected {
 			continue
 		}
 		ids = append(ids, sid)
 	}
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RUnlock()
 	return ids
 }
-func (h *scheduledTasksHost) RunAgentRPC(fn func()) { h.a.runAgentRPC(fn) }
+func (h *scheduledTasksHost) RunAgentRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }
 func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method string, params, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, sid, method, params, out)
+	return h.a.gwMgr().CallServerNode(ctx, sid, method, params, out)
 }
 func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
 func (h *scheduledTasksHost) InvalidateAllWindows()  { h.a.invalidateAllWindows() }
@@ -492,7 +492,7 @@ func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
 		h.a.refreshClaudeStatusForServerAsync(sid, false)
 	}
 	if sid != localServerID {
-		h.a.refreshExternalCLIBinariesForServerAsync(sid)
+		h.a.gwMgr().RefreshExternalCLIBinariesForServerAsync(sid)
 	}
 }
 

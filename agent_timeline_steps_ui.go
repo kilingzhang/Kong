@@ -462,14 +462,14 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 				})
 			}
 			if sessSID == localServerID {
-				if a.serverConnectionLost() {
+				if a.gwMgr().ServerConnectionLost() {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
 				}
-			} else if conn, ok := a.remoteConnSnapshot(sessSID); !ok || !conn.connected {
-				if conn.connecting {
+			} else if conn, ok := a.gwMgr().RemoteConnSnapshot(sessSID); !ok || !conn.Connected {
+				if conn.Connecting {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
 				} else {
-					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.serverLabel(sessSID)))
+					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.gwMgr().ServerLabel(sessSID)))
 				}
 			}
 			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {

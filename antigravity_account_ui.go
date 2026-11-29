@@ -26,7 +26,7 @@ func (a *app) favoriteComposerModelRows(
 	var locked []composerModelRowItem
 	seen := make(map[string]bool)
 
-	for _, raw := range a.favoriteModelsForServer(sid) {
+	for _, raw := range a.gwMgr().FavoriteModelsForServer(sid) {
 		eng, slug, ok := prefs.ParseFavoriteModelEntry(raw)
 		if !ok {
 			continue
@@ -34,7 +34,7 @@ func (a *app) favoriteComposerModelRows(
 		ag, supported := knownAgent[eng]
 		if !supported {
 			if sid != localServerID && kit.IsSecondaryOptionalCLIDriver(eng) {
-				_, _ = a.externalCLIBinaryStateForServer(sid, eng)
+				_, _ = a.gwMgr().ExternalCLIBinaryStateForServer(sid, eng)
 			}
 			continue
 		}
@@ -227,7 +227,7 @@ func (a *app) renderRuntimeSetupBanners(
 		return
 	}
 	if kit.IsSecondaryOptionalCLIDriver(normEngine) {
-		st, loaded := a.externalCLIBinaryStateForServer(sid, normEngine)
+		st, loaded := a.gwMgr().ExternalCLIBinaryStateForServer(sid, normEngine)
 		if loaded && st.Installed && st.AuthStatus == agentproto.ExternalCLIAuthUnauthenticated {
 			a.renderSecondaryCLIAuthBanner(c, p, tx, sid, normEngine)
 		}
@@ -317,8 +317,8 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx loca
 			ui.Text(c, tx.ClaudeBannerRefreshAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 		})
 		refreshBtn.OnClick(func() {
-			a.refreshExternalCLIBinariesForServerAsync(serverID)
-			a.refreshExternalEngineModelsAsync(serverID, engine, true)
+			a.gwMgr().RefreshExternalCLIBinariesForServerAsync(serverID)
+			a.gwMgr().RefreshExternalEngineModelsAsync(serverID, engine, true)
 		})
 
 		settingsBtn := ui.ButtonBase(c.Key("ext-cli-auth-settings-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -335,7 +335,7 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx loca
 func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	binSt := a.currentAntigravityBinaryState()
 	active := kit.BinaryPhaseActive(binSt.Phase)
-	hasControlBackend := a.hasControlBackendFor(localServerID)
+	hasControlBackend := a.gwMgr().HasControlBackendFor(localServerID)
 
 	tone := kit.ResolvePillTone("warning", p)
 	msg := tx.AgyStatusMissingBinary()
@@ -358,7 +358,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
-			cancelBtn.OnClick(a.cancelAntigravityBinaryInstallAsync)
+			cancelBtn.OnClick(a.gwMgr().CancelAntigravityBinaryInstallAsync)
 			return
 		}
 
@@ -373,7 +373,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 				ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			installBtn.OnClick(func() {
-				a.installAntigravityBinaryAsync(false)
+				a.gwMgr().InstallAntigravityBinaryAsync(false)
 			})
 		}
 
@@ -732,7 +732,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p kit.Palette, ca
 		{Value: agentproto.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
 	}
 
-	hasControlBackend := a.hasControlBackendFor(previewSID)
+	hasControlBackend := a.gwMgr().HasControlBackendFor(previewSID)
 	agyLoading := a.antigravityLoadingForServer(previewSID)
 	if hasControlBackend && !loaded && !agyLoading {
 		a.refreshAntigravityStatusForServerAsync(previewSID)

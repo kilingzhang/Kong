@@ -289,10 +289,10 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 
 	sid, _ := splitServerEntityID(sessionID)
 	a.syncAgentAttachments()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
+		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr().RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
+		wireAtts, wireMedia, stageErr := a.gwMgr().StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -361,11 +361,11 @@ func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, ses
 
 func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bool) {
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.turn.queue.move", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.turn.queue.move", map[string]any{
 			"session_id": sessionID,
 			"queue_id":   queueID,
 			"target_id":  targetID,
@@ -373,7 +373,7 @@ func (a *app) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bo
 		}, nil)
 		if err != nil {
 			a.agentRunMain(func() {
-				if a.serverGenFor(sid) == gen {
+				if a.gwMgr().ServerGenFor(sid) == gen {
 					a.shell().QueueErrorToast(err)
 				}
 			})
@@ -407,24 +407,24 @@ func (a *app) agentRemoveQueuedTurn(sessionID, queueID string) {
 
 	queueEventSeq := sv.Sched.QueueEventSeq
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
 			QueuedTurns []agentproto.QueuedTurn `json:"queued_turns"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.turn.queue.remove", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.turn.queue.remove", map[string]any{
 			"session_id": sessionID,
 			"queue_id":   queueID,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
 				sv.Sched.QueuedTurns = append([]agentproto.QueuedTurn{removed}, sv.Sched.QueuedTurns...)
-				sv.SetTurnError(a.formatAppError(err), "", "")
+				sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
 			} else {
 				sv.reconcileQueuedTurnSnapshot(queueEventSeq, out.QueuedTurns)
 			}
@@ -615,7 +615,7 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 			if !hasAlready {
 				sv.Sched.QueuedTurns = slices.Insert(slices.Clone(sv.Sched.QueuedTurns), insertAt, qt)
 			}
-			sv.SetTurnError(a.formatAppError(err), "", "")
+			sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
 			if !wasRunning {
 				sv.Status = "error"
 				a.setAgentSessionStatus(sessionID, "error", sv.TurnError)
@@ -650,12 +650,12 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 
 	sid, _ := splitServerEntityID(sessionID)
 	a.syncAgentAttachments()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		var res agentproto.SteerQueuedTurnResult
-		_, sentGen, err := a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.queue.steer", map[string]any{
+		_, sentGen, err := a.gwMgr().CallAgentRPCWithGeneration(ctx, sid, "agent.turn.queue.steer", map[string]any{
 			"session_id": sessionID,
 			"queue_id":   queueID,
 		}, &res)

@@ -304,12 +304,12 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, purple)
 	a.prefs.Themes.DarkID = purple.ID
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.connected = true
-	a.server.status.Running = true
-	a.server.status.StartedAt = time.Now().Add(-2 * time.Minute)
-	a.server.prefsSync.draft.Serve = true
-	a.server.prefsSync.draft.ControlURL = "https://controlplane.tailscale.com"
-	a.server.prefsSync.draft.Hostname = "office-mac"
+	a.server.Connected = true
+	a.server.Status.Running = true
+	a.server.Status.StartedAt = time.Now().Add(-2 * time.Minute)
+	a.server.PrefsSync.Draft.Serve = true
+	a.server.PrefsSync.Draft.ControlURL = "https://controlplane.tailscale.com"
+	a.server.PrefsSync.Draft.Hostname = "office-mac"
 	for _, category := range settingsui.Categories {
 		a.settings.Navigate(settingsui.CategoryIndex(category.ID))
 		save("purple-zh-" + category.ID)

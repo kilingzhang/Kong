@@ -37,7 +37,7 @@ func (h *extHost) PostUIUpdate(fn func()) {
 	h.a.postHubUIUpdate(fn)
 }
 
-func (h *extHost) RunServerMain(fn func()) { h.a.runServerMain(fn) }
+func (h *extHost) RunServerMain(fn func()) { h.a.gwMgr().RunServerMain(fn) }
 func (h *extHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
 func (h *extHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *extHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
@@ -68,7 +68,7 @@ func (h *extHost) QueueErrorToast(title, body string) {
 }
 
 func (h *extHost) CanOpenInLocalHostShell(serverID string) bool {
-	return h.a.canOpenInLocalHostShell(serverID)
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 func (h *extHost) SyncWindowFullScreenSpace(w *mygo.Window) {
 	h.a.syncWindowFullScreenSpace(w)
@@ -227,10 +227,10 @@ func (h *extHost) DestroyPageResources(page *extensionsui.PageSurface) {
 }
 
 func (h *extHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *extHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, params, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *extHost) HasGateway() bool { return h.a.gateway() != nil }
 func (h *extHost) CallGatewayLocal(ctx context.Context, method string, params, out any) (uint64, error) {
@@ -241,7 +241,7 @@ func (h *extHost) CallGatewayLocal(ctx context.Context, method string, params, o
 	return gw.CallNode(ctx, "", method, params, out)
 }
 func (h *extHost) EnsureExtURL(serverID string, req kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput) (string, error) {
-	return h.a.nodeBridge.EnsureExtURL(h.a.activeKongdClient, h.a.targetNodeID(serverID), req, ticket)
+	return h.a.nodeBridge.EnsureExtURL(h.a.activeKongdClient, h.a.gwMgr().TargetNodeID(serverID), req, ticket)
 }
 func (h *extHost) SetBridgeLocale(locale string) { h.a.nodeBridge.SetLocale(locale) }
 func (h *extHost) CloseExtServerPlugin(serverID, pluginID string) {
@@ -252,7 +252,7 @@ func (h *extHost) InvalidateAgentSkillsForServer(serverID string) {
 	h.a.invalidateAgentSkillsForServer(serverID)
 }
 func (h *extHost) SetServerPlugins(plugins []kongproto.PluginInfo) {
-	h.a.server.plugins = plugins
+	h.a.server.Plugins = plugins
 }
 
 func (h *extHost) SettingsMutationServerIDs() []string { return h.a.settingsMutationServerIDs() }
@@ -348,7 +348,7 @@ func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt stri
 		return
 	}
 	if sv != nil {
-		sv.SetTurnError(a.formatAppError(err), "", "")
+		sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
 		sv.ContentSeq++
 	}
 }
@@ -500,10 +500,10 @@ type translationHost struct {
 func (h *translationHost) Prefs() *prefs.TranslationPluginPreferences { return &h.a.prefs.Translation }
 func (h *translationHost) PreferencesChanged()                        { h.a.preferencesChanged() }
 func (h *translationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
-	return h.a.nodeConfigFor(target)
+	return h.a.gwMgr().NodeConfigFor(target)
 }
 func (h *translationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig) {
-	h.a.storeNodeConfig(target, nc)
+	h.a.gwMgr().StoreNodeConfig(target, nc)
 }
 func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
 	h.a.profileSync().PushNodeConfigAsync(target, nc, apiKey, clearAPIKey, onDone)
@@ -517,11 +517,11 @@ func (h *translationHost) SettingsTargetLabel(tx locales.Messages, targetID stri
 	return h.a.settingsTargetLabel(tx, targetID)
 }
 func (h *translationHost) HasControlBackendFor(target string) bool {
-	return h.a.hasControlBackendFor(target)
+	return h.a.gwMgr().HasControlBackendFor(target)
 }
-func (h *translationHost) TargetNodeID(sid string) string { return h.a.targetNodeID(sid) }
+func (h *translationHost) TargetNodeID(sid string) string { return h.a.gwMgr().TargetNodeID(sid) }
 func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
-	return h.a.callNode(ctx, nodeID, method, params, out)
+	return h.a.gwMgr().CallNode(ctx, nodeID, method, params, out)
 }
 func (h *translationHost) NavigateSubpage(sub string)        { h.a.settings.NavigateSubpage(sub) }
 func (h *translationHost) OpenSettingsCategory(cat string)   { h.a.openSettingsCategory(cat) }
@@ -601,7 +601,7 @@ func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
 				it.ExtensionOverlays = nil
 			}
 			sv.ContentSeq++
-			h.a.scheduleClientCacheSaveSession(sessionID)
+			h.a.gwMgr().ScheduleClientCacheSaveSession(sessionID)
 			h.a.invalidateAllWindows()
 			return
 		}
@@ -623,9 +623,9 @@ func (h *translationHost) UserOriginalPromptInSession(sessionID, sent string) st
 	return ""
 }
 func (h *translationHost) ScheduleClientCacheSaveSession(sessionID string) {
-	h.a.scheduleClientCacheSaveSession(sessionID)
+	h.a.gwMgr().ScheduleClientCacheSaveSession(sessionID)
 }
-func (h *translationHost) FormatError(err error) string { return h.a.formatAppError(err) }
+func (h *translationHost) FormatError(err error) string { return h.a.gwMgr().FormatAppError(err) }
 func (h *translationHost) SubmitOrSteer(blockID, prompt string, steerNow, skipTranslation bool) {
 	if skipTranslation {
 		h.a.agentSubmitOrSteerSkipTranslation(blockID, prompt, steerNow)

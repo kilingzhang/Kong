@@ -97,7 +97,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 			a.explorer().SyncTurnDiffPreviewPanes(sessionID, res.TurnDiff)
 			changed = true
 		}
-		nextGoal := cloneThreadGoal(res.Goal)
+		nextGoal := agentchat.CloneThreadGoal(res.Goal)
 		if nextGoal == nil && res.Session.Schedulers.Goal != nil {
 			nextGoal = res.Session.Schedulers.Goal.Clone()
 		}

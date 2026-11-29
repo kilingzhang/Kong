@@ -49,7 +49,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
 			})
 		}
-		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.isInlineTestGateway() {
+		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.gwMgr().IsInlineTestGateway() {
 			ownerSID, _ := splitServerEntityID(sess.ID)
 			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
 				SessionID: sess.ID,

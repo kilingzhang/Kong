@@ -52,12 +52,12 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	}
 
 	fg := newFakeGateway("hostid:mac-studio")
-	a.gw.mu.Lock()
-	a.gw.client = fg
-	a.gw.activeGatewayID = "icloud:hostid:mac-studio"
-	a.gw.activeGatewayLabel = "Mac Studio"
-	a.gw.activeGatewayRoute = "lan"
-	a.gw.nodes["self"] = &meshNodeState{
+	a.gw.Mu.Lock()
+	a.gw.Client = fg
+	a.gw.ActiveGatewayID = "icloud:hostid:mac-studio"
+	a.gw.ActiveGatewayLabel = "Mac Studio"
+	a.gw.ActiveGatewayRoute = "lan"
+	a.gw.Nodes["self"] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{
 			ID:           "self",
 			HostID:       "hostid:mac-studio",
@@ -67,7 +67,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 			Capabilities: &macCaps,
 		},
 	}
-	a.gw.nodes["host:linux-gpu"] = &meshNodeState{
+	a.gw.Nodes["host:linux-gpu"] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{
 			ID:           "host:linux-gpu",
 			HostID:       "hostid:linux-gpu",
@@ -77,9 +77,9 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 			Capabilities: &linuxCaps,
 		},
 	}
-	a.gw.mu.Unlock()
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.gw.Mu.Unlock()
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:      true,
 		HostID:       "hostid:mac-studio",
 		HostLabel:    "Mac Studio",
@@ -154,10 +154,10 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 
 	// 7. Switch target node to Linux GPU (SupportsRemoteDesktop=false, SupportsCreationMode=false):
 	//    Shared Desktop and Creation Mode hide automatically!
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "host:linux-gpu", HostID: "hostid:linux-gpu", Label: "Linux GPU", Endpoints: []string{"ssh://dev@10.0.0.9"}}}
-	a.gw.nodes["host:linux-gpu"] = &meshNodeState{serverConnState: serverConnState{connected: true, status: kongproto.ServerStatus{Capabilities: &linuxCaps}}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "host:linux-gpu", HostID: "hostid:linux-gpu", Label: "Linux GPU", Endpoints: []string{"ssh://dev@10.0.0.9"}}}
+	a.gw.Nodes["host:linux-gpu"] = &meshNodeState{ServerConnState: serverConnState{Connected: true, Status: kongproto.ServerStatus{Capabilities: &linuxCaps}}}
+	a.gw.Mu.Unlock()
 	a.settings.Scope.TargetServerID = "host:linux-gpu"
 	a.settings.Nav.Subpage = ""
 	tt.Frame()
@@ -238,7 +238,7 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 		},
 	})
 	a.setTestGateway(fg)
-	a.applyHostsListOutput(kongproto.HostsListOutput{
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
 		Hosts: []kongproto.HostRecord{
 			{ID: "peer:office-mac", HostID: "host:office-mac", Label: "Office Mac", Endpoints: []string{"https://192.168.1.99:8421", "p2p://office-node"}},
 			{ID: "peer:linux-no-ts", HostID: "host:linux-no-ts", Label: "Linux Box", Endpoints: []string{"https://10.0.0.5:8421"}},

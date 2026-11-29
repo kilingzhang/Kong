@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
+	"kong/internal/client/agentchat"
 	"os"
 	"strings"
 	"time"
@@ -91,18 +91,18 @@ func (a *app) applyCodexBinaryState(st agentproto.ProviderBinaryState) {
 }
 
 func (a *app) refreshCodexBinaryStatusAsync() {
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	gen := a.server.gen
+	gen := a.server.Gen
 	a.agent.binCodex.binaryLoading = true
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
+		_, err := a.gwMgr().CallServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
 		a.runOnCodexBinaryMain(func() {
-			if a.server.gen != gen {
+			if a.server.Gen != gen {
 				return
 			}
 			a.agent.binCodex.binaryLoading = false
@@ -114,48 +114,37 @@ func (a *app) refreshCodexBinaryStatusAsync() {
 	})
 }
 
-func shouldApplyBinaryRPCState(cur, incoming agentproto.ProviderBinaryState) bool {
-	if incoming.Driver == "" {
-		return false
-	}
-	if incoming.OperationID != "" && incoming.OperationID == cur.OperationID &&
-		kit.BinaryPhaseActive(incoming.Phase) && !kit.BinaryPhaseActive(cur.Phase) {
-		return false
-	}
-	return true
-}
-
 func (a *app) runCodexBinaryRPC(method string, payload any, timeout time.Duration) {
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	gen := a.server.gen
+	gen := a.server.Gen
 	a.agent.binCodex.binaryReqBusy = true
 	a.invalidateAllWindows()
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, method, payload, &st)
+		_, err := a.gwMgr().CallServerNode(ctx, localServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.gwMgr().CallServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
 		}
 		a.runOnCodexBinaryMain(func() {
-			if a.server.gen != gen {
+			if a.server.Gen != gen {
 				return
 			}
 			a.agent.binCodex.binaryReqBusy = false
-			if err == nil && shouldApplyBinaryRPCState(a.agent.binCodex.binary, st) {
+			if err == nil && agentchat.ShouldApplyBinaryRPCState(a.agent.binCodex.binary, st) {
 				a.applyCodexBinaryState(st)
 			} else if err != nil {
 				next := a.currentCodexBinaryState()
-				if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+				if refreshedOK && agentchat.ShouldApplyBinaryRPCState(next, refreshed) {
 					next = refreshed
 				}
 				if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
@@ -249,18 +238,18 @@ func (a *app) applyAntigravityBinaryState(st agentproto.ProviderBinaryState) {
 }
 
 func (a *app) refreshAntigravityBinaryStatusAsync() {
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	gen := a.server.gen
+	gen := a.server.Gen
 	a.agent.binExtA.agyBinaryLoading = true
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
+		_, err := a.gwMgr().CallServerNode(ctx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
 		a.runOnCodexBinaryMain(func() {
-			if a.server.gen != gen {
+			if a.server.Gen != gen {
 				return
 			}
 			a.agent.binExtA.agyBinaryLoading = false
@@ -273,36 +262,36 @@ func (a *app) refreshAntigravityBinaryStatusAsync() {
 }
 
 func (a *app) runAntigravityBinaryRPC(method string, payload any, timeout time.Duration) {
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	gen := a.server.gen
+	gen := a.server.Gen
 	a.agent.binExtA.agyBinaryReqBusy = true
 	a.invalidateAllWindows()
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var st agentproto.ProviderBinaryState
-		_, err := a.callServerNode(ctx, localServerID, method, payload, &st)
+		_, err := a.gwMgr().CallServerNode(ctx, localServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.gwMgr().CallServerNode(refCtx, localServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
 		}
 		a.runOnCodexBinaryMain(func() {
-			if a.server.gen != gen {
+			if a.server.Gen != gen {
 				return
 			}
 			a.agent.binExtA.agyBinaryReqBusy = false
-			if err == nil && shouldApplyBinaryRPCState(a.agent.agyBinary, st) {
+			if err == nil && agentchat.ShouldApplyBinaryRPCState(a.agent.agyBinary, st) {
 				a.applyAntigravityBinaryState(st)
 			} else if err != nil {
 				next := a.currentAntigravityBinaryState()
-				if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+				if refreshedOK && agentchat.ShouldApplyBinaryRPCState(next, refreshed) {
 					next = refreshed
 				}
 				if next.ErrorKind == "" && !strings.HasSuffix(method, ".cancel") {
@@ -317,10 +306,10 @@ func (a *app) runAntigravityBinaryRPC(method string, payload any, timeout time.D
 }
 
 func (a *app) syncLocalIntegrationsNodeConfig() {
-	if a == nil || !a.hasControlBackendFor(localServerID) {
+	if a == nil || !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	nc, _ := a.nodeConfigFor(localServerID)
+	nc, _ := a.gwMgr().NodeConfigFor(localServerID)
 	ip := a.prefs.Integrations
 	nc.Integrations.AgentMode = ip.AgentMode
 	nc.Integrations.CodexBinaryPath = ip.CodexBinaryPath
@@ -337,7 +326,7 @@ func (a *app) syncLocalIntegrationsNodeConfig() {
 	nc.Integrations.GrokBinaryPath = ip.GrokBinaryPath
 	nc.Integrations.PiBinaryPath = ip.PiBinaryPath
 	nc.Integrations.KimiBinaryPath = ip.KimiBinaryPath
-	a.storeNodeConfig(localServerID, nc)
+	a.gwMgr().StoreNodeConfig(localServerID, nc)
 	a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 }
 
@@ -406,14 +395,14 @@ func (a *app) cliRuntimeUpdatePreferencesChanged() {
 		},
 	}, 10*time.Second)
 
-	a.configureExternalCLISharedPolicy(ip.RuntimeUpdatePolicy, ip.RuntimeCheckIntervalHours)
+	a.gwMgr().ConfigureExternalCLISharedPolicy(ip.RuntimeUpdatePolicy, ip.RuntimeCheckIntervalHours)
 }
 
 func (a *app) refreshIntegrationsRuntimesAsync() {
 	if a.isDesktopPlatform() {
-		a.refreshKongCLIStatusAsync()
+		a.gwMgr().RefreshKongCLIStatusAsync()
 	}
-	a.refreshExternalCLIBinariesAsync()
+	a.gwMgr().RefreshExternalCLIBinariesAsync()
 }
 
 // autoCheckCLIRuntimesAsync triggers a throttled background check (and idle update if configured)
@@ -438,21 +427,21 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 			return
 		}
 	} else {
-		nc, _ := a.nodeConfigFor(sid)
+		nc, _ := a.gwMgr().NodeConfigFor(sid)
 		if nc.Integrations.RuntimeUpdatePolicy == agentproto.BinaryUpdatePolicyManual {
 			return
 		}
 	}
 
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var allMap map[string]agentproto.ProviderBinaryState
-		_, allErr := a.callServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
+		_, allErr := a.gwMgr().CallServerNode(ctx, sid, "provider.binary.auto_check", map[string]any{"driver": "*"}, &allMap)
 		cSt, hasC := allMap[agentproto.EngineCodex]
 		gSt, hasG := allMap[agentproto.EngineAntigravity]
 		cErr, gErr, extErr := allErr, allErr, allErr
@@ -464,45 +453,45 @@ func (a *app) autoCheckCLIRuntimesForServerAsync(sid string) {
 		}
 		extMap := allMap
 		a.runOnCodexBinaryMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			changed := false
 			if sid == localServerID {
-				if cErr == nil && shouldApplyBinaryRPCState(a.agent.binCodex.binary, cSt) {
+				if cErr == nil && agentchat.ShouldApplyBinaryRPCState(a.agent.binCodex.binary, cSt) {
 					a.applyCodexBinaryState(cSt)
 					changed = true
 				}
-				if gErr == nil && shouldApplyBinaryRPCState(a.agent.agyBinary, gSt) {
+				if gErr == nil && agentchat.ShouldApplyBinaryRPCState(a.agent.agyBinary, gSt) {
 					a.applyAntigravityBinaryState(gSt)
 					changed = true
 				}
 				if extErr == nil && len(extMap) > 0 {
 					for drv, st := range extMap {
-						if shouldApplyBinaryRPCState(a.agent.binExtB.extBinaries[drv], st) {
-							a.applyExternalCLIBinaryState(st)
+						if agentchat.ShouldApplyBinaryRPCState(a.agent.binExtB.ExtBinaries[drv], st) {
+							a.gwMgr().ApplyExternalCLIBinaryState(st)
 							changed = true
 						}
 					}
 				}
 			} else {
 				st := a.remoteDeviceSettings(sid)
-				if cErr == nil && shouldApplyBinaryRPCState(st.codexAgyBins.codexBinary, cSt) {
+				if cErr == nil && agentchat.ShouldApplyBinaryRPCState(st.codexAgyBins.codexBinary, cSt) {
 					a.applyRemoteCodexBinaryState(sid, st, cSt)
 					changed = true
 				}
-				if gErr == nil && shouldApplyBinaryRPCState(st.codexAgyBins.agyBinary, gSt) {
+				if gErr == nil && agentchat.ShouldApplyBinaryRPCState(st.codexAgyBins.agyBinary, gSt) {
 					a.applyRemoteAntigravityBinaryState(sid, st, gSt)
 					changed = true
 				}
 				if extErr == nil && len(extMap) > 0 {
-					a.ensureExtCLIMaps()
-					if a.agent.binExtB.extBinariesByServer[sid] == nil {
-						a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
+					a.gwMgr().EnsureExtCLIMaps()
+					if a.agent.binExtB.ExtBinariesByServer[sid] == nil {
+						a.agent.binExtB.ExtBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
 					}
 					for drv, bin := range extMap {
-						if shouldApplyBinaryRPCState(a.agent.binExtB.extBinariesByServer[sid][drv], bin) {
-							a.agent.binExtB.extBinariesByServer[sid][drv] = bin
+						if agentchat.ShouldApplyBinaryRPCState(a.agent.binExtB.ExtBinariesByServer[sid][drv], bin) {
+							a.agent.binExtB.ExtBinariesByServer[sid][drv] = bin
 							changed = true
 						}
 					}

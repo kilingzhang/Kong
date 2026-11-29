@@ -137,7 +137,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		a.runOnCodexBinaryMain(apply)
 	}
 
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		finish("", nil)
 		return
 	}
@@ -148,7 +148,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		var out struct {
 			AuthURL string `json:"auth_url"`
 		}
-		_, err := a.callServerNode(ctx, sid, "provider.mcp.authenticate", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.mcp.authenticate", map[string]any{
 			"driver":      driver,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
@@ -190,7 +190,7 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 		a.runOnCodexBinaryMain(apply)
 	}
 
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		finish(nil)
 		return
 	}
@@ -198,7 +198,7 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "provider.mcp.oauth_callback", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.mcp.oauth_callback", map[string]any{
 			"driver":       driver,
 			"session_id":   rawSessionID,
 			"server_name":  serverName,
@@ -234,7 +234,7 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 		}
 		a.runOnCodexBinaryMain(apply)
 	}
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		finish(nil)
 		return
 	}
@@ -242,7 +242,7 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "provider.mcp.reconnect", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.mcp.reconnect", map[string]any{
 			"driver":      driver,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
@@ -257,7 +257,7 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 		return
 	}
 	sid, rawSessionID := splitServerEntityID(blk.SessionID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	driver := agentproto.EngineClaude
@@ -266,7 +266,7 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 			driver = eff
 		}
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = a.chatPort().StopTask(ctx, sid, driver, rawSessionID, taskID)
@@ -389,12 +389,12 @@ func (a *app) applyClaudeStatus(serverID string, st agentproto.ClaudeStatus) {
 		a.agent.providerStat.claudeLoaded = true
 		return
 	}
-	a.gw.mu.Lock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		cur.providers.claudeStatus = st
-		cur.providers.claudeLoaded = true
+	a.gw.Mu.Lock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		cur.Providers.ClaudeStatus = st
+		cur.Providers.ClaudeLoaded = true
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 }
 
 func (a *app) claudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool) {
@@ -402,10 +402,10 @@ func (a *app) claudeStatusForServer(serverID string) (agentproto.ClaudeStatus, b
 	if sid == localServerID {
 		return a.agent.claude, a.agent.providerStat.claudeLoaded
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		return cur.providers.claudeStatus, cur.providers.claudeLoaded
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		return cur.Providers.ClaudeStatus, cur.Providers.ClaudeLoaded
 	}
 	return agentproto.ClaudeStatus{}, false
 }
@@ -435,17 +435,17 @@ func (a *app) claudeLoadingForServer(serverID string) bool {
 		return true
 	}
 	q := form.statusQuery
-	return q != nil && q.err == nil && q.generation == a.serverGenFor(sid)
+	return q != nil && q.err == nil && q.generation == a.gwMgr().ServerGenFor(sid)
 }
 
 func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 
 	form := a.claudeFormForServer(sid)
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	if q := form.statusQuery; q.matches(gen, false) && q.err == nil {
 		return
 	}
@@ -468,14 +468,14 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 		if !force {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), fastTimeout)
 			var cachedSnap agentproto.ProviderStatusSnapshot
-			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
+			_, cacheErr := a.gwMgr().CallServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
 			fastCancel()
 			if cacheErr == nil {
 				cached, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](cachedSnap)
 				haveCached = true
 				snap := cached
 				a.runOnCodexBinaryMain(func() {
-					if a.serverGenFor(sid) != gen || !a.hasControlBackendFor(sid) {
+					if a.gwMgr().ServerGenFor(sid) != gen || !a.gwMgr().HasControlBackendFor(sid) {
 						return
 					}
 					a.applyClaudeStatus(sid, snap)
@@ -496,14 +496,14 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
 		var liveSnap agentproto.ProviderStatusSnapshot
-		_, err = a.callServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
+		_, err = a.gwMgr().CallServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
 		if err == nil {
 			st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](liveSnap)
 		} else if haveCached {
 			st, err = cached, nil
 		} else {
 			var fbSnap agentproto.ProviderStatusSnapshot
-			if _, cacheErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &fbSnap); cacheErr == nil {
+			if _, cacheErr := a.gwMgr().CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &fbSnap); cacheErr == nil {
 				if fallbackCached, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](fbSnap); ok {
 					st, err = fallbackCached, nil
 				}
@@ -513,7 +513,7 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 			if form.statusQuery != query {
 				return
 			}
-			if a.serverGenFor(sid) != gen || !a.hasControlBackendFor(sid) {
+			if a.gwMgr().ServerGenFor(sid) != gen || !a.gwMgr().HasControlBackendFor(sid) {
 				form.statusQuery = nil
 				return
 			}
@@ -535,7 +535,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 	form.feedbackErr = ""
 	form.feedbackMsg = ""
 	a.invalidateAllWindows()
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		form.busy = false
 		a.invalidateAllWindows()
 		return
@@ -552,19 +552,19 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 				Imported int                       `json:"imported"`
 				Index    *agentproto.IndexSnapshot `json:"index,omitempty"`
 			}
-			_, err = a.callServerNode(ctx, sid, method, payload, &syncResp)
+			_, err = a.gwMgr().CallServerNode(ctx, sid, method, payload, &syncResp)
 			if err == nil {
 				a.runOnCodexBinaryMain(func() {
-					a.recordMutationAgentIndex(sid, syncResp.Index)
+					a.gwMgr().RecordMutationAgentIndex(sid, syncResp.Index)
 				})
 			}
 			var snap agentproto.ProviderStatusSnapshot
-			if _, sErr := a.callServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &snap); sErr == nil {
+			if _, sErr := a.gwMgr().CallServerNode(ctx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &snap); sErr == nil {
 				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}
 		} else {
 			var snap agentproto.ProviderStatusSnapshot
-			_, err = a.callServerNode(ctx, sid, method, payload, &snap)
+			_, err = a.gwMgr().CallServerNode(ctx, sid, method, payload, &snap)
 			if err == nil {
 				st, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap)
 			}
@@ -598,7 +598,7 @@ func (a *app) claudeModelsForServer(serverID string) []agentproto.ModelOption {
 		return nil
 	}
 	if sid == localServerID {
-		binSt := a.currentExternalCLIBinaryState(agentproto.EngineClaude)
+		binSt := a.gwMgr().CurrentExternalCLIBinaryState(agentproto.EngineClaude)
 		if binSt.Installed {
 			return agentproto.BuiltInClaudeModels()
 		}
@@ -624,8 +624,8 @@ func (a *app) agentClaudeSendBlockReason(tx locales.Messages, serverID, engine, 
 	st, loaded := a.claudeStatusForServer(sid)
 	if !loaded {
 		if sid == localServerID {
-			binSt := a.currentExternalCLIBinaryState(agentproto.EngineClaude)
-			if !binSt.Installed && a.agent.binExtB.extBinaryLoaded[agentproto.EngineClaude] {
+			binSt := a.gwMgr().CurrentExternalCLIBinaryState(agentproto.EngineClaude)
+			if !binSt.Installed && a.agent.binExtB.ExtBinaryLoaded[agentproto.EngineClaude] {
 				return tx.ClaudeStatusMissingBinary()
 			}
 		}

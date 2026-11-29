@@ -51,8 +51,8 @@ func TestTrayMenuEntries(t *testing.T) {
 	if restart == nil || restart.Label != "Restart Server…" || strings.Contains(restart.Label, "?") {
 		t.Fatalf("unexpected en restart label: %#v", restart)
 	}
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, APIRevision: 2}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, APIRevision: 2}
 	m = a.shell().TrayMenu()
 	stop := m.ItemByID("tray-server-stop")
 	if stop == nil || stop.Label != "Stop Server…" || strings.Contains(stop.Label, "……") {
@@ -69,7 +69,7 @@ func TestTrayMenuEntries(t *testing.T) {
 	if stop == nil || stop.Label != "停止服务器…" || strings.Contains(stop.Label, "……") {
 		t.Fatalf("unexpected zh-Hans stop label: %#v", stop)
 	}
-	a.server.status = kongproto.ServerStatus{APIRevision: 2}
+	a.server.Status = kongproto.ServerStatus{APIRevision: 2}
 	if got := a.shell().VersionClipboardText("Not started"); !strings.Contains(got, "Kong Server Not started") {
 		t.Fatalf("missing Not started fallback in clipboard text: %q", got)
 	}
@@ -108,7 +108,7 @@ func TestShouldAllowQuitGate(t *testing.T) {
 	// Automated or isolated test instances must exit cleanly instead of hiding to tray.
 	a = newApp()
 	a.shell().AppIcon.Tray = &mygo.Tray{}
-	a.server.cfg.StateDir = t.TempDir()
+	a.server.Cfg.StateDir = t.TempDir()
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("isolated state dir test instance must allow quit without hiding to tray")
 	}

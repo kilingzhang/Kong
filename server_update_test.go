@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ import (
 func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
+	a.server.Connected = true
 	a.shell().ServerUpdate.LocalDomainReady = true
 	a.shell().ServerUpdate.LocalDomain = "domain-new"
 
@@ -27,10 +28,10 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	remoteHost := "host:peer-game"
 	remoteS1 := qualifyServerEntityID(remoteHost, "sess-r1")
 	remoteS2 := qualifyServerEntityID(remoteHost, "sess-r2")
-	a.gw.hosts = []kongproto.HostRecord{{ID: remoteHost, Label: "kong-game"}}
-	a.gw.nodes = map[string]*meshNodeState{
+	a.gw.Hosts = []kongproto.HostRecord{{ID: remoteHost, Label: "kong-game"}}
+	a.gw.Nodes = map[string]*meshNodeState{
 		remoteHost: {
-			agentIndex: qualifyAgentIndex(remoteHost, agentproto.IndexSnapshot{
+			AgentIndex: gateway.QualifyAgentIndex(remoteHost, agentproto.IndexSnapshot{
 				Revision: 1,
 				Sessions: []agentproto.Session{
 					{ID: "sess-r1", Status: "running"},
@@ -44,19 +45,19 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	svRemote.ActiveTurnID = "turn-remote"
 
 	// Bootstrap arrives while 1 local session is still running.
-	a.acceptServerStatus(kongproto.ServerStatus{
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{
 		Running:      true,
 		ServerDomain: "domain-old",
 		ActiveTurns:  1,
 	})
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 10,
 		Sessions: []agentproto.Session{
 			{ID: "sess-local-1", Status: "running"},
 		},
 	})
 
-	if got := a.runningSessionCount(); got != 1 {
+	if got := a.gwMgr().RunningSessionCount(); got != 1 {
 		t.Fatalf("runningSessionCount = %d, want 1 (ignore remote sessions)", got)
 	}
 	if got, known := a.shell().ServerUpdateTurns(); !known || got != 1 {
@@ -101,16 +102,16 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	}
 
 	// Stale bootstrap ActiveTurns must reconcile to 0 and ignore remote running sessions.
-	if a.server.status.ActiveTurns != 0 {
-		t.Fatalf("stale ActiveTurns = %d, want 0 after local session completed", a.server.status.ActiveTurns)
+	if a.server.Status.ActiveTurns != 0 {
+		t.Fatalf("stale ActiveTurns = %d, want 0 after local session completed", a.server.Status.ActiveTurns)
 	}
-	if got := a.localServerActiveTurns(); got != 0 {
+	if got := a.gwMgr().LocalServerActiveTurns(); got != 0 {
 		t.Fatalf("localServerActiveTurns = %d, want 0", got)
 	}
 	if a.hasActiveAgentTurn() {
 		t.Fatalf("hasActiveAgentTurn = true with only remote sessions %q, %q running; want false", remoteS1, remoteS2)
 	}
-	if got := a.serverStopDetail(); got != a.msg().ServerStopDetail() {
+	if got := a.gwMgr().ServerStopDetail(); got != a.msg().ServerStopDetail() {
 		t.Fatalf("serverStopDetail = %q, want idle detail %q", got, a.msg().ServerStopDetail())
 	}
 	if stopCalls != 1 || lastForce {
@@ -121,7 +122,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
+	a.server.Connected = true
 	a.shell().ServerUpdate.LocalDomainReady = true
 	a.shell().ServerUpdate.LocalDomain = "domain-new"
 	a.shell().ServerUpdate.UpdatePending = true

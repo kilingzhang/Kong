@@ -202,7 +202,7 @@ func (a *app) triggerSidebarPullRefresh() {
 		return
 	}
 	a.agent.sidebarShelves.SidebarRefreshSeq++
-	a.refreshServerStatus()
+	a.gwMgr().RefreshServerStatus()
 	a.refreshCodexStatusAsync()
 	if a.winLifecycle.runtimeReady {
 		a.cloudMesh().TriggerSync()
@@ -213,17 +213,17 @@ func (a *app) triggerSidebarPullRefresh() {
 		gen uint64
 	}
 	var targets []refreshTarget
-	if a.hasControlBackendFor(localServerID) {
-		targets = append(targets, refreshTarget{sid: localServerID, gen: a.serverGenFor(localServerID)})
+	if a.gwMgr().HasControlBackendFor(localServerID) {
+		targets = append(targets, refreshTarget{sid: localServerID, gen: a.gwMgr().ServerGenFor(localServerID)})
 	}
-	a.gw.mu.RLock()
-	for sid, st := range a.gw.nodes {
-		if st == nil || st.Summary.IsIngress || !st.connected || st.record.Disabled {
+	a.gw.Mu.RLock()
+	for sid, st := range a.gw.Nodes {
+		if st == nil || st.Summary.IsIngress || !st.Connected || st.Record.Disabled {
 			continue
 		}
-		targets = append(targets, refreshTarget{sid: sid, gen: st.gen})
+		targets = append(targets, refreshTarget{sid: sid, gen: st.Gen})
 	}
-	a.gw.mu.RUnlock()
+	a.gw.Mu.RUnlock()
 
 	if len(targets) == 0 {
 		a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
@@ -231,7 +231,7 @@ func (a *app) triggerSidebarPullRefresh() {
 		return
 	}
 
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		type refreshResult struct {
 			sid  string
 			gen  uint64
@@ -246,13 +246,13 @@ func (a *app) triggerSidebarPullRefresh() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var snap agentproto.IndexSnapshot
-			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
+			if _, err := a.gwMgr().CallAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
 				mu.Lock()
 				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
 				mu.Unlock()
 			}
 		}
-		if a.isInlineTestGateway() {
+		if a.gwMgr().IsInlineTestGateway() {
 			for _, target := range targets {
 				fetchOne(target)
 			}
@@ -268,8 +268,8 @@ func (a *app) triggerSidebarPullRefresh() {
 		}
 		a.agentRunMain(func() {
 			for _, res := range results {
-				if a.serverGenFor(res.sid) == res.gen {
-					a.recordServerAgentIndex(res.sid, res.snap)
+				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
+					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
 				}
 			}
 			a.agent.sidebarShelves.SidebarRefresh.Refreshing = false

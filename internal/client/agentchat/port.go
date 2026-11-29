@@ -7,8 +7,6 @@ import (
 	"kong/internal/agentproto"
 	"strings"
 	"time"
-
-	"kong/internal/client/gateway"
 )
 
 // StartTurnRequest describes the UI's intent to begin an agent turn on a session.
@@ -75,8 +73,14 @@ type RPCCaller interface {
 	Call(ctx context.Context, serverID, method string, params, out any) (uint64, error)
 }
 
+// NodeClient is the minimal gateway transport interface needed by NewGatewayPort.
+type NodeClient interface {
+	CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error)
+	HostID() string
+}
+
 type gatewayCaller struct {
-	client gateway.Client
+	client NodeClient
 }
 
 func (g gatewayCaller) Call(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
@@ -103,7 +107,7 @@ func NewPort(caller RPCCaller) *GatewayPort {
 }
 
 // NewGatewayPort wraps gw as a narrow conversational Port.
-func NewGatewayPort(gw gateway.Client) *GatewayPort {
+func NewGatewayPort(gw NodeClient) *GatewayPort {
 	return NewPort(gatewayCaller{client: gw})
 }
 

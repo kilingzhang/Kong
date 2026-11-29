@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,13 +76,13 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentproto.Hy
 		}
 		replaceSession(a.agent.index.Sessions)
 		ownerSID, _ := splitServerEntityID(res.Session.ID)
-		a.gw.mu.Lock()
+		a.gw.Mu.Lock()
 		if ownerSID == localServerID {
-			replaceSession(a.gw.localAgentIndex.Sessions)
-		} else if st := a.gw.nodes[ownerSID]; st != nil {
-			replaceSession(st.agentIndex.Sessions)
+			replaceSession(a.gw.LocalAgentIndex.Sessions)
+		} else if st := a.gw.Nodes[ownerSID]; st != nil {
+			replaceSession(st.AgentIndex.Sessions)
 		}
-		a.gw.mu.Unlock()
+		a.gw.Mu.Unlock()
 	} else if diskOverwrite || res.LastSeq > sv.LastSeq {
 		sv.LastSeq = res.LastSeq
 	}
@@ -101,7 +102,7 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentproto.Hy
 	}
 	sv.TurnDiff = res.TurnDiff
 	a.explorer().SyncTurnDiffPreviewPanes(res.Session.ID, res.TurnDiff)
-	sv.Goal = cloneThreadGoal(res.Goal)
+	sv.Goal = agentchat.CloneThreadGoal(res.Goal)
 	if sv.Goal == nil && res.Session.Schedulers.Goal != nil {
 		sv.Goal = res.Session.Schedulers.Goal.Clone()
 	}
@@ -333,7 +334,7 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 			// Transient progress markers (an in-flight translation) are
 			// never authoritative: when the server re-sends the item
 			// without one, drop the stale marker instead of preserving it.
-			if ov != nil && !transientOverlayStatus(ov.Status) && ri.ExtensionOverlays[k] == nil {
+			if ov != nil && !gateway.TransientOverlayStatus(ov.Status) && ri.ExtensionOverlays[k] == nil {
 				ri.ExtensionOverlays[k] = ov.Clone()
 			}
 		}
@@ -342,10 +343,10 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 		}
 	}
 	if ri.Kind == agentproto.TurnItemKindNotification && len(ri.Subagents) == 0 && len(prev.Subagents) > 0 {
-		ri.Subagents = cloneAgentSubagents(prev.Subagents)
+		ri.Subagents = agentchat.CloneSubagents(prev.Subagents)
 	}
 	if ri.AnsweredInput == nil && prev.AnsweredInput != nil {
-		ri.AnsweredInput = cloneAgentAnsweredInputRecord(prev.AnsweredInput)
+		ri.AnsweredInput = agentchat.CloneAnsweredInputRecord(prev.AnsweredInput)
 	}
 	if ri.Kind == "compaction" {
 		if ri.DetailMeta.CompactedFromTokens <= 0 && prev.DetailMeta.CompactedFromTokens > 0 {
@@ -552,14 +553,14 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentproto.HydrateResult, f
 			// initial hydrate snapshot was in flight. Anchor sv.LastSeq to what
 			// res.Turns actually contains and immediately replay the missing tail.
 			sv.LastSeq = res.LastSeq
-			if a.agent.attached[res.Session.ID] && !a.isInlineTestGateway() && !sv.Hydration.AttachInFlight {
+			if a.agent.attached[res.Session.ID] && !a.gwMgr().IsInlineTestGateway() && !sv.Hydration.AttachInFlight {
 				a.agentAttachSession(res.Session.ID, false)
 			}
 		}
 		if a.agentSessionVisible(res.Session.ID) {
 			a.agentScheduleAutoItemPulls(res.Session.ID, sv)
 		}
-		a.scheduleClientCacheSaveSession(res.Session.ID)
+		a.gwMgr().ScheduleClientCacheSaveSession(res.Session.ID)
 	}
 	a.recordAgentHydrateDiag(res, sv, beforeItems, false)
 }
@@ -626,14 +627,14 @@ func agentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		Media:              agentchat.CloneMedia(it.Media),
 		Skills:             agentchat.CloneSkills(it.Skills),
 		Mentions:           agentchat.CloneMentions(it.Mentions),
-		Citations:          cloneAgentCitations(it.Citations),
-		Subagents:          cloneAgentSubagents(it.Subagents),
+		Citations:          agentchat.CloneCitations(it.Citations),
+		Subagents:          agentchat.CloneSubagents(it.Subagents),
 		ApprovalOutcome:    it.ApprovalOutcome,
 		HandlerAttribution: it.HandlerAttribution,
-		SchedulerEvent:     cloneSchedulerEventMeta(it.SchedulerEvent),
+		SchedulerEvent:     agentchat.CloneSchedulerEventMeta(it.SchedulerEvent),
 		ArtifactCard:       it.ArtifactCard.Clone(),
 		ExtensionEvent:     it.ExtensionEvent.Clone(),
-		AnsweredInput:      cloneAgentAnsweredInputRecord(it.AnsweredInput),
+		AnsweredInput:      agentchat.CloneAnsweredInputRecord(it.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(it.ExtensionOverlays),
 		DetailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: it.CompactedFromTokens,
@@ -728,38 +729,6 @@ func (sv *agentSessionView) mergeSupplementalHistory(entries []agentproto.Supple
 	}
 	sv.Items = append(merged, before[len(sv.Items)]...)
 	return true
-}
-
-func cloneSchedulerEventMeta(ev *agentproto.SchedulerEventMeta) *agentproto.SchedulerEventMeta {
-	if ev == nil {
-		return nil
-	}
-	cp := *ev
-	return &cp
-}
-
-func cloneAgentAnsweredInputRecord(rec *agentproto.AnsweredInputRecord) *agentproto.AnsweredInputRecord {
-	if rec == nil {
-		return nil
-	}
-	cp := *rec
-	if len(rec.Questions) > 0 {
-		cp.Questions = make([]agentproto.PendingQuestion, len(rec.Questions))
-		for i, q := range rec.Questions {
-			qc := q
-			if len(q.Options) > 0 {
-				qc.Options = slices.Clone(q.Options)
-			}
-			cp.Questions[i] = qc
-		}
-	}
-	if len(rec.Answers) > 0 {
-		cp.Answers = make(map[string][]string, len(rec.Answers))
-		for k, vals := range rec.Answers {
-			cp.Answers[k] = slices.Clone(vals)
-		}
-	}
-	return &cp
 }
 
 func firstAgentTurnID(turns []agentproto.HydrateTurn) string {

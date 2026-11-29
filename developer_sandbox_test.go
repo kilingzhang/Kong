@@ -47,8 +47,8 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			post(func() {
 				if a != nil {
-					a.recordLocalAgentIndex(snap)
-					a.syncLocalServerActiveTurnsFromIndex()
+					a.gwMgr().RecordLocalAgentIndex(snap)
+					a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 					a.pruneStaleBlockSessions()
 					a.syncAgentAttachments()
 					a.invalidateAllWindows()
@@ -925,7 +925,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 	})
 
 	// 2. Pace streaming via provider.configure and steer /demo-slow -> /demo-plan mid-turn.
-	_, err := a.callServerNode(context.Background(), localServerID, "provider.configure", map[string]any{
+	_, err := a.gwMgr().CallServerNode(context.Background(), localServerID, "provider.configure", map[string]any{
 		"driver": agentproto.EngineFake,
 		"config": map[string]any{
 			"stream_tick_ms": 8,

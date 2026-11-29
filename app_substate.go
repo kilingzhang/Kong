@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/cloudmesh"
+	"kong/internal/client/gateway"
 	mobileclient "kong/internal/client/mobile"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
@@ -76,6 +77,7 @@ type appCompactOffsetsState struct {
 	compactInspectorDismissed map[string]bool
 	compactInspectorLastFocus map[string]string
 	compactInspectorLastCount map[string]int
+	serverScroll              ui.ScrollState
 }
 
 type appSidebarDragState struct {
@@ -127,6 +129,7 @@ type appFeatureSubsystems struct {
 	pendingOpenURL   string
 	shell            *shellui.Controller
 	sidebar          *sidebarui.Controller
+	gwMgr            *gateway.Manager
 	launchOpts       LaunchOptions
 }
 

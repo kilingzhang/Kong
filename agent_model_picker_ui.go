@@ -70,7 +70,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					instBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.installExternalCLIBinaryAsync(agentproto.EngineClaude)
+						a.gwMgr().InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
 					})
 				} else if clSt.Installed && clSt.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
 					signBtn := ui.ButtonBase(c.Key("model-claude-signin-"+keyID)).
@@ -202,9 +202,9 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 		})
 	}
 	if fc.q == "" && kit.IsSecondaryOptionalCLIDriver(scope) {
-		a.ensureExtCLIMaps()
-		loadingKey := a.externalEngineModelsKey(popSID, scope)
-		isLoading := a.agent.binExtB.extModelsLoading[loadingKey]
+		a.gwMgr().EnsureExtCLIMaps()
+		loadingKey := a.gwMgr().ExternalEngineModelsKey(popSID, scope)
+		isLoading := a.agent.binExtB.ExtModelsLoading[loadingKey]
 		refreshLbl := tx.ExtCliRefreshModelsAction()
 		refreshBtn := ui.ButtonBase(c.Key("model-ext-refresh-"+keyID+"-"+scope)).
 			FillWidth().MinHeight(a.touchControlSize(c, 26)).Radius(8).Padding(0, 8).
@@ -220,7 +220,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 		refreshBtn.Children(func() { ui.Text(c, refreshLbl).FontSize(11.5).TextColor(tones.Tertiary).SingleLine() })
 		refreshBtn.OnClick(func() {
 			a.touchHapticSelection(c)
-			a.refreshExternalEngineModelsAsync(popSID, scope, true)
+			a.gwMgr().RefreshExternalEngineModelsAsync(popSID, scope, true)
 		})
 	}
 }
@@ -251,7 +251,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 		} else {
 			isActive = props.activeOrchestrationID == "" && row.Engine == fc.effEngine && row.Value == fc.effModel
 		}
-		isFav := a.isFavoriteEngineModelForServer(fc.popSID, row.Engine, row.Value)
+		isFav := a.gwMgr().IsFavoriteEngineModelForServer(fc.popSID, row.Engine, row.Value)
 		slugSuffix := row.Value
 		if slugSuffix == "" {
 			slugSuffix = "default"
@@ -379,7 +379,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 			starBtn.Children(func() { starIcon.StandardView(c, starCol) })
 			starBtn.OnClick(func() {
 				a.touchHapticLight(c)
-				a.toggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
+				a.gwMgr().ToggleFavoriteEngineModelForServer(fc.popSID, rEng, rVal)
 			})
 		})
 	}
@@ -811,7 +811,7 @@ func (a *app) renderModelEffortPopoverCore(
 		favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
 		if hasOrchestrations {
 			for _, orow := range props.orchestrations {
-				if a.isFavoriteEngineModelForServer(popSID, composerScopeOrchestration, orow.Value) {
+				if a.gwMgr().IsFavoriteEngineModelForServer(popSID, composerScopeOrchestration, orow.Value) {
 					orow.ShowAgent = true
 					orow.LockedOther = false
 					favRows = append(favRows, orow)
@@ -821,7 +821,7 @@ func (a *app) renderModelEffortPopoverCore(
 		if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
 			for _, ex := range props.extraAgents {
 				for _, row := range props.agentModelsFn(ex.ID) {
-					if a.isFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
+					if a.gwMgr().IsFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
 						row.ShowAgent = true
 						row.LockedOther = !canSwitchEngine && row.Engine != effEngine
 						favRows = append(favRows, row)

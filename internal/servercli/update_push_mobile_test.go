@@ -38,6 +38,18 @@ func TestParseDevicectlDevicesJSON(t *testing.T) {
 					"hardwareProperties": {"reality": "physical", "platform": "iOS", "udid": "00008140-WIFI", "marketingName": "iPhone 16"},
 					"connectionProperties": {"pairingState": "paired", "transportType": "localNetwork", "tunnelState": "available"},
 					"deviceProperties": {"name": "Office iPhone"}
+				},
+				{
+					"identifier": "ipad-no-reality",
+					"hardwareProperties": {"platform": "iOS", "udid": "00008027-000000000000000B"},
+					"connectionProperties": {"pairingState": "paired", "transportType": "wired", "tunnelState": "disconnected"},
+					"deviceProperties": {"name": "My iPad"}
+				},
+				{
+					"identifier": "sim-no-reality",
+					"hardwareProperties": {"platform": "iOS", "udid": "SIM-2-UDID"},
+					"connectionProperties": {"pairingState": "paired", "transportType": "sameMachine", "tunnelState": "disconnected"},
+					"deviceProperties": {"name": "iPad Simulator"}
 				}
 			]
 		}
@@ -47,8 +59,8 @@ func TestParseDevicectlDevicesJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseDevicectlDevicesJSON: %v", err)
 	}
-	if len(all) != 2 {
-		t.Fatalf("expected 2 reachable physical iOS devices, got %d (%+v)", len(all), all)
+	if len(all) != 3 {
+		t.Fatalf("expected 3 reachable physical iOS devices, got %d (%+v)", len(all), all)
 	}
 
 	filtered, err := parseDevicectlDevicesJSON(raw, []string{"Guess's iPhone"})

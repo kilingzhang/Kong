@@ -112,13 +112,13 @@ func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongrpc.Clie
 		fg.mu.Lock()
 		fg.termClient = cli
 		fg.mu.Unlock()
-		a.server.connected = true
-		a.server.status = boot.ServerStatus
+		a.server.Connected = true
+		a.server.Status = boot.ServerStatus
 	} else {
-		a.server.client = cli
-		a.server.connected = true
-		a.server.status = boot.ServerStatus
-		a.setActiveGateway(gateway.WrapKongdClient(cli), localServerID, "Local", "local", 0)
+		a.server.Client = cli
+		a.server.Connected = true
+		a.server.Status = boot.ServerStatus
+		a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cli), localServerID, "Local", "local", 0)
 	}
 	return srv, cli, stateDir
 }
@@ -193,7 +193,7 @@ func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalui.Bl
 func testTerminalBackendGet(t *testing.T, a *app, termID string) (kongproto.SessionInfo, bool) {
 	t.Helper()
 	var info kongproto.SessionInfo
-	if _, err := a.callNode(context.Background(), "", "terminal.get", map[string]string{"terminal_id": termID}, &info); err != nil {
+	if _, err := a.gwMgr().CallNode(context.Background(), "", "terminal.get", map[string]string{"terminal_id": termID}, &info); err != nil {
 		return kongproto.SessionInfo{}, false
 	}
 	return info, true
@@ -1083,7 +1083,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 
 	// Simulate backend terminal metadata arriving on reconnect for sessB while sessA is active.
 	var reconnInfo kongproto.SessionInfo
-	if _, err := a.callNode(context.Background(), "", "terminal.create", kongproto.CreateParams{
+	if _, err := a.gwMgr().CallNode(context.Background(), "", "terminal.create", kongproto.CreateParams{
 		ID:             "reconn-term-b",
 		ProjectID:      proj.ID,
 		AgentSessionID: sessB.ID,

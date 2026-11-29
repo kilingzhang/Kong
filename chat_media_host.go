@@ -144,9 +144,9 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 	}
 	if m.Path != "" {
 		sid := normalizeServerID(serverID)
-		if a.usesGatewayFS(sid) && a.hasControlBackendFor(sid) {
+		if a.gwMgr().UsesGatewayFS(sid) && a.gwMgr().HasControlBackendFor(sid) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			data, _, truncated, err := a.readNodeFileBytes(ctx, sid, m.Path, kit.FilePreviewMaxImageSize)
+			data, _, truncated, err := a.gwMgr().ReadNodeFileBytes(ctx, sid, m.Path, kit.FilePreviewMaxImageSize)
 			cancel()
 			if err == nil && !truncated && len(data) > 0 {
 				return data, filepath.Ext(m.Path), nil
@@ -286,7 +286,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 	if !thumb.IsPreview || !a.winLifecycle.runtimeReady || thumb.RemoteSID == "" || thumb.RemotePath == "" {
 		return
 	}
-	if !a.hasControlBackendFor(thumb.RemoteSID) {
+	if !a.gwMgr().HasControlBackendFor(thumb.RemoteSID) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -434,7 +434,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			return nil, os.ErrNotExist
 		}
 		if remoteFS {
-			if !a.hasControlBackendFor(sid) {
+			if !a.gwMgr().HasControlBackendFor(sid) {
 				return nil, os.ErrNotExist
 			}
 			for _, pth := range candidates {
@@ -498,18 +498,18 @@ func (h *voiceHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelecti
 func (h *voiceHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
 func (h *voiceHost) TouchHapticMedium(c *ui.Context)    { h.a.touchHapticMedium(c) }
 func (h *voiceHost) PauseAllVideoPreviews()             { h.a.explorer().PauseAllVideoPreviews() }
-func (h *voiceHost) UsesGatewayFS(serverID string) bool { return h.a.usesGatewayFS(serverID) }
+func (h *voiceHost) UsesGatewayFS(serverID string) bool { return h.a.gwMgr().UsesGatewayFS(serverID) }
 func (h *voiceHost) CanOpenInLocalHostShell(serverID string) bool {
-	return h.a.canOpenInLocalHostShell(serverID)
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 func (h *voiceHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *voiceHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, in, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 }
 func (h *voiceHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
-	return h.a.fetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
+	return h.a.gwMgr().FetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
 }
 func (h *voiceHost) VoiceOwnerKey(blockID string) string {
 	return h.a.voiceHostOwnerKey(blockID)
@@ -787,7 +787,7 @@ func (a *app) clearFakeEngineComposerOverrides() {
 	}
 	for pid, sel := range a.prefs.Composer.Projects {
 		if agentproto.NormalizeEngine(sel.Engine) == agentproto.EngineFake {
-			a.setComposerSelectionForProjectFull(pid, prefs.ComposerProjectSelection{})
+			a.gwMgr().SetComposerSelectionForProjectFull(pid, prefs.ComposerProjectSelection{})
 		}
 	}
 	if a.layout == nil {

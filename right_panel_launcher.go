@@ -264,7 +264,7 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 	rp.prServerID = sid
 	rp.prRootPath = cleanRoot
 
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		rp.prLoading = false
 		return
 	}
@@ -272,7 +272,7 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 		defer cancel()
 		var out kongrpc.FSGitPullRequestsOutput
-		_, err := a.callServerNode(ctx, sid, "fs.git_prs", kongrpc.FSGitPullRequestsInput{Path: cleanRoot}, &out)
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "fs.git_prs", kongrpc.FSGitPullRequestsInput{Path: cleanRoot}, &out)
 		mygo.RunOnMain(func() {
 			cur := a.paneMaps.rightPanels[rpID]
 			if cur == nil || cur.prRootPath != cleanRoot {

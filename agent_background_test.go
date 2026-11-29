@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	shellui "kong/internal/ui/shell"
 	"os"
 	"path/filepath"
@@ -431,8 +432,8 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	if !anyRunning || len(working) != 1 || working[0].ID != sess.ID || len(recents) != 0 {
 		t.Fatalf("expected idle session with BackgroundWakeupPending=true to stay in Working shelf, got working=%+v recents=%+v anyRunning=%v", working, recents, anyRunning)
 	}
-	if !a.hasActiveAgentTurn() || a.runningSessionCount() != 1 {
-		t.Fatalf("expected active turn & running count == 1 during BackgroundWakeupPending, got active=%v count=%d", a.hasActiveAgentTurn(), a.runningSessionCount())
+	if !a.hasActiveAgentTurn() || a.gwMgr().RunningSessionCount() != 1 {
+		t.Fatalf("expected active turn & running count == 1 during BackgroundWakeupPending, got active=%v count=%d", a.hasActiveAgentTurn(), a.gwMgr().RunningSessionCount())
 	}
 	if got := (&shellHost{a: a}).ScreensaverSessionSummary().RunningCount; got != 1 {
 		t.Fatalf("expected screensaverRunningSessionCount() == 1 during BackgroundWakeupPending, got %d", got)
@@ -453,7 +454,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 			snap.Sessions[i].TurnStartedAt = &bgStartMs
 		}
 	}
-	a.recordLocalAgentIndex(snap)
+	a.gwMgr().RecordLocalAgentIndex(snap)
 	a.shell().NotifyAgentTurnStarted(sess.ID, a.msg().NotifStatusWorking())
 	actID := shellui.AgentWorkingActivityID(sess.ID)
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
@@ -473,7 +474,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		t.Fatalf("expected turn_completed with BackgroundTaskCount=1 to keep running without flicker, got %+v", cur)
 	}
 	// Simulating another host's agent_index_changed rebuild must not wipe BackgroundTaskCount.
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
 		t.Fatalf("expected rebuildMergedAgentIndex to preserve BackgroundTaskCount=1 & Status=running, got %+v", cur)
 	}
@@ -843,11 +844,11 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 
 func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
-	defer a.shutdownRemoteHub()
+	a.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	// 1. Local same-revision non-empty delta (older server compat) must apply.
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 5,
 		Projects: []agentproto.Project{{ID: "p-loc", Name: "Local", RootPath: "/tmp/loc"}},
 		Sessions: []agentproto.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Local", Status: "running"}},
@@ -878,11 +879,11 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 
 	// 2. Remote mesh same-revision non-empty delta + backing host sync + goal clearing.
 	const sid = "host:remote-bg"
-	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongproto.HostRecord{ID: sid, Label: "Remote"},
-		connected: true,
-		gen:       1,
-		agentIndex: qualifyAgentIndex(sid, agentproto.IndexSnapshot{
+	a.gw.Nodes[sid] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    kongproto.HostRecord{ID: sid, Label: "Remote"},
+		Connected: true,
+		Gen:       1,
+		AgentIndex: gateway.QualifyAgentIndex(sid, agentproto.IndexSnapshot{
 			Revision: 7,
 			Projects: []agentproto.Project{{ID: "p-rem", Name: "Rem", RootPath: "/srv/rem"}},
 			Sessions: []agentproto.Session{{
@@ -896,7 +897,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 			}},
 		}),
 	}}
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 
 	qRemID := qualifyServerEntityID(sid, "s-rem")
 	svRem := a.agent.ensureSessionView(qRemID)
@@ -914,7 +915,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 			BackgroundTaskStalledSinceMs: 999,
 		}},
 	})
-	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
+	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
 	if cur, ok := a.agentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
 		t.Fatalf("expected remote same-revision delta to update BackgroundTaskCount=1, got %+v", cur)
 	}
@@ -931,7 +932,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 		SessionID: qRemID,
 		Title:     "Renamed Live",
 	})
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 	if cur, ok := a.agentFindSession(qRemID); !ok || cur.PendingCount != 2 || cur.PendingApprovalCount != 1 || cur.Title != "Renamed Live" {
 		t.Fatalf("expected PendingCount/Title preserved across rebuildMergedAgentIndex, got %+v", cur)
 	}
@@ -963,7 +964,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 				}
 			}
 		}
-		a.recordLocalAgentIndex(snap)
+		a.gwMgr().RecordLocalAgentIndex(snap)
 		a.applyAgentIndex(snap)
 		a.invalidateAllWindows()
 	}
@@ -1009,11 +1010,11 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	// Remote v0.2.39 compatibility: when agent.turn.interrupt leaves BackgroundTaskCount > 0
 	// on a remote Claude session, agentInterruptTurn falls back to provider.task.stop.
 	const remSID = "host:win-legacy"
-	a.gw.nodes[remSID] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongproto.HostRecord{ID: remSID, Label: "Win"},
-		connected: true,
-		gen:       1,
-		agentIndex: qualifyAgentIndex(remSID, agentproto.IndexSnapshot{
+	a.gw.Nodes[remSID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    kongproto.HostRecord{ID: remSID, Label: "Win"},
+		Connected: true,
+		Gen:       1,
+		AgentIndex: gateway.QualifyAgentIndex(remSID, agentproto.IndexSnapshot{
 			Revision: 1,
 			Projects: []agentproto.Project{{ID: "p-win", Name: "Win", RootPath: `C:\repo`}},
 			Sessions: []agentproto.Session{{
@@ -1022,7 +1023,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 			}},
 		}),
 	}}
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 	qRem := qualifyServerEntityID(remSID, "s-win")
 	remSV := a.agent.ensureSessionView(qRem)
 	remSV.LatestTurnID = "t-ps"

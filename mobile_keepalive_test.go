@@ -349,7 +349,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	a.mobileRuntime().StartKeepAliveRuntime()
 	t.Cleanup(func() {
 		a.mobileRuntime().StopKeepAliveRuntime()
-		a.shutdownRemoteHub()
+		a.gwMgr().ShutdownRemoteHub()
 	})
 
 	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
@@ -364,11 +364,11 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 		t.Fatalf("connect initial mobile gateway: %v", err)
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
-	a.server.cfg.Endpoint = "ws://" + proxy.Addr()
-	a.server.client = cli
-	a.server.connected = true
-	a.server.status = boot.ServerStatus
-	a.setActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
+	a.server.Cfg.Endpoint = "ws://" + proxy.Addr()
+	a.server.Client = cli
+	a.server.Connected = true
+	a.server.Status = boot.ServerStatus
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
 
 	origClient := a.activeKongdClient()
 	origClientID, _, _, _ := origClient.Info()
@@ -499,7 +499,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	t.Cleanup(func() {
 		onMain(func() {
 			a.mobileRuntime().StopKeepAliveRuntime()
-			a.shutdownRemoteHub()
+			a.gwMgr().ShutdownRemoteHub()
 		})
 	})
 
@@ -548,7 +548,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		AutoStart:   false,
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			recordEvent(ev)
-			a.handleGatewaySequencedEvent(initialGen, ev)
+			a.gwMgr().HandleGatewaySequencedEvent(initialGen, ev)
 		},
 	})
 	if err != nil {
@@ -579,12 +579,12 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	sid := sessResp.Session.ID
 
 	onMain(func() {
-		a.server.gen = initialGen
-		a.server.cfg.Endpoint = "ws://" + proxy.Addr()
-		a.server.client = cli
-		a.server.connected = true
-		a.server.status = boot.ServerStatus
-		a.setActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
+		a.server.Gen = initialGen
+		a.server.Cfg.Endpoint = "ws://" + proxy.Addr()
+		a.server.Client = cli
+		a.server.Connected = true
+		a.server.Status = boot.ServerStatus
+		a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cli), "mac-studio", "Mac Studio", "tcp", 0)
 		wl := a.ensureLayout()
 		var blk *UIBlock
 		for _, cand := range wl.Blocks {

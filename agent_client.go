@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
@@ -89,14 +90,7 @@ type agentCodeLinkCacheEntry struct {
 	ok  bool
 }
 
-type agentRemoteStatEntry struct {
-	exists      bool
-	loaded      bool
-	loading     bool
-	checkedAt   time.Time
-	nextCheckAt time.Time
-	failCount   int
-}
+type agentRemoteStatEntry = agentchat.RemoteStatEntry
 
 type agentRuntimeModeLimitEntry struct {
 	supported []string
@@ -262,19 +256,7 @@ func newAgentFrontendState() agentFrontendState {
 			skillsCacheGen:          make(map[string]uint64),
 			runtimeModeLimits:       make(map[string]*agentRuntimeModeLimitEntry),
 		},
-		binExtB: agentExtCLIBinUIState{
-			extBinaries:               make(map[string]agentproto.ProviderBinaryState),
-			extBinaryLoaded:           make(map[string]bool),
-			extBinaryReqBusy:          make(map[string]bool),
-			extBinariesByServer:       make(map[string]map[string]agentproto.ProviderBinaryState),
-			extBinariesServerLoaded:   make(map[string]bool),
-			extBinariesServerLoading:  make(map[string]bool),
-			extBinariesServerFailedAt: make(map[string]time.Time),
-			extModels:                 make(map[string][]agentproto.ModelOption),
-			extModelsLoaded:           make(map[string]bool),
-			extModelsLoading:          make(map[string]bool),
-			extModelsFailedAt:         make(map[string]time.Time),
-		},
+		binExtB: gateway.NewExtCLIBinState(),
 		binCodex: agentCodexBinUIState{
 			restartContinueSent: make(map[string]int64),
 		},

@@ -120,7 +120,9 @@ func parseDevicectlDevicesJSON(raw []byte, explicit []string) ([]iosDeviceInfo, 
 		hp := dev.HardwareProperties
 		cp := dev.ConnectionProperties
 		dp := dev.DeviceProperties
-		if hp.Reality != "physical" || hp.Platform != "iOS" {
+		// Older iPadOS builds omit hardwareProperties.reality for physical devices,
+		// so exclude simulators explicitly instead of requiring "physical".
+		if hp.Platform != "iOS" || hp.Reality == "simulated" || cp.TransportType == "sameMachine" {
 			continue
 		}
 		if cp.PairingState != "paired" {

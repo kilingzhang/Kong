@@ -75,7 +75,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.server.cfg = daemonctl.Config{StateDir: stateDir}
+	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
 	return a, svc, regProj, regSess, sysProj, sysSess
@@ -228,9 +228,9 @@ func TestCreationIdleProjectHiddenFromSidebar(t *testing.T) {
 	a.applyAgentIndex(svc.Index())
 
 	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
-	a.server.connected = true
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true, TransportKind: "ssh"}}
+	a.server.Connected = true
 
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(regSess.ID)
@@ -272,7 +272,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.server.cfg = daemonctl.Config{StateDir: stateDir}
+	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
 	// Add a second project for the sidebar scope below.
@@ -653,9 +653,9 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.cfg = cfg
-	a.server.client = client
-	a.server.connected = true
+	a.server.Cfg = cfg
+	a.server.Client = client
+	a.server.Connected = true
 
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
@@ -753,7 +753,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
 
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: stateDir}
+	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
 	wl := a.ensureLayout()
@@ -1095,9 +1095,9 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionOff)
-		a.server.cfg = cfg
-		a.server.client = client
-		a.server.connected = true
+		a.server.Cfg = cfg
+		a.server.Client = client
+		a.server.Connected = true
 
 		tt := newTester(t, a)
 		triggerCreationFromPalette(t, tt)
@@ -1152,9 +1152,9 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionOff)
-		a.server.cfg = cfg
-		a.server.client = client
-		a.server.connected = true
+		a.server.Cfg = cfg
+		a.server.Client = client
+		a.server.Connected = true
 
 		tt := newTester(t, a)
 		triggerCreationFromPalette(t, tt)
@@ -1185,9 +1185,9 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionOff)
-		a.server.cfg = cfg
-		a.server.client = client
-		a.server.connected = true
+		a.server.Cfg = cfg
+		a.server.Client = client
+		a.server.Connected = true
 
 		tt := newTester(t, a)
 		triggerCreationFromPalette(t, tt)

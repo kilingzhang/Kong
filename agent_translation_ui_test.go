@@ -526,11 +526,11 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(kit.MotionOff)
 	a.prefs.Translation.Enabled = true
-	a.gw.mu.Lock()
-	nc := a.gw.nodeConfigs[localServerID]
+	a.gw.Mu.Lock()
+	nc := a.gw.NodeConfigs[localServerID]
 	nc.Translation.HasAPIKey = true
-	a.gw.nodeConfigs[localServerID] = nc
-	a.gw.mu.Unlock()
+	a.gw.NodeConfigs[localServerID] = nc
+	a.gw.Mu.Unlock()
 	a.translation().HasAPIKey = true
 	a.translation().DraftsInitialized = true
 	a.translation().DraftsTargetID = localServerID
@@ -1274,7 +1274,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 		gotForce   = true
 		hoverCalls int
 	)
-	a.gw.client.(*FakeGateway).Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+	a.gw.Client.(*FakeGateway).Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		mu.Lock()

@@ -104,9 +104,9 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 
 	a := newApp()
 	a.shell().Onboarding.Open = true
-	a.gw.mu.Lock()
-	a.gw.bootstrapStore = store
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.BootstrapStore = store
+	a.gw.Mu.Unlock()
 	cm := a.cloudMesh()
 	cm.Mu.Lock()
 	cm.Backend = backend

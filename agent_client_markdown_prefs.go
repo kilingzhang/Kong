@@ -83,7 +83,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 			}
 			return "", false
 		}
-		exists, pending := a.agentCachedFileExistsForServer(sid, target.Path)
+		exists, pending := a.gwMgr().AgentCachedFileExistsForServer(sid, target.Path)
 		encoded := ""
 		if exists {
 			encoded = kit.EncodeFilePreviewURL(target)
@@ -138,7 +138,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 	}
 	if pv != nil {
 		var localClient *kongrpc.Client
-		if sid == localServerID && a.server.connected {
+		if sid == localServerID && a.server.Connected {
 			localClient = a.activeKongdClient()
 		}
 		opts.LoadImage = a.newMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
@@ -167,7 +167,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.agentChatTones(t, p)
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.usesGatewayFS(serverID)
+	remoteFS := a.gwMgr().UsesGatewayFS(serverID)
 	key := agentMdOptsKey{
 		inited:      true,
 		dark:        t.Dark,
@@ -296,7 +296,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 func (a *app) agentTraceMarkdownOptions(c *ui.Context, args agentMarkdownOptsArgs) *markdown.Options {
 	t, p, tones, pv, blockID, projectRoot, tx := args.t, args.p, args.tones, args.pv, args.blockID, args.projectRoot, args.tx
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.usesGatewayFS(serverID)
+	remoteFS := a.gwMgr().UsesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := max(12, a.scaledDocFont(12.5))
 	lineHeight := max(1.42, a.proseLineHeight()-0.06)
@@ -376,7 +376,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, args agentMarkdownOptsArg
 func (a *app) agentCardMarkdownOptions(c *ui.Context, args agentMarkdownOptsArgs) *markdown.Options {
 	t, p, tones, ct, pv, blockID, projectRoot, tx := args.t, args.p, args.tones, args.ct, args.pv, args.blockID, args.projectRoot, args.tx
 	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
-	remoteFS := a.usesGatewayFS(serverID)
+	remoteFS := a.gwMgr().UsesGatewayFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := a.scaledDocFont(11.5)
 	lineHeight := max(1.25, a.proseLineHeight()-0.08)
@@ -500,7 +500,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if a == nil || isDraft || running || blk == nil || blk.SessionID == "" || pv == nil || sv == nil {
 		return ""
 	}
-	if !a.promptSuggestionsEnabledForSession(blk.SessionID) {
+	if !a.gwMgr().PromptSuggestionsEnabledForSession(blk.SessionID) {
 		return ""
 	}
 	if pv.creating.creatingSession || a.voice().IsActive(blk.ID) {
@@ -540,7 +540,7 @@ func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentp
 	if sv == nil {
 		return false
 	}
-	if !a.promptSuggestionsEnabledForSession(res.Session.ID) {
+	if !a.gwMgr().PromptSuggestionsEnabledForSession(res.Session.ID) {
 		if sv.PromptSuggestion != nil {
 			sv.PromptSuggestion = nil
 			return true
@@ -608,14 +608,14 @@ func (a *app) syncAgentExperimentalSettings() {
 	if !enabled {
 		a.clearAllPromptSuggestions()
 	}
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
 	cfg := agentproto.ExperimentalConfig{PromptSuggestions: enabled}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = a.callServerNode(ctx, localServerID, "agent.experimental.configure", cfg, nil)
+		_, _ = a.gwMgr().CallServerNode(ctx, localServerID, "agent.experimental.configure", cfg, nil)
 	})
 }
 
@@ -636,12 +636,12 @@ func (a *app) refreshAgentExperimentalStatusAsync() {
 	if a == nil {
 		return
 	}
-	if !a.hasControlBackendFor(localServerID) && !a.server.connected {
+	if !a.gwMgr().HasControlBackendFor(localServerID) && !a.server.Connected {
 		return
 	}
 	client := a.activeKongdClient()
 	seq := a.agent.experimentalSyncSeq
-	gen := a.server.gen
+	gen := a.server.Gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -652,13 +652,13 @@ func (a *app) refreshAgentExperimentalStatusAsync() {
 		if client != nil {
 			st, err = agentExperimentalStatusFetch(ctx, client)
 		} else {
-			_, err = a.callServerNode(ctx, localServerID, "agent.experimental.status", nil, &st)
+			_, err = a.gwMgr().CallServerNode(ctx, localServerID, "agent.experimental.status", nil, &st)
 		}
 		if err != nil {
 			return
 		}
 		agentExperimentalRunOnMain(func() {
-			if a.server.gen != gen || a.agent.experimentalSyncSeq != seq {
+			if a.server.Gen != gen || a.agent.experimentalSyncSeq != seq {
 				return
 			}
 			a.applyAgentExperimentalState(st)
@@ -688,18 +688,18 @@ func (a *app) syncAgentArchivePolicySettings() {
 	cfg := agentproto.NormalizeArchivePolicyConfig(agentproto.ArchivePolicyConfig{
 		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
 	})
-	if !a.hasControlBackendFor(localServerID) {
+	if !a.gwMgr().HasControlBackendFor(localServerID) {
 		return
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out agentproto.ArchivePolicyConfig
-		if _, err := a.callServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
+		if _, err := a.gwMgr().CallServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
 			var idx agentproto.IndexSnapshot
-			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
+			if _, idxErr := a.gwMgr().CallServerNode(ctx, localServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
 				a.agentRunMain(func() {
-					a.recordLocalAgentIndex(idx)
+					a.gwMgr().RecordLocalAgentIndex(idx)
 					a.pruneStaleBlockSessions()
 					a.invalidateAllWindows()
 				})
@@ -718,12 +718,12 @@ func (a *app) refreshAgentArchivePolicyAsync() {
 	if a == nil {
 		return
 	}
-	if !a.hasControlBackendFor(localServerID) && !a.server.connected {
+	if !a.gwMgr().HasControlBackendFor(localServerID) && !a.server.Connected {
 		return
 	}
 	client := a.activeKongdClient()
 	seq := a.agent.archivePolicySyncSeq
-	gen := a.server.gen
+	gen := a.server.Gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -734,13 +734,13 @@ func (a *app) refreshAgentArchivePolicyAsync() {
 		if client != nil {
 			cfg, err = agentArchivePolicyFetch(ctx, client)
 		} else {
-			_, err = a.callServerNode(ctx, localServerID, "agent.archive_policy.status", nil, &cfg)
+			_, err = a.gwMgr().CallServerNode(ctx, localServerID, "agent.archive_policy.status", nil, &cfg)
 		}
 		if err != nil {
 			return
 		}
 		agentExperimentalRunOnMain(func() {
-			if a.server.gen != gen || a.agent.archivePolicySyncSeq != seq {
+			if a.server.Gen != gen || a.agent.archivePolicySyncSeq != seq {
 				return
 			}
 			a.applyAgentArchivePolicy(cfg)

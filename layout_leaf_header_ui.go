@@ -665,7 +665,7 @@ func (a *app) renderLeafPaneActionItems(
 		addAction(p.Muted, "explorer-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
 			a.explorer().RefreshExplorerPane(blk.ID)
 		})
-		if a.canOpenInLocalHostShell(a.explorer().ExplorerServerID(blk.ID)) {
+		if a.gwMgr().CanOpenInLocalHostShell(a.explorer().ExplorerServerID(blk.ID)) {
 			addAction(p.Muted, "explorer-reveal-"+blk.ID, kit.FolderIcon, tx.ExplorerRevealRoot(), func() {
 				if a.winLifecycle.runtimeReady {
 					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(explorerRootPath)

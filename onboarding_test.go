@@ -212,7 +212,7 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	}
 
 	// Remote node_config_changed event from desktop B must not affect desktop A.
-	deskA.handleGatewaySequencedEvent(deskA.server.gen, kongrpc.SequencedEvent{
+	deskA.gwMgr().HandleGatewaySequencedEvent(deskA.server.Gen, kongrpc.SequencedEvent{
 		Type:   "node_config_changed",
 		NodeID: "host:desktop-b",
 		Data:   []byte(`{"version":2,"onboarding_completed":false}`),
@@ -227,9 +227,9 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
 	mob := newApp()
 	mob.compactNavB.platformDesktopOverride = &mobile
-	mob.gw.mu.Lock()
-	mob.gw.bootstrapStore = store
-	mob.gw.mu.Unlock()
+	mob.gw.Mu.Lock()
+	mob.gw.BootstrapStore = store
+	mob.gw.Mu.Unlock()
 	mob.shell().MaybeOpenOnboardingAfterBootstrap(true)
 	if !mob.shell().Onboarding.Open {
 		t.Fatal("fresh mobile device should open its own onboarding")
@@ -343,7 +343,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
 	a.agent.providerStat.daemon.Account.SignedIn = true
-	a.server.connected = true
+	a.server.Connected = true
 	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-demo",
 		Name:     "DemoProject",
@@ -638,7 +638,7 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
 	a.agent.providerStat.daemon.Account.SignedIn = true
-	a.server.connected = true
+	a.server.Connected = true
 	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-kong",
 		Name:     "Kong",
@@ -691,9 +691,9 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	mobile := false
 	a := newApp()
 	a.compactNavB.platformDesktopOverride = &mobile
-	a.gw.mu.Lock()
-	a.gw.bootstrapStore = store
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.BootstrapStore = store
+	a.gw.Mu.Unlock()
 
 	a.shell().MaybeOpenOnboardingAfterBootstrap(true)
 	if !a.shell().Onboarding.Open {
@@ -714,9 +714,9 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	}
 	a2 := newApp()
 	a2.compactNavB.platformDesktopOverride = &mobile
-	a2.gw.mu.Lock()
-	a2.gw.bootstrapStore = store2
-	a2.gw.mu.Unlock()
+	a2.gw.Mu.Lock()
+	a2.gw.BootstrapStore = store2
+	a2.gw.Mu.Unlock()
 	a2.shell().MaybeOpenOnboardingAfterBootstrap(true)
 	if a2.shell().Onboarding.Open {
 		t.Fatal("restarted mobile app must not reopen onboarding after user skipped/completed it")
@@ -734,9 +734,9 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	})
 	a3 := newApp()
 	a3.compactNavB.platformDesktopOverride = &mobile
-	a3.gw.mu.Lock()
-	a3.gw.bootstrapStore = pairedStore
-	a3.gw.mu.Unlock()
+	a3.gw.Mu.Lock()
+	a3.gw.BootstrapStore = pairedStore
+	a3.gw.Mu.Unlock()
 	a3.shell().MaybeOpenOnboardingAfterBootstrap(true)
 	if a3.shell().Onboarding.Open {
 		t.Fatal("already-paired mobile must not flash onboarding on cold start")

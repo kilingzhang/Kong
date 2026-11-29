@@ -223,7 +223,7 @@ func (a *app) agentStateDir() string {
 		if d := strings.TrimSpace(a.agent.stateDir); d != "" {
 			return filepath.Clean(d)
 		}
-		if d := strings.TrimSpace(a.server.cfg.StateDir); d != "" {
+		if d := strings.TrimSpace(a.server.Cfg.StateDir); d != "" {
 			return filepath.Clean(d)
 		}
 	}

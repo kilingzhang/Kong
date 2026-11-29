@@ -20,14 +20,14 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	host := kongproto.HostRecord{ID: "remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.ts.test"}}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes["remote-mac"] = &meshNodeState{serverConnState: serverConnState{
-		record:         host,
-		connected:      true,
-		gen:            1,
-		rttMs:          567,
-		activeEndpoint: "https://remote-mac.ts.test",
-		transportKind:  "tailscale",
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes["remote-mac"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         host,
+		Connected:      true,
+		Gen:            1,
+		RttMs:          567,
+		ActiveEndpoint: "https://remote-mac.ts.test",
+		TransportKind:  "tailscale",
 	}}
 
 	view := func(c *ui.Context) {
@@ -72,8 +72,8 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 
 	// A host that drops offline without auth failure turns the dot neutral muted
 	// and suppresses the red error row beneath the host card.
-	a.gw.nodes["remote-mac"].connected = false
-	a.gw.nodes["remote-mac"].lastErr = "connection refused"
+	a.gw.Nodes["remote-mac"].Connected = false
+	a.gw.Nodes["remote-mac"].LastErr = "connection refused"
 	tt.Frame()
 	if !tt.HasText("Offline") {
 		t.Fatalf("expected Offline label for a disconnected host, got %v", tt.Texts())
@@ -89,8 +89,8 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	saveSnapshot(t, tt, "remote-hosts-status-dot-offline")
 
 	// Auth failure turns the dot red and shows the error message.
-	a.gw.nodes["remote-mac"].authFailed = true
-	a.gw.nodes["remote-mac"].lastErr = "HTTP 401 unauthorized"
+	a.gw.Nodes["remote-mac"].AuthFailed = true
+	a.gw.Nodes["remote-mac"].LastErr = "HTTP 401 unauthorized"
 	tt.Frame()
 	if !tt.HasText("HTTP 401 unauthorized") {
 		t.Fatalf("expected auth error message visible under auth-failed host, got %v", tt.Texts())

@@ -562,7 +562,7 @@ func (a *app) hasAttachedServerForSession(sessionID string) bool {
 	if sid == "" {
 		sid = localServerID
 	}
-	return a.hasControlBackendFor(sid)
+	return a.gwMgr().HasControlBackendFor(sid)
 }
 
 // parseGoalCompletedDetail extracts structured Summary and Evidence sections

@@ -286,7 +286,7 @@ func (a *app) agentDraftProjectIDForPane(blk *UIBlock, pv *agentPaneView, fallba
 				return strings.TrimSpace(proj.ID)
 			}
 		}
-		if pid := strings.TrimSpace(a.rememberedNewSessionProjectID()); pid != "" {
+		if pid := strings.TrimSpace(a.gwMgr().RememberedNewSessionProjectID()); pid != "" {
 			return pid
 		}
 	}

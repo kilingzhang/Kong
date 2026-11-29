@@ -537,7 +537,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.client = cli
+	a.server.Client = cli
 
 	var (
 		qMu   sync.Mutex
@@ -734,7 +734,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	mustHave("Enable Artideck to check for updates")
 
 	setStatus("current", "")
-	a.server.client = cli
+	a.server.Client = cli
 	called := make(chan kongrpc.PluginCheckUpdateInput, 2)
 	completed := make(chan func(), 2)
 	a.subsystems.extDispatchMain = func(fn func()) { completed <- fn }
@@ -1002,7 +1002,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.client = cli
+	a.server.Client = cli
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	updates := make(chan func(), 4)
 	a.subsystems.extDispatchMain = func(fn func()) { updates <- fn }
@@ -1085,7 +1085,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.motion = int(kit.MotionOff)
 			const serverID = "artideck-remote-test"
-			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
+			a.gw.Nodes[serverID] = &meshNodeState{ServerConnState: serverConnState{Client: cli, Connected: true}}
 			defer a.nodeBridge.CloseExtPlugin("")
 			updates := make(chan func(), 4)
 			a.subsystems.extDispatchMain = func(fn func()) { updates <- fn }
@@ -1264,7 +1264,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.client = cli
+	a.server.Client = cli
 	a.agent.statCaches.skillsByProject["proj-local"] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},

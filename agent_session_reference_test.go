@@ -149,17 +149,17 @@ func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
 		userCHostID = "hostid:cccccccccccccccccccccccccccccccc"
 	)
 	a := newApp()
-	a.server.status.HostID = localHostID
-	a.gw.nodes = map[string]*meshNodeState{
+	a.server.Status.HostID = localHostID
+	a.gw.Nodes = map[string]*meshNodeState{
 		"host:peer-b": {
 			Summary: kongrpc.MeshNodeSummary{
 				ID:     "host:peer-b",
 				HostID: peerBHostID,
 			},
-			inMesh: true,
+			InMesh: true,
 		},
 	}
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{
 			ID:     "host:user-c",
 			HostID: userCHostID,
@@ -243,7 +243,7 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	h, a, tt, proj, _, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, _ agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	a.server.status.HostID = localHostID
+	a.server.Status.HostID = localHostID
 
 	source, snap, err := h.svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
 		ProjectID: proj.ID,

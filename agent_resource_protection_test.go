@@ -73,15 +73,15 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.server.client, a.server.connected, a.server.status = localClient, true, localBoot.ServerStatus
-	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
-	a.gw.hosts = []kongproto.HostRecord{record}
-	a.gw.nodes[host] = &meshNodeState{serverConnState: serverConnState{record: record, connected: true, status: ownerStatus, gen: 1}}
-	a.gw.mu.Lock()
-	a.gw.nodes[host] = &meshNodeState{
+	a.server.Client, a.server.Connected, a.server.Status = localClient, true, localBoot.ServerStatus
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.gw.Hosts = []kongproto.HostRecord{record}
+	a.gw.Nodes[host] = &meshNodeState{ServerConnState: serverConnState{Record: record, Connected: true, Status: ownerStatus, Gen: 1}}
+	a.gw.Mu.Lock()
+	a.gw.Nodes[host] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: record.ID, HostID: ownerStatus.HostID, Label: "Execution Mac", Online: true},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	sess := agentproto.Session{
 		ID: qualifyServerEntityID(host, rawID), Status: "interrupted", InterruptedByRestart: true,

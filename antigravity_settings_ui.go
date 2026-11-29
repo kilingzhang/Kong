@@ -160,7 +160,7 @@ func (a *app) modelsForEngine(serverID, engine string) []agentproto.ModelOption 
 	case agentproto.EngineFake:
 		return a.agent.providerStat.catalog.Models(serverID, norm)
 	default:
-		if models := a.externalEngineModelsForServer(serverID, norm); len(models) > 0 {
+		if models := a.gwMgr().ExternalEngineModelsForServer(serverID, norm); len(models) > 0 {
 			return models
 		}
 		return a.agent.providerStat.catalog.Models(serverID, norm)
@@ -453,20 +453,20 @@ func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload an
 	form.feedbackErr = ""
 	a.invalidateAllWindows()
 
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		form.busy = false
 		a.invalidateAllWindows()
 		return
 	}
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var snap agentproto.ProviderStatusSnapshot
-		_, err := a.callServerNode(ctx, sid, method, payload, &snap)
+		_, err := a.gwMgr().CallServerNode(ctx, sid, method, payload, &snap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)
 		apply := func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				form.busy = false
 				return
 			}
@@ -542,7 +542,7 @@ func (a *app) fakeAgentSandboxEnabledForServer(serverID string) bool {
 		return false
 	}
 	sid := normalizeServerID(serverID)
-	return sid == localServerID || a.hasControlBackendFor(sid)
+	return sid == localServerID || a.gwMgr().HasControlBackendFor(sid)
 }
 
 // engineInstalledStatusForServer reports whether engine is installed on serverID,
@@ -557,7 +557,7 @@ func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed
 		if snap, ok := a.agent.providerStat.catalog.Snapshot(sid, norm); ok {
 			return snap.Installed || len(snap.Models) > 0 || snap.HasCapabilities, true
 		}
-		has := sid == localServerID || a.hasControlBackendFor(sid)
+		has := sid == localServerID || a.gwMgr().HasControlBackendFor(sid)
 		return has, has
 	}
 	switch norm {
@@ -580,13 +580,13 @@ func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed
 		if r := a.remoteDeviceSettings(sid); r != nil && r.codexAgyBins.codexBinaryLoaded {
 			return r.codexAgyBins.codexBinary.Installed, true
 		}
-		a.ensureExtCLIMaps()
-		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+		a.gwMgr().EnsureExtCLIMaps()
+		if byDrv := a.agent.binExtB.ExtBinariesByServer[sid]; byDrv != nil {
 			if st, ok := byDrv[agentproto.EngineCodex]; ok {
 				return st.Installed, true
 			}
 		}
-		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+		if a.agent.binExtB.ExtBinariesServerLoaded[sid] {
 			return false, true
 		}
 		return false, false
@@ -598,22 +598,22 @@ func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed
 			if a.agent.providerStat.claudeLoaded {
 				return a.agent.claude.Installed, true
 			}
-			a.ensureExtCLIMaps()
-			if a.agent.binExtB.extBinaryLoaded[agentproto.EngineClaude] {
-				return a.agent.binExtB.extBinaries[agentproto.EngineClaude].Installed, true
+			a.gwMgr().EnsureExtCLIMaps()
+			if a.agent.binExtB.ExtBinaryLoaded[agentproto.EngineClaude] {
+				return a.agent.binExtB.ExtBinaries[agentproto.EngineClaude].Installed, true
 			}
 			return false, false
 		}
 		if clSt, ok := a.claudeStatusForServer(sid); ok {
 			return clSt.Installed, true
 		}
-		a.ensureExtCLIMaps()
-		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+		a.gwMgr().EnsureExtCLIMaps()
+		if byDrv := a.agent.binExtB.ExtBinariesByServer[sid]; byDrv != nil {
 			if st, ok := byDrv[agentproto.EngineClaude]; ok {
 				return st.Installed, true
 			}
 		}
-		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+		if a.agent.binExtB.ExtBinariesServerLoaded[sid] {
 			return false, true
 		}
 		return false, false
@@ -636,23 +636,23 @@ func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed
 		if r := a.remoteDeviceSettings(sid); r != nil && r.codexAgyBins.agyBinaryLoaded {
 			return r.codexAgyBins.agyBinary.Installed, true
 		}
-		a.ensureExtCLIMaps()
-		if byDrv := a.agent.binExtB.extBinariesByServer[sid]; byDrv != nil {
+		a.gwMgr().EnsureExtCLIMaps()
+		if byDrv := a.agent.binExtB.ExtBinariesByServer[sid]; byDrv != nil {
 			if st, ok := byDrv[agentproto.EngineAntigravity]; ok {
 				return st.Installed, true
 			}
 		}
-		if a.agent.binExtB.extBinariesServerLoaded[sid] {
+		if a.agent.binExtB.ExtBinariesServerLoaded[sid] {
 			return false, true
 		}
 		return false, false
 	default:
 		if kit.IsSecondaryOptionalCLIDriver(norm) {
-			st, loaded := a.externalCLIBinaryStateForServer(sid, norm)
+			st, loaded := a.gwMgr().ExternalCLIBinaryStateForServer(sid, norm)
 			if st.Installed {
 				return true, true
 			}
-			if sid != localServerID && len(a.agent.binExtB.extModels[a.externalEngineModelsKey(sid, norm)]) > 0 {
+			if sid != localServerID && len(a.agent.binExtB.ExtModels[a.gwMgr().ExternalEngineModelsKey(sid, norm)]) > 0 {
 				return true, true
 			}
 			return false, loaded
@@ -827,7 +827,7 @@ func (a *app) modelCatalogLoadingForEngine(serverID, engine string) bool {
 		return a.antigravityLoadingForServer(sid)
 	default:
 		if kit.IsSecondaryOptionalCLIDriver(norm) {
-			return a.externalEngineModelsLoadingForServer(sid, norm)
+			return a.gwMgr().ExternalEngineModelsLoadingForServer(sid, norm)
 		}
 		return false
 	}
@@ -846,8 +846,8 @@ func (a *app) modelCatalogLoadedForEngine(serverID, engine string) bool {
 		_, ok := a.antigravityStatusForServer(sid)
 		return ok
 	default:
-		a.ensureExtCLIMaps()
-		key := a.externalEngineModelsKey(sid, norm)
-		return a.agent.binExtB.extModelsLoaded[key] || len(a.agent.binExtB.extModels[key]) > 0
+		a.gwMgr().EnsureExtCLIMaps()
+		key := a.gwMgr().ExternalEngineModelsKey(sid, norm)
+		return a.agent.binExtB.ExtModelsLoaded[key] || len(a.agent.binExtB.ExtModels[key]) > 0
 	}
 }

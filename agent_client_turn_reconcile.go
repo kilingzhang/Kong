@@ -182,10 +182,10 @@ func (a *app) mergeCompletedTurnItem(sv *agentSessionView, ev agentproto.Session
 		existing.Mentions = agentchat.CloneMentions(ti.Mentions)
 	}
 	if existing.Citations == nil && ti.Citations != nil {
-		existing.Citations = cloneAgentCitations(ti.Citations)
+		existing.Citations = agentchat.CloneCitations(ti.Citations)
 	}
 	if len(ti.Subagents) > 0 {
-		existing.Subagents = cloneAgentSubagents(ti.Subagents)
+		existing.Subagents = agentchat.CloneSubagents(ti.Subagents)
 	}
 	if len(ti.ExtensionOverlays) > 0 {
 		if existing.ExtensionOverlays == nil {
@@ -311,11 +311,11 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		Media:              agentchat.CloneMedia(ti.Media),
 		Skills:             agentchat.CloneSkills(ti.Skills),
 		Mentions:           agentchat.CloneMentions(ti.Mentions),
-		Citations:          cloneAgentCitations(ti.Citations),
-		Subagents:          cloneAgentSubagents(ti.Subagents),
+		Citations:          agentchat.CloneCitations(ti.Citations),
+		Subagents:          agentchat.CloneSubagents(ti.Subagents),
 		ApprovalOutcome:    ti.ApprovalOutcome,
 		HandlerAttribution: ti.HandlerAttribution,
-		AnsweredInput:      cloneAgentAnsweredInputRecord(ti.AnsweredInput),
+		AnsweredInput:      agentchat.CloneAnsweredInputRecord(ti.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(ti.ExtensionOverlays),
 		DetailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: ti.CompactedFromTokens,

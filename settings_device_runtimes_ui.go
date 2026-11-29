@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	extensionsui "kong/internal/ui/extensions"
@@ -24,7 +25,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 		case agentproto.EngineAntigravity:
 			a.runAntigravityBinaryRPC(method, payload, timeout)
 		default:
-			a.runExternalCLIBinaryRPC(driver, method, payload, timeout)
+			a.gwMgr().RunExternalCLIBinaryRPC(driver, method, payload, timeout)
 		}
 	}
 	sids := a.settingsMutationServerIDs()
@@ -52,7 +53,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 		if sid == localServerID {
 			continue
 		}
-		gens[sid] = a.serverGenFor(sid)
+		gens[sid] = a.gwMgr().ServerGenFor(sid)
 		if st := a.remoteDeviceSettings(sid); st != nil {
 			switch driver {
 			case agentproto.EngineCodex:
@@ -75,7 +76,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			return nil
 		}
 		gen := gens[sid]
-		if !a.hasControlBackendFor(sid) {
+		if !a.gwMgr().HasControlBackendFor(sid) {
 			a.runOnCodexBinaryMain(func() {
 				clearBusy(sid)
 				a.invalidateAllWindows()
@@ -83,19 +84,19 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			return fmt.Errorf("offline")
 		}
 		var out agentproto.ProviderBinaryState
-		_, err := a.callServerNode(ctx, sid, method, payload, &out)
+		_, err := a.gwMgr().CallServerNode(ctx, sid, method, payload, &out)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			if _, rErr := a.callServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
+			if _, rErr := a.gwMgr().CallServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 			refCancel()
 		}
 		a.runOnCodexBinaryMain(func() {
 			clearBusy(sid)
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				a.invalidateAllWindows()
 				return
 			}
@@ -103,12 +104,12 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 				switch driver {
 				case agentproto.EngineCodex:
 					if err == nil {
-						if shouldApplyBinaryRPCState(st.codexAgyBins.codexBinary, out) {
+						if agentchat.ShouldApplyBinaryRPCState(st.codexAgyBins.codexBinary, out) {
 							a.applyRemoteCodexBinaryState(sid, st, out)
 						}
 					} else {
 						next := st.codexAgyBins.codexBinary
-						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+						if refreshedOK && agentchat.ShouldApplyBinaryRPCState(next, refreshed) {
 							next = refreshed
 						}
 						if next.Driver == "" {
@@ -122,12 +123,12 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 					}
 				case agentproto.EngineAntigravity:
 					if err == nil {
-						if shouldApplyBinaryRPCState(st.codexAgyBins.agyBinary, out) {
+						if agentchat.ShouldApplyBinaryRPCState(st.codexAgyBins.agyBinary, out) {
 							a.applyRemoteAntigravityBinaryState(sid, st, out)
 						}
 					} else {
 						next := st.codexAgyBins.agyBinary
-						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+						if refreshedOK && agentchat.ShouldApplyBinaryRPCState(next, refreshed) {
 							next = refreshed
 						}
 						if next.Driver == "" {
@@ -145,14 +146,14 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 					}
 					cur := st.extKongBins.extCLIs[driver]
 					if err == nil {
-						if shouldApplyBinaryRPCState(cur, out) {
+						if agentchat.ShouldApplyBinaryRPCState(cur, out) {
 							st.extKongBins.extCLIs[driver] = out
 							st.extKongBins.extCLILoaded = true
 							a.mirrorRemoteExternalCLIBinary(sid, out)
 						}
 					} else {
 						next := cur
-						if refreshedOK && shouldApplyBinaryRPCState(next, refreshed) {
+						if refreshedOK && agentchat.ShouldApplyBinaryRPCState(next, refreshed) {
 							next = refreshed
 						}
 						if next.Driver == "" {
@@ -241,23 +242,23 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 	}
 
 	a.fanOutDeviceMutationTimeout(remoteIDs, 20*time.Second, func(ctx context.Context, sid string) error {
-		if !a.hasControlBackendFor(sid) {
+		if !a.gwMgr().HasControlBackendFor(sid) {
 			return fmt.Errorf("offline")
 		}
 		snap := snaps[sid]
 		var cOut agentproto.ProviderBinaryState
-		if _, err := a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
+		if _, err := a.gwMgr().CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineCodex, "config": snap.codex}, &cOut); err != nil {
 			return err
 		}
 		var aOut agentproto.ProviderBinaryState
-		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
+		_, _ = a.gwMgr().CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": snap.agy}, &aOut)
 		var extMap map[string]agentproto.ProviderBinaryState
-		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{
+		_, _ = a.gwMgr().CallServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
 			"check_interval_hours": intervalHours,
 		}, &extMap)
-		a.runServerMain(func() {
+		a.gwMgr().RunServerMain(func() {
 			if r := a.remoteDeviceSettings(sid); r != nil {
 				if cOut.Driver != "" {
 					r.codexAgyBins.codexBinary = cOut
@@ -274,7 +275,7 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 						a.mirrorRemoteExternalCLIBinary(sid, b)
 					}
 				}
-				if nc, ok := a.nodeConfigFor(sid); ok {
+				if nc, ok := a.gwMgr().NodeConfigFor(sid); ok {
 					nc.Integrations.RuntimeUpdatePolicy = policy
 					nc.Integrations.RuntimeCheckIntervalHours = intervalHours
 					nc.Integrations.AutoUpdateEngines = autoUpdate
@@ -295,7 +296,7 @@ type appNodeCaller struct {
 }
 
 func (c appNodeCaller) Call(ctx context.Context, method string, params, out any) (uint64, error) {
-	return c.a.callServerNode(ctx, c.sid, method, params, out)
+	return c.a.gwMgr().CallServerNode(ctx, c.sid, method, params, out)
 }
 
 func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Duration, fn func(ctx context.Context, cli nodeCallClient) (func(), error)) {
@@ -328,14 +329,14 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 
 	a.fanOutDeviceMutationTimeout(activeIDs, timeout, func(ctx context.Context, sid string) error {
 		if sid == localServerID {
-			if !a.hasControlBackendFor(localServerID) {
+			if !a.gwMgr().HasControlBackendFor(localServerID) {
 				return fmt.Errorf("offline")
 			}
 			caller := appNodeCaller{a: a, sid: localServerID}
 			applyUI, err := fn(ctx, caller)
 			var snap kongrpc.PluginCatalogOutput
 			_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
-			a.runServerMain(func() {
+			a.gwMgr().RunServerMain(func() {
 				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
 					a.subsystems.extUI.ApplySnapshot(snap.Extensions, snap.Catalog)
 				}
@@ -349,8 +350,8 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 			})
 			return err
 		}
-		if !a.hasControlBackendFor(sid) {
-			a.runServerMain(func() {
+		if !a.gwMgr().HasControlBackendFor(sid) {
+			a.gwMgr().RunServerMain(func() {
 				if st := a.remoteDeviceSettings(sid); st != nil {
 					st.extCatalogState.extBusyID = ""
 					st.extCatalogState.extBusyAction = ""
@@ -365,7 +366,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 		applyUI, err := fn(ctx, caller)
 		var snap kongrpc.PluginCatalogOutput
 		_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
-		a.runServerMain(func() {
+		a.gwMgr().RunServerMain(func() {
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				st.extCatalogState.extBusyID = ""
 				st.extCatalogState.extBusyAction = ""
@@ -545,15 +546,15 @@ func (a *app) renderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.C
 	}
 	target := a.effectiveSettingsTarget()
 	if target != localServerID {
-		conn, ok := a.remoteConnSnapshot(target)
-		if !ok || !conn.connected {
-			devName := a.serverLabel(target)
+		conn, ok := a.gwMgr().RemoteConnSnapshot(target)
+		if !ok || !conn.Connected {
+			devName := a.gwMgr().ServerLabel(target)
 			ui.Row(c.Key("settings-remote-offline-banner")).FillWidth().Padding(10, 14).Margin(0, 0, 14, 0).
 				Radius(10).Background(p.Warning.Alpha(.08)).Border(1, p.Warning.Alpha(.28)).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
 				ui.Text(c, tx.SettingsTargetOfflineBanner(devName)).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0)
 				kit.SettingsButton(c, "settings-remote-banner-retry", p, tx.RemoteRetry()).
-					OnClick(func() { a.retryRemoteHostAsync(target) })
+					OnClick(func() { a.gwMgr().RetryRemoteHostAsync(target) })
 			})
 		}
 	}
@@ -568,12 +569,12 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 	rhText := func(key string) string { return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil) }
 
 	st := a.remoteDeviceSettings(serverID)
-	conn, _ := a.remoteConnSnapshot(serverID)
-	if conn.connected {
+	conn, _ := a.gwMgr().RemoteConnSnapshot(serverID)
+	if conn.Connected {
 		a.refreshRemoteDeviceHostStatusAsync(serverID, false)
 	}
-	disabled := !conn.connected || st.formState.busy
-	devLabel := a.serverLabel(serverID)
+	disabled := !conn.Connected || st.formState.busy
+	devLabel := a.gwMgr().ServerLabel(serverID)
 
 	kit.SettingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
 	kit.SettingsCard(c, card, func() {

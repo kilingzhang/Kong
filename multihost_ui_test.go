@@ -39,7 +39,7 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	var failGit atomic.Bool
 
 	app := newApp()
-	app.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
+	app.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
 	host := kongproto.HostRecord{ID: "test-remote-git", Label: "Test Remote"}
 	fg := newFakeGateway("ingress")
 	fg.HandleNode(host.ID, "fs.git_info", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
@@ -54,10 +54,10 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 		return kongrpc.FSGitInfoOutput{IsRepo: true, Root: "/repo", Branch: "main"}, nil
 	})
 	app.setTestGateway(fg)
-	app.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	app.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: host.ID, Label: host.Label, Online: true},
 	})
-	defer app.shutdownRemoteHub()
+	defer app.gwMgr().ShutdownRemoteHub()
 
 	proj := agentproto.Project{ID: qualifyServerEntityID(host.ID, "proj-1"), RootPath: "/repo"}
 
@@ -110,7 +110,7 @@ func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
 	var failSummary atomic.Bool
 
 	app := newApp()
-	app.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
+	app.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
 	host := kongproto.HostRecord{ID: "test-remote-summary", Label: "Test Remote"}
 	fg := newFakeGateway("ingress")
 	fg.HandleNode(host.ID, "fs.git_summary", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
@@ -121,10 +121,10 @@ func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
 		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: "/repo", Branch: "develop"}, nil
 	})
 	app.setTestGateway(fg)
-	app.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	app.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: host.ID, Label: host.Label, Online: true},
 	})
-	defer app.shutdownRemoteHub()
+	defer app.gwMgr().ShutdownRemoteHub()
 
 	sum, _, errMsg := app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
 	if errMsg != "" || !sum.IsRepo || sum.Branch != "develop" || summaryCalls.Load() != 1 {
@@ -169,29 +169,29 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	}
 
 	a := newApp()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}},
 		{ID: "ts-node", Label: "TS Node", Endpoints: []string{"https://ts-node.tail.ts.net"}},
 	}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[0], connected: true, transportKind: "ssh"}}
-	a.gw.nodes["ts-node"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[1], connected: true, transportKind: "tailscale"}}
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{Record: a.gw.Hosts[0], Connected: true, TransportKind: "ssh"}}
+	a.gw.Nodes["ts-node"] = &meshNodeState{ServerConnState: serverConnState{Record: a.gw.Hosts[1], Connected: true, TransportKind: "tailscale"}}
 
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
 		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread"}},
 	})
-	a.recordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
 		Projects:         []agentproto.Project{{ID: "p-gpu", Name: "cuda-kernel", RootPath: "/home/example/cuda"}},
 		Sessions:         []agentproto.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "GPU Thread"}},
 		ArchivedSessions: []agentproto.Session{{ID: "s-gpu-arch", ProjectID: "p-gpu", Title: "Archived GPU"}},
 	})
-	a.recordServerAgentIndex("ts-node", agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex("ts-node", agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-ts", Name: "api-srv", RootPath: "/srv/api"}},
 		Sessions: []agentproto.Session{{ID: "s-ts", ProjectID: "p-ts", Title: "Tailscale Thread"}},
 	})
 
 	// Updating local index again must preserve remote projects, sessions, and archived sessions.
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-local", Name: "local-mac", RootPath: "/Users/example/kong"}},
 		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread Updated"}},
 	})
@@ -207,7 +207,7 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	}
 
 	// Verify routeCodexRPC unwraps qualified IDs and qualifyCodexRawPayload re-qualifies responses.
-	routedSID, wireParams := a.routeAgentRPC(localServerID, map[string]any{
+	routedSID, wireParams := a.gwMgr().RouteAgentRPC(localServerID, map[string]any{
 		"session_id": "@gpu-box/s-gpu",
 		"project_id": "@gpu-box/p-gpu",
 	})
@@ -218,7 +218,7 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	if !ok || strings.Contains(string(rawBytes), "@gpu-box/") {
 		t.Fatalf("expected unwrapped wire params, got %s", string(rawBytes))
 	}
-	resp := qualifyAgentRawPayload("gpu-box", json.RawMessage(`{"session":{"id":"s-new","project_id":"p-gpu"}}`))
+	resp := gateway.QualifyAgentRawPayload("gpu-box", json.RawMessage(`{"session":{"id":"s-new","project_id":"p-gpu"}}`))
 	if !strings.Contains(string(resp), `"@gpu-box/s-new"`) || !strings.Contains(string(resp), `"@gpu-box/p-gpu"`) {
 		t.Fatalf("expected qualified response payload, got %s", string(resp))
 	}
@@ -233,9 +233,9 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff) // Animation Style: Off
-	a.server.connected = true
+	a.server.Connected = true
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-loc", Name: "local-repo", RootPath: "/tmp/local-repo"}},
 		Sessions: []agentproto.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: now - 1000}},
 	})
@@ -250,28 +250,28 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	}
 
 	// Enable multi-host mode with SSH (connected), Tailscale (needs install), and TCP (offline).
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}},
 		{ID: "ts-node", Label: "Tailnet Mac", Endpoints: []string{"https://mac.tail.ts.net"}},
 		{ID: "edge-vm", Label: "Edge VM", Endpoints: []string{"tcp://10.0.0.8:9800"}},
 	}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		connected:     true,
-		transportKind: "ssh",
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Connected:     true,
+		TransportKind: "ssh",
 	}}
-	a.gw.nodes["ts-node"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[1],
-		transportKind: "tailscale",
+	a.gw.Nodes["ts-node"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[1],
+		TransportKind: "tailscale",
 	}}
-	a.gw.nodes["edge-vm"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[2],
-		lastErr:       "connection refused",
-		transportKind: "tcp",
+	a.gw.Nodes["edge-vm"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[2],
+		LastErr:       "connection refused",
+		TransportKind: "tcp",
 	}}
-	a.gw.mu.Unlock()
-	a.recordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
+	a.gw.Mu.Unlock()
+	a.gwMgr().RecordServerAgentIndex("gpu-box", agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "p-gpu", Name: "remote-ml", RootPath: "/home/example/ml"},
 			{ID: "p-idle", Name: "Idle Repo", RootPath: "/home/example/idle"},
@@ -391,9 +391,9 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-loc", Name: "Kong", RootPath: "/tmp/kong"}},
 		Sessions: []agentproto.Session{{
 			ID:        "s-loc",
@@ -408,11 +408,11 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 		}},
 	})
 	remote := kongproto.HostRecord{ID: "gih", Label: "kong-lab-pc-01", Endpoints: []string{"ssh://dev@gih"}}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{remote}
-	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
-	a.gw.mu.Unlock()
-	a.recordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{remote}
+	a.gw.Nodes[remote.ID] = &meshNodeState{ServerConnState: serverConnState{Record: remote, Connected: true, TransportKind: "ssh"}}
+	a.gw.Mu.Unlock()
+	a.gwMgr().RecordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-rem", Name: "utility-x-cli", RootPath: "/srv/utility-x-cli"}},
 		Sessions: []agentproto.Session{{
 			ID:        "s-rem",
@@ -506,7 +506,7 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 		tt.Frame()
 	}
 
-	monRect, monOK := tt.Find(a.msg().SidebarMachineScope(a.serverLabel(remote.ID)))
+	monRect, monOK := tt.Find(a.msg().SidebarMachineScope(a.gwMgr().ServerLabel(remote.ID)))
 	if !monOK {
 		t.Fatalf("missing monitor icon rect, texts=%v", tt.Texts())
 	}
@@ -551,11 +551,11 @@ func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	tx := a.msg()
 
 	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
-	a.recordLocalAgentIndex(env.svc.Index())
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true, TransportKind: "ssh"}}
+	a.gwMgr().RecordLocalAgentIndex(env.svc.Index())
 	now := time.Now().UnixMilli()
-	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "remote-project", Name: "Remote Repo"}},
 		Sessions: []agentproto.Session{
 			{ID: "remote-pin", ProjectID: "remote-project", Title: "Remote pinned session", PinnedAt: &now, PinOrderKey: "a"},
@@ -644,9 +644,9 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 
 	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
 	host2 := kongproto.HostRecord{ID: "gpu", Label: "GPU Box"}
-	a.gw.hosts = []kongproto.HostRecord{host, host2}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
-	a.gw.nodes[host2.ID] = &meshNodeState{serverConnState: serverConnState{record: host2, connected: true, transportKind: "ssh"}}
+	a.gw.Hosts = []kongproto.HostRecord{host, host2}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true, TransportKind: "ssh"}}
+	a.gw.Nodes[host2.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host2, Connected: true, TransportKind: "ssh"}}
 	localIdx := env.svc.Index()
 	localIdx.Sessions = append(localIdx.Sessions, agentproto.Session{
 		ID:        "local-settled",
@@ -657,8 +657,8 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 		CreatedAt: localSettledUpdated,
 		Lineage:   agentproto.SessionLineage{ForkedFromID: "parent-sess"},
 	})
-	a.recordLocalAgentIndex(localIdx)
-	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(localIdx)
+	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "remote-project", Name: "Remote Repo"}},
 		Sessions: []agentproto.Session{{
 			ID:        "remote-settled",
@@ -669,7 +669,7 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 			CreatedAt: remoteSettledUpdated,
 		}},
 	})
-	a.recordServerAgentIndex(host2.ID, agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex(host2.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "gpu-project", Name: "GPU Repo"}},
 		Sessions: []agentproto.Session{{
 			ID:        "remote-settled-short",
@@ -801,7 +801,7 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHosts.ProbeLoaded = true
 	a.subsystems.devices.RemoteHosts.SSHCaps = sshconfig.ClientCapabilities{
 		Available:       true,
@@ -843,7 +843,7 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	a.subsystems.devices.RemoteHosts.EditorOpen = false
 
 	// Verify ~/.ssh/config import modal with deduplication.
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "already", Label: "prod-1", Endpoints: []string{"ssh://prod-1"}},
 	}
 	a.subsystems.devices.RemoteHosts.SSHImport.ImportOpen = true
@@ -881,25 +881,25 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.OnboardingCompleted = true
 	a.prefs.Interface.Language = "en"
-	a.server.client = localClient
-	a.server.connected = true
-	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.server.Client = localClient
+	a.server.Connected = true
+	a.server.Status = localBoot.ServerStatus
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[gpuSID] = &meshNodeState{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[gpuSID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: rec.ID, HostID: remoteStatus.HostID, Label: "GPU Box", Online: true},
-		serverConnState: serverConnState{
-			record:        rec,
-			connected:     true,
-			transportKind: "tcp",
-			status:        remoteStatus,
+		ServerConnState: serverConnState{
+			Record:        rec,
+			Connected:     true,
+			TransportKind: "tcp",
+			Status:        remoteStatus,
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
-	if !a.usesGatewayFS(gpuSID) || a.canOpenInLocalHostShell(gpuSID) {
+	if !a.gwMgr().UsesGatewayFS(gpuSID) || a.gwMgr().CanOpenInLocalHostShell(gpuSID) {
 		t.Fatal("expected usesGatewayFS(gpu-box) == true and canOpenInLocalHostShell == false when HostID differs")
 	}
 
@@ -913,7 +913,7 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	if err := os.WriteFile(imgLocal, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	stagedAtts, stagedMedia, err := a.stageRemoteTurnAttachments(
+	stagedAtts, stagedMedia, err := a.gwMgr().StageRemoteTurnAttachments(
 		ctx,
 		gpuSID,
 		[]string{attLocal},
@@ -1136,26 +1136,26 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.client = localClient
-	a.server.connected = true
-	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.server.Client = localClient
+	a.server.Connected = true
+	a.server.Status = localBoot.ServerStatus
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[remoteSID] = &meshNodeState{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[remoteSID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: rec.ID, HostID: remoteStatus.HostID, Label: "remote-mac", Online: true},
-		serverConnState: serverConnState{
-			record:        rec,
-			gen:           connGen,
-			connected:     true,
-			transportKind: "tcp",
-			status:        remoteStatus,
+		ServerConnState: serverConnState{
+			Record:        rec,
+			Gen:           connGen,
+			Connected:     true,
+			TransportKind: "tcp",
+			Status:        remoteStatus,
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
-	a.recordServerAgentIndex(remoteSID, agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex(remoteSID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-07", Name: "07", RootPath: remoteProjDir}},
 		Sessions: []agentproto.Session{{ID: "s-07", ProjectID: "p-07", Title: "在吗", UpdatedAt: 300}},
 	})
@@ -1195,7 +1195,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 			Cwd:            remoteProjDir,
 		}},
 	})
-	a.handleMeshNodeEvent(remoteSID, kongrpc.SequencedEvent{
+	a.gwMgr().HandleMeshNodeEvent(remoteSID, kongrpc.SequencedEvent{
 		Type: "terminal_index_changed",
 		Data: inFlightPayload,
 	})
@@ -1213,7 +1213,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 		for {
 			select {
 			case ev := <-evCh:
-				a.handleMeshNodeEvent(remoteSID, ev)
+				a.gwMgr().HandleMeshNodeEvent(remoteSID, ev)
 			default:
 				goto drained
 			}
@@ -1236,7 +1236,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	for {
 		select {
 		case ev := <-evCh:
-			a.handleMeshNodeEvent(remoteSID, ev)
+			a.gwMgr().HandleMeshNodeEvent(remoteSID, ev)
 		default:
 			goto doneDrain
 		}
@@ -1259,33 +1259,33 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
-	if got := classifyEndpointTransport("https://mac.tail123.ts.net"); got != "tailscale" {
+	if got := gateway.ClassifyEndpointTransport("https://mac.tail123.ts.net"); got != "tailscale" {
 		t.Fatalf("official ts.net endpoint = %q, want tailscale", got)
 	}
-	if got := classifyEndpointTransport("https://api.example.com"); got != "https" {
+	if got := gateway.ClassifyEndpointTransport("https://api.example.com"); got != "https" {
 		t.Fatalf("ordinary https endpoint = %q, want https", got)
 	}
-	if got := classifyEndpointTransportWithNetwork("https://office-mac-remote.ts.example.net", kongproto.NetworkStatus{
+	if got := gateway.ClassifyEndpointTransportWithNetwork("https://office-mac-remote.ts.example.net", kongproto.NetworkStatus{
 		DNSName: "office-mac.ts.example.net",
 	}); got != "tailscale" {
 		t.Fatalf("headscale peer sharing local MagicDNS suffix = %q, want tailscale", got)
 	}
-	if got := classifyEndpointTransportWithNetwork("https://api.example.com", kongproto.NetworkStatus{
+	if got := gateway.ClassifyEndpointTransportWithNetwork("https://api.example.com", kongproto.NetworkStatus{
 		DNSName: "office-mac.ts.example.net",
 	}); got != "https" {
 		t.Fatalf("non-tailnet https endpoint should stay https, got %q", got)
 	}
-	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
+	if got := gateway.ClassifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
 		You: &kongproto.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
 	}); got != "tailscale" {
 		t.Fatalf("connected tsnet principal = %q, want tailscale", got)
 	}
-	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
+	if got := gateway.ClassifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
 		Network: kongproto.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
 	}); got != "tailscale" {
 		t.Fatalf("connected matching Network.DNSName = %q, want tailscale", got)
 	}
-	if got := classifyConnectedTransport("https://api.example.com", kongproto.ServerStatus{
+	if got := gateway.ClassifyConnectedTransport("https://api.example.com", kongproto.ServerStatus{
 		You:     &kongproto.Principal{Kind: "paired_bearer", Transport: "tcp", Path: "tcp"},
 		Network: kongproto.NetworkStatus{DNSName: "other.ts.example.net"},
 	}); got != "https" {
@@ -1297,8 +1297,8 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running: true,
 		Network: kongproto.NetworkStatus{
 			SignedIn: true,
@@ -1311,21 +1311,21 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 		Label:     "office-mac",
 		Endpoints: []string{"https://office-mac-remote.ts.example.net"},
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{devRemoteRec}
-	a.gw.nodes[devRemoteRec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         devRemoteRec,
-		connected:      true,
-		activeEndpoint: "https://office-mac-remote.ts.example.net",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{devRemoteRec}
+	a.gw.Nodes[devRemoteRec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         devRemoteRec,
+		Connected:      true,
+		ActiveEndpoint: "https://office-mac-remote.ts.example.net",
 		// Simulate stale pre-connect classification to ensure hostTransportKind still resolves Tailscale.
-		transportKind: "https",
-		status: kongproto.ServerStatus{
+		TransportKind: "https",
+		Status: kongproto.ServerStatus{
 			Running: true,
 			You:     &kongproto.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
 			Network: kongproto.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	// Verify Settings -> Devices & Network badge shows Tailscale (and NOT HTTPS).
 	for idx, cat := range settingsui.Categories {
@@ -1367,45 +1367,45 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.winLifecycle.runtimeReady = true
-	a.server.connected = false
-	a.server.connLife.stopRequested = true
+	a.server.Connected = false
+	a.server.ConnLife.StopRequested = true
 
 	remoteRec := kongproto.HostRecord{
 		ID:        "host:office-mac",
 		Label:     "office-mac",
 		Endpoints: []string{"https://office-mac-remote.ts.example.net"},
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{remoteRec}
-	a.gw.nodes[remoteRec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:        remoteRec,
-		connected:     true,
-		transportKind: "tailscale",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{remoteRec}
+	a.gw.Nodes[remoteRec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        remoteRec,
+		Connected:     true,
+		TransportKind: "tailscale",
 	}}
-	a.gw.mu.Unlock()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gw.Mu.Unlock()
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "p-local", Name: "Kong", RootPath: projDir}},
 		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "客户端与服务端日志位置确认", UpdatedAt: time.Now().UnixMilli()}},
 	})
 
 	// 1. Verify hostNotConnectedError formats localized strings in zh-Hans and EN (never raw "not connected to host").
-	if got := a.formatAppError(hostNotConnectedError{serverID: localServerID}); got != "Kong 服务未连接" {
+	if got := a.gwMgr().FormatAppError(hostNotConnectedError{ServerID: localServerID}); got != "Kong 服务未连接" {
 		t.Fatalf("zh-Hans local hostNotConnectedError = %q, want %q", got, "Kong 服务未连接")
 	}
-	if got := a.formatAppError(hostNotConnectedError{serverID: remoteRec.ID}); got != "未连接到 office-mac，正在重连…" {
+	if got := a.gwMgr().FormatAppError(hostNotConnectedError{ServerID: remoteRec.ID}); got != "未连接到 office-mac，正在重连…" {
 		t.Fatalf("zh-Hans remote hostNotConnectedError = %q, want %q", got, "未连接到 office-mac，正在重连…")
 	}
 	a.prefs.Interface.Language = "en"
-	if got := a.formatAppError(hostNotConnectedError{serverID: localServerID}); got != "Kong Server offline" {
+	if got := a.gwMgr().FormatAppError(hostNotConnectedError{ServerID: localServerID}); got != "Kong Server offline" {
 		t.Fatalf("EN local hostNotConnectedError = %q, want %q", got, "Kong Server offline")
 	}
-	if got := a.formatAppError(hostNotConnectedError{serverID: remoteRec.ID}); got != "Not connected to office-mac. Reconnecting…" {
+	if got := a.gwMgr().FormatAppError(hostNotConnectedError{ServerID: remoteRec.ID}); got != "Not connected to office-mac. Reconnecting…" {
 		t.Fatalf("EN remote hostNotConnectedError = %q, want %q", got, "Not connected to office-mac. Reconnecting…")
 	}
 
 	// 2. A cached local session remains visible while the disconnect toast uses the selected language.
 	a.prefs.Interface.Language = "zh-Hans"
-	a.shell().QueueErrorToast(hostNotConnectedError{serverID: localServerID})
+	a.shell().QueueErrorToast(hostNotConnectedError{ServerID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("客户端与服务端日志位置确认") {
 		t.Fatalf("expected cached local session while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())
@@ -1466,10 +1466,10 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	}
 
 	// Simulate local connection in flight when archive RPC starts.
-	a.server.connected = false
-	a.server.client = nil
-	a.server.connecting = true
-	a.beginLocalConnectWait()
+	a.server.Connected = false
+	a.server.Client = nil
+	a.server.Connecting = true
+	a.gwMgr().BeginLocalConnectWait()
 
 	rpcErrCh := make(chan error, 1)
 	var archivedOut struct {
@@ -1478,21 +1478,21 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	go func() {
 		rCtx, rCancel := context.WithTimeout(ctx, 3*time.Second)
 		defer rCancel()
-		_, rErr := a.callAgentRPC(rCtx, localServerID, "agent.session.archive", map[string]any{
+		_, rErr := a.gwMgr().CallAgentRPC(rCtx, localServerID, "agent.session.archive", map[string]any{
 			"session_id": createdSess.Session.ID,
 		}, &archivedOut)
 		rpcErrCh <- rErr
 	}()
 
 	time.Sleep(40 * time.Millisecond)
-	a.finishLocalConnectWait(cl)
+	a.gwMgr().FinishLocalConnectWait(cl)
 
 	if rErr := <-rpcErrCh; rErr != nil {
 		t.Fatalf("expected callCodexRPC(archive) to succeed after awaiting local connect, got: %v", rErr)
 	}
-	a.server.client = cl
-	a.server.connected = true
-	a.server.connecting = false
+	a.server.Client = cl
+	a.server.Connected = true
+	a.server.Connecting = false
 	if len(archivedOut.Index.ArchivedSessions) != 1 || archivedOut.Index.ArchivedSessions[0].ID != createdSess.Session.ID {
 		t.Fatalf("expected archived session %q in snapshot, got %+v", createdSess.Session.ID, archivedOut.Index.ArchivedSessions)
 	}
@@ -1500,24 +1500,24 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 
 func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
-	defer a.shutdownRemoteHub()
+	a.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	sid := "host:delta-remote"
-	baseSnap := qualifyAgentIndex(sid, agentproto.IndexSnapshot{
+	baseSnap := gateway.QualifyAgentIndex(sid, agentproto.IndexSnapshot{
 		Revision: 5,
 		Projects: []agentproto.Project{{ID: "proj-1", Name: "RemoteProj", RootPath: "/srv/app"}},
 		Sessions: []agentproto.Session{
 			{ID: "sess-1", ProjectID: "proj-1", Title: "Initial", UpdatedAt: 100},
 		},
 	})
-	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:     kongproto.HostRecord{ID: sid, Label: "Remote Delta"},
-		connected:  true,
-		gen:        3,
-		agentIndex: baseSnap,
+	a.gw.Nodes[sid] = &meshNodeState{ServerConnState: serverConnState{
+		Record:     kongproto.HostRecord{ID: sid, Label: "Remote Delta"},
+		Connected:  true,
+		Gen:        3,
+		AgentIndex: baseSnap,
 	}}
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 
 	delta := agentproto.IndexDelta{
 		BaseRevision: 5,
@@ -1528,11 +1528,11 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 		},
 	}
 	raw, _ := json.Marshal(delta)
-	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: raw})
+	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: raw})
 
-	a.gw.mu.RLock()
-	gotIdx := a.gw.nodes[sid].agentIndex
-	a.gw.mu.RUnlock()
+	a.gw.Mu.RLock()
+	gotIdx := a.gw.Nodes[sid].AgentIndex
+	a.gw.Mu.RUnlock()
 	if gotIdx.Revision != 6 || len(gotIdx.Sessions) != 2 {
 		t.Fatalf("expected rev=6 with 2 qualified sessions, got rev=%d len=%d", gotIdx.Revision, len(gotIdx.Sessions))
 	}
@@ -1547,8 +1547,8 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 
 func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
-	defer a.shutdownRemoteHub()
+	a.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	const sid = "host:peer-dev"
 	fg := newFakeGateway("host:local-ingress")
@@ -1556,10 +1556,10 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 		return json.RawMessage("{}"), nil
 	})
 	a.setTestGateway(fg)
-	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongproto.HostRecord{ID: sid, Label: "Dev"},
-		connected: true,
-		gen:       1,
+	a.gw.Nodes[sid] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    kongproto.HostRecord{ID: sid, Label: "Dev"},
+		Connected: true,
+		Gen:       1,
 	}}
 
 	snap := agentproto.IndexSnapshot{
@@ -1570,13 +1570,13 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 			{ID: "sess-2", ProjectID: "proj-dev", Title: "Sibling", UpdatedAt: 100},
 		},
 	}
-	a.recordServerAgentIndex(sid, snap)
+	a.gwMgr().RecordServerAgentIndex(sid, snap)
 
 	assertPeerIntact := func(stage string) {
 		t.Helper()
-		a.gw.mu.RLock()
-		got := a.gw.nodes[sid].agentIndex
-		a.gw.mu.RUnlock()
+		a.gw.Mu.RLock()
+		got := a.gw.Nodes[sid].AgentIndex
+		a.gw.Mu.RUnlock()
 		if got.Revision != 10 || len(got.Projects) != 1 || len(got.Sessions) != 2 {
 			t.Fatalf("%s: expected peer index preserved (rev=10, 1 proj, 2 sessions), got rev=%d proj=%d sess=%d",
 				stage, got.Revision, len(got.Projects), len(got.Sessions))
@@ -1587,11 +1587,11 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	}
 
 	// Nil, empty, and stale mutation snapshots must never clear or roll back peer state.
-	a.recordMutationAgentIndex(sid, nil)
+	a.gwMgr().RecordMutationAgentIndex(sid, nil)
 	assertPeerIntact("nil mutation index")
-	a.recordMutationAgentIndex(sid, &agentproto.IndexSnapshot{})
+	a.gwMgr().RecordMutationAgentIndex(sid, &agentproto.IndexSnapshot{})
 	assertPeerIntact("empty mutation index")
-	a.recordMutationAgentIndex(sid, &agentproto.IndexSnapshot{
+	a.gwMgr().RecordMutationAgentIndex(sid, &agentproto.IndexSnapshot{
 		Revision: 5,
 		Projects: []agentproto.Project{{ID: "proj-stale", Name: "Stale", RootPath: "/tmp/stale"}},
 	})
@@ -1619,7 +1619,7 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 		Profiles:         []agentproto.ExecutionProfile{{ID: "prof-fast", Driver: agentproto.EngineCodex, Model: "gpt-5.4"}},
 	}
 	rawDelta, _ := json.Marshal(profileDelta)
-	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})
+	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})
 	if st := a.settingsDeferred.remoteDevices[sid]; st == nil || !st.extCatalogState.profilesLoaded || len(st.profiles) != 1 || st.profiles[0].ID != "prof-fast" {
 		t.Fatalf("expected remoteDevices[%q] profiles updated from agent_index_delta, got %+v", sid, st)
 	}

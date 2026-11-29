@@ -128,7 +128,7 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	}}
 	sv.rebuildItemIndexes()
 	// Simulate a server build that predates codex.session.older_turns.
-	a.server.gen = 3
+	a.server.Gen = 3
 	sv.OlderPull.OlderUnsupportedGen = 3
 	tt.Frame()
 
@@ -152,7 +152,7 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 
 	// A server restart bumps the generation, which clears the stale state so
 	// the control and the scroll trigger work again without a new session.
-	a.server.gen = 4
+	a.server.Gen = 4
 	if a.agentOlderUnsupported(sess.ID, sv) {
 		t.Fatal("older-turn support should recover after the server reconnects")
 	}

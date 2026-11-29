@@ -31,14 +31,14 @@ func (a *app) applyAntigravityStatus(serverID string, st agentproto.AntigravityS
 		}
 		return
 	}
-	a.gw.mu.Lock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		cur.providers.antigravityStatus = st
-		cur.providers.antigravityLoaded = true
-		cur.providers.antigravityLoading = false
-		cur.providers.antigravityUpdatedAt = now
+	a.gw.Mu.Lock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		cur.Providers.AntigravityStatus = st
+		cur.Providers.AntigravityLoaded = true
+		cur.Providers.AntigravityLoading = false
+		cur.Providers.AntigravityUpdatedAt = now
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	if st.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentproto.AntigravityAuthPhaseVerifying {
 		if r := a.remoteDeviceSettings(sid); r != nil {
 			r.agyForm.callbackURL = ""
@@ -51,10 +51,10 @@ func (a *app) antigravityStatusForServer(serverID string) (agentproto.Antigravit
 	if sid == localServerID {
 		return a.agent.providerStat.antigravity, a.agent.providerStat.antigravityLoaded
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		return cur.providers.antigravityStatus, cur.providers.antigravityLoaded
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		return cur.Providers.AntigravityStatus, cur.Providers.AntigravityLoaded
 	}
 	return agentproto.AntigravityStatus{}, false
 }
@@ -64,10 +64,10 @@ func (a *app) antigravityLoadingForServer(serverID string) bool {
 	if sid == localServerID {
 		return a.agent.providerStat.antigravityLoading
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		return cur.providers.antigravityLoading
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		return cur.Providers.AntigravityLoading
 	}
 	return false
 }
@@ -78,11 +78,11 @@ func (a *app) antigravityStatusStaleForServer(serverID string, maxAge time.Durat
 	if sid == localServerID {
 		updatedAt = a.agent.providerStat.antigravityUpdatedAt
 	} else {
-		a.gw.mu.RLock()
-		if cur := a.gw.nodes[sid]; cur != nil {
-			updatedAt = cur.providers.antigravityUpdatedAt
+		a.gw.Mu.RLock()
+		if cur := a.gw.Nodes[sid]; cur != nil {
+			updatedAt = cur.Providers.AntigravityUpdatedAt
 		}
-		a.gw.mu.RUnlock()
+		a.gw.Mu.RUnlock()
 	}
 	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
 }
@@ -93,7 +93,7 @@ func (a *app) refreshAntigravityStatusAsync() {
 
 func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	if sid == localServerID {
@@ -102,27 +102,27 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		}
 		a.agent.providerStat.antigravityLoading = true
 	} else {
-		a.gw.mu.Lock()
-		cur := a.gw.nodes[sid]
-		if cur == nil || cur.providers.antigravityLoading {
-			a.gw.mu.Unlock()
+		a.gw.Mu.Lock()
+		cur := a.gw.Nodes[sid]
+		if cur == nil || cur.Providers.AntigravityLoading {
+			a.gw.Mu.Unlock()
 			return
 		}
-		cur.providers.antigravityLoading = true
-		a.gw.mu.Unlock()
+		cur.Providers.AntigravityLoading = true
+		a.gw.Mu.Unlock()
 	}
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	statusTimeout := 12 * time.Second
 	refreshTimeout := 30 * time.Second
 	if sid != localServerID {
 		statusTimeout = 20 * time.Second
 		refreshTimeout = 45 * time.Second
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
 		defer cancel()
 		var stSnap agentproto.ProviderStatusSnapshot
-		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineAntigravity,
 		}, &stSnap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](stSnap)
@@ -141,21 +141,21 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 					a.agent.providerStat.antigravityAutoRefreshed = true
 				}
 			} else {
-				a.gw.mu.Lock()
-				if cur := a.gw.nodes[sid]; cur != nil && cur.gen == gen {
-					alreadyTried = cur.providers.antigravityAutoRefreshed
+				a.gw.Mu.Lock()
+				if cur := a.gw.Nodes[sid]; cur != nil && cur.Gen == gen {
+					alreadyTried = cur.Providers.AntigravityAutoRefreshed
 					if !alreadyTried {
-						cur.providers.antigravityAutoRefreshed = true
+						cur.Providers.AntigravityAutoRefreshed = true
 					}
 				} else {
 					alreadyTried = true
 				}
-				a.gw.mu.Unlock()
+				a.gw.Mu.Unlock()
 			}
 			if !alreadyTried {
 				initialSnap := st
 				applyInitial := func() {
-					if a.serverGenFor(sid) != gen {
+					if a.gwMgr().ServerGenFor(sid) != gen {
 						return
 					}
 					if sid == localServerID {
@@ -164,12 +164,12 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 							a.agent.providerStat.antigravityLoaded = true
 						}
 					} else {
-						a.gw.mu.Lock()
-						if cur := a.gw.nodes[sid]; cur != nil && len(cur.providers.antigravityStatus.Models) == 0 {
-							cur.providers.antigravityStatus = initialSnap
-							cur.providers.antigravityLoaded = true
+						a.gw.Mu.Lock()
+						if cur := a.gw.Nodes[sid]; cur != nil && len(cur.Providers.AntigravityStatus.Models) == 0 {
+							cur.Providers.AntigravityStatus = initialSnap
+							cur.Providers.AntigravityLoaded = true
 						}
-						a.gw.mu.Unlock()
+						a.gw.Mu.Unlock()
 					}
 					a.invalidateAllWindows()
 				}
@@ -181,7 +181,7 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 
 				refCtx, refCancel := context.WithTimeout(context.Background(), refreshTimeout)
 				var refSnap agentproto.ProviderStatusSnapshot
-				_, refErr := a.callServerNode(refCtx, sid, "provider.refresh", map[string]any{
+				_, refErr := a.gwMgr().CallServerNode(refCtx, sid, "provider.refresh", map[string]any{
 					"driver":         agentproto.EngineAntigravity,
 					"refresh_models": true,
 				}, &refSnap)
@@ -197,13 +197,13 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 			}
 		}
 		apply := func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				if sid != localServerID {
-					a.gw.mu.Lock()
-					if cur := a.gw.nodes[sid]; cur != nil {
-						cur.providers.antigravityLoading = false
+					a.gw.Mu.Lock()
+					if cur := a.gw.Nodes[sid]; cur != nil {
+						cur.Providers.AntigravityLoading = false
 					}
-					a.gw.mu.Unlock()
+					a.gw.Mu.Unlock()
 				}
 				return
 			}
@@ -218,14 +218,14 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 					a.applyAntigravityStatus(sid, st)
 				}
 			} else {
-				a.gw.mu.Lock()
-				if cur := a.gw.nodes[sid]; cur != nil {
-					cur.providers.antigravityLoading = false
+				a.gw.Mu.Lock()
+				if cur := a.gw.Nodes[sid]; cur != nil {
+					cur.Providers.AntigravityLoading = false
 					if resetAutoRefresh {
-						cur.providers.antigravityAutoRefreshed = false
+						cur.Providers.AntigravityAutoRefreshed = false
 					}
 				}
-				a.gw.mu.Unlock()
+				a.gw.Mu.Unlock()
 				if err == nil {
 					a.applyAntigravityStatus(sid, st)
 				}
@@ -277,7 +277,7 @@ func (a *app) syncAgentAttachments() {
 		}
 	}
 
-	if a.isInlineTestGateway() {
+	if a.gwMgr().IsInlineTestGateway() {
 		for sid := range a.agent.attached {
 			if _, need := desired[sid]; !need {
 				sv := a.agent.ensureSessionView(sid)
@@ -292,7 +292,7 @@ func (a *app) syncAgentAttachments() {
 			sv.Hydration.LastViewedAt = now
 			sv.stopDetachTimer()
 			ownerSID, _ := splitServerEntityID(sid)
-			if !a.hasControlBackendFor(ownerSID) {
+			if !a.gwMgr().HasControlBackendFor(ownerSID) {
 				continue
 			}
 			a.agent.attached[sid] = true
@@ -339,7 +339,7 @@ func (a *app) syncAgentAttachments() {
 		sv.Hydration.LastViewedAt = now
 		sv.stopDetachTimer()
 		if !sv.Hydration.Hydrated {
-			a.hydrateSessionFromClientCache(sid)
+			a.gwMgr().HydrateSessionFromClientCache(sid)
 		}
 		if a.agent.attached[sid] {
 			if sv.Hydration.Hydrated && !sv.Hydration.Hydrating {
@@ -348,9 +348,9 @@ func (a *app) syncAgentAttachments() {
 			continue
 		}
 		ownerSID, _ := splitServerEntityID(sid)
-		if !a.hasControlBackendFor(ownerSID) {
+		if !a.gwMgr().HasControlBackendFor(ownerSID) {
 			if a.winLifecycle.runtimeReady && ownerSID != localServerID {
-				a.wakeIdleRemoteHostConnect(ownerSID)
+				a.gwMgr().WakeIdleRemoteHostConnect(ownerSID)
 			}
 			continue
 		}
@@ -360,7 +360,7 @@ func (a *app) syncAgentAttachments() {
 		if a.winLifecycle.runtimeReady && ownerSID != localServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
 			sessionID := sid
 			seq := sv.Hydration.AttachSeq
-			gen := a.serverGenFor(ownerSID)
+			gen := a.gwMgr().ServerGenFor(ownerSID)
 			if !sv.Hydration.Hydrated {
 				sv.Hydration.Hydrating = true
 				sv.ContentSeq++
@@ -370,7 +370,7 @@ func (a *app) syncAgentAttachments() {
 				mygo.RunOnMain(func() {
 					view := a.agent.ensureSessionView(sessionID)
 					view.Hydration.AttachDebounceTimer = nil
-					if a.serverGenFor(ownerSID) != gen || !a.agent.attached[sessionID] || view.Hydration.AttachSeq != seq {
+					if a.gwMgr().ServerGenFor(ownerSID) != gen || !a.agent.attached[sessionID] || view.Hydration.AttachSeq != seq {
 						return
 					}
 					a.agentAttachSession(sessionID, !view.Hydration.Hydrated || view.Hydration.NeedsHydrate)
@@ -387,7 +387,7 @@ func (a *app) agentDetachSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
@@ -397,18 +397,18 @@ func (a *app) agentDetachSession(sessionID string) {
 	sv.Hydration.AttachInFlight = true
 	sv.Hydration.AttachOp++
 	op := sv.Hydration.AttachOp
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_, _ = a.callAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
+		_, _ = a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
 			if view.Hydration.AttachOp != op {
 				return
 			}
 			view.Hydration.AttachInFlight = false
-			if a.serverGenFor(ownerSID) != gen {
+			if a.gwMgr().ServerGenFor(ownerSID) != gen {
 				return
 			}
 			if a.agent.attached[sessionID] {
@@ -427,7 +427,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		return
 	}
 	sv := a.agent.ensureSessionView(sessionID)
@@ -460,7 +460,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 	} else if clearedBanner {
 		a.invalidateAllWindows()
 	}
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
 		defer cancel()
@@ -482,7 +482,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 			if ownerSID != localServerID && rpcGen != 0 {
 				expectedGen = rpcGen
 			}
-			if a.serverGenFor(ownerSID) != expectedGen {
+			if a.gwMgr().ServerGenFor(ownerSID) != expectedGen {
 				view.Hydration.Hydrating = false
 				return
 			}
@@ -534,7 +534,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 					a.invalidateAllWindows()
 				}
 				if replayedAny || view.LastSeq > afterSeq || attachChanged || view.CacheDirty {
-					a.scheduleClientCacheSaveSession(sessionID)
+					a.gwMgr().ScheduleClientCacheSaveSession(sessionID)
 				}
 			}
 			if !stillAttached {
@@ -566,7 +566,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if ownerSID != localServerID && !a.hasControlBackendFor(ownerSID) {
+	if ownerSID != localServerID && !a.gwMgr().HasControlBackendFor(ownerSID) {
 		// The remote host is currently disconnected or reconnecting; the composer
 		// banner already communicates host connectivity and reconnect re-attaches.
 		delete(a.agent.attached, sessionID)
@@ -583,7 +583,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 	if sv.Hydration.HydrateAttempt >= agentAttachMaxAttempts {
 		sv.Hydration.Hydrating = false
 		sv.Hydration.HydrateError = true
-		sv.SetTurnError(a.formatAppError(err), "", "")
+		sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
 		sv.ContentSeq++
 		a.shell().RecordDiag("session", "hydrate_failed", map[string]any{
 			"session_id": sessionID,
@@ -596,12 +596,12 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 	}
 	sv.ContentSeq++
 	a.invalidateAllWindows()
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	seq := sv.Hydration.AttachSeq
 	delay := time.Duration(sv.Hydration.HydrateAttempt) * agentAttachRetryDelay
 	time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
-			if a.serverGenFor(ownerSID) != gen {
+			if a.gwMgr().ServerGenFor(ownerSID) != gen {
 				return
 			}
 			view := a.agent.ensureSessionView(sessionID)
@@ -610,7 +610,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 				a.invalidateAllWindows()
 				return
 			}
-			if !a.hasControlBackendFor(ownerSID) {
+			if !a.gwMgr().HasControlBackendFor(ownerSID) {
 				view.Hydration.Hydrating = false
 				if ownerSID != localServerID {
 					delete(a.agent.attached, sessionID)
@@ -634,17 +634,17 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		// Keep the banner until the connection is back and hydration can
 		// actually run again; reconnect re-attaches automatically.
 		if ownerSID == localServerID && kit.PlatformDesktop {
-			a.connectServerAsync()
+			a.gwMgr().ConnectServerAsync()
 		} else if ownerSID != localServerID {
-			a.connectRemoteHostAsync(ownerSID)
+			a.gwMgr().ConnectRemoteHostAsync(ownerSID)
 		}
 		return
 	}
-	if a.isInlineTestGateway() {
+	if a.gwMgr().IsInlineTestGateway() {
 		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
@@ -675,31 +675,31 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		sv.Hydration.NeedsHydrate = true
 		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
 		sv.ContentSeq++
 		if ownerSID == localServerID && kit.PlatformDesktop {
-			a.connectServerAsync()
+			a.gwMgr().ConnectServerAsync()
 		} else if ownerSID != localServerID {
-			a.connectRemoteHostAsync(ownerSID)
+			a.gwMgr().ConnectRemoteHostAsync(ownerSID)
 		}
 		a.invalidateAllWindows()
 		return
 	}
-	if a.isInlineTestGateway() {
+	if a.gwMgr().IsInlineTestGateway() {
 		sv.Hydration.HydrateAttempt = 0
 		sv.Hydration.HydrateError = false
 		sv.ClearTurnError()
 		var hyd agentproto.HydrateResult
-		_, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.refresh", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(context.Background(), ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &hyd)
 		if err != nil {
 			sv.Hydration.HydrateError = true
-			sv.SetTurnError(a.formatAppError(err), "", "")
+			sv.SetTurnError(a.gwMgr().FormatAppError(err), "", "")
 			sv.ContentSeq++
 			a.invalidateAllWindows()
 			return
@@ -722,12 +722,12 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 	a.agent.attached[sessionID] = true
 	a.invalidateAllWindows()
 
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
 		defer cancel()
 		var res agentproto.HydrateResult
-		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
+		_, rpcGen, err := a.gwMgr().CallAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,
 		}, &res)
 		if err != nil && agentErrIsMethodNotFound(err) {
@@ -747,7 +747,7 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 			if ownerSID != localServerID && rpcGen != 0 {
 				expectedGen = rpcGen
 			}
-			if a.serverGenFor(ownerSID) != expectedGen {
+			if a.gwMgr().ServerGenFor(ownerSID) != expectedGen {
 				view.Hydration.Hydrating = false
 				a.invalidateAllWindows()
 				return

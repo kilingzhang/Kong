@@ -104,22 +104,22 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-preview-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "local-preview-host"}
 	rec := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-preview-host"
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
-		record:        rec,
-		client:        host.client,
-		connected:     true,
-		transportKind: "ssh",
-		status:        remoteStatus,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        rec,
+		Client:        host.client,
+		Connected:     true,
+		TransportKind: "ssh",
+		Status:        remoteStatus,
 	}}
-	a.gw.mu.Unlock()
-	if !a.usesGatewayFS("gpu-box") || a.canOpenInLocalHostShell("gpu-box") {
+	a.gw.Mu.Unlock()
+	if !a.gwMgr().UsesGatewayFS("gpu-box") || a.gwMgr().CanOpenInLocalHostShell("gpu-box") {
 		t.Fatal("gpu-box should route through the gateway filesystem")
 	}
 

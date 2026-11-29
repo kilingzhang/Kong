@@ -241,7 +241,7 @@ func KeepPreviewControlInView(el ui.Element, sidebarPreview bool) {
 
 // SessionHasActiveWork reports whether sess is actively executing or waiting on background work.
 func SessionHasActiveWork(sess agentproto.Session) bool {
-	return sess.HasActiveWork()
+	return agentproto.SessionHasActiveWork(sess)
 }
 
 // AgentSessionServerID returns the owning server ID of sess (falling back to ProjectID).
@@ -255,8 +255,5 @@ func AgentSessionServerID(sess agentproto.Session) string {
 
 // SessionHasActiveTurnStall reports whether sess has an active stalled turn without stalled background tasks.
 func SessionHasActiveTurnStall(sess agentproto.Session) bool {
-	return !(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) &&
-		sess.HasActiveWork() &&
-		sess.TurnStall != nil &&
-		sess.TurnStall.SinceMs > 0
+	return agentproto.SessionHasActiveTurnStall(sess)
 }

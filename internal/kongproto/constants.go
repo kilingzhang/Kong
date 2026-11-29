@@ -119,4 +119,8 @@ const (
 
 	DefaultAutoArchiveSettledAfter = "3d"
 	DefaultTranslateBaseURL        = "http://127.0.0.1:3425/v1"
+
+	ServerErrScopeServer    = "server"
+	ServerErrScopeTailscale = "tailscale"
+	ServerErrScopeClient    = "client"
 )

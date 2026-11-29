@@ -63,7 +63,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 		return in.Config, nil
 	})
 	a.setTestGateway(fg)
-	a.storeNodeConfig("mac-studio", studioNC)
+	a.gwMgr().StoreNodeConfig("mac-studio", studioNC)
 
 	// 1. Personal settings page ("general"): no mesh-synced banner and no offline device warning.
 	a.settings.Navigate(settingsui.CategoryIndex("general"))
@@ -114,16 +114,16 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	// 3. Mobile Active Ingress Gateway status strip & explicit switcher popover (no Auto racing).
 	mobileDesktop := false
 	a.compactNavB.platformDesktopOverride = &mobileDesktop
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "mac-studio", HostID: "mac-studio", Label: "Mac Studio", Online: true, IsIngress: true, ActiveRoute: "lan", RTTMs: 12, Endpoints: []string{"https://192.168.1.50:8421"}},
 		{ID: "host:mac-a", HostID: "mac-a", Label: "Mac A", Online: true, ActiveRoute: "lan", Endpoints: []string{"https://192.168.1.51:8421"}},
 	})
-	a.gw.mu.Lock()
-	a.gw.activeGatewayID = "mac-studio"
-	a.gw.activeGatewayLabel = "Mac Studio"
-	a.gw.activeGatewayRoute = "lan"
-	a.gw.activeGatewayRTTMs = 12
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.ActiveGatewayID = "mac-studio"
+	a.gw.ActiveGatewayLabel = "Mac Studio"
+	a.gw.ActiveGatewayRoute = "lan"
+	a.gw.ActiveGatewayRTTMs = 12
+	a.gw.Mu.Unlock()
 
 	a.selectSettingsTargetDevice(localServerID)
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))

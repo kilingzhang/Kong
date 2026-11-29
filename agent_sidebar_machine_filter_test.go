@@ -25,11 +25,11 @@ func TestSidebarMachineFilter(t *testing.T) {
 	m := a.msg()
 
 	host := kongproto.HostRecord{ID: "dev-remote", Label: "Build Mac"}
-	a.gw.hosts = []kongproto.HostRecord{host, {ID: "offline", Label: "Studio Mac"}}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
-	a.recordLocalAgentIndex(a.agent.index)
+	a.gw.Hosts = []kongproto.HostRecord{host, {ID: "offline", Label: "Studio Mac"}}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
+	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
 	marker := int64(1)
-	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: env.proj1.ID, Name: env.proj1.Name, RootPath: "/srv/alpha"},
 			{ID: "tools", Name: "Build Tools", RootPath: "/srv/tools"},
@@ -166,7 +166,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if _, ok := findInPopup(tt, ui.RoleButton, m.SidebarMachineScope(m.SidebarFilterMachineCount(2))); !ok {
 		t.Fatalf("expected machine scope button to show %q", m.SidebarFilterMachineCount(2))
 	}
-	localProjLabel := a.serverLabel(localServerID) + " · " + env.proj1.Name
+	localProjLabel := a.gwMgr().ServerLabel(localServerID) + " · " + env.proj1.Name
 	remoteProjLabel := host.Label + " · " + env.proj1.Name
 	clickPopup(localProjLabel)
 	clickPopup(remoteProjLabel)
@@ -230,7 +230,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if a.agent.sidebarSearch.ProjectFilterOpen {
 		t.Fatal("Escape should dismiss the machine picker")
 	}
-	a.applyHostsListOutput(kongproto.HostsListOutput{})
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{})
 	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 {
 		t.Fatal("removing all remote machines should restore an unfiltered sidebar")
 	}
@@ -256,10 +256,10 @@ func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
 	a, tt := env.a, env.tt
 
 	host := kongproto.HostRecord{ID: "dev-kong-host", Label: "kong-lab-pc-01"}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
-	a.recordLocalAgentIndex(a.agent.index)
-	a.recordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
+	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
+	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "portal", Name: "mini-app-shell", RootPath: "/srv/mini-app-shell"},
 		},
@@ -269,8 +269,8 @@ func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
 	})
 	tt.Frame()
 
-	if got := a.serverLabel(host.ID); got != "lab-pc-01" {
-		t.Fatalf("a.serverLabel(%q) = %q, want %q", host.ID, got, "lab-pc-01")
+	if got := a.gwMgr().ServerLabel(host.ID); got != "lab-pc-01" {
+		t.Fatalf("a.gwMgr().ServerLabel(%q) = %q, want %q", host.ID, got, "lab-pc-01")
 	}
 	hostRect, ok := tt.Find("lab-pc-01")
 	if !ok {
@@ -293,7 +293,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.recordLocalAgentIndex(a.agent.index)
+	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
 
 	nowMs := time.Now().UnixMilli()
 	marker := nowMs
@@ -315,7 +315,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 		if settled {
 			sess.SettledAt = &marker
 		}
-		a.recordServerAgentIndex(id, agentproto.IndexSnapshot{
+		a.gwMgr().RecordServerAgentIndex(id, agentproto.IndexSnapshot{
 			Revision: 1,
 			Projects: []agentproto.Project{{ID: "proj-" + id, Name: "Repo " + label, RootPath: "/srv/" + id}},
 			Sessions: []agentproto.Session{sess},
@@ -332,15 +332,15 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	connectingRec := seedHost("dial-mac", "dial-mac", "s-connecting", "Connecting Mac Task", false, false, false)
 	transientRec := seedHost("blip-mac", "blip-mac", "s-transient", "Transient Blip Task", false, false, false)
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{onlineRec, offlineRec, stoppedRec, sleepingRec, authRec, restartingRec, connectingRec, transientRec}
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{onlineRec, offlineRec, stoppedRec, sleepingRec, authRec, restartingRec, connectingRec, transientRec}
 	setNode := func(rec kongproto.HostRecord, connected, connecting, authFailed bool, state kongproto.NodePresenceState, dormant bool) {
-		st := a.gw.nodes[rec.ID]
-		st.record = rec
-		st.connected = connected
-		st.connecting = connecting
-		st.authFailed = authFailed
-		st.presence = hostPresenceView{state: state, dormant: dormant}
+		st := a.gw.Nodes[rec.ID]
+		st.Record = rec
+		st.Connected = connected
+		st.Connecting = connecting
+		st.AuthFailed = authFailed
+		st.Presence = hostPresenceView{State: state, Dormant: dormant}
 	}
 	setNode(onlineRec, true, false, false, kongproto.NodePresenceOnline, false)
 	setNode(offlineRec, false, false, false, kongproto.NodePresenceOffline, true)
@@ -350,7 +350,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	setNode(restartingRec, false, false, false, kongproto.NodePresenceRestarting, false)
 	setNode(connectingRec, false, true, false, kongproto.NodePresenceOffline, true)
 	setNode(transientRec, false, false, false, kongproto.NodePresenceOnline, false)
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	tt.Frame()
 
@@ -401,7 +401,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	}
 
 	// Live state transitions via applyMeshNodesSnapshot must invalidate the sidebar bucket cache immediately.
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", IsIngress: true, Online: true, PresenceState: kongproto.NodePresenceOnline},
 		{ID: "dev-remote", Label: "dev-remote", Online: false, PresenceState: kongproto.NodePresenceOffline, Dormant: true, AgentIndexUnchanged: true},
 		{ID: "build-pc", Label: "build-pc", Online: true, PresenceState: kongproto.NodePresenceOnline, Dormant: false, AgentIndexUnchanged: true},

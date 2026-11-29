@@ -34,18 +34,18 @@ type cloudMeshHost struct {
 func (h *cloudMeshHost) WithE2E() bool           { return creationui.WithE2E }
 func (h *cloudMeshHost) IsDesktopBuild() bool    { return kit.PlatformDesktop }
 func (h *cloudMeshHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
-func (h *cloudMeshHost) StateDir() string        { return h.a.server.cfg.StateDir }
+func (h *cloudMeshHost) StateDir() string        { return h.a.server.Cfg.StateDir }
 func (h *cloudMeshHost) AllowQuit() bool         { return h.a.allowQuit }
 func (h *cloudMeshHost) BootstrapStore() *gateway.BootstrapGatewayStore {
-	h.a.gw.mu.RLock()
-	defer h.a.gw.mu.RUnlock()
-	return h.a.gw.bootstrapStore
+	h.a.gw.Mu.RLock()
+	defer h.a.gw.Mu.RUnlock()
+	return h.a.gw.BootstrapStore
 }
 func (h *cloudMeshHost) LocalHostNodeCard() (string, *kongproto.NodeCard) {
-	localHID := strings.TrimSpace(h.a.server.status.HostID)
+	localHID := strings.TrimSpace(h.a.server.Status.HostID)
 	var card *kongproto.NodeCard
-	if h.a.server.status.NodeCard != nil {
-		cp := h.a.server.status.NodeCard.Normalized()
+	if h.a.server.Status.NodeCard != nil {
+		cp := h.a.server.Status.NodeCard.Normalized()
 		card = &cp
 	}
 	return localHID, card
@@ -54,19 +54,19 @@ func (h *cloudMeshHost) OnDidBecomeActive(fn func()) func() {
 	return mygo.App.OnDidBecomeActive(fn)
 }
 func (h *cloudMeshHost) HasLocalControlBackend() bool {
-	return h.a.hasControlBackendFor(localServerID)
+	return h.a.gwMgr().HasControlBackendFor(localServerID)
 }
 func (h *cloudMeshHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *cloudMeshHost) PostUIUpdate(fn func())             { h.a.postHubUIUpdate(fn) }
 func (h *cloudMeshHost) OnConnectionWake(reason string) {
 	h.a.mobileRuntime().OnConnectionWake(reason)
 }
-func (h *cloudMeshHost) NotifyNetworkPathChanged() { h.a.notifyNetworkPathChanged() }
+func (h *cloudMeshHost) NotifyNetworkPathChanged() { h.a.gwMgr().NotifyNetworkPathChanged() }
 func (h *cloudMeshHost) UpdateMobileConnectorFromBootstrapStore() {
-	h.a.updateMobileConnectorFromBootstrapStore()
+	h.a.gwMgr().UpdateMobileConnectorFromBootstrapStore()
 }
 func (h *cloudMeshHost) TriggerMobileAutoConnectIfNeeded() {
-	h.a.triggerMobileAutoConnectIfNeeded()
+	h.a.gwMgr().TriggerMobileAutoConnectIfNeeded()
 }
 func (h *cloudMeshHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *cloudMeshHost) EffectiveRelayURL() string {
@@ -76,11 +76,11 @@ func (h *cloudMeshHost) EffectiveRelayURL() string {
 	return ""
 }
 func (h *cloudMeshHost) RelaySyncSnapshot() (draftReady, connected, busy bool, draftRelay, serverRelay string) {
-	busy = h.a.gateway() == nil || h.a.server.connecting || h.a.server.ops.stopping || h.a.server.connLife.stopRequested
-	return h.a.server.prefsSync.draftReady, h.a.server.connected, busy, h.a.server.prefsSync.draft.RelayURL, h.a.server.status.Settings.RelayURL
+	busy = h.a.gateway() == nil || h.a.server.Connecting || h.a.server.Ops.Stopping || h.a.server.ConnLife.StopRequested
+	return h.a.server.PrefsSync.DraftReady, h.a.server.Connected, busy, h.a.server.PrefsSync.Draft.RelayURL, h.a.server.Status.Settings.RelayURL
 }
-func (h *cloudMeshHost) SetDraftRelayURL(val string) { h.a.server.prefsSync.draft.RelayURL = val }
-func (h *cloudMeshHost) ApplyServerSettings()        { h.a.applyServerSettings() }
+func (h *cloudMeshHost) SetDraftRelayURL(val string) { h.a.server.PrefsSync.Draft.RelayURL = val }
+func (h *cloudMeshHost) ApplyServerSettings()        { h.a.gwMgr().ApplyServerSettings() }
 
 func (a *app) cloudMesh() *cloudmesh.Controller {
 	if a.subsystems.cloudMesh == nil {
@@ -95,18 +95,18 @@ type profileSyncHost struct {
 
 func (h *profileSyncHost) Gateway() gateway.Client       { return h.a.gateway() }
 func (h *profileSyncHost) Prefs() *prefs.Preferences     { return &h.a.prefs }
-func (h *profileSyncHost) IsInlineTestGateway() bool     { return h.a.isInlineTestGateway() }
-func (h *profileSyncHost) RunAgentRPC(fn func())         { h.a.runAgentRPC(fn) }
+func (h *profileSyncHost) IsInlineTestGateway() bool     { return h.a.gwMgr().IsInlineTestGateway() }
+func (h *profileSyncHost) RunAgentRPC(fn func())         { h.a.gwMgr().RunAgentRPC(fn) }
 func (h *profileSyncHost) PostUIUpdate(fn func())        { h.a.postHubUIUpdate(fn) }
-func (h *profileSyncHost) TargetNodeID(id string) string { return h.a.targetNodeID(id) }
+func (h *profileSyncHost) TargetNodeID(id string) string { return h.a.gwMgr().TargetNodeID(id) }
 func (h *profileSyncHost) StoreNodeConfig(id string, nc kongproto.NodeConfig) {
-	h.a.storeNodeConfig(id, nc)
+	h.a.gwMgr().StoreNodeConfig(id, nc)
 }
 func (h *profileSyncHost) NodeConfigFor(id string) (kongproto.NodeConfig, bool) {
-	return h.a.nodeConfigFor(id)
+	return h.a.gwMgr().NodeConfigFor(id)
 }
 func (h *profileSyncHost) HasControlBackendFor(id string) bool {
-	return h.a.hasControlBackendFor(id)
+	return h.a.gwMgr().HasControlBackendFor(id)
 }
 func (h *profileSyncHost) OnFavoriteModelsUpdated(favs []string) {
 	h.a.prefs.Interface.FavoriteModels = favs
@@ -135,10 +135,10 @@ func (h *profileSyncHost) OnMeshProfileAppliedLive(_ kongproto.MeshProfile) {
 }
 
 func (a *app) profileSync() *gateway.ProfileSync {
-	if a.gw.profileSync == nil {
-		a.gw.profileSync = gateway.NewProfileSync(&profileSyncHost{a: a})
+	if a.gw.ProfileSync == nil {
+		a.gw.ProfileSync = gateway.NewProfileSync(&profileSyncHost{a: a})
 	}
-	return a.gw.profileSync
+	return a.gw.ProfileSync
 }
 
 func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
@@ -186,10 +186,10 @@ func (h *simDeviceHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }
 func (h *simDeviceHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *simDeviceHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, params, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *simDeviceHost) ConfigureDeviceViewerBridge(pageHTML string, onEvent func(nodeID string, ev nodebridge.DeviceViewerEvent)) {
 	h.a.nodeBridge.ConfigureDeviceViewer(pageHTML, onEvent)
@@ -199,7 +199,9 @@ func (h *simDeviceHost) EnsureDeviceViewerURL(params nodebridge.DeviceViewerPara
 		return h.a.activeKongdClient()
 	}, params)
 }
-func (h *simDeviceHost) TargetNodeID(serverID string) string { return h.a.targetNodeID(serverID) }
+func (h *simDeviceHost) TargetNodeID(serverID string) string {
+	return h.a.gwMgr().TargetNodeID(serverID)
+}
 
 func (h *simDeviceHost) FindChatBlockIDForSession(serverID, sessionID string) string {
 	if h.a.layout == nil || strings.TrimSpace(sessionID) == "" {
@@ -517,7 +519,7 @@ func (h *markdownHost) QueueToast(kind, title, body string) {
 }
 func (h *markdownHost) NormalizeServerID(serverID string) string { return normalizeServerID(serverID) }
 func (h *markdownHost) CanOpenInLocalHostShell(sid string) bool {
-	return h.a.canOpenInLocalHostShell(sid)
+	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }
 func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
 	return h.a.stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand)
@@ -864,7 +866,7 @@ func (h *worktreeHost) DeleteSession(sessionID string) {
 	h.a.agentDeleteSessionWithResult(sessionID, nil)
 }
 func (h *worktreeHost) CallAgentRPCWithGeneration(ctx context.Context, serverID, method string, params, out any) error {
-	_, _, err := h.a.callAgentRPCWithGeneration(ctx, serverID, method, params, out)
+	_, _, err := h.a.gwMgr().CallAgentRPCWithGeneration(ctx, serverID, method, params, out)
 	return err
 }
 func (h *worktreeHost) BeginSettingsFetch() bool {

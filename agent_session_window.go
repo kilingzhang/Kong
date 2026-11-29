@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"slices"
 	"sort"
 	"strings"
@@ -86,7 +87,7 @@ func buildKnownTurnFingerprints(sv *agentSessionView) []agentproto.KnownTurnFing
 			acc.allDone = false
 		}
 		for _, ov := range ri.ExtensionOverlays {
-			if ov == nil || transientOverlayStatus(ov.Status) {
+			if ov == nil || gateway.TransientOverlayStatus(ov.Status) {
 				continue
 			}
 			v := ov.UpdatedAtMs

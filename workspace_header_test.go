@@ -201,14 +201,14 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 
 	// 3. Test Context Window & Usage Limits visibility toggles (defaultVisible: false -> true).
-	a.setThreadDetailsItemVisible("contextWindow", true)
-	a.setThreadDetailsItemVisible("usageLimits", true)
+	a.gwMgr().SetThreadDetailsItemVisible("contextWindow", true)
+	a.gwMgr().SetThreadDetailsItemVisible("usageLimits", true)
 	tt.Frame()
 	if !tt.HasText(tx.TdItemContextWindow()) || !tt.HasText("48k / 128k") || !tt.HasText(tx.TdItemUsageLimits()) {
 		t.Fatal("expected Context window and Usage limits sections when enabled")
 	}
 	saveWorkspaceSnapshot(t, tt, "02-resident-thread-details-context-usage-en")
-	a.resetThreadDetailsVisibility()
+	a.gwMgr().ResetThreadDetailsVisibility()
 	tt.Frame()
 
 	// 3b. Verify clickable Subagent rows under Lineage and absence of bottom chip row above composer.

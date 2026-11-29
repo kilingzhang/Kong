@@ -30,26 +30,26 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		return
 	}
 	sv.OlderPull.OlderBusy = true
 	sv.OlderPull.OlderError = false
 	sv.ContentSeq++
 	a.invalidateAllWindows()
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var res agentproto.OlderTurnsResult
-		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
 			"session_id":     sessionID,
 			"before_turn_id": before,
 		}, &res)
 		finish := func() {
 			view := a.agent.ensureSessionView(sessionID)
 			view.OlderPull.OlderBusy = false
-			if a.serverGenFor(ownerSID) != gen {
+			if a.gwMgr().ServerGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
@@ -59,7 +59,7 @@ func (a *app) agentLoadOlderSession(sessionID string) {
 					// starts working once the server restarts on the new build.
 					// Recording the server generation lets the control recover
 					// by itself after that restart, without a stale error state.
-					view.OlderPull.OlderUnsupportedGen = a.serverGenFor(ownerSID)
+					view.OlderPull.OlderUnsupportedGen = a.gwMgr().ServerGenFor(ownerSID)
 					view.ContentSeq++
 					a.invalidateAllWindows()
 					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
@@ -198,7 +198,7 @@ func (a *app) agentOlderUnsupported(sessionID string, sv *agentSessionView) bool
 		return false
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return a.serverGenFor(ownerSID) == sv.OlderPull.OlderUnsupportedGen
+	return a.gwMgr().ServerGenFor(ownerSID) == sv.OlderPull.OlderUnsupportedGen
 }
 
 func (a *app) agentPullUnsupported(sessionID string, sv *agentSessionView) bool {
@@ -206,7 +206,7 @@ func (a *app) agentPullUnsupported(sessionID string, sv *agentSessionView) bool 
 		return false
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	return a.serverGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
+	return a.gwMgr().ServerGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
 }
 
 // codexLoadTurnItems pulls one page of omitted intermediate steps inside turnID.
@@ -220,7 +220,7 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		return
 	}
 	beforeItemID := om.BeforeItemID
@@ -228,12 +228,12 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 	om.Error = false
 	sv.ContentSeq++
 	a.invalidateAllWindows()
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var res agentproto.TurnItemsPageResult
-		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
 			"session_id":     sessionID,
 			"turn_id":        turnID,
 			"before_item_id": beforeItemID,
@@ -244,13 +244,13 @@ func (a *app) agentLoadTurnItems(sessionID, turnID string) {
 			if curOm != nil {
 				curOm.Busy = false
 			}
-			if a.serverGenFor(ownerSID) != gen {
+			if a.gwMgr().ServerGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
 			if err != nil {
 				if agentErrIsMethodNotFound(err) {
-					view.OlderPull.PullUnsupportedGen = a.serverGenFor(ownerSID)
+					view.OlderPull.PullUnsupportedGen = a.gwMgr().ServerGenFor(ownerSID)
 					view.ContentSeq++
 					a.invalidateAllWindows()
 					a.shell().QueueToast("info", a.msg().AgentHistoryNeedsServerUpdate(), "")
@@ -391,7 +391,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		return
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !a.gwMgr().HasControlBackendFor(ownerSID) {
 		return
 	}
 	target.DetailMeta.DetailLoading = true
@@ -401,7 +401,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		sv.ContentSeq++
 		a.invalidateAllWindows()
 	}
-	gen := a.serverGenFor(ownerSID)
+	gen := a.gwMgr().ServerGenFor(ownerSID)
 	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -413,7 +413,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		var pullErr error
 		for chunkIdx := 0; chunkIdx < maxChunks; chunkIdx++ {
 			var chunkRes agentproto.ItemDetailChunkResult
-			_, pullErr = a.callAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
+			_, pullErr = a.gwMgr().CallAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
 				"session_id": sessionID,
 				"turn_id":    effTurnID,
 				"item_id":    itemID,
@@ -447,13 +447,13 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 			if cur != nil {
 				cur.DetailMeta.DetailLoading = false
 			}
-			if a.serverGenFor(ownerSID) != gen {
+			if a.gwMgr().ServerGenFor(ownerSID) != gen {
 				a.invalidateAllWindows()
 				return
 			}
 			if pullErr != nil {
 				if agentErrIsMethodNotFound(pullErr) {
-					view.OlderPull.PullUnsupportedGen = a.serverGenFor(ownerSID)
+					view.OlderPull.PullUnsupportedGen = a.gwMgr().ServerGenFor(ownerSID)
 					if cur != nil {
 						cur.DetailMeta.DetailError = true
 					}
@@ -539,10 +539,10 @@ func applyPulledTurnItemDetail(dst *agentRenderItem, full agentproto.TurnItem, s
 		dst.Mentions = agentchat.CloneMentions(full.Mentions)
 	}
 	if full.Citations != nil {
-		dst.Citations = cloneAgentCitations(full.Citations)
+		dst.Citations = agentchat.CloneCitations(full.Citations)
 	}
 	if len(full.Subagents) > 0 {
-		dst.Subagents = cloneAgentSubagents(full.Subagents)
+		dst.Subagents = agentchat.CloneSubagents(full.Subagents)
 	}
 	dst.DetailMeta.HasDetail = dst.DetailMeta.HasDetail || full.HasDetail
 	dst.DetailMeta.DetailTruncated = false
@@ -589,32 +589,6 @@ func (a *app) markAgentPanesPrependAnchor(sessionID string) {
 		pv.scrollAnchor.prependAnchorY = pv.scroll.Y
 		pv.scrollAnchor.prependAnchorMaxY = pv.scroll.MaxY
 	}
-}
-
-func cloneAgentCitations(c *agentproto.MemoryCitationMeta) *agentproto.MemoryCitationMeta {
-	if c == nil {
-		return nil
-	}
-	out := &agentproto.MemoryCitationMeta{
-		ThreadIDs: append([]string(nil), c.ThreadIDs...),
-	}
-	if len(c.Entries) > 0 {
-		out.Entries = append([]agentproto.MemoryCitationEntryMeta(nil), c.Entries...)
-	}
-	return out
-}
-
-func cloneAgentSubagents(in []agentproto.SubagentStateMeta) []agentproto.SubagentStateMeta {
-	if len(in) == 0 {
-		return nil
-	}
-	out := append([]agentproto.SubagentStateMeta(nil), in...)
-	for i := range out {
-		if out[i].Workflow != nil {
-			out[i].Workflow = out[i].Workflow.Clone()
-		}
-	}
-	return out
 }
 
 func agentResolveEventItemKind(sv *agentSessionView, ev agentproto.SessionEvent) string {
@@ -737,10 +711,10 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 		dst.Mentions = agentchat.CloneMentions(src.Mentions)
 	}
 	if src.Citations != nil {
-		dst.Citations = cloneAgentCitations(src.Citations)
+		dst.Citations = agentchat.CloneCitations(src.Citations)
 	}
 	if len(src.Subagents) > 0 {
-		dst.Subagents = cloneAgentSubagents(src.Subagents)
+		dst.Subagents = agentchat.CloneSubagents(src.Subagents)
 	}
 	if len(src.ExtensionOverlays) > 0 {
 		if dst.ExtensionOverlays == nil {
@@ -786,7 +760,7 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 		dst.DetailMeta.FreshContext = true
 	}
 	if src.AnsweredInput != nil {
-		dst.AnsweredInput = cloneAgentAnsweredInputRecord(src.AnsweredInput)
+		dst.AnsweredInput = agentchat.CloneAnsweredInputRecord(src.AnsweredInput)
 	}
 	if src.HasDetail {
 		dst.DetailMeta.HasDetail = true

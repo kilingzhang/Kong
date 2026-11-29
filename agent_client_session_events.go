@@ -127,7 +127,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)
 		return true
 	case "thread_goal_updated":
-		sv.Goal = cloneThreadGoal(ev.Goal)
+		sv.Goal = agentchat.CloneThreadGoal(ev.Goal)
 		return true
 	case "thread_goal_cleared":
 		sv.Goal = nil
@@ -186,7 +186,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		}
 		return true
 	case "prompt_suggestion":
-		if a.promptSuggestionsEnabledForSession(ev.SessionID) {
+		if a.gwMgr().PromptSuggestionsEnabledForSession(ev.SessionID) {
 			txt := strings.TrimSpace(ev.Text)
 			tid := strings.TrimSpace(ev.TurnID)
 			sess, hasSess := a.agentFindSession(ev.SessionID)
@@ -621,7 +621,7 @@ func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.S
 	if a.agent.replayingEvents == 0 && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending || !ev.WillContinue) {
 		a.setAgentSessionBackgroundState(ev.SessionID, ev.BackgroundTaskCount, ev.BackgroundWakeupPending)
 	}
-	a.scheduleClientCacheSaveSession(ev.SessionID)
+	a.gwMgr().ScheduleClientCacheSaveSession(ev.SessionID)
 	if ev.WillContinue || (nextSessStatus == "idle" && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending)) {
 		sv.Status = "running"
 		if a.agent.replayingEvents == 0 {

@@ -198,17 +198,17 @@ func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 	return !(hasProj && proj.IsCreation())
 }
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
-	return h.a.canOpenInLocalHostShell(sid)
+	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }
-func (h *threadDetailsHost) HasRemoteHosts() bool                { return h.a.hasRemoteHosts() }
-func (h *threadDetailsHost) ServerLabel(sid string) string       { return h.a.serverLabel(sid) }
+func (h *threadDetailsHost) HasRemoteHosts() bool                { return h.a.gwMgr().HasRemoteHosts() }
+func (h *threadDetailsHost) ServerLabel(sid string) string       { return h.a.gwMgr().ServerLabel(sid) }
 func (h *threadDetailsHost) LocalServerID() string               { return localServerID }
 func (h *threadDetailsHost) NormalizeServerID(sid string) string { return normalizeServerID(sid) }
 func (h *threadDetailsHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
 func (h *threadDetailsHost) EnvOptions() []threaddetails.EnvOption {
-	localLabel := h.a.serverLabel(localServerID)
+	localLabel := h.a.gwMgr().ServerLabel(localServerID)
 	if hostName, err := os.Hostname(); err == nil {
 		hostName = strings.TrimSuffix(strings.TrimSpace(hostName), ".local")
 		if hostName != "" && h.a.prefs.Interface.Language != "zh-Hans" {
@@ -216,7 +216,7 @@ func (h *threadDetailsHost) EnvOptions() []threaddetails.EnvOption {
 		}
 	}
 	out := []threaddetails.EnvOption{{ServerID: localServerID, Label: localLabel, IsLocal: true}}
-	for _, rec := range h.a.remoteHostsSnapshot() {
+	for _, rec := range h.a.gwMgr().RemoteHostsSnapshot() {
 		if rec.Disabled {
 			continue
 		}
@@ -242,15 +242,21 @@ func (h *threadDetailsHost) SetDefaultOpenInApp(id string) {
 	h.a.prefs.Interface.DefaultOpenInApp = id
 	h.a.preferencesChanged()
 }
-func (h *threadDetailsHost) IsItemVisible(id string) bool     { return h.a.isThreadDetailsItemVisible(id) }
-func (h *threadDetailsHost) SetItemVisible(id string, v bool) { h.a.setThreadDetailsItemVisible(id, v) }
-func (h *threadDetailsHost) IsDefaultVisibility() bool        { return h.a.isDefaultThreadDetailsVisibility() }
-func (h *threadDetailsHost) ResetVisibility()                 { h.a.resetThreadDetailsVisibility() }
+func (h *threadDetailsHost) IsItemVisible(id string) bool {
+	return h.a.gwMgr().IsThreadDetailsItemVisible(id)
+}
+func (h *threadDetailsHost) SetItemVisible(id string, v bool) {
+	h.a.gwMgr().SetThreadDetailsItemVisible(id, v)
+}
+func (h *threadDetailsHost) IsDefaultVisibility() bool {
+	return h.a.gwMgr().IsDefaultThreadDetailsVisibility()
+}
+func (h *threadDetailsHost) ResetVisibility() { h.a.gwMgr().ResetThreadDetailsVisibility() }
 func (h *threadDetailsHost) PreferredProjectScriptID(pid string) string {
-	return h.a.preferredProjectScriptID(pid)
+	return h.a.gwMgr().PreferredProjectScriptID(pid)
 }
 func (h *threadDetailsHost) SetPreferredProjectScriptID(pid, scID string) {
-	h.a.setPreferredProjectScriptID(pid, scID)
+	h.a.gwMgr().SetPreferredProjectScriptID(pid, scID)
 }
 func (h *threadDetailsHost) IsCompactOrPhoneWorkspace() bool {
 	return h.a.compactNavA.compactWorkspace || h.a.compactNavA.phoneWorkspace
@@ -285,7 +291,7 @@ func (h *threadDetailsHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn
 func (h *threadDetailsHost) HasGateway() bool           { return h.a.gateway() != nil }
 func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]threaddetails.LocalDevServerEntry, error) {
 	var out kongrpc.WorkspacePortsListOutput
-	if _, err := h.a.callNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root}, &out); err != nil {
+	if _, err := h.a.gwMgr().CallNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: root}, &out); err != nil {
 		return nil, err
 	}
 	found := make([]threaddetails.LocalDevServerEntry, 0, len(out.Ports))
@@ -295,7 +301,7 @@ func (h *threadDetailsHost) CallNodeWorkspacePortsList(ctx context.Context, sid,
 	return found, nil
 }
 func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) {
-	_, _, _ = h.a.callNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
+	_, _, _ = h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
 }
 func (h *threadDetailsHost) GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return h.a.agentGitSummaryForServer(sid, root, base, force)
@@ -685,29 +691,29 @@ func (h *toolCardsHost) BlockWorkspaceServerID(blockID string) string {
 	return h.a.blockWorkspaceServerIDByID(blockID)
 }
 func (h *toolCardsHost) UsesGatewayFS(serverID string) bool {
-	return h.a.usesGatewayFS(serverID)
+	return h.a.gwMgr().UsesGatewayFS(serverID)
 }
 func (h *toolCardsHost) CanOpenInLocalHostShell(serverID string) bool {
-	return h.a.canOpenInLocalHostShell(serverID)
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 func (h *toolCardsHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *toolCardsHost) ActiveGatewayClient() *kongrpc.Client {
 	return h.a.activeKongdClient()
 }
 func (h *toolCardsHost) TargetNodeID(serverID string) string {
-	return h.a.targetNodeID(serverID)
+	return h.a.gwMgr().TargetNodeID(serverID)
 }
 func (h *toolCardsHost) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error) {
-	return h.a.readNodeFileBytes(ctx, serverID, path, maxBytes)
+	return h.a.gwMgr().ReadNodeFileBytes(ctx, serverID, path, maxBytes)
 }
-func (h *toolCardsHost) RemoteMediaCacheRoot() string { return h.a.remoteMediaCacheRoot() }
+func (h *toolCardsHost) RemoteMediaCacheRoot() string { return h.a.gwMgr().RemoteMediaCacheRoot() }
 func (h *toolCardsHost) RemoteMediaStreamURL(serverID, remotePath string) string {
-	return h.a.remoteMediaStreamURL(serverID, remotePath)
+	return h.a.gwMgr().RemoteMediaStreamURL(serverID, remotePath)
 }
 func (h *toolCardsHost) CachedFileExistsForServer(serverID, path string) (bool, bool) {
-	return h.a.agentCachedFileExistsForServer(serverID, path)
+	return h.a.gwMgr().AgentCachedFileExistsForServer(serverID, path)
 }
 func (h *toolCardsHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
 func (h *toolCardsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }

@@ -113,7 +113,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 			Status:       "done",
 		},
 	})
-	a.handleServerOverlayUpdatedEvent("", rawEv)
+	a.gwMgr().HandleServerOverlayUpdatedEvent("", rawEv)
 	if ov := sv.Items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "构建成功。" {
 		t.Fatalf("expected server overlay applied, got %+v", ov)
 	}
@@ -262,7 +262,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 			Translated:   "Are you there?",
 		},
 	})
-	a.handleServerOverlayUpdatedEvent("", rawUserOv)
+	a.gwMgr().HandleServerOverlayUpdatedEvent("", rawUserOv)
 	if sv2.Items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])) != "在吗" {
 		t.Fatalf("expected itemless user_translation overlay to align optimistic bubble, got text=%q disp=%q",
 			sv2.Items[0].Text, a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])))

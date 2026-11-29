@@ -41,7 +41,7 @@ func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.touchHaptic
 func (h *usageHost) Tx(c *ui.Context) locales.Messages         { return h.a.tx(c) }
 func (h *usageHost) Msg() locales.Messages                     { return h.a.msg() }
 func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
-	return h.a.formatAppError(err)
+	return h.a.gwMgr().FormatAppError(err)
 }
 func (h *usageHost) PaletteOpen() bool                { return h.a.agent.paletteNav.PaletteOpen }
 func (h *usageHost) DismissOffset() *ui.Point         { return &h.a.compactNavB.usageDismissOffset }
@@ -84,7 +84,7 @@ func (h *usageHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.E
 
 func (h *usageHost) AllHostIDs() []string {
 	ids := []string{localServerID}
-	for _, rm := range h.a.remoteHostsSnapshot() {
+	for _, rm := range h.a.gwMgr().RemoteHostsSnapshot() {
 		if rm.Disabled {
 			continue
 		}
@@ -102,28 +102,28 @@ func (h *usageHost) HostReady(serverID string) (connected, connecting bool, errM
 		if gw := h.a.gateway(); gw != nil && gw.Connected() {
 			return true, false, ""
 		}
-		if h.a.server.connected {
+		if h.a.server.Connected {
 			return true, false, ""
 		}
-		return false, h.a.server.connecting, h.a.server.lastErr
+		return false, h.a.server.Connecting, h.a.server.LastErr
 	}
-	st, ok := h.a.remoteConnSnapshot(sid)
+	st, ok := h.a.gwMgr().RemoteConnSnapshot(sid)
 	if !ok {
 		return false, false, ""
 	}
-	return st.connected, st.connecting, st.lastErr
+	return st.Connected, st.Connecting, st.LastErr
 }
 
 func (h *usageHost) ServerLabel(serverID string) string {
-	return h.a.serverLabel(serverID)
+	return h.a.gwMgr().ServerLabel(serverID)
 }
 
 func (h *usageHost) CallUsageRPC(ctx context.Context, hostID, method string, params, out any) error {
-	if h.a.hasControlBackendFor(hostID) {
-		_, err := h.a.callServerNode(ctx, hostID, method, params, out)
+	if h.a.gwMgr().HasControlBackendFor(hostID) {
+		_, err := h.a.gwMgr().CallServerNode(ctx, hostID, method, params, out)
 		return err
 	}
-	return hostNotConnectedError{serverID: hostID}
+	return hostNotConnectedError{ServerID: hostID}
 }
 
 func (h *usageHost) RunAsync(fn func()) {
@@ -133,7 +133,7 @@ func (h *usageHost) RunAsync(fn func()) {
 	}
 	fn()
 }
-func (h *usageHost) RunRPC(fn func()) { h.a.runAgentRPC(fn) }
+func (h *usageHost) RunRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }
 
 func (h *usageHost) PublishUI(fn func()) {
 	if h.a.winLifecycle.runtimeReady {

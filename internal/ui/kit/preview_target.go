@@ -2,12 +2,10 @@ package kit
 
 import (
 	"fmt"
-	"io"
 	"math"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,10 +27,10 @@ const (
 	FilePreviewMaxRemoteAudioSize  = 64 * 1024 * 1024
 	FilePreviewMaxRemotePDFSize    = 64 * 1024 * 1024
 	FilePreviewMaxRemoteSQLiteSize = 32 * 1024 * 1024
-	FilePreviewMaxRemoteVideoSize  = 128 * 1024 * 1024
-	FilePreviewMaxCacheSize        = 2048
-	RemoteMediaCacheMaxBytes       = 256 * 1024 * 1024
-	RemoteMediaCacheMaxFiles       = 24
+	FilePreviewMaxRemoteVideoSize  = pathfmt.FilePreviewMaxRemoteVideoSize
+	FilePreviewMaxCacheSize        = pathfmt.FilePreviewMaxCacheSize
+	RemoteMediaCacheMaxBytes       = pathfmt.RemoteMediaCacheMaxBytes
+	RemoteMediaCacheMaxFiles       = pathfmt.RemoteMediaCacheMaxFiles
 	DefaultProseLineHeight         = 1.62
 	FilePreviewVideoPollDelay      = 120 * time.Millisecond
 )
@@ -389,11 +387,7 @@ func resolvePreviewFSPath(candidate, projectRoot string) (string, bool) {
 }
 
 func FileExistsOnDisk(path string) bool {
-	if path == "" || !filepath.IsAbs(path) {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+	return pathfmt.FileExistsOnDisk(path)
 }
 
 func IsImageFileExt(path string) bool {
@@ -769,76 +763,8 @@ func ImagePreviewGIFData(data []byte) []byte {
 	return nil
 }
 
-type CappedMediaWriter struct {
-	Dst     io.Writer
-	written int64
-	Limit   int64
-}
-
-func (w *CappedMediaWriter) Write(p []byte) (int, error) {
-	if w.written+int64(len(p)) > w.Limit {
-		return 0, fmt.Errorf("remote file exceeds %d MiB limit", w.Limit>>20)
-	}
-	n, err := w.Dst.Write(p)
-	w.written += int64(n)
-	return n, err
-}
+type CappedMediaWriter = pathfmt.CappedMediaWriter
 
 func PruneRemoteMediaCache(cacheDir, keepPath string, maxBytes int64, maxFiles int) {
-	entries, err := os.ReadDir(cacheDir)
-	if err != nil {
-		return
-	}
-	type cacheItem struct {
-		path    string
-		size    int64
-		modTime time.Time
-	}
-	var items []cacheItem
-	var total int64
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasSuffix(name, ".part") {
-			continue
-		}
-		info, iErr := entry.Info()
-		if iErr != nil {
-			continue
-		}
-		full := filepath.Join(cacheDir, name)
-		items = append(items, cacheItem{
-			path:    full,
-			size:    info.Size(),
-			modTime: info.ModTime(),
-		})
-		total += info.Size()
-	}
-	if len(items) <= maxFiles && total <= maxBytes {
-		return
-	}
-	slices.SortFunc(items, func(a, b cacheItem) int {
-		if a.modTime.Before(b.modTime) {
-			return -1
-		}
-		if a.modTime.After(b.modTime) {
-			return 1
-		}
-		return strings.Compare(a.path, b.path)
-	})
-	remaining := len(items)
-	for _, item := range items {
-		if remaining <= maxFiles && total <= maxBytes {
-			break
-		}
-		if item.path == keepPath {
-			continue
-		}
-		if os.Remove(item.path) == nil {
-			total -= item.size
-			remaining--
-		}
-	}
+	pathfmt.PruneRemoteMediaCache(cacheDir, keepPath, maxBytes, maxFiles)
 }

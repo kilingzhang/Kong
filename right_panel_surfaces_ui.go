@@ -172,7 +172,7 @@ func (a *app) navigateRightPanelBrowser(s *extensionsui.PageSurface, rawURL stri
 		loadTargetURL := norm
 		if s.ExtensionPreview == nil {
 			if port, subpath, ok := nodebridge.ParseLocalhostURL(norm); ok && a.activeKongdClient() != nil {
-				targetNode := a.targetNodeID(s.BrowserNodeID)
+				targetNode := a.gwMgr().TargetNodeID(s.BrowserNodeID)
 				if s.BrowserBridgePort > 0 && (s.BrowserBridgePort != port || s.BrowserBridgeNodeID != targetNode) {
 					a.nodeBridge.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
 					s.BrowserBridgePort = 0

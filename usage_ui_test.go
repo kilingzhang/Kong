@@ -28,7 +28,7 @@ func testUsageMerged(a *app) kongproto.MergedUsage {
 	if sum, ok := a.usage.HostData.Summaries[localServerID]; ok {
 		envs = append(envs, kongproto.EnvSummaryInput{
 			ServerID:    localServerID,
-			ServerLabel: a.serverLabel(localServerID),
+			ServerLabel: a.gwMgr().ServerLabel(localServerID),
 			Summary:     sum,
 		})
 	}
@@ -942,9 +942,9 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.usage.HostData.LimitsNow = now
 	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
+	a.gw.Mu.Unlock()
 
 	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.
 	a.usage.ApplyRateLimitsEvent("lab-host", kongproto.ProviderAccountLimits{
@@ -1028,7 +1028,7 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	click(t, tt, "or@icloud.com 79% 9,442.79 credits")
 	tt.Frame()
 	popJoined := strings.Join(tt.Texts(), "\n")
-	wantHosts := a.serverLabel(localServerID) + ", lab-pc-01"
+	wantHosts := a.gwMgr().ServerLabel(localServerID) + ", lab-pc-01"
 	if !strings.Contains(popJoined, wantHosts) {
 		t.Fatalf("expected merged host list %q in popover, texts=%v", wantHosts, tt.Texts())
 	}

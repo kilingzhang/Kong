@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/client/gateway"
 	"log"
 	"path/filepath"
 	"strings"
@@ -167,9 +168,9 @@ func (h *shellHost) FolderIcon() kit.IconRef  { return agentFolderIcon }
 func (h *shellHost) ForwardIcon() kit.IconRef { return navForwardIcon }
 
 func (h *shellHost) BootstrapOnboardingDismissed() (bool, bool) {
-	h.a.gw.mu.RLock()
-	store := h.a.gw.bootstrapStore
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RLock()
+	store := h.a.gw.BootstrapStore
+	h.a.gw.Mu.RUnlock()
 	if store == nil {
 		return false, false
 	}
@@ -177,9 +178,9 @@ func (h *shellHost) BootstrapOnboardingDismissed() (bool, bool) {
 }
 
 func (h *shellHost) SetBootstrapOnboardingDismissed(v bool) {
-	h.a.gw.mu.RLock()
-	store := h.a.gw.bootstrapStore
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RLock()
+	store := h.a.gw.BootstrapStore
+	h.a.gw.Mu.RUnlock()
 	if store != nil {
 		_ = store.SetOnboardingDismissed(v)
 	}
@@ -193,12 +194,12 @@ func (h *shellHost) PushLocalOnboardingCompletedAsync() {
 	if h.a == nil || !h.a.isDesktopPlatform() {
 		return
 	}
-	nc, _ := h.a.nodeConfigFor(localServerID)
+	nc, _ := h.a.gwMgr().NodeConfigFor(localServerID)
 	if nc.OnboardingCompleted {
 		return
 	}
 	nc.OnboardingCompleted = true
-	h.a.storeNodeConfig(localServerID, nc)
+	h.a.gwMgr().StoreNodeConfig(localServerID, nc)
 	h.a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 }
 
@@ -207,7 +208,7 @@ func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
 	snap := shellui.ReadyEnvSnapshot{
 		DaemonLoaded:    ps.daemonLoaded,
 		AgyLoaded:       ps.antigravityLoaded,
-		ServerConnected: h.a.server.connected,
+		ServerConnected: h.a.server.Connected,
 	}
 	if ps.daemonLoaded {
 		switch {
@@ -246,13 +247,13 @@ func (h *shellHost) ReadyProject(tx locales.Messages) shellui.ReadyProjectSnapsh
 }
 
 func (h *shellHost) MobileReadyStatus() shellui.MobileReadySnapshot {
-	connectedCount := len(h.a.remoteHostsSnapshot())
-	if h.a.server.connected && connectedCount == 0 {
+	connectedCount := len(h.a.gwMgr().RemoteHostsSnapshot())
+	if h.a.server.Connected && connectedCount == 0 {
 		connectedCount = 1
 	}
-	h.a.gw.mu.RLock()
-	gwStore := h.a.gw.bootstrapStore
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RLock()
+	gwStore := h.a.gw.BootstrapStore
+	h.a.gw.Mu.RUnlock()
 	if gwStore != nil {
 		if n := len(gwStore.List()); n > connectedCount {
 			connectedCount = n
@@ -356,7 +357,7 @@ func (h *shellHost) UnhideForSettings() {
 func (h *shellHost) OpenSettings()              { h.a.openSettings() }
 func (h *shellHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
 func (h *shellHost) RunOnMain(fn func())        { h.a.agentRunOnMain(fn) }
-func (h *shellHost) RunHubUIUpdate(fn func())   { h.a.runHubUIUpdate(fn) }
+func (h *shellHost) RunHubUIUpdate(fn func())   { h.a.gwMgr().RunHubUIUpdate(fn) }
 func (h *shellHost) PaperclipIcon() kit.IconRef { return agentPaperclipIcon }
 func (h *shellHost) DefaultAppVersion() string  { return kongproto.Version }
 func (h *shellHost) CoreBuildID() string        { return CoreBuildID }
@@ -388,7 +389,7 @@ func (h *shellHost) NotificationPositionLabel(tx locales.Messages, pos int) stri
 }
 
 func (h *shellHost) FormatAppError(err error) string {
-	return h.a.formatAppError(err)
+	return h.a.gwMgr().FormatAppError(err)
 }
 
 func (h *shellHost) FeedbackEndpointDefaults() (string, string) {
@@ -406,16 +407,16 @@ func (h *shellHost) ActiveProjectRedactions() []shellui.ProjectRedaction {
 }
 
 func (a *app) canPairServer() bool {
-	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.ops.busy || a.server.ops.stopping {
+	if a == nil || !a.server.Connected || !a.server.Status.Running || a.server.Connecting || a.server.Ops.Busy || a.server.Ops.Stopping {
 		return false
 	}
-	n := a.server.status.Network
+	n := a.server.Status.Network
 	return len(n.LANAddresses) > 0 || len(n.TailscaleAddresses) > 0 || len(n.P2PAddresses) > 0 || strings.TrimSpace(n.Address) != ""
 }
 
 func (a *app) showDevicesSettings() {
 	a.settings.Navigate(0)
-	a.server.scroll.ScrollTo(0, 0, ui.Animation{})
+	a.compactNavB.serverScroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
 	a.shell().UpdateDockVisibility()
 	a.openSettings()
@@ -426,28 +427,28 @@ func (h *shellHost) TrayServerSnapshot() shellui.TrayServerSnapshot {
 	a := h.a
 	transition := ""
 	switch {
-	case a.server.ops.stopping:
+	case a.server.Ops.Stopping:
 		transition = "stopping"
-	case a.server.connecting:
+	case a.server.Connecting:
 		transition = "connecting"
-	case a.server.ops.busy:
+	case a.server.Ops.Busy:
 		transition = "busy"
 	}
 	return shellui.TrayServerSnapshot{
-		Connected:      a.server.connected,
-		Running:        a.server.status.Running,
+		Connected:      a.server.Connected,
+		Running:        a.server.Status.Running,
 		CanPairServer:  a.canPairServer(),
 		UpdatePending:  a.shell().ServerUpdate.UpdatePending,
 		Transition:     transition,
-		IsLocalUnix:    a.canOpenInLocalHostShell(localServerID),
-		Version:        a.server.status.Version,
-		APIRevision:    a.server.status.APIRevision,
-		StartedAt:      a.server.status.StartedAt,
-		SocketPath:     a.server.status.SocketPath,
-		Endpoint:       a.server.status.Endpoint,
-		NetworkAddress: a.server.status.Network.Address,
-		StateDir:       a.server.cfg.StateDir,
-		LastError:      a.server.lastErr,
+		IsLocalUnix:    a.gwMgr().CanOpenInLocalHostShell(localServerID),
+		Version:        a.server.Status.Version,
+		APIRevision:    a.server.Status.APIRevision,
+		StartedAt:      a.server.Status.StartedAt,
+		SocketPath:     a.server.Status.SocketPath,
+		Endpoint:       a.server.Status.Endpoint,
+		NetworkAddress: a.server.Status.Network.Address,
+		StateDir:       a.server.Cfg.StateDir,
+		LastError:      a.server.LastErr,
 	}
 }
 
@@ -466,41 +467,43 @@ func (h *shellHost) RenderEnv() shellui.RenderEnvSnapshot {
 	}
 }
 
-func (h *shellHost) ServerStateDir() string                  { return h.a.server.cfg.StateDir }
-func (h *shellHost) RecoverAfterUIUpdateDrop(dropped uint64) { h.a.recoverAfterUIUpdateDrop(dropped) }
-func (h *shellHost) ShowDevicesSettings()                    { h.a.showDevicesSettings() }
-func (h *shellHost) CreateServerPairing()                    { h.a.subsystems.devices.CreateServerPairing() }
-func (h *shellHost) ConnectServerAsync()                     { h.a.connectServerAsync() }
-func (h *shellHost) ConfirmStopServer()                      { h.a.confirmStopServer() }
-func (h *shellHost) ConfirmRestartServer()                   { h.a.confirmRestartServer() }
+func (h *shellHost) ServerStateDir() string { return h.a.server.Cfg.StateDir }
+func (h *shellHost) RecoverAfterUIUpdateDrop(dropped uint64) {
+	h.a.gwMgr().RecoverAfterUIUpdateDrop(dropped)
+}
+func (h *shellHost) ShowDevicesSettings()  { h.a.showDevicesSettings() }
+func (h *shellHost) CreateServerPairing()  { h.a.subsystems.devices.CreateServerPairing() }
+func (h *shellHost) ConnectServerAsync()   { h.a.gwMgr().ConnectServerAsync() }
+func (h *shellHost) ConfirmStopServer()    { h.a.gwMgr().ConfirmStopServer() }
+func (h *shellHost) ConfirmRestartServer() { h.a.gwMgr().ConfirmRestartServer() }
 func (h *shellHost) ServerUpdateSnapshot() shellui.ServerUpdateSnapshot {
 	s := &h.a.server
 	return shellui.ServerUpdateSnapshot{
-		Connected:     s.connected,
-		Connecting:    s.connecting,
-		Stopping:      s.ops.stopping,
-		ActiveTurns:   s.status.ActiveTurns,
-		ScreenViewers: s.status.ScreenViewers,
-		ControlLeases: s.status.ControlLeases,
+		Connected:     s.Connected,
+		Connecting:    s.Connecting,
+		Stopping:      s.Ops.Stopping,
+		ActiveTurns:   s.Status.ActiveTurns,
+		ScreenViewers: s.Status.ScreenViewers,
+		ControlLeases: s.Status.ControlLeases,
 		IndexLoaded:   h.a.agent.indexLoaded,
-		ServerDomain:  s.status.ServerDomain,
+		ServerDomain:  s.Status.ServerDomain,
 	}
 }
-func (h *shellHost) LocalServerActiveTurns() int { return h.a.localServerActiveTurns() }
+func (h *shellHost) LocalServerActiveTurns() int { return h.a.gwMgr().LocalServerActiveTurns() }
 func (h *shellHost) MarkServerUpdateFailed() {
 	s := &h.a.server
-	s.lastErrScope = serverErrScopeServer
-	s.lastErr = h.a.msg().ServerUpdateFailed()
+	s.LastErrScope = serverErrScopeServer
+	s.LastErr = h.a.msg().ServerUpdateFailed()
 }
 func (h *shellHost) StopServerForUpdate(force bool) {
 	if force {
-		h.a.restartServerAsync()
+		h.a.gwMgr().RestartServerAsync()
 		return
 	}
-	h.a.server.ops.restartRequested = true
-	h.a.stopServerAsyncWithForce(false)
+	h.a.server.Ops.RestartRequested = true
+	h.a.gwMgr().StopServerAsyncWithForce(false)
 }
-func (h *shellHost) RefreshServerStatus() { h.a.refreshServerStatus() }
+func (h *shellHost) RefreshServerStatus() { h.a.gwMgr().RefreshServerStatus() }
 func (h *shellHost) OpenUsageFromTray() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()
@@ -513,7 +516,7 @@ func (h *shellHost) OpenSettingsFromTray() {
 	h.a.openSettings()
 }
 func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
-func (h *shellHost) ClientDataDirFallback() string { return clientDataDir() }
+func (h *shellHost) ClientDataDirFallback() string { return gateway.ClientDataDir() }
 func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	return h.a.applyTheme(c)
 }
@@ -620,7 +623,7 @@ func (h *shellHost) HasActiveLocalAgentTurn() bool {
 }
 
 func (a *app) hasActiveAgentTurn() bool {
-	if a.localServerActiveTurns() > 0 {
+	if a.gwMgr().LocalServerActiveTurns() > 0 {
 		return true
 	}
 	for id, sv := range a.agent.sessions {
@@ -665,7 +668,7 @@ type mobileRuntimeHost struct {
 func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
 func (h *mobileRuntimeHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
-func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.gen }
+func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.Gen }
 func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.agentStateDir() }
 func (h *mobileRuntimeHost) CurrentLocale() string   { return h.a.currentLocale() }
 func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.msg() }
@@ -675,7 +678,7 @@ func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
 func (h *mobileRuntimeHost) RecordDiag(category, event string, fields map[string]any) {
 	h.a.shell().RecordDiag(category, event, fields)
 }
-func (h *mobileRuntimeHost) RunUI(fn func())       { h.a.runHubUIUpdate(fn) }
+func (h *mobileRuntimeHost) RunUI(fn func())       { h.a.gwMgr().RunHubUIUpdate(fn) }
 func (h *mobileRuntimeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *mobileRuntimeHost) MarkVisibleActiveSessionRead() {
 	h.a.markVisibleActiveSessionRead()
@@ -684,7 +687,7 @@ func (h *mobileRuntimeHost) OnMobileCaptureEvent(event string, at time.Time) {
 	h.a.shell().OnMobileCaptureEvent(event, at)
 }
 func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
-	if h.a.server.connected || h.a.server.connecting {
+	if h.a.server.Connected || h.a.server.Connecting {
 		return 1
 	}
 	if gw := h.a.gateway(); gw != nil && gw.Connected() {
@@ -694,58 +697,62 @@ func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
 }
 func (h *mobileRuntimeHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.cloudMesh().TriggerSync() }
-func (h *mobileRuntimeHost) NotifyNetworkPathChanged()          { h.a.notifyNetworkPathChanged() }
+func (h *mobileRuntimeHost) NotifyNetworkPathChanged()          { h.a.gwMgr().NotifyNetworkPathChanged() }
 func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
 	h.a.outbox().DrainForAllConnected()
 }
 func (h *mobileRuntimeHost) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
-	h.a.applyFastResumedGateway(cli, boot)
+	h.a.gwMgr().ApplyFastResumedGateway(cli, boot)
 }
-func (h *mobileRuntimeHost) NotifyMobileSessionLost(err error) { h.a.notifyMobileSessionLost(err) }
-func (h *mobileRuntimeHost) ConnectServerAsync()               { h.a.connectServerAsync() }
+func (h *mobileRuntimeHost) NotifyMobileSessionLost(err error) {
+	h.a.gwMgr().NotifyMobileSessionLost(err)
+}
+func (h *mobileRuntimeHost) ConnectServerAsync() { h.a.gwMgr().ConnectServerAsync() }
 func (h *mobileRuntimeHost) IsLocalMachineNode(serverID string) bool {
-	return h.a.isLocalMachineNode(serverID)
+	return h.a.gwMgr().IsLocalMachineNode(serverID)
 }
-func (h *mobileRuntimeHost) ServerLabel(serverID string) string { return h.a.serverLabel(serverID) }
+func (h *mobileRuntimeHost) ServerLabel(serverID string) string {
+	return h.a.gwMgr().ServerLabel(serverID)
+}
 func (h *mobileRuntimeHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *mobileRuntimeHost) ServerClientFor(serverID string) *kongrpc.Client {
-	return h.a.serverClientFor(serverID)
+	return h.a.gwMgr().ServerClientFor(serverID)
 }
 func (h *mobileRuntimeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, params, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 
 func (h *mobileRuntimeHost) LiveActivityMeshSnapshot() mobileclient.MeshSnapshot {
 	snap := mobileclient.MeshSnapshot{
-		IsInlineTestGateway: h.a.isInlineTestGateway(),
-		ServerConnected:     h.a.server.connected,
-		ServerStatusHostID:  strings.TrimSpace(h.a.server.status.HostID),
+		IsInlineTestGateway: h.a.gwMgr().IsInlineTestGateway(),
+		ServerConnected:     h.a.server.Connected,
+		ServerStatusHostID:  strings.TrimSpace(h.a.server.Status.HostID),
 	}
 	if gw := h.a.gateway(); gw != nil {
 		snap.GatewayConnected = gw.Connected()
 		snap.GatewayHostID = strings.TrimSpace(gw.HostID())
 	}
-	h.a.gw.mu.RLock()
-	defer h.a.gw.mu.RUnlock()
-	snap.ActiveGatewayID = strings.TrimSpace(h.a.gw.activeGatewayID)
-	snap.Nodes = make([]mobileclient.MeshNodeSnapshot, 0, len(h.a.gw.nodes))
-	for sid, st := range h.a.gw.nodes {
+	h.a.gw.Mu.RLock()
+	defer h.a.gw.Mu.RUnlock()
+	snap.ActiveGatewayID = strings.TrimSpace(h.a.gw.ActiveGatewayID)
+	snap.Nodes = make([]mobileclient.MeshNodeSnapshot, 0, len(h.a.gw.Nodes))
+	for sid, st := range h.a.gw.Nodes {
 		if st == nil {
 			continue
 		}
 		snap.Nodes = append(snap.Nodes, mobileclient.MeshNodeSnapshot{
 			ServerID:  sid,
-			HostID:    firstNonEmptyString(st.Summary.HostID, st.record.HostID),
+			HostID:    firstNonEmptyString(st.Summary.HostID, st.Record.HostID),
 			IsIngress: st.Summary.IsIngress,
 			Online:    st.Summary.Online,
-			Connected: st.connected,
-			HasClient: st.client != nil,
+			Connected: st.Connected,
+			HasClient: st.Client != nil,
 		})
 	}
-	snap.Hosts = make([]mobileclient.MeshHostSnapshot, 0, len(h.a.gw.hosts))
-	for _, host := range h.a.gw.hosts {
+	snap.Hosts = make([]mobileclient.MeshHostSnapshot, 0, len(h.a.gw.Hosts))
+	for _, host := range h.a.gw.Hosts {
 		snap.Hosts = append(snap.Hosts, mobileclient.MeshHostSnapshot{
 			ServerID: host.ID,
 			HostID:   host.HostID,

@@ -17,16 +17,16 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		var snap agentproto.IndexSnapshot
 		if json.Unmarshal(raw, &snap) == nil {
 			prevLocalRev := a.agent.index.Revision
-			if a.hasRemoteHosts() {
-				a.gw.mu.RLock()
-				prevLocalRev = a.gw.localAgentIndex.Revision
-				a.gw.mu.RUnlock()
+			if a.gwMgr().HasRemoteHosts() {
+				a.gw.Mu.RLock()
+				prevLocalRev = a.gw.LocalAgentIndex.Revision
+				a.gw.Mu.RUnlock()
 			}
 			if snap.Revision > 0 && snap.Revision < prevLocalRev {
 				return false
 			}
-			a.recordLocalAgentIndex(snap)
-			a.syncLocalServerActiveTurnsFromIndex()
+			a.gwMgr().RecordLocalAgentIndex(snap)
+			a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 			a.shell().MaybeApplyUpdateWhenIdle()
 			a.shell().MaybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
@@ -37,21 +37,21 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		var delta agentproto.IndexDelta
 		if json.Unmarshal(raw, &delta) == nil {
 			curLocal := a.agent.index
-			if a.hasRemoteHosts() {
-				a.gw.mu.RLock()
-				curLocal = a.gw.localAgentIndex
-				a.gw.mu.RUnlock()
+			if a.gwMgr().HasRemoteHosts() {
+				a.gw.Mu.RLock()
+				curLocal = a.gw.LocalAgentIndex
+				a.gw.Mu.RUnlock()
 			}
 			if delta.Revision > 0 && (delta.Revision < curLocal.Revision || (delta.Revision == curLocal.Revision && !agentproto.IndexDeltaHasChanges(delta))) {
 				return false
 			}
 			next, ok := agentproto.ApplyIndexDelta(curLocal, delta)
 			if !ok {
-				a.resyncAgentIndexAsync(localServerID)
+				a.gwMgr().ResyncAgentIndexAsync(localServerID)
 				return false
 			}
-			a.recordLocalAgentIndex(next)
-			a.syncLocalServerActiveTurnsFromIndex()
+			a.gwMgr().RecordLocalAgentIndex(next)
+			a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 			a.shell().MaybeApplyUpdateWhenIdle()
 			a.shell().MaybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
@@ -111,7 +111,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 	case "kong_cli_changed":
 		var st agentproto.KongCLICommandState
 		if json.Unmarshal(raw, &st) == nil {
-			a.applyKongCLIState(st)
+			a.gwMgr().ApplyKongCLIState(st)
 			return true
 		}
 	case "agent_experimental_changed":
@@ -167,7 +167,7 @@ func (a *app) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) b
 		return true
 	default:
 		if st.Driver != "" {
-			a.applyExternalCLIBinaryState(st)
+			a.gwMgr().ApplyExternalCLIBinaryState(st)
 			return true
 		}
 	}
@@ -190,7 +190,7 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	if a.agent.sidebarSearch.SelectedProjectID == "" || a.agent.sidebarSearch.SelectedProjectAuto {
 		if defProj, ok := a.agentDefaultProject(); ok {
 			a.agent.sidebarSearch.SelectedProjectID = defProj.ID
-			lastID := a.rememberedNewSessionProjectID()
+			lastID := a.gwMgr().RememberedNewSessionProjectID()
 			a.agent.sidebarSearch.SelectedProjectAuto = !(lastID != "" && defProj.ID == lastID)
 		}
 	}

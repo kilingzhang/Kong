@@ -107,12 +107,12 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 		}
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
+	a.gwMgr().EnsureServerReadyForAction(sid)
 	a.syncAgentAttachments()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
+		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr().RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
+		wireAtts, wireMedia, stageErr := a.gwMgr().StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -212,7 +212,7 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.invalidateAllWindows()
 			return
 		}
-		sv.SetTurnError(a.formatAppError(o.err), "", "")
+		sv.SetTurnError(a.gwMgr().FormatAppError(o.err), "", "")
 		sv.Status = "error"
 		sv.ContentSeq++
 		a.setAgentSessionStatus(sessionID, "error", sv.TurnError)
@@ -365,16 +365,16 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 			launchStrategy = &st
 		}
 	}
-	a.ensureServerReadyForAction(sid)
+	a.gwMgr().EnsureServerReadyForAction(sid)
 	plan := createSessionTurnPlan{
-		req: req, sid: sid, gen: a.serverGenFor(sid), effEngine: effEngine, initTitle: initTitle,
+		req: req, sid: sid, gen: a.gwMgr().ServerGenFor(sid), effEngine: effEngine, initTitle: initTitle,
 		providerPrompt: citation.ExpandForProvider(a.canonicalizeSessionReferences(prompt)),
 		ctxWindow:      ctxWindow, alwaysThinking: alwaysThinking, ultracode: ultracode,
 		atomicInitialTurn: pendingOrch != orchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError,
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		a.runCreateSessionAndTurnRPC(plan)
 	})
 }
@@ -385,8 +385,8 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	var wireMedia []agentproto.MediaInput
 	var stageErr error
 	if plan.atomicInitialTurn {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
-		wireAtts, wireMedia, stageErr = a.stageRemoteTurnAttachments(stageCtx, plan.sid, plan.atts, plan.cleanMedia)
+		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr().RemoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
+		wireAtts, wireMedia, stageErr = a.gwMgr().StageRemoteTurnAttachments(stageCtx, plan.sid, plan.atts, plan.cleanMedia)
 		stageCancel()
 	}
 	rpcTimeout := 10 * time.Second
@@ -444,13 +444,13 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			params["initial_turn"] = initialTurn
 		}
 		var sentGen uint64
-		_, sentGen, err = a.callAgentRPCWithGeneration(ctx, plan.sid, "agent.session.create", params, &out)
+		_, sentGen, err = a.gwMgr().CallAgentRPCWithGeneration(ctx, plan.sid, "agent.session.create", params, &out)
 		if plan.sid != localServerID {
 			gen = sentGen
 		}
 	}
 	a.agentRunMain(func() {
-		if !a.canApplyAgentCreateResult(plan.sid, gen, err) {
+		if !a.gwMgr().CanApplyAgentCreateResult(plan.sid, gen, err) {
 			_ = plan.clearCreatingPane()
 			if err != nil {
 				plan.restoreOnError()
@@ -464,7 +464,7 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 				a.recordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
 			} else {
-				a.agent.providerStat.daemonErr = a.formatAppError(err)
+				a.agent.providerStat.daemonErr = a.gwMgr().FormatAppError(err)
 			}
 			a.invalidateAllWindows()
 			return
@@ -617,10 +617,10 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 
 	sid, _ := splitServerEntityID(sessionID)
 	a.syncAgentAttachments()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.remoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.stageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
+		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr().RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
+		wireAtts, wireMedia, stageErr := a.gwMgr().StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -745,13 +745,13 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentpro
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := a.chatPort().RespondRequest(ctx, sid, sessionID, requestID, decision)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			finish(err)
@@ -784,20 +784,20 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 	}
 
 	sid, _ := splitServerEntityID(projectID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Hits []agentproto.FuzzyFileHit `json:"hits"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.files.search", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.files.search", map[string]any{
 			"project_id": projectID,
 			"query":      query,
 			"limit":      20,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			applyResult(out.Hits, err)
@@ -881,8 +881,8 @@ func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force b
 		a.invalidateAllWindows()
 	}
 
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
@@ -895,9 +895,9 @@ func (a *app) agentEnsureSkillsLoadedForEngine(projectID, engine string, force b
 		if normEngine != "" {
 			reqPayload["engine"] = normEngine
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.skills.list", reqPayload, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.skills.list", reqPayload, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			applyResult(out.Skills, err)

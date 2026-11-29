@@ -42,15 +42,15 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	host := kongproto.HostRecord{ID: "test-host", Label: "Execution Mac"}
-	a.gw.hosts = []kongproto.HostRecord{host}
-	a.gw.nodes[host.ID] = &meshNodeState{
+	a.gw.Hosts = []kongproto.HostRecord{host}
+	a.gw.Nodes[host.ID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{
 			ID:           host.ID,
 			Label:        host.Label,
 			Online:       true,
 			Capabilities: &kongproto.NodeCapabilities{OS: "darwin", SupportsResourceProtection: true},
 		},
-		serverConnState: serverConnState{record: host, client: client, connected: true, gen: 1},
+		ServerConnState: serverConnState{Record: host, Client: client, Connected: true, Gen: 1},
 	}
 	a.settings.Scope.TargetServerID = host.ID
 	remote := a.remoteDeviceSettings(host.ID)

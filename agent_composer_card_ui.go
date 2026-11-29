@@ -308,7 +308,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 		a.agentSubmitOrSteerMode(blk.ID, agentPrepareSubmitText(pv, text), steerNow)
 	}
 	fireAlternate := func(text string) {
-		fireWithMode(text, !a.defaultFollowUpSteer())
+		fireWithMode(text, !a.gwMgr().DefaultFollowUpSteer())
 	}
 	hasPendingReq := sv != nil && len(sv.PendingRequests) > 0
 	if !isDraft && !hasPendingReq && !a.agent.paletteNav.PaletteOpen && !c.FocusTakesText() &&
@@ -604,7 +604,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 			isSideChat = sess.IsHiddenChild()
 		}
 	}
-	showFolderSelect := !isSideChat && (hasProj || len(a.agentUserProjects()) > 0 || a.hasRemoteHosts())
+	showFolderSelect := !isSideChat && (hasProj || len(a.agentUserProjects()) > 0 || a.gwMgr().HasRemoteHosts())
 	sideChatRow := sideChatWidth > 0
 	// Reserve room for the model name before showing secondary labels in the side pane.
 	compactSideChat := sideChatRow && sideChatWidth < 390

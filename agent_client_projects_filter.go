@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"os"
@@ -64,11 +65,11 @@ func (a *app) connectedProjectPickerServer(targetBlockID string) string {
 	if sid == localServerID {
 		sid, _ = splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
 	}
-	if sid != localServerID && a.hasControlBackendFor(sid) {
+	if sid != localServerID && a.gwMgr().HasControlBackendFor(sid) {
 		return sid
 	}
-	for _, host := range a.remoteHostsSnapshot() {
-		if !host.Disabled && a.hasControlBackendFor(host.ID) {
+	for _, host := range a.gwMgr().RemoteHostsSnapshot() {
+		if !host.Disabled && a.gwMgr().HasControlBackendFor(host.ID) {
 			return host.ID
 		}
 	}
@@ -117,20 +118,20 @@ func (a *app) agentAddDroppedProjectPaths(targetBlockID string, paths []string) 
 }
 
 func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
-	gen := a.serverGenFor(localServerID)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(localServerID)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Project agentproto.Project        `json:"project"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, localServerID, "agent.project.add", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, localServerID, "agent.project.add", map[string]any{
 			"name":      name,
 			"root_path": rootPath,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(localServerID) != gen {
+			if a.gwMgr().ServerGenFor(localServerID) != gen {
 				return
 			}
 			if err != nil {
@@ -140,31 +141,31 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 				return
 			}
 			a.agent.providerStat.daemonErr = ""
-			a.recordLocalMutationAgentIndex(out.Index)
+			a.gwMgr().RecordLocalMutationAgentIndex(out.Index)
 			if out.Project.ID != "" {
 				if _, ok := a.agentFindProject(out.Project.ID); !ok {
-					a.gw.mu.Lock()
-					if a.gw.localAgentIndex.Revision == 0 && len(a.gw.localAgentIndex.Projects) == 0 && len(a.agent.index.Projects) > 0 {
-						a.gw.localAgentIndex.Revision = a.agent.index.Revision
+					a.gw.Mu.Lock()
+					if a.gw.LocalAgentIndex.Revision == 0 && len(a.gw.LocalAgentIndex.Projects) == 0 && len(a.agent.index.Projects) > 0 {
+						a.gw.LocalAgentIndex.Revision = a.agent.index.Revision
 						for _, p := range a.agent.index.Projects {
 							if sid, _ := splitServerEntityID(p.ID); sid == localServerID {
-								a.gw.localAgentIndex.Projects = append(a.gw.localAgentIndex.Projects, p)
+								a.gw.LocalAgentIndex.Projects = append(a.gw.LocalAgentIndex.Projects, p)
 							}
 						}
 						for _, s := range a.agent.index.Sessions {
 							if sid, _ := splitServerEntityID(s.ID); sid == localServerID {
-								a.gw.localAgentIndex.Sessions = append(a.gw.localAgentIndex.Sessions, s)
+								a.gw.LocalAgentIndex.Sessions = append(a.gw.LocalAgentIndex.Sessions, s)
 							}
 						}
 					}
-					a.gw.localAgentIndex.Projects = upsertAgentProject(a.gw.localAgentIndex.Projects, out.Project)
-					a.gw.mu.Unlock()
-					a.rebuildMergedAgentIndex()
+					a.gw.LocalAgentIndex.Projects = gateway.UpsertAgentProject(a.gw.LocalAgentIndex.Projects, out.Project)
+					a.gw.Mu.Unlock()
+					a.gwMgr().RebuildMergedAgentIndex()
 				}
 			}
 			a.agent.sidebarSearch.SelectedProjectID = out.Project.ID
 			a.agent.sidebarSearch.SelectedProjectAuto = false
-			a.setRememberedNewSessionProjectID(out.Project.ID)
+			a.gwMgr().SetRememberedNewSessionProjectID(out.Project.ID)
 			if bindSessionIntoBlockID != "" {
 				a.agentSelectProjectForPane(bindSessionIntoBlockID, out.Project.ID)
 			} else {
@@ -176,23 +177,23 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 
 func (a *app) agentRemoveProject(projectID string) {
 	sid, _ := splitServerEntityID(projectID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.project.remove", map[string]any{"project_id": projectID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.project.remove", map[string]any{"project_id": projectID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
 				a.shell().QueueErrorToast(err)
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
@@ -205,22 +206,22 @@ func (a *app) agentSetProjectPinned(projectID string, pinned bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(projectID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.project.pin", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.project.pin", map[string]any{
 			"project_id": projectID,
 			"pinned":     pinned,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen || err != nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -240,23 +241,23 @@ func (a *app) agentSetProjectScripts(projectID string, scripts []agentproto.Proj
 		return
 	}
 	sid, _ := splitServerEntityID(projectID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.project.scripts.set", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.project.scripts.set", map[string]any{
 			"project_id": projectID,
 			"scripts":    scripts,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err == nil {
-				a.recordMutationAgentIndex(sid, out.Index)
+				a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 				a.invalidateAllWindows()
 			}
 			if done != nil {
@@ -271,22 +272,22 @@ func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.pin", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.pin", map[string]any{
 			"session_id": sessionID,
 			"pinned":     pinned,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen || err != nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -335,19 +336,19 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		a.mobileRuntime().SyncLiveActivity()
 		a.invalidateAllWindows()
 	}
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.settle", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.settle", map[string]any{
 			"session_id": sessionID,
 			"settled":    settled,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -365,7 +366,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 				}
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			if settled {
 				a.agentUnbindSessionPanes(sessionID)
 			}
@@ -385,22 +386,22 @@ func (a *app) agentMovePinnedSession(sessionID string, delta int) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.pin_move", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.pin_move", map[string]any{
 			"session_id": sessionID,
 			"delta":      delta,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen || err != nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -494,7 +495,7 @@ func (a *app) agentSingleMachineFilterID() string {
 
 func (a *app) agentIsSessionInScope(sess agentproto.Session) bool {
 	sid := kit.AgentSessionServerID(sess)
-	if a.isRemoteHostConfirmedOffline(sid) {
+	if a.gwMgr().IsRemoteHostConfirmedOffline(sid) {
 		return false
 	}
 	return a.agentIsProjectInScope(sess.ProjectID) && a.agentIsMachineInScope(sid)
@@ -769,7 +770,7 @@ func (a *app) firstLocalUserProject(inScope func(string) bool) (agentproto.Proje
 }
 
 func (a *app) agentDefaultProject() (agentproto.Project, bool) {
-	if lastID := a.rememberedNewSessionProjectID(); lastID != "" {
+	if lastID := a.gwMgr().RememberedNewSessionProjectID(); lastID != "" {
 		if proj, ok := a.agentFindProject(lastID); ok {
 			return proj, true
 		}
@@ -798,7 +799,7 @@ func (a *app) triggerShortcutNewSession() {
 			a.agentOpenProjectPicker("")
 			return
 		}
-		for _, rec := range a.remoteHostsSnapshot() {
+		for _, rec := range a.gwMgr().RemoteHostsSnapshot() {
 			if a.agent.sidebarSearch.MachineFilterIDs[rec.ID] {
 				a.openRemoteProjectPicker(rec.ID, "")
 				return
@@ -854,7 +855,7 @@ func (a *app) agentPreferredNewSessionProject() (agentproto.Project, bool) {
 	}
 
 	// Prefer the user's last explicitly chosen New Session project when in scope.
-	if lastID := a.rememberedNewSessionProjectID(); lastID != "" && inScope(lastID) {
+	if lastID := a.gwMgr().RememberedNewSessionProjectID(); lastID != "" && inScope(lastID) {
 		if proj, ok := a.agentFindProject(lastID); ok {
 			return proj, true
 		}

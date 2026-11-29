@@ -18,57 +18,11 @@ type composerDraftRPCMutation struct {
 	draft        agentproto.ComposerDraft
 }
 
-func unqualifyComposerDraftKey(key string) string {
-	k := strings.TrimSpace(key)
-	if strings.HasPrefix(k, "sess:") {
-		_, raw := splitServerEntityID(strings.TrimPrefix(k, "sess:"))
-		if raw != "" {
-			return "sess:" + raw
-		}
-	}
-	if strings.HasPrefix(k, "draft:") {
-		rest := strings.TrimPrefix(k, "draft:")
-		if rest == "_default" {
-			return "draft:_default"
-		}
-		_, raw := splitServerEntityID(rest)
-		if raw != "" {
-			return "draft:" + raw
-		}
-	}
-	return k
-}
-
-func qualifyComposerDraftKey(serverID, key string) string {
-	k := strings.TrimSpace(key)
-	sid := normalizeServerID(serverID)
-	if k == "" || sid == localServerID {
-		return unqualifyComposerDraftKey(k)
-	}
-	if strings.HasPrefix(k, "sess:") {
-		_, raw := splitServerEntityID(strings.TrimPrefix(k, "sess:"))
-		if raw != "" {
-			return "sess:" + qualifyServerEntityID(sid, raw)
-		}
-	}
-	if strings.HasPrefix(k, "draft:") {
-		rest := strings.TrimPrefix(k, "draft:")
-		if rest == "_default" {
-			return "draft:_default"
-		}
-		_, raw := splitServerEntityID(rest)
-		if raw != "" {
-			return "draft:" + qualifyServerEntityID(sid, raw)
-		}
-	}
-	return k
-}
-
 func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentproto.ComposerDraft {
 	_, rawSession := splitServerEntityID(d.SessionID)
 	_, rawProject := splitServerEntityID(d.ProjectID)
 	return agentproto.ComposerDraft{
-		Key:                      unqualifyComposerDraftKey(d.Key),
+		Key:                      agentchat.UnqualifyComposerDraftKey(d.Key),
 		SessionID:                rawSession,
 		ProjectID:                rawProject,
 		Draft:                    d.Draft,
@@ -133,7 +87,7 @@ func (a *app) drainComposerDraftRPCMutationsLocked(st *composerDraftsState) []co
 		op := composerDraftRPCMutation{
 			qualifiedKey: key,
 			nodeID:       draftKeyOwnerNodeID(key, entry),
-			key:          unqualifyComposerDraftKey(key),
+			key:          agentchat.UnqualifyComposerDraftKey(key),
 			put:          isPut,
 		}
 		if isPut {
@@ -169,9 +123,9 @@ func (a *app) sendComposerDraftRPCMutations(ops []composerDraftRPCMutation) {
 		if gw != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			if op.put {
-				_, _, _ = a.callNodeRaw(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.draft})
+				_, _, _ = a.gwMgr().CallNodeRaw(ctx, op.nodeID, "draft.put", map[string]any{"draft": op.draft})
 			} else {
-				_, _, _ = a.callNodeRaw(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.key})
+				_, _, _ = a.gwMgr().CallNodeRaw(ctx, op.nodeID, "draft.delete", map[string]any{"key": op.key})
 			}
 			cancel()
 		}
@@ -207,7 +161,7 @@ func (a *app) startComposerDraftFlushWorker() {
 		st.WriteMu.Unlock()
 		return
 	}
-	if !a.winLifecycle.runtimeReady || a.isInlineTestGateway() {
+	if !a.winLifecycle.runtimeReady || a.gwMgr().IsInlineTestGateway() {
 		st.FlushRequested = false
 		ops := a.drainComposerDraftRPCMutationsLocked(st)
 		st.WriteMu.Unlock()
@@ -216,7 +170,7 @@ func (a *app) startComposerDraftFlushWorker() {
 	}
 	st.RpcRunning = true
 	st.WriteMu.Unlock()
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		for {
 			ops := a.drainComposerDraftRPCMutationsIfRequested()
 			if len(ops) == 0 {
@@ -281,7 +235,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 		return
 	}
 	sid := normalizeServerID(nodeID)
-	qKey := qualifyComposerDraftKey(sid, ev.Key)
+	qKey := agentchat.QualifyComposerDraftKey(sid, ev.Key)
 	// Ignore stale server broadcasts while a local mutation for this key is
 	// queued in the debounce buffer or still in flight to the server.
 	if a.hasPendingComposerDraftMutation(qKey) {
@@ -300,7 +254,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 	if a.isStaleComposerDraftEvent(qKey, d.UpdatedAtMs) {
 		return
 	}
-	a.applyServerDraftsSnapshot(sid, map[string]agentproto.ComposerDraft{ev.Key: d})
+	a.gwMgr().ApplyServerDraftsSnapshot(sid, map[string]agentproto.ComposerDraft{ev.Key: d})
 	if updated, ok := a.getPersistedComposerDraft(qKey); ok {
 		a.applyLiveComposerDraftToOpenPanes(qKey, updated, true)
 	}

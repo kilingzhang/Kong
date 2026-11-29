@@ -475,8 +475,8 @@ func TestPromptSuggestionConnectPullsServerState(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Developer.PromptSuggestions = false
-	a.server.client = cl
-	a.server.connected = true
+	a.server.Client = cl
+	a.server.Connected = true
 	done := withSynchronousExperimentalApply(t)
 
 	a.refreshAgentExperimentalStatusAsync()
@@ -510,8 +510,8 @@ func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Developer.PromptSuggestions = true
-	a.server.client = cl
-	a.server.connected = true
+	a.server.Client = cl
+	a.server.Connected = true
 
 	a.onAgentServerConnected(agentproto.IndexSnapshot{}, false)
 	time.Sleep(250 * time.Millisecond)
@@ -534,8 +534,8 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Developer.PromptSuggestions = false
-	a.server.client = cl
-	a.server.connected = true
+	a.server.Client = cl
+	a.server.Connected = true
 
 	release := make(chan struct{})
 	fetchStarted := make(chan struct{})

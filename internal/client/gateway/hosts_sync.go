@@ -1,0 +1,344 @@
+package gateway
+
+import (
+	"context"
+	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
+	"slices"
+	"strings"
+	"time"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+)
+
+func (g *Manager) CurrentKnownPeerRevisions() map[string]kongproto.PeerIndexCursor {
+	if g == nil {
+		return nil
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	var out map[string]kongproto.PeerIndexCursor
+	for id, st := range g.rt.Nodes {
+		if st == nil || st.Summary.IsIngress {
+			continue
+		}
+		inst := strings.TrimSpace(st.Summary.InstanceID)
+		rev := st.AgentIndex.Revision
+		if inst == "" || rev == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]kongproto.PeerIndexCursor)
+		}
+		out[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
+	}
+	return out
+}
+
+func (g *Manager) SyncRemoteHostsFromLocalServer() {
+	if !g.HasControlBackendFor(LocalServerID) {
+		return
+	}
+	g.rt.Mu.Lock()
+	if g.rt.HostsSyncState != 0 {
+		g.rt.HostsSyncState = 2 // coalesce concurrent triggers into 1 follow-up sync
+		g.rt.Mu.Unlock()
+		return
+	}
+	g.rt.HostsSyncState = 1
+	g.rt.Mu.Unlock()
+
+	go func() {
+		defer func() {
+			g.rt.Mu.Lock()
+			rerun := g.rt.HostsSyncState == 2
+			g.rt.HostsSyncState = 0
+			g.rt.Mu.Unlock()
+			if rerun {
+				g.SyncRemoteHostsFromLocalServer()
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		var out kongproto.HostsListOutput
+		if _, err := g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &out); err == nil {
+			g.host.PostHubUIUpdate(func() {
+				g.ApplyHostsListOutput(out)
+			})
+		}
+		var meshOut kongrpc.MeshNodesListOutput
+		if _, err := g.CallServerNode(ctx, LocalServerID, "mesh.Nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
+			g.host.PostHubUIUpdate(func() {
+				g.ApplyMeshNodesSnapshot(meshOut.Nodes)
+				g.host.InvalidateAllWindows()
+			})
+		}
+	}()
+}
+
+// applyMeshNodesSnapshot ingests peer summaries from mesh.Nodes.list or
+// mesh_nodes_changed events and refreshes remote session indices.
+func (g *Manager) ApplyMeshNodesSnapshot(nodes []kongrpc.MeshNodeSummary) {
+	g.ApplyMeshNodesSnapshotWithOptions(nodes, false)
+}
+
+func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary, deferAttach bool) {
+	if g == nil {
+		return
+	}
+	type peerOnlineTransition struct {
+		id        string
+		sameEpoch bool
+	}
+	var wentOffline []string
+	var cameOnline []peerOnlineTransition
+	var deltaMismatchPeers []string
+	g.rt.Mu.Lock()
+	if g.rt.Nodes == nil {
+		g.rt.Nodes = make(map[string]*MeshNodeState, len(nodes))
+	}
+	for _, st := range g.rt.Nodes {
+		if st != nil {
+			st.InMesh = false
+		}
+	}
+	hostKeep := make(map[string]bool, len(g.rt.Hosts))
+	for _, h := range g.rt.Hosts {
+		if strings.TrimSpace(h.ID) != "" {
+			hostKeep[h.ID] = true
+		}
+	}
+	for _, summary := range nodes {
+		id := strings.TrimSpace(summary.ID)
+		if id == "" {
+			continue
+		}
+		st := g.rt.Nodes[id]
+		wasConnected := false
+		prevInstanceID := ""
+		if st == nil {
+			st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
+			g.rt.Nodes[id] = st
+		} else {
+			wasConnected = st.Connected
+			prevInstanceID = strings.TrimSpace(st.Summary.InstanceID)
+		}
+		nextInstanceID := strings.TrimSpace(summary.InstanceID)
+		if nextInstanceID == "" && prevInstanceID != "" {
+			// Preserve previously known peer instance ID when a slim status-only
+			// summary omits it, so transient status refreshes do not lose epoch identity.
+			summary.InstanceID = prevInstanceID
+			nextInstanceID = prevInstanceID
+		}
+		st.Summary = summary
+		st.InMesh = true
+		if summary.NodeConfig != nil {
+			cp := *summary.NodeConfig
+			kongrpc.NormalizeNodeConfig(&cp)
+			st.NodeConfig = &cp
+			if g.rt.NodeConfigs == nil {
+				g.rt.NodeConfigs = make(map[string]kongproto.NodeConfig)
+			}
+			g.rt.NodeConfigs[id] = cp
+		}
+		if summary.IsIngress {
+			g.rt.IngressPresence = HostPresenceView{
+				State:      summary.PresenceState,
+				Reason:     summary.PresenceReason,
+				LastSeenMs: summary.LastSeenAtMs,
+				Dormant:    summary.Dormant,
+			}
+		} else {
+			if st.Record.ID == "" {
+				st.Record.ID = id
+			}
+			if summary.HostID != "" {
+				st.Record.HostID = summary.HostID
+			}
+			if summary.Label != "" {
+				st.Record.Label = summary.Label
+			}
+			st.Connected = summary.Online
+			st.Connecting = summary.Connecting
+			st.AuthFailed = summary.AuthFailed
+			st.AuthErr = summary.AuthError
+			st.ChannelStatuses = slices.Clone(summary.ChannelStatuses)
+			st.TransportKind = summary.ActiveRoute
+			st.ActiveEndpoint = summary.ActiveEndpoint
+			st.IrohPathKind = summary.IrohPathKind
+			st.RttMs = int64(summary.RTTMs)
+			st.DisconnectCount = summary.DisconnectCount
+			st.LastDisconnectReason = summary.LastDisconnectReason
+			st.Presence = HostPresenceView{
+				State:      summary.PresenceState,
+				Reason:     summary.PresenceReason,
+				LastSeenMs: summary.LastSeenAtMs,
+				Dormant:    summary.Dormant,
+			}
+			st.LastErr = summary.LastError
+			if wasConnected && !summary.Online {
+				st.Gen++
+				wentOffline = append(wentOffline, id)
+			} else if !wasConnected && summary.Online {
+				st.Gen++
+				sameEpoch := prevInstanceID != "" && nextInstanceID != "" && prevInstanceID == nextInstanceID
+				cameOnline = append(cameOnline, peerOnlineTransition{id: id, sameEpoch: sameEpoch})
+			}
+			switch {
+			case summary.AgentIndexUnchanged:
+				// Peer index unchanged; keep cached st.AgentIndex intact.
+			case len(summary.AgentIndexDeltas) > 0:
+				cur := st.AgentIndex
+				appliedAll := cur.Revision > 0
+				if appliedAll {
+					for _, d := range summary.AgentIndexDeltas {
+						qDelta := qualifyAgentIndexDelta(id, d)
+						next, ok := agentproto.ApplyIndexDelta(cur, qDelta)
+						if !ok {
+							appliedAll = false
+							break
+						}
+						cur = next
+					}
+				}
+				if appliedAll {
+					st.AgentIndex = cur
+				} else {
+					deltaMismatchPeers = append(deltaMismatchPeers, id)
+				}
+			case len(summary.AgentIndex.Projects) > 0 || len(summary.AgentIndex.Sessions) > 0 || len(summary.AgentIndex.ArchivedSessions) > 0 || summary.AgentIndex.Revision > 0:
+				st.AgentIndex = QualifyAgentIndex(id, summary.AgentIndex)
+				if g.rt.ArchivedLoaded == nil {
+					g.rt.ArchivedLoaded = make(map[string]bool)
+				}
+				g.rt.ArchivedLoaded[id] = len(summary.AgentIndex.ArchivedSessions) > 0
+			}
+			if g.srv.Client != nil && nextInstanceID != "" && st.AgentIndex.Revision > 0 {
+				g.srv.Client.RecordPeerAgentIndexRevision(id, nextInstanceID, st.AgentIndex.Revision)
+			}
+			if !summary.AgentIndexUnchanged && st.AgentIndex.Revision > 0 {
+				g.ScheduleClientCacheSaveNodeIndex(id, nextInstanceID, st.AgentIndex)
+			}
+			if len(summary.Terminals) > 0 {
+				st.Terminals = qualifyTerminalInfos(id, summary.Terminals)
+			}
+		}
+	}
+	for id, st := range g.rt.Nodes {
+		if st == nil || (!st.InMesh && !hostKeep[id] && !st.Connected) {
+			delete(g.rt.Nodes, id)
+		}
+	}
+	g.rt.Mu.Unlock()
+
+	for _, summary := range nodes {
+		id := strings.TrimSpace(summary.ID)
+		if id != "" && !summary.IsIngress && len(summary.Drafts) > 0 {
+			g.ApplyServerDraftsSnapshot(id, summary.Drafts)
+		}
+	}
+	g.RebuildMergedAgentIndex()
+	for _, id := range deltaMismatchPeers {
+		g.ResyncAgentIndexAsync(id)
+	}
+	for _, id := range wentOffline {
+		g.OnRemoteHostAgentDisconnected(id)
+	}
+	for _, tr := range cameOnline {
+		if deferAttach {
+			g.PrepareReattachSessionsForServer(tr.id, tr.sameEpoch)
+		} else {
+			g.ReattachDisconnectedSessionsForServer(tr.id, tr.sameEpoch)
+		}
+		if !deferAttach && g.host.HasOpenPaneForServer(tr.id) {
+			g.host.EnsureModelCatalogsForServerAsync(tr.id)
+		}
+	}
+	if !deferAttach && len(cameOnline) > 0 && !g.host.IsDesktopPlatform() {
+		g.host.SyncLiveActivityTokensToAllServers()
+	}
+}
+
+// applyBootstrapSnapshot ingests server-owned MeshProfile, NodeConfig, Drafts,
+// and aggregated MeshNodes returned by server.bootstrap. It defers remote
+// session attachment because the caller immediately reconciles attachments in
+// one pass via onAgentServerConnected / reconcileAgentServerConnected.
+func (g *Manager) ApplyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
+	if g == nil {
+		return
+	}
+	if boot.MeshProfile != nil {
+		g.host.ApplyServerMeshProfileLive(*boot.MeshProfile)
+	}
+	if boot.NodeConfig != nil {
+		hid := strings.TrimSpace(boot.ServerStatus.HostID)
+		g.StoreNodeConfig(hid, *boot.NodeConfig)
+		g.prefs.Interface.FavoriteModels = slices.Clone(boot.NodeConfig.Integrations.FavoriteModels)
+		if g.host.IsDesktopPlatform() {
+			g.host.ApplyLocalNodeOnboarding(*boot.NodeConfig)
+		}
+	}
+	if len(boot.MeshNodes) > 0 {
+		g.ApplyMeshNodesSnapshotWithOptions(boot.MeshNodes, true)
+	}
+	if len(boot.Drafts) > 0 {
+		g.ApplyServerDraftsSnapshot(LocalServerID, boot.Drafts)
+	}
+}
+
+func isMeshNodeConfirmedOffline(id string, st *MeshNodeState) bool {
+	if st == nil || st.Summary.IsIngress {
+		return false
+	}
+	sid := pathfmt.NormalizeServerID(id)
+	if sid == "" || sid == LocalServerID {
+		return false
+	}
+	if st.Connected || st.Connecting || st.Installing {
+		return false
+	}
+	if st.Presence.State == kongproto.NodePresenceRestarting {
+		return false
+	}
+	if st.Record.Disabled || st.AuthFailed || st.Record.AuthFailed {
+		return true
+	}
+	return st.Presence.Dormant || kongproto.IsDormantPresenceState(st.Presence.State)
+}
+
+func (g *Manager) IsRemoteHostConfirmedOffline(serverID string) bool {
+	if g == nil {
+		return false
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == "" || sid == LocalServerID {
+		return false
+	}
+	g.rt.Mu.RLock()
+	st := g.rt.Nodes[sid]
+	offline := isMeshNodeConfirmedOffline(sid, st)
+	g.rt.Mu.RUnlock()
+	return offline
+}
+
+func (g *Manager) ConfirmedOfflineRemoteHostsHash() uint64 {
+	if g == nil {
+		return 0
+	}
+	var out uint64
+	g.rt.Mu.RLock()
+	for id, st := range g.rt.Nodes {
+		if !isMeshNodeConfirmedOffline(id, st) {
+			continue
+		}
+		var nh uint64 = 14695981039346656037
+		for i := 0; i < len(id); i++ {
+			nh ^= uint64(id[i])
+			nh *= 1099511628211
+		}
+		out ^= nh
+	}
+	g.rt.Mu.RUnlock()
+	return out
+}

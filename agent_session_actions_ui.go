@@ -60,10 +60,6 @@ var (
 	agentSideChatIcon = kit.AgentSideChatIcon
 )
 
-func cloneThreadGoal(g *agentproto.GoalState) *agentproto.GoalState {
-	return g.Clone()
-}
-
 // codexSessionVisible reports whether any pane currently shows the session, so
 // an action that failed there has a visible in-place surface.
 func (a *app) agentSessionVisible(sessionID string) bool {
@@ -116,12 +112,12 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	var knownTurns []agentproto.KnownTurnFingerprint
 	if !resetBeforeApply {
 		knownTurns = buildKnownTurnFingerprints(a.agent.ensureSessionView(sessionID))
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		hyd, _, err := a.chatPort().AttachSession(ctx, sid, agentchat.AttachRequest{
@@ -130,7 +126,7 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 			KnownTurns: knownTurns,
 		})
 		a.runOnCodexBinaryMain(func() {
-			if a.serverGenFor(sid) != gen || err != nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
 			if resetBeforeApply {
@@ -158,7 +154,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 	}
 	applyForked := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.finishAgentPendingOp(opKey)
-		a.recordMutationAgentIndex(sid, snap)
+		a.gwMgr().RecordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
 			a.translation().InheritSessionOverride(sessionID, sess.ID)
 			a.bindActivePaneToSession(sess.ID)
@@ -166,19 +162,19 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 		}
 		a.invalidateAllWindows()
 	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentForkOpTimeout)
 		defer cancel()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.fork", opts, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.fork", opts, &out)
 		a.agentRunMain(func() {
 			a.finishAgentPendingOp(opKey)
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -228,12 +224,12 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.RewindInFlight++
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentproto.HydrateResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.rollback", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.rollback", map[string]any{
 			"session_id": sessionID,
 			"num_turns":  numTurns,
 		}, &hyd)
@@ -242,7 +238,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
 			}
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -276,12 +272,12 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 	sid, _ := splitServerEntityID(sessionID)
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.RewindInFlight++
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
 		defer cancel()
 		var hyd agentproto.HydrateResult
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.revert", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.revert", map[string]any{
 			"session_id":     sessionID,
 			"before_turn_id": cleanTurn,
 		}, &hyd)
@@ -289,7 +285,7 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
 			}
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				done(nil)
 				return
 			}
@@ -332,17 +328,17 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.unarchive", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.unarchive", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				finish(false)
 				return
 			}
@@ -351,7 +347,7 @@ func (a *app) agentUnarchiveSessionWithResult(sessionID string, done func(bool))
 				finish(false)
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 			finish(true)
 		})
@@ -408,7 +404,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
 		a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
-		a.deleteSessionFromClientCache(sessionID)
+		a.gwMgr().DeleteSessionFromClientCache(sessionID)
 		delete(a.agent.sessions, sessionID)
 		delIDs := make([]string, 0, len(deletedIDs))
 		delIDs = append(delIDs, sessionID)
@@ -420,11 +416,11 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			a.agentCleanupSessionPastedImages(id)
 			a.closeTerminalsForSession(id)
 			a.subsystems.extUI.CloseInlineArtideckSession(id)
-			a.deleteSessionFromClientCache(id)
+			a.gwMgr().DeleteSessionFromClientCache(id)
 			delete(a.agent.sessions, id)
 		}
 		a.deletePersistedSessionDrafts(delIDs...)
-		a.recordMutationAgentIndex(sid, snap)
+		a.gwMgr().RecordMutationAgentIndex(sid, snap)
 		a.pruneStaleBlockSessions()
 		for _, blockID := range deletedBlocks {
 			a.ensureLayout().closeBlock(blockID)
@@ -432,17 +428,17 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()
 	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.delete", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.delete", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				finish(false)
 				return
 			}
@@ -485,30 +481,30 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 	}
 	mark(a.agent.index.Sessions)
 	sid, _ := splitServerEntityID(sessionID)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	if sid == localServerID {
-		mark(a.gw.localAgentIndex.Sessions)
-	} else if st := a.gw.nodes[sid]; st != nil {
-		mark(st.agentIndex.Sessions)
+		mark(a.gw.LocalAgentIndex.Sessions)
+	} else if st := a.gw.Nodes[sid]; st != nil {
+		mark(st.AgentIndex.Sessions)
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	a.mobileRuntime().SyncLiveActivity()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.mark_read", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.mark_read", map[string]any{
 			"session_id": sessionID,
 			"omit_index": true,
 		}, &out)
 		a.agentRunOnMain(func() {
-			if a.serverGenFor(sid) != gen || err != nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -558,13 +554,13 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		}
 	}
 	applyOne(a.agent.index.Sessions, true)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	if sid == localServerID {
-		applyOne(a.gw.localAgentIndex.Sessions, false)
-	} else if st := a.gw.nodes[sid]; st != nil {
-		applyOne(st.agentIndex.Sessions, false)
+		applyOne(a.gw.LocalAgentIndex.Sessions, false)
+	} else if st := a.gw.Nodes[sid]; st != nil {
+		applyOne(st.AgentIndex.Sessions, false)
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	if unread {
 		if a.activeSidebarSessionID(nil) == sessionID {
 			a.agent.sidebarShelves.KeepActiveUnreadSessionID = sessionID
@@ -576,19 +572,19 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		a.mobileRuntime().SyncLiveActivity()
 		a.invalidateAllWindows()
 	}
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.unread", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.unread", map[string]any{
 			"session_id": sessionID,
 			"unread":     unread,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -606,20 +602,20 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 						}
 					}
 					restore(a.agent.index.Sessions)
-					a.gw.mu.Lock()
+					a.gw.Mu.Lock()
 					if sid == localServerID {
-						restore(a.gw.localAgentIndex.Sessions)
-					} else if st := a.gw.nodes[sid]; st != nil {
-						restore(st.agentIndex.Sessions)
+						restore(a.gw.LocalAgentIndex.Sessions)
+					} else if st := a.gw.Nodes[sid]; st != nil {
+						restore(st.AgentIndex.Sessions)
 					}
-					a.gw.mu.Unlock()
+					a.gw.Mu.Unlock()
 					a.mobileRuntime().SyncLiveActivity()
 				}
 				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -652,13 +648,13 @@ func (a *app) agentStartReview(sessionID string, opts agentproto.ReviewStartOpti
 	}
 	sv := a.agent.ensureSessionView(sessionID)
 	sv.ClearTurnError()
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentReviewOpTimeout)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.review.start", opts, nil)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.review.start", opts, nil)
 		a.agentRunOnMain(func() {
-			if a.serverGenFor(sid) == gen && err != nil {
+			if a.gwMgr().ServerGenFor(sid) == gen && err != nil {
 				sv.SetTurnError(err.Error(), "", "")
 				a.showAgentActionFailure(sessionID, err.Error())
 				a.invalidateAllWindows()
@@ -701,16 +697,16 @@ func (a *app) agentDismissAgentWarning(sessionID, message string) {
 		a.invalidateAllWindows()
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = a.callAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
+		_, _ = a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
 			"session_id": sessionID,
 			"message":    message,
 		}, nil)
 		a.agentRunOnMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			a.invalidateAllWindows()
@@ -755,13 +751,13 @@ func (a *app) agentCompactSession(sessionID string) {
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		err := a.chatPort().CompactSession(ctx, sid, sessionID)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			finish(err)
@@ -771,13 +767,13 @@ func (a *app) agentCompactSession(sessionID string) {
 
 func (a *app) agentReconnectDaemon() {
 	a.agent.providerStat.daemonErr = ""
-	for _, h := range a.remoteHostsSnapshot() {
-		if !h.Disabled && !a.hasControlBackendFor(h.ID) {
-			a.retryRemoteHostAsync(h.ID)
+	for _, h := range a.gwMgr().RemoteHostsSnapshot() {
+		if !h.Disabled && !a.gwMgr().HasControlBackendFor(h.ID) {
+			a.gwMgr().RetryRemoteHostAsync(h.ID)
 		}
 	}
-	if a.gateway() == nil || !a.server.connected {
-		a.connectServerAsync()
+	if a.gateway() == nil || !a.server.Connected {
+		a.gwMgr().ConnectServerAsync()
 		a.invalidateAllWindows()
 		return
 	}

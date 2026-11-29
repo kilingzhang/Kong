@@ -1,16 +1,16 @@
 package main
 
 func (a *app) updateServerClientPreferences() {
-	a.server.lastErrScope = serverErrScopeClient
+	a.server.LastErrScope = serverErrScopeClient
 	desired := a.prefs.Server
-	if a.server.prefsSync.clientSyncedKnown && desired == a.server.prefsSync.clientSynced {
-		a.server.prefsSync.clientQueued = false
+	if a.server.PrefsSync.ClientSyncedKnown && desired == a.server.PrefsSync.ClientSynced {
+		a.server.PrefsSync.ClientQueued = false
 		return
 	}
-	if pending := a.server.prefsSync.clientInFlight; pending != nil && *pending == desired {
+	if pending := a.server.PrefsSync.ClientInFlight; pending != nil && *pending == desired {
 		return
 	}
-	a.server.prefsSync.clientQueued = true
+	a.server.PrefsSync.ClientQueued = true
 	a.preferencesChanged()
-	a.flushServerEdits()
+	a.gwMgr().FlushServerEdits()
 }

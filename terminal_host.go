@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"kong/internal/client/gateway"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,23 +80,27 @@ func (h *terminalHost) HandleActivity(ev terminalui.ActivityEvent) {
 }
 
 func (h *terminalHost) CanOpenInLocalHostShell(serverID string) bool {
-	return h.a.canOpenInLocalHostShell(serverID)
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 func (h *terminalHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *terminalHost) ServerGenFor(serverID string) uint64 { return h.a.serverGenFor(serverID) }
-func (h *terminalHost) ServerLabel(serverID string) string  { return h.a.serverLabel(serverID) }
-func (h *terminalHost) TargetNodeID(serverID string) string { return h.a.targetNodeID(serverID) }
-func (h *terminalHost) ActiveKongdClient() *kongrpc.Client  { return h.a.activeKongdClient() }
+func (h *terminalHost) ServerGenFor(serverID string) uint64 {
+	return h.a.gwMgr().ServerGenFor(serverID)
+}
+func (h *terminalHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
+func (h *terminalHost) TargetNodeID(serverID string) string {
+	return h.a.gwMgr().TargetNodeID(serverID)
+}
+func (h *terminalHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
 func (h *terminalHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, params, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, params, out)
 }
 func (h *terminalHost) QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
-	return qualifySingleTerminalInfo(serverID, info)
+	return gateway.QualifySingleTerminalInfo(serverID, info)
 }
 func (h *terminalHost) HostNotConnectedError(serverID string) error {
-	return hostNotConnectedError{serverID: serverID}
+	return hostNotConnectedError{ServerID: serverID}
 }
 
 func (a *app) terminalBlockMeta(blk *UIBlock) terminalui.BlockMeta {
@@ -320,7 +325,7 @@ func (a *app) isValidDirForServer(serverID, dir string) bool {
 	if clean == "" {
 		return false
 	}
-	if !a.canOpenInLocalHostShell(serverID) {
+	if !a.gwMgr().CanOpenInLocalHostShell(serverID) {
 		return true
 	}
 	return isExistingDir(clean)
@@ -383,7 +388,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 				}
 			}
 		}
-		if !a.canOpenInLocalHostShell(targetSID) {
+		if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
 			return "", anchorBlk.ProjectID
 		}
 	}
@@ -393,7 +398,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			return proj.RootPath, proj.ID
 		}
 	}
-	if !a.canOpenInLocalHostShell(targetSID) {
+	if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
 		return "", ""
 	}
 	for _, proj := range a.agentUserProjects() {

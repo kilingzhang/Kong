@@ -430,10 +430,10 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
-	a.server.client = localClient
-	a.server.connected = true
-	a.server.status = localBoot.ServerStatus
-	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
+	a.server.Client = localClient
+	a.server.Connected = true
+	a.server.Status = localBoot.ServerStatus
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	hostARec := kongproto.HostRecord{ID: "host:host-a", Label: "117"}
 
@@ -442,35 +442,35 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	sessB := agentproto.Session{ID: "sess-b", ProjectID: "proj-b", Title: "UURemote 学习"}
 	projB := agentproto.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{hostARec, hostBRec}
-	a.gw.nodes[hostARec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:    hostARec,
-		connected: false,
-		status:    kongproto.ServerStatus{HostID: "remote-117-host"},
-		agentIndex: qualifyAgentIndex(hostARec.ID, agentproto.IndexSnapshot{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{hostARec, hostBRec}
+	a.gw.Nodes[hostARec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    hostARec,
+		Connected: false,
+		Status:    kongproto.ServerStatus{HostID: "remote-117-host"},
+		AgentIndex: gateway.QualifyAgentIndex(hostARec.ID, agentproto.IndexSnapshot{
 			Projects: []agentproto.Project{projA},
 			Sessions: []agentproto.Session{sessA},
 		}),
 	}}
-	a.gw.nodes[hostBID] = &meshNodeState{
+	a.gw.Nodes[hostBID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: hostBRec.ID, HostID: hostBStatus.HostID, Label: "dev", Online: true},
-		serverConnState: serverConnState{
-			record:        hostBRec,
-			connected:     true,
-			transportKind: "tcp",
-			status:        hostBStatus,
-			agentIndex: qualifyAgentIndex(hostBID, agentproto.IndexSnapshot{
+		ServerConnState: serverConnState{
+			Record:        hostBRec,
+			Connected:     true,
+			TransportKind: "tcp",
+			Status:        hostBStatus,
+			AgentIndex: gateway.QualifyAgentIndex(hostBID, agentproto.IndexSnapshot{
 				Projects: []agentproto.Project{projB},
 				Sessions: []agentproto.Session{sessB},
 			}),
 		},
 	}
-	if nodeA := a.gw.nodes[hostARec.ID]; nodeA != nil {
+	if nodeA := a.gw.Nodes[hostARec.ID]; nodeA != nil {
 		nodeA.Summary = kongrpc.MeshNodeSummary{ID: hostARec.ID, HostID: "remote-117-host", Label: "117", Online: false}
 	}
-	a.gw.mu.Unlock()
-	a.rebuildMergedAgentIndex()
+	a.gw.Mu.Unlock()
+	a.gwMgr().RebuildMergedAgentIndex()
 
 	qSessA := qualifyServerEntityID(hostARec.ID, sessA.ID)
 	qSessB := qualifyServerEntityID(hostBID, sessB.ID)
@@ -565,7 +565,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	entry.Src = nil
 	entry.HasHash = false
 	entry.CheckedAt = time.Now()
-	a.reattachDisconnectedSessionsForServer(hostBID, false)
+	a.gwMgr().ReattachDisconnectedSessionsForServer(hostBID, false)
 	if !entry.CheckedAt.IsZero() {
 		t.Fatal("expected reattachDisconnectedSessionsForServer to clear thumb CheckedAt for host-b")
 	}
@@ -582,7 +582,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.nodeBridge.CloseAll()
-	streamURL := a.remoteMediaStreamURL(hostBID, remoteVideoPath)
+	streamURL := a.gwMgr().RemoteMediaStreamURL(hostBID, remoteVideoPath)
 	if !strings.HasPrefix(streamURL, "http://127.0.0.1:") {
 		t.Fatalf("expected loopback stream URL, got %q", streamURL)
 	}

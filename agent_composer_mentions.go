@@ -142,8 +142,8 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentproto.Sess
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		params := map[string]any{
@@ -169,7 +169,7 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentproto.Sess
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, sentGen, err := a.callAgentRPCWithGeneration(ctx, sid, "agent.session.set_selection", params, &out)
+		_, sentGen, err := a.gwMgr().CallAgentRPCWithGeneration(ctx, sid, "agent.session.set_selection", params, &out)
 		if sid != localServerID {
 			gen = sentGen
 		}
@@ -177,10 +177,10 @@ func (a *app) agentSetSessionSelectionFull(sessionID string, upd agentproto.Sess
 			return
 		}
 		a.agentRunMain(func() {
-			if gen != a.serverGenFor(sid) {
+			if gen != a.gwMgr().ServerGenFor(sid) {
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			applyUpdated(out.Session)
 			a.invalidateAllWindows()
 		})
@@ -250,7 +250,7 @@ func agentOptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, at
 }
 
 func (a *app) agentSubmitOrSteer(blockID, prompt string) {
-	a.agentSubmitOrSteerMode(blockID, prompt, a.defaultFollowUpSteer())
+	a.agentSubmitOrSteerMode(blockID, prompt, a.gwMgr().DefaultFollowUpSteer())
 }
 
 func (a *app) agentSubmitOrSteerMode(blockID, prompt string, steerNow bool) {
@@ -745,9 +745,9 @@ func (a *app) agentResumeSession(blockID, continuePrompt string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_, err := a.callAgentRPC(ctx, sid, "resource.protection.resume", map[string]any{"session_id": sessionID}, nil)
+			_, err := a.gwMgr().CallAgentRPC(ctx, sid, "resource.protection.resume", map[string]any{"session_id": sessionID}, nil)
 			if err != nil {
-				mygo.RunOnMain(func() { a.showAgentActionFailure(sessionID, a.formatAppError(err)); a.invalidateAllWindows() })
+				mygo.RunOnMain(func() { a.showAgentActionFailure(sessionID, a.gwMgr().FormatAppError(err)); a.invalidateAllWindows() })
 			}
 		}()
 		return

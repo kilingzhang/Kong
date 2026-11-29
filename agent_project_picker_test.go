@@ -52,8 +52,8 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	a.prefs.Interface.Language = lang
 	a.setLanguage(lang)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.status.HostLabel = "dev"
+	a.server.Connected = true
+	a.server.Status.HostLabel = "dev"
 	a.setTestAgentService(svc)
 
 	localProjects := []agentproto.Project{
@@ -63,34 +63,34 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 		{ID: "local-lab", Name: "07", RootPath: "/Users/dev/07"},
 		{ID: "local-mygo", Name: "mygo-kong", RootPath: "/Users/dev/mygo-kong"},
 	}
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Projects: localProjects})
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Projects: localProjects})
 
 	hosts := []kongproto.HostRecord{
 		{ID: "build-pc", Label: "build-pc"},
 		{ID: "dev-remote", Label: "dev-remote"},
 		{ID: "game", Label: "game"},
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = hosts
+	a.gw.Mu.Lock()
+	a.gw.Hosts = hosts
 	for _, h := range hosts {
-		a.gw.nodes[h.ID] = &meshNodeState{serverConnState: serverConnState{record: h, connected: true}}
+		a.gw.Nodes[h.ID] = &meshNodeState{ServerConnState: serverConnState{Record: h, Connected: true}}
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
-	a.recordServerAgentIndex("build-pc", agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex("build-pc", agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "magic-comfy", Name: "ComfyUI-aki", RootPath: "/srv/ComfyUI-aki"},
 			{ID: "magic-lab", Name: "07", RootPath: "/srv/07"},
 			{ID: "magic-deepface", Name: "DeepFace", RootPath: "/srv/DeepFace"},
 		},
 	})
-	a.recordServerAgentIndex("dev-remote", agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex("dev-remote", agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "dr-lab", Name: "07", RootPath: "/srv/dev-remote/07"},
 			{ID: "dr-game", Name: "Game", RootPath: "/srv/dev-remote/Game"},
 		},
 	})
-	a.recordServerAgentIndex("game", agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex("game", agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "game-sampledata", Name: "sampledata", RootPath: "/srv/game/sampledata"},
 			{ID: "game-mini", Name: "mini-app-shell", RootPath: "/srv/game/mini-app-shell"},
@@ -358,12 +358,12 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	ma.motion = int(kit.MotionOff)
 	mtx := ma.msg()
 	remote := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box"}
-	ma.gw.mu.Lock()
-	ma.gw.hosts = []kongproto.HostRecord{remote}
-	ma.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true}}
-	ma.gw.mu.Unlock()
-	ma.recordLocalAgentIndex(ma.agent.index)
-	ma.recordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
+	ma.gw.Mu.Lock()
+	ma.gw.Hosts = []kongproto.HostRecord{remote}
+	ma.gw.Nodes[remote.ID] = &meshNodeState{ServerConnState: serverConnState{Record: remote, Connected: true}}
+	ma.gw.Mu.Unlock()
+	ma.gwMgr().RecordLocalAgentIndex(ma.agent.index)
+	ma.gwMgr().RecordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
 	})
 
@@ -379,7 +379,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 		t.Fatalf("focus phone composer: %v", err)
 	}
 	mtt.Frame()
-	projTrigger, ok := mtt.AccessByRole(ui.RolePopUpButton, ma.serverLabel(localServerID)+" · "+mp1.Name)
+	projTrigger, ok := mtt.AccessByRole(ui.RolePopUpButton, ma.gwMgr().ServerLabel(localServerID)+" · "+mp1.Name)
 	if !ok {
 		t.Fatalf("missing phone project trigger, texts=%v", mtt.Texts())
 	}

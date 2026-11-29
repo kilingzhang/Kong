@@ -1399,11 +1399,11 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	}
 	t.Cleanup(func() { cl.Close(context.Background()) })
 
-	a.server.cfg = resolved
-	a.server.client = cl
-	a.server.connected = true
-	a.server.gen = 1
-	a.applyServerState(boot.State)
+	a.server.Cfg = resolved
+	a.server.Client = cl
+	a.server.Connected = true
+	a.server.Gen = 1
+	a.gwMgr().ApplyServerState(boot.State)
 	a.applyAgentIndex(boot.AgentIndex)
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: mockCodexBin}

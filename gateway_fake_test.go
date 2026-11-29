@@ -15,9 +15,17 @@ import (
 	"sync"
 
 	"kong/internal/agentsvc"
+	"kong/internal/client/gateway"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+)
+
+type (
+	meshNodeState             = gateway.MeshNodeState
+	hostPresenceView          = gateway.HostPresenceView
+	endpointRouteState        = gateway.EndpointRouteState
+	meshNodeProviderSnapshots = gateway.MeshNodeProviderSnapshots
 )
 
 // FakeGatewayCall records one RPC sent by the stateless UI client to GatewayClient.
@@ -344,14 +352,14 @@ func (f *FakeGateway) Close(context.Context) error {
 // bootstrap state immediately with zero subprocesses, sockets, or disk files.
 func (a *app) setTestGateway(gw *FakeGateway) {
 	if gw == nil {
-		a.setActiveGateway(nil, "", "", "", 0)
-		a.server.connected = false
+		a.gwMgr().SetActiveGateway(nil, "", "", "", 0)
+		a.server.Connected = false
 		return
 	}
-	a.setActiveGateway(gw, gw.HostID(), "Fake Gateway", "local", 0)
-	a.server.connected = gw.Connected()
+	a.gwMgr().SetActiveGateway(gw, gw.HostID(), "Fake Gateway", "local", 0)
+	a.server.Connected = gw.Connected()
 	if boot, err := gw.Bootstrap(context.Background()); err == nil {
-		a.applyBootstrapSnapshot(boot)
+		a.gwMgr().ApplyBootstrapSnapshot(boot)
 	}
 }
 
@@ -390,8 +398,8 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	if agyBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity); err == nil {
 		a.applyAntigravityBinaryState(agyBin)
 	}
-	a.applyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
-	a.applyKongCLIState(svc.KongCLIStatus(context.Background()))
+	a.gwMgr().ApplyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
+	a.gwMgr().ApplyKongCLIState(svc.KongCLIStatus(context.Background()))
 	a.applyAgentArchivePolicy(svc.ArchivePolicy())
 	return gw
 }

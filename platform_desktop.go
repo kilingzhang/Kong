@@ -21,7 +21,7 @@ func (*app) feedbackPickImages(bool)                          {}
 func ensureMobilePhotosPermission(context.Context) bool       { return false }
 
 func (a *app) openSettings() {
-	a.refreshServerStatus()
+	a.gwMgr().RefreshServerStatus()
 	a.refreshCodexBinaryStatusAsync()
 	a.refreshAntigravityBinaryStatusAsync()
 	if !a.isDesktopPlatform() {

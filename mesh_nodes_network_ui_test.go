@@ -60,8 +60,8 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, Version: kongproto.Version, HostID: "hostid:phone"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, Version: kongproto.Version, HostID: "hostid:phone"}
 
 	dev := kongproto.HostRecord{
 		ID: "host:dev", HostID: "hostid:dev", Label: "dev",
@@ -71,9 +71,9 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 		ID: "host:dev-remote", HostID: "hostid:dev-remote", Label: "dev-remote",
 		Endpoints: []string{"https://192.168.32.28:8421"}, Source: "icloud", RegistryManaged: true,
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{dev, devRemote}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{dev, devRemote}
+	a.gw.Mu.Unlock()
 
 	view := func(c *ui.Context) {
 		p := kit.Colors(false)
@@ -161,8 +161,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:     true,
 		Version:     kongproto.Version,
 		APIRevision: kongproto.APIRevision,
@@ -183,7 +183,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 			LANAddresses:        []string{"https://192.168.1.20:8421"},
 		},
 	}
-	a.server.prefsSync.draft = a.server.status.Settings
+	a.server.PrefsSync.Draft = a.server.Status.Settings
 	cm := a.cloudMesh()
 	cm.Mu.Lock()
 	cm.Status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
@@ -279,7 +279,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	defer func() { a.compactNavB.platformDesktopOverride = nil }()
-	a.server.connected = false
+	a.server.Connected = false
 	a.prefs.Interface.Language = "en"
 	ttMobile := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
@@ -308,7 +308,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHosts.Disc.DiscoverDone = true
 	a.subsystems.devices.RemoteHosts.Disc.Discovered = []kongproto.DiscoveredHost{
 		{
@@ -337,20 +337,20 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 		RegistryManaged:     true,
 		TransportSelections: []string{"lan", "tailscale"},
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         rec,
-		connected:      true,
-		activeEndpoint: "https://office-mac.tail123.ts.net",
-		rttMs:          18,
-		transportKind:  "tailscale",
-		routes: []endpointRouteState{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[rec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         rec,
+		Connected:      true,
+		ActiveEndpoint: "https://office-mac.tail123.ts.net",
+		RttMs:          18,
+		TransportKind:  "tailscale",
+		Routes: []endpointRouteState{
 			{Endpoint: "https://office-mac.tail123.ts.net", Transport: "tailscale", Active: true, RTTMs: 18},
 			{Endpoint: "https://192.168.1.20:8421", Transport: "lan", Active: false, LastErr: "connection refused"},
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1280)
@@ -442,9 +442,9 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHosts.Disc.RoutesExpanded = map[string]bool{"h-scroll-1": true}
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "h-scroll-1", HostID: "hs1", Label: "Alpha", Endpoints: []string{"https://alpha.ts.net", "https://192.168.1.2:8421"}, Source: "icloud"},
 		{ID: "h-scroll-2", HostID: "hs2", Label: "Beta", Endpoints: []string{"https://beta.ts.net"}, Source: "lan"},
 	}
@@ -452,8 +452,8 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 520)
 	tt.Frame()
-	if a.server.scroll.MaxY <= 120 {
-		t.Fatalf("expected compact window to make Devices & Network scrollable, got MaxY=%v", a.server.scroll.MaxY)
+	if a.compactNavB.serverScroll.MaxY <= 120 {
+		t.Fatalf("expected compact window to make Devices & Network scrollable, got MaxY=%v", a.compactNavB.serverScroll.MaxY)
 	}
 	heading, ok := tt.Find("Kong Server")
 	if !ok {
@@ -465,7 +465,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Wheel(midX, 260, 0, 140)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	afterWheel := a.server.scroll.Y
+	afterWheel := a.compactNavB.serverScroll.Y
 	if afterWheel <= 0 {
 		t.Fatalf("expected wheel scroll to advance Y > 0, got %v", afterWheel)
 	}
@@ -475,14 +475,14 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(midX, 260, 0, 14)
 	tt.Frame()
-	afterSwipe := a.server.scroll.Y
+	afterSwipe := a.compactNavB.serverScroll.Y
 	if afterSwipe <= afterWheel {
 		t.Fatalf("expected small trackpad swipes to advance Y beyond %v, got %v", afterWheel, afterSwipe)
 	}
 
 	// 3. Scrollbar thumb drag + wheel back to top.
 	const viewH = float32(520)
-	maxY := a.server.scroll.MaxY
+	maxY := a.compactNavB.serverScroll.MaxY
 	thumbLen := max(float32(28), viewH*viewH/(viewH+maxY))
 	thumbY := (afterSwipe/maxY)*(viewH-thumbLen) + thumbLen/2
 	dragToY := min(viewH-6, thumbY+70)
@@ -490,15 +490,15 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	tt.Move(888, dragToY)
 	tt.Release(888, dragToY)
 	tt.Frame()
-	if a.server.scroll.Y <= afterSwipe {
-		t.Fatalf("expected scrollbar drag to increase Y beyond %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.server.scroll.Y)
+	if a.compactNavB.serverScroll.Y <= afterSwipe {
+		t.Fatalf("expected scrollbar drag to increase Y beyond %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.compactNavB.serverScroll.Y)
 	}
 
 	tt.Wheel(midX, 260, 0, -(maxY + 400))
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if a.server.scroll.Y != 0 {
-		t.Fatalf("expected wheeling back to top to reach Y=0, got %v", a.server.scroll.Y)
+	if a.compactNavB.serverScroll.Y != 0 {
+		t.Fatalf("expected wheeling back to top to reach Y=0, got %v", a.compactNavB.serverScroll.Y)
 	}
 }
 
@@ -510,7 +510,7 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 
 	rec := kongproto.HostRecord{
 		ID:        "h-offline-1",
@@ -520,15 +520,15 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 		Token:     "paired-secret-token",
 		Source:    "icloud",
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:     rec,
-		connected:  false,
-		connecting: false,
-		lastErr:    "dial tcp 10.0.0.231:8421: i/o timeout",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[rec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:     rec,
+		Connected:  false,
+		Connecting: false,
+		LastErr:    "dial tcp 10.0.0.231:8421: i/o timeout",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
@@ -559,18 +559,18 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongproto.ServerSettings{
+	a.server.Connected = true
+	a.server.PrefsSync.DraftReady = true
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		RelayURL:      "kong-relay://tok@relay.example.com:8443",
 		TailscaleMode: "off",
 	}
-	a.server.status = kongproto.ServerStatus{
+	a.server.Status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.prefsSync.draft,
+		Settings:  a.server.PrefsSync.Draft,
 		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
@@ -603,32 +603,32 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		Endpoints: []string{"relay://officemac"},
 		Source:    "icloud",
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{recP2P, recP2PRelay, recRelay}
-	a.gw.nodes[recP2P.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recP2P,
-		connected:      true,
-		activeEndpoint: recP2P.Endpoints[1],
-		transportKind:  "p2p",
-		irohPathKind:   "direct",
-		rttMs:          24,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{recP2P, recP2PRelay, recRelay}
+	a.gw.Nodes[recP2P.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recP2P,
+		Connected:      true,
+		ActiveEndpoint: recP2P.Endpoints[1],
+		TransportKind:  "p2p",
+		IrohPathKind:   "direct",
+		RttMs:          24,
 	}}
-	a.gw.nodes[recP2PRelay.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recP2PRelay,
-		connected:      true,
-		activeEndpoint: recP2PRelay.Endpoints[0],
-		transportKind:  "p2p",
-		irohPathKind:   "relay",
-		rttMs:          52,
+	a.gw.Nodes[recP2PRelay.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recP2PRelay,
+		Connected:      true,
+		ActiveEndpoint: recP2PRelay.Endpoints[0],
+		TransportKind:  "p2p",
+		IrohPathKind:   "relay",
+		RttMs:          52,
 	}}
-	a.gw.nodes[recRelay.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recRelay,
-		connected:      true,
-		activeEndpoint: "relay://officemac",
-		transportKind:  "relay",
-		rttMs:          68,
+	a.gw.Nodes[recRelay.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recRelay,
+		Connected:      true,
+		ActiveEndpoint: "relay://officemac",
+		TransportKind:  "relay",
+		RttMs:          68,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
@@ -688,17 +688,17 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongproto.ServerSettings{
+	a.server.Connected = true
+	a.server.PrefsSync.DraftReady = true
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		TailscaleMode: "off",
 	}
-	a.server.status = kongproto.ServerStatus{
+	a.server.Status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.prefsSync.draft,
+		Settings:  a.server.PrefsSync.Draft,
 		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
@@ -755,17 +755,17 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.prefsSync.draftReady = true
+	a.server.Connected = true
+	a.server.PrefsSync.DraftReady = true
 	a.subsystems.devices.P2PDiag.P2PDiagOpen = true
-	a.server.prefsSync.draft = kongproto.ServerSettings{
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: true,
 	}
-	a.server.status = kongproto.ServerStatus{
+	a.server.Status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "kong-dev",
-		Settings:  a.server.prefsSync.draft,
+		Settings:  a.server.PrefsSync.Draft,
 		Network: kongproto.NetworkStatus{
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
@@ -800,18 +800,18 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 		IrohDirectAddrs: []string{"10.0.0.231:62155", "198.18.0.1:62155"},
 		Source:          "icloud",
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec117}
-	a.gw.nodes[rec117.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:               rec117,
-		connected:            true,
-		transportKind:        "p2p",
-		irohPathKind:         "relay",
-		rttMs:                481,
-		disconnectCount:      4,
-		lastDisconnectReason: "keepalive timeout",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec117}
+	a.gw.Nodes[rec117.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:               rec117,
+		Connected:            true,
+		TransportKind:        "p2p",
+		IrohPathKind:         "relay",
+		RttMs:                481,
+		DisconnectCount:      4,
+		LastDisconnectReason: "keepalive timeout",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 920, 820)
@@ -871,7 +871,7 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 
 	rec := kongproto.HostRecord{
 		ID:        "h-kc-wait",
@@ -881,14 +881,14 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 		Token:     "", // missing Keychain secret!
 		Source:    "icloud",
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:    rec,
-		connected: false,
-		lastErr:   "p2p connection requires a paired host token",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[rec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    rec,
+		Connected: false,
+		LastErr:   "p2p connection requires a paired host token",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
@@ -913,7 +913,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 
 	rec := kongproto.HostRecord{
 		ID:                  "host:no-route",
@@ -923,12 +923,12 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 		RegistryManaged:     true,
 		TransportSelections: []string{"tailscale"},
 	}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
-		record: rec,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes[rec.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record: rec,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
@@ -949,7 +949,7 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHosts.Disc.DiscoverDone = true
 	a.subsystems.devices.RemoteHosts.Disc.Discovered = []kongproto.DiscoveredHost{
 		{
@@ -1045,7 +1045,7 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHosts.Disc.DiscoverDone = true
 	a.subsystems.devices.RemoteHosts.Disc.Discovered = merged
 
@@ -1071,9 +1071,9 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.gw.mu.Lock()
-	a.gw.pairedClients = []kongproto.PairedClientSummary{
+	a.server.Connected = true
+	a.gw.Mu.Lock()
+	a.gw.PairedClients = []kongproto.PairedClientSummary{
 		{
 			ID:                 "pc-1",
 			Label:              "MacBook Pro",
@@ -1091,7 +1091,7 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 			HostDesktopControl: false,
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.NavigateSubpage("paired_devices")
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -1179,9 +1179,9 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	}
 
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: dir}
-	a.server.client = cli
-	a.server.connected = true
+	a.server.Cfg = daemonctl.Config{StateDir: dir}
+	a.server.Client = cli
+	a.server.Connected = true
 	cm := a.cloudMesh()
 	cm.Mu.Lock()
 	cm.Registry = []cloudmesh.CloudRegistryHost{{
@@ -1190,8 +1190,8 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 		Endpoints: []string{lanEP, tsEP, p2pEP},
 	}}
 	cm.Mu.Unlock()
-	a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
-	defer a.shutdownRemoteHub()
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	a.subsystems.devices.OpenCloudMethodEditor(putOut.Host)
 	if !reflect.DeepEqual(a.subsystems.devices.RemoteHosts.PinCloud.CloudImportChoices, []string{"lan", "tailscale", "p2p"}) {
@@ -1247,7 +1247,7 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
+	a.server.Connected = true
 
 	p2pFullEP := "p2p://cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b957ab"
 	recDevRemote := kongproto.HostRecord{
@@ -1274,42 +1274,42 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 		Source:    "manual",
 	}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{recDevRemote, recP2P, recMulti}
-	a.gw.nodes[recDevRemote.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recDevRemote,
-		connected:      true,
-		activeEndpoint: recDevRemote.Endpoints[0],
-		rttMs:          2056,
-		transportKind:  "tailscale",
-		routes: []endpointRouteState{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{recDevRemote, recP2P, recMulti}
+	a.gw.Nodes[recDevRemote.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recDevRemote,
+		Connected:      true,
+		ActiveEndpoint: recDevRemote.Endpoints[0],
+		RttMs:          2056,
+		TransportKind:  "tailscale",
+		Routes: []endpointRouteState{
 			{Endpoint: recDevRemote.Endpoints[0], Transport: "tailscale", Active: true, RTTMs: 2056},
 		},
 	}}
-	a.gw.nodes[recP2P.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recP2P,
-		connected:      true,
-		activeEndpoint: p2pFullEP,
-		rttMs:          83,
-		transportKind:  "p2p",
-		irohPathKind:   "direct",
-		routes: []endpointRouteState{
+	a.gw.Nodes[recP2P.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recP2P,
+		Connected:      true,
+		ActiveEndpoint: p2pFullEP,
+		RttMs:          83,
+		TransportKind:  "p2p",
+		IrohPathKind:   "direct",
+		Routes: []endpointRouteState{
 			{Endpoint: p2pFullEP, Transport: "p2p", IrohPathKind: "direct", Active: true, RTTMs: 83},
 		},
 	}}
-	a.gw.nodes[recMulti.ID] = &meshNodeState{serverConnState: serverConnState{
-		record:         recMulti,
-		connected:      true,
-		activeEndpoint: recMulti.Endpoints[0],
-		rttMs:          18,
-		transportKind:  "tailscale",
-		routes: []endpointRouteState{
+	a.gw.Nodes[recMulti.ID] = &meshNodeState{ServerConnState: serverConnState{
+		Record:         recMulti,
+		Connected:      true,
+		ActiveEndpoint: recMulti.Endpoints[0],
+		RttMs:          18,
+		TransportKind:  "tailscale",
+		Routes: []endpointRouteState{
 			{Endpoint: recMulti.Endpoints[0], Transport: "tailscale", Active: true, RTTMs: 18},
 			{Endpoint: recMulti.Endpoints[1], Transport: "lan", Active: false, LastErr: "connection refused"},
 			{Endpoint: recMulti.Endpoints[2], Transport: "p2p", Active: false},
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	renderMyDevices := func(dark bool) func(c *ui.Context) {
 		return func(c *ui.Context) {
@@ -1394,9 +1394,9 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	}
 
 	// Dark mode snapshot (zh-Hans) + single-route Probing state (no duplicate Testing label in Test All header) with zero idle timers under MotionOff.
-	a.gw.mu.Lock()
-	a.gw.nodes[recMulti.ID].routes[2].Probing = true
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes[recMulti.ID].Routes[2].Probing = true
+	a.gw.Mu.Unlock()
 	ttDark := ui.NewTester(renderMyDevices(true), 760, 720)
 	ttDark.SetDark(true)
 	ttDark.Frame()
@@ -1410,9 +1410,9 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	saveDevicesTestPNG(t, ttDark.Image(), "routes-polish-expanded-dark-zh.png")
 
 	// English locale snapshot (light).
-	a.gw.mu.Lock()
-	a.gw.nodes[recMulti.ID].routes[2].Probing = false
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes[recMulti.ID].Routes[2].Probing = false
+	a.gw.Mu.Unlock()
 	a.prefs.Interface.Language = "en"
 	ttEn := ui.NewTester(renderMyDevices(false), 860, 720)
 	for _, want := range []string{"Routes (1)", "Routes (3)", "Test All", "Active · 18 ms", "Standby", "Test"} {
@@ -1450,9 +1450,9 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("host:dev")
-	a.setActiveGateway(gw, "gw:dev", "dev", "tailscale", 24)
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.gwMgr().SetActiveGateway(gw, "gw:dev", "dev", "tailscale", 24)
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:   true,
 		HostID:    "host:dev",
 		HostLabel: "dev",
@@ -1476,9 +1476,9 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	}
 
 	// Non-empty host list also hides Import ~/.ssh/config.
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "h1", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.example"}}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "h1", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.example"}}}
+	a.gw.Mu.Unlock()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Import ~/.ssh/config"); ok {
 		t.Fatalf("unexpected Import ~/.ssh/config button in non-empty host list under remote ingress gateway")
@@ -1518,17 +1518,17 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.setActiveGateway(newFakeGateway("host:dev"), "gw:dev", "dev", "tailscale", 24)
-	a.server.connected = true
-	a.server.status.You = &kongproto.Principal{PairedClientID: "shared-1"}
+	a.gwMgr().SetActiveGateway(newFakeGateway("host:dev"), "gw:dev", "dev", "tailscale", 24)
+	a.server.Connected = true
+	a.server.Status.You = &kongproto.Principal{PairedClientID: "shared-1"}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{
 		ID:     "host:peer-294",
 		HostID: "hostid:294ce8dcb5ea37356201ba9b13882535",
 		Label:  "kong-dev-remote",
 	}}
-	a.gw.pairedClients = []kongproto.PairedClientSummary{
+	a.gw.PairedClients = []kongproto.PairedClientSummary{
 		{
 			ID:                 "shared-1",
 			Label:              "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",
@@ -1556,7 +1556,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 			HostDesktopControl: true,
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	a.settings.NavigateSubpage("paired_devices")
 

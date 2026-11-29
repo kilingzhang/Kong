@@ -37,26 +37,11 @@ func AgentEffortLabel(tx locales.Messages, effort string) string {
 }
 
 func BinaryPhaseActive(phase string) bool {
-	switch phase {
-	case agentproto.BinaryPhaseChecking,
-		agentproto.BinaryPhaseDownloading,
-		agentproto.BinaryPhaseExtracting,
-		agentproto.BinaryPhaseVerifying,
-		agentproto.BinaryPhaseUpdating,
-		agentproto.BinaryPhaseRemoving:
-		return true
-	default:
-		return false
-	}
+	return agentproto.BinaryPhaseActive(phase)
 }
 
 func IsSecondaryOptionalCLIDriver(driver string) bool {
-	switch driver {
-	case agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi:
-		return true
-	default:
-		return false
-	}
+	return agentproto.IsSecondaryOptionalCLIDriver(driver)
 }
 
 func ExternalCLIRuntimeName(tx locales.Messages, driver string) string {

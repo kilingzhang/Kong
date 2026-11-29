@@ -1,0 +1,633 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/pathfmt"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+)
+
+type ServerRuntime struct {
+	StatusSeq    uint64
+	PollSeq      uint64
+	Ops          SrvOpState
+	PrefsSync    SrvSettingsSyncState
+	State        kongproto.StateSnapshot
+	Plugins      []kongproto.PluginInfo
+	Cfg          daemonctl.Config
+	Client       *kongrpc.Client
+	Connecting   bool
+	Connected    bool
+	ConnLife     SrvConnLifecycleState
+	Status       kongproto.ServerStatus
+	ClientID     string
+	LastErr      string
+	LastErrScope string
+	Gen          uint64
+	ConnectMu    sync.Mutex
+	ConnectCh    chan struct{}
+	WaitClient   *kongrpc.Client
+}
+
+// serverConnectionLost reports an established server connection that dropped
+// and is being re-established. Initial startup connects are not reported,
+// because the chat has no live content to lose yet.
+func (g *Manager) ServerConnectionLost() bool {
+	return g.srv.ConnLife.Lost && !g.srv.Connected && !g.srv.Ops.Stopping && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit()
+}
+
+// Server errors render inside the card that owns the control that failed, so
+// the reason stays next to the action instead of after the whole page.
+const (
+	serverErrScopeServer    = kongproto.ServerErrScopeServer
+	serverErrScopeTailscale = kongproto.ServerErrScopeTailscale
+	serverErrScopeClient    = kongproto.ServerErrScopeClient
+)
+
+func (g *Manager) BeginLocalConnectWait() {
+	g.srv.ConnectMu.Lock()
+	g.srv.WaitClient = nil
+	if g.srv.ConnectCh != nil {
+		close(g.srv.ConnectCh)
+	}
+	g.srv.ConnectCh = make(chan struct{})
+	g.srv.ConnectMu.Unlock()
+}
+
+func (g *Manager) FinishLocalConnectWait(client *kongrpc.Client) {
+	g.srv.ConnectMu.Lock()
+	g.srv.WaitClient = client
+	if g.srv.ConnectCh != nil {
+		close(g.srv.ConnectCh)
+		g.srv.ConnectCh = nil
+	}
+	g.srv.ConnectMu.Unlock()
+}
+
+func (g *Manager) AwaitLocalConnectClient(ctx context.Context) (*kongrpc.Client, error) {
+	g.srv.ConnectMu.Lock()
+	if g.srv.ConnectCh == nil {
+		g.srv.ConnectMu.Unlock()
+		return nil, nil
+	}
+	for g.srv.ConnectCh != nil {
+		ch := g.srv.ConnectCh
+		g.srv.ConnectMu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		g.srv.ConnectMu.Lock()
+	}
+	client := g.srv.WaitClient
+	g.srv.ConnectMu.Unlock()
+	return client, nil
+}
+
+// ensureServerReadyForAction triggers a local server connection when the user
+// explicitly invokes a local Codex mutation while Kong Server is stopped.
+func (g *Manager) EnsureServerReadyForAction(serverID string) {
+	if pathfmt.NormalizeServerID(serverID) != LocalServerID {
+		return
+	}
+	if !g.host.IsRuntimeReady() || g.host.IsAllowQuit() || g.IsInlineTestGateway() {
+		return
+	}
+	if !g.srv.Connected && !g.srv.Connecting && !g.srv.Ops.Stopping {
+		g.ConnectServerAsync()
+	}
+}
+
+// scheduleExternalServerRestartProbes passively checks whether an external
+// caller restarted the local daemon after broadcasting server_stopping, without
+// auto-spawning a new server when the user intentionally ran `kong server stop`.
+func (g *Manager) ScheduleExternalServerRestartProbes(gen uint64) {
+	for _, delay := range []time.Duration{1500 * time.Millisecond, 4 * time.Second} {
+		d := delay
+		time.AfterFunc(d, func() {
+			mygo.RunOnMain(func() {
+				if g.srv.Gen != gen || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting || g.srv.Ops.Stopping {
+					return
+				}
+				cfg := g.srv.Cfg
+				go func() {
+					pCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+					st, err := daemonctl.Status(pCtx, cfg)
+					cancel()
+					if err != nil || !st.Running {
+						return
+					}
+					mygo.RunOnMain(func() {
+						if g.srv.Gen != gen || g.host.IsAllowQuit() || g.srv.Connected || g.srv.Connecting || g.srv.Ops.Stopping {
+							return
+						}
+						g.ConnectServerAsync()
+					})
+				}()
+			})
+		})
+	}
+}
+
+func (g *Manager) ConnectServerAsync() {
+	if !g.host.IsDesktopPlatform() {
+		g.TriggerMobileAutoConnectIfNeeded()
+		return
+	}
+	g.host.RecordDiag("server", "connect_requested", map[string]any{
+		"was_connected":  g.srv.Connected,
+		"lost":           g.srv.ConnLife.Lost,
+		"stop_requested": g.srv.ConnLife.StopRequested,
+	})
+	g.srv.Gen++
+	gen := g.srv.Gen
+	g.srv.LastErrScope = serverErrScopeServer
+	g.srv.Connecting = true
+	g.BeginLocalConnectWait()
+	g.srv.Ops.Refreshing = false
+	g.srv.Ops.Busy = false
+	g.srv.ConnLife.NetworkObserved = false
+	if g.srv.PrefsSync.SettingsInFlight != nil {
+		g.srv.PrefsSync.SettingsQueued = true
+	}
+	if g.srv.PrefsSync.ClientInFlight != nil {
+		g.srv.PrefsSync.ClientQueued = true
+	}
+	g.srv.PrefsSync.SettingsInFlight = nil
+	g.srv.PrefsSync.ClientInFlight = nil
+	g.srv.ConnLife.StopRequested = false
+	g.srv.LastErr = ""
+	if old := g.srv.Client; old != nil {
+		g.srv.Client = nil
+		g.SetActiveGateway(nil, "", "", "", 0)
+		go old.Close(context.Background())
+	} else {
+		g.SetActiveGateway(nil, "", "", "", 0)
+	}
+	cfg := g.srv.Cfg
+	label, remoteControl := g.prefs.Server.ClientLabel, g.prefs.Server.RemoteControl
+	g.ApplyDesktopServerPolicy(&cfg)
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
+
+	g.rt.Mu.RLock()
+	knownRev := g.rt.LocalAgentIndex.Revision
+	g.rt.Mu.RUnlock()
+	knownInst := strings.TrimSpace(g.srv.Status.InstanceID)
+	knownPeers := g.CurrentKnownPeerRevisions()
+
+	go func() {
+		// Allow enough budget for helper bundle staging, trial verification,
+		// permanent launchd startup (up to 20s), and initial bootstrap on a
+		// busy machine without aborting mid-activation into a rollback loop.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		client, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+			Config:          cfg,
+			ClientLabel:     label,
+			RemoteControl:   remoteControl,
+			AgentIndexDelta: true,
+			Bootstrap: kongrpc.ClientBootstrapOptions{
+				OmitArchived:       true,
+				OmitMutationIndex:  true,
+				KnownIndexRevision: knownRev,
+				KnownInstanceID:    knownInst,
+				KnownPeerRevisions: knownPeers,
+			},
+			AutoStart:  true,
+			ClientKind: "app",
+			Actions:    []string{"open_settings", "open_main_window", "toggle_sidebar"},
+			OnFailure: func(f kongrpc.ClientFailure) {
+				g.host.RecordControlFailure(LocalServerID, f)
+			},
+			OnPerform: func(ctx context.Context, action string, args json.RawMessage) (any, error) {
+				return g.HandleClientPerformRequest(ctx, action, args)
+			},
+			OnEvent: func(ev kongrpc.SequencedEvent) {
+				g.HandleGatewaySequencedEvent(gen, ev)
+			},
+			OnDisconnect: func(dErr error) {
+				g.host.PostHubUIUpdate(func() {
+					if g.srv.Gen != gen {
+						return
+					}
+					wasConnected := g.srv.Connected
+					g.srv.Connected = false
+					if wasConnected && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
+						g.srv.ConnLife.Lost = true
+					}
+					g.host.OnAgentServerDisconnected()
+					g.host.OnTerminalsServerDisconnected()
+					if dErr != nil && !g.srv.ConnLife.StopRequested {
+						g.srv.LastErr = dErr.Error()
+					}
+					g.host.RecordDiag("server", "disconnected", map[string]any{"server_id": LocalServerID})
+					g.host.InvalidateAllWindows()
+					g.host.SyncTrayMenu()
+					if !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
+						g.SuperviseLocalServer()
+						go g.ReconnectLoop(gen)
+					}
+				})
+			},
+		})
+
+		g.host.PostHubUIUpdate(func() {
+			if g.srv.Gen != gen {
+				if client != nil {
+					go client.Close(context.Background())
+				}
+				return
+			}
+			g.srv.Connecting = false
+			if err != nil {
+				g.srv.Connected = false
+				g.srv.LastErr = err.Error()
+				g.FinishLocalConnectWait(nil)
+				g.host.RecordDiag("server", "connect_failed", map[string]any{"server_id": LocalServerID})
+				time.AfterFunc(3*time.Second, func() {
+					mygo.RunOnMain(func() {
+						if g.srv.Gen == gen && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit() {
+							g.ConnectServerAsync()
+						}
+					})
+				})
+				g.SuperviseLocalServer()
+				g.host.InvalidateAllWindows()
+				g.host.SyncTrayMenu()
+				return
+			}
+			_, adopted, resumed, _ := client.Info()
+			sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
+			g.srv.Client = client
+			g.SetActiveGateway(WrapKongdClient(client), LocalServerID, g.LocalDeviceName(), "local", 0)
+			g.srv.Connected = true
+			g.srv.ConnLife.Lost = false
+			g.StopLocalServerSupervisor()
+			g.srv.ConnLife.Adopted = adopted
+			g.srv.ConnLife.Resumed = resumed
+			g.srv.ClientID = boot.ClientID
+			g.ApplyBootstrapSnapshot(boot)
+			g.AcceptServerStatus(boot.ServerStatus)
+			g.srv.LastErr = ""
+			g.FinishLocalConnectWait(client)
+			g.host.RecordDiag("server", "connected", map[string]any{
+				"server_id":    LocalServerID,
+				"client_id":    boot.ClientID,
+				"instance_id":  boot.ServerStatus.InstanceID,
+				"version":      boot.ServerStatus.Version,
+				"api_revision": boot.ServerStatus.APIRevision,
+				"adopted":      adopted,
+				"resumed":      resumed,
+			})
+			g.srv.Plugins = boot.Plugins
+			g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+			g.ApplyServerState(boot.State)
+			g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
+			g.host.OnTerminalsServerConnected(boot.Terminals)
+			if len(boot.Hosts) > 0 {
+				g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
+			} else if len(boot.MeshNodes) == 0 {
+				g.SyncRemoteHostsFromLocalServer()
+			}
+			g.host.RefreshCreationStatus()
+			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: g.srv.Cfg.StateDir}); resolveErr == nil {
+				go func(stateDir string) {
+					if metaErr := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
+						g.host.RecordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
+					}
+				}(resolved.StateDir)
+			}
+			g.PollServerStatus(gen)
+			g.FlushServerEdits()
+			g.host.InvalidateAllWindows()
+			g.host.SyncTrayMenu()
+		})
+	}()
+}
+
+func (g *Manager) HandleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent) {
+	g.host.PostHubUIUpdate(func() {
+		if g.srv.Gen != gen {
+			return
+		}
+		// Route peer-forwarded mesh events (`ev.NodeID != ""`) to the matching
+		// peer node state over this single ingress connection.
+		evSID := g.EventServerID(ev.NodeID)
+		if evSID != LocalServerID {
+			g.HandleMeshNodeEvent(evSID, ev)
+			return
+		}
+		if ev.Type == "remote_command" {
+			var cmd kongproto.ClientCommand
+			if json.Unmarshal(ev.Data, &cmd) == nil {
+				g.HandleServerCommand(cmd)
+			}
+			return
+		}
+		if ev.Type == "server_stopping" {
+			g.HandleGatewayStoppingEvent(gen, ev.Data)
+			return
+		}
+		if ev.Type == "server_presence_changed" {
+			g.HandleGatewayPresenceEvent(ev.Data)
+			return
+		}
+		if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
+			g.RefreshServerStatus()
+			if ev.Type == "network_changed" {
+				g.NotifyNetworkPathChanged()
+			}
+		}
+		needRedraw := true
+		switch ev.Type {
+		case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "agent_title_event", "provider_binary_changed", "provider_status_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+			needRedraw = g.host.HandleAgentServerEvent(ev.Type, ev.Data)
+		case "terminal_index_changed", "terminal_event":
+			g.host.HandleTerminalServerEvent(ev.Type, ev.Data)
+		case "creation_changed":
+			g.host.HandleCreationEvent(ev.Data)
+		case "extensions_changed":
+			g.host.HandleExtensionsChangedEvent(ev.Data)
+		case "device_state_changed":
+			g.host.HandleDeviceStateChangedEvent(LocalServerID, ev.Data)
+		case "mesh_profile_changed":
+			var mp kongproto.MeshProfile
+			if json.Unmarshal(ev.Data, &mp) == nil {
+				g.host.ApplyServerMeshProfileLive(mp)
+			}
+		case "node_config_changed":
+			var nc kongproto.NodeConfig
+			if json.Unmarshal(ev.Data, &nc) == nil {
+				g.StoreNodeConfig(ev.NodeID, nc)
+				if g.EventServerID(ev.NodeID) == LocalServerID {
+					g.prefs.Interface.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
+					if g.host.IsDesktopPlatform() {
+						g.host.ApplyLocalNodeOnboarding(nc)
+					}
+				}
+			}
+		case "mesh_nodes_changed":
+			var list kongrpc.MeshNodesListOutput
+			if json.Unmarshal(ev.Data, &list) == nil {
+				g.ApplyMeshNodesSnapshot(list.Nodes)
+			}
+		case "draft_changed":
+			g.host.HandleServerDraftChangedEvent(ev.NodeID, ev.Data)
+		case "session_overlay_updated":
+			g.HandleServerOverlayUpdatedEvent(ev.NodeID, ev.Data)
+		case "hosts_changed":
+			var out kongproto.HostsListOutput
+			if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
+				g.ApplyHostsListOutput(out)
+			} else {
+				g.SyncRemoteHostsFromLocalServer()
+			}
+		case "pairing_changed", "paired_client_changed":
+			g.RefreshIngressPairedClientsAsync()
+			var pEv struct {
+				PairedClient kongproto.PairedClientSummary `json:"paired_client"`
+			}
+			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
+				strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
+				!pEv.PairedClient.IsSharedICloud() {
+				lbl := strings.TrimSpace(pEv.PairedClient.Label)
+				if lbl == "" {
+					lbl = pEv.PairedClient.ID
+				}
+				g.host.NotePairedClientConnected(LocalServerID, lbl)
+			}
+			g.RefreshServerStatus()
+			g.SyncRemoteHostsFromLocalServer()
+		case "usage_settings_changed":
+			var st kongproto.UsageSettings
+			if json.Unmarshal(ev.Data, &st) == nil {
+				g.host.ApplyUsageSettingsEvent(LocalServerID, st)
+			}
+		case "account_rate_limits_updated":
+			var lim kongproto.ProviderAccountLimits
+			if json.Unmarshal(ev.Data, &lim) == nil {
+				g.host.ApplyUsageRateLimitsEvent(LocalServerID, lim)
+			}
+		case "client_joined", "client_left":
+			g.RefreshServerStatus()
+		}
+		if needRedraw {
+			g.host.InvalidateAllWindows()
+		}
+		if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
+			g.host.SyncTrayMenu()
+		}
+	})
+}
+
+func (g *Manager) HandleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
+	var stopEv kongproto.ServerStoppingEvent
+	_ = json.Unmarshal(data, &stopEv)
+	if !g.host.IsDesktopPlatform() {
+		state := stopEv.State
+		if state == "" {
+			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongproto.StopReasonRestarting) {
+				state = kongproto.NodePresenceRestarting
+			} else {
+				state = kongproto.NodePresenceStopped
+			}
+		}
+		changedMs := stopEv.ChangedAtMs
+		if changedMs == 0 {
+			changedMs = time.Now().UnixMilli()
+		}
+		g.rt.Mu.Lock()
+		g.rt.IngressPresence = HostPresenceView{
+			State:      state,
+			Reason:     strings.TrimSpace(stopEv.Reason),
+			LastSeenMs: changedMs,
+			Dormant:    kongproto.IsDormantPresenceState(state),
+		}
+		g.rt.SwitchErr = ""
+		g.rt.Mu.Unlock()
+		g.srv.StatusSeq++
+		g.srv.PollSeq++
+		g.srv.Connected = false
+		g.srv.Connecting = state == kongproto.NodePresenceRestarting
+		g.srv.ConnLife.Lost = false
+		g.srv.LastErr = ""
+		g.srv.Status.Running = false
+		g.srv.Status.ClientCount = 0
+		g.srv.Status.PID = 0
+		g.host.OnAgentServerDisconnected()
+		g.host.OnTerminalsServerDisconnected()
+		g.NotifyMobileIngressPresence(state, stopEv.Reason, stopEv.Epoch, changedMs)
+		g.host.InvalidateAllWindows()
+		return
+	}
+	externalStop := !g.srv.Ops.Stopping && !g.srv.ConnLife.StopRequested
+	g.srv.StatusSeq++
+	g.srv.PollSeq++
+	g.srv.Ops.Refreshing = false
+	g.srv.ConnLife.StopRequested = true
+	g.StopLocalServerSupervisor()
+	g.srv.Connected = false
+	g.srv.ConnLife.Lost = false
+	g.srv.Status.Running = false
+	g.srv.Status.ClientCount = 0
+	g.srv.Status.PID = 0
+	g.host.OnAgentServerDisconnected()
+	g.host.OnTerminalsServerDisconnected()
+	if externalStop && !g.host.IsAllowQuit() {
+		g.ScheduleExternalServerRestartProbes(gen)
+	}
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
+}
+
+func (g *Manager) HandleGatewayPresenceEvent(data json.RawMessage) {
+	if g.host.IsDesktopPlatform() {
+		return
+	}
+	var presEv kongproto.ServerPresenceEvent
+	if json.Unmarshal(data, &presEv) != nil || presEv.State == "" {
+		return
+	}
+	changedMs := presEv.ChangedAtMs
+	if changedMs == 0 {
+		changedMs = time.Now().UnixMilli()
+	}
+	g.rt.Mu.Lock()
+	g.rt.IngressPresence = HostPresenceView{
+		State:      presEv.State,
+		Reason:     strings.TrimSpace(presEv.Reason),
+		LastSeenMs: changedMs,
+		Dormant:    kongproto.IsDormantPresenceState(presEv.State),
+	}
+	g.rt.SwitchErr = ""
+	g.rt.Mu.Unlock()
+	g.NotifyMobileIngressPresence(presEv.State, presEv.Reason, presEv.Epoch, changedMs)
+	g.host.InvalidateAllWindows()
+}
+
+func SameKongdProcessEpoch(prev, next kongproto.ServerStatus) bool {
+	if prev.InstanceID != "" || next.InstanceID != "" {
+		return prev.InstanceID != "" && prev.InstanceID == next.InstanceID
+	}
+	return prev.PID > 0 && prev.PID == next.PID && !prev.StartedAt.IsZero() && prev.StartedAt.Equal(next.StartedAt)
+}
+
+// recoverAfterUIUpdateDrop forces a clean index + open-session rehydrate if the
+// main-thread UI freeze ever overflowed uiDispatch.queue and dropped older frames.
+func (g *Manager) RecoverAfterUIUpdateDrop(dropped uint64) {
+	attached := g.host.AttachedSessionIDs()
+	if g == nil || (!g.srv.Connected && len(attached) == 0) {
+		return
+	}
+	g.host.RecordDiag("session", "ui_dispatch_drop_recover", map[string]any{
+		"dropped":  dropped,
+		"attached": len(attached),
+	})
+	if g.srv.Connected {
+		g.ResyncAgentIndexAsync(LocalServerID)
+	}
+	g.rt.Mu.RLock()
+	remoteIDs := make([]string, 0, len(g.rt.Nodes))
+	for id, node := range g.rt.Nodes {
+		if node != nil && node.Connected && !node.Summary.IsIngress {
+			remoteIDs = append(remoteIDs, id)
+		}
+	}
+	g.rt.Mu.RUnlock()
+	for _, rid := range remoteIDs {
+		g.ResyncAgentIndexAsync(rid)
+	}
+	for _, sid := range attached {
+		sv := g.host.EnsureSessionCore(sid)
+		sv.Hydration.NeedsHydrate = true
+		sv.Hydration.AttachSeq++
+		if !sv.Hydration.AttachInFlight {
+			g.host.AttachSession(sid, true)
+		}
+	}
+}
+
+func (g *Manager) RestartServerAsync() {
+	g.srv.Ops.RestartRequested = true
+	g.StopServerAsync()
+}
+
+func (g *Manager) RunningSessionCount() int {
+	n := 0
+	for _, s := range g.host.IndexSessions() {
+		if sid, _ := pathfmt.SplitServerEntityID(s.ID); sid != LocalServerID {
+			continue
+		}
+		if agentproto.SessionHasActiveWork(s) {
+			n++
+		}
+	}
+	return n
+}
+
+// localServerActiveTurns returns the number of active sessions on the local
+// device that a local Kong Server stop/restart would interrupt.
+func (g *Manager) LocalServerActiveTurns() int {
+	return max(g.RunningSessionCount(), g.srv.Status.ActiveTurns)
+}
+
+// syncLocalServerActiveTurnsFromIndex reconciles the cached ServerStatus
+// ActiveTurns snapshot with the live local session index after post-bootstrap
+// local session updates, preventing completed turns from staying latched.
+func (g *Manager) SyncLocalServerActiveTurnsFromIndex() {
+	if !g.host.IsAgentIndexLoaded() {
+		return
+	}
+	g.srv.Status.ActiveTurns = g.RunningSessionCount()
+}
+
+// serverStopDetail warns how many live sessions the stop will interrupt.
+func (g *Manager) ServerStopDetail() string {
+	tx := g.host.Msg()
+	if n := g.srv.Status.ScreenViewers; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := g.srv.Status.ControlLeases; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := g.LocalServerActiveTurns(); n > 0 {
+		return tx.ServerStopDetailActive(n)
+	}
+	return tx.ServerStopDetail()
+}
+
+func (g *Manager) ConfirmStopServer() {
+	tx := g.host.Msg()
+	g.RefreshServerStatus()
+	g.host.ConfirmServerAction(tx.ServerStopTitle(), g.ServerStopDetail(), tx.ServerStopConfirm(), g.StopServerAsync)
+}
+
+func (g *Manager) ConfirmRestartServer() {
+	tx := g.host.Msg()
+	g.RefreshServerStatus()
+	g.host.ConfirmServerAction(tx.ServerRestartTitle(), g.ServerStopDetail(), tx.ServerRestartConfirm(), g.RestartServerAsync)
+}
+
+func (g *Manager) RunServerMain(fn func()) {
+	if g.host.IsRuntimeReady() {
+		mygo.RunOnMain(fn)
+	} else {
+		fn()
+	}
+}
+
+func (g *Manager) OpenServerExternalURL(rawURL string) error {
+	return g.host.OpenExternalURL(rawURL)
+}

@@ -18,11 +18,11 @@ func (a *app) renderClaudeComposerBanner(
 ) {
 	sid := normalizeServerID(serverID)
 	st, loaded := a.claudeStatusForServer(sid)
-	binSt := a.currentExternalCLIBinaryState(agentproto.EngineClaude)
+	binSt := a.gwMgr().CurrentExternalCLIBinaryState(agentproto.EngineClaude)
 	installed := st.Installed
 	if !loaded && sid == localServerID {
 		installed = binSt.Installed
-		if !a.agent.binExtB.extBinaryLoaded[agentproto.EngineClaude] {
+		if !a.agent.binExtB.ExtBinaryLoaded[agentproto.EngineClaude] {
 			return
 		}
 	}
@@ -109,7 +109,7 @@ func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palette, tx l
 				ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 			})
 			instBtn.OnClick(func() {
-				a.installExternalCLIBinaryAsync(agentproto.EngineClaude)
+				a.gwMgr().InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
 			})
 		}
 	})
@@ -358,9 +358,9 @@ func (a *app) syncClaudeSettingsForm(previewSID string) (agentproto.ClaudeStatus
 		form.envText = formatClaudeEnvText(st.Config.Env)
 	}
 
-	hasControlBackend := a.hasControlBackendFor(previewSID)
+	hasControlBackend := a.gwMgr().HasControlBackendFor(previewSID)
 	query := form.statusQuery
-	if !query.matches(a.serverGenFor(previewSID), false) {
+	if !query.matches(a.gwMgr().ServerGenFor(previewSID), false) {
 		query = nil
 	}
 	if hasControlBackend && !loaded && query == nil {

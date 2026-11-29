@@ -215,14 +215,14 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 			})
 
 			if paneSID == localServerID {
-				if a.serverConnectionLost() {
+				if a.gwMgr().ServerConnectionLost() {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
 				}
-			} else if conn, ok := a.remoteConnSnapshot(paneSID); !ok || !conn.connected {
-				if conn.connecting {
+			} else if conn, ok := a.gwMgr().RemoteConnSnapshot(paneSID); !ok || !conn.Connected {
+				if conn.Connecting {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
 				} else {
-					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.serverLabel(paneSID)))
+					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.gwMgr().ServerLabel(paneSID)))
 				}
 			}
 
@@ -268,11 +268,11 @@ type agentBottomSheetOpenKey struct {
 
 func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
-	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.canOpenInLocalHostShell(projSID)
+	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.gwMgr().CanOpenInLocalHostShell(projSID)
 	projDisplay := kit.ProjectDisplayName(tx, proj)
 	projLabel := projDisplay
-	if a.hasRemoteHosts() && proj.ID != "" && !proj.IsCreation() {
-		projLabel = a.serverLabel(projSID) + " · " + projDisplay
+	if a.gwMgr().HasRemoteHosts() && proj.ID != "" && !proj.IsCreation() {
+		projLabel = a.gwMgr().ServerLabel(projSID) + " · " + projDisplay
 	}
 	shownText := projLabel
 	maxLabelW := float32(210)

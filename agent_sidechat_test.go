@@ -8,6 +8,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	settingsui "kong/internal/ui/settings"
 	"os"
@@ -675,7 +676,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	const host = "workstation"
 	const parentID = "@workstation/parent"
 	const sideID = "@workstation/side"
-	serverID, wire := a.routeAgentRPC(localServerID, agentproto.CreateSideChatOptions{ParentSessionID: parentID})
+	serverID, wire := a.gwMgr().RouteAgentRPC(localServerID, agentproto.CreateSideChatOptions{ParentSessionID: parentID})
 	params, ok := wire.(json.RawMessage)
 	if !ok {
 		t.Fatalf("expected serialized RPC params, got %T", wire)
@@ -693,7 +694,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 		Index   agentproto.IndexSnapshot `json:"index"`
 	}
 	raw := json.RawMessage(`{"session":{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}},"index":{"sessions":[{"id":"parent","lineage":{"kind":"root"}},{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}}]}}`)
-	if err := json.Unmarshal(qualifyAgentRawPayload(host, raw), &response); err != nil {
+	if err := json.Unmarshal(gateway.QualifyAgentRawPayload(host, raw), &response); err != nil {
 		t.Fatal(err)
 	}
 	if response.Session.ID != sideID || response.Session.Lineage.ParentSessionID != parentID {
@@ -710,7 +711,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	assertListed()
 
 	// Broadcasts arrive as Go structs; verify the link survives that path too.
-	a.applyAgentIndex(qualifyAgentIndex(host, agentproto.IndexSnapshot{
+	a.applyAgentIndex(gateway.QualifyAgentIndex(host, agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: "parent"}, {ID: "side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}}},
 	}))
 	assertListed()

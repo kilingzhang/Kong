@@ -21,8 +21,8 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
 	a := newApp()
-	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongproto.ServerSettings{LANEnabled: true, P2PEnabled: true}
+	a.server.PrefsSync.DraftReady = true
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{LANEnabled: true, P2PEnabled: true}
 
 	// Add two named personal relays via editor workflow.
 	a.subsystems.devices.OpenAddPersonalIrohRelay()
@@ -41,15 +41,15 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 	if len(a.prefs.Network.IrohRelays) != 2 {
 		t.Fatalf("expected 2 personal relays, got %+v", a.prefs.Network.IrohRelays)
 	}
-	if want := "https://203.0.113.10:7842/, https://198.51.100.20:7842/"; a.server.prefsSync.draft.IrohRelayURL != want {
-		t.Fatalf("draft.IrohRelayURL = %q, want %q", a.server.prefsSync.draft.IrohRelayURL, want)
+	if want := "https://203.0.113.10:7842/, https://198.51.100.20:7842/"; a.server.PrefsSync.Draft.IrohRelayURL != want {
+		t.Fatalf("draft.IrohRelayURL = %q, want %q", a.server.PrefsSync.Draft.IrohRelayURL, want)
 	}
 
 	// Disable one relay without deleting it.
 	szID := a.prefs.Network.IrohRelays[0].ID
 	a.subsystems.devices.TogglePersonalIrohRelay(szID, false)
-	if a.server.prefsSync.draft.IrohRelayURL != "https://198.51.100.20:7842/" {
-		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.prefsSync.draft.IrohRelayURL)
+	if a.server.PrefsSync.Draft.IrohRelayURL != "https://198.51.100.20:7842/" {
+		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.PrefsSync.Draft.IrohRelayURL)
 	}
 	if a.subsystems.devices.FormatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
 		t.Fatalf("alias formatting failed: %q", a.subsystems.devices.FormatIrohRelayDisplay("https://198.51.100.20:7842/"))
@@ -64,8 +64,8 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.prefsSync.draftReady = true
+	a.server.Connected = true
+	a.server.PrefsSync.DraftReady = true
 	cm := a.cloudMesh()
 	cm.Mu.Lock()
 	cm.Status = applecloud.AccountStatus{State: "available"}
@@ -76,17 +76,17 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	}
 	a.prefs.Network.IrohRelays = relays
 	a.prefs.Network.IrohRelaysUpdatedAtUnix = 1795400000
-	a.server.prefsSync.draft = kongproto.ServerSettings{
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		IrohRelays:    relays,
 		IrohRelayURL:  "https://203.0.113.10:7842/, https://198.51.100.20:7842/",
 		TailscaleMode: "off",
 	}
-	a.server.status = kongproto.ServerStatus{
+	a.server.Status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
-		Settings:  a.server.prefsSync.draft,
+		Settings:  a.server.PrefsSync.Draft,
 		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,

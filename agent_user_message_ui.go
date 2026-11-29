@@ -183,7 +183,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 	p, tx, pv, local, actionSize, hasContent, disableMotion, fireWithMode, onInterrupt :=
 		args.p, args.tx, args.pv, args.local, args.actionSize, args.hasContent, args.disableMotion, args.fireWithMode, args.onInterrupt
 	showSendToQueue := hasContent && !pv.creating.creatingSession
-	defaultSteer := a.defaultFollowUpSteer()
+	defaultSteer := a.gwMgr().DefaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
 		if pv.transUI.Busy {
 			return

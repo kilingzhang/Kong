@@ -119,8 +119,8 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	tt.ClickAt(steerOpt.Bounds.X+steerOpt.Bounds.W/2, steerOpt.Bounds.Y+steerOpt.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 24)
 
-	if a.followUpBehavior() != prefs.FollowUpBehaviorQueue {
-		t.Fatalf("single-shot long-press override must not change global default, got %q", a.followUpBehavior())
+	if a.gwMgr().FollowUpBehavior() != prefs.FollowUpBehaviorQueue {
+		t.Fatalf("single-shot long-press override must not change global default, got %q", a.gwMgr().FollowUpBehavior())
 	}
 	if pv.draft != "" {
 		t.Fatalf("expected draft cleared after choosing Steer now, got %q", pv.draft)
@@ -151,7 +151,7 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 		t.Fatalf("click Queue choice in Workspace settings: %v", err)
 	}
 	ttSet.Frame()
-	if a.followUpBehavior() != prefs.FollowUpBehaviorQueue {
-		t.Fatalf("expected Workspace settings click to set %q, got %q", prefs.FollowUpBehaviorQueue, a.followUpBehavior())
+	if a.gwMgr().FollowUpBehavior() != prefs.FollowUpBehaviorQueue {
+		t.Fatalf("expected Workspace settings click to set %q, got %q", prefs.FollowUpBehaviorQueue, a.gwMgr().FollowUpBehavior())
 	}
 }

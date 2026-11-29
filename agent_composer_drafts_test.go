@@ -750,7 +750,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	if pv.draft != "hello world" {
 		t.Fatalf("delayed stale draft_changed reverted draft to %q", pv.draft)
 	}
-	a.applyServerDraftsSnapshot("host:peer-b", map[string]agentproto.ComposerDraft{
+	a.gwMgr().ApplyServerDraftsSnapshot("host:peer-b", map[string]agentproto.ComposerDraft{
 		"sess:sess-remote-race": firstDraft,
 	})
 	stored, ok := a.getPersistedComposerDraft(qKey)

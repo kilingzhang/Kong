@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -757,7 +758,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	save("codex-bin-light-zh-not-installed.png", tt)
 
 	// 5. Light zh-Hans full Integrations view with Kong CLI + Codex + Antigravity + Claude Code + OpenCode + Pi.
-	a.applyKongCLIState(agentproto.KongCLICommandState{
+	a.gwMgr().ApplyKongCLIState(agentproto.KongCLICommandState{
 		Supported:     true,
 		InstalledPath: "/Users/example/.local/bin/kong",
 		OnPath:        true,
@@ -779,7 +780,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanRemoveManaged: true,
 		Phase:            agentproto.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineClaude,
 		Installed:        true,
 		Source:           agentproto.BinarySourceNative,
@@ -790,13 +791,13 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		Compatibility:    "supported",
 		Phase:            agentproto.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineOpenCode,
 		Installed:         false,
 		CanInstallManaged: true,
 		Phase:             agentproto.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:           agentproto.EnginePi,
 		Installed:        true,
 		Source:           agentproto.BinarySourceNpm,
@@ -884,10 +885,10 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 			agentproto.EnginePi:       {"/bin/sh", piInstaller},
 		},
 		OnExternalCLIBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
-			enqueue(func() { a.applyExternalCLIBinaryState(st) })
+			enqueue(func() { a.gwMgr().ApplyExternalCLIBinaryState(st) })
 		},
 		OnKongCLIStateChanged: func(st agentproto.KongCLICommandState) {
-			enqueue(func() { a.applyKongCLIState(st) })
+			enqueue(func() { a.gwMgr().ApplyKongCLIState(st) })
 		},
 	})
 	if err != nil {
@@ -1141,7 +1142,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 
 	// 7. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
 	a.motion = int(kit.MotionOff)
-	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:    agentproto.EngineClaude,
 		Installed: true,
 		Source:    agentproto.BinarySourceNative,
@@ -1169,7 +1170,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		{agentproto.EngineCursor, "2026.07.09"},
 		{agentproto.EngineKimi, "0.9.1"},
 	} {
-		a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+		a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 			Driver:           extra.driver,
 			Installed:        true,
 			Source:           agentproto.BinarySourceNative,
@@ -1185,8 +1186,8 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 }
 
 func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
-	if got := apiErrorMessage(kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
-		t.Fatalf("expected apiErrorMessage to strip code/status prefix, got %q", got)
+	if got := gateway.APIErrorMessage(kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
+		t.Fatalf("expected gateway.APIErrorMessage to strip code/status prefix, got %q", got)
 	}
 
 	homeDir, err := os.UserHomeDir()
@@ -1223,7 +1224,7 @@ func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.applyKongCLIState(stOccupied)
+	a.gwMgr().ApplyKongCLIState(stOccupied)
 	tt := testpreview.NewTester(t, a.settingsView, 960, 860)
 	click(t, tt, "插件与工具")
 	tt.Frame()
@@ -1240,15 +1241,15 @@ func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
 func (a *app) clearExternalEngineModelsCacheForServer(serverID string) {
 	sid := normalizeServerID(serverID)
 	prefix := sid + "::"
-	a.ensureExtCLIMaps()
-	for k := range a.agent.binExtB.extModelsLoaded {
+	a.gwMgr().EnsureExtCLIMaps()
+	for k := range a.agent.binExtB.ExtModelsLoaded {
 		if strings.HasPrefix(k, prefix) {
-			delete(a.agent.binExtB.extModelsLoaded, k)
+			delete(a.agent.binExtB.ExtModelsLoaded, k)
 		}
 	}
-	for k := range a.agent.binExtB.extModelsFailedAt {
+	for k := range a.agent.binExtB.ExtModelsFailedAt {
 		if strings.HasPrefix(k, prefix) {
-			delete(a.agent.binExtB.extModelsFailedAt, k)
+			delete(a.agent.binExtB.ExtModelsFailedAt, k)
 		}
 	}
 }

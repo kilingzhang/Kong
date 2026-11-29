@@ -52,7 +52,7 @@ func (h *settingsHost) AppearanceMirrors() (*int, *int, *int, *int, *int) {
 }
 func (h *settingsHost) PreferencesChanged()            { h.a.preferencesChanged() }
 func (h *settingsHost) UpdatePreferencesChanged()      { h.a.shell().UpdatePreferencesChanged() }
-func (h *settingsHost) FollowUpBehavior() string       { return h.a.followUpBehavior() }
+func (h *settingsHost) FollowUpBehavior() string       { return h.a.gwMgr().FollowUpBehavior() }
 func (h *settingsHost) AppVersion() string             { return h.a.shell().AppVersion() }
 func (h *settingsHost) PlatformDesktop() bool          { return h.a.isDesktopPlatform() }
 func (h *settingsHost) UsesTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
@@ -152,10 +152,10 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
 	a.subsystems.devices.RenderPINPairingDialog(c, p)
 	a.subsystems.devices.RenderCloudImportDialog(c, p)
-	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+	if a.gwMgr().TargetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
 		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}
-	if a.targetSupportsTailscale(a.effectiveSettingsTarget()) {
+	if a.gwMgr().TargetSupportsTailscale(a.effectiveSettingsTarget()) {
 		a.subsystems.devices.RenderTailnetSignInDialog(c, p)
 	}
 	if !inWindow {
@@ -191,14 +191,14 @@ func (h *settingsHost) RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palet
 func (h *settingsHost) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
 	h.a.renderSettingsTargetBanner(c, p, card, tx)
 }
-func (h *settingsHost) HasRemoteHosts() bool          { return h.a.hasRemoteHosts() }
-func (h *settingsHost) HasIngressGatewayTarget() bool { return h.a.hasIngressGatewayTarget() }
+func (h *settingsHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
+func (h *settingsHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }
 func (h *settingsHost) LocalServerConnStatus() (bool, bool) {
-	return h.a.server.connected, h.a.server.connecting
+	return h.a.server.Connected, h.a.server.Connecting
 }
 func (h *settingsHost) RemoteConnStatus(serverID string) (bool, bool, bool) {
-	conn, ok := h.a.remoteConnSnapshot(serverID)
-	return ok, conn.connected, conn.connecting
+	conn, ok := h.a.gwMgr().RemoteConnSnapshot(serverID)
+	return ok, conn.Connected, conn.Connecting
 }
 func (h *settingsHost) AutoCheckCLIRuntimesForServerAsync(serverID string) {
 	h.a.autoCheckCLIRuntimesForServerAsync(serverID)
@@ -206,7 +206,7 @@ func (h *settingsHost) AutoCheckCLIRuntimesForServerAsync(serverID string) {
 func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	switch catID {
 	case "devices":
-		return &h.a.server.scroll
+		return &h.a.compactNavB.serverScroll
 	case "agents":
 		return &h.a.agent.binCodex.binarySettingsScroll
 	case "advanced", "creation":
@@ -216,10 +216,10 @@ func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	}
 }
 func (h *settingsHost) TargetSupportsResourceProtection(serverID string) bool {
-	return h.a.targetSupportsResourceProtection(serverID)
+	return h.a.gwMgr().TargetSupportsResourceProtection(serverID)
 }
 func (h *settingsHost) TargetSupportsCreationMode(serverID string) bool {
-	return h.a.targetSupportsCreationMode(serverID)
+	return h.a.gwMgr().TargetSupportsCreationMode(serverID)
 }
 func (h *settingsHost) NumDeviceTargets(tx locales.Messages) int {
 	return len(h.a.settingsDeviceTargets(tx))
@@ -335,13 +335,13 @@ func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.syncAgentArchivePo
 // Terminal
 
 func (h *settingsHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
-	return h.a.nodeConfigFor(serverID)
+	return h.a.gwMgr().NodeConfigFor(serverID)
 }
 func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell string) {
-	next, _ := h.a.nodeConfigFor(serverID)
+	next, _ := h.a.gwMgr().NodeConfigFor(serverID)
 	next.Terminal.ShellMode = shellMode
 	next.Terminal.CustomShell = customShell
-	h.a.storeNodeConfig(serverID, next)
+	h.a.gwMgr().StoreNodeConfig(serverID, next)
 	if serverID == localServerID {
 		h.a.prefs.Terminal.ShellMode = shellMode
 		h.a.prefs.Terminal.CustomShell = customShell
@@ -349,7 +349,7 @@ func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell st
 	h.a.profileSync().PushNodeConfigAsync(serverID, next, nil, false, nil)
 }
 func (h *settingsHost) TargetNodeOS(serverID string) string {
-	return h.a.targetNodeCapabilities(serverID).OS
+	return h.a.gwMgr().TargetNodeCapabilities(serverID).OS
 }
 func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) settingsui.TerminalPreviewTheme {
 	ctrl := h.a.term
@@ -543,8 +543,8 @@ func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.Execu
 	if r := h.a.remoteDeviceSettings(sid); r != nil && len(r.profiles) > 0 {
 		return r.profiles, localEmpty
 	}
-	if conn, ok := h.a.remoteConnSnapshot(sid); ok && len(conn.agentIndex.Profiles) > 0 {
-		return conn.agentIndex.Profiles, localEmpty
+	if conn, ok := h.a.gwMgr().RemoteConnSnapshot(sid); ok && len(conn.AgentIndex.Profiles) > 0 {
+		return conn.AgentIndex.Profiles, localEmpty
 	}
 	return nil, localEmpty
 }
@@ -612,8 +612,8 @@ func (h *settingsHost) DeleteScheduledTaskWebhookDeliveriesAsync(serverID string
 
 func (h *settingsHost) KongCLIStatusForServer(serverID string) settingsui.KongCLIStatusSnapshot {
 	sid := normalizeServerID(serverID)
-	supported := h.a.targetSupportsKongCLI(sid)
-	st, loaded, loading, reqBusy, errFallback := h.a.kongCLIStateForServer(sid)
+	supported := h.a.gwMgr().TargetSupportsKongCLI(sid)
+	st, loaded, loading, reqBusy, errFallback := h.a.gwMgr().KongCLIStateForServer(sid)
 	return settingsui.KongCLIStatusSnapshot{
 		State:           st,
 		SupportedTarget: supported,
@@ -624,10 +624,10 @@ func (h *settingsHost) KongCLIStatusForServer(serverID string) settingsui.KongCL
 	}
 }
 func (h *settingsHost) RefreshKongCLIStatusAsync(serverID string, force bool) {
-	h.a.refreshKongCLIStatusForServerAsync(serverID, force)
+	h.a.gwMgr().RefreshKongCLIStatusForServerAsync(serverID, force)
 }
 func (h *settingsHost) RunKongCLIRPC(serverID, method string) {
-	h.a.runKongCLIRPCForServer(serverID, method)
+	h.a.gwMgr().RunKongCLIRPCForServer(serverID, method)
 }
 func (h *settingsHost) CLIRuntimeBinarySnapshotForServer(serverID, driver string) settingsui.CLIRuntimeBinarySnapshot {
 	sid := normalizeServerID(serverID)
@@ -675,10 +675,10 @@ func (h *settingsHost) CLIRuntimeBinarySnapshotForServer(serverID, driver string
 		}
 	default:
 		if sid == localServerID {
-			a.ensureExtCLIMaps()
+			a.gwMgr().EnsureExtCLIMaps()
 			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   a.currentExternalCLIBinaryState(driver),
-				ReqBusy: a.agent.binExtB.extBinaryReqBusy[driver],
+				State:   a.gwMgr().CurrentExternalCLIBinaryState(driver),
+				ReqBusy: a.agent.binExtB.ExtBinaryReqBusy[driver],
 				Loading: a.agent.binExtA.extBinaryLoading,
 			}
 		}
@@ -828,7 +828,7 @@ func (h *settingsHost) RenderNotificationStatusGlyph(c *ui.Context, p kit.Palett
 }
 
 func (h *settingsHost) EnsureArchivedSessionsLoadedAsync(serverID string) {
-	h.a.ensureArchivedSessionsLoadedAsync(serverID)
+	h.a.gwMgr().EnsureArchivedSessionsLoadedAsync(serverID)
 }
 func (h *settingsHost) ArchivedSessionsIndex() (uint64, []agentproto.Session, int) {
 	idx := &h.a.agent.index
@@ -843,7 +843,7 @@ func (h *settingsHost) FindSessionAny(sessionID string) (agentproto.Session, boo
 func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
 	return kit.ProjectDisplayName(tx, proj)
 }
-func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.serverLabel(serverID) }
+func (h *settingsHost) ServerLabel(serverID string) string           { return h.a.gwMgr().ServerLabel(serverID) }
 func (h *settingsHost) SessionCopyID(sess agentproto.Session) string { return agentSessionCopyID(sess) }
 func (h *settingsHost) AttachContextMenuLazy(c *ui.Context, p kit.Palette, target ui.Element, key, title string, build func() []settingsui.ContextActionItem) {
 	h.a.attachAdaptiveContextMenuLazy(c, p, target, key, title, func() []phoneActionSheetItem {
@@ -879,9 +879,11 @@ func (h *settingsHost) RequestDeleteSessionWithWorktreeCheck(sessionID string) {
 func (h *settingsHost) DeleteSessions(ids []string) { h.a.agentDeleteSessions(ids) }
 
 func (h *settingsHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
-func (h *settingsHost) ServerGenFor(serverID string) uint64 { return h.a.serverGenFor(serverID) }
+func (h *settingsHost) ServerGenFor(serverID string) uint64 {
+	return h.a.gwMgr().ServerGenFor(serverID)
+}
 func (h *settingsHost) ProjectsOnServer(serverID string) []agentproto.Project {
 	return h.a.scheduledTasks().ProjectsOnServer(serverID)
 }
@@ -897,9 +899,9 @@ func (h *settingsHost) ProviderSyncExternalThreads(agent, projectID string, thre
 }
 
 func (h *settingsHost) GatewayKey() any         { return h.a.gateway() }
-func (h *settingsHost) RunServerMain(fn func()) { h.a.runServerMain(fn) }
+func (h *settingsHost) RunServerMain(fn func()) { h.a.gwMgr().RunServerMain(fn) }
 func (h *settingsHost) CallResourceProtection(ctx context.Context, host, method string, params, result any) error {
-	_, err := h.a.callServerNode(ctx, host, method, params, result)
+	_, err := h.a.gwMgr().CallServerNode(ctx, host, method, params, result)
 	return err
 }
 func (h *settingsHost) AllSessionsIndex() ([]agentproto.Session, []agentproto.Session) {
@@ -942,7 +944,7 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var rep agentproto.WorktreeCleanupReport
-		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.cleanup.run", map[string]any{
+		_, _, err := a.gwMgr().CallAgentRPCWithGeneration(ctx, target, "worktree.cleanup.run", map[string]any{
 			"project_id": rawPID,
 		}, &rep)
 		mygo.RunOnMain(func() {

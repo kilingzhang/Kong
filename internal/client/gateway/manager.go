@@ -1,0 +1,838 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/pathfmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/locales"
+)
+
+// MeshNodeState is the single unified client-side view of one Kong Server node
+// in the mesh (including its PeerHub summary, NodeConfig, and UI runtime state).
+type MeshNodeState struct {
+	Summary    kongrpc.MeshNodeSummary
+	NodeConfig *kongproto.NodeConfig
+	InMesh     bool
+	ServerConnState
+}
+
+// Runtime owns the client's single active ingress GatewayClient and its
+// unified mesh node table (`nodes[nodeID]`), replacing dual local/remote splits.
+type Runtime struct {
+	Mu                 sync.RWMutex
+	Client             Client
+	ActiveGatewayID    string
+	ActiveGatewayLabel string
+	ActiveGatewayRoute string
+	ActiveGatewayRTTMs int64
+	IngressPresence    HostPresenceView
+	SwitchMenuOpen     bool
+	Switching          bool
+	SwitchErr          string
+	ProfileSync        *ProfileSync
+	NodeConfigs        map[string]kongproto.NodeConfig
+	Nodes              map[string]*MeshNodeState
+	Hosts              []kongproto.HostRecord
+	HostsHash          string
+	HostsDiags         []string
+	HostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
+	LocalAgentIndex    agentproto.IndexSnapshot
+	ArchivedLoaded     map[string]bool
+	ArchivedLoading    map[string]bool
+	PairedClients      []kongproto.PairedClientSummary
+	BootstrapStore     *BootstrapGatewayStore
+	MobileConnector    any
+	ConnectorGatewayID string
+	Cache              ClientCacheRuntime
+}
+
+func NewRuntime() Runtime {
+	return Runtime{
+		NodeConfigs: make(map[string]kongproto.NodeConfig),
+		Nodes:       make(map[string]*MeshNodeState),
+	}
+}
+
+func (g *Manager) EnsureGatewayNodeLocked(id string) *MeshNodeState {
+	if g.rt.Nodes == nil {
+		g.rt.Nodes = make(map[string]*MeshNodeState)
+	}
+	st := g.rt.Nodes[id]
+	if st == nil {
+		st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
+		g.rt.Nodes[id] = st
+	}
+	return st
+}
+
+// gateway returns the single active GatewayClient (explicitly attached gw, or the
+// active local server *kongd.Client wrapped as a GatewayClient).
+func (g *Manager) Gateway() Client {
+	if g == nil {
+		return nil
+	}
+	g.rt.Mu.RLock()
+	cli := g.rt.Client
+	g.rt.Mu.RUnlock()
+	if cli != nil {
+		return cli
+	}
+	if g.srv.Client != nil {
+		return WrapKongdClient(g.srv.Client)
+	}
+	return nil
+}
+
+// activeKongdClient returns the underlying *kongd.Client of the single active
+// ingress gateway for NodeWebBridge / terminal data stream dialing.
+func (g *Manager) ActiveKongdClient() *kongrpc.Client {
+	if gw := g.Gateway(); gw != nil {
+		return gw.RawClient()
+	}
+	return nil
+}
+
+// setActiveGateway attaches the single active ingress GatewayClient.
+func (g *Manager) SetActiveGateway(gw Client, gatewayID, label, route string, rttMs int64) {
+	if g == nil {
+		return
+	}
+	nextID := strings.TrimSpace(gatewayID)
+	g.rt.Mu.Lock()
+	if nextID != "" && g.rt.ActiveGatewayID != "" && nextID != g.rt.ActiveGatewayID {
+		g.profileSync().ResetOnGatewaySwitch()
+	}
+	g.rt.Client = gw
+	g.rt.ActiveGatewayID = nextID
+	g.rt.ActiveGatewayLabel = strings.TrimSpace(label)
+	g.rt.ActiveGatewayRoute = strings.TrimSpace(route)
+	g.rt.ActiveGatewayRTTMs = rttMs
+	g.rt.Mu.Unlock()
+}
+
+// updateActiveGatewayRTT updates the live RTT display when the active gateway
+// matches gatewayID and reports a non-negative measurement.
+func (g *Manager) UpdateActiveGatewayRTT(gatewayID string, rttMs int64) {
+	if g == nil || rttMs < 0 {
+		return
+	}
+	gid := strings.TrimSpace(gatewayID)
+	g.rt.Mu.Lock()
+	changed := (gid == "" || strings.EqualFold(g.rt.ActiveGatewayID, gid)) && g.rt.ActiveGatewayRTTMs != rttMs
+	if changed {
+		g.rt.ActiveGatewayRTTMs = rttMs
+	}
+	g.rt.Mu.Unlock()
+	if changed {
+		g.host.PostHubUIUpdate(g.host.InvalidateAllWindows)
+	}
+}
+
+// targetNodeID maps a UI entity/server ID to the wire node_id expected by
+// GatewayClient.CallNode ("" targets the active ingress gateway directly).
+func (g *Manager) TargetNodeID(serverID string) string {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" || strings.EqualFold(sid, LocalServerID) || strings.EqualFold(sid, "self") {
+		return ""
+	}
+	if gw := g.Gateway(); gw != nil {
+		if hid := gw.HostID(); hid != "" && strings.EqualFold(hid, sid) {
+			return ""
+		}
+	}
+	return sid
+}
+
+// callNode executes a typed RPC on target nodeID through the active gateway.
+func (g *Manager) CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error) {
+	return g.CallServerNode(ctx, nodeID, method, params, out)
+}
+
+// callNodeRaw executes a raw JSON RPC on target nodeID through the single active gateway.
+func (g *Manager) CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error) {
+	gw := g.Gateway()
+	if gw == nil {
+		return nil, 0, errors.New("gateway is not connected")
+	}
+	return gw.CallNodeRaw(ctx, g.TargetNodeID(nodeID), method, params)
+}
+
+// callServerNode executes a typed RPC on target serverID strictly via GatewayClient.
+func (g *Manager) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	if gw := g.Gateway(); gw != nil {
+		return gw.CallNode(ctx, g.TargetNodeID(serverID), method, params, out)
+	}
+	if cli := g.ServerClientFor(serverID); cli != nil {
+		return cli.Call(ctx, method, params, out)
+	}
+	return 0, HostNotConnectedError{ServerID: pathfmt.NormalizeServerID(serverID)}
+}
+
+// hasControlBackendFor reports whether a control backend (GatewayClient) is connected for serverID.
+func (g *Manager) HasControlBackendFor(serverID string) bool {
+	sid := pathfmt.NormalizeServerID(serverID)
+	gw := g.Gateway()
+	if gw != nil && gw.Connected() {
+		if sid == LocalServerID || (gw.HostID() != "" && strings.EqualFold(sid, gw.HostID())) {
+			return true
+		}
+		g.rt.Mu.RLock()
+		st, hasNode := g.rt.Nodes[sid]
+		g.rt.Mu.RUnlock()
+		if hasNode {
+			return st != nil && (st.Connected || (st.InMesh && st.Summary.Online))
+		}
+		return false
+	}
+	return g.ServerClientFor(serverID) != nil
+}
+
+// eventServerID maps a wire event's NodeID to the local client serverID key
+// (LocalServerID for ingress-node events, or the peer's node ID for remote events).
+func (g *Manager) EventServerID(nodeID string) string {
+	n := strings.TrimSpace(nodeID)
+	if n == "" || strings.EqualFold(n, LocalServerID) || strings.EqualFold(n, "self") {
+		return LocalServerID
+	}
+	if gw := g.Gateway(); gw != nil {
+		if hid := gw.HostID(); hid != "" && strings.EqualFold(hid, n) {
+			return LocalServerID
+		}
+	}
+	if hid := strings.TrimSpace(g.srv.Status.HostID); hid != "" && strings.EqualFold(hid, n) {
+		return LocalServerID
+	}
+	return n
+}
+
+// applyConnectedGateway attaches a connected single-gateway client (local desktop
+// unix socket or remote/mobile paired gateway) and hydrates its full mesh state.
+func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput, gatewayID, label, route string, rttMs int64) {
+	if g == nil || gw == nil {
+		return
+	}
+	prevGW := g.Gateway()
+	sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
+	g.srv.Client = gw.RawClient()
+	g.SetActiveGateway(gw, gatewayID, label, route, rttMs)
+	if prevGW != nil && prevGW != gw {
+		go func(old Client) {
+			_ = old.Close(context.Background())
+		}(prevGW)
+	}
+	g.srv.Connecting = false
+	g.srv.Connected = true
+	g.srv.ConnLife.Lost = false
+	g.srv.ClientID = boot.ClientID
+	g.ApplyBootstrapSnapshot(boot)
+	g.AcceptServerStatus(boot.ServerStatus)
+	g.srv.LastErr = ""
+	g.srv.Plugins = boot.Plugins
+	g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+	g.ApplyServerState(boot.State)
+	g.host.OnAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch)
+	g.host.OnTerminalsServerConnected(boot.Terminals)
+	if len(boot.Hosts) > 0 {
+		g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
+	} else if len(boot.MeshNodes) == 0 {
+		g.SyncRemoteHostsFromLocalServer()
+	}
+	g.RefreshIngressPairedClientsAsync()
+	if !g.host.IsDesktopPlatform() {
+		if !sameEpoch {
+			g.host.ResetLiveActivitySyncState()
+		}
+		g.host.SyncLiveActivityTokensToAllServers()
+	}
+	g.host.InvalidateAllWindows()
+	g.host.SyncTrayMenu()
+}
+
+// applyFastResumedGateway reconciles client state after an in-place
+// reconnect_token resume. Although the clientID and kongd.Client are reused,
+// kongd replaces the underlying controlConn and drops all prior session and
+// peerHub subscriptions on the old connection, so agent sessions and terminals
+// must be re-attached on the resumed socket.
+func (g *Manager) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+	if g == nil {
+		return
+	}
+	sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
+	g.srv.Connected = true
+	g.srv.ConnLife.Lost = false
+	if cli != nil {
+		_, _, g.srv.ConnLife.Resumed, _ = cli.Info()
+	}
+	g.srv.ClientID = boot.ClientID
+	g.ApplyBootstrapSnapshot(boot)
+	g.AcceptServerStatus(boot.ServerStatus)
+	g.srv.LastErr = ""
+	g.srv.Plugins = boot.Plugins
+	g.host.ApplyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+	g.ApplyServerState(boot.State)
+	g.host.ReconcileAgentServerConnected(g.ResolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
+	g.host.OnTerminalsServerConnected(boot.Terminals)
+	if len(boot.Hosts) > 0 {
+		g.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
+	} else if len(boot.MeshNodes) == 0 {
+		g.SyncRemoteHostsFromLocalServer()
+	}
+	if !g.host.IsDesktopPlatform() {
+		if !sameEpoch {
+			g.host.ResetLiveActivitySyncState()
+		}
+		g.host.SyncLiveActivityTokensToAllServers()
+	}
+	g.host.SyncKeepAlive()
+	g.host.InvalidateAllWindows()
+}
+
+func (g *Manager) RefreshIngressPairedClientsAsync() {
+	if g == nil || !g.HasControlBackendFor(LocalServerID) {
+		return
+	}
+	gen := g.srv.Gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		var out struct {
+			Clients []kongproto.PairedClientSummary `json:"clients"`
+		}
+		if _, err := g.CallServerNode(ctx, LocalServerID, "management.pairing.list", nil, &out); err != nil {
+			return
+		}
+		g.RunHubUIUpdate(func() {
+			if g.srv.Gen != gen {
+				return
+			}
+			g.rt.Mu.Lock()
+			g.rt.PairedClients = append([]kongproto.PairedClientSummary(nil), out.Clients...)
+			g.rt.Mu.Unlock()
+			g.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+// activeGatewaySummary returns the active ingress gateway metadata for Settings UI display.
+func (g *Manager) ActiveGatewaySummary() (id, label, route string, rttMs int64, connected bool) {
+	if g == nil {
+		return "", "", "", 0, false
+	}
+	g.rt.Mu.RLock()
+	id = g.rt.ActiveGatewayID
+	label = g.rt.ActiveGatewayLabel
+	route = g.rt.ActiveGatewayRoute
+	rttMs = g.rt.ActiveGatewayRTTMs
+	cli := g.rt.Client
+	g.rt.Mu.RUnlock()
+	if cli != nil {
+		connected = cli.Connected()
+		if !g.host.IsDesktopPlatform() && !g.srv.Connected {
+			connected = false
+		}
+	} else {
+		connected = g.srv.Connected
+	}
+	label = pathfmt.DisplayHostLabel(label)
+	if label == "" || IsGenericClientLabel(label) {
+		if !g.host.IsDesktopPlatform() {
+			label = g.IngressGatewayDisplayLabel()
+		}
+		if label == "" {
+			label = g.LocalDeviceName()
+		}
+	}
+	if route == "" && g.srv.Connected {
+		route = "local"
+	}
+	return id, label, route, rttMs, connected
+}
+
+type IngressGatewayOption struct {
+	ID       string
+	Label    string
+	Subtitle string
+	IsLocal  bool
+	Active   bool
+}
+
+func (g *Manager) HasIngressGatewayTarget() bool {
+	if g == nil {
+		return false
+	}
+	if g.srv.Connected || g.srv.Connecting {
+		return true
+	}
+	g.rt.Mu.RLock()
+	hasID := g.rt.ActiveGatewayID != ""
+	g.rt.Mu.RUnlock()
+	return hasID
+}
+
+func (g *Manager) IngressGatewayDisplayLabel() string {
+	if g == nil {
+		return ""
+	}
+	g.rt.Mu.RLock()
+	lbl := pathfmt.DisplayHostLabel(g.rt.ActiveGatewayLabel)
+	g.rt.Mu.RUnlock()
+	if lbl != "" && !IsGenericClientLabel(lbl) {
+		return lbl
+	}
+	if hl := pathfmt.DisplayHostLabel(g.srv.Status.HostLabel); hl != "" && !IsGenericClientLabel(hl) {
+		return hl
+	}
+	if hn := pathfmt.DisplayHostLabel(g.srv.Status.Settings.Hostname); hn != "" && !IsGenericClientLabel(hn) {
+		return hn
+	}
+	g.rt.Mu.RLock()
+	for _, st := range g.rt.Nodes {
+		if st != nil && st.Summary.IsIngress && strings.TrimSpace(st.Summary.Label) != "" {
+			nl := pathfmt.DisplayHostLabel(st.Summary.Label)
+			g.rt.Mu.RUnlock()
+			return nl
+		}
+	}
+	g.rt.Mu.RUnlock()
+	return ""
+}
+
+func (g *Manager) HasDialableEndpointsForNode(n kongrpc.MeshNodeSummary) bool {
+	if len(dialableEndpoints(n.Endpoints)) > 0 {
+		return true
+	}
+	for _, h := range g.RemoteHostsSnapshot() {
+		if h.Disabled {
+			continue
+		}
+		if (h.ID != "" && h.ID == n.ID) || (n.HostID != "" && h.HostID != "" && strings.EqualFold(h.HostID, n.HostID)) {
+			if len(dialableEndpointsForHost(h)) > 0 {
+				return true
+			}
+		}
+	}
+	g.rt.Mu.RLock()
+	store := g.rt.BootstrapStore
+	g.rt.Mu.RUnlock()
+	if store != nil {
+		for _, g := range store.List() {
+			if (g.ID != "" && g.ID == n.ID) || (n.HostID != "" && g.HostID != "" && strings.EqualFold(g.HostID, n.HostID)) {
+				if len(dialableEndpoints(g.Endpoints)) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ingressGatewayCandidates returns explicit mobile ingress server options.
+// Desktop always uses its fixed local unix:// server and never switches ingress.
+func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGatewayOption {
+	if g.host.IsDesktopPlatform() {
+		return []IngressGatewayOption{{
+			ID:      LocalServerID,
+			Label:   g.host.LocalSettingsTargetLabel(tx),
+			IsLocal: true,
+			Active:  true,
+		}}
+	}
+	activeID, _, activeRoute, _, _ := g.ActiveGatewaySummary()
+	activeRouteLabel := ""
+	if activeRoute != "" && activeRoute != "local" {
+		activeRouteLabel = g.host.TransportBadgeText(tx, activeRoute)
+	}
+
+	nodes := g.MeshNodesSnapshot()
+	if len(nodes) > 0 {
+		opts := make([]IngressGatewayOption, 0, len(nodes))
+		inMeshHostIDs := make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			if hid := strings.ToLower(strings.TrimSpace(n.HostID)); hid != "" {
+				inMeshHostIDs[hid] = true
+			}
+			if n.IsIngress {
+				opts = append(opts, IngressGatewayOption{
+					ID:       pathfmt.FirstNonEmptyString(n.HostID, n.ID, activeID),
+					Label:    pathfmt.DisplayHostLabel(n.Label),
+					Subtitle: activeRouteLabel,
+					Active:   true,
+				})
+				continue
+			}
+			if !g.HasDialableEndpointsForNode(n) {
+				continue
+			}
+			sub := ""
+			if n.Online && n.ActiveRoute != "" {
+				sub = g.host.TransportBadgeText(tx, n.ActiveRoute)
+			}
+			opts = append(opts, IngressGatewayOption{
+				ID:       n.ID,
+				Label:    pathfmt.DisplayHostLabel(n.Label),
+				Subtitle: sub,
+				Active:   false,
+			})
+		}
+
+		g.rt.Mu.RLock()
+		store := g.rt.BootstrapStore
+		g.rt.Mu.RUnlock()
+		if store != nil {
+			for _, g := range store.List() {
+				if g.ID == "" {
+					continue
+				}
+				if hid := strings.ToLower(strings.TrimSpace(g.HostID)); hid != "" && inMeshHostIDs[hid] {
+					continue
+				}
+				opts = append(opts, IngressGatewayOption{
+					ID:    g.ID,
+					Label: pathfmt.DisplayHostLabel(g.Label),
+				})
+			}
+		}
+		return opts
+	}
+
+	opts := make([]IngressGatewayOption, 0, 4)
+	g.rt.Mu.RLock()
+	store := g.rt.BootstrapStore
+	g.rt.Mu.RUnlock()
+	if store != nil {
+		selectedID := store.SelectedGatewayID()
+		for _, g := range store.List() {
+			if g.ID == "" {
+				continue
+			}
+			isActive := (activeID != "" && (strings.EqualFold(g.ID, activeID) || (g.HostID != "" && strings.EqualFold(g.HostID, activeID)))) ||
+				(activeID == "" && selectedID != "" && strings.EqualFold(g.ID, selectedID))
+			sub := ""
+			if isActive {
+				sub = activeRouteLabel
+			}
+			opts = append(opts, IngressGatewayOption{
+				ID:       g.ID,
+				Label:    pathfmt.DisplayHostLabel(g.Label),
+				Subtitle: sub,
+				Active:   isActive,
+			})
+		}
+	}
+	return opts
+}
+
+func (g *Manager) LookupBootstrapGatewayForSwitch(targetID string) (BootstrapGateway, kongproto.HostRecord, bool) {
+	var hostRec kongproto.HostRecord
+	hasHost := false
+	for _, h := range g.RemoteHostsSnapshot() {
+		if h.ID == targetID || (h.HostID != "" && strings.EqualFold(h.HostID, targetID)) {
+			hostRec = h
+			hasHost = true
+			break
+		}
+	}
+	var meshNode kongrpc.MeshNodeSummary
+	hasMesh := false
+	for _, n := range g.MeshNodesSnapshot() {
+		if n.ID == targetID || (n.HostID != "" && strings.EqualFold(n.HostID, targetID)) {
+			meshNode = n
+			hasMesh = true
+			break
+		}
+	}
+	g.rt.Mu.RLock()
+	store := g.rt.BootstrapStore
+	g.rt.Mu.RUnlock()
+	if store != nil {
+		for _, g := range store.List() {
+			if g.ID == targetID ||
+				(g.HostID != "" && strings.EqualFold(g.HostID, targetID)) ||
+				(hasMesh && meshNode.HostID != "" && strings.EqualFold(g.HostID, meshNode.HostID)) ||
+				(hasHost && hostRec.HostID != "" && strings.EqualFold(g.HostID, hostRec.HostID)) {
+				return g, hostRec, true
+			}
+		}
+	}
+	if hasHost {
+		return BootstrapGateway{
+			ID:             hostRec.ID,
+			HostID:         hostRec.HostID,
+			Label:          hostRec.Label,
+			Endpoints:      dialableEndpointsForHost(hostRec),
+			TLSFingerprint: hostRec.TLSFingerprint,
+			IrohRelayURL:   hostRec.IrohRelayURL,
+			Token:          hostRec.Token,
+		}, hostRec, true
+	}
+	if hasMesh && len(dialableEndpoints(meshNode.Endpoints)) > 0 {
+		return BootstrapGateway{
+			ID:              meshNode.ID,
+			HostID:          meshNode.HostID,
+			Label:           meshNode.Label,
+			Endpoints:       dialableEndpoints(meshNode.Endpoints),
+			TLSFingerprint:  meshNode.TLSFingerprint,
+			IrohRelayURL:    meshNode.IrohRelayURL,
+			IrohDirectAddrs: append([]string(nil), meshNode.IrohDirectAddrs...),
+		}, hostRec, true
+	}
+	return BootstrapGateway{}, kongproto.HostRecord{}, false
+}
+
+// switchIngressGatewayAsync pins mobile's fixed selected ingress gateway to targetID
+// and connects exclusively to that host via HostConnector. Desktop ignores ingress switching.
+func (g *Manager) SwitchIngressGatewayAsync(targetID string) {
+	if g == nil || g.host.IsDesktopPlatform() {
+		return
+	}
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
+		return
+	}
+	g.rt.Mu.Lock()
+	g.rt.SwitchMenuOpen = false
+	g.rt.SwitchErr = ""
+	if g.rt.Switching {
+		g.rt.Mu.Unlock()
+		return
+	}
+	g.rt.Switching = true
+	store := g.rt.BootstrapStore
+	g.rt.Mu.Unlock()
+	g.host.InvalidateAllWindows()
+
+	gw, _, ok := g.LookupBootstrapGatewayForSwitch(targetID)
+	if !ok || len(gw.Endpoints) == 0 {
+		g.rt.Mu.Lock()
+		g.rt.Switching = false
+		g.rt.SwitchErr = "no reachable endpoint for gateway"
+		g.rt.Mu.Unlock()
+		g.host.InvalidateAllWindows()
+		return
+	}
+	if store != nil {
+		_ = store.Put(gw)
+		_ = store.SetSelectedGatewayID(gw.ID)
+	}
+	g.StartOrUpdateMobileHostConnector(true)
+}
+
+type InlineTestGatewayMarker interface {
+	isInlineTestDouble() bool
+}
+
+// isInlineTestGateway reports whether the active gateway is a pure in-memory
+// test double (no real *kongd.Client transport) running in a headless test.
+func (g *Manager) IsInlineTestGateway() bool {
+	if g == nil || g.host.IsRuntimeReady() {
+		return false
+	}
+	gw := g.Gateway()
+	if gw == nil || !gw.Connected() {
+		return false
+	}
+	if m, ok := gw.(InlineTestGatewayMarker); ok && m.isInlineTestDouble() {
+		return true
+	}
+	return gw.RawClient() == nil
+}
+
+// runAgentRPC executes an RPC worker synchronously in deterministic headless
+// FakeGateway tests, and asynchronously on a goroutine for real transports/runtime.
+func (g *Manager) RunAgentRPC(fn func()) {
+	if g.IsInlineTestGateway() {
+		fn()
+		return
+	}
+	go fn()
+}
+
+// isLocalMachineNode reports whether nodeID represents the local machine running
+// this desktop client (used strictly for display labels, never for branching I/O).
+func (g *Manager) IsLocalMachineNode(nodeID string) bool {
+	if g == nil || !g.host.IsDesktopPlatform() {
+		return false
+	}
+	n := strings.TrimSpace(nodeID)
+	if n == "" || strings.EqualFold(n, LocalServerID) || strings.EqualFold(n, "self") {
+		return true
+	}
+	g.rt.Mu.RLock()
+	st := g.rt.Nodes[n]
+	g.rt.Mu.RUnlock()
+	return st != nil && st.Summary.IsIngress && g.rt.ActiveGatewayRoute == "local"
+}
+
+// meshNodesSnapshot returns a deterministic sorted snapshot of all known mesh nodes.
+func (g *Manager) MeshNodesSnapshot() []kongrpc.MeshNodeSummary {
+	if g == nil {
+		return nil
+	}
+	g.rt.Mu.RLock()
+	out := make([]kongrpc.MeshNodeSummary, 0, len(g.rt.Nodes))
+	for _, st := range g.rt.Nodes {
+		if st != nil && st.InMesh {
+			out = append(out, st.Summary)
+		}
+	}
+	g.rt.Mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsIngress != out[j].IsIngress {
+			return out[i].IsIngress
+		}
+		if out[i].Online != out[j].Online {
+			return out[i].Online
+		}
+		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
+	})
+	return out
+}
+
+// nodeConfigFor returns the cached NodeConfig for nodeID (or defaults if not yet fetched).
+func (g *Manager) NodeConfigFor(nodeID string) (kongproto.NodeConfig, bool) {
+	if g == nil {
+		return kongproto.DefaultNodeConfig(kongproto.ServerSettings{}), false
+	}
+	key := g.TargetNodeID(nodeID)
+	if key == "" {
+		if gw := g.Gateway(); gw != nil {
+			key = gw.HostID()
+		}
+		if key == "" {
+			key = LocalServerID
+		}
+	}
+	g.rt.Mu.RLock()
+	nc, ok := g.rt.NodeConfigs[key]
+	g.rt.Mu.RUnlock()
+	if !ok {
+		return kongproto.DefaultNodeConfig(kongproto.ServerSettings{}), false
+	}
+	return nc, true
+}
+
+func (g *Manager) StoreNodeConfig(nodeID string, nc kongproto.NodeConfig) {
+	if g == nil {
+		return
+	}
+	key := g.TargetNodeID(nodeID)
+	if key == "" {
+		if gw := g.Gateway(); gw != nil {
+			key = gw.HostID()
+		}
+		if key == "" {
+			if trimmed := strings.TrimSpace(nodeID); trimmed != "" && !strings.EqualFold(trimmed, LocalServerID) && !strings.EqualFold(trimmed, "self") {
+				key = trimmed
+			} else {
+				key = LocalServerID
+			}
+		}
+	}
+	kongrpc.NormalizeNodeConfig(&nc)
+	g.rt.Mu.Lock()
+	if g.rt.NodeConfigs == nil {
+		g.rt.NodeConfigs = make(map[string]kongproto.NodeConfig)
+	}
+	g.rt.NodeConfigs[key] = nc
+	if st := g.rt.Nodes[key]; st != nil {
+		cp := nc
+		st.NodeConfig = &cp
+	}
+	g.rt.Mu.Unlock()
+}
+
+func (g *Manager) ApplyServerDraftsSnapshot(serverID string, drafts map[string]agentproto.ComposerDraft) {
+	if g == nil || len(drafts) == 0 {
+		return
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	st := g.host.ComposerDraftsState()
+	st.WriteMu.Lock()
+	defer st.WriteMu.Unlock()
+	st.Loaded = true
+	if st.Entries == nil {
+		st.Entries = make(map[string]agentchat.PersistedDraft, len(drafts))
+	}
+	for k, d := range drafts {
+		qKey := agentchat.QualifyComposerDraftKey(sid, k)
+		if _, pending := st.PendingKeys[qKey]; pending || st.InFlightKeys[qKey] > 0 {
+			continue
+		}
+		if d.UpdatedAtMs > 0 {
+			if localAt := st.LastLocalAtMs[qKey]; localAt > 0 && d.UpdatedAtMs < localAt {
+				continue
+			}
+			if existing, ok := st.Entries[qKey]; ok && existing.UpdatedAtMs > d.UpdatedAtMs {
+				continue
+			}
+		}
+		qSess := strings.TrimSpace(d.SessionID)
+		if sid != LocalServerID && qSess != "" {
+			qSess = pathfmt.QualifyServerEntityID(sid, qSess)
+		}
+		qProj := strings.TrimSpace(d.ProjectID)
+		if sid != LocalServerID && qProj != "" {
+			qProj = pathfmt.QualifyServerEntityID(sid, qProj)
+		}
+		st.Entries[qKey] = agentchat.PersistedDraft{
+			Key:                      qKey,
+			SessionID:                qSess,
+			ProjectID:                qProj,
+			Draft:                    d.Draft,
+			EngineOverride:           d.EngineOverride,
+			ModelOverride:            d.ModelOverride,
+			EffortOverride:           d.EffortOverride,
+			SandboxOverride:          d.SandboxOverride,
+			ContextWindowOverride:    d.ContextWindowOverride,
+			AlwaysThinkingOverride:   d.AlwaysThinkingOverride,
+			UltracodeOverride:        d.UltracodeOverride,
+			ProviderInstanceOverride: d.ProviderInstanceOverride,
+			Attachments:              append([]string(nil), d.Attachments...),
+			Media:                    append([]agentproto.MediaInput(nil), d.Media...),
+			SelectedSkills:           append([]agentproto.SkillInput(nil), d.SelectedSkills...),
+			Mentions:                 append([]agentproto.MentionInput(nil), d.Mentions...),
+			ReqActiveID:              d.ReqActiveID,
+			ReqQuestionIdx:           d.ReqQuestionIdx,
+			ReqScopeSession:          d.ReqScopeSession,
+			ReqDraftAnswers:          d.ReqDraftAnswers,
+			ReqOtherSelected:         d.ReqOtherSelected,
+			ReqOtherText:             d.ReqOtherText,
+			ReqMultiSelect:           d.ReqMultiSelect,
+			UpdatedAtMs:              d.UpdatedAtMs,
+		}
+	}
+}
+
+// remoteMediaStreamURL delegates media Range streaming for any mesh node to
+// Kong's unified NodeWebBridge over the single active ingress gateway.
+func (g *Manager) RemoteMediaStreamURL(serverID, remotePath string) string {
+	if g == nil {
+		return ""
+	}
+	provider := func() *kongrpc.Client {
+		if cli := g.ActiveKongdClient(); cli != nil {
+			return cli
+		}
+		return g.ServerClientFor(serverID)
+	}
+	return g.nodeBridge.MediaStreamURL(provider, g.TargetNodeID(serverID), remotePath)
+}
+
+// handleServerOverlayUpdatedEvent applies a server-generated TurnItemOverlay
+// broadcast (from kongd's translatePlugin) onto the matching session view item.
+func (g *Manager) HandleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage) {
+	if g == nil || len(raw) == 0 {
+		return
+	}
+	g.host.HandleServerOverlayUpdatedRaw(pathfmt.NormalizeServerID(nodeID), raw)
+}

@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	settingsui "kong/internal/ui/settings"
 	"log"
 	"net/http"
@@ -58,8 +59,8 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:     true,
 		Version:     kongproto.Version,
 		APIRevision: kongproto.APIRevision,
@@ -73,34 +74,34 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 			RestrictAccount:  true,
 		},
 	}
-	a.server.prefsSync.draft = a.server.status.Settings
-	a.server.prefsSync.draftReady = true
+	a.server.PrefsSync.Draft = a.server.Status.Settings
+	a.server.PrefsSync.DraftReady = true
 
 	// Seed two connected remote hosts in the hub.
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "mac-studio", Label: "Mac Studio", Endpoints: []string{"https://192.168.1.50:8421"}},
 		{ID: "macbook-air", Label: "MacBook Air", Endpoints: []string{"p2p://endpoint-air"}},
 	}
-	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		connected:     true,
-		transportKind: "lan",
-		status: kongproto.ServerStatus{
+	a.gw.Nodes["mac-studio"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Connected:     true,
+		TransportKind: "lan",
+		Status: kongproto.ServerStatus{
 			Running: true,
 			Version: kongproto.Version,
 		},
 	}}
-	a.gw.nodes["macbook-air"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[1],
-		connected:     true,
-		transportKind: "p2p",
-		status: kongproto.ServerStatus{
+	a.gw.Nodes["macbook-air"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[1],
+		Connected:     true,
+		TransportKind: "p2p",
+		Status: kongproto.ServerStatus{
 			Running: true,
 			Version: kongproto.Version,
 		},
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	// Seed remote device settings snapshot for Mac Studio.
 	studioSt := a.remoteDeviceSettings("mac-studio")
@@ -254,16 +255,16 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 func TestRemoteDisconnectRiskGuard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "mac-studio", Label: "Mac Studio", Endpoints: []string{"https://192.168.1.50:8421"}},
 	}
-	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		connected:     true,
-		transportKind: "lan",
+	a.gw.Nodes["mac-studio"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Connected:     true,
+		TransportKind: "lan",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	st := a.remoteDeviceSettings("mac-studio")
 	st.srvConn.statusLoaded = true
@@ -414,28 +415,28 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.client = cliA
-	a.setActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Device A", "local", 0)
+	a.server.Connected = true
+	a.server.Client = cliA
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Device A", "local", 0)
 	stA, err := cliA.GetStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.server.status = stA
-	a.server.prefsSync.draft = stA.Settings
-	a.server.prefsSync.draftReady = true
+	a.server.Status = stA
+	a.server.PrefsSync.Draft = stA.Settings
+	a.server.PrefsSync.DraftReady = true
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{putOut.Host}
-	a.gw.nodes[peerID] = &meshNodeState{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{putOut.Host}
+	a.gw.Nodes[peerID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: peerID, HostID: stB.HostID, Label: "Device B", Online: true},
-		serverConnState: serverConnState{
-			record:        putOut.Host,
-			connected:     true,
-			transportKind: "tcp",
+		ServerConnState: serverConnState{
+			Record:        putOut.Host,
+			Connected:     true,
+			TransportKind: "tcp",
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	// 1. While targeting device-b: update node-scoped ServerSettings -> device-b updates, device-a stays untouched!
 	a.selectSettingsTargetDevice(peerID)
@@ -460,7 +461,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 
 	// 2. Personal preferences (including Archive & PromptSuggestions) live in MeshProfile (synced mesh-wide via config.mesh.set).
 	a.persistSettings = true
-	a.setActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Mac A", "local", 0)
+	a.gwMgr().SetActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Mac A", "local", 0)
 	var initMP kongproto.MeshProfile
 	if _, err := cliA.Call(ctx, "config.mesh.get", struct{}{}, &initMP); err != nil {
 		t.Fatalf("config.mesh.get on A: %v", err)
@@ -528,14 +529,14 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	}
 
 	// Once a remote Mac is connected, mobile defaults to targeting it and shows its integrations!
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "office-mac", Label: "Office Mac", Endpoints: []string{"p2p://office"}}}
-	a.gw.nodes["office-mac"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		connected:     true,
-		transportKind: "p2p",
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "office-mac", Label: "Office Mac", Endpoints: []string{"p2p://office"}}}
+	a.gw.Nodes["office-mac"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Connected:     true,
+		TransportKind: "p2p",
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	officeSt := a.remoteDeviceSettings("office-mac")
 	officeSt.codexAgyBins.codexBinaryLoaded = true
 	officeSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
@@ -710,7 +711,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			e := ev
 			enqueue(func() {
-				a.handleMeshNodeEvent("dev-remote", e)
+				a.gwMgr().HandleMeshNodeEvent("dev-remote", e)
 			})
 		},
 	})
@@ -719,17 +720,17 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	}
 	defer remoteCli.Close(context.Background())
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "dev-remote", Label: "dev-remote", Endpoints: []string{tcpEP}}}
-	a.gw.nodes["dev-remote"] = &meshNodeState{serverConnState: serverConnState{
-		record:        a.gw.hosts[0],
-		client:        remoteCli,
-		gen:           1,
-		connected:     true,
-		transportKind: "tcp",
-		status:        stRemote,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "dev-remote", Label: "dev-remote", Endpoints: []string{tcpEP}}}
+	a.gw.Nodes["dev-remote"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        a.gw.Hosts[0],
+		Client:        remoteCli,
+		Gen:           1,
+		Connected:     true,
+		TransportKind: "tcp",
+		Status:        stRemote,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	// Pre-populate unrelated remote sections so this test focuses on Codex CLI binary RPCs without concurrent unrelated refreshes.
 	remSt := a.remoteDeviceSettings("dev-remote")
@@ -790,7 +791,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 
 	// 4. Verify stale RPC response does not overwrite a newer terminal state and RPC errors are surfaced.
 	r := a.remoteDeviceSettings("dev-remote")
-	if shouldApplyBinaryRPCState(
+	if agentchat.ShouldApplyBinaryRPCState(
 		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseSucceeded},
 		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseDownloading},
 	) {
@@ -831,27 +832,27 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	}
 
 	gw := newFakeGateway("hostid-dev")
-	a.setActiveGateway(gw, "icloud:hostid-dev", "kong-dev", "tailscale", 42)
-	a.gw.mu.Lock()
-	a.gw.bootstrapStore = store
-	a.gw.mu.Unlock()
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{
+	a.gwMgr().SetActiveGateway(gw, "icloud:hostid-dev", "kong-dev", "tailscale", 42)
+	a.gw.Mu.Lock()
+	a.gw.BootstrapStore = store
+	a.gw.Mu.Unlock()
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:   true,
 		HostID:    "hostid-dev",
 		HostLabel: "kong-dev",
 		Version:   kongproto.Version,
 	}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}},
 		{ID: "peer-lab", HostID: "hostid-lab", Label: "lab-pc-01", Endpoints: []string{"p2p://node-lab"}},
 	}
-	a.gw.nodes["peer-remote"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[0], connected: true, transportKind: "tailscale", rttMs: 55}}
-	a.gw.nodes["peer-lab"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[1], connected: true, transportKind: "p2p", rttMs: 80}}
-	a.gw.mu.Unlock()
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gw.Nodes["peer-remote"] = &meshNodeState{ServerConnState: serverConnState{Record: a.gw.Hosts[0], Connected: true, TransportKind: "tailscale", RttMs: 55}}
+	a.gw.Nodes["peer-lab"] = &meshNodeState{ServerConnState: serverConnState{Record: a.gw.Hosts[1], Connected: true, TransportKind: "p2p", RttMs: 80}}
+	a.gw.Mu.Unlock()
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-dev", Label: "kong-dev", IsIngress: true, Online: true, Direct: true, ActiveRoute: "ingress"},
 		{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Online: true, Direct: true, ActiveRoute: "tailscale", RTTMs: 55, Endpoints: []string{"https://kong-dev-remote.ts.net"}},
 		{ID: "peer-lab", HostID: "hostid-lab", Label: "lab-pc-01", Online: true, Direct: true, ActiveRoute: "p2p", RTTMs: 80, Endpoints: []string{"p2p://node-lab"}},
@@ -860,7 +861,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	tx := a.msg()
 
 	// Active gateway summary must strip "kong-" prefix so it matches switcher & node labels ("dev", not "kong-dev").
-	_, gwLabel, _, _, gwConn := a.activeGatewaySummary()
+	_, gwLabel, _, _, gwConn := a.gwMgr().ActiveGatewaySummary()
 	if !gwConn || gwLabel != "dev" {
 		t.Fatalf("activeGatewaySummary() label=%q connected=%v, want \"dev\"/true", gwLabel, gwConn)
 	}
@@ -895,7 +896,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 
 	// Ingress gateway switch candidates must deduplicate bootstrapStore + MeshNodes by HostID
 	// into explicit server options only (dev + dev-remote + lab-pc-01 = 3 total, no Auto racing).
-	opts := a.ingressGatewayCandidates(tx)
+	opts := a.gwMgr().IngressGatewayCandidates(tx)
 	if len(opts) != 3 {
 		t.Fatalf("expected 3 deduplicated explicit ingress gateway options, got %d: %+v", len(opts), opts)
 	}
@@ -954,9 +955,9 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("hostid-remote")
-	a.setActiveGateway(gw, localServerID, "dev-remote", "local", 0)
-	a.server.connected = true
-	a.acceptServerStatus(kongproto.ServerStatus{
+	a.gwMgr().SetActiveGateway(gw, localServerID, "dev-remote", "local", 0)
+	a.server.Connected = true
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{
 		Running:   true,
 		HostID:    "hostid-remote",
 		HostLabel: "kong-dev-remote",
@@ -964,14 +965,14 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 	})
 
 	// Server delivers the authoritative MeshNodes list directly.
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-remote", Label: "kong-dev-remote", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "ingress"},
 		{ID: "host:peer-dev", HostID: "hostid-dev", Label: "kong-dev", Online: true, Direct: true, ActiveRoute: "tailscale", Endpoints: []string{"https://kong-dev.ts.net"}},
 		{ID: "host:peer-lab", HostID: "hostid-lab", Label: "kong-lab-pc-01", Online: true, Direct: true, ActiveRoute: "lan", Endpoints: []string{"https://10.0.0.231:8421"}},
 	})
 
 	tx := a.msg()
-	opts := a.ingressGatewayCandidates(tx)
+	opts := a.gwMgr().IngressGatewayCandidates(tx)
 	if len(opts) != 1 || !opts[0].IsLocal || !opts[0].Active || opts[0].Label != "dev-remote" {
 		t.Fatalf("expected desktop ingressGatewayCandidates to stay fixed to local server, got %+v", opts)
 	}
@@ -997,7 +998,7 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 	a.motion = int(kit.MotionOff)
 
 	gw := newFakeGateway("hostid-dev")
-	a.applyConnectedGateway(gw, kongrpc.BootstrapOutput{
+	a.gwMgr().ApplyConnectedGateway(gw, kongrpc.BootstrapOutput{
 		ServerStatus: kongproto.ServerStatus{
 			Running:   true,
 			HostID:    "hostid-dev",
@@ -1009,8 +1010,8 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 			{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Online: true, Direct: true, ActiveRoute: "p2p", RTTMs: 42, Endpoints: []string{"p2p://node-remote"}},
 		},
 	}, "icloud:hostid-dev", "kong-dev", "p2p", 42)
-	if a.server.connecting {
-		t.Fatalf("applyConnectedGateway must clear a.server.connecting")
+	if a.server.Connecting {
+		t.Fatalf("applyConnectedGateway must clear a.server.Connecting")
 	}
 
 	a.settings.Window.InWindowOpen = true
@@ -1097,11 +1098,11 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 		}, nil
 	})
 	a.setTestGateway(fg)
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{{ID: "peer-remote", HostID: "host:dev-remote", Label: "dev-remote", Endpoints: []string{"https://dev-remote.ts.net"}}}
-	a.gw.nodes["peer-remote"].connected = true
-	a.gw.nodes["peer-remote"].status = kongproto.ServerStatus{Running: true, Capabilities: &remoteCaps}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{{ID: "peer-remote", HostID: "host:dev-remote", Label: "dev-remote", Endpoints: []string{"https://dev-remote.ts.net"}}}
+	a.gw.Nodes["peer-remote"].Connected = true
+	a.gw.Nodes["peer-remote"].Status = kongproto.ServerStatus{Running: true, Capabilities: &remoteCaps}
+	a.gw.Mu.Unlock()
 
 	a.selectSettingsTargetDevice("peer-remote")
 	a.settings.Navigate(settingsui.CategoryIndex("tools"))
@@ -1165,8 +1166,8 @@ func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 	if sid == localServerID {
 		return
 	}
-	if a.agent.binExtB.extBinariesServerLoaded != nil {
-		a.agent.binExtB.extBinariesServerLoaded[sid] = false
+	if a.agent.binExtB.ExtBinariesServerLoaded != nil {
+		a.agent.binExtB.ExtBinariesServerLoaded[sid] = false
 	}
 	if a.settingsDeferred.remoteDevices != nil {
 		if st := a.settingsDeferred.remoteDevices[sid]; st != nil {

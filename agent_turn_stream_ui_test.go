@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"os"
 	"path/filepath"
 	"strings"
@@ -789,10 +790,10 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	epoch1 := kongproto.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
 	epoch2 := kongproto.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
-	if !sameKongdProcessEpoch(epoch1, epoch1) {
+	if !gateway.SameKongdProcessEpoch(epoch1, epoch1) {
 		t.Fatal("expected identical InstanceID to match epoch")
 	}
-	if sameKongdProcessEpoch(epoch1, epoch2) {
+	if gateway.SameKongdProcessEpoch(epoch1, epoch2) {
 		t.Fatal("expected distinct InstanceID to fail epoch match")
 	}
 
@@ -834,18 +835,18 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	idleRemoteSV := a.agent.ensureSessionView(idleRemoteSID)
 	idleRemoteSV.Hydration.Hydrated = true
 	idleRemoteSV.LastSeq = 0
-	a.onRemoteHostAgentDisconnected("gpu-box")
+	a.gwMgr().OnRemoteHostAgentDisconnected("gpu-box")
 	if remoteSV.LastSeq != 77 || !remoteSV.Hydration.NeedsHydrate || !idleRemoteSV.Hydration.NeedsHydrate {
 		t.Fatalf("after remote disconnect: lastSeq=%d needsHydrate=%v, want 77 and true", remoteSV.LastSeq, remoteSV.Hydration.NeedsHydrate)
 	}
-	a.reattachDisconnectedSessionsForServer("gpu-box", true)
+	a.gwMgr().ReattachDisconnectedSessionsForServer("gpu-box", true)
 	if remoteSV.LastSeq != 77 || remoteSV.Hydration.NeedsHydrate || idleRemoteSV.Hydration.NeedsHydrate {
 		t.Fatalf("after same-epoch remote reconnect: remoteNeeds=%v idleRemoteNeeds=%v, want false", remoteSV.Hydration.NeedsHydrate, idleRemoteSV.Hydration.NeedsHydrate)
 	}
 
 	// Remote server restart (sameEpoch == false) resets remote lastSeq and forces full hydrate.
-	a.onRemoteHostAgentDisconnected("gpu-box")
-	a.reattachDisconnectedSessionsForServer("gpu-box", false)
+	a.gwMgr().OnRemoteHostAgentDisconnected("gpu-box")
+	a.gwMgr().ReattachDisconnectedSessionsForServer("gpu-box", false)
 	if remoteSV.LastSeq != 0 || !remoteSV.Hydration.NeedsHydrate || !idleRemoteSV.Hydration.NeedsHydrate {
 		t.Fatalf("after restarted remote reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", remoteSV.LastSeq, remoteSV.Hydration.NeedsHydrate)
 	}
@@ -932,11 +933,11 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.OnboardingCompleted = true
-	a.server.cfg = cfg
-	a.server.client = cl
-	a.server.connected = true
-	a.server.gen = 1
-	a.applyServerState(boot.State)
+	a.server.Cfg = cfg
+	a.server.Client = cl
+	a.server.Connected = true
+	a.server.Gen = 1
+	a.gwMgr().ApplyServerState(boot.State)
 	a.applyAgentIndex(projResp.Index)
 	a.agent.sidebarSearch.SelectedProjectID = projResp.Project.ID
 	a.agent.providerStat.daemonLoaded = true
@@ -977,7 +978,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	}
 	optKey := pv.creating.creatingOptItem.UIKey
 	// Park the async RPC callback by bumping server.gen so Frame 0 is deterministic with zero races.
-	a.server.gen++
+	a.server.Gen++
 
 	tt.Frame()
 	if !tt.HasText("Ship zero-frame New Session UX") {
@@ -1010,7 +1011,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentproto.RuntimeModeWorkspaceWrite, "",
 		nil, nil, nil, nil, createdOut.Session, createdOut.Index, createdOut.Attached, createdOut.LastSeq, handed,
 	)
-	a.server.gen++
+	a.server.Gen++
 
 	sv := a.agent.ensureSessionView(createdOut.Session.ID)
 	if !a.agent.attached[createdOut.Session.ID] || sv.Hydration.AttachInFlight {
@@ -1069,21 +1070,21 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-mac-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "local-mac-host"}
 	rec := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-linux-host"
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
-		record:        rec,
-		client:        remoteClient,
-		connected:     true,
-		transportKind: "ssh",
-		status:        remoteStatus,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        rec,
+		Client:        remoteClient,
+		Connected:     true,
+		TransportKind: "ssh",
+		Status:        remoteStatus,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	// 1. Toggling PromptSuggestions only writes the local server; connected
 	// remote hosts keep their own device-local experimental settings.
@@ -1111,7 +1112,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 		t.Fatal(err)
 	}
 	normMedia, normAtts := agentNormalizeMediaAndAttachments(nil, []string{localImg})
-	stagedAtts, stagedMedia, err := a.stageRemoteTurnAttachments(ctx, "gpu-box", normAtts, normMedia)
+	stagedAtts, stagedMedia, err := a.gwMgr().StageRemoteTurnAttachments(ctx, "gpu-box", normAtts, normMedia)
 	if err != nil {
 		t.Fatalf("stageRemoteTurnAttachments: %v", err)
 	}

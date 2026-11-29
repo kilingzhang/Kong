@@ -59,7 +59,7 @@ func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session {
 	return h.a.agent.index.ArchivedSessions
 }
 func (h *sidebarHost) ConfirmedOfflineRemoteHostsHash() uint64 {
-	return h.a.confirmedOfflineRemoteHostsHash()
+	return h.a.gwMgr().ConfirmedOfflineRemoteHostsHash()
 }
 func (h *sidebarHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.agentFindProject(id)
@@ -133,32 +133,32 @@ func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInf
 	}
 }
 
-func (h *sidebarHost) HasRemoteHosts() bool          { return h.a.hasRemoteHosts() }
-func (h *sidebarHost) HasIngressGatewayTarget() bool { return h.a.hasIngressGatewayTarget() }
+func (h *sidebarHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
+func (h *sidebarHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }
 func (h *sidebarHost) IngressPresenceState() kongproto.NodePresenceState {
-	h.a.gw.mu.RLock()
-	defer h.a.gw.mu.RUnlock()
-	return h.a.gw.ingressPresence.state
+	h.a.gw.Mu.RLock()
+	defer h.a.gw.Mu.RUnlock()
+	return h.a.gw.IngressPresence.State
 }
-func (h *sidebarHost) LocalServerConnected() bool         { return h.a.server.connected }
-func (h *sidebarHost) LocalServerConnecting() bool        { return h.a.server.connecting }
-func (h *sidebarHost) ServerLabel(serverID string) string { return h.a.serverLabel(serverID) }
+func (h *sidebarHost) LocalServerConnected() bool         { return h.a.server.Connected }
+func (h *sidebarHost) LocalServerConnecting() bool        { return h.a.server.Connecting }
+func (h *sidebarHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
 func (h *sidebarHost) IsRemoteHostConfirmedOffline(sid string) bool {
-	return h.a.isRemoteHostConfirmedOffline(sid)
+	return h.a.gwMgr().IsRemoteHostConfirmedOffline(sid)
 }
 func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
-	snaps := h.a.remoteHostsSnapshot()
+	snaps := h.a.gwMgr().RemoteHostsSnapshot()
 	out := make([]sidebarui.RemoteHostInfo, len(snaps))
 	for i, rec := range snaps {
-		conn, _ := h.a.remoteConnSnapshot(rec.ID)
+		conn, _ := h.a.gwMgr().RemoteConnSnapshot(rec.ID)
 		out[i] = sidebarui.RemoteHostInfo{
 			ID:               rec.ID,
 			Label:            rec.Label,
 			Disabled:         rec.Disabled,
-			Connected:        conn.connected,
-			Connecting:       conn.connecting,
-			PresenceState:    conn.presence.state,
-			ConfirmedOffline: h.a.isRemoteHostConfirmedOffline(rec.ID),
+			Connected:        conn.Connected,
+			Connecting:       conn.Connecting,
+			PresenceState:    conn.Presence.State,
+			ConfirmedOffline: h.a.gwMgr().IsRemoteHostConfirmedOffline(rec.ID),
 		}
 	}
 	return out
@@ -367,7 +367,7 @@ func (h *sidebarHost) OpenRemoteProjectPicker(sid, bid string) { h.a.openRemoteP
 func (h *sidebarHost) RemoveProject(projectID string)          { h.a.agentRemoveProject(projectID) }
 func (h *sidebarHost) ToggleProjectPin(projectID string)       { h.a.agentToggleProjectPin(projectID) }
 func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
-	h.a.setRememberedNewSessionProjectID(p)
+	h.a.gwMgr().SetRememberedNewSessionProjectID(p)
 }
 func (h *sidebarHost) BindActivePaneToSession(sid string) { h.a.bindActivePaneToSession(sid) }
 func (h *sidebarHost) EnterPhoneThreadView()              { h.a.enterPhoneThreadView() }
@@ -387,7 +387,7 @@ func (h *sidebarHost) ToggleSessionUnread(sid string)       { h.a.agentToggleSes
 func (h *sidebarHost) TriggerShortcutNewSession()           { h.a.triggerShortcutNewSession() }
 func (h *sidebarHost) TriggerSidebarPullRefresh()           { h.a.triggerSidebarPullRefresh() }
 func (h *sidebarHost) CanOpenInLocalHostShell(sid string) bool {
-	return h.a.canOpenInLocalHostShell(sid)
+	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }
 
 func (h *sidebarHost) ToggleSidebar()                          { h.a.toggleSidebar() }

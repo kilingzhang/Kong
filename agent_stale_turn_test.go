@@ -72,41 +72,41 @@ func TestServerStopDetailWarnsRunningSessions(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.agent.index.Sessions = []agentproto.Session{{ID: "sess-running", Status: "running"}}
 
-	detail := a.serverStopDetail()
+	detail := a.gwMgr().ServerStopDetail()
 	if !strings.Contains(detail, "1 running session") {
 		t.Fatalf("stop detail missing running session warning: %q", detail)
 	}
 
 	a.agent.index.Sessions[0].Status = "idle"
-	if got := a.serverStopDetail(); got != a.msg().ServerStopDetail() {
+	if got := a.gwMgr().ServerStopDetail(); got != a.msg().ServerStopDetail() {
 		t.Fatalf("idle-only stop detail = %q, want %q", got, a.msg().ServerStopDetail())
 	}
 }
 
 func TestServerConnectionLostIgnoresIntentionalStops(t *testing.T) {
 	a := newApp()
-	a.server.connected = false
-	a.server.connLife.lost = true
-	if !a.serverConnectionLost() {
+	a.server.Connected = false
+	a.server.ConnLife.Lost = true
+	if !a.gwMgr().ServerConnectionLost() {
 		t.Fatal("lost connection should be reported")
 	}
-	a.server.connected = true
-	if a.serverConnectionLost() {
+	a.server.Connected = true
+	if a.gwMgr().ServerConnectionLost() {
 		t.Fatal("connected server should not be reported as lost")
 	}
-	a.server.connected = false
-	a.server.ops.stopping = true
-	if a.serverConnectionLost() {
+	a.server.Connected = false
+	a.server.Ops.Stopping = true
+	if a.gwMgr().ServerConnectionLost() {
 		t.Fatal("intentional stop should not be reported as lost")
 	}
-	a.server.ops.stopping = false
-	a.server.connLife.stopRequested = true
-	if a.serverConnectionLost() {
+	a.server.Ops.Stopping = false
+	a.server.ConnLife.StopRequested = true
+	if a.gwMgr().ServerConnectionLost() {
 		t.Fatal("requested stop should not be reported as lost")
 	}
-	a.server.connLife.stopRequested = false
+	a.server.ConnLife.StopRequested = false
 	a.allowQuit = true
-	if a.serverConnectionLost() {
+	if a.gwMgr().ServerConnectionLost() {
 		t.Fatal("app quit should not be reported as lost")
 	}
 }
@@ -139,8 +139,8 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 		t.Fatalf("banner shown without a connection loss, texts=%v", tt.Texts())
 	}
 
-	a.server.connected = false
-	a.server.connLife.lost = true
+	a.server.Connected = false
+	a.server.ConnLife.Lost = true
 	tt.Frame()
 	if !tt.HasText("Connection interrupted") {
 		t.Fatalf("missing reconnect banner after server loss, texts=%v", tt.Texts())
@@ -162,7 +162,7 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 		}
 	}
 
-	a.server.connLife.lost = false
+	a.server.ConnLife.Lost = false
 	tt.Frame()
 	if tt.HasText("Connection interrupted") {
 		t.Fatalf("banner survived reconnection, texts=%v", tt.Texts())
@@ -333,8 +333,8 @@ func TestAgentHydrateSettlesPersistedRunningTurnWhenSessionInterrupted(t *testin
 func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	a := newApp()
 	a.winLifecycle.runtimeReady = true
-	a.server.gen = 7
-	a.server.connected = true
+	a.server.Gen = 7
+	a.server.Connected = true
 
 	// Simulate the macOS main thread executing the first queued batch while the
 	// attach RPC response arrives on its background goroutine.
@@ -357,7 +357,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 
 	const sid = "sess-batch-fifo"
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "FIFO Replay", Status: "idle"}
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 10})
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 10})
 	sv := a.agent.ensureSessionView(sid)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 100
@@ -370,7 +370,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 
 	gw := newFakeGateway(localServerID)
 	gw.onEvent = func(ev kongrpc.SequencedEvent) {
-		a.handleGatewaySequencedEvent(a.server.gen, ev)
+		a.gwMgr().HandleGatewaySequencedEvent(a.server.Gen, ev)
 	}
 	attachDone := make(chan struct{})
 	gw.Handle("agent.session.attach", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
@@ -398,7 +398,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 			LastSeq:  105,
 		}, nil
 	})
-	a.setActiveGateway(gw, localServerID, "Local", "local", 0)
+	a.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
 	a.agentAttachSession(sid, false)
 	select {
@@ -449,7 +449,7 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 	a := newApp()
 	const sid = "sess-replay-gap"
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "Gap Recovery", Status: "idle"}
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 2})
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 2})
 	sv := a.agent.ensureSessionView(sid)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 100
@@ -503,7 +503,7 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 			},
 		}, nil
 	})
-	a.setActiveGateway(gw, localServerID, "Local", "local", 0)
+	a.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
 	a.agentAttachSession(sid, false)
 	select {
@@ -536,11 +536,11 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 	const remoteRawID = "sess-remote-batch"
 	remoteID := qualifyServerEntityID(remoteNode, remoteRawID)
 
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: localID, ProjectID: "p1", Status: "idle"}},
 		Revision: 1,
 	})
-	a.recordServerAgentIndex(remoteNode, agentproto.IndexSnapshot{
+	a.gwMgr().RecordServerAgentIndex(remoteNode, agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: remoteRawID, ProjectID: "p2", Status: "idle"}},
 		Revision: 1,
 	})
@@ -558,7 +558,7 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 	rawRemote, _ := json.Marshal([]agentproto.SessionEvent{
 		{Seq: 10, Type: "turn_started", SessionID: remoteRawID, TurnID: "t-hist"},
 	})
-	a.handleMeshNodeEvent(remoteNode, kongrpc.SequencedEvent{Type: "agent_session_events_batch", Data: rawRemote})
+	a.gwMgr().HandleMeshNodeEvent(remoteNode, kongrpc.SequencedEvent{Type: "agent_session_events_batch", Data: rawRemote})
 	if s, ok := a.agentFindSession(remoteID); !ok || s.Status != "idle" || s.HasActiveWork() {
 		t.Fatalf("remote batch replay corrupted index status: %+v", s)
 	}
@@ -575,7 +575,7 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 
 	// Live authoritative attach result MUST reconcile a stale running index back to idle.
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{
 			ID: localID, ProjectID: "p1", Status: "running",
 			TurnStartedAt: &now, BackgroundTaskCount: 1, BackgroundWakeupPending: true,
@@ -591,9 +591,9 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 	if s, ok := a.agentFindSession(localID); !ok || s.Status != "idle" || s.HasActiveWork() || s.TurnStartedAt != nil {
 		t.Fatalf("live attach did not reconcile stale running index: %+v", s)
 	}
-	a.gw.mu.RLock()
-	backing := a.gw.localAgentIndex.Sessions[0]
-	a.gw.mu.RUnlock()
+	a.gw.Mu.RLock()
+	backing := a.gw.LocalAgentIndex.Sessions[0]
+	a.gw.Mu.RUnlock()
 	if backing.Status != "idle" || backing.HasActiveWork() || backing.TurnStartedAt != nil {
 		t.Fatalf("live attach did not reconcile backing local index: %+v", backing)
 	}
@@ -604,7 +604,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	// non-force hydrate response snapshotted at seq 15 (running).
 	a := newApp()
 	const sid = "sess-stale-hydrate"
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: sid, ProjectID: "p1", Status: "idle"}},
 		Revision: 3,
 	})
@@ -641,7 +641,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	// trigger an incremental after_seq=15 replay to recover 16..20.
 	b := newApp()
 	b.winLifecycle.runtimeReady = true
-	b.server.connected = true
+	b.server.Connected = true
 	var bMainMu sync.Mutex
 	b.shell().Dispatch.RunOnMainHook = func(fn func()) {
 		bMainMu.Lock()
@@ -649,7 +649,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 		fn()
 	}
 	const coldID = "sess-cold-catchup"
-	b.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	b.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: coldID, ProjectID: "p1", Status: "idle"}},
 		Revision: 4,
 	})
@@ -680,7 +680,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 			LastSeq: 20,
 		}, nil
 	})
-	b.setActiveGateway(gw, localServerID, "Local", "local", 0)
+	b.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
 	b.applyAgentHydrateResult(agentproto.HydrateResult{
 		Session:      agentproto.Session{ID: coldID, ProjectID: "p1", Status: "running"},
@@ -723,7 +723,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 func TestSettledTurnNeverResurrectedByDelayedTurnStartRPC(t *testing.T) {
 	a := newApp()
 	const sid = "sess-fast-turn"
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: sid, ProjectID: "p1", Status: "running"}},
 		Revision: 1,
 	})
@@ -736,7 +736,7 @@ func TestSettledTurnNeverResurrectedByDelayedTurnStartRPC(t *testing.T) {
 		req:       agentTurnSubmitRequest{SessionID: sid},
 		sid:       localServerID,
 		sv:        sv,
-		gen:       a.serverGenFor(localServerID),
+		gen:       a.gwMgr().ServerGenFor(localServerID),
 		outTurnID: "turn-fast",
 	})
 	if sv.ActiveTurnID != "" || sv.Status != "idle" {
@@ -754,14 +754,14 @@ func TestSetAgentSessionStatusUpdatesBackingHostIndex(t *testing.T) {
 	a := newApp()
 	const sid = "sess-backing-sync"
 	now := time.Now().UnixMilli()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: sid, ProjectID: "p1", Status: "running", TurnStartedAt: &now}},
 		Revision: 5,
 	})
 
 	a.setAgentSessionStatus(sid, "idle", "")
 	// Simulate another host updating its index and triggering a merged rebuild.
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 
 	got, ok := a.agentFindSession(sid)
 	if !ok || got.Status != "idle" || got.HasActiveWork() || got.TurnStartedAt != nil {

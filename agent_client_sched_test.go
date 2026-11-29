@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestRouteAgentRPC_WrappedProfileUpsertPreservesServerID(t *testing.T) {
 
 	// agentUpsertProfile wraps profile under {"profile": ...} so routeAgentRPC routes to the
 	// target daemon (localServerID) instead of rerouting or stripping ExecutionProfile.ServerID.
-	routedServer, rewritten := a.routeAgentRPC(localServerID, map[string]any{
+	routedServer, rewritten := a.gwMgr().RouteAgentRPC(localServerID, map[string]any{
 		"profile": prof,
 	})
 	if routedServer != localServerID {
@@ -52,7 +53,7 @@ func TestQualifyAgentResponseJSON_QualifiesSwarmSenderSessionID(t *testing.T) {
 		"members":[{"name":"worker-1","session_id":"sess-w1"}],
 		"messages":[{"seq":2,"sender":"worker-1","sender_session_id":"sess-w1","text":"hi"}]
 	}`)
-	qualified := qualifyAgentRawPayload("host:linux-gpu", raw)
+	qualified := gateway.QualifyAgentRawPayload("host:linux-gpu", raw)
 	var out agentproto.SwarmBoardDelta
 	if err := json.Unmarshal(qualified, &out); err != nil {
 		t.Fatalf("unmarshal qualified delta: %v", err)

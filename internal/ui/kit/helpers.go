@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/locales"
 )
 
@@ -24,10 +25,10 @@ func RemotePresenceShortStatusLabel(tx locales.Messages, state kongproto.NodePre
 }
 
 const (
-	LocalServerID           = "local"
-	ServerErrScopeServer    = "server"
-	ServerErrScopeTailscale = "tailscale"
-	ServerErrScopeClient    = "client"
+	LocalServerID           = pathfmt.LocalServerID
+	ServerErrScopeServer    = kongproto.ServerErrScopeServer
+	ServerErrScopeTailscale = kongproto.ServerErrScopeTailscale
+	ServerErrScopeClient    = kongproto.ServerErrScopeClient
 )
 
 func TransportBadgeText(tx locales.Messages, kind string) string {
@@ -79,31 +80,15 @@ func FormatUptimeAt(start, now time.Time) string {
 }
 
 func NormalizeServerID(id string) string {
-	s := strings.TrimSpace(id)
-	if s == "" || strings.EqualFold(s, LocalServerID) {
-		return LocalServerID
-	}
-	return s
+	return pathfmt.NormalizeServerID(id)
 }
 
 func FirstNonEmptyString(values ...string) string {
-	for _, v := range values {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
+	return pathfmt.FirstNonEmptyString(values...)
 }
 
 func DisplayHostLabel(label string) string {
-	label = strings.TrimSpace(label)
-	const prefix = "kong-"
-	if len(label) > len(prefix) && strings.EqualFold(label[:len(prefix)], prefix) {
-		if trimmed := strings.TrimSpace(label[len(prefix):]); trimmed != "" {
-			return trimmed
-		}
-	}
-	return label
+	return pathfmt.DisplayHostLabel(label)
 }
 
 func AbsF(v float32) float32 {
@@ -116,32 +101,12 @@ func AbsF(v float32) float32 {
 // QualifyServerEntityID namespaces remote project/session/terminal IDs as
 // `@<serverID>/<rawID>` while keeping `"local"` IDs unprefixed.
 func QualifyServerEntityID(serverID, rawID string) string {
-	sid := NormalizeServerID(serverID)
-	rid := strings.TrimSpace(rawID)
-	if rid == "" || sid == LocalServerID {
-		return rid
-	}
-	prefix := "@" + sid + "/"
-	if strings.HasPrefix(rid, prefix) {
-		return rid
-	}
-	if existingSID, inner := SplitServerEntityID(rid); existingSID != LocalServerID && inner != "" {
-		return "@" + sid + "/" + inner
-	}
-	return prefix + rid
+	return pathfmt.QualifyServerEntityID(serverID, rawID)
 }
 
 // SplitServerEntityID splits `@<serverID>/<rawID>` into `(serverID, rawID)`.
 func SplitServerEntityID(qualified string) (serverID, rawID string) {
-	s := strings.TrimSpace(qualified)
-	if !strings.HasPrefix(s, "@") {
-		return LocalServerID, s
-	}
-	slash := strings.IndexByte(s, '/')
-	if slash <= 1 || slash >= len(s)-1 {
-		return LocalServerID, s
-	}
-	return NormalizeServerID(s[1:slash]), s[slash+1:]
+	return pathfmt.SplitServerEntityID(qualified)
 }
 
 // DecodeDataURI parses a base64 `data:` URI for supported image or audio MIME types.

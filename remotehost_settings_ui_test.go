@@ -61,7 +61,7 @@ func TestRemoteHostDeviceControlsDesktopSwitches(t *testing.T) {
 
 func TestRemoteHostPermissionBusyDoesNotLockOtherSettingsActions(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.server.connected = true
+	a.server.Connected = true
 	a.setTestGateway(newFakeGateway("host:local"))
 	a.subsystems.devices.RemoteHost.Loaded = true
 	a.subsystems.devices.RemoteHost.Status.ActiveSessions = 1
@@ -83,7 +83,7 @@ func TestRemoteHostPermissionBusyDoesNotLockOtherSettingsActions(t *testing.T) {
 
 func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.server.connected = true
+	a.server.Connected = true
 	a.subsystems.devices.RemoteHost.Loaded = true
 	a.subsystems.devices.RemoteHost.Status.ScreenRecording = kongproto.RemoteHostPermissionDenied
 	a.subsystems.devices.RemoteHost.Status.Accessibility = kongproto.RemoteHostPermissionDenied
@@ -118,7 +118,7 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 
 func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.server.connected = true
+	a.server.Connected = true
 	a.setTestGateway(newFakeGateway("host:local"))
 	a.subsystems.devices.RemoteHost.Loaded = true
 	a.subsystems.devices.RemoteHost.Status.KeepAwake = true
@@ -178,7 +178,7 @@ func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 
 func TestApplyHostsListOutputPreservesSecrets(t *testing.T) {
 	desktopApp := newApp()
-	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
+	desktopApp.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
 		Hosts: []kongproto.HostRecord{{
 			ID:        "h-desk",
 			HostID:    "host-desk-peer",
@@ -189,7 +189,7 @@ func TestApplyHostsListOutputPreservesSecrets(t *testing.T) {
 		}},
 		Hash: "h1",
 	})
-	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
+	desktopApp.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
 		Hosts: []kongproto.HostRecord{{
 			ID:        "h-desk",
 			HostID:    "host-desk-peer",
@@ -200,7 +200,7 @@ func TestApplyHostsListOutputPreservesSecrets(t *testing.T) {
 		}},
 		Hash: "h2",
 	})
-	snaps := desktopApp.remoteHostsSnapshot()
+	snaps := desktopApp.gwMgr().RemoteHostsSnapshot()
 	if len(snaps) != 1 || snaps[0].Token != "tok-desktop-secret" || snaps[0].RelayURL != "https://relay.example.com/r/desk" {
 		t.Fatalf("expected applyHostsListOutput to preserve cached secrets across redacted hosts_changed, got %+v", snaps)
 	}
@@ -218,7 +218,7 @@ func TestRemoteDesktopPreferencesNormalize(t *testing.T) {
 
 func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
@@ -293,7 +293,7 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("zh-Hans")
-	a.gw.hosts = []kongproto.HostRecord{
+	a.gw.Hosts = []kongproto.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}

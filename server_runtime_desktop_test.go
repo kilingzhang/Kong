@@ -76,15 +76,15 @@ func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
 	t.Setenv("KONG_SERVER_SOCK", "/tmp/foreign-kong.sock")
 
 	a := newApp()
-	a.ensureLocalServerConfig()
-	if a.server.cfg.StateDir != stateDir {
-		t.Fatalf("state dir = %q, want %q", a.server.cfg.StateDir, stateDir)
+	a.gwMgr().EnsureLocalServerConfig()
+	if a.server.Cfg.StateDir != stateDir {
+		t.Fatalf("state dir = %q, want %q", a.server.Cfg.StateDir, stateDir)
 	}
-	if a.server.cfg.Endpoint != legacyEndpoint {
-		t.Fatalf("endpoint = %q, want legacy %q", a.server.cfg.Endpoint, legacyEndpoint)
+	if a.server.Cfg.Endpoint != legacyEndpoint {
+		t.Fatalf("endpoint = %q, want legacy %q", a.server.Cfg.Endpoint, legacyEndpoint)
 	}
-	if !a.server.cfg.KeepAlive || a.server.cfg.ExitEmpty {
-		t.Fatalf("production app server config = %+v, want KeepAlive=true ExitEmpty=false", a.server.cfg)
+	if !a.server.Cfg.KeepAlive || a.server.Cfg.ExitEmpty {
+		t.Fatalf("production app server config = %+v, want KeepAlive=true ExitEmpty=false", a.server.Cfg)
 	}
 }
 
@@ -94,14 +94,14 @@ func TestEnsureLocalServerConfigIsolatesTestStateDir(t *testing.T) {
 	t.Setenv("MYGO_AUTOMATION", "")
 
 	a := newApp()
-	a.ensureLocalServerConfig()
-	if a.server.cfg.StateDir != stateDir {
-		t.Fatalf("state dir = %q, want %q", a.server.cfg.StateDir, stateDir)
+	a.gwMgr().EnsureLocalServerConfig()
+	if a.server.Cfg.StateDir != stateDir {
+		t.Fatalf("state dir = %q, want %q", a.server.Cfg.StateDir, stateDir)
 	}
-	if a.server.cfg.KeepAlive {
+	if a.server.Cfg.KeepAlive {
 		t.Fatal("isolated test state dir must disable KeepAlive")
 	}
-	if !a.server.cfg.ExitEmpty {
+	if !a.server.Cfg.ExitEmpty {
 		t.Fatal("isolated test state dir must enable ExitEmpty")
 	}
 }
@@ -142,13 +142,13 @@ func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
 	}
 
 	a := newApp()
-	a.server.cfg = cfg
-	a.server.client = c1
-	a.server.connected = true
-	a.server.status = boot1.ServerStatus
+	a.server.Cfg = cfg
+	a.server.Client = c1
+	a.server.Connected = true
+	a.server.Status = boot1.ServerStatus
 
 	// With another client connected, stopIsolatedServerIfIdle leaves the server alive.
-	a.stopIsolatedServerIfIdle()
+	a.gwMgr().StopIsolatedServerIfIdle()
 	select {
 	case err := <-done:
 		t.Fatalf("server exited while another client was connected: %v", err)
@@ -163,7 +163,7 @@ func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	a.stopIsolatedServerIfIdle()
+	a.gwMgr().StopIsolatedServerIfIdle()
 	select {
 	case err := <-done:
 		if err != nil {

@@ -67,24 +67,24 @@ func (h *explorerHost) RuntimeReady() bool {
 }
 
 func (h *explorerHost) UsesGatewayFS(serverID string) bool {
-	return h.a.usesGatewayFS(serverID)
+	return h.a.gwMgr().UsesGatewayFS(serverID)
 }
 
 func (h *explorerHost) HasControlBackendFor(serverID string) bool {
-	return h.a.hasControlBackendFor(serverID)
+	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 
 func (h *explorerHost) CanOpenInLocalHostShell(serverID string) bool {
-	return h.a.canOpenInLocalHostShell(serverID)
+	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
 
 func (h *explorerHost) CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error) {
-	return h.a.callServerNode(ctx, serverID, method, in, out)
+	return h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 }
 
 func (h *explorerHost) PreviewNodeCaller(serverID string) previewfs.CallFunc {
 	return func(ctx context.Context, method string, in, out any) error {
-		_, err := h.a.callServerNode(ctx, serverID, method, in, out)
+		_, err := h.a.gwMgr().CallServerNode(ctx, serverID, method, in, out)
 		return err
 	}
 }
@@ -93,32 +93,32 @@ func (h *explorerHost) PreviewNodeFS(ctx context.Context, serverID string) previ
 	return previewfs.NodeFS{
 		Ctx:     ctx,
 		Gateway: h.a.gateway(),
-		NodeID:  h.a.targetNodeID(serverID),
+		NodeID:  h.a.gwMgr().TargetNodeID(serverID),
 	}
 }
 
 func (h *explorerHost) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error) {
-	return h.a.readNodeFileBytes(ctx, serverID, path, maxBytes)
+	return h.a.gwMgr().ReadNodeFileBytes(ctx, serverID, path, maxBytes)
 }
 
 func (h *explorerHost) ReadNodeFileBytesFast(ctx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error) {
-	return h.a.readNodeFileBytesFast(ctx, serverID, path, size, maxBytes)
+	return h.a.gwMgr().ReadNodeFileBytesFast(ctx, serverID, path, size, maxBytes)
 }
 
 func (h *explorerHost) FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
-	return h.a.fetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
+	return h.a.gwMgr().FetchNodeMediaToCache(ctx, serverID, remotePath, size, modTime, maxBytes, fallbackExt)
 }
 
 func (h *explorerHost) RemoteMediaStreamURL(serverID, path string) string {
-	return h.a.remoteMediaStreamURL(serverID, path)
+	return h.a.gwMgr().RemoteMediaStreamURL(serverID, path)
 }
 
 func (h *explorerHost) CachedFileExists(absPath string) bool {
-	return h.a.agentCachedFileExists(absPath)
+	return h.a.gwMgr().AgentCachedFileExists(absPath)
 }
 
 func (h *explorerHost) EvictCodeLinkStatCache(serverID, absPath string) bool {
-	return h.a.evictCodeLinkStatCache(serverID, absPath)
+	return h.a.gwMgr().EvictCodeLinkStatCache(serverID, absPath)
 }
 
 func (h *explorerHost) InvalidateCodeLinkCachesForServer(serverID string) {
@@ -509,7 +509,7 @@ func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion
 
 func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
 	var localClient *kongrpc.Client
-	if h.a.hasControlBackendFor(serverID) {
+	if h.a.gwMgr().HasControlBackendFor(serverID) {
 		localClient = h.a.activeKongdClient()
 	}
 	return h.a.newMarkdownImageLoader(serverID, localClient, baseDir, remoteFS)
@@ -674,13 +674,17 @@ func (h *companionHost) LocalServerID() string { return localServerID }
 func (h *companionHost) SplitServerEntityID(id string) (string, string) {
 	return splitServerEntityID(id)
 }
-func (h *companionHost) ServerGenFor(serverID string) uint64   { return h.a.serverGenFor(serverID) }
-func (h *companionHost) EnsureServerReadyForAction(sid string) { h.a.ensureServerReadyForAction(sid) }
+func (h *companionHost) ServerGenFor(serverID string) uint64 {
+	return h.a.gwMgr().ServerGenFor(serverID)
+}
+func (h *companionHost) EnsureServerReadyForAction(sid string) {
+	h.a.gwMgr().EnsureServerReadyForAction(sid)
+}
 func (h *companionHost) CallAgentRPC(ctx context.Context, serverID, method string, params, out any) error {
-	_, err := h.a.callAgentRPC(ctx, serverID, method, params, out)
+	_, err := h.a.gwMgr().CallAgentRPC(ctx, serverID, method, params, out)
 	return err
 }
-func (h *companionHost) RunAgentRPC(fn func()) { h.a.runAgentRPC(fn) }
+func (h *companionHost) RunAgentRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }
 func (h *companionHost) RunMain(fn func())     { h.a.agentRunMain(fn) }
 func (h *companionHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
 
@@ -707,7 +711,7 @@ func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.Sessio
 }
 func (h *companionHost) DeleteSession(sessionID string) { h.a.agentDeleteSession(sessionID) }
 func (h *companionHost) RecordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot) {
-	h.a.recordMutationAgentIndex(serverID, snap)
+	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
 }
 func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *agentproto.IndexSnapshot, deleted bool) {
 	if !deleted {
@@ -717,7 +721,7 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 	h.a.closeTerminalsForSession(sessionID)
 	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
 	delete(h.a.agent.sessions, sessionID)
-	h.a.recordMutationAgentIndex(serverID, snap)
+	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
 	h.a.pruneStaleBlockSessions()
 	h.a.invalidateAllWindows()
 }

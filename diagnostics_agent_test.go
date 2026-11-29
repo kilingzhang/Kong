@@ -19,7 +19,7 @@ func enableAgentDiagStateForTest(t *testing.T, a *app) (string, string) {
 	stateDir := t.TempDir()
 	t.Setenv("KONG_STATE_DIR", stateDir)
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(stateDir, "preferences.json"))
-	a.server.cfg.StateDir = stateDir
+	a.server.Cfg.StateDir = stateDir
 	a.prefs.Developer.Enabled = true
 	a.shell().SyncDiagnosticsCollection()
 	t.Cleanup(a.shell().CloseDiagnostics)

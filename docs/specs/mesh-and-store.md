@@ -9,7 +9,7 @@
 - **Server Mesh & Control Plane**: `internal/kongd` (`server.go`, `peer_hub.go`, `hosts.go`, `mesh_registry.go`, `tailnet_mesh.go`, `pairing.go`), `internal/transport/{p2p,relay,ssh*}`
 - **Native P2P Transport**: `internal/irohp2p`
 - **Control Protocol & Shared Transport Client**: `internal/kongrpc` (`client.go`, `host_connector.go`, `types.go`, `ws.go`, `remotehost_rtp_*.go`)
-- **Unified Client Kernel**: [client.go](../../internal/client/gateway/client.go), [gateway_client.go](../../gateway_client.go), [gateway_mesh.go](../../gateway_mesh.go)
+- **Unified Client Kernel**: [client.go](../../internal/client/gateway/client.go), [manager.go](../../internal/client/gateway/manager.go), [mesh.go](../../internal/client/gateway/mesh.go)
 
 ## 2. Architecture & State Boundaries
 

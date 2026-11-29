@@ -1,8 +1,9 @@
-package main
+package gateway
 
 import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/pathfmt"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -10,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/client/cloudmesh"
 	"kong/internal/clientcache"
 )
 
@@ -19,70 +19,70 @@ const (
 	clientCacheSessionSaveDebounce = 800 * time.Millisecond
 )
 
-type clientCacheRuntime struct {
-	mu            sync.Mutex
-	store         clientcache.Store
-	indexTimers   map[string]*time.Timer
-	sessionTimers map[string]*time.Timer
+type ClientCacheRuntime struct {
+	Mu            sync.Mutex
+	Store         clientcache.Store
+	IndexTimers   map[string]*time.Timer
+	SessionTimers map[string]*time.Timer
 }
 
-func (a *app) initClientCache() {
-	if a == nil || cloudmesh.IsGoTestProcess() || a.isInlineTestGateway() {
+func (g *Manager) InitClientCache() {
+	if g == nil || g.host.IsTestProcess() || g.IsInlineTestGateway() {
 		return
 	}
-	dir := strings.TrimSpace(clientDataDir())
+	dir := strings.TrimSpace(ClientDataDir())
 	if dir == "" {
 		return
 	}
-	a.initClientCacheAt(filepath.Join(dir, clientcache.FileName))
+	g.InitClientCacheAt(filepath.Join(dir, clientcache.FileName))
 }
 
-func (a *app) initClientCacheAt(dbPath string) {
-	if a == nil || strings.TrimSpace(dbPath) == "" {
+func (g *Manager) InitClientCacheAt(dbPath string) {
+	if g == nil || strings.TrimSpace(dbPath) == "" {
 		return
 	}
 	st, err := clientcache.Open(dbPath)
 	if err != nil {
 		return
 	}
-	a.gw.cache.mu.Lock()
-	if a.gw.cache.store != nil {
-		_ = a.gw.cache.store.Close()
+	g.rt.Cache.Mu.Lock()
+	if g.rt.Cache.Store != nil {
+		_ = g.rt.Cache.Store.Close()
 	}
-	a.gw.cache.store = st
-	a.gw.cache.mu.Unlock()
+	g.rt.Cache.Store = st
+	g.rt.Cache.Mu.Unlock()
 
 	entries, err := st.LoadNodeIndexes()
 	if err != nil || len(entries) == 0 {
 		return
 	}
 	loadedAny := false
-	a.gw.mu.Lock()
-	if a.gw.nodes == nil {
-		a.gw.nodes = make(map[string]*meshNodeState, len(entries))
+	g.rt.Mu.Lock()
+	if g.rt.Nodes == nil {
+		g.rt.Nodes = make(map[string]*MeshNodeState, len(entries))
 	}
 	for _, entry := range entries {
-		id := normalizeServerID(entry.NodeID)
+		id := pathfmt.NormalizeServerID(entry.NodeID)
 		if entry.Revision == 0 && len(entry.AgentIndex.Projects) == 0 && len(entry.AgentIndex.Sessions) == 0 {
 			continue
 		}
-		if id == localServerID {
-			if a.gw.localAgentIndex.Revision == 0 {
-				a.gw.localAgentIndex = entry.AgentIndex
-				if strings.TrimSpace(a.server.status.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
-					a.server.status.InstanceID = strings.TrimSpace(entry.InstanceID)
+		if id == LocalServerID {
+			if g.rt.LocalAgentIndex.Revision == 0 {
+				g.rt.LocalAgentIndex = entry.AgentIndex
+				if strings.TrimSpace(g.srv.Status.InstanceID) == "" && strings.TrimSpace(entry.InstanceID) != "" {
+					g.srv.Status.InstanceID = strings.TrimSpace(entry.InstanceID)
 				}
 				loadedAny = true
 			}
 			continue
 		}
-		node := a.gw.nodes[id]
+		node := g.rt.Nodes[id]
 		if node == nil {
-			node = &meshNodeState{serverConnState: serverConnState{gen: 1}}
-			a.gw.nodes[id] = node
+			node = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
+			g.rt.Nodes[id] = node
 		}
-		if node.agentIndex.Revision == 0 {
-			node.agentIndex = qualifyAgentIndex(id, entry.AgentIndex)
+		if node.AgentIndex.Revision == 0 {
+			node.AgentIndex = QualifyAgentIndex(id, entry.AgentIndex)
 			if strings.TrimSpace(node.Summary.ID) == "" {
 				node.Summary.ID = id
 			}
@@ -92,74 +92,74 @@ func (a *app) initClientCacheAt(dbPath string) {
 			loadedAny = true
 		}
 	}
-	a.gw.mu.Unlock()
+	g.rt.Mu.Unlock()
 	if loadedAny {
-		a.rebuildMergedAgentIndex()
-		a.agent.indexLoaded = true
+		g.RebuildMergedAgentIndex()
+		g.host.SetAgentIndexLoaded(true)
 	}
 }
 
-func (a *app) closeClientCache() {
-	if a == nil {
+func (g *Manager) CloseClientCache() {
+	if g == nil {
 		return
 	}
-	a.gw.cache.mu.Lock()
-	for k, t := range a.gw.cache.indexTimers {
+	g.rt.Cache.Mu.Lock()
+	for k, t := range g.rt.Cache.IndexTimers {
 		if t != nil {
 			t.Stop()
 		}
-		delete(a.gw.cache.indexTimers, k)
+		delete(g.rt.Cache.IndexTimers, k)
 	}
-	for k, t := range a.gw.cache.sessionTimers {
+	for k, t := range g.rt.Cache.SessionTimers {
 		if t != nil {
 			t.Stop()
 		}
-		delete(a.gw.cache.sessionTimers, k)
+		delete(g.rt.Cache.SessionTimers, k)
 	}
-	st := a.gw.cache.store
-	a.gw.cache.store = nil
-	a.gw.cache.mu.Unlock()
+	st := g.rt.Cache.Store
+	g.rt.Cache.Store = nil
+	g.rt.Cache.Mu.Unlock()
 	if st != nil {
 		_ = st.Close()
 	}
 }
 
-func (a *app) currentServerInstanceIDFor(serverID string) string {
-	sid := normalizeServerID(serverID)
-	if sid == localServerID {
-		return strings.TrimSpace(a.server.status.InstanceID)
+func (g *Manager) CurrentServerInstanceIDFor(serverID string) string {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return strings.TrimSpace(g.srv.Status.InstanceID)
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if st := a.gw.nodes[sid]; st != nil {
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	if st := g.rt.Nodes[sid]; st != nil {
 		return strings.TrimSpace(st.Summary.InstanceID)
 	}
 	return ""
 }
 
-func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap agentproto.IndexSnapshot) {
-	if a == nil || (snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0) {
+func (g *Manager) ScheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap agentproto.IndexSnapshot) {
+	if g == nil || (snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0) {
 		return
 	}
-	a.gw.cache.mu.Lock()
-	st := a.gw.cache.store
+	g.rt.Cache.Mu.Lock()
+	st := g.rt.Cache.Store
 	if st == nil {
-		a.gw.cache.mu.Unlock()
+		g.rt.Cache.Mu.Unlock()
 		return
 	}
-	sid := normalizeServerID(serverID)
-	if a.gw.cache.indexTimers == nil {
-		a.gw.cache.indexTimers = make(map[string]*time.Timer)
+	sid := pathfmt.NormalizeServerID(serverID)
+	if g.rt.Cache.IndexTimers == nil {
+		g.rt.Cache.IndexTimers = make(map[string]*time.Timer)
 	}
-	if prev := a.gw.cache.indexTimers[sid]; prev != nil {
+	if prev := g.rt.Cache.IndexTimers[sid]; prev != nil {
 		prev.Stop()
 	}
 	inst := strings.TrimSpace(instanceID)
-	a.gw.cache.indexTimers[sid] = time.AfterFunc(clientCacheIndexSaveDebounce, func() {
-		a.gw.cache.mu.Lock()
-		curStore := a.gw.cache.store
-		delete(a.gw.cache.indexTimers, sid)
-		a.gw.cache.mu.Unlock()
+	g.rt.Cache.IndexTimers[sid] = time.AfterFunc(clientCacheIndexSaveDebounce, func() {
+		g.rt.Cache.Mu.Lock()
+		curStore := g.rt.Cache.Store
+		delete(g.rt.Cache.IndexTimers, sid)
+		g.rt.Cache.Mu.Unlock()
 		if curStore == nil {
 			return
 		}
@@ -173,35 +173,35 @@ func (a *app) scheduleClientCacheSaveNodeIndex(serverID, instanceID string, snap
 			UpdatedAtMs: time.Now().UnixMilli(),
 		})
 	})
-	a.gw.cache.mu.Unlock()
+	g.rt.Cache.Mu.Unlock()
 }
 
 func unqualifyAgentIndexForCache(sid string, snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
-	if sid == localServerID {
+	if sid == LocalServerID {
 		return snap
 	}
 	out := snap
 	if len(snap.Projects) > 0 {
 		out.Projects = make([]agentproto.Project, len(snap.Projects))
 		for i, p := range snap.Projects {
-			_, p.ID = splitServerEntityID(p.ID)
+			_, p.ID = pathfmt.SplitServerEntityID(p.ID)
 			out.Projects[i] = p
 		}
 	}
 	if len(snap.Sessions) > 0 {
 		out.Sessions = make([]agentproto.Session, len(snap.Sessions))
 		for i, s := range snap.Sessions {
-			_, s.ID = splitServerEntityID(s.ID)
-			_, s.ProjectID = splitServerEntityID(s.ProjectID)
+			_, s.ID = pathfmt.SplitServerEntityID(s.ID)
+			_, s.ProjectID = pathfmt.SplitServerEntityID(s.ProjectID)
 			if s.Lineage.ForkedFromID != "" {
-				_, s.Lineage.ForkedFromID = splitServerEntityID(s.Lineage.ForkedFromID)
+				_, s.Lineage.ForkedFromID = pathfmt.SplitServerEntityID(s.Lineage.ForkedFromID)
 			}
 			if s.Lineage.ParentSessionID != "" {
-				_, s.Lineage.ParentSessionID = splitServerEntityID(s.Lineage.ParentSessionID)
+				_, s.Lineage.ParentSessionID = pathfmt.SplitServerEntityID(s.Lineage.ParentSessionID)
 			}
 			if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
 				sc := s.SideChat.Clone()
-				_, sc.MergeBackSourceSessionID = splitServerEntityID(sc.MergeBackSourceSessionID)
+				_, sc.MergeBackSourceSessionID = pathfmt.SplitServerEntityID(sc.MergeBackSourceSessionID)
 				s.SideChat = sc
 			}
 			out.Sessions[i] = s
@@ -210,13 +210,13 @@ func unqualifyAgentIndexForCache(sid string, snap agentproto.IndexSnapshot) agen
 	return out
 }
 
-func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
+func (g *Manager) HydrateSessionFromClientCache(sessionID string) bool {
+	if g == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	a.gw.cache.mu.Lock()
-	st := a.gw.cache.store
-	a.gw.cache.mu.Unlock()
+	g.rt.Cache.Mu.Lock()
+	st := g.rt.Cache.Store
+	g.rt.Cache.Mu.Unlock()
 	if st == nil {
 		return false
 	}
@@ -225,7 +225,7 @@ func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
 		return false
 	}
 	hyd, repairTurns := sanitizeHydrateTransientOverlays(cached.Hydrate)
-	if liveSess, ok := a.agentFindSession(sessionID); ok && liveSess.Status != "" && !liveSess.HasActiveWork() {
+	if liveSess, ok := g.host.FindSession(sessionID); ok && liveSess.Status != "" && !liveSess.HasActiveWork() {
 		// The live server index already reports this session settled; do not
 		// flash a stale running state from an older mid-turn disk snapshot while
 		// attach/replay catches up.
@@ -240,14 +240,14 @@ func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
 		}
 	}
 	cachedInst := strings.TrimSpace(cached.InstanceID)
-	ownerSID, _ := splitServerEntityID(sessionID)
-	curInst := a.currentServerInstanceIDFor(ownerSID)
+	ownerSID, _ := pathfmt.SplitServerEntityID(sessionID)
+	curInst := g.CurrentServerInstanceIDFor(ownerSID)
 	sameEpoch := curInst != "" && curInst == cachedInst
 	if !sameEpoch {
 		hyd.LastSeq = 0
 	}
-	a.applyAgentHydrateResultWithOptions(hyd, false, true)
-	sv := a.agent.ensureSessionView(sessionID)
+	g.host.ApplyAgentHydrateResultWithOptions(hyd, false, true)
+	sv := g.host.EnsureSessionCore(sessionID)
 	sv.TurnCache.CachedServerInstanceID = cachedInst
 	if sameEpoch && cached.LastSeq > 0 {
 		sv.Hydration.NeedsHydrate = false
@@ -271,10 +271,10 @@ func (a *app) hydrateSessionFromClientCache(sessionID string) bool {
 	return true
 }
 
-// transientOverlayStatus reports whether an overlay is a live progress marker
+// TransientOverlayStatus reports whether an overlay is a live progress marker
 // that cannot outlive the process that produced it. Only in-flight translation
 // emits one today.
-func transientOverlayStatus(status string) bool {
+func TransientOverlayStatus(status string) bool {
 	return strings.EqualFold(strings.TrimSpace(status), "translating")
 }
 
@@ -285,7 +285,7 @@ func stripTransientOverlaysFromTurnItem(it *agentproto.TurnItem) {
 		return
 	}
 	for pid, ov := range it.ExtensionOverlays {
-		if ov == nil || !transientOverlayStatus(ov.Status) {
+		if ov == nil || !TransientOverlayStatus(ov.Status) {
 			continue
 		}
 		delete(it.ExtensionOverlays, pid)
@@ -323,43 +323,43 @@ func sanitizeHydrateTransientOverlays(res agentproto.HydrateResult) (agentproto.
 	return res, repair
 }
 
-func (a *app) scheduleClientCacheSaveSession(sessionID string) {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
+func (g *Manager) ScheduleClientCacheSaveSession(sessionID string) {
+	if g == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	a.gw.cache.mu.Lock()
-	if a.gw.cache.store == nil {
-		a.gw.cache.mu.Unlock()
+	g.rt.Cache.Mu.Lock()
+	if g.rt.Cache.Store == nil {
+		g.rt.Cache.Mu.Unlock()
 		return
 	}
-	if a.gw.cache.sessionTimers == nil {
-		a.gw.cache.sessionTimers = make(map[string]*time.Timer)
+	if g.rt.Cache.SessionTimers == nil {
+		g.rt.Cache.SessionTimers = make(map[string]*time.Timer)
 	}
-	if prev := a.gw.cache.sessionTimers[sessionID]; prev != nil {
+	if prev := g.rt.Cache.SessionTimers[sessionID]; prev != nil {
 		prev.Stop()
 	}
 	sid := sessionID
-	a.gw.cache.sessionTimers[sid] = time.AfterFunc(clientCacheSessionSaveDebounce, func() {
-		a.runHubUIUpdate(func() {
-			a.flushClientCacheSaveSessionOnMain(sid)
+	g.rt.Cache.SessionTimers[sid] = time.AfterFunc(clientCacheSessionSaveDebounce, func() {
+		g.RunHubUIUpdate(func() {
+			g.FlushClientCacheSaveSessionOnMain(sid)
 		})
 	})
-	a.gw.cache.mu.Unlock()
+	g.rt.Cache.Mu.Unlock()
 }
 
-func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
-	a.gw.cache.mu.Lock()
-	st := a.gw.cache.store
-	delete(a.gw.cache.sessionTimers, sessionID)
-	a.gw.cache.mu.Unlock()
+func (g *Manager) FlushClientCacheSaveSessionOnMain(sessionID string) {
+	g.rt.Cache.Mu.Lock()
+	st := g.rt.Cache.Store
+	delete(g.rt.Cache.SessionTimers, sessionID)
+	g.rt.Cache.Mu.Unlock()
 	if st == nil {
 		return
 	}
-	sv := a.agent.sessions[sessionID]
+	sv := g.host.LookupSessionCore(sessionID)
 	if sv == nil || !sv.Hydration.Hydrated || len(sv.Items) == 0 {
 		return
 	}
-	sess, ok := a.agentFindSession(sessionID)
+	sess, ok := g.host.FindSession(sessionID)
 	if !ok || sess.ID == "" {
 		return
 	}
@@ -368,8 +368,8 @@ func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
 		return
 	}
 	sv.CacheDirty = false
-	ownerSID, _ := splitServerEntityID(sessionID)
-	inst := a.currentServerInstanceIDFor(ownerSID)
+	ownerSID, _ := pathfmt.SplitServerEntityID(sessionID)
+	inst := g.CurrentServerInstanceIDFor(ownerSID)
 	entry := clientcache.CachedSessionHydrate{
 		SessionID:   sessionID,
 		ServerID:    ownerSID,
@@ -383,23 +383,23 @@ func (a *app) flushClientCacheSaveSessionOnMain(sessionID string) {
 	}()
 }
 
-func (a *app) deleteSessionFromClientCache(sessionID string) {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
+func (g *Manager) DeleteSessionFromClientCache(sessionID string) {
+	if g == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	a.gw.cache.mu.Lock()
-	if t := a.gw.cache.sessionTimers[sessionID]; t != nil {
+	g.rt.Cache.Mu.Lock()
+	if t := g.rt.Cache.SessionTimers[sessionID]; t != nil {
 		t.Stop()
-		delete(a.gw.cache.sessionTimers, sessionID)
+		delete(g.rt.Cache.SessionTimers, sessionID)
 	}
-	st := a.gw.cache.store
-	a.gw.cache.mu.Unlock()
+	st := g.rt.Cache.Store
+	g.rt.Cache.Mu.Unlock()
 	if st != nil {
 		go func() { _ = st.DeleteSession(sessionID) }()
 	}
 }
 
-func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Session) agentproto.HydrateResult {
+func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto.Session) agentproto.HydrateResult {
 	var turns []agentproto.HydrateTurn
 	byTurn := make(map[string]int)
 	for _, ri := range sv.Items {
@@ -450,13 +450,13 @@ func buildCachedHydrateResultFromView(sv *agentSessionView, sess agentproto.Sess
 		AnsweredInputs:  answeredInputsFromView(sv),
 		TokenUsage:      sv.TokenUsage,
 		TurnDiff:        sv.TurnDiff,
-		Goal:            cloneThreadGoal(sv.Goal),
+		Goal:            agentchat.CloneThreadGoal(sv.Goal),
 		Warnings:        slices.Clone(sv.Warnings),
 		ModelReroute:    sv.ModelReroute,
 	}
 }
 
-func answeredInputsFromView(sv *agentSessionView) []agentproto.AnsweredInputRecord {
+func answeredInputsFromView(sv *agentchat.SessionCore) []agentproto.AnsweredInputRecord {
 	if sv == nil || len(sv.Disclosures.AnsweredUserInputs) == 0 {
 		return nil
 	}
@@ -502,7 +502,7 @@ func answeredInputsFromView(sv *agentSessionView) []agentproto.AnsweredInputReco
 	return out
 }
 
-func turnItemFromRenderItem(ri *agentRenderItem) agentproto.TurnItem {
+func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 	var exitCode *int32
 	if ri.ExitCode != nil {
 		v := *ri.ExitCode
@@ -534,8 +534,8 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentproto.TurnItem {
 		Media:               agentchat.CloneMedia(ri.Media),
 		Skills:              agentchat.CloneSkills(ri.Skills),
 		Mentions:            agentchat.CloneMentions(ri.Mentions),
-		Citations:           cloneAgentCitations(ri.Citations),
-		Subagents:           cloneAgentSubagents(ri.Subagents),
+		Citations:           agentchat.CloneCitations(ri.Citations),
+		Subagents:           agentchat.CloneSubagents(ri.Subagents),
 		ApprovalOutcome:     ri.ApprovalOutcome,
 		HandlerAttribution:  ri.HandlerAttribution,
 		CompactedFromTokens: ri.DetailMeta.CompactedFromTokens,
@@ -545,10 +545,10 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentproto.TurnItem {
 		FreshContext:        ri.DetailMeta.FreshContext,
 		DetailTruncated:     ri.DetailMeta.DetailTruncated,
 		HasDetail:           ri.DetailMeta.HasDetail,
-		SchedulerEvent:      cloneSchedulerEventMeta(ri.SchedulerEvent),
+		SchedulerEvent:      agentchat.CloneSchedulerEventMeta(ri.SchedulerEvent),
 		ArtifactCard:        ri.ArtifactCard.Clone(),
 		ExtensionEvent:      ri.ExtensionEvent.Clone(),
-		AnsweredInput:       cloneAgentAnsweredInputRecord(ri.AnsweredInput),
+		AnsweredInput:       agentchat.CloneAnsweredInputRecord(ri.AnsweredInput),
 		ExtensionOverlays:   agentproto.CloneOverlayMap(ri.ExtensionOverlays),
 	}
 }

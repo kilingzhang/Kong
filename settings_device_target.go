@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -135,8 +136,8 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 
 func (a *app) localSettingsTargetLabelFor(tx locales.Messages, rawName string) string {
 	name := strings.TrimSpace(displayHostLabel(rawName))
-	if isGenericClientLabel(name) {
-		name = strings.TrimSpace(a.localDeviceName())
+	if gateway.IsGenericClientLabel(name) {
+		name = strings.TrimSpace(a.gwMgr().LocalDeviceName())
 	}
 	if name == "" || strings.EqualFold(name, "local") {
 		if !a.isDesktopPlatform() || runtime.GOOS != "darwin" {
@@ -148,14 +149,14 @@ func (a *app) localSettingsTargetLabelFor(tx locales.Messages, rawName string) s
 }
 
 func (a *app) localSettingsTargetLabel(tx locales.Messages) string {
-	return a.localSettingsTargetLabelFor(tx, a.localDeviceName())
+	return a.localSettingsTargetLabelFor(tx, a.gwMgr().LocalDeviceName())
 }
 
 func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget {
-	_, _, ingressRoute, _, _ := a.activeGatewaySummary()
+	_, _, ingressRoute, _, _ := a.gwMgr().ActiveGatewaySummary()
 
 	// Primary path: directly render the server-authoritative MeshNodes list.
-	if nodes := a.meshNodesSnapshot(); len(nodes) > 0 {
+	if nodes := a.gwMgr().MeshNodesSnapshot(); len(nodes) > 0 {
 		targets := make([]settingsDeviceTarget, 0, len(nodes))
 		for _, n := range nodes {
 			if n.IsIngress {
@@ -165,13 +166,13 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 					sub = tx.ServerStopped()
 				}
 				switch {
-				case a.server.connected:
+				case a.server.Connected:
 					if !isLocal && ingressRoute != "" && ingressRoute != "local" {
 						sub = kit.TransportBadgeText(tx, ingressRoute)
 					} else {
 						sub = tx.SettingsTargetOnlineBadge()
 					}
-				case a.server.connecting:
+				case a.server.Connecting:
 					if isLocal {
 						sub = tx.ServerStarting()
 					} else {
@@ -196,8 +197,8 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 					Label:         lbl,
 					Subtitle:      sub,
 					IsLocal:       isLocal,
-					Connected:     a.server.connected,
-					Connecting:    a.server.connecting,
+					Connected:     a.server.Connected,
+					Connecting:    a.server.Connecting,
 					TransportKind: tk,
 				})
 				continue
@@ -232,9 +233,9 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 	if a.isDesktopPlatform() {
 		sub := tx.ServerStopped()
 		switch {
-		case a.server.connected:
+		case a.server.Connected:
 			sub = tx.SettingsTargetOnlineBadge()
-		case a.server.connecting:
+		case a.server.Connecting:
 			sub = tx.ServerStarting()
 		}
 		targets = append(targets, settingsDeviceTarget{
@@ -242,23 +243,23 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 			Label:         a.localSettingsTargetLabel(tx),
 			Subtitle:      tx.SettingsRemoteThisDeviceBadge() + " · " + sub,
 			IsLocal:       true,
-			Connected:     a.server.connected,
-			Connecting:    a.server.connecting,
+			Connected:     a.server.Connected,
+			Connecting:    a.server.Connecting,
 			TransportKind: "local",
 		})
-	} else if a.hasIngressGatewayTarget() {
+	} else if a.gwMgr().HasIngressGatewayTarget() {
 		sub := tx.SettingsTargetOfflineBadge()
 		switch {
-		case a.server.connected:
+		case a.server.Connected:
 			if ingressRoute != "" && ingressRoute != "local" {
 				sub = kit.TransportBadgeText(tx, ingressRoute)
 			} else {
 				sub = tx.SettingsTargetOnlineBadge()
 			}
-		case a.server.connecting:
+		case a.server.Connecting:
 			sub = tx.SidebarConnecting()
 		}
-		lbl := a.ingressGatewayDisplayLabel()
+		lbl := a.gwMgr().IngressGatewayDisplayLabel()
 		if lbl == "" {
 			lbl = tx.GatewayIngressTitle()
 		}
@@ -267,22 +268,22 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 			Label:         lbl,
 			Subtitle:      sub,
 			IsLocal:       false,
-			Connected:     a.server.connected,
-			Connecting:    a.server.connecting,
+			Connected:     a.server.Connected,
+			Connecting:    a.server.Connecting,
 			TransportKind: ingressRoute,
 		})
 	}
 
-	for _, h := range a.remoteHostsSnapshot() {
-		conn, _ := a.remoteConnSnapshot(h.ID)
+	for _, h := range a.gwMgr().RemoteHostsSnapshot() {
+		conn, _ := a.gwMgr().RemoteConnSnapshot(h.ID)
 		sub := tx.SettingsTargetOfflineBadge()
 		switch {
 		case h.Disabled:
 			sub = tx.RemoteStatusDisabled()
-		case conn.connecting:
+		case conn.Connecting:
 			sub = tx.SidebarConnecting()
-		case conn.connected:
-			tk := a.hostTransportKind(h, conn)
+		case conn.Connected:
+			tk := a.gwMgr().HostTransportKind(h, conn)
 			if tk != "" {
 				sub = kit.TransportBadgeText(tx, tk)
 			} else {
@@ -293,9 +294,9 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 			ID:            h.ID,
 			Label:         displayHostLabel(h.Label),
 			Subtitle:      sub,
-			Connected:     conn.connected,
-			Connecting:    conn.connecting,
-			TransportKind: a.hostTransportKind(h, conn),
+			Connected:     conn.Connected,
+			Connecting:    conn.Connecting,
+			TransportKind: a.gwMgr().HostTransportKind(h, conn),
 		})
 	}
 	return targets
@@ -307,19 +308,19 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 func (a *app) effectiveSettingsTarget() string {
 	raw := strings.TrimSpace(a.settings.Scope.TargetServerID)
 	if raw != "" && raw != localServerID {
-		for _, h := range a.remoteHostsSnapshot() {
+		for _, h := range a.gwMgr().RemoteHostsSnapshot() {
 			if h.ID == raw {
 				return raw
 			}
 		}
-		for _, n := range a.meshNodesSnapshot() {
+		for _, n := range a.gwMgr().MeshNodesSnapshot() {
 			if !n.IsIngress && n.ID == raw {
 				return raw
 			}
 		}
 		raw = ""
 	}
-	if raw == localServerID && (a.isDesktopPlatform() || a.hasIngressGatewayTarget()) {
+	if raw == localServerID && (a.isDesktopPlatform() || a.gwMgr().HasIngressGatewayTarget()) {
 		return localServerID
 	}
 	if a.isDesktopPlatform() {
@@ -328,16 +329,16 @@ func (a *app) effectiveSettingsTarget() string {
 	// On mobile, prefer the active connected ingress server (localServerID),
 	// then the first connected remote peer, then the first configured peer,
 	// or localServerID (unpaired setup view) when none exist.
-	if a.server.connected {
+	if a.server.Connected {
 		return localServerID
 	}
-	hosts := a.remoteHostsSnapshot()
+	hosts := a.gwMgr().RemoteHostsSnapshot()
 	for _, h := range hosts {
-		if conn, ok := a.remoteConnSnapshot(h.ID); ok && conn.connected {
+		if conn, ok := a.gwMgr().RemoteConnSnapshot(h.ID); ok && conn.Connected {
 			return h.ID
 		}
 	}
-	if a.hasIngressGatewayTarget() {
+	if a.gwMgr().HasIngressGatewayTarget() {
 		return localServerID
 	}
 	if len(hosts) > 0 {
@@ -367,7 +368,7 @@ func (a *app) isCurrentSettingsDevice(rec kongproto.HostRecord) bool {
 	// Rows fed from mesh-node summaries may only carry the peer host ID while
 	// the settings target is keyed by the host record ID, so resolve the target
 	// record and compare both identities.
-	for _, targetRec := range a.remoteHostsSnapshot() {
+	for _, targetRec := range a.gwMgr().RemoteHostsSnapshot() {
 		if !strings.EqualFold(strings.TrimSpace(targetRec.ID), target) &&
 			(targetRec.HostID == "" || !strings.EqualFold(strings.TrimSpace(targetRec.HostID), target)) {
 			continue
@@ -398,12 +399,12 @@ func (a *app) settingsTargetLabel(tx locales.Messages, targetID string) string {
 		if a.isDesktopPlatform() {
 			return a.localSettingsTargetLabel(tx)
 		}
-		if lbl := a.ingressGatewayDisplayLabel(); lbl != "" {
+		if lbl := a.gwMgr().IngressGatewayDisplayLabel(); lbl != "" {
 			return lbl
 		}
 		return tx.ServerThisDeviceHeading()
 	default:
-		return a.serverLabel(targetID)
+		return a.gwMgr().ServerLabel(targetID)
 	}
 }
 
@@ -412,12 +413,12 @@ func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentproto.Prov
 	if sid == localServerID || bin.Driver == "" {
 		return
 	}
-	a.ensureExtCLIMaps()
-	if a.agent.binExtB.extBinariesByServer[sid] == nil {
-		a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
+	a.gwMgr().EnsureExtCLIMaps()
+	if a.agent.binExtB.ExtBinariesByServer[sid] == nil {
+		a.agent.binExtB.ExtBinariesByServer[sid] = make(map[string]agentproto.ProviderBinaryState)
 	}
-	a.agent.binExtB.extBinariesByServer[sid][bin.Driver] = bin
-	a.agent.binExtB.extBinariesServerLoaded[sid] = true
+	a.agent.binExtB.ExtBinariesByServer[sid][bin.Driver] = bin
+	a.agent.binExtB.ExtBinariesServerLoaded[sid] = true
 }
 
 func (a *app) selectSettingsTargetDevice(targetID string) {
@@ -459,19 +460,19 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 	}
 	sid := a.effectiveSettingsTarget()
 	if sid == localServerID {
-		if a.isDesktopPlatform() || a.hasControlBackendFor(localServerID) {
+		if a.isDesktopPlatform() || a.gwMgr().HasControlBackendFor(localServerID) {
 			switch catID {
 			case "devices":
 				a.subsystems.devices.DiscoverRemoteHostsAsync()
-				a.refreshIngressPairedClientsAsync()
-				if a.targetSupportsRemoteDesktop(localServerID) {
+				a.gwMgr().RefreshIngressPairedClientsAsync()
+				if a.gwMgr().TargetSupportsRemoteDesktop(localServerID) {
 					a.subsystems.devices.EnsureRemoteHostStatus(force)
 				}
 			case "agents":
 				a.refreshIntegrationsRuntimesAsync()
 			case "tools":
-				if a.targetSupportsKongCLI(localServerID) {
-					a.refreshKongCLIStatusAsync()
+				if a.gwMgr().TargetSupportsKongCLI(localServerID) {
+					a.gwMgr().RefreshKongCLIStatusAsync()
 				}
 				a.subsystems.extUI.RefreshCatalogAsync()
 			case "scheduled_tasks":
@@ -495,8 +496,8 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 		a.profileSync().EnsureNodeConfigLoadedAsync(sid, force)
 	case "tools":
 		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
-		if a.targetSupportsKongCLI(sid) {
-			a.refreshKongCLIStatusForServerAsync(sid, force)
+		if a.gwMgr().TargetSupportsKongCLI(sid) {
+			a.gwMgr().RefreshKongCLIStatusForServerAsync(sid, force)
 		}
 		a.profileSync().EnsureNodeConfigLoadedAsync(sid, force)
 	case "scheduled_tasks":
@@ -512,25 +513,25 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	if st == nil || st.srvConn.statusLoading || (st.srvConn.statusLoaded && !force) {
 		return
 	}
-	if !a.hasControlBackendFor(serverID) {
+	if !a.gwMgr().HasControlBackendFor(serverID) {
 		return
 	}
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	st.srvConn.statusLoading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var status kongproto.ServerStatus
-		_, err := a.callServerNode(ctx, serverID, "management.status", nil, &status)
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.status", nil, &status)
 		if err != nil {
 			var pub kongproto.ServerStatus
-			if _, pErr := a.callServerNode(ctx, serverID, "server.status", nil, &pub); pErr == nil {
+			if _, pErr := a.gwMgr().CallServerNode(ctx, serverID, "server.status", nil, &pub); pErr == nil {
 				status = pub
 				err = nil
 			}
 		}
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.srvConn.statusLoading = false
 				return
 			}
@@ -561,11 +562,11 @@ func (a *app) acceptRemoteDeviceStatus(serverID string, status kongproto.ServerS
 		st.formState.signingIn = false
 		st.formState.pendingAuthURL = ""
 	}
-	a.gw.mu.Lock()
-	if conn := a.gw.nodes[serverID]; conn != nil {
-		conn.status = status
+	a.gw.Mu.Lock()
+	if conn := a.gw.Nodes[serverID]; conn != nil {
+		conn.Status = status
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 }
 
 func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
@@ -573,10 +574,10 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 	if st == nil || st.srvConn.pairedLoading || (st.srvConn.pairedLoaded && !force) {
 		return
 	}
-	if !a.hasControlBackendFor(serverID) {
+	if !a.gwMgr().HasControlBackendFor(serverID) {
 		return
 	}
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	st.srvConn.pairedLoading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -584,9 +585,9 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 		var out struct {
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
-		_, err := a.callServerNode(ctx, serverID, "management.pairing.list", nil, &out)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.pairing.list", nil, &out)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.srvConn.pairedLoading = false
 				return
 			}
@@ -605,18 +606,18 @@ func (a *app) refreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 	if st == nil || st.srvConn.remoteHostLoading || (st.srvConn.remoteHostLoaded && !force) {
 		return
 	}
-	if !a.hasControlBackendFor(serverID) {
+	if !a.gwMgr().HasControlBackendFor(serverID) {
 		return
 	}
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	st.srvConn.remoteHostLoading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := a.callServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.srvConn.remoteHostLoading = false
 				return
 			}
@@ -638,10 +639,10 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 	if st == nil {
 		return
 	}
-	if !a.hasControlBackendFor(serverID) {
+	if !a.gwMgr().HasControlBackendFor(serverID) {
 		return
 	}
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 
 	if !st.codexAgyBins.codexBinaryLoading && (!st.codexAgyBins.codexBinaryLoaded || force) {
 		st.codexAgyBins.codexBinaryLoading = true
@@ -649,9 +650,9 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentproto.ProviderBinaryState
-			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &bin)
+			_, err := a.gwMgr().CallServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &bin)
 			a.runOnCodexBinaryMain(func() {
-				if a.serverGenFor(serverID) != gen {
+				if a.gwMgr().ServerGenFor(serverID) != gen {
 					st.codexAgyBins.codexBinaryLoading = false
 					return
 				}
@@ -671,9 +672,9 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var bin agentproto.ProviderBinaryState
-			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &bin)
+			_, err := a.gwMgr().CallServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &bin)
 			a.runOnCodexBinaryMain(func() {
-				if a.serverGenFor(serverID) != gen {
+				if a.gwMgr().ServerGenFor(serverID) != gen {
 					st.codexAgyBins.agyBinaryLoading = false
 					return
 				}
@@ -693,9 +694,9 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			var m map[string]agentproto.ProviderBinaryState
-			_, err := a.callServerNode(ctx, serverID, "provider.binary.list", nil, &m)
+			_, err := a.gwMgr().CallServerNode(ctx, serverID, "provider.binary.list", nil, &m)
 			a.runOnCodexBinaryMain(func() {
-				if a.serverGenFor(serverID) != gen {
+				if a.gwMgr().ServerGenFor(serverID) != gen {
 					st.extKongBins.extCLILoading = false
 					return
 				}
@@ -706,9 +707,9 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 					}
 					st.extKongBins.extCLIs = m
 					st.extKongBins.extCLILoaded = true
-					a.ensureExtCLIMaps()
-					a.agent.binExtB.extBinariesByServer[serverID] = m
-					a.agent.binExtB.extBinariesServerLoaded[serverID] = true
+					a.gwMgr().EnsureExtCLIMaps()
+					a.agent.binExtB.ExtBinariesByServer[serverID] = m
+					a.agent.binExtB.ExtBinariesServerLoaded[serverID] = true
 				}
 				a.invalidateAllWindows()
 			})
@@ -733,9 +734,9 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var out kongrpc.PluginCatalogOutput
-			_, err := a.callServerNode(ctx, serverID, "plugin.catalog", nil, &out)
-			a.runServerMain(func() {
-				if a.serverGenFor(serverID) != gen {
+			_, err := a.gwMgr().CallServerNode(ctx, serverID, "plugin.catalog", nil, &out)
+			a.gwMgr().RunServerMain(func() {
+				if a.gwMgr().ServerGenFor(serverID) != gen {
 					st.extCatalogState.extLoading = false
 					return
 				}
@@ -803,14 +804,14 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 		a.invalidateAllWindows()
 		return
 	}
-	if nc, hasNC := a.nodeConfigFor(localServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
+	if nc, hasNC := a.gwMgr().NodeConfigFor(localServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
 		nc.Integrations.FavoriteModels = nil
-		a.storeNodeConfig(localServerID, nc)
+		a.gwMgr().StoreNodeConfig(localServerID, nc)
 		if a.persistSettings && a.gateway() != nil {
 			a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 		}
 	}
-	if integrationsChanged && a.hasControlBackendFor(localServerID) {
+	if integrationsChanged && a.gwMgr().HasControlBackendFor(localServerID) {
 		a.configureCodexBinaryConfig(agentproto.ProviderBinaryConfig{
 			Mode:               agentproto.BinaryModeAuto,
 			Channel:            agentproto.BinaryChannelStable,
@@ -823,7 +824,7 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
 			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
 		})
-		a.configureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
+		a.gwMgr().ConfigureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
 	}
 	a.syncAgentExperimentalSettings()
 	a.syncAgentArchivePolicySettings()

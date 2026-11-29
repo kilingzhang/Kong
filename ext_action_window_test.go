@@ -49,8 +49,8 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 		}, nil
 	})
 	a := newApp()
-	a.server.client = cli
-	a.server.connected = true
+	a.server.Client = cli
+	a.server.Connected = true
 	updates := make(chan func(), 4)
 	a.subsystems.extDispatchMain = func(f func()) { updates <- f }
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })

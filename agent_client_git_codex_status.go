@@ -79,13 +79,13 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	}
 	projSID, _ := splitServerEntityID(projectID)
 	a.ensureModelCatalogsForServerAsync(projSID)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	// Switch the sidebar's active project cleanly.
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	a.pinOtherUnboundPaneProjects(blockID)
 	a.agent.sidebarSearch.SelectedProjectID = projectID
 	a.agent.sidebarSearch.SelectedProjectAuto = false
-	a.setRememberedNewSessionProjectID(projectID)
+	a.gwMgr().SetRememberedNewSessionProjectID(projectID)
 	delete(a.agent.collapsedProjects, projectID)
 	if blockID != "" {
 		pv := a.agent.ensurePaneView(blockID)
@@ -176,7 +176,7 @@ func (a *app) agentCachedGitBranchForProject(proj agentproto.Project) (string, b
 		return "", false
 	}
 	normSID := normalizeServerID(sid)
-	if !a.usesGatewayFS(normSID) {
+	if !a.gwMgr().UsesGatewayFS(normSID) {
 		return a.agentGitBranchForServer(normSID, cleanRoot)
 	}
 	if a.agent.statCaches.gitBranchCache == nil {
@@ -194,7 +194,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		return "", false
 	}
 	sid := normalizeServerID(serverID)
-	remoteFS := a.usesGatewayFS(sid)
+	remoteFS := a.gwMgr().UsesGatewayFS(sid)
 	cacheKey := qualifyServerEntityID(sid, cleanRoot)
 	if a.agent.statCaches.gitBranchCache == nil {
 		a.agent.statCaches.gitBranchCache = make(map[string]*agentGitBranchEntry)
@@ -223,7 +223,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		}
 		return branch, isRepo
 	}
-	if remoteFS && !a.hasControlBackendFor(sid) {
+	if remoteFS && !a.gwMgr().HasControlBackendFor(sid) {
 		if entry != nil {
 			return entry.branch, entry.isRepo
 		}
@@ -235,16 +235,16 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 	}
 	if !entry.loading {
 		entry.loading = true
-		gen := a.serverGenFor(sid)
+		gen := a.gwMgr().ServerGenFor(sid)
 		run := func(target, key string) {
 			var branch string
 			var isRepo bool
 			var fetchErr error
-			if remoteFS || a.hasControlBackendFor(sid) {
-				if a.hasControlBackendFor(sid) {
+			if remoteFS || a.gwMgr().HasControlBackendFor(sid) {
+				if a.gwMgr().HasControlBackendFor(sid) {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 					var info kongrpc.FSGitInfoOutput
-					_, err := a.callServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
+					_, err := a.gwMgr().CallServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
 					cancel()
 					if err == nil {
 						branch = info.Branch
@@ -253,7 +253,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 						fetchErr = err
 					}
 				} else {
-					fetchErr = hostNotConnectedError{serverID: sid}
+					fetchErr = hostNotConnectedError{ServerID: sid}
 				}
 			} else {
 				branch, isRepo = resolveGitBranchFromDisk(target)
@@ -262,7 +262,7 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 				if a.agent.statCaches.gitBranchCache == nil {
 					a.agent.statCaches.gitBranchCache = make(map[string]*agentGitBranchEntry)
 				}
-				if remoteFS && a.serverGenFor(sid) != gen {
+				if remoteFS && a.gwMgr().ServerGenFor(sid) != gen {
 					if cur := a.agent.statCaches.gitBranchCache[key]; cur != nil {
 						cur.loading = false
 					}

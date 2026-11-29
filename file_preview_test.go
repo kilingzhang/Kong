@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -950,8 +951,8 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "local-host"}
 
 	hostARec := kongproto.HostRecord{ID: "host-a", Label: "offline-box"}
 	hostBRec := kongproto.HostRecord{ID: "gpu-box", Label: "lab-pc-01", Endpoints: []string{"unix://" + host.socket}}
@@ -963,32 +964,32 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	projB := agentproto.Project{ID: "proj-b", Name: "utility-x-cli", RootPath: remoteRoot}
 	sessB := agentproto.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
 
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{hostARec, hostBRec}
-	a.gw.nodes["host-a"] = &meshNodeState{serverConnState: serverConnState{
-		record:    hostARec,
-		connected: false,
-		status:    kongproto.ServerStatus{HostID: "remote-a-host"},
-		agentIndex: qualifyAgentIndex("host-a", agentproto.IndexSnapshot{
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{hostARec, hostBRec}
+	a.gw.Nodes["host-a"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:    hostARec,
+		Connected: false,
+		Status:    kongproto.ServerStatus{HostID: "remote-a-host"},
+		AgentIndex: gateway.QualifyAgentIndex("host-a", agentproto.IndexSnapshot{
 			Projects: []agentproto.Project{projA},
 			Sessions: []agentproto.Session{sessA},
 		}),
 	}}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
-		record:        hostBRec,
-		client:        host.client,
-		connected:     true,
-		transportKind: "ssh",
-		status:        remoteStatus,
-		agentIndex: qualifyAgentIndex("gpu-box", agentproto.IndexSnapshot{
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        hostBRec,
+		Client:        host.client,
+		Connected:     true,
+		TransportKind: "ssh",
+		Status:        remoteStatus,
+		AgentIndex: gateway.QualifyAgentIndex("gpu-box", agentproto.IndexSnapshot{
 			Projects: []agentproto.Project{projB},
 			Sessions: []agentproto.Session{sessB},
 		}),
 	}}
-	a.gw.mu.Unlock()
-	a.rebuildMergedAgentIndex()
+	a.gw.Mu.Unlock()
+	a.gwMgr().RebuildMergedAgentIndex()
 
-	if !a.usesGatewayFS("gpu-box") || a.canOpenInLocalHostShell("gpu-box") {
+	if !a.gwMgr().UsesGatewayFS("gpu-box") || a.gwMgr().CanOpenInLocalHostShell("gpu-box") {
 		t.Fatal("expected usesGatewayFS(gpu-box) == true")
 	}
 
@@ -1104,24 +1105,24 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
 	a := newApp()
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "local-host"}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-stat-host"
 	hostRec := kongproto.HostRecord{ID: "gpu-box", Label: "gpu-box", Endpoints: []string{"unix://" + cfg.SocketPath}}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{hostRec}
-	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
-		record:        hostRec,
-		client:        cli,
-		connected:     true,
-		transportKind: "ssh",
-		status:        remoteStatus,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{hostRec}
+	a.gw.Nodes["gpu-box"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        hostRec,
+		Client:        cli,
+		Connected:     true,
+		TransportKind: "ssh",
+		Status:        remoteStatus,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	for _, invalid := range []string{"", "relative/token.go", "/has\x00nul"} {
-		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", invalid); exists || pending {
+		if exists, pending := a.gwMgr().AgentCachedFileExistsForServer("gpu-box", invalid); exists || pending {
 			t.Fatalf("expected invalid path %q -> (false, false), got (%v, %v)", invalid, exists, pending)
 		}
 	}
@@ -1130,7 +1131,7 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 	}
 
 	for i := 0; i < 15; i++ {
-		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", "/transient-err"); exists || pending {
+		if exists, pending := a.gwMgr().AgentCachedFileExistsForServer("gpu-box", "/transient-err"); exists || pending {
 			t.Fatalf("transient err check %d = (%v, %v), want (false, false)", i, exists, pending)
 		}
 	}
@@ -1139,7 +1140,7 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 	}
 
 	for i := 0; i < 15; i++ {
-		if exists, pending := a.agentCachedFileExistsForServer("gpu-box", "/bad-path"); exists || pending {
+		if exists, pending := a.gwMgr().AgentCachedFileExistsForServer("gpu-box", "/bad-path"); exists || pending {
 			t.Fatalf("bad_request check %d = (%v, %v), want (false, false)", i, exists, pending)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
@@ -193,7 +194,7 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 		Loaded:          true,
 		LoadedAgent:     "codex",
 		LoadedProjectID: proj.ID,
-		LoadedGen:       a.serverGenFor(localServerID),
+		LoadedGen:       a.gwMgr().ServerGenFor(localServerID),
 		Selected:        map[string]bool{},
 		Candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser", Model: "gpt-5.4"},
@@ -275,7 +276,7 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 		Loaded:          true,
 		LoadedAgent:     "codex",
 		LoadedProjectID: proj.ID,
-		LoadedGen:       a.serverGenFor(localServerID),
+		LoadedGen:       a.gwMgr().ServerGenFor(localServerID),
 		Selected:        map[string]bool{"thr-1": true},
 		Candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser for streaming tokens", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(18*time.Minute/time.Millisecond)},
@@ -341,8 +342,8 @@ func (a *app) historyImportRun() {
 
 func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
-	defer a.shutdownRemoteHub()
+	a.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	fg := newFakeGateway("host:local")
 	newProj := agentproto.Project{ID: "proj-new", Name: "DeepFace", RootPath: `F:\DeepFace`, CreatedAt: 200, UpdatedAt: 200}
@@ -353,7 +354,7 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	a.setTestGateway(fg)
 
 	existingProj := agentproto.Project{ID: "proj-old", Name: "Old", RootPath: `C:\Users\dev`, CreatedAt: 100, UpdatedAt: 100}
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 5,
 		Projects: []agentproto.Project{existingProj},
 	})
@@ -370,8 +371,8 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	if pv := a.agent.ensurePaneView(blkID); pv.targetProjectID != newProj.ID {
 		t.Fatalf("expected pane targetProjectID=%q, got %q", newProj.ID, pv.targetProjectID)
 	}
-	if a.gw.localAgentIndex.Revision != 5 {
-		t.Fatalf("expected localAgentIndex.Revision to remain 5 until delta arrives, got %d", a.gw.localAgentIndex.Revision)
+	if a.gw.LocalAgentIndex.Revision != 5 {
+		t.Fatalf("expected localAgentIndex.Revision to remain 5 until delta arrives, got %d", a.gw.LocalAgentIndex.Revision)
 	}
 
 	// Arriving agent_index_delta must still apply cleanly without a revision mismatch.
@@ -391,22 +392,22 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 
 func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 	a := newApp()
-	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
-	defer a.shutdownRemoteHub()
+	a.server.Cfg = daemonctl.Config{StateDir: t.TempDir()}
+	defer a.gwMgr().ShutdownRemoteHub()
 
 	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
 
 	const sid = "host:magic"
-	a.gw.nodes[sid] = &meshNodeState{
+	a.gw.Nodes[sid] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: sid, InstanceID: "magic-inst-1", Online: true},
-		inMesh:  true,
-		serverConnState: serverConnState{
-			record:     kongproto.HostRecord{ID: sid, Label: "kong-build-pc"},
-			connected:  true,
-			gen:        1,
-			agentIndex: qualifyAgentIndex(sid, agentproto.IndexSnapshot{Revision: 10, Projects: []agentproto.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
+		InMesh:  true,
+		ServerConnState: serverConnState{
+			Record:     kongproto.HostRecord{ID: sid, Label: "kong-build-pc"},
+			Connected:  true,
+			Gen:        1,
+			AgentIndex: gateway.QualifyAgentIndex(sid, agentproto.IndexSnapshot{Revision: 10, Projects: []agentproto.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
 		},
 	}
 
@@ -419,7 +420,7 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 			{ID: "proj-2", Name: "DeepFace", RootPath: `F:\DeepFace`},
 		},
 	})
-	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: deltaRaw})
+	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: deltaRaw})
 
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -444,7 +445,7 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 
 func TestSettingsTargetAcceptsMeshNodeID(t *testing.T) {
 	a := newApp()
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-local", IsIngress: true, IsLocalMachine: true, Online: true},
 		{ID: "host:magic", HostID: "hostid-magic", Label: "kong-build-pc", Online: true},
 	})

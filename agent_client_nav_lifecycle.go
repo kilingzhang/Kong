@@ -365,27 +365,27 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 
 func (a *app) agentRenameSession(sessionID, title string) {
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.rename", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.rename", map[string]any{
 			"session_id": sessionID,
 			"title":      title,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
 				a.shell().QueueErrorToast(err)
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -440,19 +440,19 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 	// The sample can take a while to start, so confirm the click right away.
 	a.shell().QueueToastID(agentTitleRegenToastID, "info", a.msg().AgentRegeneratingTitle(), "", 60*time.Second)
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.regenerate_title", map[string]any{
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.regenerate_title", map[string]any{
 			"session_id": sessionID,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -460,7 +460,7 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 				a.shell().QueueErrorToast(err)
 				return
 			}
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.invalidateAllWindows()
 		})
 	})
@@ -469,17 +469,17 @@ func (a *app) agentRegenerateSessionTitle(sessionID string) {
 func (a *app) agentArchiveSession(sessionID string) {
 	a.voice().StopAllAudioAndRecording()
 	sid, _ := splitServerEntityID(sessionID)
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	a.gwMgr().EnsureServerReadyForAction(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.archive", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.gwMgr().CallAgentRPC(ctx, sid, "agent.session.archive", map[string]any{"session_id": sessionID}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if err != nil {
@@ -489,7 +489,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 			a.agentCleanupSessionPastedImages(sessionID)
 			a.deletePersistedSessionDrafts(sessionID)
 			a.closeTerminalsForSession(sessionID)
-			a.recordMutationAgentIndex(sid, out.Index)
+			a.gwMgr().RecordMutationAgentIndex(sid, out.Index)
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
@@ -522,19 +522,19 @@ func (a *app) bindCreatedAgentSession(req agentTurnSubmitRequest, bind agentCrea
 		pv.pendingOrchestrationID = ""
 	}
 	projSID, _ := splitServerEntityID(projectID)
-	a.recordMutationAgentIndex(projSID, snap)
+	a.gwMgr().RecordMutationAgentIndex(projSID, snap)
 	a.agent.sidebarSearch.SelectedProjectID = projectID
 	a.agent.sidebarSearch.SelectedProjectAuto = false
-	a.setRememberedNewSessionProjectID(projectID)
+	a.gwMgr().SetRememberedNewSessionProjectID(projectID)
 	a.agentEnsureProjectRevealed(projectID)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Hydration.NeedsHydrate = false
 	ownerSID, _ := splitServerEntityID(sess.ID)
 	catchUpCreatedReplay := false
-	if alreadyAttached && a.hasControlBackendFor(ownerSID) {
+	if alreadyAttached && a.gwMgr().HasControlBackendFor(ownerSID) {
 		a.agent.attached[sess.ID] = true
-		if lastSeq > sv.LastSeq && !a.isInlineTestGateway() {
+		if lastSeq > sv.LastSeq && !a.gwMgr().IsInlineTestGateway() {
 			// Initial live events up to lastSeq have not reached sv yet;
 			// replay from sv.LastSeq instead of jumping past them.
 			catchUpCreatedReplay = true
@@ -760,7 +760,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 		return
 	}
 	sid, rawSessionID := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	var remoteBgTaskIDs []string
 	var remoteBgDriver string
 	if sid != localServerID && rawSessionID != "" {
@@ -772,7 +772,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 			}
 		}
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		port := a.chatPort()
@@ -782,7 +782,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 			stillBgCh := make(chan bool, 1)
 			a.agentRunMain(func() {
 				stillBg := false
-				if a.serverGenFor(sid) == gen && a.hasControlBackendFor(sid) {
+				if a.gwMgr().ServerGenFor(sid) == gen && a.gwMgr().HasControlBackendFor(sid) {
 					if cur, ok := a.agentFindSession(sessionID); ok && cur.BackgroundTaskCount > 0 {
 						stillBg = true
 					}
@@ -803,7 +803,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 			}
 		}
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen || err == nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err == nil {
 				return
 			}
 			a.agent.ensureSessionView(sessionID).SetTurnError(err.Error(), "", "")
@@ -818,13 +818,13 @@ func (a *app) agentExtendTurnStall(sessionID string) {
 		return
 	}
 	sid, _ := splitServerEntityID(sessionID)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
+	gen := a.gwMgr().ServerGenFor(sid)
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		err := a.chatPort().ExtendTurnStall(ctx, sid, sessionID, 30*time.Minute)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen || err == nil {
+			if a.gwMgr().ServerGenFor(sid) != gen || err == nil {
 				return
 			}
 			a.showAgentActionFailure(sessionID, err.Error())

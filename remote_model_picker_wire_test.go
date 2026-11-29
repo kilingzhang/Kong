@@ -495,7 +495,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.motion = int(kit.MotionOff)
-	a.server.gen = 1
+	a.server.Gen = 1
 	uiSock := filepath.Join(dirLocal, "s.sock")
 	uiCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{
@@ -504,7 +504,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 			Endpoint:   "unix://" + uiSock,
 		},
 		OnEvent: func(ev kongrpc.SequencedEvent) {
-			a.handleGatewaySequencedEvent(1, ev)
+			a.gwMgr().HandleGatewaySequencedEvent(1, ev)
 		},
 	})
 	if err != nil {
@@ -518,7 +518,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 		t.Fatalf("Bootstrap: %v", err)
 	}
 	a.prefs.Interface.Language = "en"
-	a.applyConnectedGateway(gwRec, boot, localServerID, "Local", "local", 0)
+	a.gwMgr().ApplyConnectedGateway(gwRec, boot, localServerID, "Local", "local", 0)
 	a.prefs.Interface.Language = "en"
 
 	// Wait for local catalogs before switching so local Favorites are populated too.
@@ -546,9 +546,9 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 		cxSt, cxOK := a.codexStatusForServer(magicNodeID)
 		clSt, clOK := a.claudeStatusForServer(magicNodeID)
 		_, agyOK := a.antigravityStatusForServer(magicNodeID)
-		a.ensureExtCLIMaps()
-		extDone := a.agent.binExtB.extBinariesServerLoaded[magicNodeID] && !a.agent.binExtB.extBinariesServerLoading[magicNodeID]
-		_, ncOK := a.nodeConfigFor(magicNodeID)
+		a.gwMgr().EnsureExtCLIMaps()
+		extDone := a.agent.binExtB.ExtBinariesServerLoaded[magicNodeID] && !a.agent.binExtB.ExtBinariesServerLoading[magicNodeID]
+		_, ncOK := a.gwMgr().NodeConfigFor(magicNodeID)
 		if cxOK && clOK && agyOK && len(cxSt.Models) == 2 && clSt.Probed && extDone && ncOK &&
 			!a.codexLoadingForServer(magicNodeID) && !a.claudeLoadingForServer(magicNodeID) && !a.antigravityLoadingForServer(magicNodeID) {
 			break

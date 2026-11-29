@@ -25,17 +25,17 @@ func (a *app) applyCodexStatus(serverID string, st agentproto.DaemonStatus) {
 		a.agent.providerStat.daemonUpdatedAt = now
 		return
 	}
-	a.gw.mu.Lock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		if len(st.Models) == 0 && st.Error != "" && len(cur.providers.daemonStatus.Models) > 0 {
-			st.Models = cur.providers.daemonStatus.Models
+	a.gw.Mu.Lock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		if len(st.Models) == 0 && st.Error != "" && len(cur.Providers.DaemonStatus.Models) > 0 {
+			st.Models = cur.Providers.DaemonStatus.Models
 		}
-		cur.providers.daemonStatus = st
-		cur.providers.daemonLoaded = true
-		cur.providers.daemonLoading = false
-		cur.providers.daemonUpdatedAt = now
+		cur.Providers.DaemonStatus = st
+		cur.Providers.DaemonLoaded = true
+		cur.Providers.DaemonLoading = false
+		cur.Providers.DaemonUpdatedAt = now
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 }
 
 func (a *app) codexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
@@ -43,10 +43,10 @@ func (a *app) codexStatusForServer(serverID string) (agentproto.DaemonStatus, bo
 	if sid == localServerID {
 		return a.agent.providerStat.daemon, a.agent.providerStat.daemonLoaded || len(a.agent.providerStat.daemon.Models) > 0
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		return cur.providers.daemonStatus, cur.providers.daemonLoaded || len(cur.providers.daemonStatus.Models) > 0
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		return cur.Providers.DaemonStatus, cur.Providers.DaemonLoaded || len(cur.Providers.DaemonStatus.Models) > 0
 	}
 	return agentproto.DaemonStatus{}, false
 }
@@ -56,10 +56,10 @@ func (a *app) codexLoadingForServer(serverID string) bool {
 	if sid == localServerID {
 		return a.agent.providerStat.daemonLoading
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if cur := a.gw.nodes[sid]; cur != nil {
-		return cur.providers.daemonLoading
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if cur := a.gw.Nodes[sid]; cur != nil {
+		return cur.Providers.DaemonLoading
 	}
 	return false
 }
@@ -70,11 +70,11 @@ func (a *app) codexStatusStaleForServer(serverID string, maxAge time.Duration) b
 	if sid == localServerID {
 		updatedAt = a.agent.providerStat.daemonUpdatedAt
 	} else {
-		a.gw.mu.RLock()
-		if cur := a.gw.nodes[sid]; cur != nil {
-			updatedAt = cur.providers.daemonUpdatedAt
+		a.gw.Mu.RLock()
+		if cur := a.gw.Nodes[sid]; cur != nil {
+			updatedAt = cur.Providers.DaemonUpdatedAt
 		}
-		a.gw.mu.RUnlock()
+		a.gw.Mu.RUnlock()
 	}
 	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
 }
@@ -88,7 +88,7 @@ func (a *app) refreshCodexStatusAsync() {
 // opening the model picker, or reconnecting an active pane's peer).
 func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(sid, 60*time.Second) {
@@ -105,9 +105,9 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 	}
 	if sid != localServerID {
 		a.profileSync().EnsureNodeConfigLoadedAsync(sid, false)
-		a.ensureExtCLIMaps()
-		if !a.agent.binExtB.extBinariesServerLoaded[sid] {
-			a.refreshExternalCLIBinariesForServerAsync(sid)
+		a.gwMgr().EnsureExtCLIMaps()
+		if !a.agent.binExtB.ExtBinariesServerLoaded[sid] {
+			a.gwMgr().RefreshExternalCLIBinariesForServerAsync(sid)
 		}
 	}
 }
@@ -116,7 +116,7 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 // user switches to an agent tab or Favorites inside the model picker.
 func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	switch scope {
@@ -142,13 +142,13 @@ func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
 		}
 	default:
 		if kit.IsSecondaryOptionalCLIDriver(scope) {
-			a.ensureExtCLIMaps()
-			if sid != localServerID && !a.agent.binExtB.extBinariesServerLoaded[sid] {
-				a.refreshExternalCLIBinariesForServerAsync(sid)
+			a.gwMgr().EnsureExtCLIMaps()
+			if sid != localServerID && !a.agent.binExtB.ExtBinariesServerLoaded[sid] {
+				a.gwMgr().RefreshExternalCLIBinariesForServerAsync(sid)
 			}
-			key := a.externalEngineModelsKey(sid, scope)
-			if !a.agent.binExtB.extModelsLoaded[key] && !a.agent.binExtB.extModelsLoading[key] {
-				a.refreshExternalEngineModelsAsync(sid, scope, false)
+			key := a.gwMgr().ExternalEngineModelsKey(sid, scope)
+			if !a.agent.binExtB.ExtModelsLoaded[key] && !a.agent.binExtB.ExtModelsLoading[key] {
+				a.gwMgr().RefreshExternalEngineModelsAsync(sid, scope, false)
 			}
 		}
 	}
@@ -208,7 +208,7 @@ func (a *app) ensureModelCatalogsForOpenPanes() {
 
 func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	alreadyHasModels := false
@@ -219,30 +219,30 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		alreadyHasModels = len(a.agent.providerStat.daemon.Models) > 0
 		a.agent.providerStat.daemonLoading = true
 	} else {
-		a.gw.mu.Lock()
-		cur := a.gw.nodes[sid]
-		if cur == nil || cur.providers.daemonLoading {
-			a.gw.mu.Unlock()
+		a.gw.Mu.Lock()
+		cur := a.gw.Nodes[sid]
+		if cur == nil || cur.Providers.DaemonLoading {
+			a.gw.Mu.Unlock()
 			return
 		}
-		alreadyHasModels = len(cur.providers.daemonStatus.Models) > 0
-		cur.providers.daemonLoading = true
-		a.gw.mu.Unlock()
+		alreadyHasModels = len(cur.Providers.DaemonStatus.Models) > 0
+		cur.Providers.DaemonLoading = true
+		a.gw.Mu.Unlock()
 	}
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	cachedTimeout := 3 * time.Second
 	liveTimeout := 12 * time.Second
 	if sid != localServerID {
 		cachedTimeout = 8 * time.Second
 		liveTimeout = 25 * time.Second
 	}
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		// Stage 1 (SWR fast path): fetch disk/memory cached Codex models immediately
 		// without waiting for codex app-server cold startup when client has no models yet.
 		if !alreadyHasModels {
 			fastCtx, fastCancel := context.WithTimeout(context.Background(), cachedTimeout)
 			var cachedSnap agentproto.ProviderStatusSnapshot
-			_, cacheErr := a.callServerNode(fastCtx, sid, "provider.status", map[string]any{
+			_, cacheErr := a.gwMgr().CallServerNode(fastCtx, sid, "provider.status", map[string]any{
 				"driver": agentproto.EngineCodex,
 				"cached": true,
 			}, &cachedSnap)
@@ -251,7 +251,7 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 			if cacheErr == nil && len(cached.Models) > 0 {
 				snap := cached
 				applyCached := func() {
-					if a.serverGenFor(sid) != gen {
+					if a.gwMgr().ServerGenFor(sid) != gen {
 						return
 					}
 					if sid == localServerID {
@@ -260,12 +260,12 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 							a.agent.providerStat.daemonLoaded = true
 						}
 					} else {
-						a.gw.mu.Lock()
-						if cur := a.gw.nodes[sid]; cur != nil && len(cur.providers.daemonStatus.Models) == 0 {
-							cur.providers.daemonStatus = snap
-							cur.providers.daemonLoaded = true
+						a.gw.Mu.Lock()
+						if cur := a.gw.Nodes[sid]; cur != nil && len(cur.Providers.DaemonStatus.Models) == 0 {
+							cur.Providers.DaemonStatus = snap
+							cur.Providers.DaemonLoaded = true
 						}
-						a.gw.mu.Unlock()
+						a.gw.Mu.Unlock()
 					}
 					a.invalidateAllWindows()
 				}
@@ -281,18 +281,18 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
 		defer cancel()
 		var liveSnap agentproto.ProviderStatusSnapshot
-		_, err := a.callServerNode(ctx, sid, "provider.status", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineCodex,
 		}, &liveSnap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](liveSnap)
 		apply := func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				if sid != localServerID {
-					a.gw.mu.Lock()
-					if cur := a.gw.nodes[sid]; cur != nil {
-						cur.providers.daemonLoading = false
+					a.gw.Mu.Lock()
+					if cur := a.gw.Nodes[sid]; cur != nil {
+						cur.Providers.DaemonLoading = false
 					}
-					a.gw.mu.Unlock()
+					a.gw.Mu.Unlock()
 				}
 				return
 			}
@@ -304,11 +304,11 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 					a.applyCodexStatus(sid, st)
 				}
 			} else {
-				a.gw.mu.Lock()
-				if cur := a.gw.nodes[sid]; cur != nil {
-					cur.providers.daemonLoading = false
+				a.gw.Mu.Lock()
+				if cur := a.gw.Nodes[sid]; cur != nil {
+					cur.Providers.DaemonLoading = false
 				}
-				a.gw.mu.Unlock()
+				a.gw.Mu.Unlock()
 				if err == nil {
 					a.applyCodexStatus(sid, st)
 				}
@@ -325,21 +325,21 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 
 func (a *app) refreshFakeProviderStatusForServerAsync(serverID string) {
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	locale := a.currentLocale()
-	a.runAgentRPC(func() {
+	a.gwMgr().RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var snap agentproto.ProviderStatusSnapshot
-		_, err := a.callServerNode(ctx, sid, "provider.configure", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.configure", map[string]any{
 			"driver": agentproto.EngineFake,
 			"config": map[string]any{"locale": locale},
 		}, &snap)
 		if err != nil {
-			_, err = a.callServerNode(ctx, sid, "provider.status", map[string]any{
+			_, err = a.gwMgr().CallServerNode(ctx, sid, "provider.status", map[string]any{
 				"driver": agentproto.EngineFake,
 			}, &snap)
 		}
@@ -347,7 +347,7 @@ func (a *app) refreshFakeProviderStatusForServerAsync(serverID string) {
 			return
 		}
 		apply := func() {
-			if a.serverGenFor(sid) != gen {
+			if a.gwMgr().ServerGenFor(sid) != gen {
 				return
 			}
 			if a.applyProviderStatusSnapshot(sid, snap) {

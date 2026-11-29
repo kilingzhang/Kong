@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/cloudmesh"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
@@ -84,8 +85,8 @@ type app struct {
 	settingsErr         error
 	settingsErrServerID string
 	subsystems          appFeatureSubsystems
-	server              serverRuntime
-	gw                  gatewayRuntime
+	server              gateway.ServerRuntime
+	gw                  gateway.Runtime
 	nodeBridge          nodebridge.Bridge
 	layout              *workspaceLayout
 	winLifecycle        appWindowLifecycleState
@@ -120,7 +121,7 @@ func newApp() *app {
 		section:      sectionWorkspace,
 		layout:       newWorkspaceLayout(),
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
-		gw:           newGatewayRuntime(),
+		gw:           gateway.NewRuntime(),
 		agent:        newAgentFrontendState(),
 		compactNavA: appCompactPhoneState{
 			phoneOnSessionList: true,

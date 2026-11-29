@@ -159,7 +159,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg 
 }
 
 func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	hasControlBackend := a.hasControlBackendFor(localServerID)
+	hasControlBackend := a.gwMgr().HasControlBackendFor(localServerID)
 	binSt := a.currentCodexBinaryState()
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	if !hasControlBackend || (!binSt.CanInstallManaged && !active) {

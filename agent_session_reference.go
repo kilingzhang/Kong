@@ -63,7 +63,7 @@ func (a *app) sessionReferenceHostID(serverID string) string {
 	}
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		if hid := strings.TrimSpace(a.server.status.HostID); hid != "" {
+		if hid := strings.TrimSpace(a.server.Status.HostID); hid != "" {
 			return hid
 		}
 		if gw := a.gateway(); gw != nil {
@@ -71,34 +71,34 @@ func (a *app) sessionReferenceHostID(serverID string) string {
 				return hid
 			}
 		}
-		a.gw.mu.RLock()
-		defer a.gw.mu.RUnlock()
-		for _, st := range a.gw.nodes {
+		a.gw.Mu.RLock()
+		defer a.gw.Mu.RUnlock()
+		for _, st := range a.gw.Nodes {
 			if st != nil && st.Summary.IsIngress {
-				if hid := firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID); hid != "" {
+				if hid := firstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID); hid != "" {
 					return hid
 				}
 			}
 		}
 		return ""
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if st := a.gw.nodes[sid]; st != nil {
-		if hid := firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID); hid != "" {
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if st := a.gw.Nodes[sid]; st != nil {
+		if hid := firstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID); hid != "" {
 			return hid
 		}
 	}
-	for _, h := range a.gw.hosts {
+	for _, h := range a.gw.Hosts {
 		if h.ID == sid || matchesHostID(sid, h.HostID) {
 			if hid := strings.TrimSpace(h.HostID); hid != "" {
 				return hid
 			}
 		}
 	}
-	for _, st := range a.gw.nodes {
-		if st != nil && matchesHostID(sid, st.Summary.HostID, st.status.HostID, st.record.HostID) {
-			return firstNonEmptyString(st.Summary.HostID, st.status.HostID, st.record.HostID)
+	for _, st := range a.gw.Nodes {
+		if st != nil && matchesHostID(sid, st.Summary.HostID, st.Status.HostID, st.Record.HostID) {
+			return firstNonEmptyString(st.Summary.HostID, st.Status.HostID, st.Record.HostID)
 		}
 	}
 	return ""
@@ -160,9 +160,9 @@ func (a *app) resolveSessionReferenceServerID(serverID string) string {
 	if localHID := a.sessionReferenceHostID(localServerID); localHID != "" && strings.EqualFold(localHID, raw) {
 		return localServerID
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if st := a.gw.nodes[raw]; st != nil {
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if st := a.gw.Nodes[raw]; st != nil {
 		if st.Summary.IsIngress {
 			return localServerID
 		}
@@ -170,14 +170,14 @@ func (a *app) resolveSessionReferenceServerID(serverID string) string {
 	}
 	bestID := ""
 	bestOnline := false
-	for sid, st := range a.gw.nodes {
-		if st == nil || !matchesHostID(raw, st.Summary.HostID, st.status.HostID, st.record.HostID) {
+	for sid, st := range a.gw.Nodes {
+		if st == nil || !matchesHostID(raw, st.Summary.HostID, st.Status.HostID, st.Record.HostID) {
 			continue
 		}
 		if st.Summary.IsIngress {
 			return localServerID
 		}
-		online := st.connected || st.inMesh
+		online := st.Connected || st.InMesh
 		if bestID == "" || (online && !bestOnline) || (online == bestOnline && sid < bestID) {
 			bestID = sid
 			bestOnline = online
@@ -186,7 +186,7 @@ func (a *app) resolveSessionReferenceServerID(serverID string) string {
 	if bestID != "" {
 		return normalizeServerID(bestID)
 	}
-	for _, h := range a.gw.hosts {
+	for _, h := range a.gw.Hosts {
 		if h.ID == raw || matchesHostID(raw, h.HostID) {
 			return normalizeServerID(h.ID)
 		}

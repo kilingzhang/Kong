@@ -48,13 +48,13 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 	read := &agentMemorySourceRead{}
 	card.read = read
 	entries = slices.Clone(entries)
-	hasBackend := a.hasControlBackendFor(serverID)
+	hasBackend := a.gwMgr().HasControlBackendFor(serverID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var sources []agentproto.MemoryCitationSource
 		if hasBackend {
-			if _, err := a.callServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
+			if _, err := a.gwMgr().CallServerNode(ctx, serverID, "agent.memory_citations.read", entries, &sources); err != nil {
 				sources = nil
 			}
 		} else if serverID == localServerID && !a.winLifecycle.runtimeReady {

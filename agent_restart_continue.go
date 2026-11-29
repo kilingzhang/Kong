@@ -75,12 +75,12 @@ func agentSessionCanAutoContinueAfterRestart(sess agentproto.Session, serverStar
 func (a *app) agentServerProcessStartedAt(serverID string) time.Time {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		return a.server.status.StartedAt
+		return a.server.Status.StartedAt
 	}
-	a.gw.mu.RLock()
-	defer a.gw.mu.RUnlock()
-	if st := a.gw.nodes[sid]; st != nil {
-		return st.status.StartedAt
+	a.gw.Mu.RLock()
+	defer a.gw.Mu.RUnlock()
+	if st := a.gw.Nodes[sid]; st != nil {
+		return st.Status.StartedAt
 	}
 	return time.Time{}
 }

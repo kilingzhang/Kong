@@ -34,26 +34,26 @@ type remoteDesktopHost struct {
 	a *app
 }
 
-func (h *remoteDesktopHost) StateDir() string { return h.a.server.cfg.StateDir }
+func (h *remoteDesktopHost) StateDir() string { return h.a.server.Cfg.StateDir }
 
 func (h *remoteDesktopHost) RemoteHostsSnapshot() []kongproto.HostRecord {
-	return h.a.remoteHostsSnapshot()
+	return h.a.gwMgr().RemoteHostsSnapshot()
 }
 
 func (h *remoteDesktopHost) HostConnSnapshot(hostID string) (remotedesktop.HostConnInfo, bool) {
-	conn, ok := h.a.remoteConnSnapshot(hostID)
+	conn, ok := h.a.gwMgr().RemoteConnSnapshot(hostID)
 	if !ok {
 		return remotedesktop.HostConnInfo{}, false
 	}
 	return remotedesktop.HostConnInfo{
-		ActiveEndpoint: conn.activeEndpoint,
-		IrohPathKind:   conn.irohPathKind,
-		Connected:      conn.connected,
-		Connecting:     conn.connecting,
+		ActiveEndpoint: conn.ActiveEndpoint,
+		IrohPathKind:   conn.IrohPathKind,
+		Connected:      conn.Connected,
+		Connecting:     conn.Connecting,
 	}, true
 }
 
-func (h *remoteDesktopHost) ClientLabel() string { return h.a.remoteClientLabel() }
+func (h *remoteDesktopHost) ClientLabel() string { return h.a.gwMgr().RemoteClientLabel() }
 
 func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
 	if h.a != nil && !h.a.isDesktopPlatform() {
@@ -85,32 +85,32 @@ func (h *remoteDesktopHost) AskpassHandlerForHost(hostID, label string) sshaskpa
 }
 
 func (h *remoteDesktopHost) P2PDialFor(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
-	return h.a.hostTransportDialer(rec, ep)
+	return h.a.gwMgr().HostTransportDialer(rec, ep)
 }
 
 func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnapshot {
-	h.a.gw.mu.RLock()
-	store := h.a.gw.bootstrapStore
-	activeID := strings.TrimSpace(h.a.gw.activeGatewayID)
-	activeLabel := strings.TrimSpace(h.a.gw.activeGatewayLabel)
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RLock()
+	store := h.a.gw.BootstrapStore
+	activeID := strings.TrimSpace(h.a.gw.ActiveGatewayID)
+	activeLabel := strings.TrimSpace(h.a.gw.ActiveGatewayLabel)
+	h.a.gw.Mu.RUnlock()
 	return remotedesktop.IngressHostSnapshot{
 		Store:          store,
 		ActiveID:       activeID,
 		ActiveLabel:    activeLabel,
-		ServerHostID:   strings.TrimSpace(h.a.server.status.HostID),
-		ServerLabel:    h.a.server.status.HostLabel,
-		ServerNodeCard: h.a.server.status.NodeCard,
-		ServerTLSFP:    h.a.server.status.Network.TLSFingerprint,
-		ServerIrohURL:  h.a.server.status.Network.IrohRelayURL,
+		ServerHostID:   strings.TrimSpace(h.a.server.Status.HostID),
+		ServerLabel:    h.a.server.Status.HostLabel,
+		ServerNodeCard: h.a.server.Status.NodeCard,
+		ServerTLSFP:    h.a.server.Status.Network.TLSFingerprint,
+		ServerIrohURL:  h.a.server.Status.Network.IrohRelayURL,
 	}
 }
 
 func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmentSnapshot {
-	h.a.gw.mu.RLock()
-	store := h.a.gw.bootstrapStore
-	hostsCopy := slices.Clone(h.a.gw.hosts)
-	h.a.gw.mu.RUnlock()
+	h.a.gw.Mu.RLock()
+	store := h.a.gw.BootstrapStore
+	hostsCopy := slices.Clone(h.a.gw.Hosts)
+	h.a.gw.Mu.RUnlock()
 
 	regCopy := h.a.cloudMesh().RegistrySnapshot()
 
@@ -139,10 +139,10 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 	if h.a == nil || strings.TrimSpace(rec.Token) == "" {
 		return
 	}
-	h.a.gw.mu.Lock()
-	store := h.a.gw.bootstrapStore
-	for i := range h.a.gw.hosts {
-		cur := &h.a.gw.hosts[i]
+	h.a.gw.Mu.Lock()
+	store := h.a.gw.BootstrapStore
+	for i := range h.a.gw.Hosts {
+		cur := &h.a.gw.Hosts[i]
 		if (rec.HostID != "" && strings.EqualFold(cur.HostID, rec.HostID)) ||
 			(rec.ID != "" && strings.EqualFold(cur.ID, rec.ID)) {
 			cur.Token = strings.TrimSpace(rec.Token)
@@ -154,7 +154,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 			}
 		}
 	}
-	h.a.gw.mu.Unlock()
+	h.a.gw.Mu.Unlock()
 
 	if store != nil {
 		gwID := kit.FirstNonEmptyString(strings.TrimSpace(rec.ID), strings.TrimSpace(rec.HostID))
@@ -195,7 +195,7 @@ func (h *remoteDesktopHost) ThemePalette(dark bool, base kit.Palette) kit.Palett
 	return h.a.themePalette(dark, base)
 }
 func (h *remoteDesktopHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
-func (h *remoteDesktopHost) RunHubUIUpdate(fn func())  { h.a.runHubUIUpdate(fn) }
+func (h *remoteDesktopHost) RunHubUIUpdate(fn func())  { h.a.gwMgr().RunHubUIUpdate(fn) }
 func (h *remoteDesktopHost) DeferInvalidate() bool {
 	return h.a.shell().Dispatch.DeferInvalidate()
 }
@@ -484,7 +484,7 @@ func (h *shortcutsHost) VersionClipboardText(fb string) string {
 func (h *shortcutsHost) DebugSummaryClipboardText() string {
 	return h.a.shell().DebugSummaryClipboardText()
 }
-func (h *shortcutsHost) ClientStateConfigPath() string { return clientStateConfigPath() }
+func (h *shortcutsHost) ClientStateConfigPath() string { return gateway.ClientStateConfigPath() }
 func (h *shortcutsHost) ActionBlockedToast(title, body string) {
 	h.a.shell().ActionBlockedToast(title, body)
 }

@@ -27,8 +27,8 @@ func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
 		t.Fatal("missing tray-server-start item when disconnected")
 	}
 
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
 	m = a.shell().TrayMenu()
 	if item := m.ItemByID("tray-server-stop"); item == nil || item.Click == nil {
 		t.Fatal("missing tray-server-stop item when connected")
@@ -42,9 +42,9 @@ func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
 func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.connLife.adopted = true
-	a.server.status = kongproto.ServerStatus{
+	a.server.Connected = true
+	a.server.ConnLife.Adopted = true
+	a.server.Status = kongproto.ServerStatus{
 		Running:     true,
 		PID:         9876,
 		InstanceID:  "inst-1234567890",
@@ -99,12 +99,12 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 		t.Fatalf("connect 1: %v", err)
 	}
 	a := newApp()
-	a.server.cfg = cfg
-	a.server.client = c1
-	a.server.connected = true
-	a.server.status = boot1.ServerStatus
+	a.server.Cfg = cfg
+	a.server.Client = c1
+	a.server.Connected = true
+	a.server.Status = boot1.ServerStatus
 
-	a.disconnectServerClient()
+	a.gwMgr().DisconnectServerClient()
 
 	c2, boot2, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
@@ -126,22 +126,22 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 func TestServerCommandsRequirePermissionAndAllowlistedAction(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	if err := a.executeServerCommand(kongproto.ClientCommand{Action: "sidebar.toggle"}); err == nil {
+	if err := a.gwMgr().ExecuteServerCommand(kongproto.ClientCommand{Action: "sidebar.toggle"}); err == nil {
 		t.Fatal("command accepted without permission")
 	}
 	a.prefs.Server.RemoteControl = true
 	for _, cmd := range []kongproto.ClientCommand{{Action: "shell.exec"}, {Action: "sidebar.toggle", Argument: "unexpected"}, {Action: "workspace.navigate", Argument: "invalid"}} {
-		if err := a.executeServerCommand(cmd); err == nil {
+		if err := a.gwMgr().ExecuteServerCommand(cmd); err == nil {
 			t.Fatalf("unsupported command accepted: %+v", cmd)
 		}
 	}
-	if err := a.executeServerCommand(kongproto.ClientCommand{Action: "workspace.navigate", Argument: sectionAppearance}); err != nil {
+	if err := a.gwMgr().ExecuteServerCommand(kongproto.ClientCommand{Action: "workspace.navigate", Argument: sectionAppearance}); err != nil {
 		t.Fatal(err)
 	}
 	if a.section != sectionAppearance {
 		t.Fatal("navigation was not applied")
 	}
-	if err := a.executeServerCommand(kongproto.ClientCommand{Action: "sidebar.toggle"}); err != nil {
+	if err := a.gwMgr().ExecuteServerCommand(kongproto.ClientCommand{Action: "sidebar.toggle"}); err != nil {
 		t.Fatal(err)
 	}
 	if !a.collapsed {
@@ -152,15 +152,15 @@ func TestServerCommandsRequirePermissionAndAllowlistedAction(t *testing.T) {
 func TestServerStatusRefreshPreservesUnsubmittedText(t *testing.T) {
 	a := newApp()
 	st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{Hostname: "saved", ControlURL: "https://controlplane.tailscale.com"}}
-	a.acceptServerStatus(st)
-	a.server.prefsSync.draft.Hostname = "editing"
-	a.acceptServerStatus(st)
-	if a.server.prefsSync.draft.Hostname != "editing" {
+	a.gwMgr().AcceptServerStatus(st)
+	a.server.PrefsSync.Draft.Hostname = "editing"
+	a.gwMgr().AcceptServerStatus(st)
+	if a.server.PrefsSync.Draft.Hostname != "editing" {
 		t.Fatal("periodic refresh discarded current edit")
 	}
 	st.Settings.Hostname = "changed-elsewhere"
-	a.acceptServerStatus(st)
-	if a.server.prefsSync.draft.Hostname != "changed-elsewhere" {
+	a.gwMgr().AcceptServerStatus(st)
+	if a.server.PrefsSync.Draft.Hostname != "changed-elsewhere" {
 		t.Fatal("external settings change was not reflected")
 	}
 }
@@ -168,12 +168,12 @@ func TestServerStatusRefreshPreservesUnsubmittedText(t *testing.T) {
 func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.prefsSync.draft.TailscaleEnabled = true
-	a.server.prefsSync.draft.TailscaleMode = "tsnet"
-	a.server.status.Settings.TailscaleEnabled = true
-	a.server.status.Settings.TailscaleMode = "tsnet"
-	a.server.status.Network = kongproto.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
+	a.server.Connected = true
+	a.server.PrefsSync.Draft.TailscaleEnabled = true
+	a.server.PrefsSync.Draft.TailscaleMode = "tsnet"
+	a.server.Status.Settings.TailscaleEnabled = true
+	a.server.Status.Settings.TailscaleMode = "tsnet"
+	a.server.Status.Network = kongproto.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.subsystems.devices.RenderDevicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
@@ -191,8 +191,8 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 func TestServerSmallMTUWarningNamesInterfacesAndRecommendedMTU(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.status.Network = kongproto.NetworkStatus{
+	a.server.Connected = true
+	a.server.Status.Network = kongproto.NetworkStatus{
 		SmallMTUWarning:     true,
 		SmallMTURequired:    1360,
 		SmallMTURecommended: 1200,
@@ -281,8 +281,8 @@ func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T
 func TestServerAddressCopyShowsFeedback(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.server.status.Network.Address = "https://kong.test.ts.net"
+	a.server.Connected = true
+	a.server.Status.Network.Address = "https://kong.test.ts.net"
 	a.settings.NavigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.subsystems.devices.RenderDevicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
@@ -290,7 +290,7 @@ func TestServerAddressCopyShowsFeedback(t *testing.T) {
 	if err := tt.Click("Copy"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.Clipboard() != a.server.status.Network.Address {
+	if tt.Clipboard() != a.server.Status.Network.Address {
 		t.Fatal("copy did not write actual remote address")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Copied"); !ok {
@@ -306,29 +306,29 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 		t.Run(field.label, func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
-			a.server.connected = true
+			a.server.Connected = true
 			a.settings.NavigateSubpage("network_advanced")
 			st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
-			a.acceptServerStatus(st)
+			a.gwMgr().AcceptServerStatus(st)
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
 				ui.Column(c).Fill().Children(func() { a.subsystems.devices.RenderDevicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 			}, 680, 1700)
 			focusServerTestField(t, tt, field.label)
 			tt.Key(ui.Super, ui.KeyA)
 			tt.Type(field.value)
-			if a.server.prefsSync.settingsQueued {
+			if a.server.PrefsSync.SettingsQueued {
 				t.Fatal("typing submitted an operation before focus left")
 			}
 			updated := st
 			updated.Settings.Hostname = "changed-elsewhere"
-			a.acceptServerStatus(updated)
+			a.gwMgr().AcceptServerStatus(updated)
 			tt.Frame()
-			actual := a.server.prefsSync.draft.Hostname
+			actual := a.server.PrefsSync.Draft.Hostname
 			if actual != field.value {
-				t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.prefsSync.settingsDirty)
+				t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.PrefsSync.SettingsDirty)
 			}
 			tt.Key(0, ui.KeyTab)
-			if !a.server.prefsSync.settingsQueued {
+			if !a.server.PrefsSync.SettingsQueued {
 				t.Fatal("leaving edited field did not queue a commit")
 			}
 		})
@@ -338,10 +338,10 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
+	a.server.Connected = true
 	a.settings.NavigateSubpage("network_advanced")
 	st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
-	a.acceptServerStatus(st)
+	a.gwMgr().AcceptServerStatus(st)
 	shown := true
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
@@ -352,7 +352,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	}, 680, 1500)
 	focusServerTestField(t, tt, "Preferred Hostname")
 	tt.Key(0, ui.KeyTab)
-	if a.server.prefsSync.settingsQueued || a.server.prefsSync.clientQueued {
+	if a.server.PrefsSync.SettingsQueued || a.server.PrefsSync.ClientQueued {
 		t.Fatal("unchanged focus loss submitted settings")
 	}
 	focusServerTestField(t, tt, "Preferred Hostname")
@@ -360,31 +360,31 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	tt.Type("leaving-server")
 	shown = false
 	tt.Frame()
-	if !a.server.prefsSync.settingsQueued {
+	if !a.server.PrefsSync.SettingsQueued {
 		t.Fatal("leaving Server page discarded an unsubmitted edit")
 	}
 }
 
 func TestServerRepeatedCommitMatchesInFlightSnapshot(t *testing.T) {
 	a := newApp()
-	a.server.prefsSync.draft = kongproto.ServerSettings{Hostname: "in-flight"}
-	snapshot := a.server.prefsSync.draft
-	a.server.prefsSync.settingsInFlight = &snapshot
-	a.applyServerSettings()
-	a.applyServerSettings()
-	if a.server.prefsSync.settingsQueued {
+	a.server.PrefsSync.Draft = kongproto.ServerSettings{Hostname: "in-flight"}
+	snapshot := a.server.PrefsSync.Draft
+	a.server.PrefsSync.SettingsInFlight = &snapshot
+	a.gwMgr().ApplyServerSettings()
+	a.gwMgr().ApplyServerSettings()
+	if a.server.PrefsSync.SettingsQueued {
 		t.Fatal("repeated blur queued an identical settings request")
 	}
 	desired := a.prefs.Server
-	a.server.prefsSync.clientInFlight = &desired
+	a.server.PrefsSync.ClientInFlight = &desired
 	a.updateServerClientPreferences()
 	a.updateServerClientPreferences()
-	if a.server.prefsSync.clientQueued {
+	if a.server.PrefsSync.ClientQueued {
 		t.Fatal("repeated blur queued an identical client request")
 	}
-	a.server.prefsSync.draft.Hostname = "newer-edit"
-	a.applyServerSettings()
-	if !a.server.prefsSync.settingsQueued {
+	a.server.PrefsSync.Draft.Hostname = "newer-edit"
+	a.gwMgr().ApplyServerSettings()
+	if !a.server.PrefsSync.SettingsQueued {
 		t.Fatal("newer edit was not queued behind in-flight request")
 	}
 }
@@ -401,9 +401,9 @@ func focusServerTestField(t *testing.T, tt *testpreview.Tester, label string) {
 func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
+	a.server.Connected = true
 	a.settings.NavigateSubpage("network_advanced")
-	a.acceptServerStatus(kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.subsystems.devices.RenderDevicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
@@ -411,7 +411,7 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("window-blur")
 	tt.SetFocused(false)
-	if !a.server.prefsSync.settingsQueued {
+	if !a.server.PrefsSync.SettingsQueued {
 		t.Fatal("window focus loss did not commit the edited hostname")
 	}
 }
@@ -421,10 +421,10 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
-			a.server.connected = true
+			a.server.Connected = true
 			a.settings.Navigate(settingsui.CategoryIndex("devices"))
 			a.settings.NavigateSubpage("network_advanced")
-			a.acceptServerStatus(kongproto.ServerStatus{Running: true, Version: kongproto.Version, APIRevision: kongproto.APIRevision, Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
+			a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{Running: true, Version: kongproto.Version, APIRevision: kongproto.APIRevision, Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
 			tt := testpreview.NewTester(t, a.settingsView, width, 2000)
 			field, ok := tt.AccessByRole(ui.RoleTextField, "Preferred Hostname")
 			if !ok {
@@ -441,8 +441,8 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	a.acceptServerStatus(kongproto.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
+	a.server.Connected = true
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if err := tt.Click("Server Information"); err != nil {
@@ -517,12 +517,12 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connLife.stopRequested = true
-	a.server.connected = false
-	a.acceptServerStatus(kongproto.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
+	a.server.ConnLife.StopRequested = true
+	a.server.Connected = false
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	if a.server.status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
+	if a.server.Status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
 		t.Fatal("late status replaced the stopped server state")
 	}
 }
@@ -530,7 +530,7 @@ func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 func TestServerErrorStaysInItsCard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.server.connected = true
+	a.server.Connected = true
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1700)
 	tt.Frame()
@@ -543,8 +543,8 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 		t.Fatalf("expected the My Devices heading, texts=%v", tt.Texts())
 	}
 
-	a.server.lastErr = "sign-in failed: network unreachable"
-	a.server.lastErrScope = serverErrScopeTailscale
+	a.server.LastErr = "sign-in failed: network unreachable"
+	a.server.LastErrScope = serverErrScopeTailscale
 	tt.Frame()
 	r, ok := tt.Find("sign-in failed: network unreachable")
 	if !ok {
@@ -565,12 +565,12 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 		t.Fatalf("expected a dismiss control for the server error: %v", err)
 	}
 	tt.Frame()
-	if a.server.lastErr != "" || tt.HasText("sign-in failed: network unreachable") {
-		t.Fatalf("expected dismiss to clear the server error, got %q", a.server.lastErr)
+	if a.server.LastErr != "" || tt.HasText("sign-in failed: network unreachable") {
+		t.Fatalf("expected dismiss to clear the server error, got %q", a.server.LastErr)
 	}
 
-	a.server.lastErr = "server start failed"
-	a.server.lastErrScope = serverErrScopeServer
+	a.server.LastErr = "server start failed"
+	a.server.LastErrScope = serverErrScopeServer
 	tt.Frame()
 	r, ok = tt.Find("server start failed")
 	if !ok || r.Y >= tailscale.Y {
@@ -586,7 +586,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.server.connected = false
+	a.server.Connected = false
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.settings.NavigateSubpage("network_advanced")
 
@@ -596,8 +596,8 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	}
 
 	// Server running, signed out on default Tailscale control plane.
-	a.server.connected = true
-	a.acceptServerStatus(kongproto.ServerStatus{
+	a.server.Connected = true
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{
 		Running: true,
 		Settings: kongproto.ServerSettings{
 			TailscaleEnabled: true,
@@ -723,7 +723,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 
 	// Verify signed-in untagged state: single ACL switch updates both RestrictAccount and AllowTailnetMembers,
 	// and Serve=false renders "Not serving over Tailscale."
-	a.acceptServerStatus(kongproto.ServerStatus{
+	a.gwMgr().AcceptServerStatus(kongproto.ServerStatus{
 		Running: true,
 		Settings: kongproto.ServerSettings{
 			TailscaleEnabled:    true,
@@ -757,8 +757,8 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 		t.Fatalf("expected enabled checked ACL switch for untagged node, got %+v (ok=%v)", aclSw, ok)
 	}
 	tt.ClickAt(aclSw.Bounds.X+aclSw.Bounds.W/2, aclSw.Bounds.Y+aclSw.Bounds.H/2)
-	if a.server.prefsSync.draft.RestrictAccount || !a.server.prefsSync.draft.AllowTailnetMembers {
-		t.Fatalf("toggling ACL switch off must set RestrictAccount=false and AllowTailnetMembers=true, got %+v", a.server.prefsSync.draft)
+	if a.server.PrefsSync.Draft.RestrictAccount || !a.server.PrefsSync.Draft.AllowTailnetMembers {
+		t.Fatalf("toggling ACL switch off must set RestrictAccount=false and AllowTailnetMembers=true, got %+v", a.server.PrefsSync.Draft)
 	}
 
 	// Test multi-tag editing on the main Tailscale card (adding multiple chips, removing a chip, invalid hint, pending-sync notice).
@@ -767,14 +767,14 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	if err := tt.Click("Add"); err != nil {
 		t.Fatalf("click Add on main card: %v", err)
 	}
-	if a.server.prefsSync.draft.AdvertiseTags != "tag:dev,tag:remote" || !tt.HasText("tag:dev") || !tt.HasText("tag:remote") {
-		t.Fatalf("expected main card tags tag:dev,tag:remote, got %q", a.server.prefsSync.draft.AdvertiseTags)
+	if a.server.PrefsSync.Draft.AdvertiseTags != "tag:dev,tag:remote" || !tt.HasText("tag:dev") || !tt.HasText("tag:remote") {
+		t.Fatalf("expected main card tags tag:dev,tag:remote, got %q", a.server.PrefsSync.Draft.AdvertiseTags)
 	}
 	if err := tt.Click("Remove tag:remote"); err != nil {
 		t.Fatalf("click Remove tag:remote on main card: %v", err)
 	}
-	if a.server.prefsSync.draft.AdvertiseTags != "tag:dev" {
-		t.Fatalf("expected removing tag:remote to leave tag:dev, got %q", a.server.prefsSync.draft.AdvertiseTags)
+	if a.server.PrefsSync.Draft.AdvertiseTags != "tag:dev" {
+		t.Fatalf("expected removing tag:remote to leave tag:dev, got %q", a.server.PrefsSync.Draft.AdvertiseTags)
 	}
 
 	// Verify Simplified Chinese (zh-Hans) with Animation Style: Off and non-colliding Client Name label.
@@ -798,8 +798,8 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.connected = true
-	a.server.status.Network.Address = "https://kong.test.ts.net"
+	a.server.Connected = true
+	a.server.Status.Network.Address = "https://kong.test.ts.net"
 	code, err := qrcode.New("kong://pair?b=test", qrcode.Medium)
 	if err != nil {
 		t.Fatal(err)

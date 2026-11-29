@@ -73,7 +73,7 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		// a partial model list at startup. A pane that still matches the
 		// stored selection minus the dropped values is safe to re-apply;
 		// anything else is a newer user choice and stays untouched.
-		if sel, ok := a.composerSelectionForProject(projectID); ok {
+		if sel, ok := a.gwMgr().ComposerSelectionForProject(projectID); ok {
 			if composerSelectionSubsetOf(cur, sel) {
 				a.applyComposerSelectionFromProject(pv, projectID)
 			}
@@ -96,7 +96,7 @@ func (a *app) saveComposerSelectionIfChanged(pv *agentPaneView) {
 	if cur.Equal(pv.composerSelApplied) {
 		return
 	}
-	a.setComposerSelectionForProjectFull(pv.composerSelProject, cur)
+	a.gwMgr().SetComposerSelectionForProjectFull(pv.composerSelProject, cur)
 }
 
 // composerSelectionSubsetOf reports whether the pane shows the stored
@@ -144,7 +144,7 @@ func composerSelectionSubsetOf(pane, stored prefs.ComposerProjectSelection) bool
 // applyComposerSelectionFromProject loads the project's remembered selection
 // into the pane, dropping values the daemon no longer offers.
 func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID string) {
-	sel, ok := a.composerSelectionForProject(projectID)
+	sel, ok := a.gwMgr().ComposerSelectionForProject(projectID)
 	if !ok {
 		pv.pickerUI.engineOverride = ""
 		pv.pickerUI.modelOverride = ""
@@ -326,7 +326,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		// carries this project's selection.
 		pv.composerSelApplied = paneComposerProjectSelection(pv)
 	}
-	a.setComposerSelectionForProjectFull(projectID, fullSel)
+	a.gwMgr().SetComposerSelectionForProjectFull(projectID, fullSel)
 }
 
 func (a *app) agentValidComposerModelForServer(serverID, model string) string {

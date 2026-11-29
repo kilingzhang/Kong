@@ -1,0 +1,769 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/pathfmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"kong/internal/kongproto"
+)
+
+func QualifyAgentIndex(serverID string, snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return snap
+	}
+	out := snap
+	if len(snap.Projects) > 0 {
+		out.Projects = make([]agentproto.Project, len(snap.Projects))
+		for i, p := range snap.Projects {
+			p.ID = pathfmt.QualifyServerEntityID(sid, p.ID)
+			out.Projects[i] = p
+		}
+	}
+	if len(snap.Sessions) > 0 {
+		out.Sessions = make([]agentproto.Session, len(snap.Sessions))
+		for i, s := range snap.Sessions {
+			out.Sessions[i] = qualifyAgentSessionStruct(sid, s)
+		}
+	}
+	if len(snap.ArchivedSessions) > 0 {
+		out.ArchivedSessions = make([]agentproto.Session, len(snap.ArchivedSessions))
+		for i, s := range snap.ArchivedSessions {
+			out.ArchivedSessions[i] = qualifyAgentSessionStruct(sid, s)
+		}
+	}
+	return out
+}
+
+func qualifyAgentIndexDelta(serverID string, delta agentproto.IndexDelta) agentproto.IndexDelta {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return delta
+	}
+	out := delta
+	if len(delta.Projects) > 0 {
+		out.Projects = make([]agentproto.Project, len(delta.Projects))
+		for i, p := range delta.Projects {
+			p.ID = pathfmt.QualifyServerEntityID(sid, p.ID)
+			out.Projects[i] = p
+		}
+	}
+	if len(delta.UpsertedSessions) > 0 {
+		out.UpsertedSessions = make([]agentproto.Session, len(delta.UpsertedSessions))
+		for i, s := range delta.UpsertedSessions {
+			out.UpsertedSessions[i] = qualifyAgentSessionStruct(sid, s)
+		}
+	}
+	if len(delta.RemovedSessionIDs) > 0 {
+		out.RemovedSessionIDs = make([]string, len(delta.RemovedSessionIDs))
+		for i, id := range delta.RemovedSessionIDs {
+			out.RemovedSessionIDs[i] = pathfmt.QualifyServerEntityID(sid, id)
+		}
+	}
+	if len(delta.UpsertedArchivedSessions) > 0 {
+		out.UpsertedArchivedSessions = make([]agentproto.Session, len(delta.UpsertedArchivedSessions))
+		for i, s := range delta.UpsertedArchivedSessions {
+			out.UpsertedArchivedSessions[i] = qualifyAgentSessionStruct(sid, s)
+		}
+	}
+	if len(delta.RemovedArchivedSessionIDs) > 0 {
+		out.RemovedArchivedSessionIDs = make([]string, len(delta.RemovedArchivedSessionIDs))
+		for i, id := range delta.RemovedArchivedSessionIDs {
+			out.RemovedArchivedSessionIDs[i] = pathfmt.QualifyServerEntityID(sid, id)
+		}
+	}
+	return out
+}
+
+func (g *Manager) ResyncAgentIndexAsync(serverID string) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	go func() {
+		timeout := 10 * time.Second
+		if sid != LocalServerID {
+			timeout = 25 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var snap agentproto.IndexSnapshot
+		if _, err := g.CallAgentRPC(ctx, sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+			return
+		}
+		g.host.PostHubUIUpdate(func() {
+			if sid == LocalServerID {
+				g.RecordLocalAgentIndex(snap)
+				g.SyncLocalServerActiveTurnsFromIndex()
+				g.host.MaybeApplyUpdateWhenIdle()
+				g.host.MaybeAdvanceServerUpdate()
+				g.host.PruneStaleBlockSessions()
+				g.host.SyncAgentAttachments()
+			} else {
+				g.RecordServerAgentIndex(sid, snap)
+			}
+			g.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+func qualifyAgentSessionStruct(sid string, s agentproto.Session) agentproto.Session {
+	if sid == LocalServerID {
+		return s
+	}
+	s.ID = pathfmt.QualifyServerEntityID(sid, s.ID)
+	s.ProjectID = pathfmt.QualifyServerEntityID(sid, s.ProjectID)
+	if s.Lineage.ForkedFromID != "" {
+		s.Lineage.ForkedFromID = pathfmt.QualifyServerEntityID(sid, s.Lineage.ForkedFromID)
+	}
+	if s.Lineage.ParentSessionID != "" {
+		s.Lineage.ParentSessionID = pathfmt.QualifyServerEntityID(sid, s.Lineage.ParentSessionID)
+	}
+	if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
+		sc := s.SideChat.Clone()
+		sc.MergeBackSourceSessionID = pathfmt.QualifyServerEntityID(sid, sc.MergeBackSourceSessionID)
+		s.SideChat = sc
+	}
+	return s
+}
+
+func qualifyAgentSessionEvent(serverID string, ev agentproto.SessionEvent) agentproto.SessionEvent {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return ev
+	}
+	ev.SessionID = pathfmt.QualifyServerEntityID(sid, ev.SessionID)
+	if ev.Request != nil {
+		reqCopy := *ev.Request
+		if reqCopy.SessionID != "" {
+			reqCopy.SessionID = pathfmt.QualifyServerEntityID(sid, reqCopy.SessionID)
+		}
+		if reqCopy.SubagentSessionID != "" {
+			reqCopy.SubagentSessionID = pathfmt.QualifyServerEntityID(sid, reqCopy.SubagentSessionID)
+		}
+		ev.Request = &reqCopy
+	}
+	if ev.Item != nil && len(ev.Item.Subagents) > 0 {
+		itemCopy := *ev.Item
+		itemCopy.Subagents = slices.Clone(itemCopy.Subagents)
+		for i := range itemCopy.Subagents {
+			if itemCopy.Subagents[i].SessionID != "" {
+				itemCopy.Subagents[i].SessionID = pathfmt.QualifyServerEntityID(sid, itemCopy.Subagents[i].SessionID)
+			}
+		}
+		ev.Item = &itemCopy
+	}
+	if len(ev.TurnItems) > 0 {
+		itemsCopy := slices.Clone(ev.TurnItems)
+		for i := range itemsCopy {
+			if len(itemsCopy[i].Subagents) > 0 {
+				subs := slices.Clone(itemsCopy[i].Subagents)
+				for j := range subs {
+					if subs[j].SessionID != "" {
+						subs[j].SessionID = pathfmt.QualifyServerEntityID(sid, subs[j].SessionID)
+					}
+				}
+				itemsCopy[i].Subagents = subs
+			}
+		}
+		ev.TurnItems = itemsCopy
+	}
+	return ev
+}
+
+func qualifyTerminalInfos(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID || len(list) == 0 {
+		return slices.Clone(list)
+	}
+	out := make([]kongproto.SessionInfo, len(list))
+	for i, info := range list {
+		info.ID = pathfmt.QualifyServerEntityID(sid, info.ID)
+		info.ProjectID = pathfmt.QualifyServerEntityID(sid, info.ProjectID)
+		info.AgentSessionID = pathfmt.QualifyServerEntityID(sid, info.AgentSessionID)
+		out[i] = info
+	}
+	return out
+}
+
+func QualifySingleTerminalInfo(serverID string, info kongproto.SessionInfo) kongproto.SessionInfo {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return info
+	}
+	info.ID = pathfmt.QualifyServerEntityID(sid, info.ID)
+	if info.ProjectID != "" {
+		info.ProjectID = pathfmt.QualifyServerEntityID(sid, info.ProjectID)
+	}
+	if info.AgentSessionID != "" {
+		info.AgentSessionID = pathfmt.QualifyServerEntityID(sid, info.AgentSessionID)
+	}
+	return info
+}
+
+func (g *Manager) RouteAgentRPC(defaultServerID string, params any) (serverID string, wireParams any) {
+	serverID = pathfmt.NormalizeServerID(defaultServerID)
+	if params == nil {
+		return serverID, nil
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return serverID, params
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return serverID, params
+	}
+	if explicitSID, ok := m["server_id"].(string); ok && strings.TrimSpace(explicitSID) != "" {
+		serverID = pathfmt.NormalizeServerID(explicitSID)
+		delete(m, "server_id")
+	}
+	idFields := []string{
+		"session_id", "sessionId",
+		"project_id", "projectId",
+		"parent_session_id", "parentSessionId",
+		"origin_session_id", "originSessionId",
+		"target_session_id", "targetSessionId",
+	}
+	mutated := false
+	for _, field := range idFields {
+		val, ok := m[field].(string)
+		if !ok || val == "" {
+			continue
+		}
+		if sid, rawID := pathfmt.SplitServerEntityID(val); sid != LocalServerID {
+			serverID = sid
+			m[field] = rawID
+			mutated = true
+		}
+	}
+	if !mutated && serverID == LocalServerID {
+		return LocalServerID, params
+	}
+	rewritten, err := json.Marshal(m)
+	if err != nil {
+		return serverID, params
+	}
+	return serverID, json.RawMessage(rewritten)
+}
+
+type HostNotConnectedError struct {
+	ServerID string
+}
+
+func (e HostNotConnectedError) Error() string {
+	if pathfmt.NormalizeServerID(e.ServerID) == LocalServerID {
+		return "not connected to local Kong server"
+	}
+	return "not connected to host " + e.ServerID
+}
+
+func (g *Manager) FormatAppError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var hErr HostNotConnectedError
+	if errors.As(err, &hErr) {
+		sid := pathfmt.NormalizeServerID(hErr.ServerID)
+		if sid == LocalServerID {
+			return g.host.Msg().AgentStatusOffline()
+		}
+		return g.host.Msg().RemoteHostNotConnected(g.ServerLabel(sid))
+	}
+	return strings.TrimSpace(err.Error())
+}
+
+// callAgentRPC routes an agent RPC to the owning mesh node strictly over Kong's
+// single active GatewayClient.
+func (g *Manager) CallAgentRPC(ctx context.Context, defaultServerID, method string, params any, target any) (string, error) {
+	sid, _, err := g.CallAgentRPCWithGeneration(ctx, defaultServerID, method, params, target)
+	return sid, err
+}
+
+func (g *Manager) CallAgentRPCWithGeneration(ctx context.Context, defaultServerID, method string, params any, target any) (string, uint64, error) {
+	sid, wireParams := g.RouteAgentRPC(defaultServerID, params)
+	gen := g.ServerGenFor(sid)
+
+	gw := g.Gateway()
+	if gw == nil && sid == LocalServerID && g.host.IsRuntimeReady() {
+		if waited, err := g.AwaitLocalConnectClient(ctx); err == nil && waited != nil {
+			gw = WrapKongdClient(waited)
+		}
+	}
+	if gw == nil || !gw.Connected() {
+		if cli := g.ServerClientFor(sid); cli != nil {
+			var decode func(json.RawMessage) error
+			if target != nil {
+				decode = func(raw json.RawMessage) error {
+					if sid != LocalServerID {
+						raw = QualifyAgentRawPayload(sid, raw)
+					}
+					return json.Unmarshal(raw, target)
+				}
+			}
+			_, err := cli.CallWithDecoder(ctx, method, wireParams, decode)
+			return sid, gen, err
+		}
+		return sid, gen, HostNotConnectedError{ServerID: sid}
+	}
+
+	if sid == LocalServerID {
+		_, err := gw.CallNode(ctx, "", method, wireParams, target)
+		return sid, gen, err
+	}
+	if target == nil {
+		_, err := gw.CallNode(ctx, g.TargetNodeID(sid), method, wireParams, nil)
+		return sid, gen, err
+	}
+	raw, _, err := gw.CallNodeRaw(ctx, g.TargetNodeID(sid), method, wireParams)
+	if err != nil {
+		return sid, gen, err
+	}
+	if len(raw) > 0 && string(raw) != "null" {
+		if uErr := json.Unmarshal(QualifyAgentRawPayload(sid, raw), target); uErr != nil {
+			return sid, gen, uErr
+		}
+	}
+	return sid, gen, nil
+}
+
+func (g *Manager) CanApplyAgentRPCResult(sid, sessionID string, sv *agentchat.SessionCore, gen uint64, err error) bool {
+	if g.host.LookupSessionCore(sessionID) != sv {
+		return false
+	}
+	if err == nil {
+		return true
+	}
+	if sid == LocalServerID {
+		return g.ServerGenFor(sid) == gen
+	}
+	return true
+}
+
+func (g *Manager) CanApplyAgentCreateResult(sid string, gen uint64, err error) bool {
+	if sid == LocalServerID {
+		return g.ServerGenFor(sid) == gen
+	}
+	return true
+}
+
+func (g *Manager) RemoteAttachmentStageTimeout(serverID string, atts []string, media []agentproto.MediaInput) time.Duration {
+	if g.IsLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
+		return 35 * time.Second
+	}
+	seen := make(map[string]struct{}, len(atts)+len(media))
+	var totalBytes int64
+	addPath := func(raw string) {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			return
+		}
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		if st, err := os.Stat(clean); err == nil && !st.IsDir() {
+			totalBytes += st.Size()
+		}
+	}
+	for _, m := range media {
+		localPath := strings.TrimSpace(m.Path)
+		if localPath == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "file://") {
+			if u, uErr := url.Parse(strings.TrimSpace(m.URL)); uErr == nil && u.Path != "" {
+				localPath = u.Path
+			}
+		}
+		if localPath != "" {
+			addPath(localPath)
+		}
+	}
+	for _, p := range atts {
+		addPath(p)
+	}
+	const (
+		minStageTimeout  = 60 * time.Second
+		maxStageTimeout  = 5 * time.Minute
+		floorBytesPerSec = 256 << 10
+	)
+	extra := time.Duration((totalBytes+floorBytesPerSec-1)/floorBytesPerSec) * time.Second
+	timeout := 30*time.Second + extra
+	if timeout < minStageTimeout {
+		return minStageTimeout
+	}
+	if timeout > maxStageTimeout {
+		return maxStageTimeout
+	}
+	return timeout
+}
+
+// stageRemoteTurnAttachments uploads client-picked local files to the target
+// mesh node before starting or steering a remote turn.
+func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID string, atts []string, media []agentproto.MediaInput) ([]string, []agentproto.MediaInput, error) {
+	if g.IsLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
+		return atts, media, nil
+	}
+	client := g.ActiveKongdClient()
+	targetNode := g.TargetNodeID(serverID)
+	if client == nil {
+		client = g.ServerClientFor(serverID)
+		targetNode = ""
+	}
+	if client == nil {
+		return atts, media, nil
+	}
+	uploaded := make(map[string]string, len(atts)+len(media))
+	uploadOnce := func(localPath, name, mimeType string) (string, bool, error) {
+		clean := strings.TrimSpace(localPath)
+		if clean == "" {
+			return localPath, false, nil
+		}
+		if remotePath, ok := uploaded[clean]; ok {
+			return remotePath, true, nil
+		}
+		st, err := os.Stat(clean)
+		if err != nil || st.IsDir() {
+			return localPath, false, nil
+		}
+		if strings.TrimSpace(name) == "" {
+			name = filepath.Base(clean)
+		}
+		remotePath, uErr := client.UploadNodeAttachmentFile(ctx, targetNode, clean, name, mimeType)
+		if uErr != nil {
+			return "", false, uErr
+		}
+		uploaded[clean] = remotePath
+		return remotePath, true, nil
+	}
+
+	var outMedia []agentproto.MediaInput
+	if len(media) > 0 {
+		outMedia = make([]agentproto.MediaInput, len(media))
+		for i, m := range media {
+			localPath := strings.TrimSpace(m.Path)
+			fromFileURL := false
+			if localPath == "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "file://") {
+				if u, uErr := url.Parse(strings.TrimSpace(m.URL)); uErr == nil && u.Path != "" {
+					localPath = u.Path
+					fromFileURL = true
+				}
+			}
+			if localPath != "" && (m.URL == "" || fromFileURL) {
+				remotePath, ok, uErr := uploadOnce(localPath, m.Name, m.MimeType)
+				if uErr != nil {
+					return nil, nil, uErr
+				}
+				if ok {
+					m.Path = remotePath
+					if fromFileURL {
+						m.URL = ""
+					}
+				}
+			}
+			outMedia[i] = m
+		}
+	}
+
+	var outAtts []string
+	if len(atts) > 0 {
+		outAtts = make([]string, len(atts))
+		for i, p := range atts {
+			remotePath, ok, uErr := uploadOnce(p, filepath.Base(p), "")
+			if uErr != nil {
+				return nil, nil, uErr
+			}
+			if ok {
+				outAtts[i] = remotePath
+			} else {
+				outAtts[i] = p
+			}
+		}
+	}
+	return outAtts, outMedia, nil
+}
+
+func (g *Manager) OnRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.RawMessage, bindBlockID string) {
+	var out struct {
+		Project agentproto.Project       `json:"project"`
+		Index   agentproto.IndexSnapshot `json:"index"`
+	}
+	if json.Unmarshal(qualifiedRaw, &out) != nil || out.Project.ID == "" {
+		return
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	g.rt.Mu.Lock()
+	if out.Index.Revision > 0 || len(out.Index.Projects) > 0 || len(out.Index.Sessions) > 0 {
+		if sid != LocalServerID {
+			st := g.rt.Nodes[sid]
+			if st == nil {
+				st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
+				g.rt.Nodes[sid] = st
+			}
+			st.AgentIndex = QualifyAgentIndex(sid, out.Index)
+		} else {
+			g.rt.LocalAgentIndex = out.Index
+		}
+	} else {
+		proj := out.Project
+		if sid != LocalServerID {
+			proj.ID = pathfmt.QualifyServerEntityID(sid, proj.ID)
+			st := g.rt.Nodes[sid]
+			if st == nil {
+				st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
+				g.rt.Nodes[sid] = st
+			}
+			st.AgentIndex.Projects = UpsertAgentProject(st.AgentIndex.Projects, proj)
+		} else {
+			g.rt.LocalAgentIndex.Projects = UpsertAgentProject(g.rt.LocalAgentIndex.Projects, proj)
+		}
+	}
+	g.rt.Mu.Unlock()
+
+	g.host.OnRemoteProjectAdded(out.Project.ID, bindBlockID)
+	g.RebuildMergedAgentIndex()
+	g.host.InvalidateAllWindows()
+}
+
+func UpsertAgentProject(list []agentproto.Project, proj agentproto.Project) []agentproto.Project {
+	for i := range list {
+		if list[i].ID == proj.ID {
+			list[i] = proj
+			return list
+		}
+	}
+	return append(list, proj)
+}
+
+func QualifyAgentRawPayload(serverID string, raw json.RawMessage) json.RawMessage {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID || len(raw) == 0 {
+		return raw
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return raw
+	}
+	qualifyMapEntityIDs(sid, obj, "")
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
+	for k, v := range m {
+		switch tv := v.(type) {
+		case string:
+			switch k {
+			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
+				if tv != "" {
+					m[k] = pathfmt.QualifyServerEntityID(sid, tv)
+				}
+			case "id":
+				if parentKey == "project" || parentKey == "projects" || parentKey == "session" || parentKey == "sessions" || parentKey == "archived_sessions" || parentKey == "forked_session" {
+					if tv != "" {
+						m[k] = pathfmt.QualifyServerEntityID(sid, tv)
+					}
+				}
+			}
+		case map[string]any:
+			qualifyMapEntityIDs(sid, tv, k)
+		case []any:
+			for _, elem := range tv {
+				if sub, ok := elem.(map[string]any); ok {
+					qualifyMapEntityIDs(sid, sub, k)
+				}
+			}
+		}
+	}
+}
+
+func (g *Manager) RecordLocalAgentIndex(snap agentproto.IndexSnapshot) {
+	g.RecordServerAgentIndex(LocalServerID, snap)
+}
+
+func (g *Manager) RecordLocalMutationAgentIndex(snap *agentproto.IndexSnapshot) {
+	g.RecordMutationAgentIndex(LocalServerID, snap)
+}
+
+// recordMutationAgentIndex updates a node's index from a mutation RPC reply
+// only when the server included a non-empty, non-stale index snapshot.
+// Servers omit "index" for FeatureOmitMutationIndex callers and deliver the
+// update over ordered agent_index_delta events instead.
+func (g *Manager) RecordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot) {
+	if snap == nil {
+		return
+	}
+	if snap.Revision == 0 && len(snap.Projects) == 0 && len(snap.Sessions) == 0 && len(snap.ArchivedSessions) == 0 && len(snap.Profiles) == 0 {
+		return
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	if snap.Revision > 0 {
+		var curRev uint64
+		g.rt.Mu.RLock()
+		if sid == LocalServerID {
+			curRev = g.rt.LocalAgentIndex.Revision
+		} else if st := g.rt.Nodes[sid]; st != nil {
+			curRev = st.AgentIndex.Revision
+		}
+		g.rt.Mu.RUnlock()
+		if curRev > 0 && snap.Revision < curRev {
+			return
+		}
+	}
+	g.RecordServerAgentIndex(sid, *snap)
+}
+
+func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexSnapshot) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	g.rt.Mu.Lock()
+	hasRemote := len(g.rt.Hosts) > 0
+	if !hasRemote {
+		for _, st := range g.rt.Nodes {
+			if st != nil && !st.Summary.IsIngress {
+				hasRemote = true
+				break
+			}
+		}
+	}
+	if sid == LocalServerID {
+		g.rt.LocalAgentIndex = snap
+		if g.srv.Client != nil && snap.Revision > 0 {
+			g.srv.Client.RecordAgentIndexRevision(snap.Revision)
+		}
+	} else {
+		st := g.rt.Nodes[sid]
+		if st == nil {
+			st = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1, Connected: true}}
+			g.rt.Nodes[sid] = st
+		}
+		st.AgentIndex = QualifyAgentIndex(sid, snap)
+		if g.srv.Client != nil && snap.Revision > 0 && strings.TrimSpace(st.Summary.InstanceID) != "" {
+			g.srv.Client.RecordPeerAgentIndexRevision(sid, st.Summary.InstanceID, snap.Revision)
+		}
+	}
+	if len(snap.ArchivedSessions) > 0 {
+		if g.rt.ArchivedLoaded == nil {
+			g.rt.ArchivedLoaded = make(map[string]bool)
+		}
+		g.rt.ArchivedLoaded[sid] = true
+	}
+	g.rt.Mu.Unlock()
+	if sid == LocalServerID {
+		g.host.SetAgentIndexLoaded(true)
+	}
+	g.ScheduleClientCacheSaveNodeIndex(sid, g.CurrentServerInstanceIDFor(sid), snap)
+
+	if sid == LocalServerID && !hasRemote {
+		g.host.ApplyAgentIndex(snap)
+		return
+	}
+	g.RebuildMergedAgentIndex()
+}
+
+func (g *Manager) RebuildMergedAgentIndex() {
+	g.rt.Mu.RLock()
+	merged := g.rt.LocalAgentIndex
+	merged.Projects = slices.Clone(merged.Projects)
+	merged.Sessions = slices.Clone(merged.Sessions)
+	merged.ArchivedSessions = slices.Clone(merged.ArchivedSessions)
+	seenHost := make(map[string]bool, len(g.rt.Hosts)+len(g.rt.Nodes))
+	for _, h := range g.rt.Hosts {
+		if h.Disabled {
+			continue
+		}
+		st := g.rt.Nodes[h.ID]
+		if st == nil || st.Summary.IsIngress {
+			continue
+		}
+		seenHost[h.ID] = true
+		merged.Projects = append(merged.Projects, st.AgentIndex.Projects...)
+		merged.Sessions = append(merged.Sessions, st.AgentIndex.Sessions...)
+		merged.ArchivedSessions = append(merged.ArchivedSessions, st.AgentIndex.ArchivedSessions...)
+	}
+	for id, st := range g.rt.Nodes {
+		if st == nil || st.Summary.IsIngress || seenHost[id] || st.Record.Disabled {
+			continue
+		}
+		seenHost[id] = true
+		idx := st.AgentIndex
+		if len(idx.Projects) == 0 && len(idx.Sessions) == 0 && len(idx.ArchivedSessions) == 0 && st.InMesh {
+			idx = QualifyAgentIndex(id, st.Summary.AgentIndex)
+		}
+		merged.Projects = append(merged.Projects, idx.Projects...)
+		merged.Sessions = append(merged.Sessions, idx.Sessions...)
+		merged.ArchivedSessions = append(merged.ArchivedSessions, idx.ArchivedSessions...)
+	}
+	g.rt.Mu.RUnlock()
+	g.host.ApplyAgentIndex(merged)
+}
+
+func (g *Manager) OnRemoteHostAgentDisconnected(serverID string) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return
+	}
+	g.rt.Mu.Lock()
+	if cur := g.rt.Nodes[sid]; cur != nil {
+		cur.Providers.DaemonLoading = false
+		cur.Providers.AntigravityLoading = false
+		cur.Providers.AntigravityAutoRefreshed = false
+	}
+	g.rt.Mu.Unlock()
+	if g.extB.ExtBinariesServerLoading != nil {
+		delete(g.extB.ExtBinariesServerLoading, sid)
+	}
+	if g.extB.ExtBinariesServerLoaded != nil {
+		delete(g.extB.ExtBinariesServerLoaded, sid)
+	}
+	if g.extB.ExtBinariesServerFailedAt != nil {
+		delete(g.extB.ExtBinariesServerFailedAt, sid)
+	}
+	g.host.ResetServerSessionsForDisconnect(sid)
+}
+
+func (g *Manager) PrepareReattachSessionsForServer(serverID string, sameEpoch bool) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if !sameEpoch {
+		g.host.InvalidateThumbFreshnessForServer(sid)
+	}
+	g.host.ResetServerSessionsForReattach(sid, sameEpoch)
+}
+
+func (g *Manager) ReattachDisconnectedSessionsForServer(serverID string, sameEpoch bool) {
+	g.PrepareReattachSessionsForServer(serverID, sameEpoch)
+	g.host.SyncAgentAttachments()
+}
+
+func (g *Manager) ServerGenFor(serverID string) uint64 {
+	sid := pathfmt.NormalizeServerID(serverID)
+	if sid == LocalServerID {
+		return g.srv.Gen
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	if st := g.rt.Nodes[sid]; st != nil && st.Gen > 0 {
+		return st.Gen
+	}
+	return g.srv.Gen
+}
+
+func (g *Manager) ApplyRemoteTerminalSessionIndex(serverID string, list []kongproto.SessionInfo) []kongproto.SessionInfo {
+	sid := pathfmt.NormalizeServerID(serverID)
+	qualified := qualifyTerminalInfos(sid, list)
+	g.rt.Mu.Lock()
+	if st := g.rt.Nodes[sid]; st != nil {
+		st.Terminals = qualified
+	}
+	g.rt.Mu.Unlock()
+
+	g.host.ApplyRemoteTerminalSessionIndex(sid, qualified)
+	return qualified
+}

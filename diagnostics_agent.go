@@ -707,7 +707,7 @@ func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary,
 
 func (a *app) captureDiagnosticSnapshot() shellui.DiagnosticAppSnapshot {
 	home, _ := os.UserHomeDir()
-	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
+	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.Cfg.StateDir})
 	stateDir := cfg.StateDir
 	if stateDir == "" {
 		stateDir = a.shell().DiagnosticsStateDir()
@@ -797,16 +797,16 @@ func (a *app) captureDiagnosticSnapshot() shellui.DiagnosticAppSnapshot {
 			"minimized":        a.winLifecycle.windowMinimized,
 		},
 		Server: map[string]any{
-			"connected":    a.server.connected,
-			"connecting":   a.server.connecting,
-			"running":      a.server.status.Running,
-			"version":      a.server.status.Version,
-			"api_revision": a.server.status.APIRevision,
-			"pid":          a.server.status.PID,
-			"adopted":      a.server.connLife.adopted,
-			"resumed":      a.server.connLife.resumed,
+			"connected":    a.server.Connected,
+			"connecting":   a.server.Connecting,
+			"running":      a.server.Status.Running,
+			"version":      a.server.Status.Version,
+			"api_revision": a.server.Status.APIRevision,
+			"pid":          a.server.Status.PID,
+			"adopted":      a.server.ConnLife.Adopted,
+			"resumed":      a.server.ConnLife.Resumed,
 			"endpoint":     shellui.RedactUserPaths(cfg.Endpoint, home),
-			"last_error":   shellui.RedactUserPaths(a.server.lastErr, home),
+			"last_error":   shellui.RedactUserPaths(a.server.LastErr, home),
 		},
 		Workspace: winSummaries,
 		Sessions:  sessSummaries,

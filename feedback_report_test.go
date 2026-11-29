@@ -49,7 +49,7 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.server.cfg.StateDir = filepath.Join(tmp, "Kong")
+	a.server.Cfg.StateDir = filepath.Join(tmp, "Kong")
 	a.shell().Feedback.EndpointOverride = srv.URL
 	a.shell().Feedback.TokenOverride = "client-test-token"
 	a.shell().Feedback.Capture.PendingCrash = &shellui.PendingCrashReport{

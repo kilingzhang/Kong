@@ -74,7 +74,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 		return
 	}
 	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+	if !a.gwMgr().HasControlBackendFor(sid) {
 		return
 	}
 	if a.agent.statCaches.runtimeModeLimits == nil {
@@ -91,12 +91,12 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 		return
 	}
 	entry.inFlight = true
-	gen := a.serverGenFor(sid)
+	gen := a.gwMgr().ServerGenFor(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var resp agentproto.RuntimeModeLimitsResponse
-		_, err := a.callServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, sid, "provider.runtime_mode_limits", map[string]any{
 			"driver": norm,
 			"cwd":    cleanCwd,
 		}, &resp)
@@ -110,7 +110,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 				a.agent.statCaches.runtimeModeLimits[key] = cur
 			}
 			cur.inFlight = false
-			if a.serverGenFor(sid) != gen || !a.hasControlBackendFor(sid) {
+			if a.gwMgr().ServerGenFor(sid) != gen || !a.gwMgr().HasControlBackendFor(sid) {
 				return
 			}
 			cur.fetchedAt = time.Now()

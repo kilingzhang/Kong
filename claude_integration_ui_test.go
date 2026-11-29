@@ -154,7 +154,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	tt.ClickAt(opusOpt.Bounds.X+opusOpt.Bounds.W/2, opusOpt.Bounds.Y+opusOpt.Bounds.H/2)
 	tt.Frame()
 
-	mem, hasMem := a.composerSelectionForProject(proj.ID)
+	mem, hasMem := a.gwMgr().ComposerSelectionForProject(proj.ID)
 	if !hasMem || mem.Engine != agentproto.EngineClaude || mem.Model != "claude-opus-4-6" {
 		t.Fatalf("expected remembered Claude selection for project, got has=%v mem=%+v", hasMem, mem)
 	}
@@ -193,7 +193,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: false,
 	})
-	a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineClaude,
 		Installed:         false,
 		CanInstallManaged: true,
@@ -333,7 +333,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 				break
 			}
 		}
-		a.applyExternalCLIBinaryState(agentproto.ProviderBinaryState{
+		a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
 			Driver:           agentproto.EngineClaude,
 			Installed:        true,
 			ExecutablePath:   "/Users/dev/.local/bin/claude",
@@ -602,7 +602,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 
 	thinkOff := false
 	ultraOn := true
-	a.setComposerSelectionForProjectFull("proj-claude", prefs.ComposerProjectSelection{
+	a.gwMgr().SetComposerSelectionForProjectFull("proj-claude", prefs.ComposerProjectSelection{
 		Engine:             agentproto.EngineClaude,
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
@@ -616,7 +616,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	b := newApp()
 	b.setTestGateway(gw)
 	b.applyClaudeStatus(localServerID, claudeSt)
-	sel, ok := b.composerSelectionForProject("proj-claude")
+	sel, ok := b.gwMgr().ComposerSelectionForProject("proj-claude")
 	if !ok || sel.ContextWindow != "1m" || sel.AlwaysThinking == nil || *sel.AlwaysThinking || !sel.Ultracode || sel.ProviderInstanceID != "claude:work" {
 		t.Fatalf("reloaded prefs.ComposerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)
 	}

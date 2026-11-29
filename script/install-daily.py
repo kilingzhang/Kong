@@ -381,7 +381,9 @@ def connected_ios_devices(explicit=None):
         hp = dev.get("hardwareProperties", {})
         cp = dev.get("connectionProperties", {})
         dp = dev.get("deviceProperties", {})
-        if hp.get("reality") != "physical" or hp.get("platform") != "iOS":
+        # Older iPadOS builds omit hardwareProperties.reality for physical devices,
+        # so exclude simulators explicitly instead of requiring "physical".
+        if hp.get("platform") != "iOS" or hp.get("reality") == "simulated" or cp.get("transportType") == "sameMachine":
             continue
         if cp.get("pairingState") != "paired":
             continue

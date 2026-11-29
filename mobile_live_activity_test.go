@@ -185,12 +185,12 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		unregCt int
 	)
 	a.agent.stateDir = t.TempDir()
-	a.gw.mu.Lock()
-	if a.gw.nodes == nil {
-		a.gw.nodes = make(map[string]*meshNodeState)
+	a.gw.Mu.Lock()
+	if a.gw.Nodes == nil {
+		a.gw.Nodes = make(map[string]*meshNodeState)
 	}
-	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
-	a.gw.mu.Unlock()
+	a.gw.Nodes["mac-studio"] = &meshNodeState{ServerConnState: serverConnState{Connected: true}}
+	a.gw.Mu.Unlock()
 	a.mobileRuntime().LiveActivity.TestRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
 		regMu.Lock()
 		regLog = append(regLog, in)
@@ -222,9 +222,9 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	})
 
 	// Connecting a 2nd remote host flips MultiHost from false -> true and re-syncs all hosts.
-	a.gw.mu.Lock()
-	a.gw.nodes["linux-box"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	a.gw.Nodes["linux-box"] = &meshNodeState{ServerConnState: serverConnState{Connected: true}}
+	a.gw.Mu.Unlock()
 	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 
 	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
@@ -296,12 +296,12 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	a.agent.stateDir = t.TempDir()
-	a.server.connected = true
-	a.server.status.HostID = "host-mac-ingress"
-	a.server.status.HostLabel = "Mac Studio"
-	a.gw.mu.Lock()
-	a.gw.activeGatewayLabel = "Mac Studio"
-	a.gw.nodes = map[string]*meshNodeState{
+	a.server.Connected = true
+	a.server.Status.HostID = "host-mac-ingress"
+	a.server.Status.HostLabel = "Mac Studio"
+	a.gw.Mu.Lock()
+	a.gw.ActiveGatewayLabel = "Mac Studio"
+	a.gw.Nodes = map[string]*meshNodeState{
 		"self": {
 			Summary: kongrpc.MeshNodeSummary{
 				ID:        "self",
@@ -310,10 +310,10 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 				IsIngress: true,
 				Online:    true,
 			},
-			inMesh: true,
+			InMesh: true,
 		},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	type regCall struct {
 		sid string
@@ -357,7 +357,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	mu.Unlock()
 
 	// Switching ingress gateway to a different host with the exact same label must still register.
-	a.server.status.HostID = "host-mac-ingress-2"
+	a.server.Status.HostID = "host-mac-ingress-2"
 	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 	mu.Lock()
 	if len(regs) != 2 {
@@ -367,13 +367,13 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	mu.Unlock()
 
 	// Adding an online peer flips MultiHost=true and registers both ingress and peer.
-	a.gw.mu.Lock()
-	a.gw.nodes["peer-linux"] = &meshNodeState{
+	a.gw.Mu.Lock()
+	a.gw.Nodes["peer-linux"] = &meshNodeState{
 		Summary:         kongrpc.MeshNodeSummary{ID: "peer-linux", HostID: "host-linux", Label: "Linux Box", Online: true},
-		inMesh:          true,
-		serverConnState: serverConnState{connected: true},
+		InMesh:          true,
+		ServerConnState: serverConnState{Connected: true},
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 
 	mu.Lock()
@@ -404,7 +404,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 
 	// Desktop client must skip its own local machine node.
 	desktopApp, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
-	desktopApp.server.connected = true
+	desktopApp.server.Connected = true
 	var desktopRegs int
 	desktopApp.mobileRuntime().LiveActivity.TestRegisterHook = func(string, kongrpc.LiveActivityRegisterInput) error {
 		desktopRegs++
@@ -484,8 +484,8 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			LastUnreadKey: "turn:fail-1",
 		}},
 	}
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{})
-	a.recordServerAgentIndex(remoteSID, remoteSnap)
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{})
+	a.gwMgr().RecordServerAgentIndex(remoteSID, remoteSnap)
 
 	fake.mu.Lock()
 	last := fake.updates[len(fake.updates)-1]
@@ -506,7 +506,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			endsBeforeRead, endsAfterRead, updatesBeforeRead, updatesAfterRead)
 	}
 	// Concurrent rebuild from another host must not resurrect HasUnread on remoteSessID.
-	a.rebuildMergedAgentIndex()
+	a.gwMgr().RebuildMergedAgentIndex()
 	if got, ok := a.agentFindSession(remoteSessID); !ok || got.HasUnread {
 		t.Fatalf("expected HasUnread=false preserved across rebuildMergedAgentIndex, got ok=%v sess=%+v", ok, got)
 	}
@@ -518,9 +518,9 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 
 	// 3. Settling an unread failed session clears HasUnread and ends Live Activity immediately;
 	// if the settle RPC fails, rollback restores HasUnread and re-surfaces the failed item.
-	a.gw.mu.Lock()
-	delete(a.gw.nodes, remoteSID)
-	a.gw.mu.Unlock()
+	a.gw.Mu.Lock()
+	delete(a.gw.Nodes, remoteSID)
+	a.gw.Mu.Unlock()
 	gw := a.setTestAgentService(svc)
 	origFallback := gw.fallback
 	failSettle := false
@@ -542,7 +542,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			LastUnreadKey: "turn:err-2",
 		}},
 	}
-	a.recordLocalAgentIndex(unreadErrSnap)
+	a.gwMgr().RecordLocalAgentIndex(unreadErrSnap)
 
 	fake.mu.Lock()
 	endsBeforeSettle := fake.ends

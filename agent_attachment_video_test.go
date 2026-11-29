@@ -108,14 +108,14 @@ func TestRemoteAttachmentStageTimeoutScalesWithFileSize(t *testing.T) {
 	}
 	_ = f.Close()
 
-	if got := a.remoteAttachmentStageTimeout(localServerID, []string{largeFile}, nil); got != 35*time.Second {
+	if got := a.gwMgr().RemoteAttachmentStageTimeout(localServerID, []string{largeFile}, nil); got != 35*time.Second {
 		t.Fatalf("local server timeout = %v, want 35s", got)
 	}
-	smallTimeout := a.remoteAttachmentStageTimeout("remote-mac", []string{smallFile}, nil)
+	smallTimeout := a.gwMgr().RemoteAttachmentStageTimeout("remote-mac", []string{smallFile}, nil)
 	if smallTimeout < 60*time.Second {
 		t.Fatalf("remote small attachment timeout = %v, want >= 60s", smallTimeout)
 	}
-	largeTimeout := a.remoteAttachmentStageTimeout("remote-mac", []string{largeFile}, nil)
+	largeTimeout := a.gwMgr().RemoteAttachmentStageTimeout("remote-mac", []string{largeFile}, nil)
 	if largeTimeout <= smallTimeout {
 		t.Fatalf("expected large 40 MiB video timeout (%v) > small timeout (%v)", largeTimeout, smallTimeout)
 	}
@@ -209,22 +209,22 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
 	rec := kongproto.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
-		record:        rec,
-		client:        host.client,
-		connected:     true,
-		transportKind: "p2p",
-		status:        remoteStatus,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes["mac-host"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        rec,
+		Client:        host.client,
+		Connected:     true,
+		TransportKind: "p2p",
+		Status:        remoteStatus,
 	}}
-	a.gw.mu.Unlock()
-	if !a.usesGatewayFS("mac-host") || a.canOpenInLocalHostShell("mac-host") {
+	a.gw.Mu.Unlock()
+	if !a.gwMgr().UsesGatewayFS("mac-host") || a.gwMgr().CanOpenInLocalHostShell("mac-host") {
 		t.Fatal("mac-host should route through gateway filesystem")
 	}
 
@@ -347,21 +347,21 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.server.connected = true
-	a.server.status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
+	a.server.Connected = true
+	a.server.Status = kongproto.ServerStatus{Running: true, HostID: "mobile-client-host"}
 	rec := kongproto.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{rec}
-	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
-		record:        rec,
-		client:        host.client,
-		connected:     true,
-		transportKind: "p2p",
-		status:        remoteStatus,
+	a.gw.Mu.Lock()
+	a.gw.Hosts = []kongproto.HostRecord{rec}
+	a.gw.Nodes["mac-host"] = &meshNodeState{ServerConnState: serverConnState{
+		Record:        rec,
+		Client:        host.client,
+		Connected:     true,
+		TransportKind: "p2p",
+		Status:        remoteStatus,
 	}}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 
 	remoteDir := t.TempDir()
 

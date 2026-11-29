@@ -84,22 +84,22 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 
 	// 2. Cold-start app loads cached indexes and populates KnownPeerRevisions immediately.
 	a := newApp()
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
 
-	if !a.agent.indexLoaded || a.gw.localAgentIndex.Revision != 12 {
-		t.Fatalf("expected local cached index rev=12, got loaded=%v rev=%d", a.agent.indexLoaded, a.gw.localAgentIndex.Revision)
+	if !a.agent.indexLoaded || a.gw.LocalAgentIndex.Revision != 12 {
+		t.Fatalf("expected local cached index rev=12, got loaded=%v rev=%d", a.agent.indexLoaded, a.gw.LocalAgentIndex.Revision)
 	}
-	if a.server.status.InstanceID != "local-inst-1" {
-		t.Fatalf("expected cached local instance ID, got %q", a.server.status.InstanceID)
+	if a.server.Status.InstanceID != "local-inst-1" {
+		t.Fatalf("expected cached local instance ID, got %q", a.server.Status.InstanceID)
 	}
-	peers := a.currentKnownPeerRevisions()
+	peers := a.gwMgr().CurrentKnownPeerRevisions()
 	if cur := peers["peer-dev"]; cur.InstanceID != "peer-inst-7" || cur.Revision != 34 {
 		t.Fatalf("expected peer-dev cursor (peer-inst-7, 34), got %+v", cur)
 	}
 
 	// 3. Hydrating s1 from client-cache.db renders immediately with sameEpoch -> needsHydrate=false.
-	if !a.hydrateSessionFromClientCache("s1") {
+	if !a.gwMgr().HydrateSessionFromClientCache("s1") {
 		t.Fatal("expected hydrateSessionFromClientCache(s1) to succeed")
 	}
 	sv := a.agent.ensureSessionView("s1")
@@ -220,9 +220,9 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	_ = st.Close()
 
 	a := newApp()
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
-	if !a.hydrateSessionFromClientCache("s1") {
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
+	if !a.gwMgr().HydrateSessionFromClientCache("s1") {
 		t.Fatal("expected hydrateSessionFromClientCache(s1) to succeed")
 	}
 	sv := a.agent.ensureSessionView("s1")
@@ -305,13 +305,13 @@ func TestClientCacheHydrateAlignsStaleRunningSnapshotWithLiveIdleIndex(t *testin
 	_ = st.Close()
 
 	a := newApp()
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: "s-cached-running", ProjectID: "p1", Title: "Mid-Turn Cache", Status: "idle"}},
 		Revision: 9,
 	})
-	if !a.hydrateSessionFromClientCache("s-cached-running") {
+	if !a.gwMgr().HydrateSessionFromClientCache("s-cached-running") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
 	sv := a.agent.ensureSessionView("s-cached-running")
@@ -349,11 +349,11 @@ func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
 	_ = st.Close()
 
 	a := newApp()
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
-	a.server.status.InstanceID = "inst-new"
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
+	a.server.Status.InstanceID = "inst-new"
 
-	if !a.hydrateSessionFromClientCache("s-cross-epoch") {
+	if !a.gwMgr().HydrateSessionFromClientCache("s-cross-epoch") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
 	sv := a.agent.ensureSessionView("s-cross-epoch")
@@ -405,11 +405,11 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 	_ = st.Close()
 
 	a := newApp()
-	a.initClientCacheAt(dbPath)
-	defer a.closeClientCache()
-	a.server.status.InstanceID = "inst-old"
+	a.gwMgr().InitClientCacheAt(dbPath)
+	defer a.gwMgr().CloseClientCache()
+	a.server.Status.InstanceID = "inst-old"
 
-	if !a.hydrateSessionFromClientCache("s-disk-overwrite") {
+	if !a.gwMgr().HydrateSessionFromClientCache("s-disk-overwrite") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
 	sv := a.agent.ensureSessionView("s-disk-overwrite")
@@ -473,15 +473,15 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 		t.Fatalf("Open: %v", err)
 	}
 	a := newApp()
-	a.gw.cache.store = st
-	defer a.closeClientCache()
+	a.gw.Cache.Store = st
+	defer a.gwMgr().CloseClientCache()
 
-	a.recordLocalAgentIndex(agentproto.IndexSnapshot{
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
 		Revision: 9,
 		Projects: []agentproto.Project{{ID: "p1", Name: "Proj", RootPath: "/tmp/p1"}},
 		Sessions: []agentproto.Session{{ID: "s-meta", ProjectID: "p1", Title: "Meta", Status: "running", BackgroundTaskCount: 1}},
 	})
-	a.server.status.InstanceID = "inst-meta"
+	a.server.Status.InstanceID = "inst-meta"
 
 	sv := a.agent.ensureSessionView("s-meta")
 	sv.Hydration.Hydrated = true
@@ -534,7 +534,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	}
 
 	// 2. Saving to client cache and cold-starting must preserve TurnDiff, Goal, Warnings, ModelReroute, AnsweredInputs.
-	a.flushClientCacheSaveSessionOnMain("s-meta")
+	a.gwMgr().FlushClientCacheSaveSessionOnMain("s-meta")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, ok, _ := st.LoadSession("s-meta"); ok {
@@ -544,10 +544,10 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	}
 
 	a2 := newApp()
-	a2.initClientCacheAt(dbPath)
-	defer a2.closeClientCache()
-	a2.server.status.InstanceID = "inst-meta"
-	if !a2.hydrateSessionFromClientCache("s-meta") {
+	a2.gwMgr().InitClientCacheAt(dbPath)
+	defer a2.gwMgr().CloseClientCache()
+	a2.server.Status.InstanceID = "inst-meta"
+	if !a2.gwMgr().HydrateSessionFromClientCache("s-meta") {
 		t.Fatal("expected cold-start hydrateSessionFromClientCache(s-meta) to succeed")
 	}
 	sv2 := a2.agent.ensureSessionView("s-meta")

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
+	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -305,7 +306,7 @@ func (a *app) clearCreationBootSentinel() {
 	if a.subsystems.launchOpts.Canary {
 		return
 	}
-	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.Cfg.StateDir})
 	if err != nil || cfg.StateDir == "" {
 		return
 	}
@@ -349,7 +350,7 @@ func (a *app) quitFromTray() {
 }
 
 func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
-	if (e != nil && e.SessionEnding) || a.isTestAutoQuit() {
+	if (e != nil && e.SessionEnding) || a.gwMgr().IsTestAutoQuit() {
 		a.allowQuit = true
 		return true
 	}
@@ -388,10 +389,10 @@ func (a *app) configureLifecycle() {
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
 		a.cloudMesh().StopRuntime()
-		a.shutdownRemoteHub()
-		a.closeClientCache()
-		a.stopIsolatedServerIfIdle()
-		a.disconnectServerClient()
+		a.gwMgr().ShutdownRemoteHub()
+		a.gwMgr().CloseClientCache()
+		a.gwMgr().StopIsolatedServerIfIdle()
+		a.gwMgr().DisconnectServerClient()
 		a.shell().DestroyTray()
 	})
 }
@@ -414,7 +415,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	defer a.mobileRuntime().StopLiveActivityRuntime()
 	defer a.mobileRuntime().StopKeepAliveRuntime()
 	defer a.cloudMesh().StopRuntime()
-	defer a.shutdownRemoteHub()
+	defer a.gwMgr().ShutdownRemoteHub()
 	a.subsystems.launchOpts = opts
 	if err := a.loadPreferences(); err != nil {
 		log.Printf("Settings: %v", err)
@@ -467,7 +468,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.shell().SetupTray()
 		}
 		if !opts.Canary {
-			a.startServerRuntime()
+			a.gwMgr().StartServerRuntime()
 			a.cloudMesh().StartRuntime()
 			a.shell().CheckPendingCrashOnStartup()
 			if kit.PlatformDesktop {
@@ -516,4 +517,72 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 
 func main() {
 	os.Exit(runMain(os.Args, LaunchOptions{}))
+}
+
+// loadPreferences initializes pure in-memory preference defaults without reading
+// or creating client-side preferences.json; authoritative MeshProfile arrives via
+// server.bootstrap when the gateway connects.
+func (a *app) loadPreferences() error {
+	p := prefs.Default()
+	a.prefs = p
+	a.material = p.Interface.Material
+	a.density = p.Interface.Density
+	a.paneStyle = 1 - a.density
+	a.motion = p.Interface.Motion
+	a.sidebarWidth = p.Interface.SidebarWidth
+	a.persistSettings = true
+	a.shell().SyncDiagnosticsCollection()
+	return nil
+}
+
+// syncNativeAppearance keeps AppKit materials and native controls in the same
+// appearance as the application's UI theme. ThemeSystem removes the override.
+func (a *app) syncNativeAppearance() {
+	applyNativeAppearance(a.prefs.Interface.Scheme, mygo.Theme.Source(), mygo.Theme.SetSource)
+}
+
+func applyNativeAppearance(scheme int, current mygo.ThemeSource, apply func(mygo.ThemeSource)) {
+	source := mygo.ThemeSystem
+	switch scheme {
+	case 1:
+		source = mygo.ThemeLight
+	case 2:
+		source = mygo.ThemeDark
+	}
+	if current != source {
+		apply(source)
+	}
+}
+
+func (a *app) preferencesChanged() {
+	a.prefs.Interface.Material = a.material
+	a.prefs.Interface.Density = a.density
+	a.paneStyle = 1 - a.density
+	a.prefs.Interface.Motion = a.motion
+	a.prefs.Interface.SidebarWidth = a.sidebarWidth
+	prefs.NormalizeAll(&a.prefs)
+
+	a.invalidateThemeCache()
+	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
+		a.syncNativeAppearance()
+	}
+	if a.winLifecycle.runtimeReady && kit.PlatformDesktop {
+		wantTray := a.prefs.Interface.IconLocation != "Dock only"
+		if a.shell().AppIcon.Current == nil || a.shell().AppIcon.Current.Palette != a.shell().ActiveAppIconPalette() || wantTray != (a.shell().AppIcon.Tray != nil) {
+			a.shell().UpdateAppIcon()
+		}
+	} else if a.shell().AppIcon.Current != nil {
+		a.shell().RefreshThemedAppIcon()
+	}
+	a.term.ApplySettingsLive()
+	a.mobileRuntime().SyncKeepAlive()
+	a.shell().SyncDiagnosticsCollection()
+	a.shell().SyncMetalHUDWindows()
+	if a.persistSettings {
+		a.profileSync().PushMeshProfileAsync()
+	}
+	a.refreshMain()
+	if a.winLifecycle.settingsWin != nil {
+		a.winLifecycle.settingsWin.Invalidate()
+	}
 }

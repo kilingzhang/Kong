@@ -93,7 +93,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.Sequen
 	case "node_config_changed":
 		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
-			a.storeNodeConfig(serverID, nc)
+			a.gwMgr().StoreNodeConfig(serverID, nc)
 			return true
 		}
 	case "mesh_profile_changed":
@@ -109,11 +109,11 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.Sequen
 // --- Disconnect-Risk Safety Guard for Remote Server Mutations ---
 
 func (a *app) remoteActiveTransportForGuard(serverID string) string {
-	conn, ok := a.remoteConnSnapshot(serverID)
-	if !ok || !conn.connected {
+	conn, ok := a.gwMgr().RemoteConnSnapshot(serverID)
+	if !ok || !conn.Connected {
 		return ""
 	}
-	return a.hostTransportKind(conn.record, conn)
+	return a.gwMgr().HostTransportKind(conn.Record, conn)
 }
 
 func (a *app) remoteSettingDisconnectRisk(serverID string, cur, next kongproto.ServerSettings) (risky bool, transport string) {
@@ -143,7 +143,7 @@ func (a *app) remoteSettingDisconnectRisk(serverID string, cur, next kongproto.S
 
 func (a *app) confirmRemoteDisconnectAction(serverID, transport string, customDetail string, apply func()) {
 	tx := a.msg()
-	devLabel := a.serverLabel(serverID)
+	devLabel := a.gwMgr().ServerLabel(serverID)
 	detail := customDetail
 	if detail == "" {
 		detail = tx.SettingsRemoteDisconnectGuardDetail(devLabel, kit.TransportBadgeText(tx, transport))
@@ -167,7 +167,7 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongproto.ServerSe
 			return
 		}
 	}
-	if !a.hasControlBackendFor(serverID) {
+	if !a.gwMgr().HasControlBackendFor(serverID) {
 		st.lastErr = a.msg().SidebarNotConnected()
 		st.formState.lastErrScope = serverErrScopeServer
 		a.invalidateAllWindows()
@@ -183,16 +183,16 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongproto.ServerSe
 	st.formState.busy = true
 	st.lastErr = ""
 	st.formState.settingsInFlight = &submitted
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var updated kongproto.ServerStatus
-		_, err := a.callServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.formState.busy = false
 				st.formState.settingsInFlight = nil
 				return
@@ -216,14 +216,14 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongproto.ServerSe
 
 func (a *app) remoteServerLoginTailscale(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
 	st.formState.busy = true
 	st.formState.signingIn = true
 	st.lastErr = ""
 	st.formState.lastErrScope = serverErrScopeTailscale
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -231,15 +231,15 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 		var loginOut struct {
 			URL string `json:"url"`
 		}
-		_, err := a.callServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
 		authURL := loginOut.URL
 		if err == nil && authURL != "" {
-			_ = a.openServerExternalURL(authURL)
+			_ = a.gwMgr().OpenServerExternalURL(authURL)
 		}
 		var latest kongproto.ServerStatus
-		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, stErr := a.gwMgr().CallServerNode(ctx, serverID, "management.status", nil, &latest)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				return
 			}
 			st.formState.busy = false
@@ -262,7 +262,7 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 
 func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
 	if !confirmed {
@@ -277,16 +277,16 @@ func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 	st.formState.signingOut = true
 	st.lastErr = ""
 	st.formState.lastErrScope = serverErrScopeTailscale
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
 		var latest kongproto.ServerStatus
-		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, stErr := a.gwMgr().CallServerNode(ctx, serverID, "management.status", nil, &latest)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				return
 			}
 			st.formState.busy = false
@@ -304,19 +304,19 @@ func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 
 func (a *app) remoteServerCreatePairing(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
 	st.formState.busy = true
 	st.lastErr = ""
 	st.formState.lastErrScope = serverErrScopeServer
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var pair kongproto.PairingInfo
-		_, err := a.callServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
 		var bitmap *ui.Bitmap
 		if err == nil {
 			if code, qErr := qrcode.New(pair.Code, qrcode.Medium); qErr == nil {
@@ -325,8 +325,8 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 				err = qErr
 			}
 		}
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.formState.busy = false
 				return
 			}
@@ -344,20 +344,20 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 
 func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
 	isSelf := st.status.You != nil && strings.TrimSpace(st.status.You.PairedClientID) == strings.TrimSpace(pairedID)
 	if isSelf && !confirmed {
 		tx := a.msg()
-		a.confirmRemoteDisconnectAction(serverID, "", tx.SettingsRemoteRevokeSelfDetail(a.serverLabel(serverID)), func() {
+		a.confirmRemoteDisconnectAction(serverID, "", tx.SettingsRemoteRevokeSelfDetail(a.gwMgr().ServerLabel(serverID)), func() {
 			a.remoteServerRevokePairedClient(serverID, pairedID, true)
 		})
 		return
 	}
 	st.formState.busy = true
 	st.lastErr = ""
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -366,9 +366,9 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 			Revoked bool                            `json:"revoked"`
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
-		_, err := a.callServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.formState.busy = false
 				return
 			}
@@ -387,17 +387,17 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 
 func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.formState.busy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.formState.busy {
 		return
 	}
 	st.formState.busy = true
 	st.lastErr = ""
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
 			"host_desktop_control": control,
@@ -407,10 +407,10 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 		}
 		var listErr error
 		if err == nil {
-			_, listErr = a.callServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
+			_, listErr = a.gwMgr().CallServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
 		}
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.formState.busy = false
 				return
 			}
@@ -429,20 +429,20 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 
 func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongproto.RemoteHostUnlockConfig) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.extCatalogState.remoteHostBusy {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.extCatalogState.remoteHostBusy {
 		return
 	}
 	st.extCatalogState.remoteHostBusy = true
 	st.srvConn.remoteHostErr = ""
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
-		_, err := a.callServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.extCatalogState.remoteHostBusy = false
 				return
 			}
@@ -460,19 +460,19 @@ func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongproto.RemoteH
 
 func (a *app) remoteServerStopAllSharing(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) {
 		return
 	}
 	st.extCatalogState.remoteHostBusy = true
 	st.srvConn.remoteHostErr = ""
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.extCatalogState.remoteHostBusy = false
 				return
 			}
@@ -488,19 +488,19 @@ func (a *app) remoteServerStopAllSharing(serverID string) {
 
 func (a *app) remoteServerProbeP2P(serverID string) {
 	st := a.remoteDeviceSettings(serverID)
-	if st == nil || !a.hasControlBackendFor(serverID) || st.p2pProbing {
+	if st == nil || !a.gwMgr().HasControlBackendFor(serverID) || st.p2pProbing {
 		return
 	}
 	st.p2pProbing = true
-	gen := a.serverGenFor(serverID)
+	gen := a.gwMgr().ServerGenFor(serverID)
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res p2p.ProbeResult
-		_, err := a.callServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
-		a.runServerMain(func() {
-			if a.serverGenFor(serverID) != gen {
+		_, err := a.gwMgr().CallServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
+		a.gwMgr().RunServerMain(func() {
+			if a.gwMgr().ServerGenFor(serverID) != gen {
 				st.p2pProbing = false
 				return
 			}

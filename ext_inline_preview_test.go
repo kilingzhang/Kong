@@ -147,7 +147,7 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview page leaked between sessions")
 	}
 	for _, page := range []*extensionsui.InlineArtideckPreview{first, second} {
-		u, err := a.nodeBridge.EnsureExtOriginURL(a.serverClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
+		u, err := a.nodeBridge.EnsureExtOriginURL(a.gwMgr().ServerClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}

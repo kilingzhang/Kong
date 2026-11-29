@@ -117,7 +117,7 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
 		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
 	}
-	if sel, ok := a.composerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
+	if sel, ok := a.gwMgr().ComposerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
 		t.Fatalf("expected prefs to hold the selection, got %+v ok=%v", sel, ok)
 	}
 
@@ -228,7 +228,7 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 	// remembered together with it.
 	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
 	a.agentRememberComposerSelection(blk, pv)
-	sel, ok := a.composerSelectionForProject(proj.ID)
+	sel, ok := a.gwMgr().ComposerSelectionForProject(proj.ID)
 	if !ok || sel.Model != "gpt-5.4" || sel.Effort != "medium" {
 		t.Fatalf("expected session selection remembered, got %+v ok=%v", sel, ok)
 	}

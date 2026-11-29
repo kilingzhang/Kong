@@ -200,7 +200,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	tt.ClickAt(gemOpt.Bounds.X+gemOpt.Bounds.W/2, gemOpt.Bounds.Y+gemOpt.Bounds.H/2)
 	tt.Frame()
 
-	mem, hasMem := a.composerSelectionForProject(proj.ID)
+	mem, hasMem := a.gwMgr().ComposerSelectionForProject(proj.ID)
 	if !hasMem || mem.Engine != agentproto.EngineAntigravity || mem.Model != "gemini-4-carbon" {
 		t.Fatalf("expected 1-click cross-agent favorite to set antigravity + gemini-4-carbon, got (%+v, %v)", mem, hasMem)
 	}
@@ -227,7 +227,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	}
 	tt.ClickAt(gptFavOpt.Bounds.X+gptFavOpt.Bounds.W/2, gptFavOpt.Bounds.Y+gptFavOpt.Bounds.H/2)
 	tt.Frame()
-	mem, _ = a.composerSelectionForProject(proj.ID)
+	mem, _ = a.gwMgr().ComposerSelectionForProject(proj.ID)
 	if agentproto.NormalizeEngine(mem.Engine) != agentproto.EngineCodex || mem.Model != "gpt-5.4" {
 		t.Fatalf("expected 1-click favorite back to codex + gpt-5.4, got %+v", mem)
 	}

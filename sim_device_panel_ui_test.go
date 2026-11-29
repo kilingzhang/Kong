@@ -298,7 +298,7 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 	a.setLanguage("en")
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop
-	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+	a.gwMgr().ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-local", Label: "Local Mac", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "local"},
 		{ID: "host:mac-mini", HostID: "hostid-mini", Label: "Mac Mini", Online: true, Direct: true, ActiveRoute: "ssh"},
 	})

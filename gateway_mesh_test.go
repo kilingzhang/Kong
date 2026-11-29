@@ -7,7 +7,7 @@ import (
 
 func (a *app) onRemoteTerminalServerConnected(serverID string, list []kongproto.SessionInfo) {
 	sid := normalizeServerID(serverID)
-	qualified := a.applyRemoteTerminalSessionIndex(sid, list)
+	qualified := a.gwMgr().ApplyRemoteTerminalSessionIndex(sid, list)
 
 	var toReattach []struct {
 		id string

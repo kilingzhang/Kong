@@ -232,7 +232,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 				existing.Status = "completed"
 				existing.Completed = true
 				existing.CompletedAtMs = atMs
-				existing.AnsweredInput = cloneAgentAnsweredInputRecord(&recCopy)
+				existing.AnsweredInput = agentchat.CloneAnsweredInputRecord(&recCopy)
 			} else {
 				ri := &agentRenderItem{
 					ID:            itemID,
@@ -242,7 +242,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 					StartedAtMs:   startedAtMs,
 					CompletedAtMs: atMs,
 					Completed:     true,
-					AnsweredInput: cloneAgentAnsweredInputRecord(&recCopy),
+					AnsweredInput: agentchat.CloneAnsweredInputRecord(&recCopy),
 				}
 				insIdx := len(sv.Items)
 				if req.ItemID != "" {

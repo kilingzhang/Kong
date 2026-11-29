@@ -306,15 +306,15 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		a.agent.sidebarShelves.KeepActiveUnreadSessionID = ""
 	}
 	ownerSID, _ := splitServerEntityID(sessionID)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	if ownerSID == localServerID {
-		updateStatus(a.gw.localAgentIndex.Sessions, false)
-	} else if st := a.gw.nodes[ownerSID]; st != nil {
-		updateStatus(st.agentIndex.Sessions, false)
+		updateStatus(a.gw.LocalAgentIndex.Sessions, false)
+	} else if st := a.gw.Nodes[ownerSID]; st != nil {
+		updateStatus(st.AgentIndex.Sessions, false)
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	if ownerSID == localServerID {
-		a.syncLocalServerActiveTurnsFromIndex()
+		a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 	}
 	if status != "running" && !hasPendingBg {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
@@ -346,13 +346,13 @@ func (a *app) mutateAgentIndexSession(sessionID string, fn func(s *agentproto.Se
 	}
 	changed := update(a.agent.index.Sessions)
 	ownerSID, _ := splitServerEntityID(sessionID)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	if ownerSID == localServerID {
-		update(a.gw.localAgentIndex.Sessions)
-	} else if st := a.gw.nodes[ownerSID]; st != nil {
-		update(st.agentIndex.Sessions)
+		update(a.gw.LocalAgentIndex.Sessions)
+	} else if st := a.gw.Nodes[ownerSID]; st != nil {
+		update(st.AgentIndex.Sessions)
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	return changed
 }
 
@@ -369,7 +369,7 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 		return true
 	})
 	if ownerSID, _ := splitServerEntityID(sessionID); ownerSID == localServerID {
-		a.syncLocalServerActiveTurnsFromIndex()
+		a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 		if count == 0 && !wakeupPending {
 			a.shell().MaybeAdvanceServerUpdate()
 		}
@@ -459,15 +459,15 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 	}
 	update(a.agent.index.Sessions, true)
 	ownerSID, _ := splitServerEntityID(sessionID)
-	a.gw.mu.Lock()
+	a.gw.Mu.Lock()
 	if ownerSID == localServerID {
-		update(a.gw.localAgentIndex.Sessions, false)
-	} else if st := a.gw.nodes[ownerSID]; st != nil {
-		update(st.agentIndex.Sessions, false)
+		update(a.gw.LocalAgentIndex.Sessions, false)
+	} else if st := a.gw.Nodes[ownerSID]; st != nil {
+		update(st.AgentIndex.Sessions, false)
 	}
-	a.gw.mu.Unlock()
+	a.gw.Mu.Unlock()
 	if ownerSID == localServerID {
-		a.syncLocalServerActiveTurnsFromIndex()
+		a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
 	}
 	if wasActive && !authoritative.HasActiveWork() {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
@@ -488,7 +488,7 @@ func (a *app) onAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpo
 }
 
 func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch, refreshRuntimes bool) {
-	a.recordLocalAgentIndex(bootIndex)
+	a.gwMgr().RecordLocalAgentIndex(bootIndex)
 	for _, sess := range bootIndex.Sessions {
 		if sess.HasActiveWork() {
 			sv := a.agent.ensureSessionView(sess.ID)
