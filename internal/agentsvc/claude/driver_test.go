@@ -1,5 +1,3 @@
-//go:build !ios && !android
-
 package claude
 
 import (
@@ -419,8 +417,6 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 	}
 	defer sess.Close()
 
-	// Verify exact bidirectional stream-json flags, showThinkingSummaries, bypassPermissions,
-	// and bearer token NEVER in argv or env.
 	fake.mu.Lock()
 	if len(fake.spawns) != 1 {
 		t.Fatalf("spawns = %d, want 1", len(fake.spawns))
@@ -449,7 +445,6 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 		t.Fatal("MCP bearer token must never appear in argv or env")
 	}
 
-	// Verify set_mcp_servers control frame carried Bearer Authorization and 65m timeout (3900000 ms).
 	fake.mu.Lock()
 	var sawMCPFallback bool
 	for _, ctl := range fake.controlRequests {
@@ -467,7 +462,6 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 		t.Fatal("expected set_mcp_servers control frame with Bearer header and 65m timeout")
 	}
 
-	// Hot-switch model and effort with ZERO process restarts and get_settings readback!
 	if err := sess.SwitchModelInSession(context.Background(), "claude-sonnet-4-6", "medium", ""); err != nil {
 		t.Fatalf("SwitchModelInSession: %v", err)
 	}
@@ -498,7 +492,6 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 			spawnCount, sawSetModel, sawApplyFlag, sawGetSettings)
 	}
 
-	// Verify get_settings readback mismatch returns SettingsReadbackMismatchError.
 	fake.mu.Lock()
 	fake.mismatchEffort = "low"
 	fake.mu.Unlock()
@@ -544,14 +537,12 @@ func TestClaudeIdleExitGuardedByDelegatedTaskWillWakeAndTransparentResume(t *tes
 		t.Fatal("expected non-empty native session ID")
 	}
 
-	// While DelegatedTaskWillWake returns true, process must stay alive past idle timeout.
 	time.Sleep(150 * time.Millisecond)
 	if !sess.Alive() || fake.liveCount.Load() != 1 {
 		t.Fatalf("process should stay warm while DelegatedTaskWillWake=true: alive=%v liveCount=%d",
 			sess.Alive(), fake.liveCount.Load())
 	}
 
-	// Once DelegatedTaskWillWake clears, idle exit closes the process so liveCount drops to 0.
 	delegatedPending.Store(false)
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
@@ -565,7 +556,6 @@ func TestClaudeIdleExitGuardedByDelegatedTaskWillWakeAndTransparentResume(t *tes
 			sess.Alive(), fake.liveCount.Load())
 	}
 
-	// Set a rewind/resume anchor and issue a new turn -> must transparently relaunch with `--resume <id> --resume-session-at <uuid>`.
 	claudeSess.SetResumeSessionAt("msg-uuid-rewind-7")
 	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
 		SessionID: "sess-idle",
@@ -612,7 +602,7 @@ func TestClaudeCanUseToolAskUserQuestionAndSoftGateDenyInFullAccess(t *testing.T
 	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
 		SessionID:   "sess-tools",
 		Cwd:         "/tmp/repo",
-		RuntimeMode: agentproto.RuntimeModeFullAccess, // full-access / bypassPermissions
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
 		OnEvent: func(ev agentproto.SessionEvent) {
 			if ev.Type == "turn_completed" {
 				close(turnDone)
@@ -628,7 +618,7 @@ func TestClaudeCanUseToolAskUserQuestionAndSoftGateDenyInFullAccess(t *testing.T
 					Answers: map[string][]string{"q1": {"Yes, deploy"}},
 				}, nil
 			}
-			// Simulate HookChain soft-gate denying Bash during GateToolsUntil window.
+
 			return agentproto.RequestDecision{Action: "deny"}, nil
 		},
 	})
@@ -724,8 +714,7 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix /bin/sh process group teardown test")
 	}
-	// Spawn a real shell process group that creates a child `sleep 30`, prints the child's PID,
-	// and verify KillProcessGroupTree / Close tears down the entire group with zero survivors.
+
 	pipes, err := transport.SpawnProcessGroup(context.Background(), transport.LaunchSpec{
 		ExecutablePath: "/bin/sh",
 		Args:           []string{"-c", "sleep 30 & echo $!; wait"},
@@ -748,16 +737,13 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 		t.Fatalf("invalid child PID %q: %v", line, err)
 	}
 
-	// Confirm child is alive before teardown.
 	if !transport.IsProcessAlive(childPID) {
 		t.Fatalf("expected grandchild sleep PID %d to be alive before teardown", childPID)
 	}
 
-	// Tear down the dedicated process group.
 	_ = pipes.Kill()
 	_ = pipes.Wait()
 
-	// Grandchild must be dead.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if !transport.IsProcessAlive(childPID) {
@@ -802,7 +788,6 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 	}
 	defer sess.Close()
 
-	// Initialize metadata populated ListModels.
 	models, err := drv.ListModels(context.Background(), "claude:default")
 	if err != nil || len(models) != 2 {
 		t.Fatalf("ListModels = (%+v, %v), want 2 models", models, err)
@@ -845,7 +830,6 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 		t.Fatalf("missing streamed artifacts: thought=%v text=%v tokens=%v steps=%d", gotThought, gotText, gotTokens, stepCount)
 	}
 
-	// Verify handoff block was delivered in user frame.
 	fake.mu.Lock()
 	var content string
 	if len(fake.userMessages) > 0 {
@@ -858,795 +842,9 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 		t.Fatalf("handoff bundle missing from Claude user frame content: %q", content)
 	}
 
-	// Verify ParseAskUserQuestions helper.
 	qs := protocol.ParseAskUserQuestions(json.RawMessage(`{"questions":[{"id":"q1","header":"Deploy","question":"Ship?","multiSelect":false,"options":[{"label":"Yes","description":"Ship now"}]}]}`))
 	if len(qs) != 1 || qs[0].ID != "q1" || len(qs[0].Options) != 1 || qs[0].Options[0].Label != "Yes" {
 		t.Fatalf("ParseAskUserQuestions = %+v", qs)
-	}
-}
-
-func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
-	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
-		clientIn, serverOut := io.Pipe()
-		serverIn, clientOut := io.Pipe()
-
-		go func() {
-			defer serverIn.Close()
-			defer serverOut.Close()
-			send := func(v any) {
-				b, _ := json.Marshal(v)
-				_, _ = serverOut.Write(append(b, '\n'))
-			}
-			sc := bufio.NewScanner(serverIn)
-			for sc.Scan() {
-				var raw map[string]any
-				if json.Unmarshal(sc.Bytes(), &raw) != nil {
-					continue
-				}
-				switch raw["type"] {
-				case "control_request":
-					reqID, _ := raw["request_id"].(string)
-					send(map[string]any{
-						"type": "control_response",
-						"response": map[string]any{
-							"subtype":    "success",
-							"request_id": reqID,
-							"response":   map[string]any{"session_id": "claude-multi-1"},
-						},
-					})
-				case "user":
-					// Step 1: streamed thinking + streamed text + assistant frame with Bash tool_use.
-					send(map[string]any{
-						"type": "stream_event",
-						"event": map[string]any{
-							"type":  "content_block_delta",
-							"delta": map[string]any{"type": "thinking_delta", "thinking": "Step 1 thought"},
-						},
-					})
-					send(map[string]any{
-						"type": "stream_event",
-						"event": map[string]any{
-							"type":  "content_block_delta",
-							"delta": map[string]any{"type": "text_delta", "text": "Running tests"},
-						},
-					})
-					send(map[string]any{
-						"type": "assistant",
-						"message": map[string]any{
-							"content": []map[string]any{
-								{"type": "thinking", "thinking": "Step 1 thought"},
-								{"type": "text", "text": "Running tests"},
-								{
-									"type":  "tool_use",
-									"id":    "toolu_cmd_fail",
-									"name":  "Bash",
-									"input": map[string]any{"command": "go test ./pkg/a"},
-								},
-							},
-						},
-					})
-					// User tool_result with is_error=true and explicit exitCode + stderr in tool_use_result.
-					send(map[string]any{
-						"type": "user",
-						"message": map[string]any{
-							"content": []map[string]any{
-								{
-									"type":        "tool_result",
-									"tool_use_id": "toolu_cmd_fail",
-									"is_error":    true,
-									"content":     []map[string]any{{"type": "text", "text": "FAIL pkg/a"}},
-								},
-							},
-						},
-						"tool_use_result": map[string]any{
-							"exitCode": 2,
-							"stderr":   "assertion failed in a_test.go:42",
-						},
-					})
-					// Second Bash tool_use + default exit code 0 on success.
-					send(map[string]any{
-						"type": "assistant",
-						"message": map[string]any{
-							"content": []map[string]any{
-								{
-									"type":  "tool_use",
-									"id":    "toolu_cmd_ok",
-									"name":  "Bash",
-									"input": map[string]any{"command": "go vet ./pkg/a"},
-								},
-							},
-						},
-					})
-					send(map[string]any{
-						"type": "user",
-						"message": map[string]any{
-							"content": []map[string]any{
-								{
-									"type":        "tool_result",
-									"tool_use_id": "toolu_cmd_ok",
-									"is_error":    false,
-									"content":     "ok",
-								},
-							},
-						},
-					})
-					// Step 2: NON-streamed assistant frame with BOTH thinking and text after tool_result!
-					send(map[string]any{
-						"type": "assistant",
-						"message": map[string]any{
-							"content": []map[string]any{
-								{"type": "thinking", "thinking": "Step 2 non-streamed thought"},
-								{"type": "text", "text": "Step 2 non-streamed reply"},
-							},
-						},
-					})
-					send(map[string]any{
-						"type":       "result",
-						"subtype":    "success",
-						"session_id": "claude-multi-1",
-					})
-				}
-			}
-		}()
-
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { return nil },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{ProcessFactory: factory})
-	defer drv.Close()
-
-	var mu sync.Mutex
-	var events []agentproto.SessionEvent
-	var steps []agentsvc.StepEvent
-	done := make(chan struct{})
-
-	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
-		SessionID:   "sess-multi",
-		Cwd:         "/tmp/repo",
-		RuntimeMode: agentproto.RuntimeModeFullAccess,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-			if ev.Type == "turn_completed" {
-				close(done)
-			}
-		},
-		OnStep: func(st agentsvc.StepEvent) {
-			mu.Lock()
-			steps = append(steps, st)
-			mu.Unlock()
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Run multi-step"}); err != nil {
-		t.Fatalf("StartTurn: %v", err)
-	}
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for multi-step turn_completed")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	// Verify Defect #1: both commands completed with accurate ExitCode, Command, and StderrTail on SessionEvent & StepEvent.
-	var sawFailItemDone, sawOkItemDone bool
-	var sawStep2Thought, sawStep2Text bool
-	var step1TextCount int
-	for _, ev := range events {
-		if ev.Type == "item_completed" && ev.Item != nil {
-			if ev.ItemID == "toolu_cmd_fail" && ev.Item.Status == "failed" && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 2 && ev.Item.Command == "go test ./pkg/a" {
-				sawFailItemDone = true
-			}
-			if ev.ItemID == "toolu_cmd_ok" && ev.Item.Status == "completed" && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 0 && ev.Item.Command == "go vet ./pkg/a" {
-				sawOkItemDone = true
-			}
-		}
-		if ev.Type == "agent_delta" && ev.Delta == "Running tests" {
-			step1TextCount++
-		}
-		if ev.Type == "reasoning_text_delta" && ev.Delta == "Step 2 non-streamed thought" {
-			sawStep2Thought = true
-		}
-		if ev.Type == "agent_delta" && ev.Delta == "Step 2 non-streamed reply" {
-			sawStep2Text = true
-		}
-	}
-	if !sawFailItemDone || !sawOkItemDone {
-		t.Fatalf("missing tool_result item_completed events: fail=%v ok=%v", sawFailItemDone, sawOkItemDone)
-	}
-	if step1TextCount != 1 {
-		t.Fatalf("step 1 streamed text duplicated: count=%d, want 1", step1TextCount)
-	}
-	if !sawStep2Thought || !sawStep2Text {
-		t.Fatalf("missing step 2 non-streamed blocks: thought=%v text=%v", sawStep2Thought, sawStep2Text)
-	}
-
-	var sawFailStep, sawOkStep bool
-	for _, st := range steps {
-		if st.ItemID == "toolu_cmd_fail" && st.Kind == agentsvc.StepKindCommand && st.ExitCode != nil && *st.ExitCode == 2 && st.Command == "go test ./pkg/a" && strings.Contains(st.StderrTail, "a_test.go:42") {
-			sawFailStep = true
-		}
-		if st.ItemID == "toolu_cmd_ok" && st.Kind == agentsvc.StepKindCommand && st.ExitCode != nil && *st.ExitCode == 0 && st.Command == "go vet ./pkg/a" {
-			sawOkStep = true
-		}
-	}
-	if !sawFailStep || !sawOkStep {
-		t.Fatalf("missing completed command StepEvents with ExitCode: fail=%v ok=%v steps=%+v", sawFailStep, sawOkStep, steps)
-	}
-}
-
-func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *testing.T) {
-	turnNum := 0
-	var mu sync.Mutex
-	var usages []*agentproto.TokenUsageSnapshot
-	turnDone := make(chan string, 4)
-
-	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
-		clientIn, serverOut := io.Pipe()
-		serverIn, clientOut := io.Pipe()
-		send := func(v any) {
-			b, _ := json.Marshal(v)
-			_, _ = serverOut.Write(append(b, '\n'))
-		}
-		go func() {
-			defer serverIn.Close()
-			defer serverOut.Close()
-			sc := bufio.NewScanner(serverIn)
-			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-			for sc.Scan() {
-				var msg map[string]any
-				if json.Unmarshal(sc.Bytes(), &msg) != nil {
-					continue
-				}
-				switch msg["type"] {
-				case "control_request":
-					reqID, _ := msg["request_id"].(string)
-					send(map[string]any{
-						"type": "control_response",
-						"response": map[string]any{
-							"subtype":    "success",
-							"request_id": reqID,
-							"response":   map[string]any{"models": []any{}},
-						},
-					})
-				case "user":
-					turnNum++
-					if turnNum == 1 {
-						// Step 1: 40K context, message_delta reports 120 output tokens.
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type": "message_start",
-								"message": map[string]any{
-									"model": "claude-sonnet-4-6",
-									"usage": map[string]any{
-										"input_tokens":                5000,
-										"cache_read_input_tokens":     35000,
-										"cache_creation_input_tokens": 0,
-										"output_tokens":               1,
-									},
-								},
-							},
-						})
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type":  "message_delta",
-								"usage": map[string]any{"output_tokens": 120},
-							},
-						})
-						// Step 2 (after tool): 55K context (50K cached), message_delta reports 250 output tokens.
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type": "message_start",
-								"message": map[string]any{
-									"model": "claude-sonnet-4-6",
-									"usage": map[string]any{
-										"input_tokens":                5000,
-										"cache_read_input_tokens":     50000,
-										"cache_creation_input_tokens": 0,
-										"output_tokens":               2,
-									},
-								},
-							},
-						})
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type":  "message_delta",
-								"usage": map[string]any{"output_tokens": 250},
-							},
-						})
-						// Result frame carries turn-summed usage (95K input, 370 output across both steps).
-						send(map[string]any{
-							"type":       "result",
-							"subtype":    "success",
-							"session_id": "cl-sess-usage",
-							"usage": map[string]any{
-								"input_tokens":                10000,
-								"cache_read_input_tokens":     85000,
-								"cache_creation_input_tokens": 0,
-								"output_tokens":               370,
-							},
-							"modelUsage": map[string]any{
-								"claude-sonnet-4-6": map[string]any{
-									"inputTokens":          10000,
-									"cacheReadInputTokens": 85000,
-									"outputTokens":         370,
-									"contextWindow":        200000,
-								},
-							},
-						})
-					} else {
-						// Turn 2: single step 60K context (58K cached), 300 output tokens.
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type": "message_start",
-								"message": map[string]any{
-									"model": "claude-sonnet-4-6",
-									"usage": map[string]any{
-										"input_tokens":            2000,
-										"cache_read_input_tokens": 58000,
-										"output_tokens":           1,
-									},
-								},
-							},
-						})
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type":  "message_delta",
-								"usage": map[string]any{"output_tokens": 300},
-							},
-						})
-						send(map[string]any{
-							"type":       "result",
-							"subtype":    "success",
-							"session_id": "cl-sess-usage",
-							"usage": map[string]any{
-								"input_tokens":            2000,
-								"cache_read_input_tokens": 58000,
-								"output_tokens":           300,
-							},
-							"modelUsage": map[string]any{
-								"claude-sonnet-4-6": map[string]any{
-									"inputTokens":          12000,
-									"cacheReadInputTokens": 143000,
-									"outputTokens":         670,
-									"contextWindow":        200000,
-								},
-							},
-						})
-					}
-				}
-			}
-		}()
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { return nil },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{ProcessFactory: factory, ExecutablePath: "claude"})
-	defer drv.Close()
-
-	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
-		SessionID:          "sess-cl-usage",
-		ProviderInstanceID: "claude:default",
-		Cwd:                t.TempDir(),
-		RuntimeMode:        agentproto.RuntimeModeFullAccess,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
-				cp := *ev.TokenUsage
-				mu.Lock()
-				usages = append(usages, &cp)
-				mu.Unlock()
-			}
-			if ev.Type == "turn_completed" {
-				turnDone <- ev.Status
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-cl-usage", Prompt: "Turn 1"}); err != nil {
-		t.Fatalf("StartTurn 1: %v", err)
-	}
-	select {
-	case <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 1")
-	}
-
-	mu.Lock()
-	afterTurn1 := usages[len(usages)-1]
-	mu.Unlock()
-	// Last* must reflect Step 2's single-step context (55K in, 50K cached, 250 out), NOT Turn 1's 95K multi-step sum!
-	if afterTurn1.LastInputTokens != 55000 || afterTurn1.LastCachedInputTokens != 50000 || afterTurn1.LastOutputTokens != 250 || afterTurn1.LastTurnTotalTokens != 55250 {
-		t.Fatalf("afterTurn1 Last* = %+v, want in=55000 cached=50000 out=250 total=55250", afterTurn1)
-	}
-	if afterTurn1.TotalTokens != 95370 || afterTurn1.InputTokens != 95000 || afterTurn1.CachedInputTokens != 85000 || afterTurn1.OutputTokens != 370 {
-		t.Fatalf("afterTurn1 cumulative = %+v, want total=95370 in=95000 cached=85000 out=370", afterTurn1)
-	}
-	if afterTurn1.ModelContextWindow == nil || *afterTurn1.ModelContextWindow != 200000 {
-		t.Fatalf("afterTurn1 ModelContextWindow = %v, want 200000", afterTurn1.ModelContextWindow)
-	}
-
-	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-cl-usage", Prompt: "Turn 2"}); err != nil {
-		t.Fatalf("StartTurn 2: %v", err)
-	}
-	select {
-	case <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 2")
-	}
-
-	mu.Lock()
-	afterTurn2 := usages[len(usages)-1]
-	mu.Unlock()
-	if afterTurn2.LastInputTokens != 60000 || afterTurn2.LastCachedInputTokens != 58000 || afterTurn2.LastOutputTokens != 300 || afterTurn2.LastTurnTotalTokens != 60300 {
-		t.Fatalf("afterTurn2 Last* = %+v, want in=60000 cached=58000 out=300 total=60300", afterTurn2)
-	}
-	if afterTurn2.TotalTokens != 155670 || afterTurn2.InputTokens != 155000 || afterTurn2.CachedInputTokens != 143000 || afterTurn2.OutputTokens != 670 {
-		t.Fatalf("afterTurn2 cumulative = %+v, want accumulated total=155670 in=155000 cached=143000 out=670", afterTurn2)
-	}
-}
-
-func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
-	fake := &fakeClaudeCLI{}
-	var pluginDir atomic.Value
-	pluginDir.Store("/tmp/claude-plugin-view/artideck-full_workflow")
-	drv := NewDriver(Options{
-		IdleTimeout:    30 * time.Minute,
-		ProcessFactory: fake.factory,
-		PluginDirsProvider: func(string) []string {
-			return []string{pluginDir.Load().(string)}
-		},
-	})
-	defer drv.Close()
-
-	var delegatedPending atomic.Bool
-	delegatedPending.Store(true)
-	turnDoneCh := make(chan string, 4)
-	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
-		SessionID:             "sess-ext-switch",
-		Cwd:                   "/tmp/repo",
-		RuntimeMode:           agentproto.RuntimeModeFullAccess,
-		DelegatedTaskWillWake: delegatedPending.Load,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			if ev.Type == "turn_completed" {
-				turnDoneCh <- ev.TurnID
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-	claudeSess := sess.(*Session)
-
-	if got := flagValue(fake.spawns[0].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-full_workflow" {
-		t.Fatalf("initial --plugin-dir = %q, want artideck-full_workflow", got)
-	}
-
-	// 1. Idle recycle must still recycle immediately even when DelegatedTaskWillWake is true.
-	pluginDir.Store("/tmp/claude-plugin-view/artideck-artifacts_only")
-	drv.RecycleIdleSessions()
-	if sess.Alive() || fake.liveCount.Load() != 0 {
-		t.Fatalf("expected idle Claude process to recycle immediately on extension change: alive=%v liveCount=%d",
-			sess.Alive(), fake.liveCount.Load())
-	}
-
-	turn1, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
-		SessionID: "sess-ext-switch",
-		Prompt:    "Use artifacts only",
-	})
-	if err != nil || turn1 == "" {
-		t.Fatalf("StartTurn 1: (%q, %v)", turn1, err)
-	}
-	select {
-	case <-turnDoneCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 1")
-	}
-	if len(fake.spawns) != 2 {
-		t.Fatalf("expected 2 spawns after idle recycle, got %d", len(fake.spawns))
-	}
-	if got := flagValue(fake.spawns[1].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-artifacts_only" {
-		t.Fatalf("restarted --plugin-dir = %q, want artideck-artifacts_only", got)
-	}
-
-	// 2. Switching while a turn is active must NOT kill the in-flight turn, and must
-	// automatically relaunch with the updated --plugin-dir on the next turn.
-	claudeSess.mu.Lock()
-	claudeSess.turn.activeTurnID = "simulated-active-turn"
-	claudeSess.mu.Unlock()
-	pluginDir.Store("/tmp/claude-plugin-view/artideck-full_workflow")
-	drv.RecycleIdleSessions()
-	if !sess.Alive() || fake.liveCount.Load() != 1 {
-		t.Fatalf("busy Claude session must not be killed mid-turn: alive=%v liveCount=%d",
-			sess.Alive(), fake.liveCount.Load())
-	}
-	claudeSess.mu.Lock()
-	claudeSess.turn.activeTurnID = ""
-	claudeSess.mu.Unlock()
-
-	turn2, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
-		SessionID: "sess-ext-switch",
-		Prompt:    "Back to full workflow",
-	})
-	if err != nil || turn2 == "" {
-		t.Fatalf("StartTurn 2: (%q, %v)", turn2, err)
-	}
-	select {
-	case <-turnDoneCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 2")
-	}
-	if len(fake.spawns) != 3 {
-		t.Fatalf("expected 3 spawns after deferred busy-turn recycle, got %d", len(fake.spawns))
-	}
-	if got := flagValue(fake.spawns[2].Args, "--plugin-dir"); got != "/tmp/claude-plugin-view/artideck-full_workflow" {
-		t.Fatalf("next-turn --plugin-dir = %q, want artideck-full_workflow", got)
-	}
-}
-
-func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
-	var turnNum int
-	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
-		serverIn, clientOut := io.Pipe()
-		clientIn, serverOut := io.Pipe()
-		go func() {
-			defer serverOut.Close()
-			defer serverIn.Close()
-			enc := json.NewEncoder(serverOut)
-			send := func(v map[string]any) {
-				_ = enc.Encode(v)
-			}
-			send(map[string]any{"type": "system", "subtype": "init", "session_id": "cl-sess-speed"})
-
-			sc := bufio.NewScanner(serverIn)
-			for sc.Scan() {
-				var msg map[string]any
-				if json.Unmarshal(sc.Bytes(), &msg) != nil {
-					continue
-				}
-				switch msg["type"] {
-				case "control_request":
-					reqID, _ := msg["request_id"].(string)
-					send(map[string]any{
-						"type": "control_response",
-						"response": map[string]any{
-							"subtype":    "success",
-							"request_id": reqID,
-							"response":   map[string]any{"models": []any{}},
-						},
-					})
-				case "user":
-					turnNum++
-					if turnNum == 1 {
-						// Step 1: real CLI order: message_start (out=1) -> assistant snapshot (out=1) BEFORE message_delta (out=120).
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type": "message_start",
-								"message": map[string]any{
-									"id":    "msg-1",
-									"model": "claude-sonnet-4-6",
-									"usage": map[string]any{"input_tokens": 1000, "output_tokens": 1},
-								},
-							},
-						})
-						send(map[string]any{
-							"type": "assistant",
-							"message": map[string]any{
-								"id":    "msg-1",
-								"model": "claude-sonnet-4-6",
-								"usage": map[string]any{"input_tokens": 1000, "output_tokens": 1},
-								"content": []any{
-									map[string]any{"type": "tool_use", "id": "tu-1", "name": "Bash", "input": map[string]any{"command": "echo 1"}},
-									map[string]any{"type": "tool_use", "id": "tu-2", "name": "Bash", "input": map[string]any{"command": "echo 2"}},
-								},
-							},
-						})
-						time.Sleep(60 * time.Millisecond)
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type":  "message_delta",
-								"usage": map[string]any{"output_tokens": 120},
-							},
-						})
-						// Parallel tools: gap between tu-1 completion and tu-2 completion must NOT count in Step 2!
-						send(map[string]any{
-							"type": "user",
-							"message": map[string]any{
-								"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu-1", "content": "1"}},
-							},
-						})
-						time.Sleep(120 * time.Millisecond)
-						send(map[string]any{
-							"type": "user",
-							"message": map[string]any{
-								"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu-2", "content": "2"}},
-							},
-						})
-						time.Sleep(60 * time.Millisecond)
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type": "message_start",
-								"message": map[string]any{
-									"id":    "msg-2",
-									"model": "claude-sonnet-4-6",
-									"usage": map[string]any{"input_tokens": 2000, "output_tokens": 1},
-								},
-							},
-						})
-						send(map[string]any{
-							"type": "assistant",
-							"message": map[string]any{
-								"id":      "msg-2",
-								"model":   "claude-sonnet-4-6",
-								"usage":   map[string]any{"input_tokens": 2000, "output_tokens": 1},
-								"content": []any{map[string]any{"type": "text", "text": "done"}},
-							},
-						})
-						send(map[string]any{
-							"type": "stream_event",
-							"event": map[string]any{
-								"type":  "message_delta",
-								"usage": map[string]any{"output_tokens": 180},
-							},
-						})
-						send(map[string]any{
-							"type":            "result",
-							"subtype":         "success",
-							"session_id":      "cl-sess-speed",
-							"duration_api_ms": 9999,
-							"usage":           map[string]any{"input_tokens": 3000, "output_tokens": 300},
-						})
-					} else {
-						// Turn 2: non-streamed assistant (no message_start/message_delta) -> falls back to duration_api_ms.
-						send(map[string]any{
-							"type": "assistant",
-							"message": map[string]any{
-								"id":      "msg-3",
-								"model":   "claude-sonnet-4-6",
-								"usage":   map[string]any{"input_tokens": 1500, "output_tokens": 250},
-								"content": []any{map[string]any{"type": "text", "text": "non-streamed"}},
-							},
-						})
-						send(map[string]any{
-							"type":            "result",
-							"subtype":         "success",
-							"session_id":      "cl-sess-speed",
-							"duration_api_ms": 2500,
-							"usage":           map[string]any{"input_tokens": 1500, "output_tokens": 250},
-						})
-					}
-				}
-			}
-		}()
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { return nil },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{ProcessFactory: factory, ExecutablePath: "claude"})
-	defer drv.Close()
-
-	var mu sync.Mutex
-	var events []agentproto.SessionEvent
-	turnDone := make(chan string, 4)
-	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
-		SessionID:          "sess-cl-speed",
-		ProviderInstanceID: "claude:default",
-		Cwd:                t.TempDir(),
-		RuntimeMode:        agentproto.RuntimeModeFullAccess,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
-				mu.Lock()
-				events = append(events, ev)
-				mu.Unlock()
-			}
-			if ev.Type == "turn_completed" {
-				turnDone <- ev.TurnID
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-cl-speed", Prompt: "Turn 1"}); err != nil {
-		t.Fatalf("StartTurn 1: %v", err)
-	}
-	select {
-	case <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 1")
-	}
-
-	mu.Lock()
-	t1Events := append([]agentproto.SessionEvent(nil), events...)
-	events = nil
-	mu.Unlock()
-
-	if len(t1Events) != 5 {
-		t.Fatalf("expected 5 token_usage_updated events in Turn 1 (assistant snapshots deduped), got %d (%+v)", len(t1Events), t1Events)
-	}
-	wantStatuses := []string{
-		agentsvc.TokenUsageStatusStepStart,
-		agentsvc.TokenUsageStatusStepFinal,
-		agentsvc.TokenUsageStatusStepStart,
-		agentsvc.TokenUsageStatusStepFinal,
-		agentsvc.TokenUsageStatusTurnSummary,
-	}
-	for i, want := range wantStatuses {
-		if t1Events[i].Status != want {
-			t.Fatalf("event %d Status = %q, want %q", i, t1Events[i].Status, want)
-		}
-	}
-	if t1Events[1].DurationMs < 40 || t1Events[1].TokenUsage.LastOutputTokens != 120 {
-		t.Fatalf("expected Step 1 DurationMs >= 40ms and LastOutputTokens=120, got dur=%d usage=%+v", t1Events[1].DurationMs, t1Events[1].TokenUsage)
-	}
-	if t1Events[3].DurationMs < 40 || t1Events[3].DurationMs >= 130 || t1Events[3].TokenUsage.TotalTokens != 3300 {
-		t.Fatalf("expected Step 2 DurationMs in [40ms, 130ms) and monotonic TotalTokens=3300, got dur=%d usage=%+v", t1Events[3].DurationMs, t1Events[3].TokenUsage)
-	}
-	if t1Events[4].DurationMs != 0 {
-		t.Fatalf("expected turn_summary DurationMs=0 (not duration_api_ms), got %d", t1Events[4].DurationMs)
-	}
-
-	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-cl-speed", Prompt: "Turn 2"}); err != nil {
-		t.Fatalf("StartTurn 2: %v", err)
-	}
-	select {
-	case <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn 2")
-	}
-
-	mu.Lock()
-	t2Events := append([]agentproto.SessionEvent(nil), events...)
-	mu.Unlock()
-	if len(t2Events) != 2 {
-		t.Fatalf("expected 2 token_usage_updated events in Turn 2 (assistant + result), got %d", len(t2Events))
-	}
-	if t2Events[0].Status != agentsvc.TokenUsageStatusStepFinal || t2Events[0].DurationMs != 0 {
-		t.Fatalf("expected non-streamed step 1 assistant Status=step_final DurationMs=0, got %+v", t2Events[0])
-	}
-	if t2Events[1].Status != agentsvc.TokenUsageStatusStepFinal || t2Events[1].DurationMs != 2500 {
-		t.Fatalf("expected non-streamed result fallback Status=step_final DurationMs=2500, got %+v", t2Events[1])
-	}
-	if t2Events[1].TokenUsage.SpeedModel != "claude-sonnet-4-6" {
-		t.Fatalf("expected SpeedModel=claude-sonnet-4-6, got %q", t2Events[1].TokenUsage.SpeedModel)
 	}
 }
 

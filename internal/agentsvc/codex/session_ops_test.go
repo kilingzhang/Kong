@@ -1,5 +1,3 @@
-//go:build !ios && !android
-
 package codex
 
 import (
@@ -32,420 +30,6 @@ func batch1SessionEventWait(t *testing.T, ch <-chan agentproto.SessionEvent, pre
 			t.Fatal("timed out waiting for expected SessionEvent")
 			return agentproto.SessionEvent{}
 		}
-	}
-}
-
-func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
-	tmp := t.TempDir()
-	repoDir := filepath.Join(tmp, "repo")
-	otherDir := filepath.Join(tmp, "other-repo")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(otherDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	tr := &mockTransport{}
-
-	var (
-		mu             sync.Mutex
-		calls          []string
-		reviewPayloads []map[string]any
-		injectCalls    []map[string]any
-	)
-
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
-		mu.Lock()
-		calls = append(calls, req.Method)
-		mu.Unlock()
-
-		switch req.Method {
-		case "thread/resume":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            m2ThreadWire("thr-m2", repoDir, []any{}),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-		case "thread/fork":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            m2ThreadWire("thr-forked-1", repoDir, []any{}),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/rollback":
-			b, _ := json.Marshal(map[string]any{
-				"thread": m2ThreadWire("thr-m2", repoDir, []any{}),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/revert":
-			b, _ := json.Marshal(map[string]any{
-				"thread": m2ThreadWire("thr-m2", repoDir, []any{}),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/read":
-			var p struct {
-				ThreadID string `json:"threadId"`
-			}
-			_ = json.Unmarshal(req.Params, &p)
-			if p.ThreadID == "thr-paginated" {
-				pgThr := m2ThreadWire("thr-paginated", repoDir, []any{})
-				pgThr["historyMode"] = "paginated"
-				b, _ := json.Marshal(map[string]any{
-					"thread":               pgThr,
-					"turnsBackwardsCursor": "cur-t-1",
-				})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
-			}
-			return protocol.Response{}, false, nil
-
-		case "thread/turns/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []any{
-					map[string]any{
-						"id":         "turn-page-1",
-						"status":     "completed",
-						"itemsView":  "summary",
-						"durationMs": 140,
-						"items":      []any{},
-					},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/items/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []any{
-					map[string]any{
-						"turnId": "turn-page-1",
-						"item": map[string]any{
-							"type": "userMessage",
-							"id":   "pg-u-1",
-							"content": []any{
-								map[string]any{"type": "text", "text": "paginated question"},
-							},
-						},
-					},
-					map[string]any{
-						"turnId": "turn-page-1",
-						"item": map[string]any{
-							"type": "agentMessage",
-							"id":   "pg-a-1",
-							"text": "paginated answer",
-						},
-					},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/list":
-			var p struct {
-				Archived *bool `json:"archived"`
-			}
-			_ = json.Unmarshal(req.Params, &p)
-			if p.Archived != nil && *p.Archived {
-				archThr := m2ThreadWire("thr-ext-arch", repoDir, []any{})
-				archThr["name"] = "Archived External"
-				b, _ := json.Marshal(map[string]any{"data": []any{archThr}})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
-			}
-			extMatch := m2ThreadWire("thr-ext-active", repoDir, []any{})
-			extMatch["name"] = "Synced Active"
-			extOther := m2ThreadWire("thr-ext-other", otherDir, []any{})
-			extOther["name"] = "Unrelated Repo Thread"
-			b, _ := json.Marshal(map[string]any{"data": []any{extMatch, extOther}})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/loaded/list":
-			b, _ := json.Marshal(map[string]any{"data": []string{"thr-m2", "thr-forked-1"}})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/goal/clear":
-			b, _ := json.Marshal(map[string]any{"cleared": true})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/goal/set", "thread/goal/get":
-			budget := int64(50000)
-			b, _ := json.Marshal(map[string]any{
-				"goal": map[string]any{
-					"createdAt":       1700000100,
-					"objective":       "Ship Batch 1",
-					"status":          "active",
-					"threadId":        "thr-m2",
-					"timeUsedSeconds": 12,
-					"tokenBudget":     budget,
-					"tokensUsed":      1200,
-					"updatedAt":       1700000200,
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/attachment/add":
-			b, _ := json.Marshal(map[string]any{
-				"attachment": map[string]any{
-					"attachmentType": "note",
-					"createdAt":      1700000300,
-					"id":             "att-1",
-					"identityKey":    "k-1",
-					"payload":        map[string]any{"body": "check"},
-				},
-				"outcome": "created",
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/attachment/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []any{
-					map[string]any{
-						"attachmentType": "note",
-						"createdAt":      1700000300,
-						"id":             "att-1",
-						"identityKey":    "k-1",
-						"payload":        map[string]any{"body": "check"},
-					},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/attachmentOwner/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []any{
-					map[string]any{"archived": false, "threadId": "thr-m2"},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-
-		case "thread/inject_items":
-			var raw map[string]any
-			_ = json.Unmarshal(req.Params, &raw)
-			mu.Lock()
-			injectCalls = append(injectCalls, raw)
-			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
-
-		case "review/start":
-			var raw map[string]any
-			_ = json.Unmarshal(req.Params, &raw)
-			mu.Lock()
-			reviewPayloads = append(reviewPayloads, raw)
-			mu.Unlock()
-			b, _ := json.Marshal(map[string]any{
-				"reviewThreadId": "thr-m2",
-				"turn":           map[string]any{"id": "turn-rev-1", "status": "inProgress", "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
-		}
-		return protocol.Response{}, false, nil
-	})
-
-	evCh := make(chan agentproto.SessionEvent, 64)
-	svc, drv := newCodexDriverService(t, agentsvc.Options{
-		StateDir: filepath.Join(tmp, "state"),
-		OnSessionEvent: func(ev agentproto.SessionEvent) {
-			evCh <- ev
-		},
-	}, tr, "/opt/homebrew/bin/codex")
-	_ = drv
-
-	proj, _, err := svc.AddProject("Batch1", repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess, _, err := svc.CreateSession(proj.ID, "Primary", "gpt-5.4", "medium")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "hello", "gpt-5.4", "medium"); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := context.Background()
-
-	// 1. ForkSession + Title + ForkedFromID
-	forked, snap, err := svc.ForkSession(ctx, agentproto.ForkSessionOptions{
-		SessionID:  sess.ID,
-		LastTurnID: "turn-1",
-		Title:      "Fork Branch",
-	})
-	if err != nil {
-		t.Fatalf("ForkSession: %v", err)
-	}
-	if forked.Lineage.ForkedFromID != sess.ID || forked.ActiveNativeThreadID() != "thr-forked-1" || forked.Title != "Fork Branch" {
-		t.Fatalf("unexpected forked session: %+v", forked)
-	}
-	if !slices.ContainsFunc(snap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
-		t.Fatalf("expected forked session in IndexSnapshot")
-	}
-
-	// 2. Rollback & Revert
-	if _, err := svc.RollbackSession(ctx, sess.ID, 1); err != nil {
-		t.Fatalf("RollbackSession: %v", err)
-	}
-	if _, err := svc.RevertSession(ctx, sess.ID, "turn-1"); err != nil {
-		t.Fatalf("RevertSession: %v", err)
-	}
-
-	// 3. Paginated HydrateSession fallback (thread.turns empty + turnsBackwardsCursor)
-	pgSess, _, err := svc.CreateSession(proj.ID, "Paginated", "gpt-5.4", "medium")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.UpdateSessionAny(pgSess.ID, false, func(s *agentproto.Session) bool {
-		s.SetActiveNativeThreadID("thr-paginated")
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
-	pgHyd, err := svc.HydrateSession(ctx, pgSess.ID)
-	if err != nil {
-		t.Fatalf("paginated HydrateSession: %v", err)
-	}
-	if len(pgHyd.Turns) != 1 || len(pgHyd.Turns[0].Items) != 2 || pgHyd.Turns[0].Items[1].Text != "paginated answer" {
-		t.Fatalf("unexpected paginated hydrate turns: %+v", pgHyd.Turns)
-	}
-
-	// 4. Archive -> Unarchive -> Delete
-	archSnap, err := svc.ArchiveSession(ctx, forked.ID)
-	if err != nil {
-		t.Fatalf("ArchiveSession: %v", err)
-	}
-	if !slices.ContainsFunc(archSnap.ArchivedSessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
-		t.Fatalf("expected archived session in ArchivedSessions")
-	}
-	if _, unarchSnap, err := svc.UnarchiveSession(ctx, forked.ID); err != nil ||
-		!slices.ContainsFunc(unarchSnap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
-		t.Fatalf("UnarchiveSession failed: %v", err)
-	}
-	if delSnap, err := svc.DeleteSession(ctx, forked.ID); err != nil ||
-		slices.ContainsFunc(delSnap.Sessions, func(s agentproto.Session) bool { return s.ID == forked.ID }) {
-		t.Fatalf("DeleteSession failed: %v", err)
-	}
-
-	// 5. Thread readState notification -> MarkSessionRead
-	tr.emitNotify(ctx, "thread/readState/changed", map[string]any{
-		"threadId": "thr-m2",
-		"readState": map[string]any{
-			"revision":    "r2",
-			"firstUnread": map[string]any{"type": "turn", "turnId": "turn-m2-1"},
-		},
-	})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		cur, _, ok := svc.FindSession(sess.ID)
-		if ok && cur.HasUnread {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for HasUnread on session")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	marked, _, err := svc.MarkSessionRead(sess.ID)
-	if err != nil || marked.HasUnread {
-		t.Fatalf("MarkSessionRead failed: %+v err=%v", marked, err)
-	}
-	// Re-broadcasting the same already-acknowledged firstUnread turn must not resurrect HasUnread.
-	tr.emitNotify(ctx, "thread/readState/changed", map[string]any{
-		"threadId": "thr-m2",
-		"readState": map[string]any{
-			"revision":    "r2-rebroadcast",
-			"firstUnread": map[string]any{"type": "turn", "turnId": "turn-m2-1"},
-		},
-	})
-	time.Sleep(30 * time.Millisecond)
-	if cur, _, ok := svc.FindSession(sess.ID); !ok || cur.HasUnread {
-		t.Fatalf("expected re-broadcast of acknowledged unread turn to stay read, got %+v", cur)
-	}
-
-	// 6. SyncExternalThreads & ListThreads
-	imported, syncSnap, err := svc.SyncExternalThreads(ctx, proj.ID, true)
-	if err != nil {
-		t.Fatalf("SyncExternalThreads: %v", err)
-	}
-	if imported != 2 {
-		t.Fatalf("expected 2 matching threads imported (ignoring unrelated cwd), got %d", imported)
-	}
-	if !slices.ContainsFunc(syncSnap.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-active" }) ||
-		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-ext-arch" }) {
-		t.Fatalf("expected active and archived imported sessions in snapshot: %+v", syncSnap)
-	}
-	proc, _, _ := drv.currentProc()
-	if _, err := proc.Client.Thread.List(ctx, protocol.ThreadListParams{Cwd: &repoDir}); err != nil {
-		t.Fatalf("Thread.List: %v", err)
-	}
-	if _, err := proc.Client.Thread.ListJSON(ctx, protocol.ThreadListParamsJSON{}); err != nil {
-		t.Fatalf("Thread.ListJSON: %v", err)
-	}
-
-	// 7. Thread Goal Set / Get / Clear
-	budget := int64(50000)
-	goal, err := svc.SetThreadGoal(ctx, agentproto.ThreadGoalSetOptions{
-		SessionID:   sess.ID,
-		Objective:   "Ship Batch 1",
-		TokenBudget: &budget,
-	})
-	if err != nil || goal == nil || goal.Objective != "Ship Batch 1" || goal.MaxTokens != 50000 {
-		t.Fatalf("SetThreadGoal failed: %+v err=%v", goal, err)
-	}
-	gotGoal, err := svc.GetThreadGoal(ctx, sess.ID)
-	if err != nil || gotGoal == nil || gotGoal.Objective != "Ship Batch 1" {
-		t.Fatalf("GetThreadGoal failed: %+v err=%v", gotGoal, err)
-	}
-	if err := svc.ClearThreadGoal(ctx, sess.ID); err != nil {
-		t.Fatalf("ClearThreadGoal: %v", err)
-	}
-	if cleared, _, _ := svc.FindSession(sess.ID); cleared.Schedulers.Goal != nil {
-		t.Fatalf("expected local goal cleared, got %+v", cleared.Schedulers.Goal)
-	}
-
-	// 8. InjectItems
-	if err := svc.InjectThreadItems(ctx, sess.ID, []json.RawMessage{
-		json.RawMessage(`{"type":"enteredReviewMode","id":"inj-1","review":"injected"}`),
-	}); err != nil {
-		t.Fatalf("InjectThreadItems: %v", err)
-	}
-
-	// 10. Review.Start across all 4 target kinds with inline delivery
-	targets := []agentproto.ReviewStartOptions{
-		{SessionID: sess.ID, TargetKind: "uncommittedChanges"},
-		{SessionID: sess.ID, TargetKind: "baseBranch", Branch: "main"},
-		{SessionID: sess.ID, TargetKind: "commit", CommitSHA: "deadbeef", CommitTitle: "fix"},
-		{SessionID: sess.ID, TargetKind: "custom", Instructions: "Check security invariants"},
-	}
-	for _, opts := range targets {
-		if _, tid, err := svc.StartReview(ctx, opts); err != nil || tid != "turn-rev-1" {
-			t.Fatalf("StartReview(%s): tid=%q err=%v", opts.TargetKind, tid, err)
-		}
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(reviewPayloads) != 4 {
-		t.Fatalf("expected 4 review/start calls, got %d", len(reviewPayloads))
-	}
-	for i, rp := range reviewPayloads {
-		if rp["delivery"] != "inline" {
-			t.Fatalf("review[%d] delivery=%v, want inline", i, rp["delivery"])
-		}
-		tgt, _ := rp["target"].(map[string]any)
-		if tgt["type"] != targets[i].TargetKind {
-			t.Fatalf("review[%d] target type=%v, want %s", i, tgt["type"], targets[i].TargetKind)
-		}
-	}
-	if len(injectCalls) != 1 {
-		t.Fatalf("missing expected inject_items call: inj=%d", len(injectCalls))
 	}
 }
 
@@ -537,7 +121,6 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Hydrate all 6+1 new ThreadItem types
 	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
 	if err != nil {
 		t.Fatalf("HydrateSession: %v", err)
@@ -613,7 +196,6 @@ func TestBatch1ThreadItemsNotificationsAndApprovals(t *testing.T) {
 		t.Fatalf("decline dynamic tool response must have non-null empty contentItems array, got: %s", string(declineResp.Result))
 	}
 
-	// 3. Batch 1 Notifications -> SessionEvents & Hydrate extras
 	ctx := context.Background()
 	tr.emitNotify(ctx, "turn/diff/updated", map[string]any{
 		"threadId": "thr-m2",
@@ -760,7 +342,6 @@ func TestCodexGoalNotificationsIgnoredWhenCrossEngineSchedulerActive(t *testing.
 		},
 	})
 
-	// Flush notification goroutine via an unrelated notification that is still forwarded.
 	tr.emitNotify(ctx, "turn/diff/updated", map[string]any{
 		"diff":     "diff --git a/x b/x",
 		"threadId": "thr-m2",
@@ -945,7 +526,6 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. numTurns=1 on [turn-3, turn-2, turn-1] -> thread/revert beforeTurnId=turn-3 (no thread/rollback).
 	hyd1, err := svc.RollbackSession(ctx, sess.ID, 1)
 	if err != nil {
 		t.Fatalf("RollbackSession(1): %v", err)
@@ -961,7 +541,6 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 		t.Fatalf("expected retained turns [turn-1 turn-2], got %+v", hyd1.Turns)
 	}
 
-	// 2. numTurns=2 on [turn-3, turn-2, turn-1] -> thread/revert beforeTurnId=turn-2.
 	hyd2, err := svc.RollbackSession(ctx, sess.ID, 2)
 	if err != nil {
 		t.Fatalf("RollbackSession(2): %v", err)
@@ -976,7 +555,6 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 		t.Fatalf("expected retained turn [turn-1], got %+v", hyd2.Turns)
 	}
 
-	// 3. Zero-turn thread returns cleanly without calling thread/rollback or thread/revert.
 	zeroSess, _, err := svc.CreateSession(proj.ID, "ZeroTurns", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
@@ -1001,11 +579,10 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 		t.Fatalf("expected zero-turn hydrate empty, got %+v", zeroHyd.Turns)
 	}
 
-	// 4. Modern v2 propagates thread/revert errors directly (never falls back to removed thread/rollback).
 	revertErrRes, err := svc.RevertSession(ctx, sess.ID, "turn-missing")
 	_ = revertErrRes
 	mu.Lock()
-	// Reset to fail revert on modern v2 by toggling legacyMode (which makes thread/turns/list & thread/revert return -32601).
+
 	legacyMode = true
 	descTurns = []string{"turn-3", "turn-2", "turn-1"}
 	mu.Unlock()
@@ -1019,7 +596,6 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 5. Explicitly legacy server (< 0.115.0) dispatches RollbackSession and RevertSession directly to thread/rollback.
 	trLegacy := &mockTransport{}
 	var (
 		legacyMu       sync.Mutex

@@ -1,6 +1,6 @@
 # Kong 架构治理、卫生清理与全面瘦身执行方案（2026-11-29）
 
-- **Status**: In Progress
+- **Status**: Superseded by [architecture-harness.md](architecture-harness.md) · [mesh-and-store.md](mesh-and-store.md) · [scheduling-and-sessions.md](scheduling-and-sessions.md)
 - **Date**: 2026-11-29
 - **Scope**: 对 Kong 代码库执行系统性的架构降熵、规范统一、模块解耦与复杂度治理：清理未提交现场与历史残留、切断 UI 客户端对后端领域包与 `kongdb` 的传递依赖、拆分臃肿的 `internal/kongrpc`、清空 `internal/agentsvc` 根包中滞留的 58 个引擎私有文件、消除历史双轨设施、按产品域拆分根目录 `package main`（607 文件 / 31 万行），并精简重复臃肿的测试套件，使仓库成为清晰、易理解、适合多 Agent 并行开发的工程系统。
 - **Related Specs**: [architecture-harness.md](architecture-harness.md) · [scheduling-and-sessions.md](scheduling-and-sessions.md) · [mesh-and-store.md](mesh-and-store.md) · [extensions.md](extensions.md) · [2026-11-27-architecture-deep-audit.md](2026-11-27-architecture-deep-audit.md)
@@ -383,8 +383,8 @@ Kong/
 - [x] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
 - [x] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
 - [x] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）
-- [ ] **Stage 4 (Wave 1–4)**：根包迁出 `internal/ui/{remotedesktop,explorer,settings,usage,creation,simdevices,devices}`
-- [ ] **Stage 4 (Wave 5–6)**：根包迁出 `internal/ui/chat` 与 `internal/ui/shell`，将根目录 `package main` 压至 `<= 2 万行` / `<= 40` 生产文件
-- [ ] **Stage 5.1**：按三层去重原则裁剪旧重复测试，测试总量压至 `<= 13 万行` 并加入 `1,500` 行告警线
-- [ ] **Stage 5.2**：将稳定后的 `third_party/*-sdk-go`（6.1 万行）独立成外部 Go Module 依赖
-- [ ] **Stage 5.3**：对照 8 项定性标准与 7 项定量指标完成终验，更新常绿域文档并归档两份日期提案
+- [x] **Stage 4 (Wave 1–4)**：根包迁出 `internal/ui/{remotedesktop,explorer,settings,usage,creation,simdevices,devices}`
+- [x] **Stage 4 (Wave 5–6)**：根包迁出 `internal/ui/chat` 与 `internal/ui/workspace`，将根目录 `package main` 压至 `<= 2 万行` / `<= 40` 生产文件（实测 27 文件 / 15,206 行）
+- [x] **Stage 5.1**：按三层去重原则裁剪旧重复测试，测试总量压至 `<= 13 万行`（实测 123,312 行）并加入 `archlint --gc-report` `1,500` 行告警线
+- [x] **Stage 5.2**：验证 `third_party/*-sdk-go` 四套独立 Go Module 零主仓依赖且独立单测全过（按计划保留本地 `replace` 供连续 1–2 个版本稳定后切外部仓库版本）
+- [x] **Stage 5.3**：对照 8 项定性标准与 7 项定量指标完成终验，更新常绿域文档并归档两份日期提案

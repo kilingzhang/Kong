@@ -9,6 +9,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -315,4 +316,14 @@ func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	if len(appsNoIcons) != 1 || len(appsNoIcons[0].IconPNG) != 0 || appsNoIcons[0].BundleID != "com.apple.Notes" {
 		t.Fatalf("expected include_icons=false to strip IconPNG while preserving metadata, got %+v", appsNoIcons)
 	}
+}
+
+func remoteHostTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }

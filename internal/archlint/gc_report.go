@@ -19,6 +19,7 @@ const (
 	nearCapFuncLines    = 150
 	nearCapStructFields = 38
 	nearCapStructBools  = 5
+	nearCapTestFileLines = 1500
 )
 
 var (
@@ -52,6 +53,7 @@ type GCReport struct {
 	NearCapFuncs       []NearCapItem
 	NearCapStructs     []NearCapItem
 	InFlightDatedSpecs []string
+	LargeTestFiles     []NearCapItem
 }
 
 // BuildGCReport inspects concurrent dirty files, unreferenced kongd RPCs, near-cap
@@ -173,7 +175,20 @@ func collectNearCapItems(pkgs []*parsedPkg, rep *GCReport) {
 			continue
 		}
 		for _, pf := range pp.files {
-			if pf.isTest || pf.generated {
+			if pf.generated {
+				continue
+			}
+			if pf.isTest {
+				if pf.lineCount > nearCapTestFileLines {
+					rep.LargeTestFiles = append(rep.LargeTestFiles, NearCapItem{
+						Kind:   "test_file",
+						Target: pf.relPath,
+						File:   pf.relPath,
+						Line:   1,
+						Detail: fmt.Sprintf("%d/%d lines", pf.lineCount, nearCapTestFileLines),
+						Ratio:  float64(pf.lineCount) / float64(nearCapTestFileLines),
+					})
+				}
 				continue
 			}
 			if pf.lineCount >= nearCapFileLines {
@@ -200,6 +215,7 @@ func collectNearCapItems(pkgs []*parsedPkg, rep *GCReport) {
 	sortNearCap(rep.NearCapFiles)
 	sortNearCap(rep.NearCapFuncs)
 	sortNearCap(rep.NearCapStructs)
+	sortNearCap(rep.LargeTestFiles)
 }
 
 func collectNearCapDecls(pkgDir string, pf *parsedFile, rep *GCReport) {
@@ -328,6 +344,8 @@ func FormatGCReport(r GCReport) string {
 
 	fmt.Fprintf(&sb, "\n6. In-Flight Dated Specs Pending Merge/Supersede (%d):\n", len(r.InFlightDatedSpecs))
 	printLimitedLines(&sb, r.InFlightDatedSpecs, 25)
+
+	writeHotspots("7. Oversized Test Files (>1500 lines)", r.LargeTestFiles)
 	return strings.TrimRight(sb.String(), "\n")
 }
 

@@ -302,6 +302,7 @@ func Dispatch(method, evType string) string {
 		"docs/specs/2026-11-27-demo.md": `# Demo Proposal
 - **Status**: In Progress
 `,
+		"oversized_test.go": "package main\n" + strings.Repeat("// filler\n", 1505),
 	})
 
 	rep, err := BuildGCReport(tmp)
@@ -317,8 +318,11 @@ func Dispatch(method, evType string) string {
 	if len(rep.InFlightDatedSpecs) != 1 || rep.InFlightDatedSpecs[0] != "docs/specs/2026-11-27-demo.md" {
 		t.Fatalf("expected in-flight dated spec, got %+v", rep.InFlightDatedSpecs)
 	}
+	if len(rep.LargeTestFiles) != 1 || rep.LargeTestFiles[0].File != "oversized_test.go" {
+		t.Fatalf("expected oversized test file hotspot, got %+v", rep.LargeTestFiles)
+	}
 	rendered := FormatGCReport(rep)
-	if !strings.Contains(rendered, "demo.orphan_rpc") || !strings.Contains(rendered, "2026-11-27-demo.md") {
+	if !strings.Contains(rendered, "demo.orphan_rpc") || !strings.Contains(rendered, "2026-11-27-demo.md") || !strings.Contains(rendered, "Oversized Test Files (>1500 lines)") {
 		t.Fatalf("unexpected rendered GC report:\n%s", rendered)
 	}
 }

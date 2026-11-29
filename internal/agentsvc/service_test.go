@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1115,3 +1116,12 @@ func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
 		}
 	}
 }
+
+type stubBgCountProviderSession struct {
+	ProviderSession
+	bgCount atomic.Int32
+}
+
+func (s *stubBgCountProviderSession) Close() error                    { return nil }
+func (s *stubBgCountProviderSession) RunningBackgroundTaskCount() int { return int(s.bgCount.Load()) }
+func (s *stubBgCountProviderSession) HasRunningBackgroundTasks() bool { return s.bgCount.Load() > 0 }

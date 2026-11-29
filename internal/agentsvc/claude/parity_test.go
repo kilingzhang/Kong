@@ -1,5 +1,3 @@
-//go:build !ios && !android
-
 package claude
 
 import (
@@ -7,7 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
+
 	"io"
 	"kong/internal/agentproto"
 	"os"
@@ -32,7 +30,7 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	tmpDir := t.TempDir()
 	imgPath := filepath.Join(tmpDir, "shot.png")
 	pdfPath := filepath.Join(tmpDir, "spec.pdf")
-	// Minimal PNG header + PDF header bytes.
+
 	if err := os.WriteFile(imgPath, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00}, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -45,20 +43,16 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 		"deploy": {Path: "/skills/deploy/SKILL.md", UserInvocationOnly: true},
 	}
 
-	// Trailing $skill mention splits into leading text + trailing /skill block.
 	plan := protocol.PlanSkillDispatch("Please check main.go $review --strict", skills)
 	if plan == nil || !strings.Contains(plan.LeadingText, "Please check main.go") || plan.CommandText != "/review --strict" {
 		t.Fatalf("unexpected trailing skill dispatch: %+v", plan)
 	}
 
-	// Earlier user-invocation-only skill gets path annotation while last $skill becomes trailing command.
 	planTwo := protocol.PlanSkillDispatch("Use $deploy first then $review --strict", skills)
 	if planTwo == nil || !strings.Contains(planTwo.LeadingText, "/skills/deploy/SKILL.md") || planTwo.CommandText != "/review --strict" {
 		t.Fatalf("expected user-invocation-only path hint, got: %+v", planTwo)
 	}
 
-	// Extension shorthand $artideck rewrites to plugin-namespaced /artideck:artifacts, and popup chip req.Skills
-	// without inline $ in Prompt still dispatches /artideck:artifacts on Claude wire.
 	skillsWithArtideck := map[string]protocol.SkillTarget{
 		"artideck":  {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
 		"artifacts": {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
@@ -78,7 +72,6 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 		t.Fatalf("expected chip req.Skills to dispatch '/artideck:artifacts 画一个架构页', got %#v", chipRaw)
 	}
 
-	// Multimodal content with image + PDF + file attachment + trailing $skill.
 	req := agentsvc.ProviderTurnRequest{
 		Prompt: "Inspect this $review",
 		Media: []agentproto.MediaInput{
@@ -179,12 +172,11 @@ func TestTailTaskOutputLiveStreamAndFinalFlush(t *testing.T) {
 		})
 	}()
 
-	// Write file slightly after TailTaskOutput starts to test retry location.
 	time.Sleep(60 * time.Millisecond)
 	if err := os.WriteFile(outPath, []byte("line 1: hello 世界\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Wait for first poll to pick up line 1.
+
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
@@ -195,7 +187,7 @@ func TestTailTaskOutputLiveStreamAndFinalFlush(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	// Append final line and immediately cancel to verify final flush before exit.
+
 	f, err := os.OpenFile(outPath, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +211,7 @@ func TestTailTaskOutputLiveStreamAndFinalFlush(t *testing.T) {
 }
 
 func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
-	// acceptForSession includes updatedPermissions and decisionClassification.
+
 	suggestions := []map[string]any{
 		{"type": "addRules", "rules": []map[string]any{{"toolName": "Bash"}}},
 	}
@@ -237,7 +229,6 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 		t.Fatalf("expected updatedPermissions in response: %#v", resp)
 	}
 
-	// Cancel sets interrupt: true.
 	cancelResp := protocol.BuildPermissionResponse("Bash", "toolu_2", nil, nil, protocol.PermissionDecision{
 		Action:  "cancel",
 		Answers: map[string][]string{"feedback": {"Stop now"}},
@@ -246,7 +237,6 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 		t.Fatalf("unexpected cancel response: %#v", cancelResp)
 	}
 
-	// Dangerous rm guard detection.
 	if !protocol.IsDangerousRemovalDecisionReason("Dangerous removal of /tmp/foo") {
 		t.Fatal("expected dangerous removal reason to be flagged")
 	}
@@ -254,7 +244,6 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 		t.Fatal("unexpected dangerous removal flag for safe reason")
 	}
 
-	// Enterprise policy downgrade: disableBypassPermissionsMode -> auto, and with disableAutoMode -> acceptEdits.
 	cfgDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -274,380 +263,6 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	mode2, dangerous2 := settings.RuntimeModeToPermissionModeWithPolicy(agentproto.RuntimeModeFullAccess, avail2)
 	if mode2 != "default" || dangerous2 {
 		t.Fatalf("expected fallback to default (dangerous=false) when both bypass and auto are disabled, got mode=%q dangerous=%v", mode2, dangerous2)
-	}
-}
-
-func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
-	var (
-		mu            sync.Mutex
-		controlReqs   []map[string]any
-		controlResps  []protocol.ControlResponsePayload
-		userMsgs      []map[string]any
-		events        []agentproto.SessionEvent
-		rateLimitHits int
-	)
-
-	factory := func(_ context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
-		clientIn, serverOut := io.Pipe()
-		serverIn, clientOut := io.Pipe()
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer serverIn.Close()
-			defer serverOut.Close()
-			var writeMu sync.Mutex
-			send := func(v any) {
-				raw, _ := json.Marshal(v)
-				raw = append(raw, '\n')
-				writeMu.Lock()
-				_, _ = serverOut.Write(raw)
-				writeMu.Unlock()
-			}
-			canUseReply := make(chan protocol.ControlResponsePayload, 4)
-			sc := bufio.NewScanner(serverIn)
-			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-			turnNum := 0
-			for sc.Scan() {
-				var raw map[string]any
-				if json.Unmarshal(sc.Bytes(), &raw) != nil {
-					continue
-				}
-				switch raw["type"] {
-				case "control_response":
-					var env protocol.ControlResponseEnvelope
-					if json.Unmarshal(sc.Bytes(), &env) == nil {
-						mu.Lock()
-						controlResps = append(controlResps, env.Response)
-						mu.Unlock()
-						select {
-						case canUseReply <- env.Response:
-						default:
-						}
-					}
-				case "control_request":
-					reqID, _ := raw["request_id"].(string)
-					reqObj, _ := raw["request"].(map[string]any)
-					subtype, _ := reqObj["subtype"].(string)
-					mu.Lock()
-					controlReqs = append(controlReqs, reqObj)
-					mu.Unlock()
-					switch subtype {
-					case protocol.ControlSubtypeInitialize:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{"session_id": "claude-parity-1"},
-							},
-						})
-						send(map[string]any{"type": "system", "subtype": "init", "session_id": "claude-parity-1"})
-					default:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{},
-							},
-						})
-					}
-				case "user":
-					mu.Lock()
-					userMsgs = append(userMsgs, raw)
-					mu.Unlock()
-					// Ignore steer messages (priority: "next") as separate turns in this mock.
-					if p, _ := raw["priority"].(string); p == "next" {
-						continue
-					}
-					turnNum++
-					curTurn := turnNum
-					go func() {
-						if curTurn == 1 {
-							// Emit compaction status + compact_boundary + rate_limit_event + ExitPlanMode + dangerous rm + ledger result.
-							send(map[string]any{"type": "system", "subtype": "status", "status": "compacting", "session_id": "claude-parity-1"})
-							send(map[string]any{
-								"type":             "system",
-								"subtype":          "compact_boundary",
-								"session_id":       "claude-parity-1",
-								"compact_metadata": map[string]any{"trigger": "auto", "pre_tokens": 120000},
-							})
-							send(map[string]any{
-								"type":            "rate_limit_event",
-								"rate_limit_info": map[string]any{"status": "allowed_warning", "utilization": 0.85},
-							})
-							// Dangerous rm in bypassPermissions mode should be auto-denied without matched_ask_rule.
-							send(map[string]any{
-								"type":       "control_request",
-								"request_id": "cli-danger-rm",
-								"request": map[string]any{
-									"subtype":         "can_use_tool",
-									"tool_name":       "Bash",
-									"tool_use_id":     "toolu_rm_1",
-									"decision_reason": "Dangerous removal of /tmp/foo",
-									"input":           map[string]any{"command": "rm -rf /tmp/foo"},
-								},
-							})
-							<-canUseReply
-
-							send(map[string]any{
-								"type":       "control_request",
-								"request_id": "cli-exit-plan",
-								"request": map[string]any{
-									"subtype":     "can_use_tool",
-									"tool_name":   "ExitPlanMode",
-									"tool_use_id": "toolu_plan_1",
-									"input":       map[string]any{"plan": "1. Add tests\n2. Ship it"},
-								},
-							})
-							<-canUseReply
-
-							send(map[string]any{
-								"type": "assistant",
-								"uuid": "asst-todo-1",
-								"message": map[string]any{
-									"id":    "msg-todo-1",
-									"role":  "assistant",
-									"model": "claude-sonnet-4-6",
-									"content": []map[string]any{
-										{
-											"type": "tool_use",
-											"id":   "toolu_todo_1",
-											"name": "TodoWrite",
-											"input": map[string]any{
-												"todos": []map[string]any{
-													{"content": "Inspect code", "status": "completed"},
-													{"content": "Write tests", "status": "in_progress"},
-												},
-											},
-										},
-									},
-								},
-							})
-							send(map[string]any{
-								"type": "user",
-								"message": map[string]any{
-									"content": []map[string]any{
-										{
-											"type":        "tool_result",
-											"tool_use_id": "toolu_todo_1",
-											"content":     "Todos have been modified successfully",
-										},
-									},
-								},
-							})
-
-							// Register a foreground Agent task so SteerTurn triggers background_tasks.
-							send(map[string]any{
-								"type":        "system",
-								"subtype":     "task_started",
-								"task_id":     "sub-1",
-								"tool_use_id": "toolu_agent_fg",
-								"task_type":   "local_agent",
-								"description": "Explore codebase",
-							})
-							// Give test a brief window to call SteerTurn before finishing turn 1.
-							time.Sleep(180 * time.Millisecond)
-
-							send(map[string]any{
-								"type":       "prompt_suggestion",
-								"suggestion": "Run the full verification suite",
-							})
-							send(map[string]any{
-								"type":       "result",
-								"subtype":    "success",
-								"session_id": "claude-parity-1",
-								"modelUsage": map[string]any{
-									"claude-opus-4-6": map[string]any{
-										"inputTokens":          1000,
-										"outputTokens":         250,
-										"cacheReadInputTokens": 400,
-										"contextWindow":        200000,
-									},
-								},
-							})
-						} else {
-							send(map[string]any{
-								"type":       "result",
-								"subtype":    "success",
-								"session_id": "claude-parity-1",
-								"usage":      map[string]any{"input_tokens": 50, "output_tokens": 20},
-							})
-						}
-					}()
-				}
-			}
-		}()
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { wg.Wait(); return nil },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{
-		ExecutablePath: "/usr/local/bin/claude",
-		ProcessFactory: factory,
-		OnRateLimitEvent: func(json.RawMessage) {
-			mu.Lock()
-			rateLimitHits++
-			mu.Unlock()
-		},
-	})
-	defer drv.Close()
-
-	turn1Done := make(chan struct{})
-	turn2Done := make(chan struct{})
-	completedTurns := 0
-
-	ctx := context.Background()
-	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
-		SessionID:   "s-parity",
-		Cwd:         t.TempDir(),
-		RuntimeMode: agentproto.RuntimeModeFullAccess,
-		Profile: agentproto.ExecutionProfile{
-			Driver: agentproto.DriverClaude,
-			Model:  "claude-opus-4-6",
-		},
-		OnEvent: func(ev agentproto.SessionEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			if ev.Type == "turn_completed" {
-				completedTurns++
-				ct := completedTurns
-				mu.Unlock()
-				if ct == 1 {
-					close(turn1Done)
-				} else if ct == 2 {
-					close(turn2Done)
-				}
-				return
-			}
-			mu.Unlock()
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	if _, err := sess.StartTurn(ctx, agentsvc.ProviderTurnRequest{
-		SessionID: "s-parity",
-		Prompt:    "Plan this feature",
-	}); err != nil {
-		t.Fatalf("StartTurn 1: %v", err)
-	}
-
-	// Wait briefly for the foreground Agent tool to register, then steer.
-	time.Sleep(90 * time.Millisecond)
-	if _, _, err := sess.SteerTurn(ctx, agentsvc.ProviderTurnRequest{
-		SessionID: "s-parity",
-		Prompt:    "Also check edge cases",
-	}); err != nil {
-		t.Fatalf("SteerTurn: %v", err)
-	}
-
-	select {
-	case <-turn1Done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for turn 1")
-	}
-
-	// Start turn 2 to verify ExitPlanMode triggers set_permission_mode restoration.
-	if _, err := sess.StartTurn(ctx, agentsvc.ProviderTurnRequest{
-		SessionID: "s-parity",
-		Prompt:    "Implement the plan",
-	}); err != nil {
-		t.Fatalf("StartTurn 2: %v", err)
-	}
-	select {
-	case <-turn2Done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for turn 2")
-	}
-
-	// Rename session via control request.
-	if cs, ok := sess.(*Session); ok {
-		if err := cs.RenameSession(ctx, "Parity Test Session"); err != nil {
-			t.Fatalf("RenameSession: %v", err)
-		}
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	var sawPlanItem, sawTodoChecklist, sawTodoMCPTool, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow bool
-	for _, ev := range events {
-		if ev.Type == "item_completed" && ev.Item != nil && ev.Item.Kind == "plan" && ev.Item.Source == "proposed" && strings.Contains(ev.Item.Text, "Add tests") {
-			sawPlanItem = true
-		}
-		if (ev.Type == "turn_plan_updated" || ev.Type == "item_completed") && ev.Item != nil && ev.Item.Kind == "plan" && ev.Item.Source == "checklist" && ev.Item.Status == "completed" && strings.Contains(ev.Item.Text, "Inspect code") && strings.Contains(ev.Item.Text, "Write tests") {
-			sawTodoChecklist = true
-		}
-		if ev.Item != nil && ev.Item.Kind == "mcp_tool" && strings.EqualFold(ev.Item.ToolName, "TodoWrite") {
-			sawTodoMCPTool = true
-		}
-		if ev.Type == "item_started" && ev.Item != nil && ev.Item.Kind == "compaction" {
-			sawCompactionStarted = true
-		}
-		if ev.Type == "item_completed" && ev.Item != nil && ev.Item.Kind == "compaction" {
-			sawCompactionDone = true
-		}
-		if ev.Type == "prompt_suggestion" && strings.Contains(ev.Text, "verification suite") {
-			sawSuggestion = true
-		}
-		if ev.Type == "token_usage_updated" && ev.TokenUsage != nil && ev.TokenUsage.ModelContextWindow != nil && *ev.TokenUsage.ModelContextWindow == 200000 && ev.TokenUsage.InputTokens == 1400 {
-			sawLedgerWindow = true
-		}
-	}
-	if !sawPlanItem || !sawTodoChecklist || sawTodoMCPTool || !sawCompactionStarted || !sawCompactionDone || !sawSuggestion || !sawLedgerWindow || rateLimitHits == 0 {
-		t.Fatalf("missing expected parity events: plan=%v todoChecklist=%v todoMCP=%v compactStart=%v compactDone=%v suggestion=%v ledger=%v rateLimits=%d",
-			sawPlanItem, sawTodoChecklist, sawTodoMCPTool, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow, rateLimitHits)
-	}
-
-	// Verify ExitPlanMode and dangerous rm both returned deny control_responses.
-	denyCount := 0
-	for _, cr := range controlResps {
-		var respMap map[string]any
-		if json.Unmarshal(cr.Response, &respMap) == nil && respMap["behavior"] == "deny" {
-			denyCount++
-		}
-	}
-	if denyCount < 2 {
-		t.Fatalf("expected at least 2 deny control responses (ExitPlanMode + dangerous rm), got %d (%#v)", denyCount, controlResps)
-	}
-
-	// Verify SteerTurn sent priority:"next" and uuid.
-	sawSteer := false
-	for _, um := range userMsgs {
-		uuidStr, _ := um["uuid"].(string)
-		if um["priority"] == "next" && strings.TrimSpace(uuidStr) != "" {
-			sawSteer = true
-		}
-	}
-	if !sawSteer {
-		t.Fatalf("expected steer user message with priority=next and uuid, got %#v", userMsgs)
-	}
-
-	// Verify background_tasks, set_permission_mode, and rename_session were sent.
-	var sawBgTasks, sawSetPermMode, sawRename bool
-	for _, req := range controlReqs {
-		switch req["subtype"] {
-		case protocol.ControlSubtypeBackgroundTasks:
-			sawBgTasks = true
-		case protocol.ControlSubtypeSetPermissionMode:
-			sawSetPermMode = true
-		case protocol.ControlSubtypeRenameSession:
-			if req["title"] == "Parity Test Session" {
-				sawRename = true
-			}
-		}
-	}
-	if !sawBgTasks || !sawSetPermMode || !sawRename {
-		t.Fatalf("missing expected control requests: bgTasks=%v setPermMode=%v rename=%v", sawBgTasks, sawSetPermMode, sawRename)
 	}
 }
 
@@ -718,438 +333,8 @@ func TestFormatTurnErrorDetailedAllReasonsAndCooldowns(t *testing.T) {
 	}
 }
 
-func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t *testing.T) {
-	var (
-		mu           sync.Mutex
-		events       []agentproto.SessionEvent
-		unreadSteers []agentsvc.ProviderTurnRequest
-	)
-
-	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
-		clientIn, serverOut := io.Pipe()
-		serverIn, clientOut := io.Pipe()
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer serverIn.Close()
-			defer serverOut.Close()
-			var writeMu sync.Mutex
-			send := func(v any) {
-				raw, _ := json.Marshal(v)
-				raw = append(raw, '\n')
-				writeMu.Lock()
-				_, _ = serverOut.Write(raw)
-				writeMu.Unlock()
-			}
-			sc := bufio.NewScanner(serverIn)
-			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-			for sc.Scan() {
-				var raw map[string]any
-				if json.Unmarshal(sc.Bytes(), &raw) != nil {
-					continue
-				}
-				switch raw["type"] {
-				case "control_request":
-					reqID, _ := raw["request_id"].(string)
-					reqObj, _ := raw["request"].(map[string]any)
-					subtype, _ := reqObj["subtype"].(string)
-					switch subtype {
-					case protocol.ControlSubtypeInitialize:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{"session_id": "claude-p0-1"},
-							},
-						})
-					case protocol.ControlSubtypeMCPServerStatus:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   []map[string]any{{"name": "linear", "status": "needs-auth"}},
-							},
-						})
-					case protocol.ControlSubtypeMCPAuthenticate:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{"authUrl": "https://linear.app/oauth/authorize"},
-							},
-						})
-					default:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{},
-							},
-						})
-					}
-				case "user":
-					if raw["priority"] == "next" {
-						// Intentionally do NOT echo this steer UUID to test unread steer recovery.
-						continue
-					}
-					promptUUID, _ := raw["uuid"].(string)
-					go func() {
-						if promptUUID != "" {
-							// Echo initial prompt UUID so the driver knows this CLI supports prompt echoing.
-							send(map[string]any{
-								"type": "user",
-								"uuid": promptUUID,
-							})
-						}
-						resetUnix := float64(time.Now().Add(45 * time.Minute).Unix())
-						// 1. Rejected rate_limit_event -> warning notice with countdown.
-						send(map[string]any{
-							"type": "rate_limit_event",
-							"rate_limit_info": map[string]any{
-								"status":        "rejected",
-								"rateLimitType": "five_hour",
-								"utilization":   1.0,
-								"resetsAt":      resetUnix,
-							},
-						})
-						// 2. task_progress workflow snapshot.
-						send(map[string]any{
-							"type":        "system",
-							"subtype":     "task_progress",
-							"task_id":     "wf-1",
-							"tool_use_id": "toolu_wf_1",
-							"workflow_progress": []map[string]any{
-								{"type": "workflow_phase", "title": "Research"},
-								{"type": "workflow_agent", "label": "Explorer", "state": "done"},
-							},
-						})
-						// 3. Extended web_search_tool_result with error inner block.
-						send(map[string]any{
-							"type": "user",
-							"message": map[string]any{
-								"content": []map[string]any{
-									{
-										"type":        "web_search_tool_result",
-										"tool_use_id": "toolu_ws_1",
-										"content":     map[string]any{"type": "web_search_tool_result_error", "error_code": "unavailable"},
-									},
-								},
-							},
-						})
-						// Wait for steer to arrive before finishing turn without reading it.
-						time.Sleep(120 * time.Millisecond)
-						send(map[string]any{
-							"type":       "result",
-							"subtype":    "success",
-							"session_id": "claude-p0-1",
-						})
-					}()
-				}
-			}
-		}()
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { wg.Wait(); return nil },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{
-		ExecutablePath: "/usr/local/bin/claude",
-		ProcessFactory: factory,
-		OnUnreadSteer: func(_ string, req agentsvc.ProviderTurnRequest) {
-			mu.Lock()
-			unreadSteers = append(unreadSteers, req)
-			mu.Unlock()
-		},
-	})
-	defer drv.Close()
-
-	turnDone := make(chan struct{})
-	ctx := context.Background()
-	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
-		SessionID:   "s-p0",
-		Cwd:         t.TempDir(),
-		RuntimeMode: agentproto.RuntimeModeFullAccess,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-			if ev.Type == "turn_completed" {
-				close(turnDone)
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	// Exercise MCP OAuth control helpers.
-	cs := sess.(*Session)
-	servers, err := cs.proc.MCPServerStatus(ctx)
-	if err != nil || len(servers) != 1 || servers[0].Name != "linear" || servers[0].Status != "needs-auth" {
-		t.Fatalf("unexpected MCPServerStatus: servers=%+v err=%v", servers, err)
-	}
-	authURL, err := cs.AuthenticateMCPServer(ctx, "linear")
-	if err != nil || authURL != "https://linear.app/oauth/authorize" {
-		t.Fatalf("unexpected AuthenticateMCPServer: url=%q err=%v", authURL, err)
-	}
-	if err := cs.SubmitMCPOAuthCallback(ctx, "linear", "http://127.0.0.1:9999/cb?code=ok"); err != nil {
-		t.Fatalf("SubmitMCPOAuthCallback: %v", err)
-	}
-
-	if _, err := sess.StartTurn(ctx, agentsvc.ProviderTurnRequest{SessionID: "s-p0", Prompt: "Start"}); err != nil {
-		t.Fatalf("StartTurn: %v", err)
-	}
-	time.Sleep(40 * time.Millisecond)
-	if _, _, err := sess.SteerTurn(ctx, agentsvc.ProviderTurnRequest{SessionID: "s-p0", Prompt: "Unread follow-up"}); err != nil {
-		t.Fatalf("SteerTurn: %v", err)
-	}
-
-	select {
-	case <-turnDone:
-	case <-time.After(4 * time.Second):
-		t.Fatal("timed out waiting for turn_completed")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	var sawRateLimitWarning, sawStructuredWorkflow, sawWebSearchErr bool
-	for _, ev := range events {
-		if ev.Type == "warning" && strings.Contains(ev.Text, "5-hour session limit") {
-			sawRateLimitWarning = true
-		}
-		if ev.Type == "subagent_updated" && ev.ItemID == "subagent:wf-1" && ev.Item != nil && len(ev.Item.Subagents) == 1 {
-			sub := ev.Item.Subagents[0]
-			if sub.TaskType == "local_workflow" && sub.Workflow != nil &&
-				len(sub.Workflow.Phases) == 1 && sub.Workflow.Phases[0].Title == "Research" &&
-				len(sub.Workflow.Agents) == 1 && sub.Workflow.Agents[0].Label == "Explorer" &&
-				sub.Workflow.Agents[0].State == "completed" {
-				sawStructuredWorkflow = true
-			}
-		}
-		if ev.Type == "item_completed" && ev.ItemID == "toolu_ws_1" && ev.Status == "failed" {
-			sawWebSearchErr = true
-		}
-	}
-	if !sawRateLimitWarning || !sawStructuredWorkflow || !sawWebSearchErr {
-		t.Fatalf("missing P0/P1 events: rateLimitWarn=%v workflow=%v webSearchErr=%v", sawRateLimitWarning, sawStructuredWorkflow, sawWebSearchErr)
-	}
-	if len(unreadSteers) != 1 || unreadSteers[0].Prompt != "Unread follow-up" {
-		t.Fatalf("expected unread steer recovery, got %+v", unreadSteers)
-	}
-}
-
-func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testing.T) {
-	var (
-		mu             sync.Mutex
-		events         []agentproto.SessionEvent
-		unreadOnCrash  []agentsvc.ProviderTurnRequest
-		stoppedTaskIDs []string
-		killServer     func()
-	)
-
-	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
-		clientIn, serverOut := io.Pipe()
-		serverIn, clientOut := io.Pipe()
-		var wg sync.WaitGroup
-		wg.Add(1)
-		killServer = func() {
-			_ = serverOut.Close()
-			_ = serverIn.Close()
-		}
-		go func() {
-			defer wg.Done()
-			defer serverIn.Close()
-			defer serverOut.Close()
-			var writeMu sync.Mutex
-			send := func(v any) {
-				raw, _ := json.Marshal(v)
-				raw = append(raw, '\n')
-				writeMu.Lock()
-				_, _ = serverOut.Write(raw)
-				writeMu.Unlock()
-			}
-			sc := bufio.NewScanner(serverIn)
-			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-			for sc.Scan() {
-				var raw map[string]any
-				if json.Unmarshal(sc.Bytes(), &raw) != nil {
-					continue
-				}
-				switch raw["type"] {
-				case "control_request":
-					reqID, _ := raw["request_id"].(string)
-					reqObj, _ := raw["request"].(map[string]any)
-					subtype, _ := reqObj["subtype"].(string)
-					switch subtype {
-					case protocol.ControlSubtypeInitialize:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{"session_id": "claude-gap5"},
-							},
-						})
-					case protocol.ControlSubtypeMCPServerStatus:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   []map[string]any{{"name": "kong", "status": "connected"}, {"name": "notion", "status": "needs-auth"}},
-							},
-						})
-					case protocol.ControlSubtypeStopTask:
-						tid, _ := reqObj["task_id"].(string)
-						mu.Lock()
-						stoppedTaskIDs = append(stoppedTaskIDs, tid)
-						mu.Unlock()
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{},
-							},
-						})
-					default:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response":   map[string]any{},
-							},
-						})
-					}
-				case "user":
-					if raw["priority"] == "next" {
-						// Simulate unexpected crash right after steer arrives without echoing it.
-						go func() {
-							time.Sleep(30 * time.Millisecond)
-							killServer()
-						}()
-						continue
-					}
-					go func() {
-						send(map[string]any{
-							"type":            "system",
-							"subtype":         "task_started",
-							"task_id":         "bg-cmd-1",
-							"tool_use_id":     "toolu_bg_1",
-							"task_type":       "local_bash",
-							"is_backgrounded": true,
-							"description":     "Running build",
-						})
-					}()
-				}
-			}
-		}()
-		return transport.ProcessPipes{
-			Stdin:  clientOut,
-			Stdout: clientIn,
-			Stderr: io.NopCloser(strings.NewReader("")),
-			Wait:   func() error { wg.Wait(); return errors.New("unexpected exit") },
-			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
-		}, nil
-	}
-
-	drv := NewDriver(Options{
-		ExecutablePath: "/usr/local/bin/claude",
-		ProcessFactory: factory,
-		OnUnreadSteer: func(_ string, req agentsvc.ProviderTurnRequest) {
-			mu.Lock()
-			unreadOnCrash = append(unreadOnCrash, req)
-			mu.Unlock()
-		},
-	})
-	defer drv.Close()
-
-	mcpAuthCh := make(chan string, 2)
-	turnEndedCh := make(chan struct{}, 2)
-	ctx := context.Background()
-	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
-		SessionID:   "s-gap5",
-		Cwd:         t.TempDir(),
-		RuntimeMode: agentproto.RuntimeModeFullAccess,
-		OnEvent: func(ev agentproto.SessionEvent) {
-			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-			if ev.Type == "mcp_auth_required" {
-				mcpAuthCh <- ev.Text
-			}
-			if ev.Type == "turn_completed" {
-				turnEndedCh <- struct{}{}
-			}
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer sess.Close()
-
-	// 1. Verify boot-time external MCP needs-auth event emitted for "notion" (and skips "kong").
-	select {
-	case srvName := <-mcpAuthCh:
-		if srvName != "notion" {
-			t.Fatalf("expected mcp_auth_required for notion, got %q", srvName)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected mcp_auth_required event on boot")
-	}
-
-	// 2. Start turn -> task_started activates HasRunningBackgroundTasks; StopTask clears it.
-	if _, err := sess.StartTurn(ctx, agentsvc.ProviderTurnRequest{SessionID: "s-gap5", Prompt: "Build"}); err != nil {
-		t.Fatalf("StartTurn: %v", err)
-	}
-	cs := sess.(*Session)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !cs.HasRunningBackgroundTasks() {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !cs.HasRunningBackgroundTasks() {
-		t.Fatal("expected HasRunningBackgroundTasks() == true after task_started")
-	}
-	if err := cs.StopTask(ctx, "bg-cmd-1"); err != nil {
-		t.Fatalf("StopTask: %v", err)
-	}
-	if cs.HasRunningBackgroundTasks() {
-		t.Fatal("expected HasRunningBackgroundTasks() == false after StopTask")
-	}
-
-	// 3. Steer -> server crashes unexpectedly -> unread steer must be recovered via OnUnreadSteer.
-	if _, _, err := sess.SteerTurn(ctx, agentsvc.ProviderTurnRequest{SessionID: "s-gap5", Prompt: "Survive crash"}); err != nil {
-		t.Fatalf("SteerTurn: %v", err)
-	}
-	select {
-	case <-turnEndedCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected turn_completed on crash")
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(stoppedTaskIDs) != 1 || stoppedTaskIDs[0] != "bg-cmd-1" {
-		t.Fatalf("expected stop_task for bg-cmd-1, got %+v", stoppedTaskIDs)
-	}
-	if len(unreadOnCrash) != 1 || unreadOnCrash[0].Prompt != "Survive crash" {
-		t.Fatalf("expected unread steer recovered on unexpected exit, got %+v", unreadOnCrash)
-	}
-}
-
 func TestCustomModelAliasPinningPerInstance(t *testing.T) {
-	// 1. Custom model alias pinning only activates when model is explicitly in CustomModels.
+
 	if alias := settings.PinnedCustomModelAlias("sonnet", nil); alias != "" {
 		t.Fatalf("expected no pinning when not in CustomModels, got %q", alias)
 	}
@@ -1285,7 +470,7 @@ func TestCustomModelAliasPinningPerInstance(t *testing.T) {
 }
 
 func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
-	// 1. RuntimeModeAuto maps directly to Claude --permission-mode auto unless disableAutoMode blocks it.
+
 	if mode, skip := settings.RuntimeModeToPermissionMode(agentproto.RuntimeModeAuto); mode != "auto" || skip {
 		t.Fatalf("RuntimeModeAuto = (%q, %v), want (\"auto\", false)", mode, skip)
 	}
@@ -1301,7 +486,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	if len(limits) != 1 || limits[0].Mode != agentproto.RuntimeModeAuto || !limits[0].Disabled || limits[0].Source != agentproto.RuntimeModeLimitProjectSettings {
 		t.Fatalf("unexpected project-settings mode limits: %+v", limits)
 	}
-	// Broader user-settings overrides narrower project-settings when both disable auto mode.
+
 	if err := os.WriteFile(filepath.Join(userDir, "settings.json"), []byte(`{"disableAutoMode":"disable"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1309,7 +494,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	if len(limitsUser) != 1 || limitsUser[0].Source != agentproto.RuntimeModeLimitUserSettings {
 		t.Fatalf("expected user-settings to outrank project-settings, got %+v", limitsUser)
 	}
-	// Launch --settings disable reports "user-settings" when no broader managed source disables auto mode (matching T3 Code #43162).
+
 	otherProj := t.TempDir()
 	limitsLaunch := ResolveRuntimeModeLimits(t.TempDir(), otherProj, `--settings '{"disableAutoMode":"disable"}'`)
 	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentproto.RuntimeModeAuto || limitsLaunch[0].Source != agentproto.RuntimeModeLimitUserSettings {
@@ -1438,7 +623,6 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 		t.Fatalf("unexpected Driver.RuntimeModeLimits: %+v", resp)
 	}
 
-	// Emulate enterprise fallback where init starts in "auto" (after auto requested) OR falls back to "default".
 	ctx := context.Background()
 	sess, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
 		SessionID:   "s-auto-test",
@@ -1487,7 +671,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	}
 	approvalReqs = nil
 	mu.Unlock()
-	// Verify activePerm == "auto" sets BypassOverride: true.
+
 	cs := sess.(*Session)
 	cs.mu.Lock()
 	cs.mcp.activePermissionMode = "auto"

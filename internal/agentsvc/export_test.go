@@ -37,8 +37,6 @@ var (
 	TestCloneTurnForBudget                = cloneTurnForBudget
 	TestNewDeltaBatcherWithConfig         = newDeltaBatcherWithConfig
 	TestAgentHostTarget                   = agentHostTarget
-	TestMakeMockCodexScript               = makeMockCodexScript
-	TestWaitBinaryState                   = waitBinaryState
 	TestWaitResourceCheck                 = waitResourceCheck
 	TestResourceDiagnosticApproved        = resourceDiagnosticApproved
 	TestResourceDiagnosticPromptForLocale = resourceDiagnosticPromptForLocale
