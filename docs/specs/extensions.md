@@ -7,7 +7,8 @@
 
 - **Extension Bundle Runtime & Artideck Driver**: [ext_manager.go](../../internal/kongd/ext_manager.go), `internal/kongd/ext_artideck_*.go`, `internal/kongd/ext_overlays.go`
 - **Cross-Origin Loopback Preview Bridges**: [bridge.go](../../internal/nodebridge/bridge.go), `internal/extbridge`
-- **Server-Side Translation Overlay Plugin**: [translate_plugin.go](../../internal/kongd/translate_plugin.go), [translate_cache.go](../../internal/kongd/translate_cache.go), `internal/translate`, [chat_plugin_translation.go](../../chat_plugin_translation.go), [agent_translation_ui.go](../../agent_translation_ui.go)
+- **Server-Side Translation Overlay Plugin**: [translate_plugin.go](../../internal/kongd/translate_plugin.go), [translate_cache.go](../../internal/kongd/translate_cache.go), `internal/translate`, [chat_plugin_translation.go](../../chat_plugin_translation.go), [agent_translation_ui.go](../../agent_translation_ui.go), [agent_translation_bilingual_ui.go](../../agent_translation_bilingual_ui.go)
+- **On-Device Text-to-Speech Selection Action**: `internal/speech`, [agent_speech_tts.go](../../agent_speech_tts.go)
 - **Extensions Management UI**: [ext_plugins_ui.go](../../ext_plugins_ui.go), [ext_plugins_artideck_ui.go](../../ext_plugins_artideck_ui.go)
 
 ## 2. Architecture & State Boundaries
@@ -21,7 +22,10 @@
    - Integrates upstream `Innei/artideck` (`artideck` CLI with `adeck` and `ryugi` aliases), preserving attribution, license notices, verbatim `skills/*/SKILL.md` files, and `.ryugi/` dotdir wire compatibility; startup migrates prior `ryugi` installs to `artideck` in place.
    - User review submissions persist into `ExtensionEventInbox` before waking idle sessions or queueing behind active turns; archived or deleted sessions return exit code `10` so comment-watch workers auto-unsubscribe cleanly.
 4. **Server-Owned Session Translation Overlays & Persistent Translation Cache**:
-   - Translation credentials (`NodeSecrets`), provider HTTP/SSE streaming, and cached message/citation overlays execute solely on `kongd` (`translate_plugin.go`) and persist in `<StateDir>/kong.db` (`turn_overlays` plus the bounded `translation_cache` table reused across prompts, replies, selections, and mesh borrowing); clients render bilingual/translated overlays and selection popovers with zero client-held API keys.
+   - Translation credentials (`NodeSecrets`), provider HTTP/SSE streaming, and cached message/citation overlays execute solely on `kongd` (`translate_plugin.go`) and persist in `<StateDir>/kong.db` (`turn_overlays` plus the bounded `translation_cache` table reused across prompts, replies, selections, and mesh borrowing); clients render block- and list-item-interleaved bilingual overlays and selection popovers with zero client-held API keys.
+   - Outgoing prompt translation in `BeforeTurnSend` fails closed (`ErrCodeTranslationFailed`) when active and `!skip_translation`, preserving the user's unsent draft for Retry or explicit Send Original (`skip_translation`), while `agent.session.attach` hydrates turns whenever `OverlayStore` holds updates newer than the client's `known_turns` overlay version.
+5. **Client-Local On-Device Speech Synthesis (`internal/speech`)**:
+   - Selection and translation-popup playback (`Speak` / `Stop`) runs locally on-device via `AVSpeechSynthesizer` with automatic language/script routing and zero subprocess spawns.
 
 ## 3. Hard Invariants & Non-Goals
 

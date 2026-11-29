@@ -7,7 +7,7 @@
 
 - **Background Keep-Alive & Audio Session**: [mobilekeepalive.go](../../internal/mobilekeepalive/mobilekeepalive.go), [mobile_keepalive.go](../../mobile_keepalive.go)
 - **Live Activities & Push Updates**: `internal/liveactivity`, [liveactivity_push.go](../../internal/kongd/liveactivity_push.go), [mobile_live_activity.go](../../mobile_live_activity.go)
-- **Native Voice Input**: `internal/mobilevoice`, [agent_voice_ios.go](../../agent_voice_ios.go)
+- **Native Voice Input**: `internal/mobilevoice`, [recorder_ios.go](../../internal/client/voice/recorder_ios.go)
 - **Mobile Layout, Outbox & Diff Review**: `mobile_*.go`
 
 ## 2. Architecture & State Boundaries

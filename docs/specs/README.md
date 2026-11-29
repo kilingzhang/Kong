@@ -55,4 +55,6 @@ To prevent specifications from drifting away from code or bloating into unmainta
 | [2026-11-24-session-resource-limits.md](2026-11-24-session-resource-limits.md) | [resource-protection.md](resource-protection.md) |
 | [2026-11-25-stateless-client-and-server-mesh.md](2026-11-25-stateless-client-and-server-mesh.md) | [mesh-and-store.md](mesh-and-store.md) |
 | [2026-11-25-unified-mesh-and-sqlite-architecture.md](2026-11-25-unified-mesh-and-sqlite-architecture.md) | [mesh-and-store.md](mesh-and-store.md) |
+| [2026-11-27-architecture-deep-audit.md](2026-11-27-architecture-deep-audit.md) | [architecture-harness.md](architecture-harness.md) · [mesh-and-store.md](mesh-and-store.md) |
+| [2026-11-28-decoupled-agent-sdk-architecture.md](2026-11-28-decoupled-agent-sdk-architecture.md) | [scheduling-and-sessions.md](scheduling-and-sessions.md) · [architecture-harness.md](architecture-harness.md) |
 | [kong-remote-protocol.md](kong-remote-protocol.md) | [mesh-and-store.md](mesh-and-store.md) |

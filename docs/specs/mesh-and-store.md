@@ -8,6 +8,7 @@
 - **SQLite Store (`<StateDir>/kong.db`)**: [db.go](../../internal/kongdb/db.go), [schema.go](../../internal/kongdb/schema.go)
 - **Server Mesh & Control Plane**: `internal/kongd` (`server.go`, `peer_hub.go`, `hosts.go`, `mesh_registry.go`, `tailnet_mesh.go`, `pairing.go`), `internal/transport/{p2p,relay,ssh*}`
 - **Native P2P Transport**: `internal/irohp2p`
+- **Control Protocol & Shared Transport Client**: `internal/kongrpc` (`client.go`, `host_connector.go`, `types.go`, `ws.go`, `remotehost_rtp_*.go`)
 - **Unified Client Kernel**: [client.go](../../internal/client/gateway/client.go), [gateway_client.go](../../gateway_client.go), [gateway_mesh.go](../../gateway_mesh.go)
 
 ## 2. Architecture & State Boundaries
@@ -28,6 +29,6 @@
 
 ## 3. Hard Invariants & Non-Goals
 
-- **Zero background polling when unconfigured**: iCloud mesh signaling, Tailscale sync, and relay probes stay idle when signed out or when no peers are configured.
+- **Zero background polling when unconfigured or offline**: iCloud mesh signaling, Tailscale sync, and relay probes stay idle when signed out or when no peers are configured. When a peer stops (`server_stopping` / mDNS goodbye / CloudKit `stopped`), sleeps (`os-will-sleep`), or exhausts the finite reconnect ladder (`HostBackoffSchedule`), its connector parks in `HostStateOffline` with zero background timers and wakes strictly on peer-online signals (CloudKit push, inbound peer dial, Tailscale peer online edge, or explicit user probe).
 - **Dirty-checked broadcasts**: `mesh_profile_changed`, `network_changed`, and `agent_index_delta` events emit only when visible values change.
 - **Non-Goals**: No dual-write JSON compatibility layers, no desktop ingress-gateway switching UI, and no separate SSH host registry outside `peer_nodes`.

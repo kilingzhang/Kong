@@ -5,9 +5,9 @@
 
 ## 1. Code Ownership
 
-- **Native Sampler, FD Markers & Pressure Watcher**: [sampler.go](../../internal/resourcediag/sampler.go), [session_markers.go](../../internal/resourcediag/session_markers.go), [sampler_pressure_darwin.go](../../internal/resourcediag/sampler_pressure_darwin.go), [recorder.go](../../internal/resourcediag/recorder.go)
-- **Session Enforcement & Diagnostic Turn Recovery**: `internal/agentsvc/resource_protection*.go`
-- **Timeline & Settings UI**: [agent_resource_diagnosis_timeline.go](../../agent_resource_diagnosis_timeline.go), [settings.go](../../settings.go)
+- **Native Sampler, Session Activity, FD Markers & Pressure Watcher**: [sampler.go](../../internal/resourcediag/sampler.go), [session_activity.go](../../internal/resourcediag/session_activity.go), [session_markers.go](../../internal/resourcediag/session_markers.go), [sampler_pressure_darwin.go](../../internal/resourcediag/sampler_pressure_darwin.go), [recorder.go](../../internal/resourcediag/recorder.go)
+- **Session Enforcement, Universal Turn Stall Detection & Recovery**: `internal/agentsvc/resource_protection*.go`, [turn_stall_monitor.go](../../internal/agentsvc/turn_stall_monitor.go), [turn_stall_policy.go](../../internal/agentsvc/turn_stall_policy.go)
+- **Timeline, Banners & Settings UI**: [agent_resource_diagnosis_timeline.go](../../agent_resource_diagnosis_timeline.go), [agent_timeline_steps_ui.go](../../agent_timeline_steps_ui.go), [settings.go](../../settings.go)
 
 ## 2. Architecture & State Boundaries
 
@@ -22,7 +22,18 @@
    - In `enforce` mode, exceeding a budget (with re-sample confirmation, or immediate action under `critical` host memory pressure) pauses **only** the offending session's turn, background tools, and queue while sibling sessions continue uninterrupted.
    - Once usage drops, Kong resumes the same native session ID with a single read-only diagnostic turn; queued user prompts stay held until the diagnosis completes cleanly within budget or the user intervenes.
 
-## 3. Hard Invariants & Non-Goals
+## 3. Universal Turn Stall Detection
 
-- **Zero idle sampling**: After the last active tool/turn exits, periodic process-table timers stop completely, leaving only the passive OS memory-pressure subscription.
+1. **Engine-Agnostic Monitor & Activity Fusion**:
+   - `turnStallMonitor` tracks every active turn across all drivers (`Antigravity`, `Codex`, `Claude`, `ACP`, `Pi`, `Fake`). Non-progress metadata updates (such as token usage) do not reset silence timers.
+   - `Recorder.SessionActivity(sessionID)` summarizes PID-tree structure hash, memory stability, `SingleCoreSpinFor` (`85%–115%` top process CPU with `<=125%` tree total while tree and footprint stay unchanged), and `IdleHungFor` (`<1%` total CPU).
+   - For Antigravity turns, the monitor also checks open foreground/background task log size/modtime and async child step progression (`MaxStepIdx`).
+2. **Two-Stage Warning, Auto-Stop & User Snooze**:
+   - High-confidence process stalls (`single_core_spin`, `idle_process`) warn at `5m` and auto-stop at `45m`.
+   - Channel silence (`channel_silent`, no open tools) warns at `10m` and auto-stops at `45m`; general silent execution with open tools (`silent_output`) warns at `10m` and auto-stops at `60m`.
+   - Clicking **Keep waiting (+30m)** calls `agent.turn.extend_stall` -> `Service.ExtendTurnStall`, snoozing warnings and shifting the deadline by 30 minutes for both active turns and detached Antigravity background tasks.
+
+## 4. Hard Invariants & Non-Goals
+
+- **Zero idle sampling**: After the last active tool/turn exits, periodic process-table timers and the turn stall loop stop completely, leaving only the passive OS memory-pressure subscription.
 - **Idempotent recovery across restarts**: Pause state persists before diagnostic dispatch so daemon restarts never replay interrupted side-effecting commands.
