@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/citation"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,25 +12,25 @@ import (
 )
 
 func TestAssistantCitationStandalone(t *testing.T) {
-	marker := serializeAssistantCitation(assistantCitationTestValue())
+	marker := citation.Serialize(assistantCitationTestValue())
 	standalone := "Before\n" + marker + "\nAfter"
-	matches := collectAssistantCitations(standalone)
+	matches := citation.Collect(standalone)
 	if len(matches) != 1 || !assistantCitationStandalone(standalone, matches[0]) {
 		t.Fatalf("standalone citation not recognized: %#v", matches)
 	}
 	inline := "Before " + marker + " after"
-	matches = collectAssistantCitations(inline)
+	matches = citation.Collect(inline)
 	if len(matches) != 1 || assistantCitationStandalone(inline, matches[0]) {
 		t.Fatalf("inline citation recognized as standalone: %#v", matches)
 	}
 }
 
 func TestAssistantCitationByteRangeToRune(t *testing.T) {
-	text := "日本語" + serializeAssistantCitation(assistantCitationTestValue())
+	text := "日本語" + citation.Serialize(assistantCitationTestValue())
 	start := len("日本語")
 	end := len(text)
 	runeStart, runeEnd := assistantCitationByteRangeToRune(text, start, end)
-	if runeStart != 3 || runeEnd != assistantCitationRuneLen(text) {
+	if runeStart != 3 || runeEnd != citation.RuneLen(text) {
 		t.Fatalf("rune range: %d..%d", runeStart, runeEnd)
 	}
 }
@@ -37,11 +38,11 @@ func TestAssistantCitationByteRangeToRune(t *testing.T) {
 func TestAssistantCitationCardSpans(t *testing.T) {
 	p := kit.Colors(false)
 	tones := agentTones{Secondary: p.Muted}
-	whole := assistantCitationCardSpans(assistantCitation{Text: "全体\nの回答"}, p, tones)
+	whole := assistantCitationCardSpans(citation.Citation{Text: "全体\nの回答"}, p, tones)
 	if len(whole) != 1 || whole[0].Text != "全体 の回答" || whole[0].Background != (ui.Color{}) {
 		t.Fatalf("whole response preview: %#v", whole)
 	}
-	partial := assistantCitationCardSpans(assistantCitation{Prefix: "前文", Text: "引用", Suffix: "，后文"}, p, tones)
+	partial := assistantCitationCardSpans(citation.Citation{Prefix: "前文", Text: "引用", Suffix: "，后文"}, p, tones)
 	if len(partial) != 3 || partial[0].Text != "…前文" || partial[1].Text != "引用" || partial[2].Text != "，后文…" {
 		t.Fatalf("excerpt and context spans: %#v", partial)
 	}

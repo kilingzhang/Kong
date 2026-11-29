@@ -41,10 +41,10 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 	}
 	a.configureMarkdownRichTokens(opts, getServices, getTx, dark, p)
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
-		return agentMarkdownFileLinkIcon(dest, projectRoot, size, dark, p)
+		return kit.MarkdownFileLinkIcon(dest, projectRoot, size, dark, p)
 	}
 	opts.LinkColor = func(dest string) (ui.Color, bool) {
-		return agentMarkdownFileLinkColor(dest, projectRoot, dark, p)
+		return kit.MarkdownFileLinkColor(dest, projectRoot, dark, p)
 	}
 	opts.OnLink = func(dest string) {
 		if dest == "" {

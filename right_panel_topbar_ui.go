@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
@@ -849,7 +850,7 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 			}
 		case rpKindDiff:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderGitChangesBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
+				a.gitPanel().RenderBlock(c, t, p, m, subBlk.ID, fadeContent, contentPaneW)
 			}
 		case rpKindPR:
 			a.renderRightPanelSinglePRSurface(c, rc, activeSurf)
@@ -882,7 +883,11 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 					subBlk.SessionID = ownerChat.SessionID
 					subBlk.OwnerSessionID = ownerChat.SessionID
 				}
-				a.renderWireInspectorBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
+				a.wireInspector().RenderBlock(c, t, p, m, wireinspector.BlockRef{
+					ID:             subBlk.ID,
+					SessionID:      subBlk.SessionID,
+					OwnerSessionID: subBlk.OwnerSessionID,
+				}, fadeContent, contentPaneW)
 			}
 		}
 		if activeSurf.Kind != rpKindSideChat {

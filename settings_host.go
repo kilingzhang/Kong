@@ -302,7 +302,7 @@ func (h *settingsHost) ContentFontSizeFloat() float32   { return float32(h.a.con
 func (h *settingsHost) ResolvedUIZoom() float32         { return h.a.resolvedUIZoom() }
 func (h *settingsHost) ContentMaxWidthSetting() float64 { return h.a.contentMaxWidthSetting() }
 func (h *settingsHost) ContentMaxWidthBounds() (float64, float64, float64) {
-	return minContentMaxWidth, maxContentMaxWidth, stepContentMaxWidth
+	return kit.MinContentMaxWidth, kit.MaxContentMaxWidth, kit.StepContentMaxWidth
 }
 func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 	return h.a.contentWidthDisplay(tx)
@@ -803,7 +803,7 @@ func (h *settingsHost) SetNotificationPositionPreview(pos int, previewTitle, lab
 	h.a.refreshMain()
 }
 func (h *settingsHost) RenderNotificationStatusGlyph(c *ui.Context, p kit.Palette, statusName string) {
-	notificationStatusGlyph(c, p, statusName)
+	kit.NotificationStatusGlyph(c, p, statusName)
 }
 
 func (h *settingsHost) EnsureArchivedSessionsLoadedAsync(serverID string) {

@@ -1,0 +1,352 @@
+package gitpanel
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+)
+
+const (
+	localServerID              = "local"
+	defaultFileListH   float32 = 200
+	minFileListH       float32 = 40
+	minTouchFileListH  float32 = 56
+	minDiffPaneH       float32 = 120
+	minTouchDiffPaneH  float32 = 140
+)
+
+// FileDiffCache stores parsed diff state for one file path in a git changes pane.
+type FileDiffCache struct {
+	loading   bool
+	err       string
+	truncated bool
+	Binary    bool
+	Data      *kit.PatchPreviewData
+	gen       uint64
+}
+
+// SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
+type SplitState struct {
+	fileListScroll    ui.ScrollState
+	DiffScroll        ui.ScrollState
+	StackHandle       ui.Handle
+	FilePaneHandle    ui.Handle
+	resizerHandle     ui.Handle
+	FileListHeight    float32
+	fileListDragBase  float32
+	fileListDragTotal float32
+	fileListDragging  bool
+	FilesCollapsed    bool
+}
+
+// Pane holds per-block git changes summary, branch picker, and diff state.
+type Pane struct {
+	ServerID        string
+	RootPath        string
+	BaseRef         string
+	basePickerVal   string
+	baseSheetOpen   bool
+	Summary         kongrpc.FSGitSummaryOutput
+	SummaryLoading  bool
+	SummaryErr      string
+	HasLoaded       bool
+	SelectedPath    string
+	FileDiffs       map[string]*FileDiffCache
+	Branches        []kongrpc.FSGitBranchItem
+	branchesLoading bool
+	branchesRoot    string
+	SplitDrag       SplitState
+	diffRowH        float32
+	refresh         ui.RefreshState
+	SoftWrap        bool
+	gen             uint64
+}
+
+// Controller manages git changes pane lifecycles, refreshes, and rendering.
+type Controller struct {
+	host                Host
+	panes               map[string]*Pane
+	savedFileListHeight float32
+}
+
+// New constructs a gitpanel Controller bound to host.
+func New(host Host) *Controller {
+	return &Controller{
+		host:  host,
+		panes: make(map[string]*Pane),
+	}
+}
+
+func newPane() *Pane {
+	return &Pane{
+		ServerID:  localServerID,
+		BaseRef:   "HEAD",
+		FileDiffs: make(map[string]*FileDiffCache),
+	}
+}
+
+// Pane returns the existing Pane for blockID, or nil if absent.
+func (c *Controller) Pane(blockID string) *Pane {
+	if c == nil || blockID == "" {
+		return nil
+	}
+	return c.panes[blockID]
+}
+
+// EnsurePane returns the Pane for blockID, creating one if needed.
+func (c *Controller) EnsurePane(blockID string) *Pane {
+	if c.panes == nil {
+		c.panes = make(map[string]*Pane)
+	}
+	gp := c.panes[blockID]
+	if gp == nil {
+		gp = newPane()
+		c.panes[blockID] = gp
+	}
+	if gp.FileDiffs == nil {
+		gp.FileDiffs = make(map[string]*FileDiffCache)
+	}
+	return gp
+}
+
+// DestroyPane forgets per-block git changes state when a pane closes.
+func (c *Controller) DestroyPane(blockID string) {
+	if c == nil || blockID == "" {
+		return
+	}
+	delete(c.panes, blockID)
+}
+
+// RefreshPane refreshes summary and branch metadata for blockID when stale or forced.
+func (c *Controller) RefreshPane(blockID string, force bool) {
+	if c == nil || c.host == nil || blockID == "" {
+		return
+	}
+	sid, root, rawBase, ok := c.host.ResolveTarget(blockID)
+	if !ok {
+		return
+	}
+	gp := c.EnsurePane(blockID)
+	if sid == "" {
+		sid = localServerID
+	}
+	base := strings.TrimSpace(rawBase)
+	if base == "" {
+		base = "HEAD"
+	}
+	normSID := c.host.NormalizeServerID(sid)
+	rootChanged := gp.RootPath != root || c.host.NormalizeServerID(gp.ServerID) != normSID || gp.BaseRef != base
+	if rootChanged {
+		gp.gen++
+		gp.ServerID = normSID
+		gp.RootPath = root
+		gp.BaseRef = base
+		gp.FileDiffs = make(map[string]*FileDiffCache)
+		gp.HasLoaded = false
+		gp.SummaryErr = ""
+	}
+	if gp.RootPath == "" {
+		gp.Summary = kongrpc.FSGitSummaryOutput{}
+		gp.HasLoaded = true
+		gp.SummaryLoading = false
+		return
+	}
+	if !force && gp.HasLoaded && !gp.SummaryLoading {
+		return
+	}
+
+	gp.SummaryLoading = true
+	sum, loading, errMsg := c.host.GitSummary(gp.ServerID, gp.RootPath, gp.BaseRef, force)
+	gp.SummaryLoading = loading
+	if !loading {
+		gp.HasLoaded = true
+		gp.Summary = sum
+		gp.SummaryErr = errMsg
+		c.syncSelection(blockID, gp)
+	} else if sum.Root != "" {
+		gp.Summary = sum
+	}
+	if gp.branchesRoot != gp.RootPath && !gp.branchesLoading {
+		gp.branchesLoading = true
+		targetRoot := gp.RootPath
+		targetSID := gp.ServerID
+		reqGen := gp.gen
+		c.host.FetchBranches(targetSID, targetRoot, func(out kongrpc.FSGitBranchesOutput, err error) {
+			cur := c.panes[blockID]
+			if cur == nil || cur.gen != reqGen {
+				return
+			}
+			cur.branchesLoading = false
+			if err == nil && out.IsRepo {
+				cur.branchesRoot = targetRoot
+				cur.Branches = out.Branches
+			}
+			c.host.InvalidateAllWindows()
+		})
+	}
+}
+
+// InvalidateRepo clears cached diffs and forces a refresh for every open pane matching serverID and rootPath.
+func (c *Controller) InvalidateRepo(serverID, rootPath string) {
+	if c == nil || c.host == nil {
+		return
+	}
+	normSID := c.host.NormalizeServerID(serverID)
+	clean := strings.TrimSpace(rootPath)
+	for blockID, gp := range c.panes {
+		if gp == nil {
+			continue
+		}
+		if c.host.NormalizeServerID(gp.ServerID) == normSID && (clean == "" || filepath.Clean(gp.RootPath) == filepath.Clean(clean)) {
+			gp.FileDiffs = make(map[string]*FileDiffCache)
+			c.RefreshPane(blockID, true)
+		}
+	}
+}
+
+func (c *Controller) syncSelection(blockID string, gp *Pane) {
+	if gp == nil || len(gp.Summary.Files) == 0 {
+		if gp != nil {
+			gp.SelectedPath = ""
+		}
+		return
+	}
+	for _, f := range gp.Summary.Files {
+		if f.Path == gp.SelectedPath {
+			c.ensureFileDiff(blockID, gp, f.Path, f.Status == "U")
+			return
+		}
+	}
+	first := gp.Summary.Files[0]
+	gp.SelectedPath = first.Path
+	gp.SplitDrag.DiffScroll = ui.ScrollState{}
+	c.ensureFileDiff(blockID, gp, first.Path, first.Status == "U")
+}
+
+func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, isUntracked bool) {
+	if gp == nil || gp.RootPath == "" || relPath == "" {
+		return
+	}
+	if gp.FileDiffs == nil {
+		gp.FileDiffs = make(map[string]*FileDiffCache)
+	}
+	if existing := gp.FileDiffs[relPath]; existing != nil && (existing.loading || existing.Data != nil || existing.Binary || existing.err != "") {
+		return
+	}
+	entry := &FileDiffCache{
+		loading: true,
+		gen:     gp.gen,
+	}
+	gp.FileDiffs[relPath] = entry
+	targetRoot := gp.RootPath
+	targetSID := gp.ServerID
+	baseRef := gp.BaseRef
+	if baseRef == "" {
+		baseRef = "HEAD"
+	}
+	reqGen := gp.gen
+	c.host.FetchDiff(targetSID, kongrpc.FSGitDiffInput{
+		Path:             targetRoot,
+		File:             relPath,
+		BaseRef:          baseRef,
+		IncludeUntracked: isUntracked,
+	}, func(out kongrpc.FSGitDiffOutput, err error) {
+		cur := c.panes[blockID]
+		if cur == nil || cur.gen != reqGen {
+			return
+		}
+		curEntry := cur.FileDiffs[relPath]
+		if curEntry == nil {
+			curEntry = &FileDiffCache{}
+			cur.FileDiffs[relPath] = curEntry
+		}
+		curEntry.loading = false
+		if err != nil {
+			curEntry.err = err.Error()
+		} else {
+			curEntry.err = ""
+			curEntry.truncated = out.Truncated
+			parsed := kit.ParsePatchPreview(out.Diff)
+			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
+				curEntry.Binary = true
+			}
+			curEntry.Data = parsed
+		}
+		c.host.InvalidateAllWindows()
+	})
+}
+
+func statusColors(p kit.Palette, status string) (bg, fg ui.Color) {
+	switch status {
+	case "A", "U":
+		return p.SuccessContainer, p.SuccessOnContainer
+	case "D":
+		return p.DangerContainer, p.DangerOnContainer
+	case "R":
+		return p.InfoContainer, p.InfoOnContainer
+	case "C":
+		return p.WarningContainer, p.WarningOnContainer
+	default:
+		return p.SurfaceSubtle, p.Muted
+	}
+}
+
+func fileListNaturalH(count int, touchUI bool) float32 {
+	if count <= 0 {
+		return 0
+	}
+	rowH := float32(28)
+	if touchUI {
+		rowH = 44
+	}
+	return 12 + float32(count)*rowH + float32(count-1)*2
+}
+
+func fileListBounds(stackH float32, touchUI bool) (minH, maxH float32) {
+	minH = minFileListH
+	minDiff := minDiffPaneH
+	if touchUI {
+		minH = minTouchFileListH
+		minDiff = minTouchDiffPaneH
+	}
+	if stackH <= 0 {
+		return minH, 640
+	}
+	maxH = stackH - minDiff
+	if maxH < minH {
+		minH = max(minFileListH, stackH*0.35)
+		maxH = max(minH, stackH-minH)
+	}
+	return minH, maxH
+}
+
+func (c *Controller) desiredFileListH(blockID string, gp *Pane) float32 {
+	if gp != nil && gp.SplitDrag.FileListHeight > 0 {
+		return gp.SplitDrag.FileListHeight
+	}
+	if c != nil && c.host != nil {
+		if h := c.host.BlockFileListHeight(blockID); h > 0 {
+			return h
+		}
+	}
+	if c != nil && c.savedFileListHeight > 0 {
+		return c.savedFileListHeight
+	}
+	return defaultFileListH
+}
+
+func (c *Controller) setFileListH(blockID string, gp *Pane, h float32) {
+	if gp != nil {
+		gp.SplitDrag.FileListHeight = h
+	}
+	if c != nil && c.host != nil {
+		c.host.SetBlockFileListHeight(blockID, h)
+	}
+	if c != nil {
+		c.savedFileListHeight = h
+	}
+}

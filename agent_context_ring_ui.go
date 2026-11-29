@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -188,8 +189,8 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		} else {
 			loc.openedAt = time.Time{}
 		}
-		if pv.reqDeck.contextPopoverOpen && supportsWireInspector(effEngine) && blk.SessionID != "" {
-			a.fetchCodexWireTrace(blk.SessionID, false)
+		if pv.reqDeck.contextPopoverOpen && wireinspector.SupportsEngine(effEngine) && blk.SessionID != "" {
+			a.wireInspector().FetchTrace(blk.SessionID, false)
 		}
 	})
 
@@ -204,9 +205,9 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 			styleAgentContextPopoverPanel(t, panel, ctxBtn, cardBg, cardBorder, tx.AgentContextTitle())
 		}
 
-		hasBreakdown := agentContextHasBreakdown(tu)
-		cats := agentContextCategories(t.Dark, p, tx, tu, used)
-		targetSegs := computeAgentContextSegments(cats, used, frac)
+		hasBreakdown := kit.AgentContextHasBreakdown(tu)
+		cats := kit.AgentContextCategories(t.Dark, p, tx, tu, used)
+		targetSegs := kit.ComputeAgentContextSegments(cats, used, frac)
 
 		animSt := advanceAgentContextSweep(loc, targetSegs, used, frac, now, snapNow)
 		detectedHover, needHoverFrame := resolveAndSmoothContextHover(c, panel, loc, ctxHoverInput{
@@ -228,9 +229,9 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		})
 		renderAgentContextTelemetryStrip(c, args, tu, sheet)
 		ui.Box(c).FillWidth().Height(1).Background(tones.CardBorder)
-		if supportsWireInspector(effEngine) && blk.SessionID != "" {
-			if sv.schedUI.wireInspectorUI == nil || (!sv.schedUI.wireInspectorUI.loadedOnce && !sv.schedUI.wireInspectorUI.loading) {
-				a.fetchCodexWireTrace(blk.SessionID, false)
+		if wireinspector.SupportsEngine(effEngine) && blk.SessionID != "" {
+			if st := a.wireInspector().State(blk.SessionID); st == nil || (!st.LoadedOnce && !st.Loading) {
+				a.wireInspector().FetchTrace(blk.SessionID, false)
 			}
 		}
 		a.renderAgentContextFooter(c, agentContextFooterArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sv: sv, loc: loc, tu: tu, used: used, cardBg: cardBg, effEngine: effEngine, sheet: sheet, disableMotion: disableMotion})
@@ -267,7 +268,7 @@ type ctxPopoverBodyState struct {
 
 func advanceAgentContextSweep(
 	loc *agentContextPopoverLocal,
-	targetSegs [4]agentContextArcSeg,
+	targetSegs [4]kit.AgentContextArcSeg,
 	used int64,
 	frac float32,
 	now time.Time,
@@ -287,7 +288,7 @@ func advanceAgentContextSweep(
 			loc.animFrac = frac
 			loc.animUsed = float64(used)
 			for i := range targetSegs {
-				loc.animSegs[i] = [2]float32{targetSegs[i].start, targetSegs[i].end}
+				loc.animSegs[i] = [2]float32{targetSegs[i].Start, targetSegs[i].End}
 			}
 			loc.sweepStartedAt = time.Time{}
 		} else {
@@ -307,7 +308,7 @@ func advanceAgentContextSweep(
 			loc.animFrac = frac
 			loc.animUsed = float64(used)
 			for i := range targetSegs {
-				loc.animSegs[i] = [2]float32{targetSegs[i].start, targetSegs[i].end}
+				loc.animSegs[i] = [2]float32{targetSegs[i].Start, targetSegs[i].End}
 			}
 			loc.sweepStartedAt = time.Time{}
 		} else {
@@ -325,7 +326,7 @@ func advanceAgentContextSweep(
 		loc.animFrac = frac
 		loc.animUsed = float64(used)
 		for i := range targetSegs {
-			loc.animSegs[i] = [2]float32{targetSegs[i].start, targetSegs[i].end}
+			loc.animSegs[i] = [2]float32{targetSegs[i].Start, targetSegs[i].End}
 		}
 		loc.sweepStartedAt = time.Time{}
 	} else {
@@ -341,7 +342,7 @@ func advanceAgentContextSweep(
 			loc.animFrac = frac
 			loc.animUsed = float64(used)
 			for i := range targetSegs {
-				loc.animSegs[i] = [2]float32{targetSegs[i].start, targetSegs[i].end}
+				loc.animSegs[i] = [2]float32{targetSegs[i].Start, targetSegs[i].End}
 			}
 			loc.sweepStartedAt = time.Time{}
 		} else {
@@ -351,8 +352,8 @@ func advanceAgentContextSweep(
 			loc.animFrac = loc.sweepFromFrac + (frac-loc.sweepFromFrac)*u
 			loc.animUsed = loc.sweepFromUsed + (float64(used)-loc.sweepFromUsed)*float64(u)
 			for i := range targetSegs {
-				loc.animSegs[i][0] = loc.sweepFromSegs[i][0] + (targetSegs[i].start-loc.sweepFromSegs[i][0])*u
-				loc.animSegs[i][1] = loc.sweepFromSegs[i][1] + (targetSegs[i].end-loc.sweepFromSegs[i][1])*u
+				loc.animSegs[i][0] = loc.sweepFromSegs[i][0] + (targetSegs[i].Start-loc.sweepFromSegs[i][0])*u
+				loc.animSegs[i][1] = loc.sweepFromSegs[i][1] + (targetSegs[i].End-loc.sweepFromSegs[i][1])*u
 			}
 			needAnimFrame = true
 		}
@@ -393,7 +394,7 @@ func resolveAndSmoothContextHover(
 		}
 		if detectedHover < 0 {
 			if dr := loc.donutHandle.Bounds(c); dr.W > 0 && wx >= dr.X && wx < dr.X+dr.W && wy >= dr.Y && wy < dr.Y+dr.H {
-				detectedHover = agentHitTestDonutSegment(wx-dr.X, wy-dr.Y, dr.W, 37.0, 58.5, agentSegsFromAnim(loc.animSegs))
+				detectedHover = kit.AgentHitTestDonutSegment(wx-dr.X, wy-dr.Y, dr.W, 37.0, 58.5, kit.AgentSegsFromAnim(loc.animSegs))
 			}
 		}
 	}
@@ -461,7 +462,7 @@ func resolveAndSmoothContextHover(
 	targetPillAlpha := float32(0)
 	if detectedHover >= 0 {
 		targetPillAlpha = 1
-		targetCol := cats[detectedHover].color
+		targetCol := cats[detectedHover].Color
 		targetPillY := float32(detectedHover) * 29
 		rowsBounds := loc.rowsColHandle.Bounds(c)
 		rowBounds := loc.rowHandles[detectedHover].Bounds(c)
@@ -542,10 +543,10 @@ func (a *app) renderAgentContextPopoverMainBody(
 		donutBox := ui.Box(c.Key("composer-ctx-donut-"+blk.ID)).Bind(&loc.donutHandle).Size(132, 132).Shrink(0)
 		_, _, _ = donutBox.PointerPosition()
 		donutBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-			drawAgentStippledDonut(pt, agentStippledDonutOpts{
-				r: r, dark: t.Dark, p: p, tones: tones, cats: cats,
-				animSegs: loc.animSegs, weights: loc.weights, lifts: loc.lifts,
-				hoveredIdx: detectedHover, sweepProgress: sweepProgress, fallbackFrac: loc.animFrac, fallbackCol: ringCol,
+			kit.DrawAgentStippledDonut(pt, kit.AgentStippledDonutOpts{
+				R: r, Dark: t.Dark, P: p, Tones: tones, Cats: cats,
+				AnimSegs: loc.animSegs, Weights: loc.weights, Lifts: loc.lifts,
+				HoveredIdx: detectedHover, SweepProgress: sweepProgress, FallbackFrac: loc.animFrac, FallbackCol: ringCol,
 			})
 		})
 		donutBox.Center().Children(func() {
@@ -584,10 +585,10 @@ func (a *app) renderAgentContextPopoverMainBody(
 			ui.Row(c).FillWidth().Height(16).AlignItems(ui.Center).Gap(6).Children(func() {
 				if detectedHover >= 0 && detectedHover < len(cats) {
 					hCat := cats[detectedHover]
-					ui.Text(c, hCat.label).FontSize(11).FontWeight(600).TextColor(hCat.color).SingleLine()
-					detail := formatAgentTokenCount(hCat.val)
+					ui.Text(c, hCat.Label).FontSize(11).FontWeight(600).TextColor(hCat.Color).SingleLine()
+					detail := formatAgentTokenCount(hCat.Val)
 					if limit > 0 {
-						detail = tx.AgentContextSliceShare(formatAgentTokenCount(hCat.val), agentFormatWindowShare(hCat.val, limit))
+						detail = tx.AgentContextSliceShare(formatAgentTokenCount(hCat.Val), kit.AgentFormatWindowShare(hCat.Val, limit))
 					}
 					ui.Text(c, detail).FontSize(11).FontFeatures("tnum").TextColor(tones.Secondary).MinWidth(0).SingleLine()
 				} else if limit > 0 {
@@ -608,7 +609,7 @@ func (a *app) renderAgentContextPopoverMainBody(
 			rowsCol.Children(func() {
 				for i, cat := range cats {
 					w := loc.weights[i]
-					row := ui.Row(c.Key("composer-ctx-row-"+cat.id+"-"+blk.ID)).
+					row := ui.Row(c.Key("composer-ctx-row-"+cat.ID+"-"+blk.ID)).
 						Bind(&loc.rowHandles[i]).
 						FillWidth().Height(26).Padding(0, 7).Radius(7).Gap(7).
 						AlignItems(ui.Center)
@@ -618,7 +619,7 @@ func (a *app) renderAgentContextPopoverMainBody(
 					rowFocused := detectedHover == i || w > 1.03
 					labelCol := tones.Secondary
 					valCol := p.Text
-					glyphCol := cat.color
+					glyphCol := cat.Color
 					badgeFillAlpha := float32(0.12)
 					badgeBorderAlpha := float32(0.28)
 					if rowFocused {
@@ -633,23 +634,23 @@ func (a *app) renderAgentContextPopoverMainBody(
 						tDim := min(max((1.0-w)/0.72, 0), 1)
 						labelCol = tones.Secondary.Mix(tones.Tertiary, tDim*0.75)
 						valCol = p.Text.Alpha(1.0 - 0.52*tDim)
-						glyphCol = cat.color.Alpha(1.0 - 0.58*tDim)
+						glyphCol = cat.Color.Alpha(1.0 - 0.58*tDim)
 						badgeFillAlpha *= 1.0 - 0.45*tDim
 						badgeBorderAlpha *= 1.0 - 0.45*tDim
 					}
 
 					row.Children(func() {
 						ui.Box(c).Size(15, 15).Radius(4).
-							Background(cat.color.Alpha(badgeFillAlpha)).
-							Border(0.5, cat.color.Alpha(badgeBorderAlpha)).
+							Background(cat.Color.Alpha(badgeFillAlpha)).
+							Border(0.5, cat.Color.Alpha(badgeBorderAlpha)).
 							Center().Shrink(0).
 							Children(func() {
 								ui.Box(c).Size(9, 9).Draw(func(pt *ui.Painter, r ui.Rect) {
-									drawAgentContextCategoryGlyph(pt, r, cat.glyph, glyphCol)
+									kit.DrawAgentContextCategoryGlyph(pt, r, cat.Glyph, glyphCol)
 								})
 							})
-						ui.Text(c, cat.label).FontSize(11.5).FontWeight(500).TextColor(labelCol).Grow(1).MinWidth(0).SingleLine()
-						valText := formatAgentTokenCount(cat.val)
+						ui.Text(c, cat.Label).FontSize(11.5).FontWeight(500).TextColor(labelCol).Grow(1).MinWidth(0).SingleLine()
+						valText := formatAgentTokenCount(cat.Val)
 						if used > 0 && !hasBreakdown {
 							valText = "—"
 							valCol = tones.Tertiary
@@ -666,8 +667,8 @@ func (a *app) renderAgentContextPopoverMainBody(
 func renderAgentContextTelemetryStrip(c *ui.Context, args agentContextRingArgs, tu *agentproto.TokenUsageSnapshot, sheet bool) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	// Two-up recessed telemetry strip: Cache hit rate and tokens/s throughput.
-	cacheText, cacheLive, hasCache := agentContextCacheHitDisplay(tu)
-	tpsRate, hasTPS := formatAgentTokensPerSec(tu.TokensPerSecond)
+	cacheText, cacheLive, hasCache := kit.AgentContextCacheHitDisplay(tu)
+	tpsRate, hasTPS := kit.FormatAgentTokensPerSec(tu.TokensPerSecond)
 	tpsText := "—"
 	if hasTPS {
 		tpsText = tx.AgentContextTokensPerSec(tpsRate)

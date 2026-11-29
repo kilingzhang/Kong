@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/labelmotion"
 )
 
 // Unified motion language for Kong across Snappy (default), Natural, Overdrive,
@@ -359,4 +361,18 @@ func ApplyNumericRollTransition(c *ui.Context, textEl ui.Element, down bool) ui.
 		Down:      down,
 		Animation: &anim,
 	})
+}
+
+// AgentShimmerStyle builds the labelmotion.Style for live shimmer status text.
+func AgentShimmerStyle(dark bool, p Palette, base ui.Color, shimmer, disableMotion bool) labelmotion.Style {
+	if !shimmer {
+		return labelmotion.Style{DisableMotion: disableMotion}
+	}
+	primary, _, _ := PixelAccents(dark, p)
+	return labelmotion.Style{
+		DisableMotion: disableMotion,
+		Shimmer:       true,
+		Highlight:     labelmotion.AccentShimmerHighlight(dark, base, p.Text, primary),
+		Glow:          labelmotion.AccentShimmerGlow(dark, primary),
+	}
 }

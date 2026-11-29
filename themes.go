@@ -11,7 +11,9 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	"kong/locales"
 	uiresources "kong/resources/ui"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -680,4 +682,124 @@ func (a *app) themeError(err error) {
 		a.winLifecycle.settingsWin.Invalidate()
 	}
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: a.winLifecycle.settingsWin, Type: mygo.MessageError, Title: m.ThemesWindowTitle(), Message: m.ErrImportTheme(err.Error()), Buttons: []string{m.DialogOK()}})
+}
+
+func (a *app) splitDividerColor(dark bool, p kit.Palette) ui.Color {
+	return kit.SplitDividerColor(a.material, a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, dark, p)
+}
+
+func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
+	return kit.SidebarEdgeColor(a.material, a.prefs.Interface.Tint, dark, p)
+}
+
+func (a *app) mainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
+	return kit.MainSurfaces(a.material, a.isDesktopPlatform(), a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, t, p)
+}
+
+func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return kit.AgentSurfaces(a.material, t, p)
+}
+
+func (a *app) isOverdriveMotion(c *ui.Context) bool {
+	if a == nil || a.agentMotionDisabled(c) {
+		return false
+	}
+	return kit.MotionMode(a.motion) == kit.MotionOverdrive
+}
+
+func (a *app) hd2dEnergyScale(c *ui.Context) float32 {
+	if a == nil {
+		return 0
+	}
+	return kit.HD2DEnergyScale(kit.MotionMode(a.motion), a.agentMotionDisabled(c))
+}
+
+func (a *app) uiFontFamily() string {
+	return kit.UIFontFamily(a.prefs.Interface.FontFamily)
+}
+
+func (a *app) monoFontFamily() string {
+	return kit.MonoFontFamily(a.prefs.Interface.MonoFontFamily, agentCardMonoFont)
+}
+
+func (a *app) contentFontSizeFloat() float64 {
+	return kit.ContentFontSizeFloat(a.prefs.Interface.FontSize)
+}
+
+func (a *app) contentFontSize() float32 {
+	return float32(a.contentFontSizeFloat())
+}
+
+func (a *app) contentFontDelta() float32 {
+	return a.contentFontSize() - 14
+}
+
+func (a *app) proseLineHeight() float32 {
+	return kit.ProseLineHeight(a.prefs.Interface.LineHeight)
+}
+
+func (a *app) resolvedUIZoom() float32 {
+	return kit.ResolvedUIZoom(a.prefs.Interface.UIScale)
+}
+
+func (a *app) contentMaxWidthSetting() float64 {
+	return kit.ContentMaxWidthSetting(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+}
+
+func (a *app) contentWidthDisplay(tx locales.Messages) string {
+	return kit.ContentWidthDisplay(tx, a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+}
+
+func (a *app) stepContentWidth(delta float64) {
+	a.prefs.Interface.ContentMaxWidth = max(float64(kit.MinContentMaxWidth), min(float64(kit.MaxContentMaxWidth), a.contentMaxWidthSetting()+delta))
+	a.prefs.Interface.ContentWidth = ""
+	a.preferencesChanged()
+}
+
+func (a *app) agentChatColumnMaxWidth(_ float32) float32 {
+	return kit.AgentChatColumnMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth)
+}
+
+func (a *app) agentNewSessionMaxWidth(paneW float32) float32 {
+	return kit.AgentNewSessionMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth, paneW)
+}
+
+func (a *app) agentUserBubbleMaxWidth(paneW float32) float32 {
+	return kit.AgentUserBubbleMaxWidth(a.prefs.Interface.ContentMaxWidth, a.prefs.Interface.ContentWidth, paneW)
+}
+
+func (a *app) filePreviewMarkdownMaxWidth(paneW float32) float32 {
+	return max(740, a.agentChatColumnMaxWidth(paneW))
+}
+
+func (a *app) scaledDocFont(base float32) float32 {
+	return kit.ScaledDocFont(a.prefs.Interface.FontSize, base)
+}
+
+func (a *app) scaledCardMonoFont(base float32) float32 {
+	return kit.ScaledCardMonoFont(a.prefs.Interface.FontSize, base)
+}
+
+func (a *app) hasCustomTypography() bool {
+	f := a.prefs.Interface
+	return strings.TrimSpace(f.FontFamily) != "" ||
+		strings.TrimSpace(f.MonoFontFamily) != "" ||
+		a.contentFontSize() != 14 ||
+		math.Abs(float64(a.proseLineHeight()-kit.DefaultProseLineHeight)) >= 0.005 ||
+		math.Abs(float64(a.resolvedUIZoom()-1)) >= 0.005 ||
+		a.contentMaxWidthSetting() != kit.DefaultContentMaxWidth ||
+		f.SidebarText > 13
+}
+
+func (a *app) resetTypography() {
+	f := &a.prefs.Interface
+	f.FontFamily = ""
+	f.MonoFontFamily = ""
+	f.FontSize = 14
+	f.LineHeight = kit.DefaultProseLineHeight
+	f.UIScale = 100
+	f.ContentMaxWidth = kit.DefaultContentMaxWidth
+	f.ContentWidth = ""
+	f.SidebarText = 13
+	a.preferencesChanged()
 }

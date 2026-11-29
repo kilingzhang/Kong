@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	settingsui "kong/internal/ui/settings"
 	"os"
@@ -844,7 +845,7 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	skill := agentproto.SkillInput{Name: "debug", Path: filepath.Join(h.repoDir, "skills", "debug", "SKILL.md")}
 	mention := agentproto.MentionInput{Name: "main.go", Path: filepath.Join(h.repoDir, "main.go")}
 	cit := assistantCitationTestValue()
-	commandWithContext := "/btw why is @main.go slow? " + serializeAssistantCitation(cit)
+	commandWithContext := "/btw why is @main.go slow? " + citation.Serialize(cit)
 
 	// When turn/start fails, keep the parent composer draft and attached context intact.
 	rejectNext = true
@@ -887,8 +888,8 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 			gotMentions = append(gotMentions, inp.Path)
 		}
 	}
-	wantPrompt := "why is @main.go slow? " + serializeAssistantCitation(cit)
-	if !strings.Contains(gotText, "<"+assistantCitationProviderTag+">") || !strings.Contains(gotText, "[assistant-quote-1]") {
+	wantPrompt := "why is @main.go slow? " + citation.Serialize(cit)
+	if !strings.Contains(gotText, "<"+citation.ProviderTag+">") || !strings.Contains(gotText, "[assistant-quote-1]") {
 		t.Fatalf("side chat turn prompt missing expanded assistant citation: %q", gotText)
 	}
 	if restored := agentUserMessageText(gotText, chats[0]); restored != wantPrompt {

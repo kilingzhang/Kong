@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/gitpanel"
 	"kong/internal/ui/kit"
 )
 
@@ -287,7 +288,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 				}
 			}
 			if diffSubID != "" {
-				gp := a.ensureGitChangesPane(diffSubID)
+				gp := a.gitPanel().EnsurePane(diffSubID)
 				var files []kongrpc.FSGitFileChange
 				for i := 1; i <= 16; i++ {
 					files = append(files, kongrpc.FSGitFileChange{
@@ -297,17 +298,17 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 						Deletions: 3,
 					})
 				}
-				gp.summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", Files: files}
-				gp.selectedPath = files[0].Path
-				gp.hasLoaded = true
-				gp.summaryLoading = false
+				gp.Summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", Files: files}
+				gp.SelectedPath = files[0].Path
+				gp.HasLoaded = true
+				gp.SummaryLoading = false
 				var diffB strings.Builder
 				diffB.WriteString("diff --git a/internal/scroll/module_01_controller.go b/internal/scroll/module_01_controller.go\n--- a/internal/scroll/module_01_controller.go\n+++ b/internal/scroll/module_01_controller.go\n@@ -1,4 +1,24 @@\n")
 				for l := 1; l <= 24; l++ {
 					fmt.Fprintf(&diffB, "+func HandleLongDiffLine_%02d(viewportW, viewportH, safeBottom, scrollY float32) float32 { return scrollY + %d }\n", l, l)
 				}
-				gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{
-					data: kit.ParsePatchPreview(diffB.String()),
+				gp.FileDiffs[files[0].Path] = &gitpanel.FileDiffCache{
+					Data: kit.ParsePatchPreview(diffB.String()),
 				}
 			}
 			rec.hold(14)

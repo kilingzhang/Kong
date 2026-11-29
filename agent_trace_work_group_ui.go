@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/labelmotion"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
@@ -119,8 +120,8 @@ func (a *app) renderAgentThoughtDisclosure(
 				if running {
 					renderAgentTimelineLoader(c, sessID, traceFont, t.Dark, p, disableMotion)
 				}
-				renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
-					agentShimmerStyle(t.Dark, p, color, running, disableMotion)).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
+					kit.AgentShimmerStyle(t.Dark, p, color, running, disableMotion)).Shrink(1)
 				if hasBody {
 					renderAgentTraceChevron(c, rowProg*90, chevCol)
 				}
@@ -420,8 +421,8 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				if groupShimmer && !expanded {
 					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
 				}
-				renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
-					agentShimmerStyle(t.Dark, p, color, groupShimmer, disableMotion)).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "work-label-"+stateKey, label, traceFont, color,
+					kit.AgentShimmerStyle(t.Dark, p, color, groupShimmer, disableMotion)).Shrink(1)
 				if groupLiveMs >= 1000 {
 					ui.Text(c, formatAgentWorkDuration(groupLiveMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
@@ -805,8 +806,8 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 			} else if item.Kind == "plan" {
 				agentPlanIcon.DrawView(c, 13.5, metaColor, 0, false).Shrink(0)
 			}
-			renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
-				agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
+			labelmotion.RenderMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
+				kit.AgentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)
 
 			if stepLiveMs >= 1000 {
 				ui.Text(c, formatAgentWorkDuration(stepLiveMs)).FontSize(stepFont).

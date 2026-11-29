@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/ui/chat/gitpanel"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"strings"
@@ -134,13 +135,13 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 	gitBlk := wl.Blocks[gitBlkID]
 	gitBlk.ProjectID = proj.ID
 	gitBlk.GitChangesBaseRef = "HEAD"
-	gp := a.ensureGitChangesPane(gitBlkID)
-	gp.serverID = localServerID
-	gp.rootPath = proj.RootPath
-	gp.baseRef = "HEAD"
-	gp.hasLoaded = true
-	gp.summaryLoading = false
-	gp.splitDrag.filesCollapsed = false
+	gp := a.gitPanel().EnsurePane(gitBlkID)
+	gp.ServerID = localServerID
+	gp.RootPath = proj.RootPath
+	gp.BaseRef = "HEAD"
+	gp.HasLoaded = true
+	gp.SummaryLoading = false
+	gp.SplitDrag.FilesCollapsed = false
 	var files []kongrpc.FSGitFileChange
 	for i := 0; i < 60; i++ {
 		files = append(files, kongrpc.FSGitFileChange{
@@ -150,8 +151,8 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 			Deletions: 18,
 		})
 	}
-	gp.summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", ChangedFiles: len(files), Files: files}
-	gp.selectedPath = files[0].Path
+	gp.Summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", ChangedFiles: len(files), Files: files}
+	gp.SelectedPath = files[0].Path
 	var diffLines strings.Builder
 	diffLines.WriteString("diff --git a/render.go b/render.go\n--- a/render.go\n+++ a/render.go\n")
 	for h := 0; h < 20; h++ {
@@ -162,17 +163,17 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 			fmt.Fprintf(&diffLines, "+\tnewCost := renderWindow(%d, %d)\n", h, l)
 		}
 	}
-	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{data: kit.ParsePatchPreview(diffLines.String())}
+	gp.FileDiffs[files[0].Path] = &gitpanel.FileDiffCache{Data: kit.ParsePatchPreview(diffLines.String())}
 
 	tt := newDesktopFPSTester(a)
-	maxY := gp.splitDrag.diffScroll.MaxY
+	maxY := gp.SplitDrag.DiffScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop git diff, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		gp.splitDrag.diffScroll.Y = float32((i*47)%int(maxY-40)) + 20
+		gp.SplitDrag.DiffScroll.Y = float32((i*47)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}

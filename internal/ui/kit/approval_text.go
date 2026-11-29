@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"fmt"
@@ -6,7 +6,6 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -226,7 +225,7 @@ func approvalTextParts(text string, lim approvalTextLimits) approvalTextResult {
 	for tailStart > headEnd && tailLen < tailMaxLen {
 		idx := tailStart - 1
 		if isNamedAt(idx) {
-			if tailNamed+1 > tailMaxNamed {
+			if tailNamed+1 > tailNamedRunsOrMax(tailMaxNamed) {
 				break
 			}
 			tailNamed++
@@ -245,7 +244,12 @@ func approvalTextParts(text string, lim approvalTextLimits) approvalTextResult {
 	}
 }
 
-func approvalTextNeedsSpecialRender(text string) bool {
+func tailNamedRunsOrMax(v int) int {
+	return v
+}
+
+// ApprovalTextNeedsSpecialRender reports whether text contains undrawn control/BiDi runes or exceeds length limits.
+func ApprovalTextNeedsSpecialRender(text string) bool {
 	if text == "" {
 		return false
 	}
@@ -262,7 +266,8 @@ func approvalTextNeedsSpecialRender(text string) bool {
 	return false
 }
 
-type approvalTextRenderOpts struct {
+// ApprovalTextRenderOpts configures RenderApprovalText output.
+type ApprovalTextRenderOpts struct {
 	Key       string
 	Text      string
 	Font      string
@@ -270,8 +275,9 @@ type approvalTextRenderOpts struct {
 	TextColor ui.Color
 }
 
-func (a *app) renderApprovalText(
-	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages, opts approvalTextRenderOpts,
+// RenderApprovalText renders command or approval text while visibly escaping control/BiDi runes.
+func RenderApprovalText(
+	c *ui.Context, p Palette, tones AgentTones, tx locales.Messages, opts ApprovalTextRenderOpts,
 ) ui.Element {
 	key, text, font, fontSize, textColor := opts.Key, opts.Text, opts.Font, opts.FontSize, opts.TextColor
 	res := approvalTextParts(text, defaultApprovalTextLimits())
@@ -325,7 +331,7 @@ func (a *app) renderApprovalText(
 		}
 		ui.Row(c.Key(key+"-omit")).FillWidth().Padding(3, 8).Radius(5).Gap(6).AlignItems(ui.Center).
 			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
-			kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
+			InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.AgentApprovalMiddleOmitted(res.OmittedRunes)).FontSize(11).FontWeight(500).
 				TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
 		})

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/prefs"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
@@ -49,12 +50,12 @@ func (a *app) userBubbleDisplayText(item *agentRenderItem) string {
 	}
 	ov := persistedUserTranslationOverlay(item)
 	if ov == nil {
-		return restoreAssistantCitationsInPrompt(item.Text)
+		return citation.RestoreInPrompt(item.Text)
 	}
 	if a != nil && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish {
-		return restoreAssistantCitationsInPrompt(item.Text)
+		return citation.RestoreInPrompt(item.Text)
 	}
-	return restoreAssistantCitationsInPrompt(ov.OriginalText)
+	return citation.RestoreInPrompt(ov.OriginalText)
 }
 
 func isListMarkerOnlyLine(s string) bool {
@@ -80,8 +81,8 @@ func isListMarkerOnlyLine(s string) bool {
 // reference chips (already rendered as rich cards above) so the plain-text
 // translation subtext never dumps raw kong-citation:// or <session_reference> payloads.
 func stripPromptReferencesForSubtext(raw string) string {
-	text := restoreAssistantCitationsInPrompt(raw)
-	if open := strings.LastIndex(text, "\n\n<"+assistantCitationProviderTag+">"); open >= 0 {
+	text := citation.RestoreInPrompt(raw)
+	if open := strings.LastIndex(text, "\n\n<"+citation.ProviderTag+">"); open >= 0 {
 		text = text[:open]
 	}
 	refs := collectAgentPromptReferences(text)

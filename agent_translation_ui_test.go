@@ -1042,7 +1042,7 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 
 	// Switch to English-only reading mode: card must display clean English quote + English comment (no leftover Chinese prefix/suffix)
 	// and clicking it must locate and highlight the English original subtree.
-	pv.citations.citationHighlight = assistantCitation{}
+	pv.citations.citationHighlight = citation.Citation{}
 	pv.citations.citationHighlightAlt = nil
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeEnglish
 	sv.contentSeq++

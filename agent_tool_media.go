@@ -214,12 +214,12 @@ func (a *app) agentToolVideoPoster(c *ui.Context, tile ui.Element, serverID, pat
 		}
 		state.started = true
 		if !a.winLifecycle.runtimeReady {
-			state.src = loadAgentToolVideoPoster(source)
+			state.src = kit.LoadVideoPoster(source)
 		} else {
 			services := c.Services()
 			go func() {
 				agentToolVideoPosterSlots <- struct{}{}
-				src := loadAgentToolVideoPoster(source)
+				src := kit.LoadVideoPoster(source)
 				<-agentToolVideoPosterSlots
 				if src != nil {
 					mygo.RunOnMain(func() {

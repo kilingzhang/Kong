@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"kong/internal/pathfmt"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 )
 
@@ -163,7 +164,7 @@ func (a *app) renderAgentContextModelFilterRow(c *ui.Context, args agentContextF
 					tooltip: tx.AgentContextFilterAll(),
 				})
 				for _, ms := range modelStats {
-					short := formatWireModelShort(ms.Model)
+					short := wireinspector.FormatModelShort(ms.Model)
 					if short == "" {
 						short = ms.Model
 					}
@@ -222,7 +223,7 @@ func (a *app) renderAgentContextBreakdownSummary(c *ui.Context, args agentContex
 	if activeModel != nil {
 		scopeTitle = tx.AgentContextModelTotal()
 	}
-	costStr, priced := formatWireOptionalUSD(scope.costUSD, scope.costSource)
+	costStr, priced := wireinspector.FormatOptionalUSD(scope.costUSD, scope.costSource)
 
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -263,7 +264,7 @@ func (a *app) renderAgentContextBreakdownSummary(c *ui.Context, args agentContex
 				ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
 					ui.Text(c, formatAgentTokenCount(scope.cached)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 					if scope.hasCache {
-						cacheCol := wireInspectorCacheColor(scope.cacheRate, p)
+						cacheCol := wireinspector.CacheColor(scope.cacheRate, p)
 						ui.Text(c, formatAgentContextCachePct(scope.cacheRate)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(cacheCol).SingleLine().Shrink(0)
 					}
 				})
@@ -289,9 +290,11 @@ func (a *app) renderAgentContextFooter(c *ui.Context, args agentContextFooterArg
 
 	var snap agentproto.CodexWireTraceSnapshot
 	var modelStats []agentproto.CodexWireModelStats
-	if supportsWireInspector(effEngine) && sv != nil && sv.schedUI.wireInspectorUI != nil {
-		snap = sv.schedUI.wireInspectorUI.snapshot
-		modelStats = snap.ModelStats
+	if wireinspector.SupportsEngine(effEngine) && blk != nil {
+		if st := a.wireInspector().State(blk.SessionID); st != nil {
+			snap = st.Snapshot
+			modelStats = snap.ModelStats
+		}
 	}
 
 	// Preserve exact compact footer when no per-model usage/cost rollup is available.

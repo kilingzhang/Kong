@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"kong/internal/agentproto"
+	citpkg "kong/internal/citation"
 	"os"
 	"path/filepath"
 	"slices"
@@ -230,8 +231,8 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	h, a, tt, _, sess, blockID := newM2AppHarness(t, nil)
 	const quote = "An excerpt from the assistant"
 	comment := "How does this apply here?"
-	citation := assistantCitation{
-		Version: assistantCitationVersion, EnvironmentID: localServerID, ThreadID: sess.ID,
+	citation := citpkg.Citation{
+		Version: citpkg.Version, EnvironmentID: localServerID, ThreadID: sess.ID,
 		MessageID: "quoted-message", Text: quote, Comment: &comment, End: len(quote),
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
@@ -242,7 +243,7 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	sv.items = append(sv.items, source)
 	sv.indexRenderItem(source)
 	sv.contentSeq++
-	link := serializeAssistantCitation(citation)
+	link := citpkg.Serialize(citation)
 	mixed := "Compare this " + link + " with the other approach."
 	for _, prompt := range []string{link, mixed} {
 		a.agentEnqueueTurn(agentTurnEnqueueReq{blockID: blockID, sessionID: sess.ID, prompt: prompt})
@@ -256,7 +257,7 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 		}
 	}
 	if len(cards) != 2 || !tt.HasText(comment) || !tt.HasText("Compare this") ||
-		!tt.HasText("with the other approach.") || tt.HasText(assistantCitationHrefPrefix) {
+		!tt.HasText("with the other approach.") || tt.HasText(citpkg.HrefPrefix) {
 		t.Fatalf("expected quote-only and mixed messages to render compact citation cards: %v", tt.Texts())
 	}
 	saveSnapshot(t, tt, "codex-queue-citations")
@@ -268,7 +269,7 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	}
 
 	// Drag from the citation itself. The same gesture must not follow its link.
-	pv.citations.citationHighlight = assistantCitation{}
+	pv.citations.citationHighlight = citpkg.Citation{}
 	tt.Press(card.X+card.W/2, card.Y+card.H/2)
 	tt.Move(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)
 	tt.Release(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 )
@@ -147,9 +148,13 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 		case blockKindOrchestrator:
 			a.renderOrchestratorPaneBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		case blockKindWireInspector:
-			a.renderWireInspectorBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.wireInspector().RenderBlock(c, t, p, m, wireinspector.BlockRef{
+				ID:             blk.ID,
+				SessionID:      blk.SessionID,
+				OwnerSessionID: blk.OwnerSessionID,
+			}, fadeContent, contentPaneW)
 		case blockKindGitChanges:
-			a.renderGitChangesBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.gitPanel().RenderBlock(c, t, p, m, blk.ID, fadeContent, contentPaneW)
 		case blockKindRightPanel:
 			a.renderRightPanelBlock(c, blk, rightPanelBlockOpts{t: t, p: p, m: m, fadeContent: fadeContent, contentPaneW: contentPaneW, reserveTitleBarRgt: isTiled && isTopRow && isTopRight})
 		default:

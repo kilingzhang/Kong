@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"slices"
 	"strings"
 	"testing"
@@ -16,8 +17,8 @@ import (
 )
 
 func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
-	quote := serializeAssistantCitation(assistantCitation{
-		Version: assistantCitationVersion, EnvironmentID: "local", ThreadID: "session-1",
+	quote := citation.Serialize(citation.Citation{
+		Version: citation.Version, EnvironmentID: "local", ThreadID: "session-1",
 		MessageID: "reply", Text: "Quote", Start: 0, End: 5,
 	})
 	sessRef := agentproto.Session{
@@ -39,7 +40,7 @@ func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
 	if len(refs) != 2 || refs[0].session == nil || *refs[0].session != ref || refs[1].citation.Text != "Quote" {
 		t.Fatalf("mixed prompt references did not round trip: %+v", refs)
 	}
-	if got := agentUserMessageText(expandAssistantCitationsForProvider(prompt), agentproto.Session{}); got != prompt {
+	if got := agentUserMessageText(citation.ExpandForProvider(prompt), agentproto.Session{}); got != prompt {
 		t.Fatalf("hydrated prompt = %q, want %q", got, prompt)
 	}
 }

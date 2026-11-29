@@ -9,85 +9,16 @@ import (
 	"time"
 )
 
-type agentTones struct {
-	Secondary    ui.Color
-	Tertiary     ui.Color
-	Rail         ui.Color
-	CardBg       ui.Color
-	CardBorder   ui.Color
-	UserBubbleBg ui.Color
-}
+type agentTones = kit.AgentTones
 
-type agentSidebarTones struct {
-	TitleActive ui.Color
-	TitleFailed ui.Color
-	TitleRecede ui.Color
-	Section     ui.Color
-	Meta        ui.Color
-}
+type agentSidebarTones = kit.AgentSidebarTones
 
 func (a *app) agentSidebarTextTones(t *ui.Theme, p kit.Palette) agentSidebarTones {
-	sectionAlpha := float32(0.50)
-	recedeAlpha := float32(0.66)
-	metaAlpha := float32(0.48)
-	if t.Dark {
-		sectionAlpha = 0.54
-		recedeAlpha = 0.73
-		metaAlpha = 0.50
-	}
-	return agentSidebarTones{
-		TitleActive: p.Text,
-		TitleFailed: p.Text.Alpha(0.95),
-		TitleRecede: p.Text.Alpha(recedeAlpha),
-		Section:     p.Text.Alpha(sectionAlpha),
-		Meta:        p.Text.Alpha(metaAlpha),
-	}
+	return kit.AgentSidebarTextTones(t, p)
 }
 
 func (a *app) agentChatTones(t *ui.Theme, p kit.Palette) agentTones {
-	if a.material == 0 {
-		if t.Dark {
-			canvasWell := p.Canvas
-			if canvasWell == (ui.Color{}) {
-				canvasWell = ui.Hex("#10131e")
-			}
-			return agentTones{
-				Secondary:    p.Text.Alpha(0.72),
-				Tertiary:     p.Text.Alpha(0.46),
-				Rail:         p.Text.Alpha(0.14),
-				CardBg:       canvasWell.Alpha(0.28),
-				CardBorder:   t.Text.Alpha(0.085),
-				UserBubbleBg: t.Text.Alpha(0.08),
-			}
-		}
-		return agentTones{
-			Secondary:    p.Text.Alpha(0.66),
-			Tertiary:     p.Text.Alpha(0.44),
-			Rail:         p.Text.Alpha(0.13),
-			CardBg:       ui.RGBA(0, 0, 0, 0.034),
-			CardBorder:   p.Text.Alpha(0.08),
-			UserBubbleBg: p.Text.Alpha(0.048),
-		}
-	}
-	surf := a.agentSurfaces(t, p)
-	if t.Dark {
-		return agentTones{
-			Secondary:    p.Text.Mix(p.Muted, 0.55),
-			Tertiary:     p.Muted.Alpha(0.78),
-			Rail:         p.BorderStrong,
-			CardBg:       p.SurfaceSubtle,
-			CardBorder:   p.Border,
-			UserBubbleBg: surf.UserBubbleBg,
-		}
-	}
-	return agentTones{
-		Secondary:    p.Muted,
-		Tertiary:     p.Tertiary,
-		Rail:         p.BorderStrong,
-		CardBg:       p.SurfaceSubtle,
-		CardBorder:   p.Border,
-		UserBubbleBg: surf.UserBubbleBg,
-	}
+	return kit.AgentChatTones(a.material, t, p)
 }
 
 var (

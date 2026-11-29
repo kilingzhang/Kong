@@ -41,17 +41,17 @@ func TestAgentMarkdownFileIconsTableAndProseCraft(t *testing.T) {
 		filepath.Join(h.repoDir, "history_paging.go"),
 		filepath.Join(h.repoDir, "README.md"),
 	} {
-		if _, ok := agentMarkdownFileLinkIcon("file://"+sample, h.repoDir, 14, false, p); !ok {
+		if _, ok := kit.MarkdownFileLinkIcon("file://"+sample, h.repoDir, 14, false, p); !ok {
 			t.Fatalf("expected file link icon for %q", sample)
 		}
-		if col, ok := agentMarkdownFileLinkColor("file://"+sample, h.repoDir, false, p); !ok || col.A == 0 {
+		if col, ok := kit.MarkdownFileLinkColor("file://"+sample, h.repoDir, false, p); !ok || col.A == 0 {
 			t.Fatalf("expected calm ink link color for %q, got ok=%v col=%+v", sample, ok, col)
 		}
 	}
-	if _, ok := agentMarkdownFileLinkIcon("https://example.com/docs", h.repoDir, 14, false, p); ok {
+	if _, ok := kit.MarkdownFileLinkIcon("https://example.com/docs", h.repoDir, 14, false, p); ok {
 		t.Fatal("web URL must not get a local file link icon")
 	}
-	if _, ok := agentMarkdownFileLinkColor("https://example.com/docs", h.repoDir, false, p); ok {
+	if _, ok := kit.MarkdownFileLinkColor("https://example.com/docs", h.repoDir, false, p); ok {
 		t.Fatal("web URL must keep Theme.Link accent color")
 	}
 

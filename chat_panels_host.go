@@ -1,0 +1,513 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/gitpanel"
+	"kong/internal/ui/chat/wireinspector"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+func (a *app) wireInspector() *wireinspector.Controller {
+	if a != nil && a.subsystems.wireInspector == nil {
+		a.subsystems.wireInspector = wireinspector.New(&wireInspectorHost{a: a})
+	}
+	if a == nil {
+		return wireinspector.New(nil)
+	}
+	return a.subsystems.wireInspector
+}
+
+// findWireInspectorBlockInWindow returns an existing blockKindWireInspector owned by sessionID in win.
+func (a *app) findWireInspectorBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
+	if win == nil || sessionID == "" {
+		return nil
+	}
+	wl := a.ensureLayout()
+	var ids []string
+	for _, layer := range win.Layers {
+		collectLeafBlockIDs(layer.Layout, &ids)
+	}
+	for _, id := range ids {
+		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindWireInspector &&
+			(blk.OwnerSessionID == sessionID || blk.SessionID == sessionID) {
+			return blk
+		}
+	}
+	return nil
+}
+
+// hasWireInspectorSurfaceInWindow reports whether win has a visible Right Panel
+// whose active tab is a Wire Inspector surface for sessionID.
+func (a *app) hasWireInspectorSurfaceInWindow(win *WorkspaceWindow, sessionID string) bool {
+	if win == nil || sessionID == "" || a.layout == nil || a.paneMaps.rightPanels == nil {
+		return false
+	}
+	wl := a.layout
+	for _, layer := range win.Layers {
+		if layer == nil || layer.Minimized {
+			continue
+		}
+		var ids []string
+		collectLeafBlockIDs(layer.Layout, &ids)
+		for _, id := range ids {
+			blk := wl.Blocks[id]
+			if blk == nil || blk.Kind != blockKindRightPanel {
+				continue
+			}
+			rp := a.paneMaps.rightPanels[blk.ID]
+			if rp == nil || rp.activeSurfaceID == "" {
+				continue
+			}
+			for _, s := range rp.surfaces {
+				if s.ID != rp.activeSurfaceID || s.Kind != rpKindWire || s.SubBlockID == "" {
+					continue
+				}
+				if subBlk := wl.Blocks[s.SubBlockID]; subBlk != nil &&
+					(subBlk.OwnerSessionID == sessionID || subBlk.SessionID == sessionID) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// isWireInspectorOpenForSession reports whether any open window currently hosts a wire inspector pane for sessionID.
+func (a *app) isWireInspectorOpenForSession(sessionID string) bool {
+	if strings.TrimSpace(sessionID) == "" || a.layout == nil {
+		return false
+	}
+	for _, win := range a.layout.Windows {
+		if a.findWireInspectorBlockInWindow(win, sessionID) != nil || a.hasWireInspectorSurfaceInWindow(win, sessionID) {
+			return true
+		}
+	}
+	return false
+}
+
+// isContextPopoverOpenForSession reports whether any chat pane hosting sessionID currently has the context popover open.
+func (a *app) isContextPopoverOpenForSession(sessionID string) bool {
+	if strings.TrimSpace(sessionID) == "" || a.layout == nil || a.agent.panes == nil {
+		return false
+	}
+	for _, blk := range a.layout.Blocks {
+		if blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
+			if pv := a.agent.panes[blk.ID]; pv != nil && pv.reqDeck.contextPopoverOpen {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *app) closeWireInspectorBlock(blk *UIBlock) {
+	if blk == nil || blk.Kind != blockKindWireInspector {
+		return
+	}
+	sessID := blk.OwnerSessionID
+	if sessID == "" {
+		sessID = blk.SessionID
+	}
+	if sessID != "" {
+		a.wireInspector().CloseSession(sessID)
+	}
+}
+
+type wireInspectorHost struct {
+	a *app
+}
+
+func (h *wireInspectorHost) Tx(c *ui.Context) locales.Messages {
+	return h.a.tx(c)
+}
+
+func (h *wireInspectorHost) MonoFontFamily() string {
+	return h.a.monoFontFamily()
+}
+
+func (h *wireInspectorHost) SessionEngine(sessionID string) (string, bool) {
+	sess, ok := h.a.agentFindSession(sessionID)
+	if !ok {
+		return "", false
+	}
+	return sess.EffectiveEngine(), true
+}
+
+func (h *wireInspectorHost) IsWireInspectorOpenForSession(sessionID string) bool {
+	return h.a.isWireInspectorOpenForSession(sessionID)
+}
+
+func (h *wireInspectorHost) IsContextPopoverOpenForSession(sessionID string) bool {
+	return h.a.isContextPopoverOpenForSession(sessionID)
+}
+
+func (h *wireInspectorHost) IsRuntimeReady() bool {
+	return h.a.winLifecycle.runtimeReady
+}
+
+func (h *wireInspectorHost) HasControlBackendForSession(sessionID string) bool {
+	ownerSID, _ := splitServerEntityID(sessionID)
+	return h.a.hasControlBackendFor(ownerSID)
+}
+
+func (h *wireInspectorHost) ServerGenForSession(sessionID string) uint64 {
+	ownerSID, _ := splitServerEntityID(sessionID)
+	return h.a.serverGenFor(ownerSID)
+}
+
+func (h *wireInspectorHost) CallWireTrace(ctx context.Context, sessionID string, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error) {
+	ownerSID, _ := splitServerEntityID(sessionID)
+	var res agentproto.CodexWireTraceSnapshot
+	_, err := h.a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
+		"session_id":   sessionID,
+		"after_offset": afterOffset,
+		"limit":        limit,
+	}, &res)
+	return res, err
+}
+
+func (h *wireInspectorHost) CallWireTraceTurn(ctx context.Context, sessionID string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+	ownerSID, _ := splitServerEntityID(sessionID)
+	var res agentproto.CodexWireTurnDetailResult
+	_, err := h.a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
+		"session_id": sessionID,
+		"turn_index": turnIndex,
+	}, &res)
+	return res, err
+}
+
+func (h *wireInspectorHost) RunAsyncRPC(fn func()) {
+	h.a.runAgentRPC(fn)
+}
+
+func (h *wireInspectorHost) InvalidateAllWindows() {
+	h.a.invalidateAllWindows()
+}
+
+func (h *wireInspectorHost) QueueToast(kind, title, detail string) {
+	h.a.queueToast(kind, title, detail)
+}
+
+func (h *wireInspectorHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {
+	h.a.attachPanelSelectable(c, blockID, src, el)
+}
+
+func (h *wireInspectorHost) IsRightPanelSubBlock(blockID string) bool {
+	return h.a.rightPanelOwningSubBlock(blockID) != ""
+}
+
+func (h *wireInspectorHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID, surfaceKey string) {
+	if h.a.layout == nil {
+		return
+	}
+	blk := h.a.layout.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	h.a.renderPanelSelectionOverlay(c, root, panelSelectionOverlayArgs{
+		t: t, p: p, tones: h.a.agentChatTones(t, p), tx: tx, blk: blk, surfaceKey: surfaceKey,
+	})
+}
+
+func (a *app) gitPanel() *gitpanel.Controller {
+	if a != nil && a.subsystems.gitPanel == nil {
+		a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
+	}
+	if a == nil {
+		return gitpanel.New(nil)
+	}
+	return a.subsystems.gitPanel
+}
+
+type gitPanelHost struct {
+	a *app
+}
+
+func (h *gitPanelHost) ResolveTarget(blockID string) (serverID, rootPath, baseRef string, ok bool) {
+	wl := h.a.ensureLayout()
+	blk := wl.Blocks[blockID]
+	if blk == nil || blk.Kind != blockKindGitChanges {
+		return "", "", "", false
+	}
+	if win := wl.windowContainingBlock(blk.ID); win != nil {
+		if owner := h.a.owningChatBlockInWindow(win, blk); owner != nil {
+			sid, root, proj, hasProj := h.a.agentBlockEffectiveServerAndRoot(owner)
+			if hasProj && proj.ID != "" {
+				blk.ProjectID = proj.ID
+			}
+			blk.ServerID = sid
+			return sid, root, blk.GitChangesBaseRef, true
+		}
+	}
+	sid, root, _, _ := h.a.agentBlockEffectiveServerAndRoot(blk)
+	return sid, root, blk.GitChangesBaseRef, true
+}
+
+func (h *gitPanelHost) SetBlockBaseRef(blockID, baseRef string) {
+	if h.a.layout != nil {
+		if blk := h.a.layout.Blocks[blockID]; blk != nil {
+			blk.GitChangesBaseRef = baseRef
+		}
+	}
+}
+
+func (h *gitPanelHost) BlockFileListHeight(blockID string) float32 {
+	if h.a.layout != nil {
+		if blk := h.a.layout.Blocks[blockID]; blk != nil {
+			return blk.GitChangesFileListHeight
+		}
+	}
+	return 0
+}
+
+func (h *gitPanelHost) SetBlockFileListHeight(blockID string, height float32) {
+	if h.a.layout != nil {
+		if blk := h.a.layout.Blocks[blockID]; blk != nil {
+			blk.GitChangesFileListHeight = height
+		}
+	}
+}
+
+func (h *gitPanelHost) BlockLastHeight(blockID string) float32 {
+	if h.a.layout != nil {
+		if blk := h.a.layout.Blocks[blockID]; blk != nil {
+			return blk.lastBounds.H
+		}
+	}
+	return 0
+}
+
+func (h *gitPanelHost) NormalizeServerID(serverID string) string {
+	return normalizeServerID(serverID)
+}
+
+func (h *gitPanelHost) GitSummary(serverID, rootPath, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
+	return h.a.agentGitSummaryForServer(serverID, rootPath, baseRef, force)
+}
+
+func (h *gitPanelHost) FetchBranches(serverID, rootPath string, onDone func(kongrpc.FSGitBranchesOutput, error)) {
+	h.a.fetchGitBranchesForServer(serverID, rootPath, onDone)
+}
+
+func (h *gitPanelHost) FetchDiff(serverID string, in kongrpc.FSGitDiffInput, onDone func(kongrpc.FSGitDiffOutput, error)) {
+	h.a.fetchGitDiffForServer(serverID, in, onDone)
+}
+
+func (h *gitPanelHost) InvalidateAllWindows() {
+	h.a.invalidateAllWindows()
+}
+
+func (h *gitPanelHost) Tx(c *ui.Context) locales.Messages {
+	return h.a.tx(c)
+}
+
+func (h *gitPanelHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return h.a.agentChatTones(t, p)
+}
+
+func (h *gitPanelHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return h.a.agentSurfaces(t, p)
+}
+
+func (h *gitPanelHost) CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) gitpanel.CardPalette {
+	ct := h.a.agentCardColors(t, p, tones)
+	return gitpanel.CardPalette{
+		HeaderBg: ct.HeaderBg,
+		Sep:      ct.Sep,
+		AddBg:    ct.AddBg,
+		DelBg:    ct.DelBg,
+		HunkBg:   ct.HunkBg,
+	}
+}
+
+func (h *gitPanelHost) MotionDisabled(c *ui.Context) bool {
+	return h.a.agentMotionDisabled(c)
+}
+
+func (h *gitPanelHost) DisclosureAnim() ui.Animation {
+	return h.a.agentDisclosureAnim()
+}
+
+func (h *gitPanelHost) AnimateProgress(el ui.Element, key string, open bool, c *ui.Context) float32 {
+	return h.a.agentProgress(el, key, open, c)
+}
+
+func (h *gitPanelHost) UseTouchUI(c *ui.Context) bool {
+	return h.a.useTouchUI(c)
+}
+
+func (h *gitPanelHost) TouchControlSize(c *ui.Context, standard float32) float32 {
+	return h.a.touchControlSize(c, standard)
+}
+
+func (h *gitPanelHost) TouchHapticSelection(c *ui.Context) {
+	h.a.touchHapticSelection(c)
+}
+
+func (h *gitPanelHost) TouchHapticLight(c *ui.Context) {
+	h.a.touchHapticLight(c)
+}
+
+func (h *gitPanelHost) MonoFontFamily() string {
+	return h.a.monoFontFamily()
+}
+
+func (h *gitPanelHost) ScaledCardMonoFont(base float32) float32 {
+	return h.a.scaledCardMonoFont(base)
+}
+
+func (h *gitPanelHost) DockedComposerBottomInset() float32 {
+	if h.a.viewport.DockedComposer && !h.a.viewport.KeyboardOpen && h.a.viewport.HWBottom > 0 {
+		return h.a.viewport.HWBottom
+	}
+	return 0
+}
+
+func (h *gitPanelHost) IsRightPanelSubBlock(blockID string) bool {
+	return h.a.rightPanelOwningSubBlock(blockID) != ""
+}
+
+func (h *gitPanelHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {
+	h.a.attachPanelSelectable(c, blockID, src, el)
+}
+
+func (h *gitPanelHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, args gitpanel.SelectionOverlayArgs) {
+	if h.a.layout == nil {
+		return
+	}
+	blk := h.a.layout.Blocks[args.BlockID]
+	if blk == nil {
+		return
+	}
+	h.a.renderPanelSelectionOverlay(c, root, panelSelectionOverlayArgs{
+		t: args.Theme, p: args.Palette, tones: args.Tones, tx: args.Tx, blk: blk, surfaceKey: args.SurfaceKey,
+	})
+}
+
+func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, surf kit.AgentSurfaceSpec, tx locales.Messages, blockID string, disableMotion bool) {
+	wl := h.a.ensureLayout()
+	blk := wl.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	var ownerChat *UIBlock
+	if win := wl.windowContainingBlock(blk.ID); win != nil {
+		ownerChat = h.a.owningChatBlockInWindow(win, blk)
+		if ownerChat == nil {
+			ownerChat = h.a.primaryChatBlockInWindow(win)
+		}
+	}
+	if ownerChat == nil {
+		return
+	}
+	actMode := prefs.NormalizeDefaultGitAction(h.a.prefs.Interface.DefaultGitAction)
+	actLabel := h.a.gitActionLabel(tx, actMode)
+	actBtn := agentReqGhostButton(c, agentReqButtonOpts{
+		Palette: p, Surface: surf,
+		Key: "changes-commit-" + blk.ID, Label: actLabel,
+		DisableMotion: disableMotion,
+		OnClick: func() {
+			h.a.openAgentWorkspaceGitAction(c, ownerChat.ID, actMode)
+		},
+	})
+	actBtn.Padding(0, 8).Background(p.AccentContainer).Children(func() {
+		ui.Text(c, actLabel).FontSize(11).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+	})
+}
+
+func (h *gitPanelHost) OpenFilePreview(blockID, serverID, rootPath, relPath string) {
+	wl := h.a.ensureLayout()
+	blk := wl.Blocks[blockID]
+	anchorID := blockID
+	if blk != nil {
+		if win := wl.windowContainingBlock(blk.ID); win != nil {
+			if owner := h.a.owningChatBlockInWindow(win, blk); owner != nil {
+				anchorID = owner.ID
+			}
+		}
+	}
+	fullPath := filepath.Join(rootPath, filepath.FromSlash(relPath))
+	h.a.explorer().OpenFilePreviewFromBlock(anchorID, rootPath, kit.FilePreviewTarget{
+		Path:     fullPath,
+		ServerID: serverID,
+	})
+}
+
+func (h *gitPanelHost) RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32) {
+	h.a.renderMobileTopScrollEdge(c, key, bg, height)
+}
+
+func (h *gitPanelHost) ReviewScopeKey(serverID, rootPath string) string {
+	return gitReviewScopeKey(serverID, rootPath)
+}
+
+func (h *gitPanelHost) ReviewScopeCount(scopeKey string) int {
+	return len(h.a.reviewCommentsForScope(scopeKey))
+}
+
+func (h *gitPanelHost) HasFileReviewComments(scopeKey, filePath string) bool {
+	for i := range h.a.agent.mediaModals.reviewComments.comments {
+		cm := &h.a.agent.mediaModals.reviewComments.comments[i]
+		if cm.ScopeKey == scopeKey && cm.FilePath == filePath {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *gitPanelHost) IsDiffRowInReviewRange(scopeKey, filePath string, row kit.DiffRow) bool {
+	return h.a.isDiffRowInReviewRange(scopeKey, filePath, row)
+}
+
+func (h *gitPanelHost) OpenReviewCommentEditor(blockID, scopeKey, filePath string, line, maxLine int, side, snippet string) {
+	h.a.openDiffReviewCommentEditor(diffReviewCommentEditorArgs{
+		blockID: blockID, scopeKey: scopeKey, filePath: filePath,
+		line: line, maxLine: maxLine, side: side, snippet: snippet,
+	})
+}
+
+func (h *gitPanelHost) RenderDiffRowInlineComments(c *ui.Context, args gitpanel.DiffRowCommentsArgs) {
+	if h.a.layout == nil {
+		return
+	}
+	blk := h.a.layout.Blocks[args.BlockID]
+	if blk == nil {
+		return
+	}
+	h.a.renderDiffRowInlineComments(c, diffRowCommentsArgs{
+		p: args.Palette, tones: args.Tones, tx: args.Tx, blk: blk, scopeKey: args.ScopeKey,
+		filePath: args.FilePath, maxLine: args.MaxLine, row: args.Row,
+		rendered: args.Rendered, disableMotion: args.DisableMotion,
+	})
+}
+
+func (h *gitPanelHost) RenderReviewBottomBar(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, reviewScope string, disableMotion bool) {
+	if h.a.layout == nil {
+		return
+	}
+	blk := h.a.layout.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	h.a.renderDiffReviewBottomBar(c, p, tones, tx, blk, reviewScope, disableMotion)
+}
+
+func (h *gitPanelHost) RenderReviewEditorModal(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string) {
+	if h.a.layout == nil {
+		return
+	}
+	blk := h.a.layout.Blocks[blockID]
+	if blk == nil {
+		return
+	}
+	h.a.renderDiffReviewEditorModal(c, p, tones, tx, blk)
+}

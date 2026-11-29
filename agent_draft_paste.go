@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/prefs"
 	"net/url"
 	"os"
@@ -151,7 +152,7 @@ func (pv *agentPaneView) resetComposerTransientState() {
 	pv.citations.citationComment = nil
 	pv.citations.citationPendingReveal = nil
 	pv.citations.citationPendingRevealAlt = nil
-	pv.citations.citationHighlight = assistantCitation{}
+	pv.citations.citationHighlight = citation.Citation{}
 	pv.citations.citationHighlightAlt = nil
 	pv.citations.citationHighlightUntil = time.Time{}
 	pv.reqDeck.contextPopoverOpen = false

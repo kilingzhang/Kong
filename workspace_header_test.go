@@ -487,8 +487,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 			break
 		}
 	}
-	gp := a.paneMaps.gitChanges[diffSubID]
-	if gp == nil || gp.splitDrag.diffScroll.MaxY <= 0 {
+	gp := a.gitPanel().Pane(diffSubID)
+	if gp == nil || gp.SplitDrag.DiffScroll.MaxY <= 0 {
 		t.Fatalf("expected scrollable diff inside Right Panel Diff tab, got gp=%+v", gp)
 	}
 	diffBounds := rpBlk.lastBounds
@@ -499,7 +499,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Wheel(scrollPtX, scrollPtY, 0, 160)
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
-	afterWheel := gp.splitDrag.diffScroll.Y
+	afterWheel := gp.SplitDrag.DiffScroll.Y
 	if afterWheel <= 0 {
 		t.Fatalf("expected wheel scroll > 0, got %v", afterWheel)
 	}
@@ -509,15 +509,15 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 		tt.Frame()
 	}
 	tt.Frame()
-	if gp.splitDrag.diffScroll.Y <= afterWheel {
-		t.Fatalf("expected trackpad swipe > %v, got %v", afterWheel, gp.splitDrag.diffScroll.Y)
+	if gp.SplitDrag.DiffScroll.Y <= afterWheel {
+		t.Fatalf("expected trackpad swipe > %v, got %v", afterWheel, gp.SplitDrag.DiffScroll.Y)
 	}
 	// 3) Scrollbar thumb drag upward
 	tt.SetPreferences(ui.Preferences{TextScale: 1, AlwaysShowScrollbars: true})
-	tt.Wheel(scrollPtX, scrollPtY, 0, gp.splitDrag.diffScroll.MaxY+400)
+	tt.Wheel(scrollPtX, scrollPtY, 0, gp.SplitDrag.DiffScroll.MaxY+400)
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	beforeDrag := gp.splitDrag.diffScroll.Y
+	beforeDrag := gp.SplitDrag.DiffScroll.Y
 	barX := diffBounds.X + diffBounds.W - 6
 	thumbStartY := diffBounds.Y + diffBounds.H - 36
 	tt.Move(barX, thumbStartY)
@@ -528,8 +528,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Frame()
 	tt.Release(barX, diffBounds.Y+180)
 	tt.Frame()
-	if gp.splitDrag.diffScroll.Y >= beforeDrag {
-		t.Fatalf("expected scrollbar drag upward to reduce Y from %v, got %v", beforeDrag, gp.splitDrag.diffScroll.Y)
+	if gp.SplitDrag.DiffScroll.Y >= beforeDrag {
+		t.Fatalf("expected scrollbar drag upward to reduce Y from %v, got %v", beforeDrag, gp.SplitDrag.DiffScroll.Y)
 	}
 	saveWorkspaceSnapshot(t, tt, "07-right-panel-diff-tab-en")
 

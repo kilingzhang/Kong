@@ -168,8 +168,8 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 	monoCode := a.scaledCardMonoFont(12)
 	ui.Column(c.Key("req-cmd-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if approvalTextNeedsSpecialRender(reason) {
-				a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+			if kit.ApprovalTextNeedsSpecialRender(reason) {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-cmd-reason-" + req.ID, Text: reason, FontSize: a.scaledDocFont(12), TextColor: tones.Secondary,
 				}).FillWidth()
 			} else {
@@ -216,7 +216,7 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 				ui.Row(c).FillWidth().Padding(8, 10).Gap(7).AlignItems(ui.Start).MinWidth(0).Children(func() {
 					ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(700).
 						TextColor(p.Accent).SingleLine().Shrink(0)
-					a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+					kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 						Key: "req-cmd-text-" + req.ID, Text: cmdText, Font: monoFont, FontSize: monoCode, TextColor: p.Text,
 					})
 				})
@@ -384,8 +384,8 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 	monoMedium := a.scaledCardMonoFont(11.5)
 	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if approvalTextNeedsSpecialRender(reason) {
-				a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+			if kit.ApprovalTextNeedsSpecialRender(reason) {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-fc-reason-" + req.ID, Text: reason, FontSize: a.scaledDocFont(12), TextColor: tones.Secondary,
 				}).FillWidth()
 			} else {
@@ -666,8 +666,8 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 
 	ui.Column(c.Key("req-perm-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if approvalTextNeedsSpecialRender(reason) {
-				a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+			if kit.ApprovalTextNeedsSpecialRender(reason) {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-perm-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
 				}).FillWidth()
 			} else {

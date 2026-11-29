@@ -665,15 +665,15 @@ func (a *app) renderLeafPaneActionItems(
 	}
 	if blk.Kind == blockKindGitChanges && showHeaderActions {
 		addAction(headerActionTone, "changes-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
-			a.refreshGitChangesPane(blk.ID, true)
+			a.gitPanel().RefreshPane(blk.ID, true)
 		})
 		wrapTone := headerActionTone
-		if gp := a.paneMaps.gitChanges[blk.ID]; gp != nil && gp.softWrap {
+		if gp := a.gitPanel().Pane(blk.ID); gp != nil && gp.SoftWrap {
 			wrapTone = p.Accent
 		}
 		addAction(wrapTone, "changes-wrap-"+blk.ID, kit.WrapLinesIcon, tx.FilePreviewToggleWrap(), func() {
-			gp := a.ensureGitChangesPane(blk.ID)
-			gp.softWrap = !gp.softWrap
+			gp := a.gitPanel().EnsurePane(blk.ID)
+			gp.SoftWrap = !gp.SoftWrap
 			c.Services().Invalidate()
 		})
 		zoomLabel := tx.LayoutZoom()

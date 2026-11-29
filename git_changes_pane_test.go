@@ -13,10 +13,28 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/gitpanel"
 	"kong/internal/ui/kit"
 )
 
-func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitChangesPane) {
+const (
+	gitChangesDefaultFileListH float32 = 200
+	gitChangesMinFileListH     float32 = 40
+	gitChangesMinDiffPaneH     float32 = 120
+)
+
+func gitChangesFileListNaturalH(count int, touchUI bool) float32 {
+	if count <= 0 {
+		return 0
+	}
+	rowH := float32(28)
+	if touchUI {
+		rowH = 44
+	}
+	return 12 + float32(count)*rowH + float32(count-1)*2
+}
+
+func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitpanel.Pane) {
 	t.Helper()
 	a := newApp()
 	a.material = 1
@@ -62,12 +80,12 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 		})
 	}
 
-	gp := a.ensureGitChangesPane(blk.ID)
-	gp.serverID = localServerID
-	gp.rootPath = root
-	gp.baseRef = "HEAD"
-	gp.hasLoaded = true
-	gp.summary = kongrpc.FSGitSummaryOutput{
+	gp := a.gitPanel().EnsurePane(blk.ID)
+	gp.ServerID = localServerID
+	gp.RootPath = root
+	gp.BaseRef = "HEAD"
+	gp.HasLoaded = true
+	gp.Summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Root:           root,
 		EffectiveBase:  "HEAD",
@@ -76,13 +94,13 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 		TotalDeletions: 45,
 		Files:          files,
 	}
-	gp.selectedPath = files[0].Path
-	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{
-		binary: true,
+	gp.SelectedPath = files[0].Path
+	gp.FileDiffs[files[0].Path] = &gitpanel.FileDiffCache{
+		Binary: true,
 	}
 	if len(files) > 1 {
-		gp.fileDiffs[files[1].Path] = &gitChangesFileDiffCache{
-			data: kit.ParsePatchPreview("diff --git a/pkg/file_01.go b/pkg/file_01.go\n--- a/pkg/file_01.go\n+++ b/pkg/file_01.go\n@@ -1,2 +1,3 @@\n package pkg\n-func old() {}\n+func updated() {}\n+func extra() {}\n"),
+		gp.FileDiffs[files[1].Path] = &gitpanel.FileDiffCache{
+			Data: kit.ParsePatchPreview("diff --git a/pkg/file_01.go b/pkg/file_01.go\n--- a/pkg/file_01.go\n+++ b/pkg/file_01.go\n@@ -1,2 +1,3 @@\n package pkg\n-func old() {}\n+func updated() {}\n+func extra() {}\n"),
 		}
 	}
 	return a, blk, gp
@@ -119,10 +137,10 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, float32(paneW))
+			a.gitPanel().RenderBlock(c, c.Theme(), p, kit.Metrics(false), blk.ID, false, float32(paneW))
 		})
-		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
-		sb := gp.splitDrag.stackHandle.Bounds(c)
+		fileH = gp.SplitDrag.FilePaneHandle.Bounds(c).H
+		sb := gp.SplitDrag.StackHandle.Bounds(c)
 		stackH = sb.H
 		stackY = sb.Y
 	}, paneW, paneH)
@@ -164,12 +182,12 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	tt.Frame()
 
 	if math.Abs(float64(fileH-(gitChangesDefaultFileListH+150))) > 2 {
-		t.Fatalf("after +150 drag: file list height = %.1f, want ~%.1f (gp=%.1f blk=%.1f app=%.1f)",
-			fileH, gitChangesDefaultFileListH+150, gp.splitDrag.fileListHeight, blk.GitChangesFileListHeight, a.paneMaps.gitChangesFileListHeight)
+		t.Fatalf("after +150 drag: file list height = %.1f, want ~%.1f (gp=%.1f blk=%.1f)",
+			fileH, gitChangesDefaultFileListH+150, gp.SplitDrag.FileListHeight, blk.GitChangesFileListHeight)
 	}
-	if blk.GitChangesFileListHeight != gp.splitDrag.fileListHeight || a.paneMaps.gitChangesFileListHeight != gp.splitDrag.fileListHeight {
-		t.Fatalf("persisted heights out of sync: gp=%.1f blk=%.1f app=%.1f",
-			gp.splitDrag.fileListHeight, blk.GitChangesFileListHeight, a.paneMaps.gitChangesFileListHeight)
+	if blk.GitChangesFileListHeight != gp.SplitDrag.FileListHeight {
+		t.Fatalf("persisted heights out of sync: gp=%.1f blk=%.1f",
+			gp.SplitDrag.FileListHeight, blk.GitChangesFileListHeight)
 	}
 	diffAfter, ok := tt.Find(a.msg().GitChangesBinaryFile())
 	if !ok || diffAfter.Y <= diffBefore.Y+50 {
@@ -250,7 +268,7 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	diffHdrClickY := resizer.Bounds.Y + resizer.Bounds.H/2 + 16
 	tt.ClickAt(cx, diffHdrClickY)
 	tt.Frame()
-	if !gp.splitDrag.filesCollapsed {
+	if !gp.SplitDrag.FilesCollapsed {
 		t.Fatal("clicking diff header toggle did not collapse file list")
 	}
 	if _, stillShown := tt.AccessByRole(ui.RoleSplitter, a.msg().GitChangesResizeFileList()); stillShown {
@@ -262,7 +280,7 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(cx, stackY+16)
 	tt.Frame()
-	if gp.splitDrag.filesCollapsed {
+	if gp.SplitDrag.FilesCollapsed {
 		t.Fatal("clicking diff header toggle did not expand file list")
 	}
 	tt.Advance(250 * time.Millisecond)
@@ -278,9 +296,9 @@ func TestGitChangesSideBySideLayoutIntact(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, 840)
+			a.gitPanel().RenderBlock(c, c.Theme(), p, kit.Metrics(false), blk.ID, false, 840)
 		})
-		fileRect = gp.splitDrag.filePaneHandle.Bounds(c)
+		fileRect = gp.SplitDrag.FilePaneHandle.Bounds(c)
 	}, 840, 640)
 	tt.SetDark(true)
 	tt.Frame()
@@ -306,9 +324,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, 420)
+			a.gitPanel().RenderBlock(c, c.Theme(), p, kit.Metrics(false), blk.ID, false, 420)
 		})
-		fileH = gp.splitDrag.filePaneHandle.Bounds(c).H
+		fileH = gp.SplitDrag.FilePaneHandle.Bounds(c).H
 	}, 420, 640)
 	tt.SetDark(true)
 	tt.Frame()
@@ -336,9 +354,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 	tt1 := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
-			a1.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk1, false, 420)
+			a1.gitPanel().RenderBlock(c, c.Theme(), p, kit.Metrics(false), blk1.ID, false, 420)
 		})
-		fileH1 = gp1.splitDrag.filePaneHandle.Bounds(c).H
+		fileH1 = gp1.SplitDrag.FilePaneHandle.Bounds(c).H
 	}, 420, 640)
 	tt1.SetDark(true)
 	tt1.Frame()
@@ -353,9 +371,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 
 func TestGitChangesBaseBranchSelectPopupScrolls(t *testing.T) {
 	a, blk, gp := setupGitChangesTestApp(t, 2)
-	gp.branches = make([]kongrpc.FSGitBranchItem, 0, 24)
+	gp.Branches = make([]kongrpc.FSGitBranchItem, 0, 24)
 	for i := 0; i < 24; i++ {
-		gp.branches = append(gp.branches, kongrpc.FSGitBranchItem{Name: fmt.Sprintf("feature/branch-%02d", i)})
+		gp.Branches = append(gp.Branches, kongrpc.FSGitBranchItem{Name: fmt.Sprintf("feature/branch-%02d", i)})
 	}
 
 	const winW, paneW, paneH = 900, 420, 640
@@ -363,7 +381,7 @@ func TestGitChangesBaseBranchSelectPopupScrolls(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
 			ui.Box(c).Width(paneW).FillHeight().Children(func() {
-				a.renderGitChangesBlock(c, c.Theme(), p, kit.Metrics(false), blk, false, paneW)
+				a.gitPanel().RenderBlock(c, c.Theme(), p, kit.Metrics(false), blk.ID, false, paneW)
 			})
 		})
 	}, winW, paneH)

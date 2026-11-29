@@ -908,3 +908,20 @@ var (
 		)),
 	}
 )
+
+// NotificationStatusGlyph draws a compact circular status badge for notification rows.
+// Full-color Kubai artwork is reserved for settings categories and application identity.
+func NotificationStatusGlyph(c *ui.Context, p Palette, name string) {
+	icon, color := StatusWorkingIcon, p.Info
+	switch name {
+	case "blocked":
+		icon, color = StatusBlockedIcon, p.Warning
+	case "error":
+		icon, color = StatusErrorIcon, p.Danger
+	case "done":
+		icon, color = StatusDoneIcon, p.Success
+	}
+	ui.Box(c).Size(22, 22).Radius(11).Background(color).Shrink(0).Center().Children(func() {
+		icon.StandardView(c, p.Canvas)
+	})
+}

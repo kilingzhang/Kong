@@ -1,0 +1,461 @@
+package gitpanel
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
+)
+
+type diffGutterArgs struct {
+	reviewScope   string
+	filePath      string
+	monoFont      string
+	row           kit.DiffRow
+	rowIdx        int
+	lineNum       int
+	maxDiffLine   int
+	side          string
+	hasHunks      bool
+	touchDiff     bool
+	inReviewRange bool
+}
+
+func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *renderCtx) {
+	t, p, tx, tones := rc.t, rc.p, rc.tx, rc.tones
+	ct := c.host.CardColors(t, p, tones)
+	blockID, gp := rc.blockID, rc.gp
+	sideBySide, disableMotion := rc.sideBySide, rc.disableMotion
+	container.Grow(1).MinWidth(0).MinHeight(0).Fill().Children(func() {
+		var selFile kongrpc.FSGitFileChange
+		hasSel := false
+		for _, f := range gp.Summary.Files {
+			if f.Path == gp.SelectedPath {
+				selFile = f
+				hasSel = true
+				break
+			}
+		}
+		if !hasSel && len(gp.Summary.Files) > 0 {
+			selFile = gp.Summary.Files[0]
+			gp.SelectedPath = selFile.Path
+			hasSel = true
+		}
+		if !hasSel {
+			return
+		}
+		c.ensureFileDiff(blockID, gp, selFile.Path, selFile.Status == "U")
+		entry := gp.FileDiffs[selFile.Path]
+		reviewScope := c.host.ReviewScopeKey(gp.ServerID, gp.RootPath)
+		scopeCommentCount := c.host.ReviewScopeCount(reviewScope)
+
+		ui.Row(ctx.Key("changes-diff-hdr-"+blockID)).FillWidth().MinHeight(c.host.TouchControlSize(ctx, 32)).Padding(4, 10).Gap(6).AlignItems(ui.Center).
+			Background(ct.HeaderBg).Children(func() {
+			if !sideBySide && len(gp.Summary.Files) > 1 {
+				toggleList := ui.ButtonBase(ctx.Key("changes-files-toggle-"+blockID)).
+					Grow(1).MinWidth(0).MinHeight(c.host.TouchControlSize(ctx, 24)).Padding(0, 6).Radius(7).Gap(6).
+					AlignItems(ui.Center).Justify(ui.Start).Label(selFile.Path)
+				if toggleList.Pressed() {
+					toggleList.Background(p.Pressed)
+				} else if kit.TouchHover(ctx, toggleList) {
+					toggleList.Background(p.Hover)
+				}
+				kit.ApplyTouchPressScale(ctx, toggleList, 0.98, disableMotion)
+				toggleList.Children(func() {
+					targetDeg := float32(90)
+					if gp.SplitDrag.FilesCollapsed {
+						targetDeg = 0
+					}
+					var chevDeg float32
+					if disableMotion {
+						chevDeg = toggleList.Jump("changes-chev-deg", targetDeg)
+					} else {
+						chevDeg = toggleList.AnimateTo("changes-chev-deg", targetDeg, c.host.DisclosureAnim())
+					}
+					kit.RenderDisclosureChevron(ctx, 12, 0.72, chevDeg, tones.Secondary)
+					ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(12).FontWeight(500).
+						TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				})
+				toggleList.OnClick(func() {
+					c.host.TouchHapticSelection(ctx)
+					gp.SplitDrag.FilesCollapsed = !gp.SplitDrag.FilesCollapsed
+				})
+			} else {
+				ui.Text(ctx, selFile.Path).Font(c.host.MonoFontFamily()).FontSize(11.5).FontWeight(500).
+					TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
+			if scopeCommentCount > 0 {
+				kit.AgentReqPillBadge(ctx, p.AccentContainer, ui.Color{}, p.AccentOnContainer, tx.GitReviewCommentCount(scopeCommentCount), false)
+			}
+			if entry != nil && entry.truncated {
+				kit.AgentReqPillBadge(ctx, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.GitChangesTruncatedBadge(), false)
+			}
+			openBtnSz := c.host.TouchControlSize(ctx, 22)
+			openFileBtn := ui.ButtonBase(ctx.Key("changes-open-file-"+blockID)).Size(openBtnSz, openBtnSz).Radius(8).Center().Shrink(0).
+				Label(tx.GitChangesOpenFileTooltip()).Tooltip(tx.GitChangesOpenFileTooltip())
+			if openFileBtn.Pressed() {
+				openFileBtn.Background(p.Pressed)
+			} else if kit.TouchHover(ctx, openFileBtn) {
+				openFileBtn.Background(p.Hover)
+			}
+			kit.ApplyTouchPressScale(ctx, openFileBtn, 0.92, disableMotion)
+			openFileBtn.Children(func() {
+				kit.ExternalOpenIcon.ActionView(ctx, tones.Secondary)
+			})
+			openFileBtn.OnClick(func() {
+				c.host.TouchHapticSelection(ctx)
+				c.host.OpenFilePreview(blockID, gp.ServerID, gp.RootPath, selFile.Path)
+			})
+		})
+		if ct.Sep.A > 0 {
+			ui.Box(ctx).FillWidth().Height(0.5).Shrink(0).Background(ct.Sep)
+		}
+
+		if entry == nil || entry.loading {
+			ui.Column(ctx.Key("changes-diff-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
+				kit.RenderPixelOrbitSpinner(ctx, 15, t.Dark, p, disableMotion)
+				ui.Text(ctx, tx.GitChangesLoadingDiff()).FontSize(12).TextColor(tones.Secondary)
+			})
+			return
+		}
+		if entry.err != "" {
+			kit.RenderFilePreviewEmptyCard(ctx, p, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
+				kit.SettingsPrimaryButton(ctx, "changes-diff-retry-"+blockID, p, tx.RemoteRetry()).OnClick(func() {
+					delete(gp.FileDiffs, selFile.Path)
+					c.ensureFileDiff(blockID, gp, selFile.Path, selFile.Status == "U")
+				})
+			})
+			return
+		}
+		if entry.Binary || selFile.Binary {
+			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.GitChangesBinaryFile(), "", nil)
+			return
+		}
+		if entry.Data == nil || len(entry.Data.Files) == 0 {
+			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
+			return
+		}
+		f := entry.Data.Files[0]
+		if len(f.Rows) == 0 {
+			kit.RenderFilePreviewEmptyCard(ctx, p, kit.DiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
+			return
+		}
+
+		maxDiffLine := 0
+		for _, r := range f.Rows {
+			if r.NewLine > maxDiffLine {
+				maxDiffLine = r.NewLine
+			}
+			if r.OldLine > maxDiffLine {
+				maxDiffLine = r.OldLine
+			}
+		}
+		c.renderDiffViewport(ctx, rc, selFile, entry.Data, reviewScope, maxDiffLine)
+		c.host.RenderReviewBottomBar(ctx, p, tones, tx, blockID, reviewScope, disableMotion)
+	})
+}
+
+func (c *Controller) renderDiffViewport(
+	ctx *ui.Context,
+	rc *renderCtx,
+	selFile kongrpc.FSGitFileChange,
+	data *kit.PatchPreviewData,
+	reviewScope string,
+	maxDiffLine int,
+) {
+	t, p, tx, tones := rc.t, rc.p, rc.tx, rc.tones
+	ct := c.host.CardColors(t, p, tones)
+	blockID, gp, disableMotion := rc.blockID, rc.gp, rc.disableMotion
+	f := data.Files[0]
+	touchDiff := c.host.UseTouchUI(ctx)
+	ui.Box(ctx.Key("changes-diff-wrap-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).FillWidth().Children(func() {
+		var sc ui.Element
+		scrollKey := "changes-diff-scroll-" + blockID + "-" + selFile.Path
+		if gp.SoftWrap {
+			sc = ui.Scroll(ctx.Key(scrollKey))
+		} else {
+			sc = ui.ScrollBoth(ctx.Key(scrollKey))
+		}
+		sc.Fill().TrackScroll(&gp.SplitDrag.DiffScroll).ScrollbarAxes(!gp.SoftWrap, true).Children(func() {
+			diffPadBot := float32(12) + c.host.DockedComposerBottomInset()
+			diffCol := ui.Column(ctx.Key("changes-diff-col-"+blockID+"-"+selFile.Path)).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
+			c.host.AttachSelectable(ctx, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
+			if gp.SoftWrap {
+				diffCol.FillWidth().MinWidth(0)
+			}
+			diffViewH := sc.LayoutBounds().H
+			rowH := gp.diffRowH
+			if rowH < 18 {
+				minRowH := float32(24)
+				if touchDiff {
+					minRowH = 30
+				}
+				rowH = max(minRowH, c.host.ScaledCardMonoFont(12)*1.45+4)
+			}
+			hasFileComments := c.host.HasFileReviewComments(reviewScope, selFile.Path)
+			diffCol.Children(func() {
+				firstRow, lastRow := 0, len(f.Rows)
+				var topPadH, botPadH float32
+				if !gp.SoftWrap && !hasFileComments && len(f.Rows) > 60 && diffViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(gp.SplitDrag.DiffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
+					if active && firstRow == lastRow {
+						if topPadH > 0 {
+							ui.Box(ctx.Key("changes-diff-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						}
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(ctx.Key("changes-diff-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				var renderedComments map[string]bool
+				if hasFileComments {
+					renderedComments = make(map[string]bool)
+				}
+				monoFont := c.host.MonoFontFamily()
+				monoSz := c.host.ScaledCardMonoFont(12)
+				measured := false
+				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
+					row := f.Rows[rowIdx]
+					bg, fg := ui.Color{}, tones.Secondary
+					switch row.Kind {
+					case "hunk":
+						bg = ct.HunkBg
+						fg = tones.Tertiary
+					case "add":
+						bg = ct.AddBg
+						fg = p.Text
+					case "del":
+						bg = ct.DelBg
+						fg = p.Text.Mix(p.Danger, 0.2)
+					}
+					if row.Kind == "hunk" {
+						label := kit.PatchHunkLabel(row.Raw)
+						ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Children(func() {
+							ui.Text(ctx, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
+								SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
+						})
+						continue
+					}
+					r := row
+					lineNum, side := kit.DiffRowLineAndSide(r)
+					inReviewRange := hasFileComments && c.host.IsDiffRowInReviewRange(reviewScope, selFile.Path, r)
+					if inReviewRange {
+						if bg.A == 0 {
+							bg = p.AccentContainer.Alpha(0.24)
+						} else {
+							bg = bg.Mix(p.AccentContainer, 0.35)
+						}
+					}
+					rowEl := ui.Row(ctx).FillWidth().Background(bg).Padding(2, 8).Gap(8).AlignItems(ui.Center)
+					if touchDiff {
+						rowEl.MinHeight(28)
+					}
+					if inReviewRange {
+						rowEl.BorderWidth(0, 0, 0, 2.5).BorderColor(p.Accent)
+					}
+					rowEl.Children(func() {
+						c.renderDiffGutter(ctx, rc, diffGutterArgs{
+							reviewScope: reviewScope, filePath: selFile.Path, monoFont: monoFont,
+							row: r, rowIdx: rowIdx, lineNum: lineNum, maxDiffLine: maxDiffLine, side: side,
+							hasHunks: f.HasHunks, touchDiff: touchDiff, inReviewRange: inReviewRange,
+						})
+
+						txt := ui.Text(ctx, r.Raw).Font(monoFont).FontSize(monoSz).TextColor(fg)
+						if gp.SoftWrap {
+							txt.Grow(1).MinWidth(0)
+						} else {
+							txt.SingleLine().Shrink(0)
+						}
+					})
+					if !measured && !gp.SoftWrap {
+						if h := rowEl.LayoutBounds().H; h >= 18 && h <= 48 {
+							gp.diffRowH = h
+							measured = true
+						}
+					}
+					if hasFileComments {
+						c.host.RenderDiffRowInlineComments(ctx, DiffRowCommentsArgs{
+							Palette:       p,
+							Tones:         tones,
+							Tx:            tx,
+							BlockID:       blockID,
+							ScopeKey:      reviewScope,
+							FilePath:      selFile.Path,
+							MaxLine:       maxDiffLine,
+							Row:           r,
+							Rendered:      renderedComments,
+							DisableMotion: disableMotion,
+						})
+					}
+				}
+				if botPadH > 0 {
+					ui.Box(ctx.Key("changes-diff-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
+				}
+			})
+		})
+		if touchDiff {
+			c.host.RenderMobileTopScrollEdge(ctx, "changes-diff-top-edge-"+blockID, p.Canvas, 14)
+		}
+	})
+}
+
+func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGutterArgs) {
+	p, tx, tones, blockID := rc.p, rc.tx, rc.tones, rc.blockID
+	reviewScope, monoFont := ga.reviewScope, ga.monoFont
+	r, rowIdx, lineNum, maxDiffLine, side := ga.row, ga.rowIdx, ga.lineNum, ga.maxDiffLine, ga.side
+	touchDiff, inReviewRange := ga.touchDiff, ga.inReviewRange
+	if !ga.hasHunks {
+		return
+	}
+	if lineNum > 0 {
+		gutterMinH := float32(20)
+		gutterPadX := float32(2)
+		if touchDiff {
+			gutterMinH = 28
+			gutterPadX = 4
+		}
+		gutterBtn := ui.ButtonBase(ctx.Key(fmt.Sprintf("changes-gutter-%s-%d", blockID, rowIdx))).
+			MinHeight(gutterMinH).Padding(0, gutterPadX).Radius(5).Gap(4).AlignItems(ui.Center).Shrink(0).
+			Label(tx.GitReviewAnnotateLine(strconv.Itoa(lineNum)))
+		if gutterBtn.Pressed() {
+			gutterBtn.Background(p.Pressed)
+		} else if kit.TouchHover(ctx, gutterBtn) {
+			gutterBtn.Background(p.Hover)
+		}
+		gutterBtn.Children(func() {
+			if touchDiff {
+				plusCol := p.Accent.Alpha(0.65)
+				if inReviewRange {
+					plusCol = p.Accent
+				}
+				ui.Text(ctx, "+").Width(10).Font(monoFont).FontSize(11).FontWeight(600).TextColor(plusCol).TextAlign(ui.Center)
+			}
+			for _, n := range []int{r.OldLine, r.NewLine} {
+				s := ""
+				if n > 0 {
+					s = strconv.Itoa(n)
+				}
+				ui.Text(ctx, s).Width(32).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+			}
+		})
+		gutterBtn.OnClick(func() {
+			c.host.TouchHapticSelection(ctx)
+			c.host.OpenReviewCommentEditor(blockID, reviewScope, ga.filePath, lineNum, maxDiffLine, side, r.Raw)
+		})
+	} else {
+		for _, n := range []int{r.OldLine, r.NewLine} {
+			s := ""
+			if n > 0 {
+				s = strconv.Itoa(n)
+			}
+			ui.Text(ctx, s).Width(35).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+		}
+	}
+}
+
+func (c *Controller) renderStackedSplit(ctx *ui.Context, rc *renderCtx) {
+	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
+	blockID, gp, touchUI := rc.blockID, rc.gp, rc.touchUI
+	canResizeList, stackedListH := rc.canResizeFileList, rc.stackedFileListH
+	minListH, maxDragListH := rc.minFileListH, rc.maxDragFileListH
+	ui.Column(ctx.Key("changes-stack-" + blockID)).Bind(&gp.SplitDrag.StackHandle).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		fileContainer := ui.Box(ctx.Key("changes-file-pane-" + blockID)).Bind(&gp.SplitDrag.FilePaneHandle)
+		c.renderFileList(ctx, fileContainer, rc)
+		sepH := float32(0)
+		if touchUI && canResizeList {
+			sepH = 14
+			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Children(func() {
+				if surf.HeaderHairline.A > 0 {
+					ui.Box(ctx).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
+				}
+			})
+		} else if surf.HeaderHairline.A > 0 {
+			sepH = 0.5
+			ui.Box(ctx.Key("changes-file-sep-" + blockID)).FillWidth().Height(sepH).Shrink(0).Background(surf.HeaderHairline)
+		}
+		diffContainer := ui.Column(ctx.Key("changes-diff-pane-" + blockID))
+		c.renderDiffBody(ctx, diffContainer, rc)
+
+		if canResizeList {
+			gripH := float32(9)
+			if touchUI {
+				gripH = 24
+			}
+			dividerCenterY := stackedListH + sepH/2
+			gripTop := max(float32(0), dividerCenterY-gripH/2)
+			grip := ui.Box(ctx.Key("changes-file-resizer-" + blockID)).Bind(&gp.SplitDrag.resizerHandle).
+				Absolute().Left(0).Right(0).Top(gripTop).Height(gripH).ZIndex(6).
+				Cursor(ui.CursorResizeNS).Role(ui.RoleSplitter).Label(tx.GitChangesResizeFileList()).Focusable()
+			_, dy, held := grip.Dragged()
+			if grip.DoubleClicked() {
+				gp.SplitDrag.fileListDragging = false
+				gp.SplitDrag.fileListDragTotal = 0
+				c.setFileListH(blockID, gp, defaultFileListH)
+				ctx.Invalidate()
+			} else if held {
+				if !gp.SplitDrag.fileListDragging {
+					gp.SplitDrag.fileListDragging = true
+					gp.SplitDrag.fileListDragBase = stackedListH
+					gp.SplitDrag.fileListDragTotal = 0
+				}
+				if dy != 0 {
+					gp.SplitDrag.fileListDragTotal += dy
+					nextH := min(maxDragListH, max(minListH, gp.SplitDrag.fileListDragBase+gp.SplitDrag.fileListDragTotal))
+					c.setFileListH(blockID, gp, nextH)
+				}
+			} else {
+				gp.SplitDrag.fileListDragging = false
+				gp.SplitDrag.fileListDragTotal = 0
+			}
+			if _, _, ended := grip.DragEnded(); ended {
+				gp.SplitDrag.fileListDragging = false
+				gp.SplitDrag.fileListDragTotal = 0
+			}
+			nudge := func(delta float32) {
+				nextH := min(maxDragListH, max(minListH, stackedListH+delta))
+				c.setFileListH(blockID, gp, nextH)
+				ctx.Invalidate()
+			}
+			grip.OnShortcut(0, ui.KeyUp, func() { nudge(-20) })
+			grip.OnShortcut(0, ui.KeyDown, func() { nudge(20) })
+
+			gripHovered := kit.TouchHover(ctx, grip)
+			gripFocus := grip.FocusVisible()
+			grip.Draw(func(pt *ui.Painter, r ui.Rect) {
+				if touchUI {
+					pillW := float32(36)
+					pillH := float32(3.5)
+					col := tones.Tertiary.Alpha(0.35)
+					if held || gripFocus {
+						col = p.Accent
+					}
+					pt.Fill(ui.Rect{
+						X: r.X + (r.W-pillW)/2,
+						Y: r.Y + (r.H-pillH)/2,
+						W: pillW,
+						H: pillH,
+					}, col, pillH/2)
+					return
+				}
+				if held || gripHovered || gripFocus {
+					col := p.Accent
+					if !held && !gripFocus {
+						col = p.Accent.Alpha(0.75)
+					}
+					pt.Fill(ui.Rect{
+						X: r.X,
+						Y: r.Y + (r.H-2)/2,
+						W: r.W,
+						H: 2,
+					}, col, 0)
+				}
+			})
+		}
+	})
+}

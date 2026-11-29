@@ -141,7 +141,7 @@ func (a *app) tryReuseRightPanelSurface(wl *workspaceLayout, rp *rightPanelPane,
 						if strings.TrimSpace(args.arg) != "" {
 							subBlk.GitChangesBaseRef = strings.TrimSpace(args.arg)
 						}
-						a.refreshGitChangesPane(subBlk.ID, true)
+						a.gitPanel().RefreshPane(subBlk.ID, true)
 					}
 				} else if args.kind == rpKindWire && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil {
@@ -152,7 +152,7 @@ func (a *app) tryReuseRightPanelSurface(wl *workspaceLayout, rp *rightPanelPane,
 						if wireSessID != "" {
 							subBlk.SessionID = wireSessID
 							subBlk.OwnerSessionID = wireSessID
-							a.fetchCodexWireTrace(wireSessID, false)
+							a.wireInspector().FetchTrace(wireSessID, false)
 						}
 					}
 				}
@@ -283,12 +283,12 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 			base = "HEAD"
 		}
 		subBlk.GitChangesBaseRef = base
-		gp := a.ensureGitChangesPane(subBlk.ID)
-		gp.serverID = sid
-		gp.rootPath = root
-		gp.baseRef = base
+		gp := a.gitPanel().EnsurePane(subBlk.ID)
+		gp.ServerID = sid
+		gp.RootPath = root
+		gp.BaseRef = base
 		surf.SubBlockID = subBlk.ID
-		a.refreshGitChangesPane(subBlk.ID, true)
+		a.gitPanel().RefreshPane(subBlk.ID, true)
 	case rpKindPR:
 		num, _ := strconv.Atoi(strings.TrimSpace(args.arg))
 		if num == 0 && rp.prOut.CurrentPR != nil {
@@ -340,7 +340,7 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 		}
 		surf.SubBlockID = subBlk.ID
 		if wireSessID != "" {
-			a.fetchCodexWireTrace(wireSessID, true)
+			a.wireInspector().FetchTrace(wireSessID, true)
 		}
 	}
 }
@@ -503,7 +503,7 @@ func (a *app) focusActiveRightPanelSurface(rpID string) {
 		if active.SubBlockID != "" && wl != nil {
 			if subBlk := wl.Blocks[active.SubBlockID]; subBlk != nil {
 				if sessID := firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID); sessID != "" {
-					a.fetchCodexWireTrace(sessID, false)
+					a.wireInspector().FetchTrace(sessID, false)
 				}
 			}
 		}

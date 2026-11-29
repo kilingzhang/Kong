@@ -1,167 +1,122 @@
-package main
+package wireinspector
 
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
-const wireInspectorSplitPct float32 = 55.0
+const (
+	refreshDebounceDuration       = 300 * time.Millisecond
+	spikeThreshold          int64 = 10_000
+)
 
-const wireInspectorRefreshDebounce = 300 * time.Millisecond
-
-const wireInspectorSpikeThreshold int64 = 10_000
-
-type wireInspectorUIState struct {
-	scroll          ui.ScrollState
+// SessionState holds per-session wire trace snapshots and disclosure state.
+type SessionState struct {
+	Scroll          ui.ScrollState
 	filterScroll    ui.ScrollState
-	filterMode      string // "" = all turns, "low_cache", "switched", "compaction", "dev", "spike"
-	modelFilter     string // "" = all models, otherwise matches turn.Model or turn.Models
-	sortMode        string // "" = newest, "cost" = highest cost, "low_cache" = lowest cache, "oldest" = oldest
+	FilterMode      string // "" = all turns, "low_cache", "switched", "compaction", "dev", "spike"
+	ModelFilter     string // "" = all models, otherwise matches turn.Model or turn.Models
+	SortMode        string // "" = newest, "cost" = highest cost, "low_cache" = lowest cache, "oldest" = oldest
 	whatIfCollapsed bool
-	expandedTurns   map[string]bool
-	expandedGroups  map[string]bool
-	expandedEntries map[string]bool
+	ExpandedTurns   map[string]bool
+	ExpandedGroups  map[string]bool
+	ExpandedEntries map[string]bool
 	loadedTurns     map[int][]agentproto.CodexWireTraceEntry
 	loadingTurns    map[int]bool
 	newestFirst     bool
-	loading         bool
-	loadedOnce      bool
-	loadErr         string
+	Loading         bool
+	LoadedOnce      bool
+	LoadErr         string
 	lastOffset      int64
 	lastRPCSeq      uint64
-	snapshot        agentproto.CodexWireTraceSnapshot
+	Snapshot        agentproto.CodexWireTraceSnapshot
 	refreshTimer    *time.Timer
 	refreshPending  bool
 	copiedKey       string
 	copiedAt        time.Time
 }
 
-func (a *app) ensureWireInspectorUIState(sessionID string) *wireInspectorUIState {
-	sv := a.agent.ensureSessionView(sessionID)
-	if sv.schedUI.wireInspectorUI == nil {
-		sv.schedUI.wireInspectorUI = &wireInspectorUIState{
-			expandedTurns:   make(map[string]bool),
-			expandedGroups:  make(map[string]bool),
-			expandedEntries: make(map[string]bool),
+// Controller owns wire trace state, debounced trace polling, and inspector UI rendering.
+type Controller struct {
+	host   Host
+	states map[string]*SessionState
+}
+
+// New constructs a Wire Inspector controller bound to host.
+func New(host Host) *Controller {
+	return &Controller{
+		host:   host,
+		states: make(map[string]*SessionState),
+	}
+}
+
+// State returns the existing SessionState for sessionID, or nil if never initialized.
+func (c *Controller) State(sessionID string) *SessionState {
+	if c == nil || sessionID == "" {
+		return nil
+	}
+	return c.states[sessionID]
+}
+
+// EnsureState returns the SessionState for sessionID, initializing maps on first access.
+func (c *Controller) EnsureState(sessionID string) *SessionState {
+	if c.states == nil {
+		c.states = make(map[string]*SessionState)
+	}
+	st := c.states[sessionID]
+	if st == nil {
+		st = &SessionState{
+			ExpandedTurns:   make(map[string]bool),
+			ExpandedGroups:  make(map[string]bool),
+			ExpandedEntries: make(map[string]bool),
 			loadedTurns:     make(map[int][]agentproto.CodexWireTraceEntry),
 			loadingTurns:    make(map[int]bool),
 			newestFirst:     true,
 		}
+		c.states[sessionID] = st
 	}
-	if sv.schedUI.wireInspectorUI.expandedTurns == nil {
-		sv.schedUI.wireInspectorUI.expandedTurns = make(map[string]bool)
+	if st.ExpandedTurns == nil {
+		st.ExpandedTurns = make(map[string]bool)
 	}
-	if sv.schedUI.wireInspectorUI.expandedGroups == nil {
-		sv.schedUI.wireInspectorUI.expandedGroups = make(map[string]bool)
+	if st.ExpandedGroups == nil {
+		st.ExpandedGroups = make(map[string]bool)
 	}
-	if sv.schedUI.wireInspectorUI.expandedEntries == nil {
-		sv.schedUI.wireInspectorUI.expandedEntries = make(map[string]bool)
+	if st.ExpandedEntries == nil {
+		st.ExpandedEntries = make(map[string]bool)
 	}
-	if sv.schedUI.wireInspectorUI.loadedTurns == nil {
-		sv.schedUI.wireInspectorUI.loadedTurns = make(map[int][]agentproto.CodexWireTraceEntry)
+	if st.loadedTurns == nil {
+		st.loadedTurns = make(map[int][]agentproto.CodexWireTraceEntry)
 	}
-	if sv.schedUI.wireInspectorUI.loadingTurns == nil {
-		sv.schedUI.wireInspectorUI.loadingTurns = make(map[int]bool)
+	if st.loadingTurns == nil {
+		st.loadingTurns = make(map[int]bool)
 	}
-	return sv.schedUI.wireInspectorUI
+	return st
 }
 
-// findWireInspectorBlockInWindow returns an existing blockKindWireInspector owned by sessionID in win.
-func (a *app) findWireInspectorBlockInWindow(win *WorkspaceWindow, sessionID string) *UIBlock {
-	if win == nil || sessionID == "" {
-		return nil
-	}
-	wl := a.ensureLayout()
-	var ids []string
-	for _, layer := range win.Layers {
-		collectLeafBlockIDs(layer.Layout, &ids)
-	}
-	for _, id := range ids {
-		if blk := wl.Blocks[id]; blk != nil && blk.Kind == blockKindWireInspector &&
-			(blk.OwnerSessionID == sessionID || blk.SessionID == sessionID) {
-			return blk
-		}
-	}
-	return nil
-}
-
-// hasWireInspectorSurfaceInWindow reports whether win has a visible Right Panel
-// whose active tab is a Wire Inspector surface for sessionID.
-func (a *app) hasWireInspectorSurfaceInWindow(win *WorkspaceWindow, sessionID string) bool {
-	if win == nil || sessionID == "" || a.layout == nil || a.paneMaps.rightPanels == nil {
-		return false
-	}
-	wl := a.layout
-	for _, layer := range win.Layers {
-		if layer == nil || layer.Minimized {
-			continue
-		}
-		var ids []string
-		collectLeafBlockIDs(layer.Layout, &ids)
-		for _, id := range ids {
-			blk := wl.Blocks[id]
-			if blk == nil || blk.Kind != blockKindRightPanel {
-				continue
-			}
-			rp := a.paneMaps.rightPanels[blk.ID]
-			if rp == nil || rp.activeSurfaceID == "" {
-				continue
-			}
-			for _, s := range rp.surfaces {
-				if s.ID != rp.activeSurfaceID || s.Kind != rpKindWire || s.SubBlockID == "" {
-					continue
-				}
-				if subBlk := wl.Blocks[s.SubBlockID]; subBlk != nil &&
-					(subBlk.OwnerSessionID == sessionID || subBlk.SessionID == sessionID) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// isWireInspectorOpenForSession reports whether any open window currently hosts a wire inspector pane for sessionID.
-func (a *app) isWireInspectorOpenForSession(sessionID string) bool {
-	if strings.TrimSpace(sessionID) == "" || a.layout == nil {
-		return false
-	}
-	for _, win := range a.layout.Windows {
-		if a.findWireInspectorBlockInWindow(win, sessionID) != nil || a.hasWireInspectorSurfaceInWindow(win, sessionID) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *app) closeWireInspectorBlock(blk *UIBlock) {
-	if blk == nil || blk.Kind != blockKindWireInspector {
+// CloseSession cancels any pending debounced refresh timer for sessionID.
+func (c *Controller) CloseSession(sessionID string) {
+	if c == nil || sessionID == "" {
 		return
 	}
-	sessID := blk.OwnerSessionID
-	if sessID == "" {
-		sessID = blk.SessionID
-	}
-	if sessID == "" {
-		return
-	}
-	if sv := a.agent.sessions[sessID]; sv != nil && sv.schedUI.wireInspectorUI != nil {
-		if sv.schedUI.wireInspectorUI.refreshTimer != nil {
-			sv.schedUI.wireInspectorUI.refreshTimer.Stop()
-			sv.schedUI.wireInspectorUI.refreshTimer = nil
+	if st := c.states[sessionID]; st != nil {
+		if st.refreshTimer != nil {
+			st.refreshTimer.Stop()
+			st.refreshTimer = nil
 		}
-		sv.schedUI.wireInspectorUI.refreshPending = false
+		st.refreshPending = false
 	}
 }
 
-func isWireInspectorRefreshEvent(evType string) bool {
+func isRefreshEvent(evType string) bool {
 	switch evType {
 	case "turn_started", "turn_completed", "item_started", "item_completed",
 		"token_usage", "thread_compacted", "thread_compacting", "status", "error":
@@ -171,41 +126,22 @@ func isWireInspectorRefreshEvent(evType string) bool {
 	}
 }
 
-// isContextPopoverOpenForSession reports whether any chat pane hosting sessionID currently has the context popover open.
-func (a *app) isContextPopoverOpenForSession(sessionID string) bool {
-	if strings.TrimSpace(sessionID) == "" || a.layout == nil || a.agent.panes == nil {
-		return false
-	}
-	for _, blk := range a.layout.Blocks {
-		if blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
-			if pv := a.agent.panes[blk.ID]; pv != nil && pv.reqDeck.contextPopoverOpen {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func supportsWireInspector(engine string) bool {
-	return engine == agentproto.EngineCodex || engine == agentproto.EngineAntigravity
-}
-
-// maybeScheduleWireInspectorRefresh triggers a debounced incremental trace pull ONLY when
-// a Wire Inspector split pane or Context Window popover is actively open for sessionID (strict zero-cost when closed).
-func (a *app) maybeScheduleWireInspectorRefresh(sessionID, eventType string) {
-	if sessionID == "" || !isWireInspectorRefreshEvent(eventType) {
+// MaybeScheduleRefresh triggers a debounced incremental trace pull ONLY when
+// a Wire Inspector split pane or Context Window popover is actively open for sessionID.
+func (c *Controller) MaybeScheduleRefresh(sessionID, eventType string) {
+	if c == nil || c.host == nil || sessionID == "" || !isRefreshEvent(eventType) {
 		return
 	}
-	if !a.isWireInspectorOpenForSession(sessionID) && !a.isContextPopoverOpenForSession(sessionID) {
+	if !c.host.IsWireInspectorOpenForSession(sessionID) && !c.host.IsContextPopoverOpenForSession(sessionID) {
 		return
 	}
-	sess, ok := a.agentFindSession(sessionID)
-	if !ok || !supportsWireInspector(sess.EffectiveEngine()) {
+	eng, ok := c.host.SessionEngine(sessionID)
+	if !ok || !SupportsEngine(eng) {
 		return
 	}
-	st := a.ensureWireInspectorUIState(sessionID)
-	if !a.winLifecycle.runtimeReady {
-		a.fetchCodexWireTrace(sessionID, false)
+	st := c.EnsureState(sessionID)
+	if !c.host.IsRuntimeReady() {
+		c.FetchTrace(sessionID, false)
 		return
 	}
 	if st.refreshPending {
@@ -216,140 +152,130 @@ func (a *app) maybeScheduleWireInspectorRefresh(sessionID, eventType string) {
 		st.refreshTimer.Stop()
 	}
 	sid := sessionID
-	st.refreshTimer = time.AfterFunc(wireInspectorRefreshDebounce, func() {
+	st.refreshTimer = time.AfterFunc(refreshDebounceDuration, func() {
 		mygo.RunOnMain(func() {
-			sv := a.agent.sessions[sid]
-			if sv == nil || sv.schedUI.wireInspectorUI == nil {
+			cur := c.states[sid]
+			if cur == nil {
 				return
 			}
-			sv.schedUI.wireInspectorUI.refreshPending = false
-			sv.schedUI.wireInspectorUI.refreshTimer = nil
-			if !a.isWireInspectorOpenForSession(sid) && !a.isContextPopoverOpenForSession(sid) {
+			cur.refreshPending = false
+			cur.refreshTimer = nil
+			if !c.host.IsWireInspectorOpenForSession(sid) && !c.host.IsContextPopoverOpenForSession(sid) {
 				return
 			}
-			a.fetchCodexWireTrace(sid, false)
+			c.FetchTrace(sid, false)
 		})
 	})
 }
 
-func (a *app) fetchCodexWireTrace(sessionID string, forceFull bool) {
-	if strings.TrimSpace(sessionID) == "" {
+// FetchTrace fetches wire trace summary data (incremental unless forceFull is true).
+func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
+	if c == nil || c.host == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	st := a.ensureWireInspectorUIState(sessionID)
-	if st.loading {
+	st := c.EnsureState(sessionID)
+	if st.Loading {
 		return
 	}
-	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !c.host.HasControlBackendForSession(sessionID) {
 		return
 	}
 
 	afterOffset := st.lastOffset
-	if forceFull || !st.loadedOnce {
+	if forceFull || !st.LoadedOnce {
 		afterOffset = 0
 	}
-	st.loading = true
-	st.loadErr = ""
-	gen := a.serverGenFor(ownerSID)
+	st.Loading = true
+	st.LoadErr = ""
+	gen := c.host.ServerGenForSession(sessionID)
 
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var res agentproto.CodexWireTraceSnapshot
-		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace", map[string]any{
-			"session_id":   sessionID,
-			"after_offset": afterOffset,
-			"limit":        250,
-		}, &res)
+		res, err := c.host.CallWireTrace(ctx, sessionID, afterOffset, 250)
 		finish := func() {
-			cur := a.ensureWireInspectorUIState(sessionID)
-			cur.loading = false
-			if a.serverGenFor(ownerSID) != gen {
+			cur := c.EnsureState(sessionID)
+			cur.Loading = false
+			if c.host.ServerGenForSession(sessionID) != gen {
 				return
 			}
 			if err != nil {
-				cur.loadErr = err.Error()
-				cur.loadedOnce = true
-				a.invalidateAllWindows()
+				cur.LoadErr = err.Error()
+				cur.LoadedOnce = true
+				c.host.InvalidateAllWindows()
 				return
 			}
 			if res.Unchanged && res.RPCSeq != cur.lastRPCSeq && afterOffset > 0 {
 				cur.lastRPCSeq = res.RPCSeq
-				a.fetchCodexWireTrace(sessionID, true)
+				c.FetchTrace(sessionID, true)
 				return
 			}
-			if res.Unchanged && res.RPCSeq == cur.lastRPCSeq && cur.loadedOnce && !forceFull {
+			if res.Unchanged && res.RPCSeq == cur.lastRPCSeq && cur.LoadedOnce && !forceFull {
 				return
 			}
-			cur.loadedOnce = true
-			cur.loadErr = ""
+			cur.LoadedOnce = true
+			cur.LoadErr = ""
 			cur.lastOffset = res.FileOffset
 			cur.lastRPCSeq = res.RPCSeq
-			cur.snapshot = res
+			cur.Snapshot = res
 			if forceFull {
 				clear(cur.loadedTurns)
 			} else if len(res.Turns) > 0 {
 				delete(cur.loadedTurns, res.Turns[len(res.Turns)-1].Index)
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		}
-		if a.winLifecycle.runtimeReady {
+		if c.host.IsRuntimeReady() {
 			mygo.RunOnMain(finish)
 		} else {
 			finish()
 		}
 	}
-	a.runAgentRPC(run)
+	c.host.RunAsyncRPC(run)
 }
 
-func (a *app) fetchCodexWireTraceTurn(sessionID string, turnIndex int) {
-	if strings.TrimSpace(sessionID) == "" {
+func (c *Controller) fetchTraceTurn(sessionID string, turnIndex int) {
+	if c == nil || c.host == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	st := a.ensureWireInspectorUIState(sessionID)
+	st := c.EnsureState(sessionID)
 	if st.loadingTurns[turnIndex] {
 		return
 	}
-	ownerSID, _ := splitServerEntityID(sessionID)
-	if !a.hasControlBackendFor(ownerSID) {
+	if !c.host.HasControlBackendForSession(sessionID) {
 		return
 	}
 	st.loadingTurns[turnIndex] = true
-	gen := a.serverGenFor(ownerSID)
-	a.invalidateAllWindows()
+	gen := c.host.ServerGenForSession(sessionID)
+	c.host.InvalidateAllWindows()
 
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var res agentproto.CodexWireTurnDetailResult
-		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.wire_trace_turn", map[string]any{
-			"session_id": sessionID,
-			"turn_index": turnIndex,
-		}, &res)
+		res, err := c.host.CallWireTraceTurn(ctx, sessionID, turnIndex)
 		finish := func() {
-			cur := a.ensureWireInspectorUIState(sessionID)
+			cur := c.EnsureState(sessionID)
 			delete(cur.loadingTurns, turnIndex)
-			if a.serverGenFor(ownerSID) != gen {
+			if c.host.ServerGenForSession(sessionID) != gen {
 				return
 			}
 			if err == nil {
 				cur.loadedTurns[turnIndex] = res.Entries
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		}
-		if a.winLifecycle.runtimeReady {
+		if c.host.IsRuntimeReady() {
 			mygo.RunOnMain(finish)
 		} else {
 			finish()
 		}
 	}
-	a.runAgentRPC(run)
+	c.host.RunAsyncRPC(run)
 }
 
 // --- Turn & Chronological Execution-Group Folding Helpers ---
 
-type wirePairedStep struct {
+type pairedStep struct {
 	id         string
 	isThinking bool
 	thinking   agentproto.CodexWireTraceEntry
@@ -357,7 +283,7 @@ type wirePairedStep struct {
 	output     *agentproto.CodexWireTraceEntry
 }
 
-func (s wirePairedStep) deltaTokens() int64 {
+func (s pairedStep) deltaTokens() int64 {
 	if s.output != nil && s.output.DeltaInputTokens != 0 {
 		return s.output.DeltaInputTokens
 	}
@@ -367,7 +293,7 @@ func (s wirePairedStep) deltaTokens() int64 {
 	return s.thinking.DeltaInputTokens
 }
 
-func (s wirePairedStep) cacheRate() (float64, bool) {
+func (s pairedStep) cacheRate() (float64, bool) {
 	if s.output != nil && s.output.HasCacheRate {
 		return s.output.CacheHitRate, true
 	}
@@ -377,7 +303,7 @@ func (s wirePairedStep) cacheRate() (float64, bool) {
 	return s.thinking.CacheHitRate, s.thinking.HasCacheRate
 }
 
-func (s wirePairedStep) costUSD() float64 {
+func (s pairedStep) costUSD() float64 {
 	var c float64
 	if s.call != nil {
 		c += s.call.CostUSD
@@ -391,11 +317,11 @@ func (s wirePairedStep) costUSD() float64 {
 	return c
 }
 
-type wireTurnSegment struct {
+type turnSegment struct {
 	id         string
 	isExecRun  bool
 	single     *agentproto.CodexWireTraceEntry
-	steps      []wirePairedStep
+	steps      []pairedStep
 	toolCount  int
 	thinkCount int
 	deltaSum   int64
@@ -405,12 +331,12 @@ type wireTurnSegment struct {
 	cacheN     int
 }
 
-func isWireExecStepKind(kind string) bool {
+func isExecStepKind(kind string) bool {
 	return kind == "reasoning" || kind == "tool_call" || kind == "tool_output"
 }
 
-func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEntry) []wireTurnSegment {
-	var segs []wireTurnSegment
+func buildTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEntry) []turnSegment {
+	var segs []turnSegment
 	var runBuf []agentproto.CodexWireTraceEntry
 	runIdx := 0
 
@@ -419,7 +345,7 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 			return
 		}
 		runIdx++
-		steps := make([]wirePairedStep, 0, len(runBuf))
+		steps := make([]pairedStep, 0, len(runBuf))
 		callIndexByID := make(map[string]int)
 		var toolCount, thinkCount int
 		var deltaSum int64
@@ -440,7 +366,7 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 			switch ev.Kind {
 			case "reasoning":
 				thinkCount++
-				steps = append(steps, wirePairedStep{
+				steps = append(steps, pairedStep{
 					id:         ev.ID,
 					isThinking: true,
 					thinking:   ev,
@@ -448,7 +374,7 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 			case "tool_call":
 				toolCount++
 				idx := len(steps)
-				steps = append(steps, wirePairedStep{
+				steps = append(steps, pairedStep{
 					id:   ev.ID,
 					call: &ev,
 				})
@@ -462,13 +388,13 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 						continue
 					}
 				}
-				steps = append(steps, wirePairedStep{
+				steps = append(steps, pairedStep{
 					id:     ev.ID,
 					output: &ev,
 				})
 			}
 		}
-		segs = append(segs, wireTurnSegment{
+		segs = append(segs, turnSegment{
 			id:         fmt.Sprintf("%s-grp-%d", turnKey, runIdx),
 			isExecRun:  true,
 			steps:      steps,
@@ -487,13 +413,13 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 		if e.Kind == "turn_context" {
 			continue
 		}
-		if isWireExecStepKind(e.Kind) {
+		if isExecStepKind(e.Kind) {
 			runBuf = append(runBuf, e)
 			continue
 		}
 		flushRun()
 		ev := e
-		segs = append(segs, wireTurnSegment{
+		segs = append(segs, turnSegment{
 			id:     ev.ID,
 			single: &ev,
 		})
@@ -502,7 +428,7 @@ func buildWireTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEn
 	return segs
 }
 
-func buildEffectiveWireTurns(snap agentproto.CodexWireTraceSnapshot) []agentproto.CodexWireTurnSummary {
+func buildEffectiveTurns(snap agentproto.CodexWireTraceSnapshot) []agentproto.CodexWireTurnSummary {
 	if len(snap.Turns) > 0 {
 		return snap.Turns
 	}
@@ -563,7 +489,7 @@ func wireTurnKey(t agentproto.CodexWireTurnSummary) string {
 	return fmt.Sprintf("t-%d", t.Index)
 }
 
-func wireTurnMatchesFilter(t agentproto.CodexWireTurnSummary, mode string) bool {
+func turnMatchesFilter(t agentproto.CodexWireTurnSummary, mode string) bool {
 	switch mode {
 	case "low_cache":
 		return t.InputTokens >= 10_000 && t.HasCacheRate && t.CacheHitRate < 0.70
@@ -574,13 +500,13 @@ func wireTurnMatchesFilter(t agentproto.CodexWireTurnSummary, mode string) bool 
 	case "compaction":
 		return t.CompactionCount > 0
 	case "spike":
-		return t.PeakDeltaTokens >= wireInspectorSpikeThreshold || t.NetDeltaTokens >= wireInspectorSpikeThreshold
+		return t.PeakDeltaTokens >= spikeThreshold || t.NetDeltaTokens >= spikeThreshold
 	default:
 		return true
 	}
 }
 
-func wireTurnMatchesModel(t agentproto.CodexWireTurnSummary, modelFilter string) bool {
+func turnMatchesModel(t agentproto.CodexWireTurnSummary, modelFilter string) bool {
 	if modelFilter == "" {
 		return true
 	}
@@ -595,7 +521,7 @@ func wireTurnMatchesModel(t agentproto.CodexWireTurnSummary, modelFilter string)
 	return false
 }
 
-func formatWireUnitUSD(per1M float64) string {
+func formatUnitUSD(per1M float64) string {
 	if per1M <= 0 {
 		return "—"
 	}
@@ -605,7 +531,7 @@ func formatWireUnitUSD(per1M float64) string {
 	return fmt.Sprintf("$%.2f", per1M)
 }
 
-func wireInspectorKindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
+func kindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
 	switch kind {
 	case "developer":
 		return "DEV", p.Accent
@@ -628,18 +554,7 @@ func wireInspectorKindStyle(kind string, p kit.Palette) (label string, tone ui.C
 	}
 }
 
-func wireInspectorCacheColor(rate float64, p kit.Palette) ui.Color {
-	switch {
-	case rate >= 0.80:
-		return p.Success
-	case rate >= 0.40:
-		return p.Warning
-	default:
-		return p.Danger
-	}
-}
-
-func wireInspectorDeltaColor(delta int64, p kit.Palette) ui.Color {
+func deltaColor(delta int64, p kit.Palette) ui.Color {
 	switch {
 	case delta < 0:
 		return p.Success
@@ -652,7 +567,7 @@ func wireInspectorDeltaColor(delta int64, p kit.Palette) ui.Color {
 	}
 }
 
-func formatWireTokensCompact(n int64) string {
+func formatTokensCompact(n int64) string {
 	neg := n < 0
 	if neg {
 		n = -n
@@ -676,19 +591,18 @@ func formatWireTokensCompact(n int64) string {
 	return s
 }
 
-func formatWireModelTransition(models []string, fallback string) string {
+func formatModelTransition(models []string, fallback string) string {
 	if len(models) == 0 {
-		return formatWireModelShort(fallback)
+		return formatModelShort(fallback)
 	}
-	first := formatWireModelShort(models[0])
+	first := formatModelShort(models[0])
 	if len(models) == 1 {
 		return first
 	}
-	last := formatWireModelShort(models[len(models)-1])
+	last := formatModelShort(models[len(models)-1])
 	if first == last {
 		return first
 	}
-	// Strip shared dash-delimited prefix (e.g. "gpt-6.2-astra" + "gpt-6.2-sol" -> "gpt-6.2-astra → sol")
 	p1 := strings.Split(first, "-")
 	p2 := strings.Split(last, "-")
 	common := 0
@@ -701,14 +615,14 @@ func formatWireModelTransition(models []string, fallback string) string {
 	return first + " → " + last
 }
 
-func formatWireDeltaSigned(n int64) string {
+func formatDeltaSigned(n int64) string {
 	if n > 0 {
-		return "+" + formatWireTokensCompact(n)
+		return "+" + formatTokensCompact(n)
 	}
-	return formatWireTokensCompact(n)
+	return formatTokensCompact(n)
 }
 
-func formatWireBytesCompact(n int) string {
+func formatBytesCompact(n int) string {
 	switch {
 	case n >= 1024*1024:
 		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
@@ -719,9 +633,7 @@ func formatWireBytesCompact(n int) string {
 	}
 }
 
-// formatWireUSD formats USD values with uniform 2-decimal alignment for >= $0.01
-// so numeric columns line up cleanly vertically without $1.000 vs $1.70 jitter.
-func formatWireUSD(v float64) string {
+func formatUSD(v float64) string {
 	if v <= 0 {
 		return "$0.00"
 	}
@@ -731,14 +643,19 @@ func formatWireUSD(v float64) string {
 	return fmt.Sprintf("$%.2f", v)
 }
 
-func formatWireOptionalUSD(v float64, costSource string) (string, bool) {
+func formatOptionalUSD(v float64, costSource string) (string, bool) {
+	return FormatOptionalUSD(v, costSource)
+}
+
+// FormatOptionalUSD formats priced USD values and marks unpriced usage with a placeholder dash.
+func FormatOptionalUSD(v float64, costSource string) (string, bool) {
 	if v <= 0 && (costSource == "" || costSource == "unpriced") {
 		return "—", false
 	}
-	return formatWireUSD(v), true
+	return formatUSD(v), true
 }
 
-func formatWireShortTime(ts string, withSeconds bool) string {
+func formatShortTime(ts string, withSeconds bool) string {
 	if ts == "" {
 		return ""
 	}
@@ -755,7 +672,12 @@ func formatWireShortTime(ts string, withSeconds bool) string {
 	return ""
 }
 
-func formatWireModelShort(model string) string {
+func formatModelShort(model string) string {
+	return FormatModelShort(model)
+}
+
+// FormatModelShort strips any provider prefix (e.g. "auto/") from a model identifier.
+func FormatModelShort(model string) string {
 	m := strings.TrimSpace(model)
 	if idx := strings.LastIndex(m, "/"); idx >= 0 && idx+1 < len(m) {
 		return m[idx+1:]
@@ -763,7 +685,7 @@ func formatWireModelShort(model string) string {
 	return m
 }
 
-func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) string {
+func formatSummaryReport(snap agentproto.CodexWireTraceSnapshot) string {
 	var b strings.Builder
 	diag := snap.Diagnostics
 	fmt.Fprintf(&b, "# Codex Orchestration & Cost Report\n")
@@ -776,15 +698,15 @@ func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) st
 	if snap.ContextWindow > 0 {
 		pct := float64(snap.CurrentTokens) / float64(snap.ContextWindow) * 100.0
 		fmt.Fprintf(&b, "- Context: %s / %s (%.1f%%), Compactions: %d, Turns: %d\n",
-			formatWireTokensCompact(snap.CurrentTokens), formatWireTokensCompact(snap.ContextWindow), pct, snap.CompactionCount, snap.TotalTurns)
+			formatTokensCompact(snap.CurrentTokens), formatTokensCompact(snap.ContextWindow), pct, snap.CompactionCount, snap.TotalTurns)
 	}
 	if diag.AllUnpriced {
 		fmt.Fprintf(&b, "- Actual Cost: Unpriced\n")
 	} else if diag.HasUnpricedModels {
 		fmt.Fprintf(&b, "- Actual Cost (priced portion, %.0f%% of tokens): %s (Cache Saved: %s)\n",
-			diag.PricedTokenShare*100.0, formatWireUSD(snap.TotalCostUSD), formatWireUSD(snap.TotalCacheSaved))
+			diag.PricedTokenShare*100.0, formatUSD(snap.TotalCostUSD), formatUSD(snap.TotalCacheSaved))
 	} else {
-		fmt.Fprintf(&b, "- Actual Cost: %s (Cache Saved: %s)\n", formatWireUSD(snap.TotalCostUSD), formatWireUSD(snap.TotalCacheSaved))
+		fmt.Fprintf(&b, "- Actual Cost: %s (Cache Saved: %s)\n", formatUSD(snap.TotalCostUSD), formatUSD(snap.TotalCacheSaved))
 	}
 	if diag.AvgCallsPerTurn > 0 || diag.ModelSwitchCount > 0 || diag.LowCacheTurnCount > 0 {
 		fmt.Fprintf(&b, "- Efficiency: %.1f calls/turn, Switches: %d (cache drops: %d), Low-cache turns (<70%%): %d\n",
@@ -796,16 +718,16 @@ func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) st
 		b.WriteString("| Model | Calls | Uncached | Cached | Output | Cache Hit % | Cost | Saved |\n")
 		b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
 		for _, ms := range snap.ModelStats {
-			costStr, _ := formatWireOptionalUSD(ms.CostUSD, ms.CostSource)
+			costStr, _ := formatOptionalUSD(ms.CostUSD, ms.CostSource)
 			savedStr := "—"
 			if ms.CacheSavingsUSD > 0 {
-				savedStr = formatWireUSD(ms.CacheSavingsUSD)
+				savedStr = formatUSD(ms.CacheSavingsUSD)
 			}
 			fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %.1f%% | %s | %s |\n",
 				ms.Model, ms.Calls,
-				formatWireTokensCompact(ms.UncachedInputTokens),
-				formatWireTokensCompact(ms.CachedInputTokens),
-				formatWireTokensCompact(ms.OutputTokens),
+				formatTokensCompact(ms.UncachedInputTokens),
+				formatTokensCompact(ms.CachedInputTokens),
+				formatTokensCompact(ms.OutputTokens),
 				ms.CacheHitRate*100.0,
 				costStr,
 				savedStr,
@@ -821,15 +743,15 @@ func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) st
 			vs := "—"
 			if est.HasDelta {
 				if est.DeltaUSD > 0.005 {
-					vs = fmt.Sprintf("Mix saves %s (%.1f%%)", formatWireUSD(est.DeltaUSD), est.DeltaPct)
+					vs = fmt.Sprintf("Mix saves %s (%.1f%%)", formatUSD(est.DeltaUSD), est.DeltaPct)
 				} else if est.DeltaUSD < -0.005 {
-					vs = fmt.Sprintf("Single cheaper by %s (%.1f%%)", formatWireUSD(-est.DeltaUSD), -est.DeltaPct)
+					vs = fmt.Sprintf("Single cheaper by %s (%.1f%%)", formatUSD(-est.DeltaUSD), -est.DeltaPct)
 				} else {
 					vs = "Same"
 				}
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-				est.Model, formatWireUSD(est.EstCostUSD), formatWireUnitUSD(est.CostPer1MTokens), formatWireUSD(est.EstCacheSavedUSD), vs)
+				est.Model, formatUSD(est.EstCostUSD), formatUnitUSD(est.CostPer1MTokens), formatUSD(est.EstCacheSavedUSD), vs)
 		}
 		b.WriteString("\n")
 	}
@@ -847,7 +769,7 @@ func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) st
 		b.WriteString("|---|---|---:|---:|---:|---|\n")
 		for i := 0; i < topN; i++ {
 			t := ranked[i]
-			cStr, _ := formatWireOptionalUSD(t.CostUSD, t.CostSource)
+			cStr, _ := formatOptionalUSD(t.CostUSD, t.CostSource)
 			cacheStr := "—"
 			if t.HasCacheRate {
 				cacheStr = fmt.Sprintf("%.0f%%", t.CacheHitRate*100.0)
@@ -857,7 +779,7 @@ func formatWireInspectorSummaryReport(snap agentproto.CodexWireTraceSnapshot) st
 				pText = pText[:72] + "…"
 			}
 			fmt.Fprintf(&b, "| #%d | %s | %d | %s | %s | %s |\n",
-				t.Index, formatWireModelTransition(t.Models, t.Model), t.Calls, cacheStr, cStr, pText)
+				t.Index, formatModelTransition(t.Models, t.Model), t.Calls, cacheStr, cStr, pText)
 		}
 	}
 	return b.String()

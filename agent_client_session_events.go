@@ -63,7 +63,7 @@ func (a *app) applyAgentSessionEvent(ev agentproto.SessionEvent) {
 	default:
 		a.applyAgentStreamDeltaEvent(sv, ev)
 	}
-	a.maybeScheduleWireInspectorRefresh(ev.SessionID, ev.Type)
+	a.wireInspector().MaybeScheduleRefresh(ev.SessionID, ev.Type)
 }
 
 // applyAgentReplayedEvents applies historical session events (from

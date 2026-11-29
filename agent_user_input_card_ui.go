@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/labelmotion"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -734,7 +735,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 		if raw >= 1 {
 			st.qSwitchAt = time.Time{}
 		} else {
-			qProg = agentMorphEase(raw)
+			qProg = labelmotion.MorphEase(raw)
 			c.AnimationFrame()
 		}
 	}

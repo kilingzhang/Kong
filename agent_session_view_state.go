@@ -102,7 +102,6 @@ type agentSessionSavedPaneState struct {
 type agentSessionSchedUIState struct {
 	orchestratorSoftGateNotice string
 	orchestratorPaneUI         *orchestratorPaneUIState
-	wireInspectorUI            *wireInspectorUIState
 	schedulerEvents            []agentproto.SchedulerEventMeta
 	swarmBoard                 *agentSwarmBoardView
 	swarmBoardUI               *swarmBoardUIState

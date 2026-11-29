@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
 	"kong/locales"
@@ -387,7 +388,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 	wireAvail := false
 	wireReason := tx.WireInspectorEmptyNoThread()
 	if wireSessID != "" {
-		if ownerSess, hasSess := a.agentFindSession(wireSessID); hasSess && supportsWireInspector(ownerSess.EffectiveEngine()) {
+		if ownerSess, hasSess := a.agentFindSession(wireSessID); hasSess && wireinspector.SupportsEngine(ownerSess.EffectiveEngine()) {
 			wireAvail = true
 			wireReason = ""
 		} else {

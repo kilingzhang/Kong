@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"math"
 	"strings"
 	"time"
@@ -60,7 +61,7 @@ type submittedTurnOutcome struct {
 func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 	sessionID, blockID, prompt := req.SessionID, req.BlockID, req.Prompt
 	trimmed := strings.TrimSpace(prompt)
-	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
+	providerPrompt := citation.ExpandForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(req.Media, req.Attachments)
 	cleanSkills := agentchat.CleanSkills(req.Skills)
 	cleanMentions := agentchat.PruneMentions(prompt, req.Mentions)
@@ -403,7 +404,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	a.ensureServerReadyForAction(sid)
 	plan := createSessionTurnPlan{
 		req: req, sid: sid, gen: a.serverGenFor(sid), effEngine: effEngine, initTitle: initTitle,
-		providerPrompt: expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt)),
+		providerPrompt: citation.ExpandForProvider(a.canonicalizeSessionReferences(prompt)),
 		ctxWindow:      ctxWindow, alwaysThinking: alwaysThinking, ultracode: ultracode,
 		atomicInitialTurn: pendingOrch != orchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
@@ -556,7 +557,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions :=
 		req.blockID, req.sessionID, req.prompt, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions
 	trimmed := strings.TrimSpace(prompt)
-	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
+	providerPrompt := citation.ExpandForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
 	cleanSkills := agentchat.CleanSkills(skills)
 	cleanMentions := agentchat.PruneMentions(prompt, mentions)

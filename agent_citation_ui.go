@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	citpkg "kong/internal/citation"
 	"kong/internal/client/prefs"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ const (
 )
 
 type agentCitationCommentState struct {
-	citation       assistantCitation
+	citation       citpkg.Citation
 	start          int
 	anchor         ui.Rect
 	draft          string
@@ -35,14 +36,14 @@ type agentCitationCommentState struct {
 	needsFocus     bool
 }
 
-func (pv *agentPaneView) openAgentCitationComment(citation assistantCitation, start int, anchor ui.Rect) {
+func (pv *agentPaneView) openAgentCitationComment(citation citpkg.Citation, start int, anchor ui.Rect) {
 	pv.citations.citationComment = &agentCitationCommentState{
 		citation: citation, start: start, anchor: anchor,
-		draft: assistantCitationComment(citation), needsFocus: true,
+		draft: citpkg.Comment(citation), needsFocus: true,
 	}
 }
 
-func (pv *agentPaneView) openNewAgentCitationComment(citation assistantCitation, start, insertionStart, insertionEnd int, anchor ui.Rect, replaced string) {
+func (pv *agentPaneView) openNewAgentCitationComment(citation citpkg.Citation, start, insertionStart, insertionEnd int, anchor ui.Rect, replaced string) {
 	pv.openAgentCitationComment(citation, start, anchor)
 	state := pv.citations.citationComment
 	state.removeOnCancel = true
@@ -67,14 +68,14 @@ func assistantCitationFlatText(s string) string {
 	return out.String()
 }
 
-func assistantCitationStandalone(text string, match assistantCitationMatch) bool {
-	lineStart := strings.LastIndexByte(text[:match.start], '\n') + 1
+func assistantCitationStandalone(text string, match citpkg.Match) bool {
+	lineStart := strings.LastIndexByte(text[:match.Start], '\n') + 1
 	lineEnd := len(text)
-	if i := strings.IndexByte(text[match.end:], '\n'); i >= 0 {
-		lineEnd = match.end + i
+	if i := strings.IndexByte(text[match.End:], '\n'); i >= 0 {
+		lineEnd = match.End + i
 	}
-	return strings.TrimSpace(text[lineStart:match.start]) == "" &&
-		strings.TrimSpace(text[match.end:lineEnd]) == ""
+	return strings.TrimSpace(text[lineStart:match.Start]) == "" &&
+		strings.TrimSpace(text[match.End:lineEnd]) == ""
 }
 
 func assistantCitationByteRangeToRune(text string, start, end int) (int, int) {
@@ -83,7 +84,7 @@ func assistantCitationByteRangeToRune(text string, start, end int) (int, int) {
 	return len([]rune(text[:start])), len([]rune(text[:end]))
 }
 
-func assistantCitationCardSpans(cit assistantCitation, p kit.Palette, tones agentTones) []ui.Span {
+func assistantCitationCardSpans(cit citpkg.Citation, p kit.Palette, tones agentTones) []ui.Span {
 	quote := assistantCitationFlatText(cit.Text)
 	if cit.Prefix == "" && cit.Suffix == "" {
 		return []ui.Span{{Text: strings.TrimSpace(quote), Color: tones.Secondary}}
@@ -168,7 +169,7 @@ func (a *app) renderAgentCitationCard(c *ui.Context, args agentCitationCardArgs)
 					TextColor(tones.Tertiary).MinWidth(0)
 			})
 		})
-		if comment := assistantCitationComment(cit); comment != "" {
+		if comment := citpkg.Comment(cit); comment != "" {
 			ui.Text(c, comment).
 				FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
 				TextColor(p.Text).MinWidth(0)
@@ -185,7 +186,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 	p, tones, tx, blockID, key, text, refs, item, sidebarPreview :=
 		args.p, args.tones, args.tx, args.blockID, args.key, args.text, args.refs, args.item, args.sidebarPreview
 	pv := a.agent.panes[blockID]
-	var altCitations []assistantCitationMatch
+	var altCitations []citpkg.Match
 	enOnly := a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish
 	if !sidebarPreview && item != nil {
 		if ov := a.itemTranslationOverlay(item); ov != nil && ov.OriginalText != "" {
@@ -193,7 +194,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 			if enOnly {
 				altSource = ov.OriginalText
 			}
-			altCitations = collectAssistantCitations(restoreAssistantCitationsInPrompt(altSource))
+			altCitations = citpkg.Collect(citpkg.RestoreInPrompt(altSource))
 		}
 	}
 	renderText := func(part string) {
@@ -234,14 +235,14 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 		} else {
 			transQuote := ""
 			transComment := ""
-			var altCit *assistantCitation
+			var altCit *citpkg.Citation
 			if citIdx < len(altCitations) {
-				alt := altCitations[citIdx].citation
+				alt := altCitations[citIdx].Citation
 				if alt.MessageID == match.citation.MessageID && alt.Start == match.citation.Start && alt.End == match.citation.End {
 					altCit = &alt
 					if !enOnly {
 						transQuote = alt.Text
-						transComment = assistantCitationComment(alt)
+						transComment = citpkg.Comment(alt)
 					}
 				}
 			}
@@ -274,8 +275,8 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
 	}
-	matches := collectAssistantCitations(renderText)
-	standalone := make([]assistantCitationMatch, 0, len(matches))
+	matches := citpkg.Collect(renderText)
+	standalone := make([]citpkg.Match, 0, len(matches))
 	for _, match := range matches {
 		if assistantCitationStandalone(renderText, match) {
 			standalone = append(standalone, match)
@@ -294,17 +295,17 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 	body.Children(func() {
 		cursor := 0
 		for i, match := range standalone {
-			if match.start > cursor {
-				text := renderText[cursor:match.start]
+			if match.Start > cursor {
+				text := renderText[cursor:match.Start]
 				if strings.TrimSpace(text) != "" {
 					workbench.RenderMarkdown(c, text, mdOpts, false)
 				}
 			}
 			a.renderAgentCitationCard(c, agentCitationCardArgs{
 				t: t, p: p, tones: tones, tx: tx, blockID: blockID, pv: pv,
-				cit: match.citation, key: fmt.Sprintf("%s-%d", agentItemKey(item), i),
+				cit: match.Citation, key: fmt.Sprintf("%s-%d", agentItemKey(item), i),
 			})
-			cursor = match.end
+			cursor = match.End
 		}
 		if cursor < len(renderText) {
 			text := renderText[cursor:]
@@ -316,11 +317,11 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 	return body, false
 }
 
-func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView, cit assistantCitation, altCit *assistantCitation) {
+func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView, cit citpkg.Citation, altCit *citpkg.Citation) {
 	if pv == nil {
 		return
 	}
-	var altCopy *assistantCitation
+	var altCopy *citpkg.Citation
 	if altCit != nil {
 		cp := *altCit
 		altCopy = &cp
@@ -380,14 +381,14 @@ const (
 	citationHighlightTime = 3 * time.Second
 )
 
-func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Rect, cit assistantCitation, altCit *assistantCitation) {
-	cands := []assistantCitation{cit}
+func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Rect, cit citpkg.Citation, altCit *citpkg.Citation) {
+	cands := []citpkg.Citation{cit}
 	if altCit != nil && altCit.MessageID == cit.MessageID &&
 		(altCit.Text != cit.Text || altCit.Prefix != cit.Prefix || altCit.Suffix != cit.Suffix) {
 		cands = append(cands, *altCit)
 	}
 	matchedCit := cit
-	var fallbackAlt *assistantCitation
+	var fallbackAlt *citpkg.Citation
 	if len(cands) > 1 {
 		cp := cands[1]
 		fallbackAlt = &cp
@@ -397,7 +398,7 @@ func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Re
 	searchLoop:
 		for idx, cand := range cands {
 			for _, root := range roots {
-				if start, end, ok := findAssistantCitationRange(chat.SubtreeText(root), cand); ok {
+				if start, end, ok := citpkg.FindRange(chat.SubtreeText(root), cand); ok {
 					if bounds, ok := chat.SubtreeRangeBounds(root, start, end); ok {
 						rect = bounds
 						matchedCit = cand
@@ -450,9 +451,9 @@ func (a *app) renderAgentCitationHighlight(c *ui.Context, p kit.Palette, pv *age
 		if !resolved {
 			resolved = true
 			source := chat.SubtreeText(root)
-			start, end, ok := findAssistantCitationRange(source, cit)
+			start, end, ok := citpkg.FindRange(source, cit)
 			if !ok && !commenting && altCit != nil && altCit.MessageID == messageID {
-				start, end, ok = findAssistantCitationRange(source, *altCit)
+				start, end, ok = citpkg.FindRange(source, *altCit)
 			}
 			if commenting && comment.removeOnCancel {
 				// The active selection identifies its occurrence even in repeated text.
@@ -589,7 +590,7 @@ func (a *app) renderAgentCitationCommentBody(
 	state := pv.citations.citationComment
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
-	isEditing := !state.removeOnCancel && assistantCitationComment(state.citation) != ""
+	isEditing := !state.removeOnCancel && citpkg.Comment(state.citation) != ""
 	title := tx.AgentCitationAddComment()
 	if isEditing {
 		title = tx.AgentCitationEditComment()
@@ -618,7 +619,7 @@ func (a *app) renderAgentCitationCommentBody(
 		fieldPadY, fieldPadX, fieldRadius = 10, 12, 10
 		inputFontSize = max(14, inputFontSize)
 	}
-	tooLong := assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength
+	tooLong := citpkg.RuneLen(state.draft) > citpkg.MaxCommentLength
 	input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.draft).
 		Bind(&pv.citations.citationCommentHandle).
 		FillWidth().MinWidth(0).Lines(2, 5).
@@ -705,7 +706,7 @@ func (a *app) renderAgentCitationCommentBody(
 
 func (a *app) finishAgentCitationComment(c *ui.Context, pv *agentPaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
 	state := pv.citations.citationComment
-	if state == nil || (action != citationCommentCancel && assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength) {
+	if state == nil || (action != citationCommentCancel && citpkg.RuneLen(state.draft) > citpkg.MaxCommentLength) {
 		return
 	}
 
@@ -715,13 +716,13 @@ func (a *app) finishAgentCitationComment(c *ui.Context, pv *agentPaneView, actio
 		c.Invalidate()
 		return
 	}
-	for _, match := range collectAssistantCitations(pv.draft) {
-		start, end := assistantCitationByteRangeToRune(pv.draft, match.start, match.end)
-		if start != state.start || serializeAssistantCitation(match.citation) != serializeAssistantCitation(state.citation) {
+	for _, match := range citpkg.Collect(pv.draft) {
+		start, end := assistantCitationByteRangeToRune(pv.draft, match.Start, match.End)
+		if start != state.start || citpkg.Serialize(match.Citation) != citpkg.Serialize(state.citation) {
 			continue
 		}
 		if action != citationCommentCancel {
-			in.ReplaceText(start, end, serializeAssistantCitation(withAssistantCitationComment(match.citation, state.draft)))
+			in.ReplaceText(start, end, citpkg.Serialize(citpkg.WithComment(match.Citation, state.draft)))
 		} else if state.removeOnCancel {
 			in.ReplaceText(state.insertionStart, state.insertionEnd, state.replaced)
 		}

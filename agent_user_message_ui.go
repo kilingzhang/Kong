@@ -405,13 +405,7 @@ func agentContextUsedTokens(tu *agentproto.TokenUsageSnapshot) int64 {
 	return 0
 }
 
-type agentContextCategory struct {
-	id    string
-	label string
-	val   int64
-	color ui.Color
-	glyph int
-}
+type agentContextCategory = kit.AgentContextCategory
 
 // renderAgentFreshSessionDivider renders a compact horizontal context-boundary divider
 // immediately above a fresh-context scheduled run (aligned with T3 Code's FreshSessionRow).

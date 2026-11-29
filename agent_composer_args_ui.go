@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -42,8 +43,8 @@ type agentCitationCardArgs struct {
 	pv                *agentPaneView
 	mdOpts            *markdown.Options
 	item              *agentRenderItem
-	cit               assistantCitation
-	altCit            *assistantCitation
+	cit               citation.Citation
+	altCit            *citation.Citation
 	refs              []agentPromptReference
 	translatedQuote   string
 	translatedComment string

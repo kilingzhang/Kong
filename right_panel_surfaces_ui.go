@@ -463,8 +463,8 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, pr.HeadRefName+" → "+pr.BaseRefName).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
 				if pr.Additions > 0 || pr.Deletions > 0 {
-					ui.Text(c, "+"+formatGitStatCount(pr.Additions)).FontSize(11.5).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine()
-					ui.Text(c, "-"+formatGitStatCount(pr.Deletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+					ui.Text(c, "+"+kit.FormatGitStatCount(pr.Additions)).FontSize(11.5).FontWeight(500).TextColor(p.Success).FontFeatures("tnum").SingleLine()
+					ui.Text(c, "-"+kit.FormatGitStatCount(pr.Deletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 				}
 			})
 			if strings.TrimSpace(pr.Body) != "" {

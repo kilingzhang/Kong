@@ -279,10 +279,10 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	gcID := wl.splitBlockSide(blk.ID, "right", blockKindGitChanges)
 	gcBlk := wl.Blocks[gcID]
 	gcBlk.ProjectID = proj.ID
-	gp := a.ensureGitChangesPane(gcBlk.ID)
-	gp.hasLoaded = true
-	gp.rootPath = proj.RootPath
-	gp.summary = kongrpc.FSGitSummaryOutput{
+	gp := a.gitPanel().EnsurePane(gcBlk.ID)
+	gp.HasLoaded = true
+	gp.RootPath = proj.RootPath
+	gp.Summary = kongrpc.FSGitSummaryOutput{
 		IsRepo: true,
 		Branch: "main",
 		Files: []kongrpc.FSGitFileChange{
@@ -290,12 +290,12 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 			{Path: "gestures.go", Status: "A", Additions: 80, Deletions: 0},
 		},
 	}
-	gp.selectedPath = "mobile.go"
+	gp.SelectedPath = "mobile.go"
 	win.FocusedBlockID = gcBlk.ID
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "08a-git-changes-mobile", tt)
-	if gp.splitDrag.filesCollapsed {
+	if gp.SplitDrag.FilesCollapsed {
 		t.Fatal("expected git changes file list initially expanded")
 	}
 	// Tap a file row -> selects file and auto-collapses file list on phone to maximize diff space.
@@ -305,7 +305,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	}
 	tt.ClickAt(fRow.Bounds.X+fRow.Bounds.W/2, fRow.Bounds.Y+fRow.Bounds.H/2)
 	tt.Frame()
-	if !gp.splitDrag.filesCollapsed {
+	if !gp.SplitDrag.FilesCollapsed {
 		t.Fatal("expected selecting a file on narrow phone Git Changes pane to auto-collapse file list")
 	}
 	saveMobileRenderPNG(t, dir, "08b-git-changes-collapsed", tt)
@@ -1066,10 +1066,10 @@ func mobileSheetSpring() ui.Animation {
 	gcID := wl.splitBlockSide(blk.ID, "right", blockKindGitChanges)
 	gcBlk := wl.Blocks[gcID]
 	gcBlk.ProjectID = proj.ID
-	gp := a.ensureGitChangesPane(gcID)
-	gp.hasLoaded = true
-	gp.rootPath = proj.RootPath
-	gp.summary = kongrpc.FSGitSummaryOutput{
+	gp := a.gitPanel().EnsurePane(gcID)
+	gp.HasLoaded = true
+	gp.RootPath = proj.RootPath
+	gp.Summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Branch:         "main",
 		ChangedFiles:   2,
@@ -1080,7 +1080,7 @@ func mobileSheetSpring() ui.Animation {
 			{Path: "mobile/sheet.go", Status: "A", Additions: 20, Deletions: 0},
 		},
 	}
-	gp.selectedPath = "gestures_mobile.go"
+	gp.SelectedPath = "gestures_mobile.go"
 	wl.activeWindow().FocusedBlockID = gcID
 	rec.hold60(34)
 	rec.tapRole60(ui.RoleButton, "sheet.go", 26)

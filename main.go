@@ -8,6 +8,8 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
 	devicesui "kong/internal/ui/devices"
+	"kong/internal/ui/chat/gitpanel"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
 	extensionsui "kong/internal/ui/extensions"
@@ -126,7 +128,6 @@ func newApp() *app {
 			notices: notificationRuntime{previewPos: -1},
 		},
 		paneMaps: appWorkspacePaneMaps{
-			gitChanges:           make(map[string]*gitChangesPane),
 			rightPanels:          make(map[string]*rightPanelPane),
 			hiddenRightPanels:    make(map[string]*hiddenRightPanel),
 			closedRightPanelTabs: make(map[string][]closedRightPanelTab),
@@ -141,6 +142,8 @@ func newApp() *app {
 	a.subsystems.simDevices = simdevices.New(&simDeviceHost{a: a})
 	a.subsystems.extUI = extensionsui.New(&extHost{a: a})
 	a.subsystems.devices = devicesui.New(&devicesHost{a: a})
+	a.subsystems.wireInspector = wireinspector.New(&wireInspectorHost{a: a})
+	a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
 	return a
@@ -165,7 +168,7 @@ func (a *app) deletePaneBlock(blockID string) {
 	}
 	a.explorer().DestroyFilePreviewPane(blockID)
 	a.explorer().DestroyExplorerPane(blockID)
-	a.destroyGitChangesPane(blockID)
+	a.gitPanel().DestroyPane(blockID)
 	a.destroyRightPanelPane(blockID)
 	a.destroyPanelSelection(blockID)
 	a.destroyHiddenRightPanelsForDraftBlock(blockID)

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongrpc"
 	"kong/locales"
@@ -264,10 +265,10 @@ type paneCitationState struct {
 	citationMessageIDs        map[uint64]string
 	citationMessageElementIDs map[string][]uint64
 	citationSelection         *agentCitationSelection
-	citationPendingReveal     *assistantCitation
-	citationPendingRevealAlt  *assistantCitation
-	citationHighlight         assistantCitation
-	citationHighlightAlt      *assistantCitation
+	citationPendingReveal     *citation.Citation
+	citationPendingRevealAlt  *citation.Citation
+	citationHighlight         citation.Citation
+	citationHighlightAlt      *citation.Citation
 	citationHighlightUntil    time.Time
 	citationComment           *agentCitationCommentState
 	citationCommentHandle     ui.Handle

@@ -362,8 +362,8 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 			})
 		}
 		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if approvalTextNeedsSpecialRender(reason) {
-				a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+			if kit.ApprovalTextNeedsSpecialRender(reason) {
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-dyntool-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
 				}).FillWidth()
 			} else {
@@ -374,7 +374,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
 			agentPixelBracketSurface(argsBox, dark, p, tones, false)
 			argsBox.Children(func() {
-				a.renderApprovalText(c, p, tones, tx, approvalTextRenderOpts{
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
 					Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
 				}).FillWidth()
 			})

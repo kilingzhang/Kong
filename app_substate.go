@@ -4,6 +4,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	devicesui "kong/internal/ui/devices"
+	"kong/internal/ui/chat/gitpanel"
+	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/remotedesktop"
@@ -85,19 +87,17 @@ type appSidebarDragState struct {
 }
 
 type appWorkspacePaneMaps struct {
-	explorerCtrl             *explorer.Controller
-	remoteMediaCacheDir      string
-	gitChanges               map[string]*gitChangesPane
-	gitChangesFileListHeight float32
-	rightPanels              map[string]*rightPanelPane
-	panelSelections          map[string]*panelSelectionState
-	hiddenRightPanels        map[string]*hiddenRightPanel
-	closedRightPanelTabs     map[string][]closedRightPanelTab
-	rpSubBlockParents        map[string]string
-	sessionLayouts           map[string]*sessionPaneLayout
-	terminalCwdMu            sync.Mutex
-	localServersCache        localServersCacheState
-	openInAppHook            func(appID, dirPath string) error
+	explorerCtrl         *explorer.Controller
+	remoteMediaCacheDir  string
+	rightPanels          map[string]*rightPanelPane
+	panelSelections      map[string]*panelSelectionState
+	hiddenRightPanels    map[string]*hiddenRightPanel
+	closedRightPanelTabs map[string][]closedRightPanelTab
+	rpSubBlockParents    map[string]string
+	sessionLayouts       map[string]*sessionPaneLayout
+	terminalCwdMu        sync.Mutex
+	localServersCache    localServersCacheState
+	openInAppHook        func(appID, dirPath string) error
 }
 
 type appFeatureSubsystems struct {
@@ -113,6 +113,8 @@ type appFeatureSubsystems struct {
 	speech             speechRuntime
 	uiDispatch         uiMainDispatchState
 	devices            *devicesui.Controller
+	wireInspector      *wireinspector.Controller
+	gitPanel           *gitpanel.Controller
 	remoteDesktop      *remotedesktop.Controller
 	cloudMesh          appleCloudState
 	mobileKeepAlive    mobileKeepAliveState

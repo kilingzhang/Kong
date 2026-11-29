@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"net/url"
 	"path/filepath"
@@ -464,12 +465,12 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentproto.SessionEve
 }
 
 func agentUserMessageText(text string, sess agentproto.Session) string {
-	restored := restoreAssistantCitationsInPrompt(agentproto.StripConversationContext(text, sess))
+	restored := citation.RestoreInPrompt(agentproto.StripConversationContext(text, sess))
 	return agentchat.NormalizeGoalUserPromptDisplay(restored)
 }
 
 func assistantCitationProviderForm(text string) bool {
-	return strings.Contains(text, "<"+assistantCitationProviderTag+">")
+	return strings.Contains(text, "<"+citation.ProviderTag+">")
 }
 
 // codexPreferIncomingUserText keeps the restored composer form over the

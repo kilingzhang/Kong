@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/citation"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,7 +90,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if sel.citation.Start <= 0 || string([]rune(sv.items[1].Text)[sel.citation.Start:sel.citation.End]) != sel.citation.Text {
 		t.Fatalf("selected range does not match source: %#v", sel.citation)
 	}
-	wantLabel := assistantCitationLabel(sel.citation)
+	wantLabel := citation.Label(sel.citation)
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
 		t.Fatal("Cite button did not appear")
 	}
@@ -281,8 +282,8 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 
 			blockID := a.ensureLayout().activeWindow().FocusedBlockID
 			pv := a.agent.panes[blockID]
-			cit := assistantCitation{
-				Version:       assistantCitationVersion,
+			cit := citation.Citation{
+				Version:       citation.Version,
 				EnvironmentID: localServerID,
 				ThreadID:      sess.ID,
 				MessageID:     "a1",
@@ -290,8 +291,8 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 				Start:         0,
 				End:           30,
 			}
-			pv.draft = serializeAssistantCitation(cit) + " "
-			pv.openNewAgentCitationComment(cit, 0, 0, assistantCitationRuneLen(pv.draft), ui.Rect{X: 24, Y: 200, W: 180, H: 24}, "")
+			pv.draft = citation.Serialize(cit) + " "
+			pv.openNewAgentCitationComment(cit, 0, 0, citation.RuneLen(pv.draft), ui.Rect{X: 24, Y: 200, W: 180, H: 24}, "")
 			tt.Frame()
 			tt.Frame()
 

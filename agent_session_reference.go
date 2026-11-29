@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"regexp"
 	"slices"
 	"strings"
@@ -242,15 +243,15 @@ func insertAgentSessionReference(in ui.Element, draft string, caret int, ref age
 
 type agentPromptReference struct {
 	start, end int // byte offsets in the prompt
-	citation   assistantCitation
+	citation   citation.Citation
 	session    *agentSessionReference
 }
 
 func collectAgentPromptReferences(text string) []agentPromptReference {
 	var refs []agentPromptReference
-	if strings.Contains(text, assistantCitationHrefPrefix) {
-		for _, match := range collectAssistantCitations(text) {
-			refs = append(refs, agentPromptReference{start: match.start, end: match.end, citation: match.citation})
+	if strings.Contains(text, citation.HrefPrefix) {
+		for _, match := range citation.Collect(text) {
+			refs = append(refs, agentPromptReference{start: match.Start, end: match.End, citation: match.Citation})
 		}
 	}
 	if strings.Contains(text, sessionReferenceOpen) {
@@ -269,7 +270,7 @@ func collectAgentPromptReferences(text string) []agentPromptReference {
 
 func (a *app) agentPromptReferenceLabel(tx locales.Messages, ref agentPromptReference) string {
 	if ref.session == nil {
-		return assistantCitationLabel(ref.citation)
+		return citation.Label(ref.citation)
 	}
 	return a.engineDisplayLabel(tx, ref.session.AgentType) + " · " + ref.session.displayTitle(tx)
 }

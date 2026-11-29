@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"sort"
 	"strings"
@@ -853,9 +854,9 @@ func (a *app) handleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage
 		sid = qualifyServerEntityID(target, sid)
 	}
 	if ev.Overlay.Kind == "user_translation" {
-		sentClean := restoreAssistantCitationsInPrompt(ev.Overlay.Translated)
+		sentClean := citation.RestoreInPrompt(ev.Overlay.Translated)
 		origCopy := ev.Overlay
-		origCopy.OriginalText = restoreAssistantCitationsInPrompt(origCopy.OriginalText)
+		origCopy.OriginalText = citation.RestoreInPrompt(origCopy.OriginalText)
 		a.recordPendingUserTranslation(sid, "", sentClean, &origCopy, "")
 	}
 	sv := a.agent.sessions[sid]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/labelmotion"
 	"kong/internal/ui/kit"
 	"strconv"
 	"strings"
@@ -350,8 +351,8 @@ func (a *app) renderAgentMinimalUpdatesGroup(
 				activeRow := kit.TouchHover(c, row) || row.Pressed()
 				color := agentTraceLabelColor(t.Dark, p, activeRow)
 				chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
-				renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
-					agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
+					labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
 				renderAgentTraceChevron(c, updatesProg*90, chevCol)
 			})
 			row.OnClick(func() {
@@ -473,8 +474,8 @@ func (a *app) renderAgentMinimalWorkGroup(
 				if ephShimmer {
 					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
 				}
-				renderAgentMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color,
-					agentShimmerStyle(t.Dark, p, color, ephShimmer, disableMotion)).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color,
+					kit.AgentShimmerStyle(t.Dark, p, color, ephShimmer, disableMotion)).Shrink(1)
 				if showLiveTimer && elapsedMs >= 1000 {
 					ui.Text(c, formatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
@@ -522,8 +523,8 @@ func (a *app) renderAgentMinimalWorkGroup(
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), traceFont, t.Dark, p, disableMotion)
-				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
-					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+					kit.AgentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
 			})
 		}
 	})

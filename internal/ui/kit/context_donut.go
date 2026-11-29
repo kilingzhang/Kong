@@ -1,30 +1,42 @@
-package main
+package kit
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"math"
 	"strconv"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/locales"
 )
 
-type agentContextArcSeg struct {
-	start  float32
-	end    float32
-	active bool
+// AgentContextArcSeg holds the normalized angular span of one donut slice.
+type AgentContextArcSeg struct {
+	Start  float32
+	End    float32
+	Active bool
 }
 
-func agentContextHasBreakdown(tu *agentproto.TokenUsageSnapshot) bool {
+// AgentContextCategory describes one token breakdown category in the context popover.
+type AgentContextCategory struct {
+	ID    string
+	Label string
+	Val   int64
+	Color ui.Color
+	Glyph int
+}
+
+// AgentContextHasBreakdown reports whether tu carries per-category token breakdown counts.
+func AgentContextHasBreakdown(tu *agentproto.TokenUsageSnapshot) bool {
 	if tu == nil {
 		return false
 	}
 	return tu.LastInputTokens > 0 || tu.LastCachedInputTokens > 0 || tu.LastOutputTokens > 0 || tu.LastReasoningOutputTokens > 0
 }
 
-func agentContextCategories(dark bool, p kit.Palette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]agentContextCategory {
-	def := kit.Colors(dark)
+// AgentContextCategories builds the four ordered token breakdown categories for the context donut.
+func AgentContextCategories(dark bool, p Palette, tx locales.Messages, tu *agentproto.TokenUsageSnapshot, used int64) [4]AgentContextCategory {
+	def := Colors(dark)
 	pickCol := func(c, fallback ui.Color) ui.Color {
 		if c.A > 0 {
 			return c
@@ -32,7 +44,7 @@ func agentContextCategories(dark bool, p kit.Palette, tx locales.Messages, tu *a
 		return fallback
 	}
 	var cached, uncached, output, reasoning int64
-	if agentContextHasBreakdown(tu) {
+	if AgentContextHasBreakdown(tu) {
 		rawIn := max(tu.LastInputTokens, 0)
 		cached = min(max(tu.LastCachedInputTokens, 0), rawIn)
 		uncached = max(rawIn-cached, 0)
@@ -43,16 +55,17 @@ func agentContextCategories(dark bool, p kit.Palette, tx locales.Messages, tu *a
 			uncached += used - accounted
 		}
 	}
-	return [4]agentContextCategory{
-		{id: "cached", label: tx.AgentContextCached(), val: cached, color: pickCol(p.Info, def.Info), glyph: 0},
-		{id: "uncached", label: tx.AgentContextUncached(), val: uncached, color: pickCol(p.Accent, def.Accent), glyph: 1},
-		{id: "output", label: tx.AgentContextOutput(), val: output, color: pickCol(p.Success, def.Success), glyph: 2},
-		{id: "reasoning", label: tx.AgentContextReasoning(), val: reasoning, color: pickCol(p.PixelSecondary, def.PixelSecondary), glyph: 3},
+	return [4]AgentContextCategory{
+		{ID: "cached", Label: tx.AgentContextCached(), Val: cached, Color: pickCol(p.Info, def.Info), Glyph: 0},
+		{ID: "uncached", Label: tx.AgentContextUncached(), Val: uncached, Color: pickCol(p.Accent, def.Accent), Glyph: 1},
+		{ID: "output", Label: tx.AgentContextOutput(), Val: output, Color: pickCol(p.Success, def.Success), Glyph: 2},
+		{ID: "reasoning", Label: tx.AgentContextReasoning(), Val: reasoning, Color: pickCol(p.PixelSecondary, def.PixelSecondary), Glyph: 3},
 	}
 }
 
-func computeAgentContextSegments(cats [4]agentContextCategory, used int64, occFrac float32) [4]agentContextArcSeg {
-	var segs [4]agentContextArcSeg
+// ComputeAgentContextSegments lays out angular spans for each non-zero token category.
+func ComputeAgentContextSegments(cats [4]AgentContextCategory, used int64, occFrac float32) [4]AgentContextArcSeg {
+	var segs [4]AgentContextArcSeg
 	if used <= 0 || occFrac <= 0 {
 		return segs
 	}
@@ -62,7 +75,7 @@ func computeAgentContextSegments(cats [4]agentContextCategory, used int64, occFr
 	}
 	nActive := 0
 	for i := range cats {
-		if cats[i].val > 0 {
+		if cats[i].Val > 0 {
 			nActive++
 		}
 	}
@@ -86,35 +99,36 @@ func computeAgentContextSegments(cats [4]agentContextCategory, used int64, occFr
 	remAvail := avail
 	remTokens := int64(0)
 	for i := range cats {
-		if cats[i].val > 0 {
+		if cats[i].Val > 0 {
 			widths[i] = minW
 			remAvail -= minW
-			remTokens += cats[i].val
+			remTokens += cats[i].Val
 		}
 	}
 	if remAvail > 0 && remTokens > 0 {
 		for i := range cats {
-			if cats[i].val > 0 {
-				widths[i] += remAvail * float32(float64(cats[i].val)/float64(remTokens))
+			if cats[i].Val > 0 {
+				widths[i] += remAvail * float32(float64(cats[i].Val)/float64(remTokens))
 			}
 		}
 	}
 	cursor := float32(0)
 	for i := range cats {
-		if cats[i].val <= 0 {
+		if cats[i].Val <= 0 {
 			continue
 		}
-		segs[i] = agentContextArcSeg{
-			start:  cursor,
-			end:    cursor + widths[i],
-			active: widths[i] > 0.002,
+		segs[i] = AgentContextArcSeg{
+			Start:  cursor,
+			End:    cursor + widths[i],
+			Active: widths[i] > 0.002,
 		}
 		cursor += widths[i] + gap
 	}
 	return segs
 }
 
-func agentFormatWindowShare(val, limit int64) string {
+// AgentFormatWindowShare formats val/limit as a rounded whole-percentage label.
+func AgentFormatWindowShare(val, limit int64) string {
 	if val <= 0 || limit <= 0 {
 		return "0%"
 	}
@@ -128,7 +142,7 @@ func agentFormatWindowShare(val, limit int64) string {
 	return strconv.Itoa(pct) + "%"
 }
 
-func formatAgentCacheHitRate(cached, input int64) (string, bool) {
+func formatCacheHitRate(cached, input int64) (string, bool) {
 	if input <= 0 {
 		return "", false
 	}
@@ -150,26 +164,26 @@ func formatAgentCacheHitRate(cached, input int64) (string, bool) {
 	return strconv.Itoa(int(math.Round(pct))) + "%", true
 }
 
-func agentContextCacheHitDisplay(tu *agentproto.TokenUsageSnapshot) (text string, isCurrent bool, ok bool) {
+// AgentContextCacheHitDisplay returns the formatted cache hit percentage text and currency flag.
+func AgentContextCacheHitDisplay(tu *agentproto.TokenUsageSnapshot) (text string, isCurrent bool, ok bool) {
 	if tu == nil {
 		return "—", false, false
 	}
 	if tu.LastInputTokens > 0 {
-		s, has := formatAgentCacheHitRate(tu.LastCachedInputTokens, tu.LastInputTokens)
-		if has {
+		if s, has := formatCacheHitRate(tu.LastCachedInputTokens, tu.LastInputTokens); has {
 			return s, true, true
 		}
 	}
 	if tu.InputTokens > 0 {
-		s, has := formatAgentCacheHitRate(tu.CachedInputTokens, tu.InputTokens)
-		if has {
+		if s, has := formatCacheHitRate(tu.CachedInputTokens, tu.InputTokens); has {
 			return s, false, true
 		}
 	}
 	return "—", false, false
 }
 
-func formatAgentTokensPerSec(tps float64) (string, bool) {
+// FormatAgentTokensPerSec formats streaming throughput in tokens/sec.
+func FormatAgentTokensPerSec(tps float64) (string, bool) {
 	if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
 		return "", false
 	}
@@ -179,7 +193,7 @@ func formatAgentTokensPerSec(tps float64) (string, bool) {
 	return fmt.Sprintf("%.1f", tps), true
 }
 
-func buildAgentAnnularSectorPath(cx, cy, rIn, rOut, a0, a1 float32) *ui.Path {
+func buildAnnularSectorPath(cx, cy, rIn, rOut, a0, a1 float32) *ui.Path {
 	span := a1 - a0
 	if span <= 0.001 {
 		return &ui.Path{}
@@ -205,7 +219,8 @@ func buildAgentAnnularSectorPath(cx, cy, rIn, rOut, a0, a1 float32) *ui.Path {
 	return path.Close()
 }
 
-func agentHitTestDonutSegment(px, py, size, rIn, rOut float32, segs [4]agentContextArcSeg) int {
+// AgentHitTestDonutSegment returns the hovered slice index under (px, py), or -1.
+func AgentHitTestDonutSegment(px, py, size, rIn, rOut float32, segs [4]AgentContextArcSeg) int {
 	dx := px - size*0.5
 	dy := py - size*0.5
 	dist := float32(math.Hypot(float64(dx), float64(dy)))
@@ -217,21 +232,21 @@ func agentHitTestDonutSegment(px, py, size, rIn, rOut float32, segs [4]agentCont
 		ang += 2 * math.Pi
 	}
 	for i, s := range segs {
-		if s.active && ang >= s.start && ang <= s.end {
+		if s.Active && ang >= s.Start && ang <= s.End {
 			return i
 		}
 	}
 	bestIdx := -1
 	bestDist := float32(0.035)
 	for i, s := range segs {
-		if !s.active {
+		if !s.Active {
 			continue
 		}
 		var edgeDist float32
-		if ang < s.start {
-			edgeDist = s.start - ang
-		} else if ang > s.end {
-			edgeDist = ang - s.end
+		if ang < s.Start {
+			edgeDist = s.Start - ang
+		} else if ang > s.End {
+			edgeDist = ang - s.End
 		}
 		if edgeDist < bestDist {
 			bestDist = edgeDist
@@ -241,19 +256,20 @@ func agentHitTestDonutSegment(px, py, size, rIn, rOut float32, segs [4]agentCont
 	return bestIdx
 }
 
-func agentSegsFromAnim(animSegs [4][2]float32) [4]agentContextArcSeg {
-	var out [4]agentContextArcSeg
+// AgentSegsFromAnim converts animated [4][2]float32 angle pairs into AgentContextArcSeg values.
+func AgentSegsFromAnim(animSegs [4][2]float32) [4]AgentContextArcSeg {
+	var out [4]AgentContextArcSeg
 	for i, p := range animSegs {
-		out[i] = agentContextArcSeg{
-			start:  p[0],
-			end:    p[1],
-			active: p[1]-p[0] > 0.004,
+		out[i] = AgentContextArcSeg{
+			Start:  p[0],
+			End:    p[1],
+			Active: p[1]-p[0] > 0.004,
 		}
 	}
 	return out
 }
 
-func agentSegmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, float32) {
+func segmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, float32) {
 	segIn := rIn - 0.8*lift
 	segOut := rOut + 2.6*lift
 	if hasHover && lift < 0.05 {
@@ -263,30 +279,31 @@ func agentSegmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, floa
 	return segIn, segOut
 }
 
-type agentStippledDonutOpts struct {
-	r             ui.Rect
-	dark          bool
-	p             kit.Palette
-	tones         agentTones
-	cats          [4]agentContextCategory
-	animSegs      [4][2]float32
-	weights       [4]float32
-	lifts         [4]float32
-	hoveredIdx    int
-	sweepProgress float32
-	fallbackFrac  float32
-	fallbackCol   ui.Color
+// AgentStippledDonutOpts configures DrawAgentStippledDonut rendering.
+type AgentStippledDonutOpts struct {
+	R             ui.Rect
+	Dark          bool
+	P             Palette
+	Tones         AgentTones
+	Cats          [4]AgentContextCategory
+	AnimSegs      [4][2]float32
+	Weights       [4]float32
+	Lifts         [4]float32
+	HoveredIdx    int
+	SweepProgress float32
+	FallbackFrac  float32
+	FallbackCol   ui.Color
 }
 
-func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
+// DrawAgentStippledDonut draws the stippled pixel-lattice context occupancy donut.
+func DrawAgentStippledDonut(pt *ui.Painter, o AgentStippledDonutOpts) {
 	r, dark, p, tones, cats, animSegs, weights, lifts, hoveredIdx, sweepProgress, fallbackFrac, fallbackCol :=
-		o.r, o.dark, o.p, o.tones, o.cats, o.animSegs, o.weights, o.lifts, o.hoveredIdx, o.sweepProgress, o.fallbackFrac, o.fallbackCol
+		o.R, o.Dark, o.P, o.Tones, o.Cats, o.AnimSegs, o.Weights, o.Lifts, o.HoveredIdx, o.SweepProgress, o.FallbackFrac, o.FallbackCol
 	cx := r.X + r.W*0.5
 	cy := r.Y + r.H*0.5
 	const rIn = float32(37.0)
 	const rOut = float32(58.5)
 
-	// Recessed 360-degree annular well with crisp inner and outer guide rims.
 	wellFill := ui.RGBA(0, 0, 0, 0.28)
 	innerRim := ui.RGBA(255, 255, 255, 0.09)
 	outerRim := ui.RGBA(255, 255, 255, 0.13)
@@ -295,19 +312,17 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 		innerRim = p.Text.Alpha(0.11)
 		outerRim = p.Text.Alpha(0.13)
 	}
-	pt.FillPath(buildAgentAnnularSectorPath(cx, cy, rIn, rOut, 0, 2*math.Pi), wellFill)
+	pt.FillPath(buildAnnularSectorPath(cx, cy, rIn, rOut, 0, 2*math.Pi), wellFill)
 	pt.StrokePath((&ui.Path{}).Circle(cx, cy, rIn), 0.85, innerRim)
 	pt.StrokePath((&ui.Path{}).Circle(cx, cy, rOut), 0.85, outerRim)
 
-	segs := agentSegsFromAnim(animSegs)
+	segs := AgentSegsFromAnim(animSegs)
 	var maxActiveEnd float32
 	for _, s := range segs {
-		if s.active && s.end > maxActiveEnd {
-			maxActiveEnd = s.end
+		if s.Active && s.End > maxActiveEnd {
+			maxActiveEnd = s.End
 		}
 	}
-	// When a provider reports total occupancy without category breakdown, render a single
-	// neutral occupancy arc so the donut reflects usage without mislabeling it as uncached.
 	useFallbackArc := maxActiveEnd <= 0.004 && fallbackFrac > 0.002
 	var fallbackEnd float32
 	if useFallbackArc {
@@ -317,30 +332,28 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 		if !dark {
 			fillAlpha = 0.125
 		}
-		pt.FillPath(buildAgentAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), fallbackCol.Alpha(fillAlpha))
+		pt.FillPath(buildAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), fallbackCol.Alpha(fillAlpha))
 	}
 
-	// Wedge ambient tint bed and subtle outward glow behind the lifted active slice.
 	for i, s := range segs {
-		if !s.active {
+		if !s.Active {
 			continue
 		}
 		w := weights[i]
 		lift := lifts[i]
-		segIn, segOut := agentSegmentRadii(rIn, rOut, lift, w, hoveredIdx >= 0)
+		segIn, segOut := segmentRadii(rIn, rOut, lift, w, hoveredIdx >= 0)
 		fillAlpha := float32(0.085)
 		if !dark {
 			fillAlpha = 0.125
 		}
 		if lift > 0.02 {
 			fillAlpha += 0.085 * lift
-			haloPath := buildAgentAnnularSectorPath(cx, cy, max(segIn-1.0, rIn-2.0), segOut+1.4, s.start, s.end)
-			pt.StrokePath(haloPath, 3.0, cats[i].color.Alpha(0.18*lift))
+			haloPath := buildAnnularSectorPath(cx, cy, max(segIn-1.0, rIn-2.0), segOut+1.4, s.Start, s.End)
+			pt.StrokePath(haloPath, 3.0, cats[i].Color.Alpha(0.18*lift))
 		}
-		pt.FillPath(buildAgentAnnularSectorPath(cx, cy, segIn, segOut, s.start, s.end), cats[i].color.Alpha(min(fillAlpha*w, 0.30)))
+		pt.FillPath(buildAnnularSectorPath(cx, cy, segIn, segOut, s.Start, s.End), cats[i].Color.Alpha(min(fillAlpha*w, 0.30)))
 	}
 
-	// Fine pixel-matrix lattice inside active wedges plus structured architectural free-arc micro-dots.
 	const pitch = float32(2.45)
 	const halfCells = 25
 	baseDotMin, baseDotSpan := float32(0.36), float32(0.58)
@@ -369,10 +382,10 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 			hitIdx := -1
 			var hitIn, hitOut float32
 			for i, s := range segs {
-				if !s.active || ang < s.start+0.008 || ang > s.end-0.008 {
+				if !s.Active || ang < s.Start+0.008 || ang > s.End-0.008 {
 					continue
 				}
-				segIn, segOut := agentSegmentRadii(rIn, rOut, lifts[i], weights[i], hoveredIdx >= 0)
+				segIn, segOut := segmentRadii(rIn, rOut, lifts[i], weights[i], hoveredIdx >= 0)
 				if dist >= segIn+1.4 && dist <= segOut-1.4 {
 					hitIdx = i
 					hitIn = segIn
@@ -402,7 +415,7 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 				w := weights[hitIdx]
 				alpha := (baseDotMin + baseDotSpan*jitter) * rimBoost * (1.0 + frontierBoost) * min(max(w, 0.24), 1.38)
 				sz := float32(1.32) + 0.46*jitter + 0.22*lift + 0.24*frontierBoost
-				pt.Fill(ui.Rect{X: px - sz*0.5, Y: py - sz*0.5, W: sz, H: sz}, cats[hitIdx].color.Alpha(min(alpha, 1.0)), 0.45)
+				pt.Fill(ui.Rect{X: px - sz*0.5, Y: py - sz*0.5, W: sz, H: sz}, cats[hitIdx].Color.Alpha(min(alpha, 1.0)), 0.45)
 			} else if useFallbackArc && ang >= 0.008 && ang <= fallbackEnd-0.008 && dist >= rIn+1.4 && dist <= rOut-1.4 {
 				if (h % 12) >= 10 {
 					continue
@@ -426,17 +439,16 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 		if !dark {
 			strokeAlpha = 0.66
 		}
-		pt.StrokePath(buildAgentAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), 0.95, fallbackCol.Alpha(strokeAlpha))
+		pt.StrokePath(buildAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), 0.95, fallbackCol.Alpha(strokeAlpha))
 	}
 
-	// Crisp perimeter contours on top of the pixel lattice; lifted slice steps forward in width and opacity.
 	for i, s := range segs {
-		if !s.active {
+		if !s.Active {
 			continue
 		}
 		w := weights[i]
 		lift := lifts[i]
-		segIn, segOut := agentSegmentRadii(rIn, rOut, lift, w, hoveredIdx >= 0)
+		segIn, segOut := segmentRadii(rIn, rOut, lift, w, hoveredIdx >= 0)
 		strokeW := float32(0.95) + 0.60*lift
 		alpha := float32(0.58)
 		if !dark {
@@ -447,11 +459,12 @@ func drawAgentStippledDonut(pt *ui.Painter, o agentStippledDonutOpts) {
 		} else if hoveredIdx >= 0 {
 			alpha *= max(w, 0.26)
 		}
-		pt.StrokePath(buildAgentAnnularSectorPath(cx, cy, segIn, segOut, s.start, s.end), strokeW, cats[i].color.Alpha(min(alpha, 0.98)))
+		pt.StrokePath(buildAnnularSectorPath(cx, cy, segIn, segOut, s.Start, s.End), strokeW, cats[i].Color.Alpha(min(alpha, 0.98)))
 	}
 }
 
-func drawAgentContextCategoryGlyph(pt *ui.Painter, r ui.Rect, glyph int, col ui.Color) {
+// DrawAgentContextCategoryGlyph draws the pixel micro-icon for one token category row.
+func DrawAgentContextCategoryGlyph(pt *ui.Painter, r ui.Rect, glyph int, col ui.Color) {
 	switch glyph {
 	case 0: // Cached: 2x2 pixel memory chip blocks
 		pt.Fill(ui.Rect{X: r.X + 1.0, Y: r.Y + 1.0, W: 3.1, H: 3.1}, col, 0.65)

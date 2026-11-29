@@ -7,7 +7,6 @@ import (
 	"kong/internal/agentproto"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -33,31 +32,6 @@ const (
 	gitSummaryCacheTTL       = 5 * time.Second
 	remoteGitSummaryCacheTTL = 30 * time.Second
 )
-
-func formatGitStatCount(n int) string {
-	if n < 0 {
-		n = -n
-	}
-	s := strconv.Itoa(n)
-	if len(s) <= 3 {
-		return s
-	}
-	var b strings.Builder
-	rem := len(s) % 3
-	if rem > 0 {
-		b.WriteString(s[:rem])
-		if len(s) > rem {
-			b.WriteByte(',')
-		}
-	}
-	for i := rem; i < len(s); i += 3 {
-		if i > rem {
-			b.WriteByte(',')
-		}
-		b.WriteString(s[i : i+3])
-	}
-	return b.String()
-}
 
 func (a *app) resolveWorkspaceChatBlock(win *WorkspaceWindow, blockID string) *UIBlock {
 	if a == nil {
@@ -297,15 +271,7 @@ func (a *app) invalidateGitStateForRepo(serverID, rootPath string) {
 		delete(a.agent.statCaches.gitBranchCache, qualifyServerEntityID(sid, filepath.Clean(clean)))
 	}
 	a.invalidateGitSummaryCache(sid, clean)
-	for blockID, gp := range a.paneMaps.gitChanges {
-		if gp == nil {
-			continue
-		}
-		if normalizeServerID(gp.serverID) == sid && (clean == "" || filepath.Clean(gp.rootPath) == filepath.Clean(clean)) {
-			gp.fileDiffs = make(map[string]*gitChangesFileDiffCache)
-			a.refreshGitChangesPane(blockID, true)
-		}
-	}
+	a.gitPanel().InvalidateRepo(sid, clean)
 	a.invalidateAllWindows()
 }
 
@@ -331,15 +297,7 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 	}
 
 	// Only trigger network/subprocess refreshes when an open Changes panel or open Workspace popover watches this repo.
-	for blockID, gp := range a.paneMaps.gitChanges {
-		if gp == nil {
-			continue
-		}
-		if normalizeServerID(gp.serverID) == sid && filepath.Clean(gp.rootPath) == cleanRoot {
-			gp.fileDiffs = make(map[string]*gitChangesFileDiffCache)
-			a.refreshGitChangesPane(blockID, true)
-		}
-	}
+	a.gitPanel().InvalidateRepo(sid, cleanRoot)
 	if a.layout != nil {
 		for blockID, pv := range a.agent.panes {
 			if pv == nil || (!pv.wsGitA.workspacePopoverOpen && !a.prefs.Interface.ThreadDetailsOpen) {

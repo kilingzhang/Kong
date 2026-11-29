@@ -137,20 +137,20 @@ func TestGitChangesErrorCardDoesNotFireRefreshDuringRender(t *testing.T) {
 	blk := wl.Blocks[win.FocusedBlockID]
 	blk.Kind = blockKindGitChanges
 	blk.ProjectID = "proj-1"
-	gp := a.ensureGitChangesPane(blk.ID)
-	gp.serverID = localServerID
-	gp.rootPath = "/tmp/repo"
-	gp.baseRef = "HEAD"
-	gp.summaryErr = "git status failed"
-	gp.hasLoaded = false
-	gp.summaryLoading = false
+	gp := a.gitPanel().EnsurePane(blk.ID)
+	gp.ServerID = localServerID
+	gp.RootPath = "/tmp/repo"
+	gp.BaseRef = "HEAD"
+	gp.SummaryErr = "git status failed"
+	gp.HasLoaded = false
+	gp.SummaryLoading = false
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme, p, m := a.applyTheme(c)
-		a.renderGitChangesBlock(c, tTheme, p, m, blk, false, 640)
+		a.gitPanel().RenderBlock(c, tTheme, p, m, blk.ID, false, 640)
 	}, 720, 480)
 	tt.Frame()
-	if gp.summaryLoading {
+	if gp.SummaryLoading {
 		t.Fatalf("rendering error card must not trigger summary refresh during layout")
 	}
 	if _, ok := tt.Find(a.msg().RemoteRetry()); !ok {

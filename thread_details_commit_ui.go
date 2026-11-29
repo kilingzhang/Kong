@@ -160,10 +160,10 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 								ui.Text(c, fileItem.Path).Font(a.monoFontFamily()).FontSize(11.5).TextColor(p.Text).
 									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if fileItem.Additions > 0 {
-									ui.Text(c, "+"+formatGitStatCount(fileItem.Additions)).FontSize(10.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
+									ui.Text(c, "+"+kit.FormatGitStatCount(fileItem.Additions)).FontSize(10.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
 								}
 								if fileItem.Deletions > 0 {
-									ui.Text(c, "-"+formatGitStatCount(fileItem.Deletions)).FontSize(10.5).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
+									ui.Text(c, "-"+kit.FormatGitStatCount(fileItem.Deletions)).FontSize(10.5).TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 								}
 							})
 							row.OnClick(func() {

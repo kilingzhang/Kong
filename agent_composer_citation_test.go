@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -29,8 +30,8 @@ func TestAgentComposerCitationKeyboardEditing(t *testing.T) {
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 
 	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
-	citation := serializeAssistantCitation(assistantCitation{
-		Version: assistantCitationVersion, EnvironmentID: "local", ThreadID: sess.ID,
+	citation := citation.Serialize(citation.Citation{
+		Version: citation.Version, EnvironmentID: "local", ThreadID: sess.ID,
 		MessageID: "a1", Text: "原文", Start: 0, End: 2,
 	})
 	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Text: "前置 " + citation}
@@ -79,8 +80,8 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	}
 	pv := a.agent.ensurePaneView(sideBlock)
 	const quote = "QA parent reply"
-	pv.draft = "Look at " + serializeAssistantCitation(assistantCitation{
-		Version: assistantCitationVersion, EnvironmentID: "local", ThreadID: parent.ID,
+	pv.draft = "Look at " + citation.Serialize(citation.Citation{
+		Version: citation.Version, EnvironmentID: "local", ThreadID: parent.ID,
 		MessageID: "a1", Text: quote, Start: 0, End: len(quote),
 	})
 

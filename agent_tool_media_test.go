@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/kit"
 )
 
 func TestAgentToolFileResultPreviews(t *testing.T) {
@@ -129,7 +130,7 @@ func TestAgentToolVideoPosterReadsHTTPFile(t *testing.T) {
 		http.ServeFile(w, r, "resources/preview-demos/demo.mp4")
 	}))
 	defer server.Close()
-	src := loadAgentToolVideoPoster(server.URL + "/demo.mp4")
+	src := kit.LoadVideoPoster(server.URL + "/demo.mp4")
 	w, h := ui.ImageSize(src)
 	if w <= 0 || h <= 0 {
 		t.Fatalf("expected a usable poster decoded from an HTTP media source, got %.0f×%.0f", w, h)

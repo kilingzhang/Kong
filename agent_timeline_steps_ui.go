@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -753,7 +754,7 @@ func (a *app) renderAgentComposerCitations(
 			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.citation, nil) })
 
 			editLabel := tx.AgentCitationAddComment()
-			if assistantCitationComment(match.citation) != "" {
+			if citation.Comment(match.citation) != "" {
 				editLabel = tx.AgentCitationEditComment()
 			}
 			edit := ui.ButtonBase(c.Key("composer-citation-comment-" + key)).

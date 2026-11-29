@@ -349,7 +349,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			onDeleteBlock: func(blockID string) {
 				a.explorer().DestroyFilePreviewPane(blockID)
 				a.explorer().DestroyExplorerPane(blockID)
-				a.destroyGitChangesPane(blockID)
+				a.gitPanel().DestroyPane(blockID)
 				a.destroyRightPanelPane(blockID)
 				delete(a.agent.panes, blockID)
 			},

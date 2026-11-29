@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"strings"
 	"sync"
 	"time"
@@ -692,9 +693,9 @@ func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentprot
 		pid = translationPluginID
 	}
 	if ev.Overlay.Kind == "user_translation" {
-		sentClean := restoreAssistantCitationsInPrompt(ev.Overlay.Translated)
+		sentClean := citation.RestoreInPrompt(ev.Overlay.Translated)
 		origCopy := *ev.Overlay
-		origCopy.OriginalText = restoreAssistantCitationsInPrompt(origCopy.OriginalText)
+		origCopy.OriginalText = citation.RestoreInPrompt(origCopy.OriginalText)
 		a.recordPendingUserTranslation(ev.SessionID, "", sentClean, &origCopy, "")
 	}
 	var target *agentRenderItem
@@ -710,9 +711,9 @@ func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentprot
 		}
 	}
 	if target == nil && ev.Overlay.Kind == "user_translation" && strings.TrimSpace(ev.Overlay.Translated) != "" {
-		wantRestored := restoreAssistantCitationsInPrompt(ev.Overlay.Translated)
+		wantRestored := citation.RestoreInPrompt(ev.Overlay.Translated)
 		want := strings.TrimSpace(wantRestored)
-		orig := strings.TrimSpace(restoreAssistantCitationsInPrompt(ev.Overlay.OriginalText))
+		orig := strings.TrimSpace(citation.RestoreInPrompt(ev.Overlay.OriginalText))
 		rawWant := strings.TrimSpace(ev.Overlay.Translated)
 		rawOrig := strings.TrimSpace(ev.Overlay.OriginalText)
 		for i := len(sv.items) - 1; i >= 0; i-- {

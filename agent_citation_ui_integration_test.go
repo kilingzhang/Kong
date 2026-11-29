@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	citpkg "kong/internal/citation"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,14 +31,14 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	citation := assistantCitation{
-		Version:       assistantCitationVersion,
+	citation := citpkg.Citation{
+		Version:       citpkg.Version,
 		EnvironmentID: localServerID,
 		ThreadID:      sess.ID,
 		MessageID:     "a0",
 		Text:          "quoted answer from the earlier reply",
 		Start:         0,
-		End:           assistantCitationRuneLen("quoted answer from the earlier reply"),
+		End:           citpkg.RuneLen("quoted answer from the earlier reply"),
 	}
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.items = []*agentRenderItem{
@@ -46,7 +47,7 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 			Text: "quoted answer from the earlier reply"},
 		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "And this?"},
 		{ID: "a2", TurnID: "t2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
-			Text: "Here is the follow-up.\n\n" + serializeAssistantCitation(citation) + "\n\nDone."},
+			Text: "Here is the follow-up.\n\n" + citpkg.Serialize(citation) + "\n\nDone."},
 	}
 	sv.contentSeq++
 	tt.Frame()
@@ -101,18 +102,18 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 
-	citation := assistantCitation{
-		Version:       assistantCitationVersion,
+	citation := citpkg.Citation{
+		Version:       citpkg.Version,
 		EnvironmentID: localServerID,
 		ThreadID:      sess.ID,
 		MessageID:     "a0",
 		Text:          "quoted answer",
 		Start:         0,
-		End:           assistantCitationRuneLen("quoted answer"),
+		End:           citpkg.RuneLen("quoted answer"),
 	}
-	link := serializeAssistantCitation(citation)
+	link := citpkg.Serialize(citation)
 	original := "Compare " + link + " with this."
-	expanded := expandAssistantCitationsForProvider(original)
+	expanded := citpkg.ExpandForProvider(original)
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.items = []*agentRenderItem{{
@@ -157,8 +158,8 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 			citation := assistantCitationTestValue()
 			comment := "Does this also apply to the other setting?"
 			citation.Comment = &comment
-			prompt := serializeAssistantCitation(citation)
-			wire := expandAssistantCitationsForProvider(prompt)
+			prompt := citpkg.Serialize(citation)
+			wire := citpkg.ExpandForProvider(prompt)
 
 			sv := a.agent.ensureSessionView(sessionID)
 			pending := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
@@ -220,8 +221,8 @@ func TestAgentSentCitationCard(t *testing.T) {
 	const quote = "the marked passage"
 	const suffix = ", alongside additional detail."
 	comment := "Explain the reason for that choice."
-	citation := assistantCitation{
-		Version:       assistantCitationVersion,
+	citation := citpkg.Citation{
+		Version:       citpkg.Version,
 		EnvironmentID: localServerID,
 		ThreadID:      sess.ID,
 		MessageID:     "source",
@@ -236,7 +237,7 @@ func TestAgentSentCitationCard(t *testing.T) {
 	sv.items = []*agentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "First question"},
 		{ID: "source", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: prefix + quote + suffix},
-		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "Follow-up " + serializeAssistantCitation(citation) + " Additional request"},
+		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "Follow-up " + citpkg.Serialize(citation) + " Additional request"},
 	}
 	sv.contentSeq++
 	tt.Frame()
@@ -245,7 +246,7 @@ func TestAgentSentCitationCard(t *testing.T) {
 	card, okCard := tt.AccessByRole(ui.RoleLink, "Citation")
 	commentText, okComment := findAccessContaining(tt, comment)
 	after, okAfter := findAccessContaining(tt, "Additional request")
-	if !okBefore || !okCard || !okComment || !okAfter || hasAccessContaining(tt, assistantCitationHrefPrefix) {
+	if !okBefore || !okCard || !okComment || !okAfter || hasAccessContaining(tt, citpkg.HrefPrefix) {
 		t.Fatal("sent message must render text, a citation card, and a comment without exposing the encoded link")
 	}
 	if before.Bounds.Y >= card.Bounds.Y || card.Bounds.Y+card.Bounds.H > commentText.Bounds.Y || commentText.Bounds.Y >= after.Bounds.Y {
@@ -289,8 +290,8 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	citation := assistantCitationTestValue()
 	comment := "Yes, use this approach."
 	citation.Comment = &comment
-	prompt := serializeAssistantCitation(citation)
-	wire := expandAssistantCitationsForProvider(prompt)
+	prompt := citpkg.Serialize(citation)
+	wire := citpkg.ExpandForProvider(prompt)
 
 	const turnID = "turn-1"
 	sv := a.agent.ensureSessionView(sess.ID)
@@ -307,7 +308,7 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	})
 
 	got := sv.items[0].Text
-	if strings.Contains(got, "<assistant_citations>") || !strings.Contains(got, assistantCitationHrefPrefix) {
+	if strings.Contains(got, "<assistant_citations>") || !strings.Contains(got, citpkg.HrefPrefix) {
 		t.Fatalf("hydrate kept the provider prompt instead of restoring the citation link: %q", got)
 	}
 	tt.Frame()
@@ -320,8 +321,8 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 	citation := assistantCitationTestValue()
 	comment := "Yes, use this approach."
 	citation.Comment = &comment
-	prompt := serializeAssistantCitation(citation)
-	wire := expandAssistantCitationsForProvider(prompt)
+	prompt := citpkg.Serialize(citation)
+	wire := citpkg.ExpandForProvider(prompt)
 
 	a := newApp()
 	const sessionID = "citation-queue"
@@ -341,14 +342,14 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 			break
 		}
 	}
-	if got == "" || strings.Contains(got, "<assistant_citations>") || !strings.Contains(got, assistantCitationHrefPrefix) {
+	if got == "" || strings.Contains(got, "<assistant_citations>") || !strings.Contains(got, citpkg.HrefPrefix) {
 		t.Fatalf("queued dispatch rendered the provider prompt instead of the citation link: %q", got)
 	}
 }
 
-func assistantCitationTestValue() assistantCitation {
-	return assistantCitation{
-		Version:       assistantCitationVersion,
+func assistantCitationTestValue() citpkg.Citation {
+	return citpkg.Citation{
+		Version:       citpkg.Version,
 		EnvironmentID: "environment/remote",
 		ThreadID:      "thread:one",
 		MessageID:     "assistant?one",

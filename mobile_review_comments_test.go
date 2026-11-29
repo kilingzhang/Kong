@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/ui/chat/gitpanel"
 )
 
 func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
@@ -36,12 +37,12 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	}
 	win.FocusedBlockID = diffBlk.ID
 
-	gp := a.ensureGitChangesPane(diffBlk.ID)
-	gp.serverID = localServerID
-	gp.rootPath = proj.RootPath
-	gp.hasLoaded = true
-	gp.selectedPath = "mobile_app.go"
-	gp.summary = kongrpc.FSGitSummaryOutput{
+	gp := a.gitPanel().EnsurePane(diffBlk.ID)
+	gp.ServerID = localServerID
+	gp.RootPath = proj.RootPath
+	gp.HasLoaded = true
+	gp.SelectedPath = "mobile_app.go"
+	gp.Summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Root:           proj.RootPath,
 		ChangedFiles:   1,
@@ -61,8 +62,8 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 		"+\tnewCall()",
 		"+\tverifyState()",
 	}, "\n")
-	gp.fileDiffs["mobile_app.go"] = &gitChangesFileDiffCache{
-		data: kit.ParsePatchPreview(sampleDiff),
+	gp.FileDiffs["mobile_app.go"] = &gitpanel.FileDiffCache{
+		Data: kit.ParsePatchPreview(sampleDiff),
 	}
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}

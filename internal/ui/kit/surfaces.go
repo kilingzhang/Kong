@@ -1,21 +1,55 @@
-package main
+package kit
 
-import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
-)
+import "github.com/egoist/mygo/ui"
 
-// splitDividerColor returns the 1pt boundary line between split panes,
-// matching the reference app's subtle content-tinted glass hairline over the window base.
-func (a *app) splitDividerColor(dark bool, p kit.Palette) ui.Color {
-	if a.material == 0 && a.prefs.Interface.GlassPanes {
+// AgentTones captures muted border/background/text colors used inside chat panes.
+type AgentTones struct {
+	Secondary    ui.Color
+	Tertiary     ui.Color
+	Rail         ui.Color
+	CardBg       ui.Color
+	CardBorder   ui.Color
+	UserBubbleBg ui.Color
+}
+
+// AgentSidebarTones holds semantic text colors for sidebar rows and headers.
+type AgentSidebarTones struct {
+	TitleActive ui.Color
+	TitleFailed ui.Color
+	TitleRecede ui.Color
+	Section     ui.Color
+	Meta        ui.Color
+}
+
+// AgentSidebarTextTones derives sidebar typography colors from t and p.
+func AgentSidebarTextTones(t *ui.Theme, p Palette) AgentSidebarTones {
+	sectionAlpha := float32(0.50)
+	recedeAlpha := float32(0.66)
+	metaAlpha := float32(0.48)
+	if t.Dark {
+		sectionAlpha = 0.54
+		recedeAlpha = 0.73
+		metaAlpha = 0.50
+	}
+	return AgentSidebarTones{
+		TitleActive: p.Text,
+		TitleFailed: p.Text.Alpha(0.95),
+		TitleRecede: p.Text.Alpha(recedeAlpha),
+		Section:     p.Text.Alpha(sectionAlpha),
+		Meta:        p.Text.Alpha(metaAlpha),
+	}
+}
+
+// SplitDividerColor returns the 1pt boundary line between split panes.
+func SplitDividerColor(material int, glassPanes, tint, dark bool, p Palette) ui.Color {
+	if material == 0 && glassPanes {
 		if dark {
-			if a.prefs.Interface.Tint {
+			if tint {
 				return p.Text.Alpha(.14)
 			}
 			return ui.RGBA(255, 255, 255, .14)
 		}
-		if a.prefs.Interface.Tint {
+		if tint {
 			return p.Text.Alpha(.055)
 		}
 		return ui.RGBA(0, 0, 0, .048)
@@ -23,17 +57,16 @@ func (a *app) splitDividerColor(dark bool, p kit.Palette) ui.Color {
 	return p.BorderStrong
 }
 
-// sidebarEdgeColor returns the hairline and width separating the sidebar from
-// the workspace canvas.
-func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
-	if a.material == 0 {
+// SidebarEdgeColor returns the hairline color and width between sidebar and workspace canvas.
+func SidebarEdgeColor(material int, tint, dark bool, p Palette) (ui.Color, float32) {
+	if material == 0 {
 		if dark {
-			if a.prefs.Interface.Tint {
+			if tint {
 				return p.Text.Alpha(.12), 1
 			}
 			return ui.RGBA(255, 255, 255, .10), 1
 		}
-		if a.prefs.Interface.Tint {
+		if tint {
 			return p.Text.Alpha(.085), 1
 		}
 		return ui.RGBA(0, 0, 0, .085), 1
@@ -41,28 +74,27 @@ func (a *app) sidebarEdgeColor(dark bool, p kit.Palette) (ui.Color, float32) {
 	return p.Border, 1
 }
 
-// mainSurfaces picks the surface ladder for the active interface style.
-// When Glass is active without glass panes, the sidebar retains its frosted
-// glass step while panes fall back to opaque theme fills.
-func (a *app) mainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color) {
-	if a.material == 0 && a.isDesktopPlatform() {
-		gSide, gActive, gInactive, gSelected := kit.GlassMainSurfaces(t.Dark, p, a.prefs.Interface.Tint)
-		if a.prefs.Interface.GlassPanes {
+// MainSurfaces selects the sidebar and pane background ladder for the active material style.
+func MainSurfaces(material int, desktop, glassPanes, tint bool, t *ui.Theme, p Palette) (sidebar, active, inactive, selected ui.Color) {
+	if material == 0 && desktop {
+		gSide, gActive, gInactive, gSelected := GlassMainSurfaces(t.Dark, p, tint)
+		if glassPanes {
 			return gSide, gActive, gInactive, gSelected
 		}
-		_, cActive, cInactive, _ := kit.AppMainSurfaces(t.Dark, p)
+		_, cActive, cInactive, _ := AppMainSurfaces(t.Dark, p)
 		return gSide, cActive, cInactive, gSelected
 	}
-	return kit.AppMainSurfaces(t.Dark, p)
+	return AppMainSurfaces(t.Dark, p)
 }
 
-func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
-	_, _, tertiary := kit.PixelAccents(t.Dark, p)
-	if a.material == 0 {
+// AgentSurfaces resolves popover, hover, composer edge, and send-button surface colors.
+func AgentSurfaces(material int, t *ui.Theme, p Palette) AgentSurfaceSpec {
+	_, _, tertiary := PixelAccents(t.Dark, p)
+	if material == 0 {
 		if t.Dark {
 			elevated := p.Canvas.Mix(ui.Hex("#ffffff"), 0.085)
 			elevated.A = 255
-			return kit.AgentSurfaceSpec{
+			return AgentSurfaceSpec{
 				PopoverBg:         elevated,
 				PopoverBorder:     p.Text.Alpha(0.14),
 				RowHover:          p.Text.Alpha(0.055),
@@ -79,7 +111,7 @@ func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 		}
 		elevated := p.Canvas.Mix(ui.Hex("#ffffff"), 0.88)
 		elevated.A = 255
-		return kit.AgentSurfaceSpec{
+		return AgentSurfaceSpec{
 			PopoverBg:         elevated,
 			PopoverBorder:     p.Text.Alpha(0.10),
 			RowHover:          p.Text.Alpha(0.045),
@@ -130,7 +162,7 @@ func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 			popoverBg.A = 255
 			rowSel = p.Text.Alpha(0.095)
 		}
-		return kit.AgentSurfaceSpec{
+		return AgentSurfaceSpec{
 			PopoverBg:         popoverBg,
 			PopoverBorder:     border,
 			RowHover:          rowHover,
@@ -177,7 +209,7 @@ func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 		rowHover = p.Text.Alpha(0.045)
 		rowSel = p.Text.Alpha(0.075)
 	}
-	return kit.AgentSurfaceSpec{
+	return AgentSurfaceSpec{
 		PopoverBg:         popoverBg,
 		PopoverBorder:     border,
 		RowHover:          rowHover,
@@ -193,21 +225,62 @@ func (a *app) agentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	}
 }
 
-func (a *app) isOverdriveMotion(c *ui.Context) bool {
-	if a == nil || a.agentMotionDisabled(c) {
-		return false
+// AgentChatTones resolves chat pane surface tones for Glass and Classic materials.
+func AgentChatTones(material int, t *ui.Theme, p Palette) AgentTones {
+	if material == 0 {
+		if t.Dark {
+			canvasWell := p.Canvas
+			if canvasWell == (ui.Color{}) {
+				canvasWell = ui.Hex("#10131e")
+			}
+			return AgentTones{
+				Secondary:    p.Text.Alpha(0.72),
+				Tertiary:     p.Text.Alpha(0.46),
+				Rail:         p.Text.Alpha(0.14),
+				CardBg:       canvasWell.Alpha(0.28),
+				CardBorder:   t.Text.Alpha(0.085),
+				UserBubbleBg: t.Text.Alpha(0.08),
+			}
+		}
+		return AgentTones{
+			Secondary:    p.Text.Alpha(0.66),
+			Tertiary:     p.Text.Alpha(0.44),
+			Rail:         p.Text.Alpha(0.13),
+			CardBg:       ui.RGBA(0, 0, 0, 0.034),
+			CardBorder:   p.Text.Alpha(0.08),
+			UserBubbleBg: p.Text.Alpha(0.048),
+		}
 	}
-	return kit.MotionMode(a.motion) == kit.MotionOverdrive
+	surf := AgentSurfaces(material, t, p)
+	if t.Dark {
+		return AgentTones{
+			Secondary:    p.Text.Mix(p.Muted, 0.55),
+			Tertiary:     p.Muted.Alpha(0.78),
+			Rail:         p.BorderStrong,
+			CardBg:       p.SurfaceSubtle,
+			CardBorder:   p.Border,
+			UserBubbleBg: surf.UserBubbleBg,
+		}
+	}
+	return AgentTones{
+		Secondary:    p.Muted,
+		Tertiary:     p.Tertiary,
+		Rail:         p.BorderStrong,
+		CardBg:       p.SurfaceSubtle,
+		CardBorder:   p.Border,
+		UserBubbleBg: surf.UserBubbleBg,
+	}
 }
 
-func (a *app) hd2dEnergyScale(c *ui.Context) float32 {
-	if a == nil || a.agentMotionDisabled(c) {
+// HD2DEnergyScale returns the motion intensity multiplier for the active MotionMode.
+func HD2DEnergyScale(mode MotionMode, disabled bool) float32 {
+	if disabled {
 		return 0
 	}
-	switch kit.MotionMode(a.motion) {
-	case kit.MotionOverdrive:
-		return kit.GoldenPhi
-	case kit.MotionNatural:
+	switch mode {
+	case MotionOverdrive:
+		return GoldenPhi
+	case MotionNatural:
 		return 0.786
 	default:
 		return 1.0

@@ -34,10 +34,9 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	tt.SetSize(1360, 860)
 	tt.Frame()
 
-	// 1. Verify closed state: maybeScheduleWireInspectorRefresh must be a strict no-op when pane is closed.
-	a.maybeScheduleWireInspectorRefresh(sess.ID, "item_completed")
-	sv := a.agent.ensureSessionView(sess.ID)
-	if sv.schedUI.wireInspectorUI != nil && sv.schedUI.wireInspectorUI.loadedOnce {
+	// 1. Verify closed state: MaybeScheduleRefresh must be a strict no-op when pane is closed.
+	a.wireInspector().MaybeScheduleRefresh(sess.ID, "item_completed")
+	if stCur := a.wireInspector().State(sess.ID); stCur != nil && stCur.LoadedOnce {
 		t.Fatalf("expected wire inspector NOT to load when split pane is closed")
 	}
 
@@ -53,10 +52,10 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	}
 
 	// Seed realistic multi-turn, multi-model snapshot matching a real heavy Codex session.
-	st := a.ensureWireInspectorUIState(sess.ID)
-	st.loadedOnce = true
-	st.loadErr = ""
-	st.snapshot = agentproto.CodexWireTraceSnapshot{
+	st := a.wireInspector().EnsureState(sess.ID)
+	st.LoadedOnce = true
+	st.LoadErr = ""
+	st.Snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		RolloutPath:     "/Users/dev/.codex/sessions/2026/11/20/rollout-" + threadID + ".jsonl",
@@ -271,8 +270,8 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	saveSchedulingRenderSnapshot(t, tt, "wire-v3-01-light-collapsed-zh")
 
 	// Level 2 (Light): expand Turn #153 (tools folded by default)
-	t153Key := wireTurnKey(st.snapshot.Turns[7])
-	st.expandedTurns[t153Key] = true
+	t153Key := fmt.Sprintf("t-%d-%s", st.Snapshot.Turns[7].Index, st.Snapshot.Turns[7].TurnID)
+	st.ExpandedTurns[t153Key] = true
 	tt.Frame()
 	expectedGroupLbl := txZh.WireInspectorToolGroupFmt("2", "2")
 	if _, found := tt.Find(expectedGroupLbl); !found {
@@ -285,8 +284,8 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 
 	// Level 3 & Level 4 (Light): expand execution group + first paired tool + compaction turn #148
 	grpID := fmt.Sprintf("%s-grp-1", t153Key)
-	st.expandedGroups[grpID] = true
-	st.expandedEntries["t153-call-1"] = true
+	st.ExpandedGroups[grpID] = true
+	st.ExpandedEntries["t153-call-1"] = true
 	tt.Frame()
 	if _, found := tt.Find(txZh.WireInspectorToolInputLabel()); !found {
 		t.Fatalf("expected paired tool Input section to render")
@@ -297,10 +296,10 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	saveSchedulingRenderSnapshot(t, tt, "wire-v3-03-light-drilldown-zh")
 
 	// Compaction breakdown snapshot (Light)
-	delete(st.expandedTurns, t153Key)
-	t148Key := wireTurnKey(st.snapshot.Turns[2])
-	st.expandedTurns[t148Key] = true
-	st.expandedEntries["t148-cmp"] = true
+	delete(st.ExpandedTurns, t153Key)
+	t148Key := fmt.Sprintf("t-%d-%s", st.Snapshot.Turns[2].Index, st.Snapshot.Turns[2].TurnID)
+	st.ExpandedTurns[t148Key] = true
+	st.ExpandedEntries["t148-cmp"] = true
 	tt.Frame()
 	if _, found := tt.Find(txZh.WireInspectorCompactionBreakdownTitle()); !found {
 		t.Fatalf("expected compaction breakdown inside expanded Turn #148")
@@ -310,18 +309,18 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	// --- DARK MODE (Obsidian Dusk) Snapshots ---
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	delete(st.expandedTurns, t148Key)
+	delete(st.ExpandedTurns, t148Key)
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "wire-v3-05-dark-collapsed-zh")
 
-	st.expandedTurns[t153Key] = true
-	st.expandedGroups[grpID] = true
-	st.expandedEntries["t153-call-1"] = true
+	st.ExpandedTurns[t153Key] = true
+	st.ExpandedGroups[grpID] = true
+	st.ExpandedEntries["t153-call-1"] = true
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "wire-v3-06-dark-drilldown-zh")
 
 	// Filter to "compaction" turns only
-	st.filterMode = "compaction"
+	st.FilterMode = "compaction"
 	tt.Frame()
 	if _, found := tt.Find("#153"); found {
 		t.Fatalf("expected non-compacted #153 to be hidden under compaction filter")
@@ -331,10 +330,10 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	}
 
 	// Verify passive TrackScroll invariant with overflowing turns
-	st.filterMode = ""
-	delete(st.expandedTurns, t153Key)
+	st.FilterMode = ""
+	delete(st.ExpandedTurns, t153Key)
 	for i := 1; i <= 25; i++ {
-		st.snapshot.Turns = append(st.snapshot.Turns, agentproto.CodexWireTurnSummary{
+		st.Snapshot.Turns = append(st.Snapshot.Turns, agentproto.CodexWireTurnSummary{
 			Index:         i,
 			TurnID:        fmt.Sprintf("turn-pad-%d", i),
 			Model:         "gpt-6.2-astra",
@@ -344,13 +343,13 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 		})
 	}
 	tt.Frame()
-	if st.scroll.MaxY <= 0 {
-		t.Fatalf("expected overflowing turn list to have MaxY > 0, got %v", st.scroll.MaxY)
+	if st.Scroll.MaxY <= 0 {
+		t.Fatalf("expected overflowing turn list to have MaxY > 0, got %v", st.Scroll.MaxY)
 	}
-	st.scroll.Y = 54
+	st.Scroll.Y = 54
 	tt.Frame()
-	if st.scroll.Y != 54 {
-		t.Fatalf("expected TrackScroll Y to remain 54 across render frames, got %v", st.scroll.Y)
+	if st.Scroll.Y != 54 {
+		t.Fatalf("expected TrackScroll Y to remain 54 across render frames, got %v", st.Scroll.Y)
 	}
 
 	// Toggle closed cleanly
@@ -393,9 +392,9 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 		ModelContextWindow:        &win258k,
 	}
 
-	st := a.ensureWireInspectorUIState(sess.ID)
-	st.loadedOnce = true
-	st.snapshot = agentproto.CodexWireTraceSnapshot{
+	st := a.wireInspector().EnsureState(sess.ID)
+	st.LoadedOnce = true
+	st.Snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        "01a1f806-1283-77f1-8712-7e62886c82b0",
 		ContextWindow:   258400,
@@ -590,11 +589,11 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	a.toggleWireInspectorSplit(blkID, sess.ID)
 	tt.Frame()
 
-	st := a.ensureWireInspectorUIState(sess.ID)
-	st.loadedOnce = true
+	st := a.wireInspector().EnsureState(sess.ID)
+	st.LoadedOnce = true
 
 	// Case A: Fully-priced mixed orchestration session (exact Mix vs Solo delta comparison + diagnostic badges + model filter + cost sort).
-	st.snapshot = agentproto.CodexWireTraceSnapshot{
+	st.Snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		ContextWindow:   258400,
@@ -679,8 +678,8 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	saveSchedulingRenderSnapshot(t, tt, "wire-eval-02-dark-mixed-zh")
 
 	// Verify sorting by cost puts #22 ($4.85) above #24 ($0.62), and model row click filters turns!
-	st.sortMode = "cost"
-	st.modelFilter = "gpt-6.2-sol"
+	st.SortMode = "cost"
+	st.ModelFilter = "gpt-6.2-sol"
 	tt.Frame()
 	if _, found := tt.Find("#24"); found {
 		t.Fatalf("expected #24 (astra only) to be hidden when filtering model gpt-6.2-sol")
@@ -693,9 +692,9 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	}
 
 	// Case B: 100% unpriced single-model session (like deepseek-v4.1-flash in 01a1fa52) -> displays "— 未定价" instead of "$0.00" + reference benchmarks!
-	st.modelFilter = ""
-	st.sortMode = ""
-	st.snapshot = agentproto.CodexWireTraceSnapshot{
+	st.ModelFilter = ""
+	st.SortMode = ""
+	st.Snapshot = agentproto.CodexWireTraceSnapshot{
 		SessionID:       sess.ID,
 		ThreadID:        threadID,
 		ContextWindow:   996000,
@@ -718,7 +717,7 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 			},
 		},
 		SingleModelEstimates: nil,
-		Turns:                st.snapshot.Turns,
+		Turns:                st.Snapshot.Turns,
 	}
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
@@ -795,7 +794,7 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 	}
 	if existing := a.findWireInspectorBlockInWindow(win, sessionID); existing != nil {
 		win.FocusedBlockID = existing.ID
-		a.fetchCodexWireTrace(sessionID, false)
+		a.wireInspector().FetchTrace(sessionID, false)
 		a.invalidateAllWindows()
 		return existing.ID
 	}
@@ -815,6 +814,7 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 	if targetChatID == "" {
 		return ""
 	}
+	const wireInspectorSplitPct float32 = 55.0
 	newID := wl.splitBlockSideWithPercent(targetChatID, "right", blockKindWireInspector, wireInspectorSplitPct)
 	if newID == "" {
 		return ""
@@ -829,7 +829,7 @@ func (a *app) ensureWireInspectorSplitOpen(chatBlockID, sessionID string) string
 			newBlk.ProjectID = chatBlk.ProjectID
 		}
 	}
-	a.fetchCodexWireTrace(sessionID, true)
+	a.wireInspector().FetchTrace(sessionID, true)
 	a.invalidateAllWindows()
 	return newID
 }

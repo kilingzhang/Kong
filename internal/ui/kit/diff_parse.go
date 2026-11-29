@@ -427,3 +427,54 @@ func PatchHunkLabel(raw string) string {
 	}
 	return raw
 }
+
+// FormatGitStatCount formats non-negative line counts with thousands separators.
+func FormatGitStatCount(n int) string {
+	if n < 0 {
+		n = -n
+	}
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+		if len(s) > rem {
+			b.WriteByte(',')
+		}
+	}
+	for i := rem; i < len(s); i += 3 {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+// DiffRowLineAndSide resolves the primary line number and diff side ("old", "new", "context") for a DiffRow.
+func DiffRowLineAndSide(row DiffRow) (line int, side string) {
+	switch row.Kind {
+	case "del":
+		if row.OldLine > 0 {
+			return row.OldLine, "old"
+		}
+	case "add":
+		if row.NewLine > 0 {
+			return row.NewLine, "new"
+		}
+	default:
+		if row.NewLine > 0 {
+			return row.NewLine, "context"
+		}
+		if row.OldLine > 0 {
+			return row.OldLine, "old"
+		}
+	}
+	if row.NewLine > 0 {
+		return row.NewLine, "new"
+	}
+	return row.OldLine, "old"
+}

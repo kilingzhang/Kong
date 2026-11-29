@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	citpkg "kong/internal/citation"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,7 +18,7 @@ import (
 )
 
 type agentCitationSelection struct {
-	citation assistantCitation
+	citation citpkg.Citation
 	tooLong  bool
 }
 
@@ -226,20 +227,20 @@ func (a *app) agentCaptureCitation(
 	if !ok {
 		return nil
 	}
-	citation, ok := assistantCitationSelector(source, start, end)
+	cit, ok := citpkg.Selector(source, start, end)
 	if !ok {
 		return nil
 	}
-	citation.Version = assistantCitationVersion
-	citation.EnvironmentID = a.blockWorkspaceServerID(blk)
-	if citation.EnvironmentID == "" {
-		citation.EnvironmentID = localServerID
+	cit.Version = citpkg.Version
+	cit.EnvironmentID = a.blockWorkspaceServerID(blk)
+	if cit.EnvironmentID == "" {
+		cit.EnvironmentID = localServerID
 	}
-	citation.ThreadID = sessionID
-	citation.MessageID = messageID
+	cit.ThreadID = sessionID
+	cit.MessageID = messageID
 	return &agentCitationSelection{
-		citation: citation,
-		tooLong:  end-start > assistantCitationMaxTextLength,
+		citation: cit,
+		tooLong:  end-start > citpkg.MaxTextLength,
 	}
 }
 
@@ -257,7 +258,7 @@ func (a *app) agentCiteSelection(c *ui.Context, pv *agentPaneView) {
 	start = max(0, min(start, len(runes)))
 	end = max(start, min(end, len(runes)))
 	citationStart := start
-	text := serializeAssistantCitation(sel.citation) + " "
+	text := citpkg.Serialize(sel.citation) + " "
 	if start > 0 && !unicode.IsSpace(runes[start-1]) {
 		text = " " + text
 		citationStart++
@@ -265,7 +266,7 @@ func (a *app) agentCiteSelection(c *ui.Context, pv *agentPaneView) {
 	chatCol := c.Resolve(pv.mdLayout.chatColHandle)
 	bounds, _ := chatCol.SelectionBounds()
 	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: start, End: end, Text: text}
-	pv.openNewAgentCitationComment(sel.citation, citationStart, start, start+assistantCitationRuneLen(text), bounds, string(runes[start:end]))
+	pv.openNewAgentCitationComment(sel.citation, citationStart, start, start+citpkg.RuneLen(text), bounds, string(runes[start:end]))
 	a.clearCitationSelectionFor(pv)
 	chatCol.ClearSelection()
 	c.Invalidate()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/labelmotion"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -237,8 +238,8 @@ func (a *app) renderRunningTurnTrace(
 		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 			MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 			renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
-			renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
-				agentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
+			labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
+				kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
 		})
 		return
 	}
@@ -291,8 +292,8 @@ func (a *app) renderRunningTurnTrace(
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineLoader(c, firstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
-				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
-					agentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
+				labelmotion.RenderMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
+					kit.AgentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
 			})
 		}
 	})
@@ -376,8 +377,8 @@ func (a *app) renderWorkedForDisclosure(
 					activeRow := row.Hovered() || row.Pressed()
 					labelCol := agentTraceLabelColor(t.Dark, p, activeRow)
 					chevCol := agentTraceMetaColor(t.Dark, p, activeRow)
-					renderAgentMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
-						agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
+					labelmotion.RenderMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
+						labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
 					renderAgentTraceChevron(c, bodyProg*90, chevCol)
 				})
 				row.OnClick(func() {

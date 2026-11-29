@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/labelmotion"
 	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
 )
@@ -154,8 +155,8 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 							sid := sampleIDs[k]
 							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
 								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
-								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
-									agentShimmerStyle(sh.dark, p, lblCol, true, false))
+								labelmotion.RenderMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
+									kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
 							})
 						}
@@ -165,16 +166,16 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 							sid := sampleIDs[k]
 							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
 								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
-								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
-									agentShimmerStyle(sh.dark, p, lblCol, true, false))
+								labelmotion.RenderMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
+									kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
 							})
 						}
 						// Chinese label row to verify CJK glow & alignment.
 						ui.Row(c.Key("demo-row-zh")).Gap(4).AlignItems(ui.Center).Children(func() {
 							renderAgentTimelineLoader(c, sampleIDs[pixelart.LoaderMatrixGlider], 13.5, sh.dark, p, false)
-							renderAgentMorphLabel(c, "demo-lbl-zh", "正在思考 4 秒", 13.5, lblCol,
-								agentShimmerStyle(sh.dark, p, lblCol, true, false))
+							labelmotion.RenderMorphLabel(c, "demo-lbl-zh", "正在思考 4 秒", 13.5, lblCol,
+								kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 						})
 					})
 				})

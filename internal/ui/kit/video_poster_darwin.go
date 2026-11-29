@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"net/url"
@@ -13,16 +13,16 @@ import (
 )
 
 // Layout of CoreMedia's CMTime on 64-bit macOS.
-type agentPosterTime struct {
+type posterTime struct {
 	value     int64
 	timescale int32
 	flags     uint32
 	epoch     int64
 }
 
-var releaseAgentPosterFrame func(objc.ID)
+var releasePosterFrame func(objc.ID)
 
-var loadAgentPosterFrameworks = sync.OnceValue(func() bool {
+var loadPosterFrameworks = sync.OnceValue(func() bool {
 	for _, framework := range []string{"AVFoundation", "AppKit"} {
 		if _, err := purego.Dlopen("/System/Library/Frameworks/"+framework+".framework/"+framework, purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
 			return false
@@ -32,12 +32,13 @@ var loadAgentPosterFrameworks = sync.OnceValue(func() bool {
 	if err != nil {
 		return false
 	}
-	purego.RegisterLibFunc(&releaseAgentPosterFrame, coreGraphics, "CGImageRelease")
+	purego.RegisterLibFunc(&releasePosterFrame, coreGraphics, "CGImageRelease")
 	return true
 })
 
-func loadAgentToolVideoPoster(source string) ui.ImageSource {
-	if !loadAgentPosterFrameworks() {
+// LoadVideoPoster extracts a single preview bitmap from a local path or media URL.
+func LoadVideoPoster(source string) ui.ImageSource {
+	if !loadPosterFrameworks() {
 		return nil
 	}
 	if filepath.IsAbs(source) {
@@ -62,11 +63,11 @@ func loadAgentToolVideoPoster(source string) ui.ImageSource {
 
 	// Copying one frame does not start playback or allocate an AVPlayer.
 	frame := generator.Send(sel("copyCGImageAtTime:actualTime:error:"),
-		agentPosterTime{timescale: 600, flags: 1}, uintptr(0), uintptr(0))
+		posterTime{timescale: 600, flags: 1}, uintptr(0), uintptr(0))
 	if frame == 0 {
 		return nil
 	}
-	defer releaseAgentPosterFrame(frame)
+	defer releasePosterFrame(frame)
 	rep := class("NSBitmapImageRep").Send(sel("alloc")).Send(sel("initWithCGImage:"), frame)
 	if rep == 0 {
 		return nil

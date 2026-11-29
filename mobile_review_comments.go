@@ -46,30 +46,6 @@ func gitReviewScopeKey(serverID, rootPath string) string {
 	return normalizeServerID(serverID) + "::" + strings.TrimSpace(rootPath)
 }
 
-func diffRowLineAndSide(row kit.DiffRow) (line int, side string) {
-	switch row.Kind {
-	case "del":
-		if row.OldLine > 0 {
-			return row.OldLine, "old"
-		}
-	case "add":
-		if row.NewLine > 0 {
-			return row.NewLine, "new"
-		}
-	default:
-		if row.NewLine > 0 {
-			return row.NewLine, "context"
-		}
-		if row.OldLine > 0 {
-			return row.OldLine, "old"
-		}
-	}
-	if row.NewLine > 0 {
-		return row.NewLine, "new"
-	}
-	return row.OldLine, "old"
-}
-
 func (a *app) reviewCommentsForScope(scopeKey string) []diffReviewComment {
 	if a == nil || scopeKey == "" || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return nil
@@ -87,7 +63,7 @@ func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row kit.DiffRow)
 	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return false
 	}
-	line, side := diffRowLineAndSide(row)
+	line, side := kit.DiffRowLineAndSide(row)
 	if line <= 0 {
 		return false
 	}
@@ -114,7 +90,7 @@ func (a *app) reviewCommentsForRow(scopeKey, filePath string, row kit.DiffRow, r
 	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return nil
 	}
-	line, side := diffRowLineAndSide(row)
+	line, side := kit.DiffRowLineAndSide(row)
 	if line <= 0 {
 		return nil
 	}
