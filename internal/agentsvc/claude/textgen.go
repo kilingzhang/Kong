@@ -128,8 +128,8 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 	binPath := ""
 	if d != nil {
 		binPath = d.executablePath()
-		if binPath == "" && d.svc != nil {
-			binPath = d.svc.ResolveClaudeBinaryPath(ctx)
+		if binPath == "" {
+			binPath = d.ResolveClaudeBinaryPath(ctx)
 		}
 	}
 	if binPath == "" {
@@ -159,22 +159,28 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 	if model == "" {
 		model = "claude-haiku-4-5"
 	}
-	if d.svc != nil {
-		cfg = d.svc.ClaudeConfigForInstance(req.InstanceID)
-		cfgDir = d.svc.ResolveClaudeConfigDirForInstance(req.InstanceID)
-		baseEnv, _ = d.svc.BuildBaseEnvironment(ctx)
-		models, routes = d.svc.ClaudeModelCatalogAndRoutesForInstance(req.InstanceID)
-	} else {
+	if d != nil && d.rt != nil {
+		cfg = d.ClaudeConfigForInstance(req.InstanceID)
+		cfgDir = d.ResolveClaudeConfigDirForInstance(req.InstanceID)
+		models, routes = d.ClaudeModelCatalogAndRoutesForInstance(req.InstanceID)
+		modelIsTextOnly = d.IsClaudeTextOnlyModel(model)
+	} else if d != nil {
 		cfg = d.currentConfigForInstance(req.InstanceID)
 		cfgDir = d.configDirForInstance(req.InstanceID)
-		baseEnv = d.baseEnv
-		if baseEnv == nil {
-			baseEnv = os.Environ()
-		}
 		if d.resolveModelsInst != nil {
 			models, routes = d.resolveModelsInst(req.InstanceID)
 		} else if d.resolveModels != nil {
 			models, routes = d.resolveModels()
+		}
+	}
+	if d != nil && d.svc != nil {
+		baseEnv, _ = d.svc.BuildBaseEnvironment(ctx)
+	} else {
+		if d != nil {
+			baseEnv = d.baseEnv
+		}
+		if baseEnv == nil {
+			baseEnv = os.Environ()
 		}
 	}
 
@@ -185,10 +191,6 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		if routed := strings.TrimSpace(routes[cat.Model]); routed != "" {
 			model = routed
 		}
-	}
-
-	if d.svc != nil {
-		modelIsTextOnly = d.svc.IsClaudeTextOnlyModel(model)
 	}
 
 	schemaJSON := ""
@@ -337,13 +339,13 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 		args = append(args, "--json-schema", spec.schemaJSON)
 	}
 
-	spawnCmd, spawnArgs, usedTrampoline := agentsvc.BuildEnvChdirTrampoline(spec.binPath, args, spec.effCwd)
+	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(spec.binPath, args, spec.effCwd)
 	cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
 	agentsvc.SetProcessGroup(cmd)
 	if !usedTrampoline && spec.effCwd != "" {
 		cmd.Dir = spec.effCwd
 	}
-	cmd.Env = agentsvc.BuildClaudeProbeEnvWithConfigured(baseEnv, spec.cfg.Env, spec.cfgDir, "")
+	cmd.Env = BuildClaudeProbeEnvWithConfigured(baseEnv, spec.cfg.Env, spec.cfgDir, "")
 
 	if useImages && len(spec.imgBlocks) > 0 {
 		content := make([]map[string]any, 0, len(spec.imgBlocks)+1)
@@ -385,8 +387,8 @@ func (d *Driver) runTextGenWithRetry(chainCtx context.Context, spec claudeTextGe
 			retryOut, retryErrOut, retryErr = executeClaudeTextGenAttempt(chainCtx, spec, baseEnv, withNoPersist, false)
 		}
 		if retryErr == nil {
-			if claudeImagesUnsupportedRE.MatchString(origDetail) && d.svc != nil {
-				d.svc.MarkClaudeTextOnlyModel(spec.model)
+			if claudeImagesUnsupportedRE.MatchString(origDetail) && d != nil {
+				d.MarkClaudeTextOnlyModel(spec.model)
 			}
 			return retryOut, retryErrOut, nil
 		}

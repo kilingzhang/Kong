@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/claude"
 	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
@@ -152,10 +153,12 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	svc.RegisterDriver(claude.NewDriver(claude.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	cfgRaw, _ := json.Marshal(agentproto.ClaudeConfig{ConfigDir: claudeCfgDir})
+	if _, err := svc.ProviderConfigure(ctx, agentproto.EngineClaude, cfgRaw); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Claude Repo", repoDir)
@@ -163,17 +166,17 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	candidates, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	candidates, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineClaude, proj.ID, false)
 	if err != nil {
-		t.Fatalf("ListExternalClaudeThreads: %v", err)
+		t.Fatalf("ProviderExternalSessionsList: %v", err)
 	}
 	if len(candidates) != 2 {
 		t.Fatalf("expected 2 Claude candidates, got %+v", candidates)
 	}
 
-	imported, snap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{id1})
+	imported, snap, err := svc.ProviderExternalSessionsSync(ctx, agentproto.EngineClaude, proj.ID, true, []string{id1})
 	if err != nil {
-		t.Fatalf("SyncExternalClaudeThreadsSelected: %v", err)
+		t.Fatalf("ProviderExternalSessionsSync: %v", err)
 	}
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Claude session, got %d", imported)
@@ -185,9 +188,9 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatalf("expected unselected %s not to be imported", id2)
 	}
 
-	after, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	after, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineClaude, proj.ID, false)
 	if err != nil {
-		t.Fatalf("ListExternalClaudeThreads(after): %v", err)
+		t.Fatalf("ProviderExternalSessionsList(after): %v", err)
 	}
 	for _, cand := range after {
 		want := cand.ThreadID == id1
@@ -317,13 +320,13 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	sums := claude.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(sums) != 1 || sums[0].SessionID != largeID || sums[0].Title != "EOF Title" || sums[0].Model != "claude-sonnet-4-6" {
 		t.Fatalf("expected head+tail scan to extract cwd, model, and EOF customTitle, got %+v", sums)
 	}
 
 	// Second call hits the stat cache cleanly.
-	cachedSums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	cachedSums := claude.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(cachedSums) != 1 || cachedSums[0].Title != "EOF Title" {
 		t.Fatalf("expected cached summary on second call, got %+v", cachedSums)
 	}
@@ -341,7 +344,7 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(largeFile, future, future)
 
-	updatedSums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	updatedSums := claude.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(updatedSums) != 1 || updatedSums[0].Title != "Renamed EOF Title" {
 		t.Fatalf("expected cache invalidation after append, got %+v", updatedSums)
 	}
@@ -352,9 +355,11 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	svc.RegisterDriver(claude.NewDriver(claude.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	cfgRaw, _ := json.Marshal(agentproto.ClaudeConfig{ConfigDir: claudeCfgDir})
+	if _, err := svc.ProviderConfigure(ctx, agentproto.EngineClaude, cfgRaw); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	if _, _, err := svc.AddProject("RepoOne", repoOne); err != nil {
@@ -363,9 +368,9 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 	if _, _, err := svc.AddProject("RepoTwo", repoTwo); err != nil {
 		t.Fatal(err)
 	}
-	allCands, err := svc.ListExternalClaudeThreads(ctx, "")
+	allCands, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineClaude, "", false)
 	if err != nil {
-		t.Fatalf("ListExternalClaudeThreads(all): %v", err)
+		t.Fatalf("ProviderExternalSessionsList(all): %v", err)
 	}
 	if len(allCands) != 2 {
 		t.Fatalf("expected 2 Claude candidates across both projects, got %+v", allCands)
@@ -396,10 +401,12 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	svc.RegisterDriver(claude.NewDriver(claude.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	cfgRaw, _ := json.Marshal(agentproto.ClaudeConfig{ConfigDir: claudeCfgDir})
+	if _, err := svc.ProviderConfigure(ctx, agentproto.EngineClaude, cfgRaw); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Resync Repo", repoDir)
@@ -407,7 +414,7 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	imported, snap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{sid})
+	imported, snap, err := svc.ProviderExternalSessionsSync(ctx, agentproto.EngineClaude, proj.ID, true, []string{sid})
 	if err != nil || imported != 1 || len(snap.Sessions) != 1 {
 		t.Fatalf("initial import failed: imported=%d sessions=%d err=%v", imported, len(snap.Sessions), err)
 	}
@@ -426,15 +433,15 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 	_ = os.Chtimes(jsonlPath, future, future)
 
 	// Bulk sync (threadIDs == nil) must NOT re-import or duplicate existing sessions.
-	bulkCount, bulkSnap, err := svc.SyncExternalClaudeThreads(ctx, proj.ID, false)
+	bulkCount, bulkSnap, err := svc.ProviderExternalSessionsSync(ctx, agentproto.EngineClaude, proj.ID, false, nil)
 	if err != nil || bulkCount != 0 || len(bulkSnap.Sessions) != 1 {
 		t.Fatalf("expected bulk sync to skip existing session, got count=%d sessions=%d err=%v", bulkCount, len(bulkSnap.Sessions), err)
 	}
 
 	// Explicit selection sync must refresh the existing session in place.
-	resynced, resyncSnap, err := svc.SyncExternalClaudeThreadsSelected(ctx, proj.ID, true, []string{sid})
+	resynced, resyncSnap, err := svc.ProviderExternalSessionsSync(ctx, agentproto.EngineClaude, proj.ID, true, []string{sid})
 	if err != nil {
-		t.Fatalf("SyncExternalClaudeThreadsSelected(resync): %v", err)
+		t.Fatalf("ProviderExternalSessionsSync(resync): %v", err)
 	}
 	if resynced != 1 {
 		t.Fatalf("expected 1 refreshed session, got %d", resynced)
@@ -463,7 +470,7 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 		t.Fatalf("expected compaction divider in turn 0, got %+v", hyd.Turns[0].Items)
 	}
 
-	cands, err := svc.ListExternalClaudeThreads(ctx, proj.ID)
+	cands, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineClaude, proj.ID, false)
 	if err != nil || len(cands) != 1 || !cands[0].AlreadyImported {
 		t.Fatalf("expected AlreadyImported=true after re-sync, got %+v err=%v", cands, err)
 	}

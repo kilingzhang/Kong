@@ -343,8 +343,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		s.invalidatePromptSuggestion(sessionID)
 		return
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
-		s.scheduleClaudeIdleCompactionTimer(sessionID)
+	if strings.EqualFold(strings.TrimSpace(status), "completed") {
+		s.NotifyDriverTurnSettled(sess)
 	}
 
 	if hasBgWork || status != "completed" || willDrainQueue || sess.IsSubagent() {

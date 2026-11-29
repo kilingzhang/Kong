@@ -155,8 +155,8 @@ func (d *Driver) reportRateLimitWindow(label string, usedPct float64, resetAt st
 	}
 }
 
-// SyntheticUsageLimits returns the latest cached simulated Fake Agent quota window, if any.
-func (d *Driver) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
+// CachedUsageLimits returns the latest cached simulated Fake Agent quota window, if any.
+func (d *Driver) CachedUsageLimits() []kongproto.ProviderAccountLimits {
 	if d == nil {
 		return nil
 	}
@@ -167,7 +167,7 @@ func (d *Driver) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
 	}
 	cp := *d.limits
 	cp.Windows = append([]kongproto.LimitWindow(nil), d.limits.Windows...)
-	return &cp
+	return []kongproto.ProviderAccountLimits{cp}
 }
 
 // Client returns the wrapped fakeagent.Client.

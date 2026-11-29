@@ -94,7 +94,7 @@ func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Pro
 			return nil, err
 		}
 		localSkills := d.svc.ListLocalAndAntigravitySkills(proj.RootPath)
-		claudeSkills, _ := d.svc.ListClaudeSkills(ctx, proj.RootPath)
+		claudeSkills, _ := d.svc.ProviderSkills(ctx, agentproto.EngineClaude, "", proj.RootPath)
 		seenLocal := make(map[string]bool, len(localSkills))
 		for _, lsk := range localSkills {
 			seenLocal[strings.ToLower(lsk.Name)] = true
@@ -133,7 +133,7 @@ func (d *Driver) ListUnionProjectSkills(ctx context.Context, proj agentproto.Pro
 	for _, sk := range out {
 		seenNames[sk.Name] = true
 	}
-	claudeSkills, _ := d.svc.ListClaudeSkills(ctx, proj.RootPath)
+	claudeSkills, _ := d.svc.ProviderSkills(ctx, agentproto.EngineClaude, "", proj.RootPath)
 	for _, csk := range claudeSkills {
 		if !seenNames[csk.Name] {
 			seenNames[csk.Name] = true

@@ -378,8 +378,8 @@ func TestClaudeWorkflowLifecycleTranscriptsAndGuards(t *testing.T) {
 			"usage":       map[string]any{"total_tokens": 4200, "tool_uses": 7, "duration_ms": 1500},
 		})
 	}()
-	if err := svc.StopClaudeTask(ctx, rootSess.ID, "wf-task-1"); err != nil {
-		t.Fatalf("StopClaudeTask: %v", err)
+	if err := svc.ProviderTaskStop(ctx, agentproto.DriverClaude, rootSess.ID, "wf-task-1"); err != nil {
+		t.Fatalf("ProviderTaskStop: %v", err)
 	}
 
 	// 6. Late task_progress attempting to flip member/coordinator back to running must be ignored.

@@ -385,17 +385,13 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 	s.extCLI.updatePolicy = nextCfg.UpdatePolicy
 	s.extCLI.checkIntervalHrs = nextCfg.CheckIntervalHours
 	rt.Config = nextCfg
-	if drv == agentproto.EngineClaude && (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) {
-		s.claude.mu.Lock()
-		s.cancelClaudeStatusRefreshesLocked()
-		s.claude.mu.Unlock()
-	}
+	binChanged := prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath
 	for _, other := range s.extCLI.runtimes {
 		other.Config.UpdatePolicy = nextCfg.UpdatePolicy
 		other.Config.CheckIntervalHours = nextCfg.CheckIntervalHours
 		other.Config.AutoUpdateEngines = nextCfg.AutoUpdateEngines
 	}
-	if (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) && rt.Phase == agentproto.BinaryPhaseFailed {
+	if binChanged && rt.Phase == agentproto.BinaryPhaseFailed {
 		rt.Phase = agentproto.BinaryPhaseIdle
 		rt.ErrorKind = ""
 		rt.ErrorDetail = ""
@@ -413,6 +409,9 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 
+	if binChanged {
+		s.NotifyExternalCLIBinaryChanged(drv)
+	}
 	s.maybeBroadcastExternalCLIState(st)
 	return st, nil
 }

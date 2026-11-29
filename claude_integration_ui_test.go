@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/claude"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 )
@@ -452,6 +453,8 @@ func TestClaudeRealLocalCLIProbeSmoke(t *testing.T) {
 		t.Fatalf("agentsvc.New: %v", err)
 	}
 	defer svc.Close()
+	drv := claude.NewDriver(claude.Options{Service: svc})
+	svc.RegisterDriver(drv)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -463,7 +466,7 @@ func TestClaudeRealLocalCLIProbeSmoke(t *testing.T) {
 		t.Fatalf("ConfigureExternalCLIBinary: %v", err)
 	}
 
-	st, err := svc.RefreshClaudeStatus(ctx, true)
+	st, err := drv.RefreshClaudeStatus(ctx, true)
 	if err != nil {
 		t.Fatalf("real RefreshClaudeStatus failed: %v (status=%+v)", err, st)
 	}

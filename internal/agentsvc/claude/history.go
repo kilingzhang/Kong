@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"bufio"
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -156,113 +157,6 @@ func cleanClaudeTranscriptUserText(raw string) string {
 // Kong injects into the provider prompt. The provider history only stores the
 // flattened text, so restoring it verbatim would show raw paths instead of the
 // image gallery and file chips the user saw before restarting.
-func parseClaudeAttachedFilesPrompt(text string) (string, []agentproto.MediaInput) {
-	lines := strings.Split(text, "\n")
-	for headerIdx := range lines {
-		if !strings.EqualFold(strings.TrimSpace(lines[headerIdx]), "Attached files:") {
-			continue
-		}
-		listEnd := headerIdx + 1
-		for listEnd < len(lines) {
-			line := strings.TrimSpace(lines[listEnd])
-			if strings.HasPrefix(line, "- ") || line == "-" {
-				listEnd++
-				continue
-			}
-			break
-		}
-		if listEnd == headerIdx+1 {
-			continue
-		}
-
-		media := make([]agentproto.MediaInput, 0, listEnd-headerIdx-1)
-		seen := make(map[string]bool, listEnd-headerIdx-1)
-		for _, line := range lines[headerIdx+1 : listEnd] {
-			item, ok := parseClaudeAttachedFileRef(line)
-			if !ok || seen[item.Path] {
-				continue
-			}
-			seen[item.Path] = true
-			media = append(media, item)
-		}
-		if len(media) == 0 {
-			continue
-		}
-
-		removeStart, removeEnd := headerIdx, listEnd
-		hasFollowingContent := false
-		for i := listEnd; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) != "" {
-				hasFollowingContent = true
-				break
-			}
-		}
-		if hasFollowingContent {
-			if removeEnd < len(lines) && strings.TrimSpace(lines[removeEnd]) == "" {
-				removeEnd++
-			}
-		} else if removeStart > 0 && strings.TrimSpace(lines[removeStart-1]) == "" {
-			removeStart--
-		}
-		bodyLines := make([]string, 0, len(lines)-(removeEnd-removeStart))
-		bodyLines = append(bodyLines, lines[:removeStart]...)
-		bodyLines = append(bodyLines, lines[removeEnd:]...)
-		body := strings.TrimRight(strings.Join(bodyLines, "\n"), " \t\r\n")
-		return body, media
-	}
-	return text, nil
-}
-
-func parseClaudeAttachedFileRef(line string) (agentproto.MediaInput, bool) {
-	ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
-	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.HasPrefix(ref, "[") && !strings.HasPrefix(strings.ToLower(ref), "[attached ") {
-		return agentproto.MediaInput{}, false
-	}
-
-	kind := ""
-	for _, prefix := range []struct {
-		text string
-		kind string
-	}{
-		{"[attached image is saved at:", agentproto.MediaKindLocalImage},
-		{"[attached pdf is saved at:", agentproto.MediaKindFile},
-	} {
-		lower := strings.ToLower(ref)
-		if strings.HasPrefix(lower, prefix.text) && strings.HasSuffix(ref, "]") {
-			ref = strings.TrimSpace(ref[len(prefix.text) : len(ref)-1])
-			kind = prefix.kind
-			break
-		}
-	}
-	if kind == "" {
-		if idx := strings.LastIndex(ref, " (extracted text saved at: "); idx >= 0 && strings.HasSuffix(ref, ")") {
-			ref = strings.TrimSpace(ref[:idx])
-		}
-	}
-	if ref == "" || !filepath.IsAbs(ref) {
-		return agentproto.MediaInput{}, false
-	}
-	if kind == "" {
-		kind = claudeAttachmentMediaKind(ref)
-	}
-	return agentproto.MediaInput{
-		Kind: kind,
-		Path: ref,
-		Name: filepath.Base(ref),
-	}, true
-}
-
-func claudeAttachmentMediaKind(path string) string {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp":
-		return agentproto.MediaKindLocalImage
-	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".webm", ".opus":
-		return agentproto.MediaKindLocalAudio
-	default:
-		return agentproto.MediaKindFile
-	}
-}
 
 type transcriptUUIDEntry struct {
 	uuid string
@@ -572,7 +466,7 @@ func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, 
 							st.curTurn.CompletedAtMs = tsMs
 						}
 						if idx, ok := st.toolIndex[blk.ToolUseID]; ok && idx < len(st.curTurn.Items) {
-							st.curTurn.Items[idx].Output = truncateHeadTailUTF8Bytes(outText, maxItemOutputBytes)
+							st.curTurn.Items[idx].Output = agentsvc.TruncateHeadTailUTF8Bytes(outText, agentsvc.MaxItemOutputBytes)
 							if tsMs > 0 {
 								st.curTurn.Items[idx].CompletedAtMs = tsMs
 								if st.curTurn.Items[idx].StartedAtMs > 0 && tsMs > st.curTurn.Items[idx].StartedAtMs {
@@ -622,7 +516,7 @@ func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, 
 				}
 				return
 			}
-			joined, media := parseClaudeAttachedFilesPrompt(joined)
+			joined, media := agentsvc.ParseAttachedFilesPrompt(joined)
 			if joined != "" || hasMedia || len(media) > 0 {
 				st.startUserTurn(rec.UUID, joined, media, tsMs, rec.onSpine)
 			}
@@ -645,7 +539,7 @@ func (st *claudeTranscriptParseState) applyUserRecord(rec claudeTranscriptLine, 
 				}
 				return
 			}
-			txt, media := parseClaudeAttachedFilesPrompt(txt)
+			txt, media := agentsvc.ParseAttachedFilesPrompt(txt)
 			if txt != "" || len(media) > 0 {
 				st.startUserTurn(rec.UUID, txt, media, tsMs, rec.onSpine)
 			}
@@ -660,7 +554,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 	if st.curTurn == nil {
 		st.itemSeq++
 		st.curTurn = &agentproto.HydrateTurn{
-			TurnID:      firstNonEmptyString(rec.UUID, fmt.Sprintf("claude-hist-turn-%d", st.itemSeq)),
+			TurnID:      agentsvc.FirstNonEmptyString(rec.UUID, fmt.Sprintf("claude-hist-turn-%d", st.itemSeq)),
 			Status:      "completed",
 			StartedAtMs: tsMs,
 		}
@@ -709,7 +603,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 				continue
 			}
 			st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
-				ID:          firstNonEmptyString(blk.ID, fmt.Sprintf("%s-thought-%d", st.curTurn.TurnID, st.itemSeq)),
+				ID:          agentsvc.FirstNonEmptyString(blk.ID, fmt.Sprintf("%s-thought-%d", st.curTurn.TurnID, st.itemSeq)),
 				Kind:        "thought",
 				ThoughtText: blk.Thinking,
 				StartedAtMs: tsMs,
@@ -720,7 +614,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 				continue
 			}
 			st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
-				ID:            firstNonEmptyString(blk.ID, fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq)),
+				ID:            agentsvc.FirstNonEmptyString(blk.ID, fmt.Sprintf("%s-assistant-%d", st.curTurn.TurnID, st.itemSeq)),
 				Kind:          "assistant",
 				Text:          blk.Text,
 				StartedAtMs:   tsMs,
@@ -728,7 +622,7 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 				Status:        "completed",
 			})
 		case "tool_use":
-			toolID := firstNonEmptyString(blk.ID, fmt.Sprintf("%s-tool-%d", st.curTurn.TurnID, st.itemSeq))
+			toolID := agentsvc.FirstNonEmptyString(blk.ID, fmt.Sprintf("%s-tool-%d", st.curTurn.TurnID, st.itemSeq))
 			item, emit, trackResult := buildClaudeTranscriptToolItem(toolID, blk.Name, blk.Input, tsMs)
 			if !emit {
 				continue
@@ -791,7 +685,7 @@ func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMess
 		if json.Unmarshal(rawInput, &in) != nil {
 			return agentproto.TurnItem{}, false, false
 		}
-		planMD := firstNonEmptyString(in.Plan, in.Markdown, in.Content)
+		planMD := agentsvc.FirstNonEmptyString(in.Plan, in.Markdown, in.Content)
 		if planMD == "" {
 			return agentproto.TurnItem{}, false, false
 		}
@@ -864,7 +758,7 @@ func ReadClaudeTranscriptTurns(configDir, nativeSessionID string) ([]agentproto.
 			if rec.Subtype == "compact_boundary" && st.curTurn != nil {
 				st.itemSeq++
 				st.curTurn.Items = append(st.curTurn.Items, agentproto.TurnItem{
-					ID:          firstNonEmptyString(rec.UUID, fmt.Sprintf("%s-compact-%d", st.curTurn.TurnID, st.itemSeq)),
+					ID:          agentsvc.FirstNonEmptyString(rec.UUID, fmt.Sprintf("%s-compact-%d", st.curTurn.TurnID, st.itemSeq)),
 					Kind:        "compaction",
 					StartedAtMs: tsMs,
 					Status:      "completed",

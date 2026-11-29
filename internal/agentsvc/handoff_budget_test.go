@@ -245,7 +245,7 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 				},
 			})
 		}
-		svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+		svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 			SessionID: sess.ID,
 			ThreadID:  "agy-src-thread-1",
 			Turns:     bigTurns,
@@ -377,7 +377,7 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateSessionWithOptions: %v", err)
 		}
-		svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+		svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 			SessionID: sess.ID,
 			ThreadID:  "agy-thread-native-1",
 			Turns: []agentproto.HydrateTurn{
@@ -519,7 +519,7 @@ func TestDeepAuditEdgeCasesBusyForkUnsentRollbackOversizedAnchorAndReplayStrip(t
 	if err != nil {
 		t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
-	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-busy-src-1",
 		Turns: []agentproto.HydrateTurn{

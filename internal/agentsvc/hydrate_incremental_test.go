@@ -99,7 +99,7 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 
 	// Antigravity: save populates memory cache + stamp; load hits cache; external
 	// disk modification invalidates cache immediately.
-	agyDoc := persistedSessionHistory{
+	agyDoc := PersistedSessionHistory{
 		SessionID: "sess-agy-1",
 		ThreadID:  "thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -133,7 +133,7 @@ func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	}
 
 	// Claude: same stamp validation check.
-	clDoc := persistedSessionHistory{
+	clDoc := PersistedSessionHistory{
 		SessionID: "sess-cl-1",
 		ThreadID:  "cl-thr-1",
 		Turns: []agentproto.HydrateTurn{

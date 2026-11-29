@@ -253,7 +253,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	claudeSkills, err := srv.agent.ListClaudeSkills(ctx, projDir)
+	claudeSkills, err := srv.agent.ProviderSkills(ctx, agentproto.EngineClaude, "", projDir)
 	if err != nil {
 		t.Fatalf("ListClaudeSkills: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}, &cfgOut); err != nil {
 		t.Fatalf("plugin.configure project override: %v", err)
 	}
-	claudeSkillsAfter, _ := srv.agent.ListClaudeSkills(ctx, projDir)
+	claudeSkillsAfter, _ := srv.agent.ProviderSkills(ctx, agentproto.EngineClaude, "", projDir)
 	afterNames := make(map[string]bool)
 	for _, sk := range claudeSkillsAfter {
 		afterNames[sk.Name] = true

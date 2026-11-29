@@ -378,7 +378,7 @@ Kong/
 - [x] **Stage 1.1**：将 `internal/kongrpc` 中 48 个非 RPC 文件拆入 `internal/transport/remotertp`、`internal/transport/meshconn`、`internal/daemonctl`，统一配置路径与日志轮转入口
 - [x] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`
 - [ ] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动
-- [ ] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
+- [x] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
 - [ ] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
 - [ ] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
 - [ ] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名

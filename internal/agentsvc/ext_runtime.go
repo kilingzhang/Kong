@@ -166,7 +166,7 @@ func (s *Service) MergedRuntimePath(ctx context.Context) string {
 func (s *Service) InvalidateAllExtensionCaches() {
 	s.invalidateSkillsCache()
 	s.syncAntigravitySkillConfig(false)
-	s.invalidateClaudeProbeCacheForExtensions()
+	s.InvalidateDriverProbeCaches()
 	go s.SyncCodexExtensionSkillRoots(context.Background(), "")
 	if drv, ok := s.Driver(agentproto.DriverClaude); ok {
 		if recycler, ok := drv.(interface{ RecycleIdleSessions() }); ok {

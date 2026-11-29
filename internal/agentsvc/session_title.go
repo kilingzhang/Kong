@@ -184,38 +184,40 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if sess.IsCreation() {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("Creation Mode sessions keep their title")
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude {
-		nextTitle, genErr := s.GenerateClaudeSessionTitle(ctx, sess, origin == titleSampleManual)
-		if genErr != nil || nextTitle == "" {
-			if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
-				for _, t := range turns {
-					for _, it := range t.Items {
-						if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
-							nextTitle = deriveSessionTitle(agentproto.StripConversationContext(it.Text, sess))
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if tg, ok := drv.(SessionTitleGenerator); ok {
+			nextTitle, genErr := tg.GenerateSessionTitle(ctx, sess, origin == titleSampleManual)
+			if genErr != nil || nextTitle == "" {
+				if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
+					for _, t := range turns {
+						for _, it := range t.Items {
+							if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
+								nextTitle = deriveSessionTitle(agentproto.StripConversationContext(it.Text, sess))
+								break
+							}
+						}
+						if nextTitle != "" {
 							break
 						}
 					}
-					if nextTitle != "" {
-						break
+				}
+			}
+			if nextTitle != "" {
+				updated, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+					st.Title = nextTitle
+					st.TitleAuto = false
+					st.TitlePending = false
+				})
+				if uErr == nil {
+					s.notifyIndexChanged(snap)
+					if origin == titleSampleManual {
+						s.emitTitleEvent(agentproto.TitleEvent{Kind: agentproto.TitleEventSingle, SessionID: sess.ID, Status: agentproto.TitleStatusUpdated})
 					}
+					return updated, snap, nil
 				}
 			}
+			return sess, s.Index(), nil
 		}
-		if nextTitle != "" {
-			updated, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-				st.Title = nextTitle
-				st.TitleAuto = false
-				st.TitlePending = false
-			})
-			if uErr == nil {
-				s.notifyIndexChanged(snap)
-				if origin == titleSampleManual {
-					s.emitTitleEvent(agentproto.TitleEvent{Kind: agentproto.TitleEventSingle, SessionID: sess.ID, Status: agentproto.TitleStatusUpdated})
-				}
-				return updated, snap, nil
-			}
-		}
-		return sess, s.Index(), nil
 	}
 	if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
 		for _, t := range turns {
@@ -372,7 +374,19 @@ func (s *Service) maybeGenerateClaudeSessionTitle(sess agentproto.Session) bool 
 	go func() {
 		defer entry.finish()
 		defer cancel()
-		title, genErr := s.GenerateClaudeSessionTitle(sampleCtx, current, false)
+		var (
+			title  string
+			genErr error
+		)
+		if drv, ok := s.DriverForProfile(current.UserSelection); ok && drv != nil {
+			if tg, ok := drv.(SessionTitleGenerator); ok {
+				title, genErr = tg.GenerateSessionTitle(sampleCtx, current, false)
+			} else {
+				genErr = ErrUnsupportedCapability
+			}
+		} else {
+			genErr = ErrUnsupportedCapability
+		}
 		if genErr != nil || title == "" {
 			hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, current.ID)
 			for _, t := range hist.Turns {

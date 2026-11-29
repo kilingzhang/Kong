@@ -193,9 +193,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 			HostID: "host:test-local",
 			ReadAt: time.Now().Format(time.RFC3339),
 		}
-		if fakeLim := d.srv.agent.SyntheticUsageLimits(); fakeLim != nil {
-			snap.Accounts = append(snap.Accounts, *fakeLim)
-		}
+		snap.Accounts = append(snap.Accounts, d.srv.agent.CachedDriverUsageLimits()...)
 		raw, apiErr = marshalResp(snap)
 	default:
 		if entry, ok := d.srv.goMethods[method]; ok && entry.handler != nil {

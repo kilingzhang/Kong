@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"kong/internal/agentproto"
@@ -31,9 +31,9 @@ type claudeRuntimeState struct {
 	idleCompactTimers map[string]*time.Timer
 }
 
-func newClaudeRuntimeState(opts Options) claudeRuntimeState {
-	return claudeRuntimeState{
-		onStatusChanged: opts.OnClaudeStatusChanged,
-		probeFunc:       opts.ClaudeProbeFunc,
+func newClaudeRuntimeState(opts Options) *claudeRuntimeState {
+	return &claudeRuntimeState{
+		onStatusChanged: opts.OnStatusChanged,
+		probeFunc:       opts.ProbeFunc,
 	}
 }

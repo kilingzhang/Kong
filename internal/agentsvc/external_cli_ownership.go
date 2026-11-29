@@ -471,7 +471,7 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 			if runtime.GOOS == "windows" {
 				// Fresh Node/npm installs on Windows leave %APPDATA%\npm absent,
 				// causing `npm install -g` to fail with ENOENT on lstat.
-				if appData := envLookup(baseEnv, "APPDATA"); appData != "" {
+				if appData := envLookupSlice(baseEnv, "APPDATA"); appData != "" {
 					_ = os.MkdirAll(filepath.Join(appData, "npm"), 0o755)
 				}
 			}
@@ -889,16 +889,5 @@ func (s *Service) maybeBroadcastExternalCLIState(st agentproto.ProviderBinarySta
 	cb := s.extCLI.onStateChanged
 	s.extCLI.mu.Unlock()
 	cb(st)
-	if st.Driver == agentproto.EngineClaude && (st.Phase == "" || st.Phase == agentproto.BinaryPhaseIdle) {
-		s.claude.mu.Lock()
-		changed := s.claude.cachedProbe == nil || s.claude.cachedProbe.Installed != st.Installed || strings.TrimSpace(s.claude.cachedProbe.BinaryPath) != strings.TrimSpace(st.ExecutablePath)
-		s.claude.mu.Unlock()
-		if changed {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), claudeProbeTimeout)
-				defer cancel()
-				_, _ = s.RefreshClaudeStatus(ctx, true)
-			}()
-		}
-	}
+	s.NotifyExternalCLIBinaryStateChanged(st)
 }

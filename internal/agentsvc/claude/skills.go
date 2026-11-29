@@ -128,17 +128,20 @@ func DiscoverSkillsWithOptions(opts SkillDiscoveryOptions) []agentproto.SkillMet
 	return out
 }
 
-func listDriverSkillsForInstance(svc *agentsvc.Service, providerInstanceID, cwd string) []agentproto.SkillMeta {
-	cfg := svc.ClaudeConfigForInstance(providerInstanceID)
-	cfgDir := svc.ResolveClaudeConfigDirForInstance(providerInstanceID)
+func listDriverSkillsForInstance(d *Driver, providerInstanceID, cwd string) []agentproto.SkillMeta {
+	cfg := d.ClaudeConfigForInstance(providerInstanceID)
+	cfgDir := d.ResolveClaudeConfigDirForInstance(providerInstanceID)
 	base := DiscoverSkillsWithOptions(SkillDiscoveryOptions{
 		ConfigDir:  cfgDir,
 		Cwd:        cwd,
 		LaunchArgs: cfg.LaunchArgs,
 		Env:        cfg.Env,
 	})
-	universalSkills := svc.ListUniversalAgentsSkills(cwd)
-	extSkills := svc.ExtensionSkillsForCwd(cwd)
+	var universalSkills, extSkills []agentproto.SkillMeta
+	if d != nil && d.svc != nil {
+		universalSkills = d.svc.ListUniversalAgentsSkills(cwd)
+		extSkills = d.svc.ExtensionSkillsForCwd(cwd)
+	}
 	if len(universalSkills) == 0 && len(extSkills) == 0 {
 		return base
 	}

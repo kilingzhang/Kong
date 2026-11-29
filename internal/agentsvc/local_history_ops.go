@@ -10,6 +10,45 @@ import (
 	"time"
 )
 
+// SaveLocalHistory persists doc into namespace for sessionID.
+func (s *Service) SaveLocalHistory(namespace, sessionID string, doc PersistedSessionHistory) {
+	s.saveLocalHistory(namespace, sessionID, doc)
+}
+
+// LoadLocalHistory loads the persisted history document in namespace for sessionID.
+func (s *Service) LoadLocalHistory(namespace, sessionID string) PersistedSessionHistory {
+	return s.loadLocalHistory(namespace, sessionID)
+}
+
+// SliceTurnsForFork slices persisted turns according to fork options and returns whether fork is at head.
+func SliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSessionOptions) ([]agentproto.HydrateTurn, bool) {
+	return sliceTurnsForFork(allTurns, opts)
+}
+
+// FinalizeForkedLocalHistory stores forked history and portable context digest when no native fork thread exists.
+func (s *Service) FinalizeForkedLocalHistory(srcSessionID string, forked agentproto.Session, snap agentproto.IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []agentproto.HydrateTurn) (agentproto.Session, agentproto.IndexSnapshot) {
+	return s.finalizeForkedLocalHistory(srcSessionID, forked, snap, namespace, newNativeThreadID, forkedTurns)
+}
+
+// ApplyLocalHistoryRewind truncates persisted history to keep turns and commits session state.
+func (s *Service) ApplyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
+	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
+}
+
+// CommitRewoundSessionState updates session store metadata and emits thread_reverted after a rewind.
+func (s *Service) CommitRewoundSessionState(sess agentproto.Session, oldThreadID string, keptTurns []agentproto.HydrateTurn, messageCount int) agentproto.Session {
+	return s.commitRewoundSessionState(sess, oldThreadID, keptTurns, messageCount)
+}
+
+// ResetSessionRuntimeForRewind closes live session state before rewinding local/native history.
+func (s *Service) ResetSessionRuntimeForRewind(sessionID string) {
+	s.closeLiveProviderSession(sessionID)
+	s.cancelPendingRequestsForSession(sessionID, "cancelled")
+	s.clearActiveTurn(sessionID)
+	s.clearSessionRuntimeMeta(sessionID)
+	s.clearSessionTurnDiff(sessionID)
+}
+
 // HydrateLocalSession hydrates any locally persisted engine session from disk and live stream state.
 func (s *Service) HydrateLocalSession(ctx context.Context, sess agentproto.Session, namespace string) (agentproto.HydrateResult, error) {
 	return s.hydrateLocalSession(ctx, sess, namespace)
@@ -253,7 +292,7 @@ func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSe
 
 func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentproto.Session, snap agentproto.IndexSnapshot, namespace, newNativeThreadID string, forkedTurns []agentproto.HydrateTurn) (agentproto.Session, agentproto.IndexSnapshot) {
 	if len(forkedTurns) > 0 {
-		s.saveLocalHistory(namespace, forked.ID, persistedSessionHistory{
+		s.saveLocalHistory(namespace, forked.ID, PersistedSessionHistory{
 			SessionID: forked.ID,
 			ThreadID:  newNativeThreadID,
 			Turns:     forkedTurns,
@@ -284,7 +323,7 @@ func (s *Service) finalizeForkedLocalHistory(srcSessionID string, forked agentpr
 	return forked, snap
 }
 
-func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist persistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
+func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess agentproto.Session, namespace string, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)

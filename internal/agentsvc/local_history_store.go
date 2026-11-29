@@ -16,10 +16,10 @@ const (
 	LocalHistoryNamespaceFake        = "fake"
 )
 
-// persistedSessionHistory is the unified SQLite-backed history record shared by every
+// PersistedSessionHistory is the unified SQLite-backed history record shared by every
 // locally persisted provider engine (Antigravity, Claude, and generic ACP / Pi), stored
 // in engine_session_state under (namespace, sessionID).
-type persistedSessionHistory struct {
+type PersistedSessionHistory struct {
 	SessionID          string                         `json:"session_id"`
 	ThreadID           string                         `json:"thread_id,omitempty"`
 	ExternalAppDataDir string                         `json:"external_app_data_dir,omitempty"`
@@ -37,13 +37,13 @@ type localHistoryCacheKey struct {
 
 type localHistoryStore struct {
 	mu      sync.Mutex
-	cache   map[localHistoryCacheKey]persistedSessionHistory
+	cache   map[localHistoryCacheKey]PersistedSessionHistory
 	stamps  map[localHistoryCacheKey]sessionDiskFileStamp
 	saveGen uint64
 }
 
-func clonePersistedSessionHistory(in persistedSessionHistory) persistedSessionHistory {
-	out := persistedSessionHistory{
+func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHistory {
+	out := PersistedSessionHistory{
 		SessionID:          in.SessionID,
 		ThreadID:           in.ThreadID,
 		ExternalAppDataDir: in.ExternalAppDataDir,
@@ -124,7 +124,7 @@ func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (stri
 	}
 }
 
-func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSessionHistory {
+func (s *Service) loadLocalHistory(namespace, sessionID string) PersistedSessionHistory {
 	ns := strings.TrimSpace(namespace)
 	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
 	cleanKey := validSessionHistoryKey(sessionID)
@@ -135,7 +135,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSession
 		if ok {
 			return clonePersistedSessionHistory(mem)
 		}
-		return persistedSessionHistory{SessionID: sessionID}
+		return PersistedSessionHistory{SessionID: sessionID}
 	}
 	raw, updatedAtMs, exists, getErr := s.db.GetEngineSessionState(ns, cleanKey)
 	s.localHist.mu.Lock()
@@ -156,9 +156,9 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSession
 	}
 	s.localHist.mu.Unlock()
 	if getErr != nil || !exists {
-		return persistedSessionHistory{SessionID: sessionID}
+		return PersistedSessionHistory{SessionID: sessionID}
 	}
-	var doc persistedSessionHistory
+	var doc PersistedSessionHistory
 	if json.Unmarshal([]byte(raw), &doc) != nil {
 		s.localHist.mu.Lock()
 		mem, ok := s.localHist.cache[key]
@@ -166,7 +166,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSession
 		if ok {
 			return clonePersistedSessionHistory(mem)
 		}
-		return persistedSessionHistory{SessionID: sessionID}
+		return PersistedSessionHistory{SessionID: sessionID}
 	}
 	if doc.SessionID == "" {
 		doc.SessionID = sessionID
@@ -175,7 +175,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSession
 	s.localHist.mu.Lock()
 	if s.localHist.saveGen == genBefore {
 		if s.localHist.cache == nil {
-			s.localHist.cache = make(map[localHistoryCacheKey]persistedSessionHistory)
+			s.localHist.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
 		}
 		if s.localHist.stamps == nil {
 			s.localHist.stamps = make(map[localHistoryCacheKey]sessionDiskFileStamp)
@@ -196,7 +196,7 @@ func (s *Service) loadLocalHistory(namespace, sessionID string) persistedSession
 	return doc
 }
 
-func (s *Service) saveLocalHistory(namespace, sessionID string, doc persistedSessionHistory) {
+func (s *Service) saveLocalHistory(namespace, sessionID string, doc PersistedSessionHistory) {
 	ns := strings.TrimSpace(namespace)
 	if ns == "" {
 		return
@@ -207,7 +207,7 @@ func (s *Service) saveLocalHistory(namespace, sessionID string, doc persistedSes
 	defer s.localHist.mu.Unlock()
 	s.localHist.saveGen++
 	if s.localHist.cache == nil {
-		s.localHist.cache = make(map[localHistoryCacheKey]persistedSessionHistory)
+		s.localHist.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
 	}
 	cleanKey := validSessionHistoryKey(sessionID)
 	if s.db != nil && cleanKey != "" && len(s.localHist.cache) >= maxCachedSessionDiskHistories {

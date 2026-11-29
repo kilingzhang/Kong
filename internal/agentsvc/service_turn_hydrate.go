@@ -361,7 +361,6 @@ func (s *Service) Close() error {
 	s.closeBinaryManager()
 	s.closeAntigravityBinaryManager()
 	s.closeAntigravityRuntime()
-	s.closeClaudeRuntime()
 	s.closeExternalCLIManager()
 	s.cancelAllPromptSuggestions()
 	s.cancelAllSessionTitleSamples()

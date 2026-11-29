@@ -1,12 +1,13 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,37 +150,39 @@ func TestEffortCapFamilyAliasAndPerSourceOverride(t *testing.T) {
 
 func TestPerInstanceProbeCacheIsolation(t *testing.T) {
 	stateDir := t.TempDir()
-	svc, err := New(Options{StateDir: stateDir})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
 
 	workDir := t.TempDir()
-	svc.claude.mu.Lock()
-	svc.claude.cfg = normalizeClaudeConfig(agentproto.ClaudeConfig{
+	drv.rt.mu.Lock()
+	drv.rt.cfg = normalizeClaudeConfig(agentproto.ClaudeConfig{
 		ActiveInstanceID: "default",
 		Instances: []agentproto.ClaudeAccountInstance{
 			{ID: "default", Name: "Default"},
 			{ID: "bedrock", Name: "Bedrock", ConfigDir: workDir},
 		},
 	})
-	svc.claude.probesByInstance["default"] = &claudeInstanceProbeEntry{
+	drv.rt.probesByInstance["default"] = &claudeInstanceProbeEntry{
 		status: agentproto.ClaudeStatus{
 			Models:      agentproto.BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "claude-opus-4-6"},
 		},
 	}
-	svc.claude.probesByInstance["bedrock"] = &claudeInstanceProbeEntry{
+	drv.rt.probesByInstance["bedrock"] = &claudeInstanceProbeEntry{
 		status: agentproto.ClaudeStatus{
 			Models:      agentproto.BuiltInClaudeModels(),
 			ModelRoutes: map[string]string{"claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1:0"},
 		},
 	}
-	svc.claude.mu.Unlock()
+	drv.rt.mu.Unlock()
 
-	_, defRoutes := svc.ClaudeModelCatalogAndRoutesForInstance("claude:default")
-	_, bedRoutes := svc.ClaudeModelCatalogAndRoutesForInstance("claude:bedrock")
+	_, defRoutes := drv.ClaudeModelCatalogAndRoutesForInstance("claude:default")
+	_, bedRoutes := drv.ClaudeModelCatalogAndRoutesForInstance("claude:bedrock")
 	if defRoutes["claude-opus-4-6"] != "claude-opus-4-6" || bedRoutes["claude-opus-4-6"] != "us.anthropic.claude-opus-4-6-v1:0" {
 		t.Fatalf("expected isolated per-instance routes, default=%+v bedrock=%+v", defRoutes, bedRoutes)
 	}

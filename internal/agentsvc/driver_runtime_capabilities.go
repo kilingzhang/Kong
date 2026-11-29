@@ -33,11 +33,6 @@ type AttestationHandler func(ctx context.Context) (string, error)
 // DynamicToolHandler handles a server->client dynamic tool call request programmatically.
 type DynamicToolHandler func(ctx context.Context, sessionID, callID, tool string, arguments any) (text string, success bool, err error)
 
-// SyntheticLimitsProvider supplies synthetic or simulated provider account usage windows (e.g. Fake Agent sandbox).
-type SyntheticLimitsProvider interface {
-	SyntheticUsageLimits() *kongproto.ProviderAccountLimits
-}
-
 // HostManagedTurnSession marks an embedded ProviderSession whose turn lifecycle is driven
 // directly by Service's in-process runtime (currently Antigravity ACP) rather than
 // Service's shared persistAndDispatchDriverTurn / handleDriverSessionEvent pipeline.
@@ -215,6 +210,43 @@ type RolloutPathResolver interface {
 // CompactionHistoryDriver injects synthetic Responses API compaction items upstream.
 type CompactionHistoryDriver interface {
 	InjectCompactionItems(ctx context.Context, threadID string, items []json.RawMessage) error
+}
+
+// CachedUsageLimitsProvider supplies cached or synthetic provider account usage windows (e.g. Claude, Fake).
+type CachedUsageLimitsProvider interface {
+	CachedUsageLimits() []kongproto.ProviderAccountLimits
+}
+
+// InstanceConfigDirResolver exposes per-instance config directories stored by a provider driver.
+type InstanceConfigDirResolver interface {
+	ResolveConfigDirForInstance(instanceID string) string
+	AllConfigDirs() []string
+}
+
+// SessionTitleGenerator generates a concise session title from persisted conversation turns.
+type SessionTitleGenerator interface {
+	GenerateSessionTitle(ctx context.Context, sess agentproto.Session, force bool) (string, error)
+}
+
+// ResumeAnchorProvider resolves the native resume UUID anchor corresponding to keptTurnCount turns.
+type ResumeAnchorProvider interface {
+	ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string
+}
+
+// ProbeCacheInvalidator clears cached probe state when external extensions or skills change.
+type ProbeCacheInvalidator interface {
+	InvalidateProbeCache()
+}
+
+// BinaryChangeObserver reacts when the managed CLI binary configuration, path, or state changes.
+type BinaryChangeObserver interface {
+	OnExternalCLIBinaryChanged()
+	OnExternalCLIBinaryStateChanged(st agentproto.ProviderBinaryState)
+}
+
+// TurnSettledObserver reacts after a session turn completes (e.g. arming idle compaction).
+type TurnSettledObserver interface {
+	OnTurnSettled(sess agentproto.Session)
 }
 
 // ThreadGoalDriver manages session goal persistence/sync on native driver threads.

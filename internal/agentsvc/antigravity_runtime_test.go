@@ -5054,7 +5054,7 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 		SessionID:  sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{LastTurnTotalTokens: 1200},
 		Turns: []agentproto.HydrateTurn{

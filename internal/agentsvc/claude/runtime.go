@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"maps"
 	"os/exec"
@@ -54,35 +55,40 @@ var claudeAuthURLRE = regexp.MustCompile(`https://[^\s"'<>]+`)
 
 const claudeConfigKey = "claude_config"
 
-func (s *Service) initClaudeRuntime() {
-	LoadClaudeModelManifestFromDisk(s.stateDir)
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	s.claude.authState = agentproto.ClaudeAuthState{Phase: agentproto.ClaudeAuthPhaseIdle}
-	s.claude.idleCompactTimers = make(map[string]*time.Timer)
-	s.claude.probesByInstance = make(map[string]*claudeInstanceProbeEntry)
-	s.claude.textOnlyModels = make(map[string]bool)
-	s.claude.firstProbeDone = make(chan struct{})
-	var doc persistedClaudeConfigDoc
-	if !s.readConfigJSON(claudeConfigKey, &doc) {
+func (d *Driver) initClaudeRuntime() {
+	if d == nil || d.rt == nil {
 		return
 	}
-	s.claude.cfg = normalizeClaudeConfig(doc.Config)
+	if d.svc != nil {
+		LoadClaudeModelManifestFromDisk(d.svc.StateDir())
+	}
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	d.rt.authState = agentproto.ClaudeAuthState{Phase: agentproto.ClaudeAuthPhaseIdle}
+	d.rt.idleCompactTimers = make(map[string]*time.Timer)
+	d.rt.probesByInstance = make(map[string]*claudeInstanceProbeEntry)
+	d.rt.textOnlyModels = make(map[string]bool)
+	d.rt.firstProbeDone = make(chan struct{})
+	var doc persistedClaudeConfigDoc
+	if d.svc == nil || !d.svc.ReadConfigJSON(claudeConfigKey, &doc) {
+		return
+	}
+	d.rt.cfg = normalizeClaudeConfig(doc.Config)
 	if doc.CachedStatus != nil {
 		cp := cloneClaudeStatus(*doc.CachedStatus)
-		s.claude.cachedProbe = &cp
-		s.claude.probedAt = time.UnixMilli(doc.CachedProbedAtMs)
-		s.claude.probedKey = doc.CachedBinaryPath + "\x00" + doc.CachedConfigDir
-		instID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-		s.claude.probesByInstance[instID] = &claudeInstanceProbeEntry{
+		d.rt.cachedProbe = &cp
+		d.rt.probedAt = time.UnixMilli(doc.CachedProbedAtMs)
+		d.rt.probedKey = doc.CachedBinaryPath + "\x00" + doc.CachedConfigDir
+		instID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+		d.rt.probesByInstance[instID] = &claudeInstanceProbeEntry{
 			status:   cloneClaudeStatus(cp),
-			probedAt: s.claude.probedAt,
-			key:      s.claude.probedKey,
+			probedAt: d.rt.probedAt,
+			key:      d.rt.probedKey,
 			hasUsage: cp.UsageLimits != nil,
 		}
-		if !s.claude.firstProbeClosed {
-			s.claude.firstProbeClosed = true
-			close(s.claude.firstProbeDone)
+		if !d.rt.firstProbeClosed {
+			d.rt.firstProbeClosed = true
+			close(d.rt.firstProbeDone)
 		}
 	}
 }
@@ -95,21 +101,21 @@ func normalizeClaudeInstanceID(raw string) string {
 	return id
 }
 
-func (s *Service) markClaudeFirstProbeSettledLocked() {
-	if s.claude.firstProbeDone != nil && !s.claude.firstProbeClosed {
-		s.claude.firstProbeClosed = true
-		close(s.claude.firstProbeDone)
+func (d *Driver) markClaudeFirstProbeSettledLocked() {
+	if d.rt.firstProbeDone != nil && !d.rt.firstProbeClosed {
+		d.rt.firstProbeClosed = true
+		close(d.rt.firstProbeDone)
 	}
 }
 
 // WaitForClaudeFirstProbe waits briefly (up to ctx deadline, or 2m max) for the initial Claude
 // capability probe to settle so Bedrock/Vertex model routes are ready before the first turn starts.
 // Once it times out or completes, it marks settled so subsequent turns never stall repeatedly.
-func (s *Service) WaitForClaudeFirstProbe(ctx context.Context) {
-	s.claude.mu.Lock()
-	ch := s.claude.firstProbeDone
-	closed := s.claude.firstProbeClosed
-	s.claude.mu.Unlock()
+func (d *Driver) WaitForClaudeFirstProbe(ctx context.Context) {
+	d.rt.mu.Lock()
+	ch := d.rt.firstProbeDone
+	closed := d.rt.firstProbeClosed
+	d.rt.mu.Unlock()
 	if ch == nil || closed {
 		return
 	}
@@ -125,22 +131,23 @@ func (s *Service) WaitForClaudeFirstProbe(ctx context.Context) {
 	case <-ch:
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			s.claude.mu.Lock()
-			s.markClaudeFirstProbeSettledLocked()
-			s.claude.mu.Unlock()
+			d.rt.mu.Lock()
+			d.markClaudeFirstProbeSettledLocked()
+			d.rt.mu.Unlock()
 		}
 	}
 }
 
-func (s *Service) closeClaudeRuntime() {
-	s.claude.mu.Lock()
-	flow := s.claude.loginFlow
-	s.claude.loginFlow = nil
-	timers := s.claude.idleCompactTimers
-	s.claude.idleCompactTimers = nil
-	s.claude.runtimeClosed = true
-	s.cancelClaudeStatusRefreshesLocked()
-	s.claude.mu.Unlock()
+func (d *Driver) closeClaudeRuntime() {
+	d.rt.mu.Lock()
+	flow := d.rt.loginFlow
+	d.rt.loginFlow = nil
+	timers := d.rt.idleCompactTimers
+	d.rt.idleCompactTimers = nil
+	d.rt.runtimeClosed = true
+	d.markClaudeFirstProbeSettledLocked()
+	d.cancelClaudeStatusRefreshesLocked()
+	d.rt.mu.Unlock()
 	if flow != nil && flow.cancel != nil {
 		flow.cancel()
 	}
@@ -151,32 +158,35 @@ func (s *Service) closeClaudeRuntime() {
 	}
 }
 
-func (s *Service) cancelClaudeStatusRefreshesLocked() {
-	for id := range s.claude.statusRefreshes {
-		s.cancelClaudeStatusRefreshLocked(id)
+func (d *Driver) cancelClaudeStatusRefreshesLocked() {
+	for id := range d.rt.statusRefreshes {
+		d.cancelClaudeStatusRefreshLocked(id)
 	}
 }
 
-func (s *Service) cancelClaudeStatusRefreshLocked(id string) {
-	if refresh := s.claude.statusRefreshes[id]; refresh != nil {
-		delete(s.claude.statusRefreshes, id)
+func (d *Driver) cancelClaudeStatusRefreshLocked(id string) {
+	if refresh := d.rt.statusRefreshes[id]; refresh != nil {
+		delete(d.rt.statusRefreshes, id)
 		refresh.cancel()
 	}
 }
 
-func (s *Service) saveClaudeConfigLocked() {
-	doc := persistedClaudeConfigDoc{
-		Config: s.claude.cfg,
+func (d *Driver) saveClaudeConfigLocked() {
+	if d == nil || d.rt == nil || d.svc == nil {
+		return
 	}
-	if s.claude.cachedProbe != nil {
-		cp := cloneClaudeStatus(*s.claude.cachedProbe)
+	doc := persistedClaudeConfigDoc{
+		Config: d.rt.cfg,
+	}
+	if d.rt.cachedProbe != nil {
+		cp := cloneClaudeStatus(*d.rt.cachedProbe)
 		cp.AuthState = agentproto.ClaudeAuthState{Phase: agentproto.ClaudeAuthPhaseIdle}
 		doc.CachedStatus = &cp
-		doc.CachedProbedAtMs = s.claude.probedAt.UnixMilli()
+		doc.CachedProbedAtMs = d.rt.probedAt.UnixMilli()
 		doc.CachedBinaryPath = cp.BinaryPath
-		doc.CachedConfigDir = s.resolveClaudeConfigDirLocked()
+		doc.CachedConfigDir = d.resolveClaudeConfigDirLocked()
 	}
-	_ = s.writeConfigJSON(claudeConfigKey, doc)
+	_ = d.svc.WriteConfigJSON(claudeConfigKey, doc)
 }
 
 func slugifyClaudeInstanceID(raw string) string {
@@ -380,21 +390,26 @@ func cloneClaudeStatus(st agentproto.ClaudeStatus) agentproto.ClaudeStatus {
 }
 
 // ResolveClaudeConfigDir returns the effective CLAUDE_CONFIG_DIR for Kong's default Claude instance.
-func (s *Service) ResolveClaudeConfigDir() string {
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	return s.resolveClaudeConfigDirLocked()
+func (d *Driver) ResolveClaudeConfigDir() string {
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	return d.resolveClaudeConfigDirLocked()
 }
 
-func (s *Service) resolveClaudeConfigDirLocked() string {
-	return resolveClaudeConfigDir(s.claude.cfg.ConfigDir)
+func (d *Driver) resolveClaudeConfigDirLocked() string {
+	return resolveClaudeConfigDir(d.rt.cfg.ConfigDir)
 }
 
 // ResolveClaudeBinaryPath returns the currently resolved Claude Code CLI executable path
 // (respecting Settings custom binary path and auto-discovered installations).
-func (s *Service) ResolveClaudeBinaryPath(ctx context.Context) string {
-	if st, err := s.ExternalCLIBinaryStatus(ctx, agentproto.EngineClaude); err == nil && st.Installed && strings.TrimSpace(st.ExecutablePath) != "" {
-		return strings.TrimSpace(st.ExecutablePath)
+func (d *Driver) ResolveClaudeBinaryPath(ctx context.Context) string {
+	if d != nil && d.exePath != "" {
+		return d.exePath
+	}
+	if d != nil && d.svc != nil {
+		if st, err := d.svc.ExternalCLIBinaryStatus(ctx, agentproto.EngineClaude); err == nil && st.Installed && strings.TrimSpace(st.ExecutablePath) != "" {
+			return strings.TrimSpace(st.ExecutablePath)
+		}
 	}
 	if p, err := exec.LookPath("claude"); err == nil {
 		return p
@@ -404,48 +419,57 @@ func (s *Service) ResolveClaudeBinaryPath(ctx context.Context) string {
 
 // ClaudeStatus returns a zero-idle-subprocess snapshot of Claude Code CLI health,
 // authentication state, discovered models, slash commands, and active config.
-func (s *Service) ClaudeStatus(ctx context.Context) agentproto.ClaudeStatus {
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	s.claude.mu.Unlock()
-	return s.ClaudeStatusForInstance(ctx, activeID)
+func (d *Driver) ClaudeStatus(ctx context.Context) agentproto.ClaudeStatus {
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	d.rt.mu.Unlock()
+	return d.ClaudeStatusForInstance(ctx, activeID)
 }
 
 // ClaudeStatusForInstance returns a zero-idle-subprocess status snapshot for a specific Claude instance.
-func (s *Service) ClaudeStatusForInstance(ctx context.Context, instanceID string) agentproto.ClaudeStatus {
+func (d *Driver) ClaudeStatusForInstance(ctx context.Context, instanceID string) agentproto.ClaudeStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	instID := normalizeClaudeInstanceID(instanceID)
-	binSt, _ := s.ExternalCLIBinaryStatus(ctx, agentproto.EngineClaude)
-	pluginDirs := s.ClaudeRuntimePluginDirs(s.stateDir)
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	return s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
+	var binSt agentproto.ProviderBinaryState
+	if d.svc != nil {
+		binSt, _ = d.svc.ExternalCLIBinaryStatus(ctx, agentproto.EngineClaude)
+	} else if exe := d.executablePath(); exe != "" {
+		binSt = agentproto.ProviderBinaryState{Driver: agentproto.EngineClaude, Installed: true, ExecutablePath: exe}
+	}
+	stateDir := ""
+	if d.svc != nil {
+		stateDir = d.svc.StateDir()
+	}
+	pluginDirs := d.runtimePluginDirs(stateDir)
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	return d.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 }
 
-func (s *Service) claudeStatusForInstanceLocked(instID string, binSt agentproto.ProviderBinaryState, pluginDirs []string) agentproto.ClaudeStatus {
+func (d *Driver) claudeStatusForInstanceLocked(instID string, binSt agentproto.ProviderBinaryState, pluginDirs []string) agentproto.ClaudeStatus {
 	binPath := strings.TrimSpace(binSt.ExecutablePath)
 	version := strings.TrimSpace(binSt.InstalledVersion)
 
-	cfg := cloneClaudeConfig(claudeConfigForInstance(s.claude.cfg, instID))
+	cfg := cloneClaudeConfig(claudeConfigForInstance(d.rt.cfg, instID))
 	cfgDir := resolveClaudeConfigDir(cfg.ConfigDir)
 	cacheKey := binPath + "\x00" + cfgDir + "\x00" + strings.Join(pluginDirs, "\x1f")
 
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	authState := s.claude.authState
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	authState := d.rt.authState
 	var cached *agentproto.ClaudeStatus
 	probedKey := ""
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		cached = &entry.status
 		probedKey = entry.key
-	} else if instID == activeID && s.claude.cachedProbe != nil {
-		cached = s.claude.cachedProbe
-		probedKey = s.claude.probedKey
+	} else if instID == activeID && d.rt.cachedProbe != nil {
+		cached = d.rt.cachedProbe
+		probedKey = d.rt.probedKey
 	}
 	lastErr := ""
 	if instID == activeID {
-		lastErr = s.claude.lastErr
+		lastErr = d.rt.lastErr
 	}
 
 	if !binSt.Installed || binPath == "" {
@@ -490,46 +514,52 @@ func (s *Service) claudeStatusForInstanceLocked(instID string, binSt agentproto.
 	}
 }
 
-func (s *Service) maybeBroadcastClaudeStatus(ctx context.Context) agentproto.ClaudeStatus {
-	st := s.ClaudeStatus(ctx)
-	s.broadcastClaudeStatus(st, nil)
+func (d *Driver) maybeBroadcastClaudeStatus(ctx context.Context) agentproto.ClaudeStatus {
+	st := d.ClaudeStatus(ctx)
+	d.broadcastClaudeStatus(st, nil)
 	return st
 }
 
-func (s *Service) broadcastClaudeStatus(st agentproto.ClaudeStatus, refresh *claudeStatusRefresh) {
+func (d *Driver) broadcastClaudeStatus(st agentproto.ClaudeStatus, refresh *claudeStatusRefresh) {
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return
 	}
 	sig := string(raw)
-	s.claude.mu.Lock()
-	if refresh != nil && s.claude.statusRefreshes[normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)] != refresh {
-		s.claude.mu.Unlock()
+	d.rt.mu.Lock()
+	if refresh != nil && d.rt.statusRefreshes[normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)] != refresh {
+		d.rt.mu.Unlock()
 		return
 	}
-	changed := sig != s.claude.lastBroadcast
+	changed := sig != d.rt.lastBroadcast
 	if changed {
-		s.claude.lastBroadcast = sig
+		d.rt.lastBroadcast = sig
 	}
-	cb := s.claude.onStatusChanged
-	s.claude.mu.Unlock()
-	if changed && cb != nil {
-		cb(cloneClaudeStatus(st))
+	cb := d.rt.onStatusChanged
+	d.rt.mu.Unlock()
+	if changed {
+		snap := cloneClaudeStatus(st)
+		if cb != nil {
+			cb(snap)
+		}
+		if d.svc != nil {
+			d.svc.NotifyProviderStatusChanged(agentproto.BuildClaudeProviderStatusSnapshot("", snap))
+		}
 	}
 }
 
 // RefreshClaudeStatus performs a zero-token local Claude CLI capability probe (cached for 5m unless force=true),
 // updates the cached status snapshot, and broadcasts `claude_status_changed` if anything changed.
-func (s *Service) RefreshClaudeStatus(ctx context.Context, force bool) (agentproto.ClaudeStatus, error) {
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	s.claude.mu.Unlock()
-	return s.RefreshClaudeStatusForInstance(ctx, activeID, force)
+func (d *Driver) RefreshClaudeStatus(ctx context.Context, force bool) (agentproto.ClaudeStatus, error) {
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	d.rt.mu.Unlock()
+	return d.RefreshClaudeStatusForInstance(ctx, activeID, force)
 }
 
 // RefreshClaudeStatusForInstance probes one named Claude account instance independently and caches
 // its models, routes, effort caps, slash commands, and usage limits without colliding with other instances.
-func (s *Service) RefreshClaudeStatusForInstance(ctx context.Context, instanceID string, force bool) (agentproto.ClaudeStatus, error) {
+func (d *Driver) RefreshClaudeStatusForInstance(ctx context.Context, instanceID string, force bool) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -538,16 +568,16 @@ func (s *Service) RefreshClaudeStatusForInstance(ctx context.Context, instanceID
 	}
 	instID := normalizeClaudeInstanceID(instanceID)
 
-	s.claude.mu.Lock()
-	if s.claude.runtimeClosed {
-		s.claude.mu.Unlock()
+	d.rt.mu.Lock()
+	if d.rt.runtimeClosed {
+		d.rt.mu.Unlock()
 		return agentproto.ClaudeStatus{}, context.Canceled
 	}
-	cfg := claudeConfigForInstance(s.claude.cfg, instID)
+	cfg := claudeConfigForInstance(d.rt.cfg, instID)
 	cfgDir := resolveClaudeConfigDir(cfg.ConfigDir)
-	refresh := s.claude.statusRefreshes[instID]
+	refresh := d.rt.statusRefreshes[instID]
 	if refresh != nil && !refresh.matchesConfig(cfg, cfgDir) {
-		s.cancelClaudeStatusRefreshLocked(instID)
+		d.cancelClaudeStatusRefreshLocked(instID)
 		refresh = nil
 	}
 	if refresh == nil {
@@ -560,27 +590,27 @@ func (s *Service) RefreshClaudeStatusForInstance(ctx context.Context, instanceID
 			configDir: cfgDir,
 			force:     force,
 		}
-		if s.claude.statusRefreshes == nil {
-			s.claude.statusRefreshes = make(map[string]*claudeStatusRefresh)
+		if d.rt.statusRefreshes == nil {
+			d.rt.statusRefreshes = make(map[string]*claudeStatusRefresh)
 		}
-		s.claude.statusRefreshes[instID] = refresh
-		go s.runClaudeStatusRefresh(probeCtx, instID, refresh)
+		d.rt.statusRefreshes[instID] = refresh
+		go d.runClaudeStatusRefresh(probeCtx, instID, refresh)
 	} else if force {
 		refresh.force = true
 	}
 	refresh.waiters++
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 
 	select {
 	case <-refresh.done:
 		return cloneClaudeStatus(refresh.status), refresh.err
 	case <-ctx.Done():
-		s.claude.mu.Lock()
+		d.rt.mu.Lock()
 		refresh.waiters--
-		if refresh.waiters == 0 && s.claude.statusRefreshes[instID] == refresh {
-			s.cancelClaudeStatusRefreshLocked(instID)
+		if refresh.waiters == 0 && d.rt.statusRefreshes[instID] == refresh {
+			d.cancelClaudeStatusRefreshLocked(instID)
 		}
-		s.claude.mu.Unlock()
+		d.rt.mu.Unlock()
 		return agentproto.ClaudeStatus{}, ctx.Err()
 	}
 }
@@ -590,15 +620,15 @@ func (r *claudeStatusRefresh) matchesConfig(cfg agentproto.ClaudeConfig, dir str
 		maps.Equal(r.config.Env, cfg.Env) && slices.Equal(r.config.CustomModels, cfg.CustomModels)
 }
 
-func (s *Service) runClaudeStatusRefresh(ctx context.Context, instID string, refresh *claudeStatusRefresh) {
+func (d *Driver) runClaudeStatusRefresh(ctx context.Context, instID string, refresh *claudeStatusRefresh) {
 	defer refresh.cancel()
-	refresh.status, refresh.err = s.refreshClaudeStatusOnce(ctx, instID, refresh)
-	s.claude.mu.Lock()
-	if s.claude.statusRefreshes[instID] == refresh {
-		delete(s.claude.statusRefreshes, instID)
+	refresh.status, refresh.err = d.refreshClaudeStatusOnce(ctx, instID, refresh)
+	d.rt.mu.Lock()
+	if d.rt.statusRefreshes[instID] == refresh {
+		delete(d.rt.statusRefreshes, instID)
 	}
 	close(refresh.done)
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 }
 
 type claudeProbeFailureContext struct {
@@ -613,86 +643,97 @@ type claudeProbeFailureContext struct {
 	refresh    *claudeStatusRefresh
 }
 
-func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, refresh *claudeStatusRefresh) (agentproto.ClaudeStatus, error) {
-	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
-	s.extCLI.mu.Lock()
+func (d *Driver) refreshClaudeStatusOnce(ctx context.Context, instID string, refresh *claudeStatusRefresh) (agentproto.ClaudeStatus, error) {
+	var baseEnv []string
+	var binSt agentproto.ProviderBinaryState
+	if d.svc != nil {
+		baseEnv, _ = d.svc.BuildBaseEnvironment(ctx)
+	} else {
+		baseEnv = d.baseEnv
+	}
 	if err := ctx.Err(); err != nil {
-		s.extCLI.mu.Unlock()
 		return agentproto.ClaudeStatus{}, err
 	}
-	binSt := s.buildExternalCLIStateLocked(ctx, agentproto.EngineClaude, baseEnv, mergedPath)
-	s.extCLI.mu.Unlock()
+	if d.svc != nil {
+		binSt, _ = d.svc.ExternalCLIBinaryStatus(ctx, agentproto.EngineClaude)
+	} else if exe := d.executablePath(); exe != "" {
+		binSt = agentproto.ProviderBinaryState{Driver: agentproto.EngineClaude, Installed: true, ExecutablePath: exe}
+	}
 	binPath := strings.TrimSpace(binSt.ExecutablePath)
 	version := strings.TrimSpace(binSt.InstalledVersion)
 	cfg := refresh.config
 	cfgDir := refresh.configDir
-	pluginDirs := s.ClaudeRuntimePluginDirs(s.stateDir)
+	stateDir := ""
+	if d.svc != nil {
+		stateDir = d.svc.StateDir()
+	}
+	pluginDirs := d.runtimePluginDirs(stateDir)
 	cacheKey := binPath + "\x00" + cfgDir + "\x00" + strings.Join(pluginDirs, "\x1f")
 
-	s.claude.mu.Lock()
+	d.rt.mu.Lock()
 	if err := ctx.Err(); err != nil {
-		s.claude.mu.Unlock()
+		d.rt.mu.Unlock()
 		return agentproto.ClaudeStatus{}, err
 	}
-	active := instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
+	active := instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
 	if !binSt.Installed || binPath == "" {
-		s.markClaudeFirstProbeSettledLocked()
-		st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
-		s.claude.mu.Unlock()
+		d.markClaudeFirstProbeSettledLocked()
+		st := d.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
+		d.rt.mu.Unlock()
 		if active {
-			s.broadcastClaudeStatus(st, refresh)
+			d.broadcastClaudeStatus(st, refresh)
 		}
 		return st, nil
 	}
 
-	entry := s.claude.probesByInstance[instID]
+	entry := d.rt.probesByInstance[instID]
 	sameAccount := entry != nil && entry.key == cacheKey && maps.Equal(entry.status.Config.Env, cfg.Env)
 	// Match T3 Code ClaudeDriver: only honor 5m TTL when fresh AND usage limits were present
 	// (usage-less probes get TTL 0 so the next refresh retries usage).
 	if !refresh.force && sameAccount && slices.Equal(entry.status.Config.CustomModels, cfg.CustomModels) &&
 		entry.hasUsage && time.Since(entry.probedAt) < claudeProbeTTL {
 		// A forced call arriving after this decision must start a fresh probe.
-		delete(s.claude.statusRefreshes, instID)
-		st := s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
-		s.claude.mu.Unlock()
+		delete(d.rt.statusRefreshes, instID)
+		st := d.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
+		d.rt.mu.Unlock()
 		return st, nil
 	}
-	probeFn := s.claude.probeFunc
-	s.claude.mu.Unlock()
+	probeFn := d.rt.probeFunc
+	d.rt.mu.Unlock()
 
 	var (
 		probe agentproto.ClaudeCapabilitiesProbe
 		err   error
 	)
 	if probeFn != nil {
-		probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, s.stateDir)
+		probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, d.svc.StateDir())
 		probe, err = probeFn(ctx, binPath, cfgDir, probeEnv)
 	} else {
-		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, s.stateDir, baseEnv, cfg.Env, pluginDirs)
+		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, d.svc.StateDir(), baseEnv, cfg.Env, pluginDirs)
 	}
 	now := time.Now()
 	if err != nil {
-		return s.handleClaudeProbeFailure(ctx, claudeProbeFailureContext{
+		return d.handleClaudeProbeFailure(ctx, claudeProbeFailureContext{
 			instID: instID, cacheKey: cacheKey, cfgDir: cfgDir, binPath: binPath,
 			version: version, cfg: cfg, binSt: binSt, pluginDirs: pluginDirs, refresh: refresh,
 		}, err)
 	}
 
 	status := buildClaudeStatusFromProbe(probe, binSt, cfg, binPath, version, now)
-	return s.commitAndBroadcastClaudeStatus(ctx, instID, cacheKey, status, now, refresh)
+	return d.commitAndBroadcastClaudeStatus(ctx, instID, cacheKey, status, now, refresh)
 }
 
-func (s *Service) handleClaudeProbeFailure(ctx context.Context, fail claudeProbeFailureContext, err error) (agentproto.ClaudeStatus, error) {
-	s.claude.mu.Lock()
+func (d *Driver) handleClaudeProbeFailure(ctx context.Context, fail claudeProbeFailureContext, err error) (agentproto.ClaudeStatus, error) {
+	d.rt.mu.Lock()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		s.claude.mu.Unlock()
+		d.rt.mu.Unlock()
 		return agentproto.ClaudeStatus{}, ctxErr
 	}
-	active := fail.instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	entry := s.claude.probesByInstance[fail.instID]
-	s.markClaudeFirstProbeSettledLocked()
+	active := fail.instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	entry := d.rt.probesByInstance[fail.instID]
+	d.markClaudeFirstProbeSettledLocked()
 	if active {
-		s.claude.lastErr = err.Error()
+		d.rt.lastErr = err.Error()
 	}
 	// Match T3 Code ClaudeDriver: on transient failure, reuse lastGood once (stripped of usage)
 	// ONLY when organizationUuid matches exactly (prevents serving stale auth after sign-out).
@@ -706,28 +747,28 @@ func (s *Service) handleClaudeProbeFailure(ctx context.Context, fail claudeProbe
 			entry.status = fallback
 			if active {
 				cp := cloneClaudeStatus(fallback)
-				s.claude.cachedProbe = &cp
+				d.rt.cachedProbe = &cp
 			}
 		} else if active {
-			s.claude.cachedProbe = nil
+			d.rt.cachedProbe = nil
 		}
 	} else if entry != nil && entry.fallbackUsed && active {
 		// On 2nd consecutive failure, drop the stale authenticated fallback.
-		s.claude.cachedProbe = nil
+		d.rt.cachedProbe = nil
 	}
 	if active {
-		st := s.claudeStatusForInstanceLocked(fail.instID, fail.binSt, fail.pluginDirs)
-		s.claude.mu.Unlock()
-		s.broadcastClaudeStatus(st, fail.refresh)
+		st := d.claudeStatusForInstanceLocked(fail.instID, fail.binSt, fail.pluginDirs)
+		d.rt.mu.Unlock()
+		d.broadcastClaudeStatus(st, fail.refresh)
 		return st, err
 	}
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 	return agentproto.ClaudeStatus{Installed: true, BinaryPath: fail.binPath, Version: fail.version, Error: err.Error()}, err
 }
 
 func buildClaudeStatusFromProbe(probe agentproto.ClaudeCapabilitiesProbe, binSt agentproto.ProviderBinaryState, cfg agentproto.ClaudeConfig, binPath, version string, now time.Time) agentproto.ClaudeStatus {
 	authStatus, acct, planLabel := classifyClaudeAuth(probe)
-	effVersion := firstNonEmptyString(probe.Version, version)
+	effVersion := agentsvc.FirstNonEmptyString(probe.Version, version)
 	models := mergeClaudeModelsForVersion(probe.Models, cfg.CustomModels, effVersion, probe.GlobalMaxEffort, probe.EffortCaps, probe.EffortCapSources...)
 	slashCmds := probe.SlashCommands
 	if len(slashCmds) == 0 {
@@ -774,23 +815,23 @@ func buildClaudeStatusFromProbe(probe agentproto.ClaudeCapabilitiesProbe, binSt 
 	return status
 }
 
-func (s *Service) commitAndBroadcastClaudeStatus(ctx context.Context, instID, cacheKey string, status agentproto.ClaudeStatus, now time.Time, refresh *claudeStatusRefresh) (agentproto.ClaudeStatus, error) {
-	s.claude.mu.Lock()
+func (d *Driver) commitAndBroadcastClaudeStatus(ctx context.Context, instID, cacheKey string, status agentproto.ClaudeStatus, now time.Time, refresh *claudeStatusRefresh) (agentproto.ClaudeStatus, error) {
+	d.rt.mu.Lock()
 	if err := ctx.Err(); err != nil {
-		s.claude.mu.Unlock()
+		d.rt.mu.Unlock()
 		return agentproto.ClaudeStatus{}, err
 	}
-	active := instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	status.Config = cloneClaudeConfig(claudeConfigForInstance(s.claude.cfg, instID))
-	status.AuthState = s.claude.authState
+	active := instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	status.Config = cloneClaudeConfig(claudeConfigForInstance(d.rt.cfg, instID))
+	status.AuthState = d.rt.authState
 	cp := cloneClaudeStatus(status)
-	if s.claude.probesByInstance == nil {
-		s.claude.probesByInstance = make(map[string]*claudeInstanceProbeEntry)
+	if d.rt.probesByInstance == nil {
+		d.rt.probesByInstance = make(map[string]*claudeInstanceProbeEntry)
 	}
 	if status.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
-		delete(s.claude.probesByInstance, instID)
+		delete(d.rt.probesByInstance, instID)
 	} else {
-		s.claude.probesByInstance[instID] = &claudeInstanceProbeEntry{
+		d.rt.probesByInstance[instID] = &claudeInstanceProbeEntry{
 			status:       cloneClaudeStatus(cp),
 			probedAt:     now,
 			key:          cacheKey,
@@ -799,89 +840,89 @@ func (s *Service) commitAndBroadcastClaudeStatus(ctx context.Context, instID, ca
 		}
 	}
 	if active {
-		s.claude.cachedProbe = &cp
-		s.claude.probedAt = now
-		s.claude.probedKey = cacheKey
-		s.claude.lastErr = ""
-		s.saveClaudeConfigLocked()
+		d.rt.cachedProbe = &cp
+		d.rt.probedAt = now
+		d.rt.probedKey = cacheKey
+		d.rt.lastErr = ""
+		d.saveClaudeConfigLocked()
 	}
-	s.markClaudeFirstProbeSettledLocked()
-	rateLimitCb := s.callbacks.onRateLimitsUpdated
-	s.claude.mu.Unlock()
+	d.markClaudeFirstProbeSettledLocked()
+	svc := d.svc
+	d.rt.mu.Unlock()
 
-	if status.UsageLimits != nil && rateLimitCb != nil {
-		rateLimitCb(*status.UsageLimits)
+	if status.UsageLimits != nil && svc != nil {
+		svc.NotifyRateLimitsUpdated(*status.UsageLimits)
 	}
 	if active {
-		s.broadcastClaudeStatus(status, refresh)
+		d.broadcastClaudeStatus(status, refresh)
 	}
 	return status, nil
 }
 
 // RefreshClaudeModels forces a fresh zero-token Claude CLI capability/model probe.
-func (s *Service) RefreshClaudeModels(ctx context.Context) (agentproto.ClaudeStatus, error) {
-	return s.RefreshClaudeStatus(ctx, true)
+func (d *Driver) RefreshClaudeModels(ctx context.Context) (agentproto.ClaudeStatus, error) {
+	return d.RefreshClaudeStatus(ctx, true)
 }
 
 // ConfigureClaude persists Claude Code config (custom CLAUDE_CONFIG_DIR, custom models, autoCompactWindow,
 // launch args, env vars, idle compaction policy) and invalidates the capability probe cache when needed.
-func (s *Service) ConfigureClaude(ctx context.Context, cfg agentproto.ClaudeConfig) (agentproto.ClaudeStatus, error) {
+func (d *Driver) ConfigureClaude(ctx context.Context, cfg agentproto.ClaudeConfig) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	norm := normalizeClaudeConfig(cfg)
-	s.claude.mu.Lock()
+	d.rt.mu.Lock()
 	activeID := normalizeClaudeInstanceID(norm.ActiveInstanceID)
-	changed := s.claude.cfg.ConfigDir != norm.ConfigDir || !maps.Equal(s.claude.cfg.Env, norm.Env) || s.claude.cfg.ActiveInstanceID != norm.ActiveInstanceID
-	s.claude.cfg = norm
-	for id, refresh := range s.claude.statusRefreshes {
+	changed := d.rt.cfg.ConfigDir != norm.ConfigDir || !maps.Equal(d.rt.cfg.Env, norm.Env) || d.rt.cfg.ActiveInstanceID != norm.ActiveInstanceID
+	d.rt.cfg = norm
+	for id, refresh := range d.rt.statusRefreshes {
 		cfg := claudeConfigForInstance(norm, id)
 		if !refresh.matchesConfig(cfg, resolveClaudeConfigDir(cfg.ConfigDir)) {
-			s.cancelClaudeStatusRefreshLocked(id)
+			d.cancelClaudeStatusRefreshLocked(id)
 		}
 	}
-	for id, entry := range s.claude.probesByInstance {
+	for id, entry := range d.rt.probesByInstance {
 		cfg := claudeConfigForInstance(norm, id)
 		if entry.status.Config.ActiveInstanceID != cfg.ActiveInstanceID ||
 			!maps.Equal(entry.status.Config.Env, cfg.Env) ||
 			entry.status.Config.ConfigDir != cfg.ConfigDir {
-			delete(s.claude.probesByInstance, id)
+			delete(d.rt.probesByInstance, id)
 		}
 	}
 	if changed {
-		s.claude.cachedProbe = nil
-		s.claude.probedKey = ""
-		s.claude.probedAt = time.Time{}
-		s.claude.lastErr = ""
-		delete(s.claude.probesByInstance, activeID)
-	} else if s.claude.cachedProbe != nil {
-		s.claude.cachedProbe.Config = norm
+		d.rt.cachedProbe = nil
+		d.rt.probedKey = ""
+		d.rt.probedAt = time.Time{}
+		d.rt.lastErr = ""
+		delete(d.rt.probesByInstance, activeID)
+	} else if d.rt.cachedProbe != nil {
+		d.rt.cachedProbe.Config = norm
 		// Re-merge from clean ProbedBaseModels (not already-merged Models) and retain GlobalMaxEffort/EffortCapSources!
-		baseProbed := s.claude.cachedProbe.ProbedBaseModels
-		s.claude.cachedProbe.Models = mergeClaudeModelsForVersion(
+		baseProbed := d.rt.cachedProbe.ProbedBaseModels
+		d.rt.cachedProbe.Models = mergeClaudeModelsForVersion(
 			baseProbed,
 			norm.CustomModels,
-			s.claude.cachedProbe.Version,
-			s.claude.cachedProbe.GlobalMaxEffort,
-			s.claude.cachedProbe.EffortCaps,
-			s.claude.cachedProbe.EffortCapSources...,
+			d.rt.cachedProbe.Version,
+			d.rt.cachedProbe.GlobalMaxEffort,
+			d.rt.cachedProbe.EffortCaps,
+			d.rt.cachedProbe.EffortCapSources...,
 		)
-		if entry := s.claude.probesByInstance[activeID]; entry != nil {
+		if entry := d.rt.probesByInstance[activeID]; entry != nil {
 			entry.status.Config = norm
-			entry.status.Models = append([]agentproto.ModelOption(nil), s.claude.cachedProbe.Models...)
+			entry.status.Models = append([]agentproto.ModelOption(nil), d.rt.cachedProbe.Models...)
 		}
 	}
-	s.saveClaudeConfigLocked()
-	s.claude.mu.Unlock()
+	d.saveClaudeConfigLocked()
+	d.rt.mu.Unlock()
 
 	if changed {
-		_, _ = s.RefreshClaudeStatus(ctx, true)
+		_, _ = d.RefreshClaudeStatus(ctx, true)
 	}
-	return s.maybeBroadcastClaudeStatus(ctx), nil
+	return d.maybeBroadcastClaudeStatus(ctx), nil
 }
 
 // StartClaudeLogin launches `claude auth login` in the background, captures any browser authorization
 // URL printed by the CLI, and automatically refreshes ClaudeStatus when sign-in finishes.
-func (s *Service) StartClaudeLogin(ctx context.Context) (agentproto.ClaudeStatus, error) {
-	return s.StartClaudeLoginForInstance(ctx, "")
+func (d *Driver) StartClaudeLogin(ctx context.Context) (agentproto.ClaudeStatus, error) {
+	return d.StartClaudeLoginForInstance(ctx, "")
 }

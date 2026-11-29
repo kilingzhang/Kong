@@ -54,9 +54,7 @@ type Options struct {
 	OnCodexStatusChanged            func(agentproto.DaemonStatus)
 	OnAntigravityBinaryStateChanged func(agentproto.ProviderBinaryState)
 	OnAntigravityStatusChanged      func(agentproto.AntigravityStatus)
-	OnClaudeStatusChanged           func(agentproto.ClaudeStatus)
 	OnProviderStatusChanged         func(agentproto.ProviderStatusSnapshot)
-	ClaudeProbeFunc                 agentproto.ClaudeProbeFunc
 	OnExternalCLIBinaryStateChanged func(agentproto.ProviderBinaryState)
 	OnKongCLIStateChanged           func(agentproto.KongCLICommandState)
 	OnRateLimitsUpdated             func(kongproto.ProviderAccountLimits)
@@ -147,7 +145,6 @@ type Service struct {
 	envProbes          serviceProbeState
 	codex              codexHostState
 	agy                antigravityState
-	claude             claudeRuntimeState
 	extCLI             extCLIRuntimeState
 	kongCLI            kongCLIState
 	turnRT             turnRuntimeState
@@ -216,7 +213,6 @@ func New(opts Options) (*Service, error) {
 		serverEndpoint:     strings.TrimSpace(opts.ServerEndpoint),
 		codex:              newCodexHostState(opts, configuredVer),
 		agy:                newAntigravityState(opts),
-		claude:             newClaudeRuntimeState(opts),
 		extCLI:             newExtCLIRuntimeState(opts),
 		kongCLI:            newKongCLIState(opts),
 		extInbox:           newExtensionSessionInbox(),
@@ -338,7 +334,6 @@ func New(opts Options) (*Service, error) {
 	svc.initCodexModelsCache()
 	svc.initAntigravityBinaryManager()
 	svc.initAntigravityRuntimeManager()
-	svc.initClaudeRuntime()
 	svc.initExternalCLIManager()
 	svc.initExperimentalConfig()
 	svc.initAutoArchivePolicy()
@@ -526,16 +521,14 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (a
 			}
 		}
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude {
-		type claudeRenameSession interface {
-			RenameSession(ctx context.Context, title string) error
-		}
-		if ps := s.activeProviderSession(sess.ID); ps != nil {
-			if rs, ok := ps.(claudeRenameSession); ok {
-				rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				_ = rs.RenameSession(rpcCtx, cleanTitle)
-				cancel()
-			}
+	type renameSession interface {
+		RenameSession(ctx context.Context, title string) error
+	}
+	if ps := s.activeProviderSession(sess.ID); ps != nil {
+		if rs, ok := ps.(renameSession); ok {
+			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = rs.RenameSession(rpcCtx, cleanTitle)
+			cancel()
 		}
 	}
 	s.notifyIndexChanged(snap)

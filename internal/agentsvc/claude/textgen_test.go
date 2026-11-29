@@ -27,7 +27,8 @@ func TestGenerateTextBranchCommitPRAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	svc.RegisterDriver(NewDriver(Options{Service: svc}))
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
 
 	cwd := t.TempDir()
 	fakeBin := filepath.Join(t.TempDir(), "claude")
@@ -70,17 +71,17 @@ esac
 		t.Fatal(err)
 	}
 
-	branchRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+	branchRes, err := drv.GenerateText(context.Background(), agentproto.ProviderTextGenRequest{
 		Kind:              agentproto.ClaudeTextGenKindBranch,
 		Cwd:               cwd,
 		Prompt:            "Add reusable Claude text generator",
 		IncludeJSONSchema: true,
 	})
 	if err != nil || branchRes.BranchName != "feat/claude-textgen" {
-		t.Fatalf("GenerateClaudeText(branch): res=%+v err=%v", branchRes, err)
+		t.Fatalf("GenerateText(branch): res=%+v err=%v", branchRes, err)
 	}
 
-	commitRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+	commitRes, err := drv.GenerateText(context.Background(), agentproto.ProviderTextGenRequest{
 		Kind:              agentproto.ClaudeTextGenKindCommit,
 		Cwd:               cwd,
 		Prompt:            "Summarize staged changes",
@@ -88,16 +89,16 @@ esac
 		IncludeJSONSchema: true,
 	})
 	if err != nil || commitRes.Subject != "feat(claude): add reusable text generator" || !strings.Contains(commitRes.Body, "PR generation") {
-		t.Fatalf("GenerateClaudeText(commit): res=%+v err=%v", commitRes, err)
+		t.Fatalf("GenerateText(commit): res=%+v err=%v", commitRes, err)
 	}
 
-	prRes, err := svc.GenerateClaudeText(context.Background(), agentproto.ClaudeTextGenRequest{
+	prRes, err := drv.GenerateText(context.Background(), agentproto.ProviderTextGenRequest{
 		Kind:              agentproto.ClaudeTextGenKindPR,
 		Cwd:               cwd,
 		Prompt:            "Draft pull request",
 		IncludeJSONSchema: true,
 	})
 	if err != nil || prRes.Title != "Add reusable Claude text generator" || !strings.Contains(prRes.Description, "## Summary") {
-		t.Fatalf("GenerateClaudeText(pr): res=%+v err=%v", prRes, err)
+		t.Fatalf("GenerateText(pr): res=%+v err=%v", prRes, err)
 	}
 }

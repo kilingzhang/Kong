@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"maps"
@@ -35,13 +36,13 @@ func resolveClaudeConfigDir(configDir string) string {
 }
 
 // UpsertClaudeInstance adds or updates a named Claude account instance and activates it.
-func (s *Service) UpsertClaudeInstance(ctx context.Context, rawInst agentproto.ClaudeAccountInstance) (agentproto.ClaudeStatus, error) {
+func (d *Driver) UpsertClaudeInstance(ctx context.Context, rawInst agentproto.ClaudeAccountInstance) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	inst := normalizeClaudeInstance(rawInst)
-	s.claude.mu.Lock()
-	cfg := normalizeClaudeConfig(s.claude.cfg)
+	d.rt.mu.Lock()
+	cfg := normalizeClaudeConfig(d.rt.cfg)
 	replaced := false
 	for i := range cfg.Instances {
 		if cfg.Instances[i].ID == inst.ID {
@@ -61,12 +62,12 @@ func (s *Service) UpsertClaudeInstance(ctx context.Context, rawInst agentproto.C
 	cfg.LaunchArgs = inst.LaunchArgs
 	cfg.Env = inst.Env
 	cfg.IdleCompactionMode = inst.IdleCompactionMode
-	s.claude.mu.Unlock()
-	return s.ConfigureClaude(ctx, cfg)
+	d.rt.mu.Unlock()
+	return d.ConfigureClaude(ctx, cfg)
 }
 
 // SelectClaudeInstance switches the active Claude account instance and re-probes with its CLAUDE_CONFIG_DIR.
-func (s *Service) SelectClaudeInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
+func (d *Driver) SelectClaudeInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -74,8 +75,8 @@ func (s *Service) SelectClaudeInstance(ctx context.Context, instanceID string) (
 	if targetID == "" {
 		targetID = agentproto.DefaultClaudeInstanceID
 	}
-	s.claude.mu.Lock()
-	cfg := normalizeClaudeConfig(s.claude.cfg)
+	d.rt.mu.Lock()
+	cfg := normalizeClaudeConfig(d.rt.cfg)
 	var chosen *agentproto.ClaudeAccountInstance
 	for i := range cfg.Instances {
 		if cfg.Instances[i].ID == targetID {
@@ -84,9 +85,9 @@ func (s *Service) SelectClaudeInstance(ctx context.Context, instanceID string) (
 			break
 		}
 	}
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 	if chosen == nil {
-		return s.ClaudeStatus(ctx), fmt.Errorf("Claude instance %q not found", targetID)
+		return d.ClaudeStatus(ctx), fmt.Errorf("Claude instance %q not found", targetID)
 	}
 	cfg.ActiveInstanceID = chosen.ID
 	cfg.ConfigDir = chosen.ConfigDir
@@ -96,20 +97,20 @@ func (s *Service) SelectClaudeInstance(ctx context.Context, instanceID string) (
 	cfg.LaunchArgs = chosen.LaunchArgs
 	cfg.Env = chosen.Env
 	cfg.IdleCompactionMode = chosen.IdleCompactionMode
-	return s.ConfigureClaude(ctx, cfg)
+	return d.ConfigureClaude(ctx, cfg)
 }
 
 // RemoveClaudeInstance deletes a non-default named Claude instance and falls back to the default instance.
-func (s *Service) RemoveClaudeInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
+func (d *Driver) RemoveClaudeInstance(ctx context.Context, instanceID string) (agentproto.ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	targetID := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(instanceID), "claude:"))
 	if targetID == "" || targetID == agentproto.DefaultClaudeInstanceID {
-		return s.ClaudeStatus(ctx), errors.New("cannot remove the default Claude instance")
+		return d.ClaudeStatus(ctx), errors.New("cannot remove the default Claude instance")
 	}
-	s.claude.mu.Lock()
-	cfg := normalizeClaudeConfig(s.claude.cfg)
+	d.rt.mu.Lock()
+	cfg := normalizeClaudeConfig(d.rt.cfg)
 	kept := make([]agentproto.ClaudeAccountInstance, 0, len(cfg.Instances))
 	for _, inst := range cfg.Instances {
 		if inst.ID != targetID {
@@ -117,7 +118,7 @@ func (s *Service) RemoveClaudeInstance(ctx context.Context, instanceID string) (
 		}
 	}
 	cfg.Instances = kept
-	delete(s.claude.probesByInstance, targetID)
+	delete(d.rt.probesByInstance, targetID)
 	if cfg.ActiveInstanceID == targetID {
 		next := agentproto.ClaudeAccountInstance{ID: agentproto.DefaultClaudeInstanceID, Name: "Default"}
 		if len(kept) > 0 {
@@ -132,122 +133,122 @@ func (s *Service) RemoveClaudeInstance(ctx context.Context, instanceID string) (
 		cfg.Env = next.Env
 		cfg.IdleCompactionMode = next.IdleCompactionMode
 	}
-	s.claude.mu.Unlock()
-	return s.ConfigureClaude(ctx, cfg)
+	d.rt.mu.Unlock()
+	return d.ConfigureClaude(ctx, cfg)
 }
 
 // ClaudeModelCatalogAndRoutes returns the latest probed/merged Claude model catalog and
 // canonical-slug -> wire-apiModel routing table for the active Claude instance.
-func (s *Service) ClaudeModelCatalogAndRoutes() ([]agentproto.ModelOption, map[string]string) {
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	s.claude.mu.Unlock()
-	return s.ClaudeModelCatalogAndRoutesForInstance(activeID)
+func (d *Driver) ClaudeModelCatalogAndRoutes() ([]agentproto.ModelOption, map[string]string) {
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	d.rt.mu.Unlock()
+	return d.ClaudeModelCatalogAndRoutesForInstance(activeID)
 }
 
 // ClaudeModelCatalogAndRoutesForInstance returns the probed model catalog and routing table
 // isolated to one named Claude account instance (so concurrent OAuth & Bedrock/Gateway sessions
 // never collide on models or wire routes).
-func (s *Service) ClaudeModelCatalogAndRoutesForInstance(providerInstanceID string) ([]agentproto.ModelOption, map[string]string) {
+func (d *Driver) ClaudeModelCatalogAndRoutesForInstance(providerInstanceID string) ([]agentproto.ModelOption, map[string]string) {
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
-	if entry := s.claude.probesByInstance[instID]; entry != nil && len(entry.status.Models) > 0 {
+	d.rt.mu.Lock()
+	if entry := d.rt.probesByInstance[instID]; entry != nil && len(entry.status.Models) > 0 {
 		models := append([]agentproto.ModelOption(nil), entry.status.Models...)
 		routes := maps.Clone(entry.status.ModelRoutes)
-		s.claude.mu.Unlock()
+		d.rt.mu.Unlock()
 		return models, routes
 	}
-	if instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID) && s.claude.cachedProbe != nil && len(s.claude.cachedProbe.Models) > 0 {
-		models := append([]agentproto.ModelOption(nil), s.claude.cachedProbe.Models...)
-		routes := maps.Clone(s.claude.cachedProbe.ModelRoutes)
-		s.claude.mu.Unlock()
+	if instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID) && d.rt.cachedProbe != nil && len(d.rt.cachedProbe.Models) > 0 {
+		models := append([]agentproto.ModelOption(nil), d.rt.cachedProbe.Models...)
+		routes := maps.Clone(d.rt.cachedProbe.ModelRoutes)
+		d.rt.mu.Unlock()
 		return models, routes
 	}
-	s.claude.mu.Unlock()
-	cfg := s.ClaudeConfigForInstance(instID)
+	d.rt.mu.Unlock()
+	cfg := d.ClaudeConfigForInstance(instID)
 	return mergeClaudeModels(nil, cfg.CustomModels, "", nil), nil
 }
 
 // ProbeClaudeWorkspaceSnapshot probes a specific project cwd for a named Claude instance to inspect
 // project-level `.claude/settings.json` model routes, effort caps, and settings fingerprint.
-func (s *Service) ProbeClaudeWorkspaceSnapshot(ctx context.Context, instanceID, cwd string) (agentproto.ClaudeCapabilitiesProbe, error) {
+func (d *Driver) ProbeClaudeWorkspaceSnapshot(ctx context.Context, instanceID, cwd string) (agentproto.ClaudeCapabilitiesProbe, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	binPath := s.ResolveClaudeBinaryPath(ctx)
+	binPath := d.ResolveClaudeBinaryPath(ctx)
 	if binPath == "" {
 		return agentproto.ClaudeCapabilitiesProbe{}, errors.New("Claude Code CLI (`claude`) is not installed")
 	}
 	instID := normalizeClaudeInstanceID(instanceID)
-	cfg := s.ClaudeConfigForInstance(instID)
-	cfgDir := s.ResolveClaudeConfigDirForInstance(instID)
-	baseEnv, _ := s.buildBaseEnvironment(ctx)
-	return probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, cwd, baseEnv, cfg.Env, s.ClaudeRuntimePluginDirs(cwd))
+	cfg := d.ClaudeConfigForInstance(instID)
+	cfgDir := d.ResolveClaudeConfigDirForInstance(instID)
+	baseEnv, _ := d.svc.BuildBaseEnvironment(ctx)
+	return probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, cwd, baseEnv, cfg.Env, d.runtimePluginDirs(cwd))
 }
 
 // ClaudeProbeFingerprintForInstance returns the probe settings fingerprint captured for an instance
 // (used by ClaudeCodeModelRoutes equivalence check before applying global routes to a project cwd).
-func (s *Service) ClaudeProbeFingerprintForInstance(providerInstanceID string) string {
+func (d *Driver) ClaudeProbeFingerprintForInstance(providerInstanceID string) string {
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		return entry.status.SettingsFingerprint
 	}
-	if instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID) && s.claude.cachedProbe != nil {
-		return s.claude.cachedProbe.SettingsFingerprint
+	if instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID) && d.rt.cachedProbe != nil {
+		return d.rt.cachedProbe.SettingsFingerprint
 	}
 	return ""
 }
 
 // ClaudeScopedLimitName returns the probed model-scoped rate-limit bucket display name (if any).
-func (s *Service) ClaudeScopedLimitName() string {
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	s.claude.mu.Unlock()
-	return s.ClaudeScopedLimitNameForInstance(activeID)
+func (d *Driver) ClaudeScopedLimitName() string {
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	d.rt.mu.Unlock()
+	return d.ClaudeScopedLimitNameForInstance(activeID)
 }
 
 // ClaudeScopedLimitNameForInstance returns the model-scoped rate-limit bucket display name for one instance.
-func (s *Service) ClaudeScopedLimitNameForInstance(providerInstanceID string) string {
+func (d *Driver) ClaudeScopedLimitNameForInstance(providerInstanceID string) string {
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		return entry.status.ScopedLimitName
 	}
-	if instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID) && s.claude.cachedProbe != nil {
-		return s.claude.cachedProbe.ScopedLimitName
+	if instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID) && d.rt.cachedProbe != nil {
+		return d.rt.cachedProbe.ScopedLimitName
 	}
 	return ""
 }
 
 // HandleClaudeRateLimitEvent merges a streamed `rate_limit_event` frame into the active Claude instance.
-func (s *Service) HandleClaudeRateLimitEvent(raw json.RawMessage) {
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
-	s.claude.mu.Unlock()
-	s.HandleClaudeRateLimitEventForInstance(activeID, raw)
+func (d *Driver) HandleClaudeRateLimitEvent(raw json.RawMessage) {
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
+	d.rt.mu.Unlock()
+	d.HandleClaudeRateLimitEventForInstance(activeID, raw)
 }
 
 // HandleClaudeRateLimitEventForInstance merges a streamed `rate_limit_event` frame into the exact
 // Claude account instance that emitted it (preventing multi-account rate-limit crosstalk) and
 // broadcasts `account_rate_limits_updated`.
-func (s *Service) HandleClaudeRateLimitEventForInstance(providerInstanceID string, raw json.RawMessage) {
+func (d *Driver) HandleClaudeRateLimitEventForInstance(providerInstanceID string, raw json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
-	activeID := normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID)
+	d.rt.mu.Lock()
+	activeID := normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID)
 	scopedName := ""
 	var current *kongproto.ProviderAccountLimits
 	var email, planLabel string
 	var src *agentproto.ClaudeStatus
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		src = &entry.status
-	} else if instID == activeID && s.claude.cachedProbe != nil {
-		src = s.claude.cachedProbe
+	} else if instID == activeID && d.rt.cachedProbe != nil {
+		src = d.rt.cachedProbe
 	}
 	if src != nil {
 		scopedName = src.ScopedLimitName
@@ -259,7 +260,7 @@ func (s *Service) HandleClaudeRateLimitEventForInstance(providerInstanceID strin
 			current = &cp
 		}
 	}
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 
 	win, ok := ParseClaudeRateLimitEventWindow(raw, scopedName)
 	if !ok {
@@ -292,29 +293,29 @@ func (s *Service) HandleClaudeRateLimitEventForInstance(providerInstanceID strin
 		current.Windows = append(current.Windows, win)
 	}
 
-	s.claude.mu.Lock()
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	d.rt.mu.Lock()
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		cp := *current
 		cp.Windows = append([]kongproto.LimitWindow(nil), current.Windows...)
 		entry.status.UsageLimits = &cp
 		entry.hasUsage = true
 	}
-	if instID == activeID && s.claude.cachedProbe != nil {
+	if instID == activeID && d.rt.cachedProbe != nil {
 		cp := *current
 		cp.Windows = append([]kongproto.LimitWindow(nil), current.Windows...)
-		s.claude.cachedProbe.UsageLimits = &cp
+		d.rt.cachedProbe.UsageLimits = &cp
 	}
-	cb := s.callbacks.onRateLimitsUpdated
-	s.claude.mu.Unlock()
+	svc := d.svc
+	d.rt.mu.Unlock()
 
-	if cb != nil {
-		cb(*current)
+	if svc != nil {
+		svc.NotifyRateLimitsUpdated(*current)
 	}
 }
 
 // RequeueClaudeUnreadSteer re-queues a Claude steer prompt that Claude did not read before
 // finishing/restarting so user instructions are never silently lost (matching T3 Code).
-func (s *Service) RequeueClaudeUnreadSteer(sessionID string, req ProviderTurnRequest) {
+func (d *Driver) RequeueClaudeUnreadSteer(sessionID string, req agentsvc.ProviderTurnRequest) {
 	sid := strings.TrimSpace(sessionID)
 	prompt := strings.TrimSpace(req.Prompt)
 	if sid == "" || prompt == "" {
@@ -323,7 +324,7 @@ func (s *Service) RequeueClaudeUnreadSteer(sessionID string, req ProviderTurnReq
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _ = s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
+		_, _ = d.svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       sid,
 			Prompt:          prompt,
 			Model:           req.Model,
@@ -341,19 +342,15 @@ func (s *Service) RequeueClaudeUnreadSteer(sessionID string, req ProviderTurnReq
 
 // GenerateClaudeSessionTitle runs a lightweight non-persistent Claude CLI text-generation call
 // to generate a concise title for a Claude Code session (matching T3 Code ClaudeTextGeneration).
-func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess agentproto.Session, regenerate bool) (string, error) {
-	drv, ok := s.DriverForEngine(agentproto.EngineClaude)
-	if !ok {
-		return "", ErrUnsupportedCapability
+func (d *Driver) GenerateClaudeSessionTitle(ctx context.Context, sess agentproto.Session, regenerate bool) (string, error) {
+	if d == nil || d.rt == nil || d.svc == nil {
+		return "", agentsvc.ErrUnsupportedCapability
 	}
-	if _, ok := drv.(TextGeneratorProvider); !ok {
-		return "", ErrUnsupportedCapability
-	}
-	binPath := s.ResolveClaudeBinaryPath(ctx)
+	binPath := d.ResolveClaudeBinaryPath(ctx)
 	if binPath == "" {
 		return "", errors.New("Claude Code CLI (`claude`) is not installed")
 	}
-	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
+	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sess.ID)
 	turns := hist.Turns
 	var snippetParts []string
 	totalChars := 0
@@ -365,7 +362,7 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess agentprot
 				if remaining <= 0 {
 					break
 				}
-				txt := TruncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
+				txt := agentsvc.TruncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
 				part := strings.ToUpper(it.Kind) + ": " + txt
 				snippetParts = append(snippetParts, part)
 				totalChars += len(part)
@@ -378,8 +375,8 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess agentprot
 	if len(snippetParts) == 0 {
 		return "", errors.New("session has no completed turns to title yet")
 	}
-	prompt := s.sessionTitlePrompt(sess, regenerate) + "\n\nConversation:\n" + strings.Join(snippetParts, "\n")
-	res, err := s.GenerateClaudeText(ctx, agentproto.ClaudeTextGenRequest{
+	prompt := d.svc.SessionTitlePrompt(sess, regenerate) + "\n\nConversation:\n" + strings.Join(snippetParts, "\n")
+	res, err := d.GenerateText(ctx, agentproto.ProviderTextGenRequest{
 		Kind:              agentproto.ClaudeTextGenKindTitle,
 		Prompt:            prompt,
 		Model:             "claude-haiku-4-5",
@@ -389,51 +386,38 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess agentprot
 	if err != nil {
 		return "", err
 	}
-	return SanitizeGeneratedSessionTitle(res.Title), nil
+	return agentsvc.SanitizeGeneratedSessionTitle(res.Title), nil
 }
 
 // IsClaudeTextOnlyModel reports whether model previously rejected image attachments.
-func (s *Service) IsClaudeTextOnlyModel(model string) bool {
-	if s == nil {
+func (d *Driver) IsClaudeTextOnlyModel(model string) bool {
+	if d == nil {
 		return false
 	}
 	key := strings.ToLower(strings.TrimSpace(model))
 	if key == "" {
 		return false
 	}
-	s.claude.mu.Lock()
-	defer s.claude.mu.Unlock()
-	return s.claude.textOnlyModels != nil && s.claude.textOnlyModels[key]
+	d.rt.mu.Lock()
+	defer d.rt.mu.Unlock()
+	return d.rt.textOnlyModels != nil && d.rt.textOnlyModels[key]
 }
 
 // MarkClaudeTextOnlyModel caches that model rejects image attachments so future passes skip images.
-func (s *Service) MarkClaudeTextOnlyModel(model string) {
-	if s == nil {
+func (d *Driver) MarkClaudeTextOnlyModel(model string) {
+	if d == nil {
 		return
 	}
 	key := strings.ToLower(strings.TrimSpace(model))
 	if key == "" {
 		return
 	}
-	s.claude.mu.Lock()
-	if s.claude.textOnlyModels == nil {
-		s.claude.textOnlyModels = make(map[string]bool)
+	d.rt.mu.Lock()
+	if d.rt.textOnlyModels == nil {
+		d.rt.textOnlyModels = make(map[string]bool)
 	}
-	s.claude.textOnlyModels[key] = true
-	s.claude.mu.Unlock()
-}
-
-// GenerateClaudeText runs a one-shot non-persistent Claude text-generation pass via the registered Claude driver.
-func (s *Service) GenerateClaudeText(ctx context.Context, req agentproto.ClaudeTextGenRequest) (agentproto.ClaudeTextGenResult, error) {
-	if s == nil {
-		return agentproto.ClaudeTextGenResult{}, errors.New("claude text generator unavailable")
-	}
-	if drv, ok := s.DriverForEngine(agentproto.EngineClaude); ok {
-		if tg, ok := drv.(TextGeneratorProvider); ok {
-			return tg.GenerateText(ctx, req)
-		}
-	}
-	return agentproto.ClaudeTextGenResult{}, errors.New("claude driver with text generation capability is not registered")
+	d.rt.textOnlyModels[key] = true
+	d.rt.mu.Unlock()
 }
 
 type claudeMCPOAuthSession interface {
@@ -450,118 +434,51 @@ type claudeTaskStopSession interface {
 	StopTask(ctx context.Context, taskID string) error
 }
 
-type backgroundTaskGuardSession interface {
-	HasRunningBackgroundTasks() bool
-}
-
-type backgroundTaskCountSession interface {
-	RunningBackgroundTaskCount() int
-}
-
-type backgroundWakeupPendingSession interface {
-	HasPendingBackgroundWakeup() bool
-}
-
-func providerSessionBackgroundState(ps ProviderSession) sessionBackgroundState {
-	if ps == nil {
-		return sessionBackgroundState{}
-	}
-	var st sessionBackgroundState
-	if cs, ok := ps.(backgroundTaskCountSession); ok {
-		st.count = cs.RunningBackgroundTaskCount()
-	} else if guard, ok := ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-		st.count = 1
-	}
-	if wp, ok := ps.(backgroundWakeupPendingSession); ok && wp.HasPendingBackgroundWakeup() {
-		st.wakeupPending = true
-	}
-	return st
-}
-
-func (s *Service) providerBackgroundStatesBySession() map[string]sessionBackgroundState {
-	s.providers.providerMu.Lock()
-	defer s.providers.providerMu.Unlock()
-	if len(s.providers.providerSessions) == 0 {
-		return nil
-	}
-	var states map[string]sessionBackgroundState
-	for sid, managed := range s.providers.providerSessions {
-		if managed == nil || managed.ps == nil || sid == "" {
-			continue
-		}
-		st := providerSessionBackgroundState(managed.ps)
-		if st.count > 0 || st.wakeupPending {
-			if states == nil {
-				states = make(map[string]sessionBackgroundState, 2)
-			}
-			states[sid] = st
-		}
-	}
-	return states
-}
-
-func (s *Service) providerBackgroundState(sessionID string) sessionBackgroundState {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return sessionBackgroundState{}
-	}
-	return providerSessionBackgroundState(s.activeProviderSession(sid))
-}
-
-func (s *Service) activeProviderSession(sessionID string) ProviderSession {
-	s.providers.providerMu.Lock()
-	defer s.providers.providerMu.Unlock()
-	if m := s.providers.providerSessions[strings.TrimSpace(sessionID)]; m != nil {
-		return m.ps
-	}
-	return nil
-}
-
 // AuthenticateClaudeMCPServer starts OAuth sign-in for an external MCP server on an active Claude session.
-func (s *Service) AuthenticateClaudeMCPServer(ctx context.Context, sessionID, serverName string) (string, error) {
-	ps := s.activeProviderSession(sessionID)
+func (d *Driver) AuthenticateClaudeMCPServer(ctx context.Context, sessionID, serverName string) (string, error) {
+	ps := d.svc.ActiveProviderSession(sessionID)
 	if ps == nil {
 		return "", errors.New("Claude session has no active process")
 	}
 	mcpSess, ok := ps.(claudeMCPOAuthSession)
 	if !ok {
-		return "", ErrUnsupportedCapability
+		return "", agentsvc.ErrUnsupportedCapability
 	}
 	return mcpSess.AuthenticateMCPServer(ctx, serverName)
 }
 
 // SubmitClaudeMCPOAuthCallback submits the pasted OAuth callback URL to complete external MCP login.
-func (s *Service) SubmitClaudeMCPOAuthCallback(ctx context.Context, sessionID, serverName, callbackURL string) error {
-	ps := s.activeProviderSession(sessionID)
+func (d *Driver) SubmitClaudeMCPOAuthCallback(ctx context.Context, sessionID, serverName, callbackURL string) error {
+	ps := d.svc.ActiveProviderSession(sessionID)
 	if ps == nil {
 		return errors.New("Claude session has no active process")
 	}
 	mcpSess, ok := ps.(claudeMCPOAuthSession)
 	if !ok {
-		return ErrUnsupportedCapability
+		return agentsvc.ErrUnsupportedCapability
 	}
 	return mcpSess.SubmitMCPOAuthCallback(ctx, serverName, callbackURL)
 }
 
 // ReconnectClaudeMCPServer reconnects an external MCP server on an active Claude session.
-func (s *Service) ReconnectClaudeMCPServer(ctx context.Context, sessionID, serverName string) error {
-	ps := s.activeProviderSession(sessionID)
+func (d *Driver) ReconnectClaudeMCPServer(ctx context.Context, sessionID, serverName string) error {
+	ps := d.svc.ActiveProviderSession(sessionID)
 	if ps == nil {
 		return errors.New("Claude session has no active process")
 	}
 	mcpSess, ok := ps.(claudeMCPOAuthSession)
 	if !ok {
-		return ErrUnsupportedCapability
+		return agentsvc.ErrUnsupportedCapability
 	}
 	return mcpSess.ReconnectMCPServer(ctx, serverName)
 }
 
 // HandleClaudeResumeCompactionNever persists IdleCompactionMode="never" on the target instance
 // when the user picks "Never ask again" in Claude CLI's resume-compaction dialog.
-func (s *Service) HandleClaudeResumeCompactionNever(providerInstanceID string) {
+func (d *Driver) HandleClaudeResumeCompactionNever(providerInstanceID string) {
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
-	cfg := cloneClaudeConfig(s.claude.cfg)
+	d.rt.mu.Lock()
+	cfg := cloneClaudeConfig(d.rt.cfg)
 	if normalizeClaudeInstanceID(cfg.ActiveInstanceID) == instID {
 		cfg.IdleCompactionMode = agentproto.ClaudeIdleCompactionNever
 	}
@@ -570,42 +487,42 @@ func (s *Service) HandleClaudeResumeCompactionNever(providerInstanceID string) {
 			cfg.Instances[i].IdleCompactionMode = agentproto.ClaudeIdleCompactionNever
 		}
 	}
-	s.claude.cfg = normalizeClaudeConfig(cfg)
-	s.saveClaudeConfigLocked()
-	s.claude.mu.Unlock()
-	s.maybeBroadcastClaudeStatus(context.Background())
+	d.rt.cfg = normalizeClaudeConfig(cfg)
+	d.saveClaudeConfigLocked()
+	d.rt.mu.Unlock()
+	d.maybeBroadcastClaudeStatus(context.Background())
 }
 
 // HandleClaudeSessionTitleChanged updates a Kong session's title when Claude CLI emits
 // `session_title_changed` or a `/rename` local command finishes.
-func (s *Service) HandleClaudeSessionTitleChanged(sessionID, title string) {
+func (d *Driver) HandleClaudeSessionTitleChanged(sessionID, title string) {
 	sid := strings.TrimSpace(sessionID)
 	clean := strings.TrimSpace(title)
 	if sid == "" || clean == "" {
 		return
 	}
-	if _, snap, err := s.store.UpdateSession(sid, func(st *agentproto.Session) {
+	if _, snap, err := d.svc.UpdateSessionWithIndex(sid, func(st *agentproto.Session) {
 		st.Title = clean
 		st.TitleAuto = false
 	}); err == nil {
-		s.notifyIndexChanged(s.withPendingCounts(snap))
+		d.svc.NotifyIndexChanged(d.svc.WithPendingCounts(snap))
 	}
 }
 
 // StopClaudeTask stops a single background command or subagent task inside an active Claude session.
-func (s *Service) StopClaudeTask(ctx context.Context, sessionID, taskID string) error {
-	ps := s.activeProviderSession(sessionID)
+func (d *Driver) StopClaudeTask(ctx context.Context, sessionID, taskID string) error {
+	ps := d.svc.ActiveProviderSession(sessionID)
 	if ps == nil {
 		return errors.New("Claude session has no active process")
 	}
 	taskSess, ok := ps.(claudeTaskStopSession)
 	if !ok {
-		return ErrUnsupportedCapability
+		return agentsvc.ErrUnsupportedCapability
 	}
 	return taskSess.StopTask(ctx, taskID)
 }
 
-func (s *Service) claudeIdleCompactionDelay(providerInstanceID string, mode string, promptCacheTTLMs int64) time.Duration {
+func (d *Driver) claudeIdleCompactionDelay(providerInstanceID string, mode string, promptCacheTTLMs int64) time.Duration {
 	if mode == agentproto.ClaudeIdleCompactionAfterIdle {
 		return 5 * time.Minute
 	}
@@ -614,16 +531,16 @@ func (s *Service) claudeIdleCompactionDelay(providerInstanceID string, mode stri
 		return time.Duration(promptCacheTTLMs)*time.Millisecond - lead
 	}
 	instID := normalizeClaudeInstanceID(providerInstanceID)
-	s.claude.mu.Lock()
+	d.rt.mu.Lock()
 	var cached *agentproto.ClaudeStatus
-	if entry := s.claude.probesByInstance[instID]; entry != nil {
+	if entry := d.rt.probesByInstance[instID]; entry != nil {
 		cp := entry.status
 		cached = &cp
-	} else if instID == normalizeClaudeInstanceID(s.claude.cfg.ActiveInstanceID) && s.claude.cachedProbe != nil {
-		cp := *s.claude.cachedProbe
+	} else if instID == normalizeClaudeInstanceID(d.rt.cfg.ActiveInstanceID) && d.rt.cachedProbe != nil {
+		cp := *d.rt.cachedProbe
 		cached = &cp
 	}
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 	// Fire 2m before prompt cache expires: 58m for 1h OAuth subscription cache, 3m for 5m API key/Bedrock/Vertex cache.
 	if cached != nil && (cached.CustomEndpoint != "" || (cached.APIProvider != "" && cached.APIProvider != "firstParty") || cached.Account.AuthMode == "apiKey") {
 		return 3 * time.Minute
@@ -645,15 +562,15 @@ func lastClaudeTurnWasCompact(turns []agentproto.HydrateTurn) bool {
 	return false
 }
 
-func (s *Service) cancelClaudeIdleCompactionTimer(sessionID string) {
+func (d *Driver) cancelClaudeIdleCompactionTimer(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	s.claude.mu.Lock()
-	t := s.claude.idleCompactTimers[sid]
-	delete(s.claude.idleCompactTimers, sid)
-	s.claude.mu.Unlock()
+	d.rt.mu.Lock()
+	t := d.rt.idleCompactTimers[sid]
+	delete(d.rt.idleCompactTimers, sid)
+	d.rt.mu.Unlock()
 	if t != nil {
 		t.Stop()
 	}
@@ -662,13 +579,13 @@ func (s *Service) cancelClaudeIdleCompactionTimer(sessionID string) {
 // scheduleClaudeIdleCompactionTimer arms a one-shot timer (zero polling) when IdleCompactionMode is
 // "before_expiry" or "after_idle" and a Claude session finishes a turn at >= 200K context tokens so
 // compaction runs while the prompt cache is still warm without looping or disturbing hidden children.
-func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
+func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	s.cancelClaudeIdleCompactionTimer(sid)
-	sess, _, ok := s.store.FindSession(sid)
+	d.cancelClaudeIdleCompactionTimer(sid)
+	sess, _, ok := d.svc.FindSession(sid)
 	if !ok || sess.EffectiveEngine() != agentproto.EngineClaude || sess.ArchivedAt != nil {
 		return
 	}
@@ -676,16 +593,16 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	if sess.IsProviderNativeSubagent() || sess.IsSideChat() || sess.IsSwarmChild() || sess.Lineage.Kind == agentproto.LineageKindSubagent {
 		return
 	}
-	if s.pendingCountForSession(sid) > 0 || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {
+	if d.svc.PendingCountForSession(sid) > 0 || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {
 		return
 	}
 	instID := sess.UserSelection.ProviderInstanceID
-	cfg := s.ClaudeConfigForInstance(instID)
+	cfg := d.ClaudeConfigForInstance(instID)
 	mode := cfg.IdleCompactionMode
 	if mode != agentproto.ClaudeIdleCompactionBeforeExpiry && mode != agentproto.ClaudeIdleCompactionAfterIdle {
 		return
 	}
-	hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, sid)
+	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceClaude, sid)
 	if lastClaudeTurnWasCompact(hist.Turns) {
 		return
 	}
@@ -699,7 +616,7 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 		ttlMs = hist.TokenUsage.PromptCacheTTLMs
 	}
 	if ttlMs <= 0 {
-		if ps := s.activeProviderSession(sid); ps != nil {
+		if ps := d.svc.ActiveProviderSession(sid); ps != nil {
 			if ttlSess, ok := ps.(claudePromptCacheTTLSession); ok {
 				ttlMs = ttlSess.PromptCacheTTLMs()
 			}
@@ -708,31 +625,31 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	if ctxTok < agentproto.ClaudeCompactionSuggestionMinTokens {
 		return
 	}
-	delay := s.claudeIdleCompactionDelay(instID, mode, ttlMs)
+	delay := d.claudeIdleCompactionDelay(instID, mode, ttlMs)
 	expectedUpdatedAt := sess.UpdatedAt
 
-	s.claude.mu.Lock()
-	if s.claude.idleCompactTimers == nil {
-		s.claude.idleCompactTimers = make(map[string]*time.Timer)
+	d.rt.mu.Lock()
+	if d.rt.idleCompactTimers == nil {
+		d.rt.idleCompactTimers = make(map[string]*time.Timer)
 	}
-	s.claude.idleCompactTimers[sid] = time.AfterFunc(delay, func() {
-		s.claude.mu.Lock()
-		delete(s.claude.idleCompactTimers, sid)
-		s.claude.mu.Unlock()
-		cur, _, found := s.store.FindSession(sid)
+	d.rt.idleCompactTimers[sid] = time.AfterFunc(delay, func() {
+		d.rt.mu.Lock()
+		delete(d.rt.idleCompactTimers, sid)
+		d.rt.mu.Unlock()
+		cur, _, found := d.svc.FindSession(sid)
 		if !found || cur.EffectiveEngine() != agentproto.EngineClaude || cur.ArchivedAt != nil || cur.Status == "running" ||
-			s.isTurnActive(sid) || s.pendingCountForSession(sid) > 0 ||
+			d.svc.IsTurnActive(sid) || d.svc.PendingCountForSession(sid) > 0 ||
 			(cur.SideChat != nil && cur.SideChat.MergeBackPending) ||
-			s.hasBackgroundWorkForSession(sid, time.Now()) || cur.UpdatedAt != expectedUpdatedAt {
+			d.svc.HasBackgroundWorkForSession(sid, time.Now()) || cur.UpdatedAt != expectedUpdatedAt {
 			return
 		}
-		curMode := s.ClaudeConfigForInstance(cur.UserSelection.ProviderInstanceID).IdleCompactionMode
+		curMode := d.ClaudeConfigForInstance(cur.UserSelection.ProviderInstanceID).IdleCompactionMode
 		if curMode != agentproto.ClaudeIdleCompactionBeforeExpiry && curMode != agentproto.ClaudeIdleCompactionAfterIdle {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		_ = s.CompactSession(ctx, sid)
+		_ = d.svc.CompactSession(ctx, sid)
 	})
-	s.claude.mu.Unlock()
+	d.rt.mu.Unlock()
 }

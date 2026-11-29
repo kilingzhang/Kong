@@ -66,7 +66,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 	}
 
 	// Persist interleaved turns across the 3 engine history stores.
-	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -90,7 +90,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 			},
 		},
 	})
-	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -105,7 +105,7 @@ func TestMultiEngineSessionHydrationAndDelete(t *testing.T) {
 			},
 		},
 	})
-	svc.saveLocalHistory(LocalHistoryNamespaceACP, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceACP, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -208,7 +208,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -251,7 +251,7 @@ func TestCrossAgentFallbackHandoffIncludesPortableHistoryAndDeltaOnReturn(t *tes
 	if err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
-	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-2",
 		Turns: []agentproto.HydrateTurn{
@@ -918,7 +918,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -936,7 +936,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 			},
 		},
 	})
-	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceClaude, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "claude-thr-1",
 		Turns: []agentproto.HydrateTurn{
@@ -948,7 +948,7 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 			},
 		},
 	})
-	svc.saveLocalHistory(LocalHistoryNamespaceACP, sess.ID, persistedSessionHistory{
+	svc.saveLocalHistory(LocalHistoryNamespaceACP, sess.ID, PersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "oc-thr-1",
 		Turns: []agentproto.HydrateTurn{

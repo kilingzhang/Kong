@@ -39,7 +39,6 @@ var (
 	TestAgentHostTarget                   = agentHostTarget
 	TestMakeMockCodexScript               = makeMockCodexScript
 	TestWaitBinaryState                   = waitBinaryState
-	TestProbeClaudeCapabilitiesWithOpts   = probeClaudeCapabilitiesWithOptions
 	TestWaitResourceCheck                 = waitResourceCheck
 	TestResourceDiagnosticApproved        = resourceDiagnosticApproved
 	TestResourceDiagnosticPromptForLocale = resourceDiagnosticPromptForLocale
@@ -51,7 +50,7 @@ type (
 	TestLiveStreamItem           = liveStreamItem
 	TestSessionStreamState       = sessionStreamState
 	TestPendingRequestEntry      = pendingRequestEntry
-	TestPersistedSessionHistory  = persistedSessionHistory
+	TestPersistedSessionHistory  = PersistedSessionHistory
 	TestAntigravitySkillsJSONDoc = antigravitySkillsJSONDoc
 	TestStubProjectionExtBridge  = stubProjectionExtBridge
 )
@@ -59,11 +58,6 @@ type (
 func (s *Service) TestStore() *Store                { return s.store }
 func (s *Service) TestStateDir() string             { return s.stateDir }
 func (s *Service) TestSetKongCLIHomeDir(dir string) { s.kongCLI.homeDir = dir }
-func (s *Service) TestSetClaudeConfigDir(dir string) {
-	s.claude.mu.Lock()
-	s.claude.cfg.ConfigDir = dir
-	s.claude.mu.Unlock()
-}
 func (s *Service) TestSetDiag(fn func(category, event string, fields map[string]any)) {
 	s.diag = fn
 }
@@ -144,7 +138,7 @@ func (s *Service) TestInjectStreamState(sessionID, turnID string, itemID string,
 	}
 	s.streams.streamMu.Unlock()
 }
-func (s *Service) TestSaveLocalHistory(ns, sessionID string, h persistedSessionHistory) {
+func (s *Service) TestSaveLocalHistory(ns, sessionID string, h PersistedSessionHistory) {
 	s.saveLocalHistory(ns, sessionID, h)
 }
 func (s *Service) TestDrainNextQueuedTurn(sessionID string) {

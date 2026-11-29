@@ -32,7 +32,7 @@ func (s *Service) revertAntigravitySession(ctx context.Context, sess agentproto.
 	return s.applyAntigravityRewind(ctx, sess, hist, keep)
 }
 
-func (s *Service) applyAntigravityRewind(ctx context.Context, sess agentproto.Session, hist persistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
+func (s *Service) applyAntigravityRewind(ctx context.Context, sess agentproto.Session, hist PersistedSessionHistory, keep int) (agentproto.HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)

@@ -54,6 +54,9 @@ type Options struct {
 	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentproto.SkillMeta, error)
 	PluginDirsProvider             func(cwd string) []string // Optional read-only synthesized extension --plugin-dir provider.
+	ProbeFunc                      agentproto.ClaudeProbeFunc
+	OnStatusChanged                func(agentproto.ClaudeStatus)
+	WaitForFirstProbeOnBoot        bool
 	OnRateLimitEvent               func(raw json.RawMessage)
 	OnRateLimitEventForInstance    func(providerInstanceID string, raw json.RawMessage)
 	OnUnreadSteer                  func(sessionID string, req agentsvc.ProviderTurnRequest)
@@ -102,6 +105,7 @@ type Driver struct {
 
 	mu                     sync.RWMutex
 	closed                 bool
+	rt                     *claudeRuntimeState
 	sessions               map[*Session]struct{}
 	discoveredModel        map[string][]agentproto.ModelOption
 	announcedAutoFallbacks map[string]bool
@@ -163,7 +167,7 @@ func NewDriver(opts Options) *Driver {
 		}
 		instEnv[k] = cp
 	}
-	return &Driver{
+	d := &Driver{
 		svc:                     opts.Service,
 		exePath:                 strings.TrimSpace(opts.ExecutablePath),
 		resolveExePath:          opts.ResolveExecutablePath,
@@ -197,9 +201,56 @@ func NewDriver(opts Options) *Driver {
 		onResumeCompactionNever: opts.OnResumeCompactionNever,
 		onSessionTitleChanged:   opts.OnSessionTitleChanged,
 		onControlCancelRequest:  opts.OnControlCancelRequest,
+		rt:                      newClaudeRuntimeState(opts),
 		sessions:                make(map[*Session]struct{}),
 		discoveredModel:         make(map[string][]agentproto.ModelOption),
 	}
+	if d.svc != nil {
+		if d.resolveExePath == nil && d.exePath == "" {
+			d.resolveExePath = func() string { return d.ResolveClaudeBinaryPath(context.Background()) }
+		}
+		if d.resolveCfgDir == nil && d.defaultCfgDir == "" && len(d.configDirs) == 0 {
+			d.resolveCfgDir = d.ResolveClaudeConfigDirForInstance
+		}
+		if d.resolveConfigInst == nil && d.resolveConfig == nil {
+			d.resolveConfigInst = d.ClaudeConfigForInstance
+		}
+		if d.resolveModelsInst == nil && d.resolveModels == nil {
+			d.resolveModelsInst = d.ClaudeModelCatalogAndRoutesForInstance
+		}
+		if d.resolveProbeFP == nil {
+			d.resolveProbeFP = d.ClaudeProbeFingerprintForInstance
+		}
+		if d.waitForFirstProbe == nil && opts.WaitForFirstProbeOnBoot {
+			d.waitForFirstProbe = d.WaitForClaudeFirstProbe
+		}
+		if d.resolvePromptSugg == nil {
+			d.resolvePromptSugg = d.svc.PromptSuggestionsEnabled
+		}
+		if d.resolveScopedLimInst == nil && d.resolveScopedLim == nil {
+			d.resolveScopedLimInst = d.ClaudeScopedLimitNameForInstance
+		}
+		if d.pluginDirs == nil {
+			d.pluginDirs = d.svc.ClaudeRuntimePluginDirs
+		}
+		if d.onRateLimitEventInst == nil && d.onRateLimitEvent == nil {
+			d.onRateLimitEventInst = d.HandleClaudeRateLimitEventForInstance
+		}
+		if d.onUnreadSteer == nil {
+			d.onUnreadSteer = d.RequeueClaudeUnreadSteer
+		}
+		if d.onResumeCompactionNever == nil {
+			d.onResumeCompactionNever = d.HandleClaudeResumeCompactionNever
+		}
+		if d.onSessionTitleChanged == nil {
+			d.onSessionTitleChanged = d.HandleClaudeSessionTitleChanged
+		}
+		if d.onControlCancelRequest == nil {
+			d.onControlCancelRequest = d.svc.DismissPendingRequest
+		}
+	}
+	d.initClaudeRuntime()
+	return d
 }
 
 // Name returns `"claude"`.
@@ -521,7 +572,18 @@ func (d *Driver) RecycleIdleSessions() {
 	}
 }
 
+func (d *Driver) runtimePluginDirs(cwd string) []string {
+	if d != nil && d.pluginDirs != nil {
+		return d.pluginDirs(cwd)
+	}
+	if d != nil && d.svc != nil {
+		return d.svc.ClaudeRuntimePluginDirs(cwd)
+	}
+	return nil
+}
+
 func (d *Driver) Close() error {
+	d.closeClaudeRuntime()
 	d.mu.Lock()
 	d.closed = true
 	sessions := make([]*Session, 0, len(d.sessions))

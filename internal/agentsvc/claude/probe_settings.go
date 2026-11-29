@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"math"
@@ -395,7 +396,7 @@ func classifyClaudeAuth(probe agentproto.ClaudeCapabilitiesProbe) (authStatus st
 	}
 	return agentproto.ClaudeAuthStatusAuthenticated, agentproto.AccountStatus{
 		SignedIn:     true,
-		AuthMode:     firstNonEmptyString(probe.SubscriptionType, "oauth"),
+		AuthMode:     agentsvc.FirstNonEmptyString(probe.SubscriptionType, "oauth"),
 		AccountLabel: label,
 	}, planLabel
 }
@@ -651,7 +652,7 @@ func ResolveClaudeUpdateRequiredModels(version string) []agentproto.ClaudeUpdate
 		if m.MinCLIVersion == "" || strings.EqualFold(m.Status, "legacy") {
 			continue
 		}
-		if compareSemverStrings(v, m.MinCLIVersion) < 0 {
+		if agentsvc.CompareSemverStrings(v, m.MinCLIVersion) < 0 {
 			out = append(out, agentproto.ClaudeUpdateRequiredModel{
 				Slug:       m.Model,
 				Name:       m.DisplayName,
@@ -682,11 +683,11 @@ func FormatClaudeVersionUpgradeMessageForChannel(version, installSource, channel
 	names := make([]string, 0, len(reqs))
 	for _, r := range reqs {
 		names = append(names, r.Name)
-		if compareSemverStrings(r.MinVersion, lowest) < 0 {
+		if agentsvc.CompareSemverStrings(r.MinVersion, lowest) < 0 {
 			lowest = r.MinVersion
 		}
 	}
-	if channelLatest != "" && compareSemverStrings(channelLatest, lowest) < 0 {
+	if channelLatest != "" && agentsvc.CompareSemverStrings(channelLatest, lowest) < 0 {
 		if strings.EqualFold(installSource, agentproto.BinarySourceHomebrew) {
 			return "Switch to `brew uninstall --cask claude-code && brew install --cask claude-code@latest` (v" + lowest + "+) to unlock " + strings.Join(names, ", ") + "."
 		}

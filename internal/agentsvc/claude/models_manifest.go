@@ -1,4 +1,4 @@
-package agentsvc
+package claude
 
 import (
 	"strings"

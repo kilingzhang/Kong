@@ -1,12 +1,13 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
+	"kong/internal/agentsvc"
 	"kong/internal/pathfmt"
 	"os"
 	"path/filepath"
@@ -277,8 +278,8 @@ func ListExternalClaudeTranscripts(configDir, targetCwd string) []ExternalClaude
 			}
 			if cleanTarget != "" {
 				c, cMain := resolveCwd(summary.Cwd)
-				matches := equalCleanPaths(c, cleanTarget) ||
-					(targetMainRoot != "" && cMain != "" && equalCleanPaths(targetMainRoot, cMain))
+				matches := agentsvc.EqualCleanPaths(c, cleanTarget) ||
+					(targetMainRoot != "" && cMain != "" && agentsvc.EqualCleanPaths(targetMainRoot, cMain))
 				if !matches {
 					continue
 				}
@@ -347,7 +348,7 @@ func inspectClaudeTranscriptHeader(filePath, fileSessionID string, modTimeMs int
 					hasNonBareUser = true
 					hasRealMsg = true
 					if firstTitle == "" {
-						firstTitle = deriveSessionTitle(cleaned)
+						firstTitle = agentsvc.DeriveSessionTitle(cleaned)
 					}
 				}
 			} else if rec.hasMedia {
@@ -407,7 +408,7 @@ func inspectClaudeTranscriptHeader(filePath, fileSessionID string, modTimeMs int
 	if effSID == "" {
 		effSID = fileSessionID
 	}
-	title := firstNonEmptyString(customTitle, aiTitle, firstTitle)
+	title := agentsvc.FirstNonEmptyString(customTitle, aiTitle, firstTitle)
 	return ExternalClaudeThreadSummary{
 		SessionID:   effSID,
 		Cwd:         cwd,

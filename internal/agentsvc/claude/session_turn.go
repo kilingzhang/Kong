@@ -366,7 +366,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 
 	if len(emittedCopy) > 0 {
 		cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
-		if agentsvc.TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
+		if TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
 			s.mu.Lock()
 			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 {
 				stale := s.proc

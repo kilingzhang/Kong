@@ -236,11 +236,12 @@ func (s *Service) MergeUnionSkillsWithUniversal(proj agentproto.Project, initial
 func (s *Service) ClaudeRuntimePluginDirs(cwd string) []string {
 	dirs := slices.Clone(s.ClaudeExtensionPluginDirs(cwd))
 	if s != nil && strings.TrimSpace(s.stateDir) != "" {
+		claudeCfgDir := s.ConfigDirForDriverInstance(agentproto.DriverClaude, "")
 		agentsView := customizations.EnsureClaudeAgentsPluginView(
 			s.stateDir,
 			cwd,
 			s.userHomeDir(),
-			s.ResolveClaudeConfigDirForInstance(""),
+			claudeCfgDir,
 			s.envProbes.purePATHOnly,
 		)
 		if agentsView != "" {

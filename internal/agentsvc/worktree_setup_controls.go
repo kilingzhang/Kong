@@ -313,16 +313,21 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 	if !ok {
 		return nil
 	}
-	if _, ok := drv.(TextGeneratorProvider); !ok {
+	tg, ok := drv.(TextGeneratorProvider)
+	if !ok {
+		return nil
+	}
+	sp, ok := drv.(StatusProvider)
+	if !ok {
 		return nil
 	}
 	// Use host Claude fast text-gen when Claude CLI is installed and authenticated.
-	status := s.ClaudeStatus(context.Background())
-	if !status.Installed || status.AuthStatus != "authenticated" {
+	status, err := sp.Status(context.Background(), agentproto.ProviderStatusOptions{Cached: true})
+	if err != nil || !status.Installed || !status.Authenticated {
 		return nil
 	}
 	return func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
-		res, err := s.GenerateClaudeText(ctx, agentproto.ClaudeTextGenRequest{
+		res, err := tg.GenerateText(ctx, agentproto.ProviderTextGenRequest{
 			Kind:              agentproto.ClaudeTextGenKindBranch,
 			Prompt:            systemPrompt + "\n\nUser request:\n" + userPrompt,
 			Cwd:               cwd,

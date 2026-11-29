@@ -41,6 +41,7 @@ type SchedulingRuntimeOptions struct {
 	DisableMCPHTTP    bool
 	SkipOrphanReclaim bool
 	RemoteDialer      remote.ClientDialer
+	ClaudeProbe       agentproto.ClaudeProbeFunc
 }
 
 // SchedulingRuntime holds the concrete multi-engine scheduling modules wired onto an *agentsvc.Service.
@@ -136,28 +137,10 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		codex.NewDriver(codex.Options{Service: svc}),
 		antigravity.NewDriver(antigravity.Options{Service: svc}),
 		claude.NewDriver(claude.Options{
-			Service: svc,
-			ResolveExecutablePath: func() string {
-				return svc.ResolveClaudeBinaryPath(context.Background())
-			},
-			ResolveConfigDir:               svc.ResolveClaudeConfigDirForInstance,
-			ResolveConfig:                  svc.ClaudeConfigSnapshot,
-			ResolveConfigForInstance:       svc.ClaudeConfigForInstance,
-			ResolveModelCatalog:            svc.ClaudeModelCatalogAndRoutes,
-			ResolveModelCatalogForInstance: svc.ClaudeModelCatalogAndRoutesForInstance,
-			ResolveProbeFingerprint:        svc.ClaudeProbeFingerprintForInstance,
-			WaitForFirstProbe:              svc.WaitForClaudeFirstProbe,
-			ResolvePromptSuggestions:       svc.PromptSuggestionsEnabled,
-			ResolveScopedLimitName:         svc.ClaudeScopedLimitName,
-			ResolveScopedLimitForInstance:  svc.ClaudeScopedLimitNameForInstance,
-			PluginDirsProvider:             svc.ClaudeRuntimePluginDirs,
-			ModelCatalog:                   agentproto.BuiltInClaudeModels(),
-			OnRateLimitEvent:               svc.HandleClaudeRateLimitEvent,
-			OnRateLimitEventForInstance:    svc.HandleClaudeRateLimitEventForInstance,
-			OnUnreadSteer:                  svc.RequeueClaudeUnreadSteer,
-			OnResumeCompactionNever:        svc.HandleClaudeResumeCompactionNever,
-			OnSessionTitleChanged:          svc.HandleClaudeSessionTitleChanged,
-			OnControlCancelRequest:         svc.DismissPendingRequest,
+			Service:                 svc,
+			ProbeFunc:               opts.ClaudeProbe,
+			ModelCatalog:            agentproto.BuiltInClaudeModels(),
+			WaitForFirstProbeOnBoot: true,
 		}),
 		acp.NewDriver(acp.Options{
 			Service:              svc,

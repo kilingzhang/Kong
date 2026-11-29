@@ -46,8 +46,6 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 		switch ns {
 		case LocalHistoryNamespaceAntigravity:
 			return s.forkAntigravitySession(ctx, sess, proj, opts)
-		case LocalHistoryNamespaceClaude:
-			return s.forkClaudeSession(ctx, sess, proj, opts)
 		default:
 			return s.ForkLocalHistorySession(ctx, sess, proj, ns, opts, s.NativeDriverForkFn(sess, proj, ns == LocalHistoryNamespaceACP, agentproto.DriverACP))
 		}
@@ -92,8 +90,10 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.rollbackAntigravitySession(ctx, sess, numTurns)
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude {
-		return s.rollbackClaudeSession(ctx, sess, numTurns)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if rb, ok := drv.(SessionRollbackDriver); ok {
+			return rb.RollbackSession(ctx, sess, proj, numTurns)
+		}
 	}
 	if sess.EffectiveEngine() == agentproto.EngineFake {
 		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
@@ -101,18 +101,7 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if s.isGenericACPSession(sess) {
 		return s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
 	}
-	if sess.ActiveNativeThreadID() == "" {
-		return agentproto.HydrateResult{}, errors.New("session has no thread history to roll back")
-	}
-	drv, ok := s.DriverForProfile(sess.UserSelection)
-	if !ok || drv == nil {
-		return agentproto.HydrateResult{}, ErrUnsupportedCapability
-	}
-	rb, ok := drv.(SessionRollbackDriver)
-	if !ok {
-		return agentproto.HydrateResult{}, ErrUnsupportedCapability
-	}
-	return rb.RollbackSession(ctx, sess, proj, numTurns)
+	return agentproto.HydrateResult{}, ErrUnsupportedCapability
 }
 
 // RevertSession reverts thread history before beforeTurnID and returns the rehydrated snapshot.
@@ -131,8 +120,10 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.revertAntigravitySession(ctx, sess, cleanTurn)
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude {
-		return s.revertClaudeSession(ctx, sess, cleanTurn)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if rb, ok := drv.(SessionRollbackDriver); ok {
+			return rb.RevertSession(ctx, sess, proj, cleanTurn)
+		}
 	}
 	if sess.EffectiveEngine() == agentproto.EngineFake {
 		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
@@ -140,18 +131,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if s.isGenericACPSession(sess) {
 		return s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
 	}
-	if sess.ActiveNativeThreadID() == "" {
-		return agentproto.HydrateResult{}, errors.New("session has no thread history to revert")
-	}
-	drv, ok := s.DriverForProfile(sess.UserSelection)
-	if !ok || drv == nil {
-		return agentproto.HydrateResult{}, ErrUnsupportedCapability
-	}
-	rb, ok := drv.(SessionRollbackDriver)
-	if !ok {
-		return agentproto.HydrateResult{}, ErrUnsupportedCapability
-	}
-	return rb.RevertSession(ctx, sess, proj, cleanTurn)
+	return agentproto.HydrateResult{}, ErrUnsupportedCapability
 }
 
 // FinishSessionRewind resets local runtime state after an upstream rewind and rehydrates the session.

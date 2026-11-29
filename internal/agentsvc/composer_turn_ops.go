@@ -340,7 +340,7 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		}
 	}
 	localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
-	claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
+	claudeSkills, _ := s.ProviderSkills(ctx, agentproto.EngineClaude, "", proj.RootPath)
 	seenLocal := make(map[string]bool, len(localSkills))
 	for _, lsk := range localSkills {
 		seenLocal[strings.ToLower(lsk.Name)] = true

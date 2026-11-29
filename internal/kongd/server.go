@@ -466,6 +466,7 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 		Worktrees:      deps.WorktreeManager,
 		DisableMCPHTTP: resolved.DisableMCPHTTP,
 		RemoteDialer:   s.dialRemoteAgentHost,
+		ClaudeProbe:    deps.ClaudeProbe,
 	})
 	if err != nil {
 		_ = agentSvc.Close()

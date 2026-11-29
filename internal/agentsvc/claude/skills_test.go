@@ -276,13 +276,13 @@ func TestDiscoverSkillsShadowsUniversalWhenMerged(t *testing.T) {
 	}
 	defer svc.Close()
 
-	if _, err := svc.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
-		t.Fatalf("ConfigureClaude: %v", err)
-	}
 	drv := NewDriver(Options{Service: svc})
 	svc.RegisterDriver(drv)
+	if _, err := drv.ConfigureClaude(context.Background(), agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+		t.Fatalf("ConfigureClaude: %v", err)
+	}
 
-	claudeSkills, err := svc.ListClaudeSkills(context.Background(), repoDir)
+	claudeSkills, err := svc.ProviderSkills(context.Background(), agentproto.EngineClaude, "", repoDir)
 	if err != nil {
 		t.Fatalf("ListClaudeSkills: %v", err)
 	}

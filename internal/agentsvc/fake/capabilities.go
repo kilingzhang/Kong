@@ -29,7 +29,7 @@ var (
 	_ agentsvc.BackgroundTaskController  = (*Driver)(nil)
 	_ agentsvc.SessionMCPController      = (*Driver)(nil)
 	_ agentsvc.RuntimeModeLimitsProvider = (*Driver)(nil)
-	_ agentsvc.SyntheticLimitsProvider   = (*Driver)(nil)
+	_ agentsvc.CachedUsageLimitsProvider = (*Driver)(nil)
 )
 
 func toProtoCapabilities(c fakeagent.Capabilities) agentproto.ProviderCapabilities {

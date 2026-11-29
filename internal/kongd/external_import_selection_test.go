@@ -54,7 +54,8 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 	t.Cleanup(func() { _ = srv.terms.Close() })
 
 	ctx := context.Background()
-	if _, err := srv.agent.ConfigureClaude(ctx, agentproto.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	cfgRaw, _ := json.Marshal(agentproto.ClaudeConfig{ConfigDir: claudeCfgDir})
+	if _, err := srv.agent.ProviderConfigure(ctx, agentproto.EngineClaude, cfgRaw); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := srv.agent.AddProject("RPC Select", repoDir)

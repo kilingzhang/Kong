@@ -738,8 +738,8 @@ func (s *Service) ActiveProviderSession(sessionID string) ProviderSession {
 	return s.activeProviderSession(sessionID)
 }
 
-// SyntheticUsageLimits returns the first registered SyntheticLimitsProvider's simulated quota snapshot, if any.
-func (s *Service) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
+// CachedDriverUsageLimits collects all cached/synthetic usage windows exposed by registered drivers.
+func (s *Service) CachedDriverUsageLimits() []kongproto.ProviderAccountLimits {
 	if s == nil {
 		return nil
 	}
@@ -751,12 +751,143 @@ func (s *Service) SyntheticUsageLimits() *kongproto.ProviderAccountLimits {
 		}
 	}
 	s.hooks.hookMu.RUnlock()
+	var out []kongproto.ProviderAccountLimits
 	for _, drv := range drivers {
-		if p, ok := drv.(SyntheticLimitsProvider); ok {
-			if lim := p.SyntheticUsageLimits(); lim != nil {
-				return lim
-			}
+		if p, ok := drv.(CachedUsageLimitsProvider); ok {
+			out = append(out, p.CachedUsageLimits()...)
+		}
+	}
+	return out
+}
+
+const MaxItemOutputBytes = maxItemOutputBytes
+
+func CanonicalPathKey(raw string) string { return canonicalPathKey(raw) }
+func EqualCleanPaths(a, b string) bool   { return equalCleanPaths(a, b) }
+func CloneTurnForBudget(t agentproto.HydrateTurn) agentproto.HydrateTurn {
+	return cloneTurnForBudget(t)
+}
+func CompareSemverStrings(a, b string) int { return compareSemverStrings(a, b) }
+
+func (s *Service) ReadConfigJSON(key string, out any) bool {
+	return s.readConfigJSON(key, out)
+}
+
+func (s *Service) WriteConfigJSON(key string, val any) error {
+	return s.writeConfigJSON(key, val)
+}
+
+func (s *Service) CloseLiveProviderSession(sessionID string) {
+	s.closeLiveProviderSession(sessionID)
+}
+
+func (s *Service) IsTurnActive(sessionID string) bool {
+	return s.isTurnActive(sessionID)
+}
+
+func (s *Service) WithPendingCounts(snap agentproto.IndexSnapshot) agentproto.IndexSnapshot {
+	return s.withPendingCounts(snap)
+}
+
+func (s *Service) NotifyIndexChanged(snap agentproto.IndexSnapshot) {
+	s.notifyIndexChanged(snap)
+}
+
+func (s *Service) SessionTitlePrompt(sess agentproto.Session, regenerate bool) string {
+	return s.sessionTitlePrompt(sess, regenerate)
+}
+
+func (s *Service) ImportExternalThread(projID string, rec agentproto.ThreadImportRecord) (agentproto.Session, bool, error) {
+	if s == nil || s.store == nil {
+		return agentproto.Session{}, false, ErrUnsupportedCapability
+	}
+	return s.store.ImportExternalThread(projID, rec)
+}
+
+func (s *Service) UpdateSessionWithIndex(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	if s == nil || s.store == nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrUnsupportedCapability
+	}
+	return s.store.UpdateSession(sessionID, fn)
+}
+
+func (s *Service) HasBackgroundWorkForSession(sessionID string, now time.Time) bool {
+	return s.hasBackgroundWorkForSession(sessionID, now)
+}
+
+// ConfigDirForDriverInstance returns the configured directory for (driverName, instanceID).
+func (s *Service) ConfigDirForDriverInstance(driverName, instanceID string) string {
+	if drv, ok := s.Driver(driverName); ok && drv != nil {
+		if r, ok := drv.(InstanceConfigDirResolver); ok {
+			return r.ResolveConfigDirForInstance(instanceID)
+		}
+	}
+	return ""
+}
+
+// ConfigDirsForDriver returns all unique config directories managed by driverName.
+func (s *Service) ConfigDirsForDriver(driverName string) []string {
+	if drv, ok := s.Driver(driverName); ok && drv != nil {
+		if r, ok := drv.(InstanceConfigDirResolver); ok {
+			return r.AllConfigDirs()
 		}
 	}
 	return nil
+}
+
+// InvalidateDriverProbeCaches notifies registered ProbeCacheInvalidator drivers after extension changes.
+func (s *Service) InvalidateDriverProbeCaches() {
+	if s == nil {
+		return
+	}
+	s.hooks.hookMu.RLock()
+	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
+	for _, drv := range s.hooks.drivers {
+		if drv != nil {
+			drivers = append(drivers, drv)
+		}
+	}
+	s.hooks.hookMu.RUnlock()
+	for _, drv := range drivers {
+		if inv, ok := drv.(ProbeCacheInvalidator); ok {
+			inv.InvalidateProbeCache()
+		}
+	}
+}
+
+// NotifyExternalCLIBinaryChanged notifies engine's BinaryChangeObserver driver outside locks.
+func (s *Service) NotifyExternalCLIBinaryChanged(engine string) {
+	if drv, ok := s.DriverForEngine(engine); ok && drv != nil {
+		if obs, ok := drv.(BinaryChangeObserver); ok {
+			obs.OnExternalCLIBinaryChanged()
+		}
+	}
+}
+
+// NotifyExternalCLIBinaryStateChanged notifies a driver's BinaryChangeObserver after binary state broadcasts.
+func (s *Service) NotifyExternalCLIBinaryStateChanged(st agentproto.ProviderBinaryState) {
+	if drv, ok := s.DriverForEngine(st.Driver); ok && drv != nil {
+		if obs, ok := drv.(BinaryChangeObserver); ok {
+			obs.OnExternalCLIBinaryStateChanged(st)
+		}
+	}
+}
+
+// NotifyDriverTurnSettled informs a session's TurnSettledObserver driver after turn completion.
+func (s *Service) NotifyDriverTurnSettled(sess agentproto.Session) {
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if obs, ok := drv.(TurnSettledObserver); ok {
+			obs.OnTurnSettled(sess)
+		}
+	}
+}
+
+// ResolveResumeSessionAt delegates native resume anchor resolution to sess's ResumeAnchorProvider driver.
+func (s *Service) ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount int) string {
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if rp, ok := drv.(ResumeAnchorProvider); ok {
+			return rp.ResolveResumeSessionAt(sess, keptTurnCount)
+		}
+	}
+	return ""
 }

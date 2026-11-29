@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/antigravity"
+	"kong/internal/agentsvc/claude"
 	"kong/internal/agentsvc/codex"
 )
 
@@ -130,7 +131,7 @@ func TestListSkillsForEngineAndAntigravityDriver(t *testing.T) {
 	svc.RegisterDriver(antigravity.NewDriver(antigravity.Options{Service: svc}))
 	defer svc.Close()
 
-	svc.TestSetClaudeConfigDir(claudeCfgDir)
+	svc.RegisterDriver(claude.NewDriver(claude.Options{Service: svc, DefaultConfigDir: claudeCfgDir}))
 
 	proj, _, err := svc.AddProject("EngineScoped", repoDir)
 	if err != nil {

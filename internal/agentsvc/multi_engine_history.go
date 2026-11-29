@@ -494,8 +494,7 @@ func (s *Service) rewindClaudeHistoryForCut(sess agentproto.Session, rw *multiEn
 			rw.dropEngineBindings[agentproto.EngineClaude] = true
 		}
 	} else if claudeTID := sess.NativeThreadIDForEngine(agentproto.EngineClaude); claudeTID != "" {
-		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
-		if resumeAt := ResolveClaudeResumeSessionAt(cfgDir, claudeTID, len(kept)); resumeAt != "" {
+		if resumeAt := s.ResolveResumeSessionAt(sess, len(kept)); resumeAt != "" {
 			hist.ResumeSessionAt = resumeAt
 		} else {
 			hist.ThreadID = ""

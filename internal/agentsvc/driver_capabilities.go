@@ -330,9 +330,6 @@ func (s *Service) ProviderSkills(ctx context.Context, driver, instanceID, cwd st
 			return skills, err
 		}
 	}
-	if eng == agentproto.EngineClaude {
-		return s.ListClaudeSkillsForInstance(ctx, instanceID, cwd)
-	}
 	return s.ListUniversalSkills(ctx, cwd)
 }
 

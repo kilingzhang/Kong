@@ -46,7 +46,6 @@ func (s *Server) buildAgentServiceOptions(
 		Version:                 kongproto.Version,
 		CodexTransportFactory:   s.deps.CodexTransportFactory,
 		AntigravityConnFactory:  s.deps.AntigravityConnFactory,
-		ClaudeProbeFunc:         s.deps.ClaudeProbe,
 		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			wireSnap := agentproto.ProjectIndexForWire(snap)
 			s.mu.Lock()
@@ -125,11 +124,6 @@ func (s *Server) buildAgentServiceOptions(
 			s.broadcastAllLocked("provider_status_changed", agentproto.BuildAntigravityProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
-		OnClaudeStatusChanged: func(st agentproto.ClaudeStatus) {
-			s.mu.Lock()
-			s.broadcastAllLocked("provider_status_changed", agentproto.BuildClaudeProviderStatusSnapshot("", st))
-			s.mu.Unlock()
-		},
 		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_status_changed", snap)
@@ -172,11 +166,15 @@ func (s *Server) initUsageAndTerminalServices(
 ) error {
 	agentSvc := s.agent
 	usageSvc, err := usagesvc.New(usagesvc.Options{
-		StateDir:             resolved.StateDir,
-		HostID:               hostID,
-		AllowNetworkFetch:    s.deps.CodexTransportFactory == nil,
-		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
-		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
+		StateDir:          resolved.StateDir,
+		HostID:            hostID,
+		AllowNetworkFetch: s.deps.CodexTransportFactory == nil,
+		ClaudeBinaryResolver: func(ctx context.Context) string {
+			return agentSvc.ResolveExternalCLIBinaryPath(ctx, agentproto.EngineClaude)
+		},
+		ClaudeConfigDirs: func() []string {
+			return agentSvc.ConfigDirsForDriver(agentproto.DriverClaude)
+		},
 		GrokBinaryResolver: func(ctx context.Context) string {
 			return agentSvc.ResolveExternalCLIBinaryPath(ctx, agentproto.EngineGrok)
 		},
@@ -185,11 +183,8 @@ func (s *Server) initUsageAndTerminalServices(
 		},
 		LimitsProvider: func(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
 			list := []kongproto.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
-			if claudeLims := agentSvc.ClaudeUsageLimitsSnapshots(); len(claudeLims) > 0 {
-				list = append(list, claudeLims...)
-			}
-			if fakeLim := agentSvc.SyntheticUsageLimits(); fakeLim != nil {
-				list = append(list, *fakeLim)
+			if cached := agentSvc.CachedDriverUsageLimits(); len(cached) > 0 {
+				list = append(list, cached...)
 			}
 			return list
 		},

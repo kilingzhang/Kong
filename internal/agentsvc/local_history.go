@@ -487,7 +487,7 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 // transcript text produced by Antigravity or Claude fallback paths (e.g. "[Image: /abs/path]",
 // "[Audio: /abs/path]", "[File: /abs/path]", or "Attached files:\n- ...").
 func extractInlineTranscriptAttachments(text string) (string, []agentproto.MediaInput) {
-	cleaned, media := parseClaudeAttachedFilesPrompt(text)
+	cleaned, media := ParseAttachedFilesPrompt(text)
 	lines := strings.Split(cleaned, "\n")
 	kept := make([]string, 0, len(lines))
 	seen := make(map[string]bool, len(media))
@@ -537,4 +537,114 @@ func extractInlineTranscriptAttachments(text string) (string, []agentproto.Media
 	}
 	body := strings.TrimSpace(strings.Join(kept, "\n"))
 	return body, media
+}
+
+// ParseAttachedFilesPrompt reverses the "Attached files:" block that Kong injects
+// into provider prompts so hydrated turns restore clean message text and file chips.
+func ParseAttachedFilesPrompt(text string) (string, []agentproto.MediaInput) {
+	lines := strings.Split(text, "\n")
+	for headerIdx := range lines {
+		if !strings.EqualFold(strings.TrimSpace(lines[headerIdx]), "Attached files:") {
+			continue
+		}
+		listEnd := headerIdx + 1
+		for listEnd < len(lines) {
+			line := strings.TrimSpace(lines[listEnd])
+			if strings.HasPrefix(line, "- ") || line == "-" {
+				listEnd++
+				continue
+			}
+			break
+		}
+		if listEnd == headerIdx+1 {
+			continue
+		}
+
+		media := make([]agentproto.MediaInput, 0, listEnd-headerIdx-1)
+		seen := make(map[string]bool, listEnd-headerIdx-1)
+		for _, line := range lines[headerIdx+1 : listEnd] {
+			item, ok := parseAttachedFileRef(line)
+			if !ok || seen[item.Path] {
+				continue
+			}
+			seen[item.Path] = true
+			media = append(media, item)
+		}
+		if len(media) == 0 {
+			continue
+		}
+
+		removeStart, removeEnd := headerIdx, listEnd
+		hasFollowingContent := false
+		for i := listEnd; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) != "" {
+				hasFollowingContent = true
+				break
+			}
+		}
+		if hasFollowingContent {
+			if removeEnd < len(lines) && strings.TrimSpace(lines[removeEnd]) == "" {
+				removeEnd++
+			}
+		} else if removeStart > 0 && strings.TrimSpace(lines[removeStart-1]) == "" {
+			removeStart--
+		}
+		bodyLines := make([]string, 0, len(lines)-(removeEnd-removeStart))
+		bodyLines = append(bodyLines, lines[:removeStart]...)
+		bodyLines = append(bodyLines, lines[removeEnd:]...)
+		body := strings.TrimRight(strings.Join(bodyLines, "\n"), " \t\r\n")
+		return body, media
+	}
+	return text, nil
+}
+
+func parseAttachedFileRef(line string) (agentproto.MediaInput, bool) {
+	ref := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "[") && !strings.HasPrefix(strings.ToLower(ref), "[attached ") {
+		return agentproto.MediaInput{}, false
+	}
+
+	kind := ""
+	for _, prefix := range []struct {
+		text string
+		kind string
+	}{
+		{"[attached image is saved at:", agentproto.MediaKindLocalImage},
+		{"[attached pdf is saved at:", agentproto.MediaKindFile},
+	} {
+		lower := strings.ToLower(ref)
+		if strings.HasPrefix(lower, prefix.text) && strings.HasSuffix(ref, "]") {
+			ref = strings.TrimSpace(ref[len(prefix.text) : len(ref)-1])
+			kind = prefix.kind
+			break
+		}
+	}
+	if kind == "" {
+		if idx := strings.LastIndex(ref, " (extracted text saved at: "); idx >= 0 && strings.HasSuffix(ref, ")") {
+			ref = strings.TrimSpace(ref[:idx])
+		}
+	}
+	if ref == "" || !filepath.IsAbs(ref) {
+		return agentproto.MediaInput{}, false
+	}
+	if kind == "" {
+		kind = attachmentMediaKind(ref)
+	}
+	return agentproto.MediaInput{
+		Kind: kind,
+		Path: ref,
+		Name: filepath.Base(ref),
+	}, true
+}
+
+func attachmentMediaKind(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp":
+		return agentproto.MediaKindLocalImage
+	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".webm", ".opus":
+		return agentproto.MediaKindLocalAudio
+	default:
+		return agentproto.MediaKindFile
+	}
 }

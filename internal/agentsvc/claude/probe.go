@@ -1,6 +1,6 @@
 //go:build !ios && !android
 
-package agentsvc
+package claude
 
 import (
 	"bufio"
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"maps"
 	"net/url"
 	"os"
@@ -402,7 +403,7 @@ func startClaudeProbeProcess(
 	probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, configuredEnv, configDir, "")
 	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(bin, args, effCwd)
 	cmd := exec.CommandContext(probeCtx, spawnCmd, spawnArgs...)
-	hideCmdWindow(cmd)
+	agentsvc.HideCmdWindow(cmd)
 	if !usedTrampoline && effCwd != "" {
 		cmd.Dir = effCwd
 	}
@@ -429,13 +430,13 @@ func startClaudeProbeProcess(
 	if effectiveBaseURL == "" {
 		effectiveBaseURL = strings.TrimSpace(settingsEnv["ANTHROPIC_BASE_URL"])
 	}
-	gatewayDiscEnabled := isTruthyEnvVal(firstNonEmptyString(
+	gatewayDiscEnabled := isTruthyEnvVal(agentsvc.FirstNonEmptyString(
 		configuredEnv["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
 		settingsEnv["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"],
 		envLookup(probeEnv, "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"),
 	))
 	gatewayGrace := 3 * time.Second
-	if rawMs := firstNonEmptyString(
+	if rawMs := agentsvc.FirstNonEmptyString(
 		configuredEnv["CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS"],
 		settingsEnv["CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS"],
 		envLookup(probeEnv, "CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS"),
@@ -650,7 +651,7 @@ func parseClaudeInitModels(models []claudeInitProbeModel, out *agentproto.Claude
 			continue
 		}
 		// Record Bedrock/Vertex backend routes (matching T3 Code withClaudeCodeModelRoutes).
-		wireModel := stripClaudeContextWindowSuffix(firstNonEmptyString(strings.TrimSpace(m.ResolvedModel), slug))
+		wireModel := stripClaudeContextWindowSuffix(agentsvc.FirstNonEmptyString(strings.TrimSpace(m.ResolvedModel), slug))
 		if firstParty := stripClaudeBackendDecoration(wireModel); firstParty != "" && firstParty != wireModel {
 			if out.ModelRoutes == nil {
 				out.ModelRoutes = make(map[string]string)

@@ -334,7 +334,7 @@ func (s *Service) interruptSubagentChild(ctx context.Context, child agentproto.S
 			}
 		}
 		if rootSess, ok := s.resolveRootParentSession(child); ok && rootSess.ID != "" && taskID != "" {
-			if err := s.StopClaudeTask(ctx, rootSess.ID, taskID); err == nil {
+			if err := s.ProviderTaskStop(ctx, agentproto.DriverClaude, rootSess.ID, taskID); err == nil {
 				return nil
 			}
 		}

@@ -101,8 +101,8 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 	a.prefs.Interface.Language = lang
 	a.motion = int(motionOff)
 	a.setTestAgentService(svc)
-	if fakeLim := svc.SyntheticUsageLimits(); fakeLim != nil {
-		a.applyUsageRateLimitsEvent(localServerID, *fakeLim)
+	for _, lim := range svc.CachedDriverUsageLimits() {
+		a.applyUsageRateLimitsEvent(localServerID, lim)
 	}
 
 	return &sandboxIntegrationHarness{
